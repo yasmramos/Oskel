@@ -1,0 +1,30 @@
+// Fixture for `oskel build` (tests/build_binary.cmake): `extends`/`super` under
+// the AOT backend, including an imported parent, an interface default and a
+// class module. Inheritance is parser desugaring over maps and closures, so the
+// native binary must print exactly what the VM prints.
+import { Animal, Named } from modules.inheritance_animal;
+import modules.InheritanceDog;
+
+class LocalDog extends Animal {
+  fn init(label: string) { super(label); }
+  fn speak(): string { return "local"; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+class NamedLocalDog extends LocalDog implements Named {
+  fn name(): string { return "named"; }
+}
+
+class ModuleDog extends InheritanceDog {
+  fn speak(): string { return "class-module"; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+let dog: Animal = LocalDog("Rex");
+print(dog.describe());
+print(dog.speak());
+print(dog.parentSpeak());
+print(NamedLocalDog("Bit").greet());
+print(type(NamedLocalDog("Bit")));
+print(ModuleDog().speak());
+print(ModuleDog().parentSpeak());

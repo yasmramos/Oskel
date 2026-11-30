@@ -47,6 +47,7 @@ struct ReplSession {
     // The REPL hands the session's struct and class names to each entry's parser.
     parser.seedStructNames(compiler.structNames());
     parser.seedClassNames(compiler.classNames());
+    parser.seedClassInfos(compiler.classInfos());
     Bytecode bytecode = compiler.compileRepl(parser.parseProgram());
     return vm.run(bytecode);
   }
@@ -59,6 +60,7 @@ struct ReplSession {
     Parser parser(lex(source), "<load>");
     parser.seedStructNames(compiler.structNames());
     parser.seedClassNames(compiler.classNames());
+    parser.seedClassInfos(compiler.classInfos());
     Bytecode bytecode = compiler.compileLoaded(parser.parseProgram(), std::move(loader), "<load>");
     return vm.run(bytecode);
   }
@@ -172,6 +174,38 @@ static void testClassFieldTypePersistsAcrossEntries() {
   session.entry("let q = Point();\nq.x = 5;");
   check(session.fieldInt("q", "x") == 5,
         "a correctly typed field write in a later entry still compiles");
+}
+
+static void testSessionClassInheritancePersists() {
+  // A class from an earlier entry is a valid parent later: the session keeps
+  // the effective shape so `extends` and `super` see the inherited fields and
+  // methods, while the generated builders remain globals.
+  ReplSession session;
+  session.entry(
+      "class Animal {\n"
+      "  name: string;\n"
+      "  fn init(name: string) { self.name = name; }\n"
+      "  fn speak(): string { return \"...\"; }\n"
+      "  fn describe(): string { return self.name + \":\" + self.speak(); }\n"
+      "}\n");
+  session.entry(
+      "class Dog extends Animal {\n"
+      "  fn speak(): string { return \"woof\"; }\n"
+      "}\n");
+  session.entry(
+      "class Puppy extends Dog {\n"
+      "  fn speak(): string { return \"yip\"; }\n"
+      "  fn parentSpeak(): string { return super.speak(); }\n"
+      "}\n");
+  session.entry("let d: Animal = Puppy(\"Rex\");");
+  session.entry("var text = d.describe();");
+  const Value* text = session.vm.findGlobal("text");
+  check(text != nullptr && text->isStr() && text->asStr() == "Rex:yip",
+        "a class from an earlier entry can be extended with super");
+  session.entry("var parentText = Puppy(\"Rex\").parentSpeak();");
+  const Value* parentText = session.vm.findGlobal("parentText");
+  check(parentText != nullptr && parentText->isStr() && parentText->asStr() == "woof",
+        "super reads the parent method table across entries");
 }
 
 static void testFailedEntryDoesNotPoisonSession() {
@@ -399,6 +433,7 @@ int main() {
   testSessionStructPersists();
   testSessionClassPersists();
   testClassFieldTypePersistsAcrossEntries();
+  testSessionClassInheritancePersists();
   testFailedEntryDoesNotPoisonSession();
   testSessionIsPerCompiler();
   testClearSessionForgets();

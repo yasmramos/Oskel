@@ -1,0 +1,2 @@
+// expect-exit: 65
+class A { fn init() { super(); } }

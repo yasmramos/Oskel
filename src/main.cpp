@@ -94,12 +94,12 @@ int runSource(const std::string &source, const std::string &name,
   StmtPtr program;
   std::vector<Warning> warnings;
   ModuleResolver resolver = resolverFor(name, argv0);
-  auto enumScanner = makeEnumScanner(resolver);
-  auto interfaceScanner = makeInterfaceScanner(resolver);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(enumScanner);
-    parser.setInterfaceScanner(interfaceScanner);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -113,8 +113,8 @@ int runSource(const std::string &source, const std::string &name,
   // Imports are resolved during compilation, so `--check` validates them too.
   Bytecode bytecode;
   Compiler compiler;
-  compiler.setEnumScanner(enumScanner);
-  compiler.setInterfaceScanner(interfaceScanner);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
     compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
@@ -288,26 +288,27 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
     // loader and enum scanner are used only for this call.
     try {
       ModuleResolver fileResolver = resolverFor(path, argv0);
-      auto fileEnumScanner = makeEnumScanner(fileResolver);
-      auto fileInterfaceScanner = makeInterfaceScanner(fileResolver);
+      auto fileScanners = makeModuleScanners(fileResolver);
       struct InterfaceScannerGuard {
         Compiler &compiler;
         Parser::InterfaceScanner saved;
         ~InterfaceScannerGuard() { compiler.setInterfaceScanner(std::move(saved)); }
       } interfaceGuard{compiler, replInterfaceScanner};
-      compiler.setInterfaceScanner(fileInterfaceScanner);
+      compiler.setInterfaceScanner(fileScanners.interfaces);
       struct ScannerGuard {
         Compiler &compiler;
         Parser::EnumScanner saved;
         ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
       } guard{compiler, replScanner};
-      compiler.setEnumScanner(fileEnumScanner);
+      compiler.setEnumScanner(fileScanners.enums);
       Parser parser(lex(source), path);
-      parser.setEnumScanner(fileEnumScanner);
-      parser.setInterfaceScanner(fileInterfaceScanner);
+      parser.setEnumScanner(fileScanners.enums);
+      parser.setInterfaceScanner(fileScanners.interfaces);
+      parser.setClassScanner(fileScanners.classes);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
+      parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
       parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
       StmtPtr program = parser.parseProgram();
@@ -359,12 +360,11 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
   // entry is compiled once and reused by later entries.
   Compiler compiler;
   ModuleResolver replResolver = resolverFor("<repl>", argv0);
-  auto enumScanner = makeEnumScanner(replResolver);
-  auto interfaceScanner = makeInterfaceScanner(replResolver);
+  auto scanners = makeModuleScanners(replResolver);
   std::unordered_map<std::string, Parser::InterfaceInfo> replInterfaces;
   compiler.setImportLoader(makeImportLoader(replResolver));
-  compiler.setEnumScanner(enumScanner);
-  compiler.setInterfaceScanner(interfaceScanner);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -386,7 +386,7 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
       continue;
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
-      if (handleCommand(vm, compiler, trimmed, argv0, enumScanner, interfaceScanner,
+      if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
                         replInterfaces))
         break;
       continue;
@@ -418,11 +418,13 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     if (!isStatementStart(trim(firstLineText))) {
       try {
         Parser expressionParser(tokens, "<repl>");
-        expressionParser.setEnumScanner(enumScanner);
-        expressionParser.setInterfaceScanner(interfaceScanner);
+        expressionParser.setEnumScanner(scanners.enums);
+        expressionParser.setInterfaceScanner(scanners.interfaces);
+        expressionParser.setClassScanner(scanners.classes);
         expressionParser.seedInterfaces(replInterfaces);
         expressionParser.seedStructNames(compiler.structNames());
         expressionParser.seedClassNames(compiler.classNames());
+        expressionParser.seedClassInfos(compiler.classInfos());
         expressionParser.seedEnumNames(compiler.enumNames());
         expressionParser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
         auto expr = expressionParser.parseFullExpression();
@@ -444,11 +446,13 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     std::vector<Warning> parseWarnings;
     try {
       Parser parser(tokens, "<repl>");
-      parser.setEnumScanner(enumScanner);
-      parser.setInterfaceScanner(interfaceScanner);
+      parser.setEnumScanner(scanners.enums);
+      parser.setInterfaceScanner(scanners.interfaces);
+      parser.setClassScanner(scanners.classes);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
+      parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
       parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
       program = parser.parseProgram();
@@ -461,11 +465,13 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
         // Convenience: accept a missing ';' at the end of a REPL entry.
         try {
           Parser parser(lex(buffer + ";"), "<repl>");
-          parser.setEnumScanner(enumScanner);
-          parser.setInterfaceScanner(interfaceScanner);
+          parser.setEnumScanner(scanners.enums);
+          parser.setInterfaceScanner(scanners.interfaces);
+          parser.setClassScanner(scanners.classes);
           parser.seedInterfaces(replInterfaces);
           parser.seedStructNames(compiler.structNames());
           parser.seedClassNames(compiler.classNames());
+          parser.seedClassInfos(compiler.classInfos());
           parser.seedEnumNames(compiler.enumNames());
           parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
           program = parser.parseProgram();

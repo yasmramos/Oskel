@@ -1,0 +1,4 @@
+// expect-exit: 65
+interface Named { fn name(): string; }
+class Base {}
+class Child extends Base implements Named {}

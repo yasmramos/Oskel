@@ -10,9 +10,10 @@ needs is the `oskel` binary, and only for diagnostics.
 
 ## What it highlights
 
-- Keywords: `let`, `var`, `const`, `fn`, `struct`, `class`, `native`, `extern`,
-  `import`, `if`, `else`, `while`, `do`, `for`, `in`, `switch`, `case`,
-  `default`, `try`, `catch`, `defer`, `break`, `continue`, `return`.
+- Keywords: `let`, `var`, `const`, `fn`, `struct`, `class`, `extends`, `super`,
+  `interface`, `trait`, `implements`, `native`, `extern`, `import`, `if`, `else`,
+  `while`, `do`, `for`, `in`, `switch`, `case`, `default`, `try`, `catch`,
+  `defer`, `break`, `continue`, `return`.
 - Constants: `true`, `false`, `nil`.
 - Types: the primitive and FFI vocabulary (`int`, `float`, `double`, `string`,
   `bool`, `array`, `map`, `error`, `range`, `void`, `any`, `ptr`, `cstring`,
