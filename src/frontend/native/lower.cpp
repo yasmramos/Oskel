@@ -13,6 +13,71 @@
 #include <unordered_set>
 #include <vector>
 
+std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto) {
+  std::unordered_set<std::size_t> targets;
+  for (const Instruction& instr : proto.code) {
+    const bool isJump = instr.op == OpCode::JMP || instr.op == OpCode::JMP_IF_FALSE ||
+                        instr.op == OpCode::JMP_IF_TRUE;
+    if (!isJump) continue;
+    if (instr.jump >= 0 && static_cast<std::size_t>(instr.jump) <= proto.code.size()) {
+      targets.insert(static_cast<std::size_t>(instr.jump));
+    }
+  }
+  return targets;
+}
+
+// Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
+// an opcode that reads `a` without storing it is still reported as a write.
+static bool writesRegister(const Instruction& ins, int reg) {
+  switch (ins.op) {
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+    case OpCode::SETTABLE:
+    case OpCode::RETURN:
+    case OpCode::HALT:
+      return false;
+    case OpCode::ITER:
+      return ins.a == reg || ins.d == reg || ins.e == reg;
+    default:
+      return ins.a == reg;
+  }
+}
+
+// The shared bound-method fusion analysis; `include/native/lower.h` documents
+// the contract. `lowerInstruction` parks the receiver in R[a] instead of
+// building a closure and hands it to `oskel_bound_call`.
+std::vector<int> fusedMemberCalls(const Bytecode& proto,
+                                  const std::unordered_set<std::size_t>& targets) {
+  constexpr std::size_t kWindow = 32;
+  std::vector<int> fused(proto.code.size() + 1, 0);
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    const Instruction& get = proto.code[i];
+    if (get.op != OpCode::GETTABLE || get.c >= 0) {
+      continue;
+    }
+    for (std::size_t j = i + 1; j < proto.code.size() && j <= i + kWindow; ++j) {
+      if (targets.count(j) != 0) {
+        break;  // control can enter the window
+      }
+      const Instruction& ins = proto.code[j];
+      if (ins.op == OpCode::JMP || ins.op == OpCode::JMP_IF_FALSE ||
+          ins.op == OpCode::JMP_IF_TRUE || ins.op == OpCode::RETURN || ins.op == OpCode::HALT) {
+        break;  // control leaves the window
+      }
+      if (!writesRegister(ins, get.a)) {
+        continue;
+      }
+      if (ins.op == OpCode::CALL && ins.a == get.a) {
+        fused[i] = get.c;
+        fused[j] = get.c;
+      }
+      break;  // R[a] was rewritten by something else
+    }
+  }
+  return fused;
+}
+
 namespace {
 
 // PHASE 7c.1 lowers the runtime-free opcodes over the boxed `AotValue`. A
@@ -235,19 +300,6 @@ void callBinary(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst) {
 // Every instruction a jump can land on, per proto. A store emitted for the
 // fall-through path may be skipped on the jumping path, so these indices
 // publish their line unconditionally (PHASE 7g.3).
-std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto) {
-  std::unordered_set<std::size_t> targets;
-  for (const Instruction& instr : proto.code) {
-    const bool isJump = instr.op == OpCode::JMP || instr.op == OpCode::JMP_IF_FALSE ||
-                        instr.op == OpCode::JMP_IF_TRUE;
-    if (!isJump) continue;
-    if (instr.jump >= 0 && static_cast<std::size_t>(instr.jump) <= proto.code.size()) {
-      targets.insert(static_cast<std::size_t>(instr.jump));
-    }
-  }
-  return targets;
-}
-
 // `labels` carries one entry per instruction plus a trailing one for
 // `code.size()`. The VM accepts a target of exactly `size` -- a jump past the
 // last instruction falls off the end, which is an implicit `return nil` -- so
@@ -1006,70 +1058,6 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     if (mayUnset[i].count(nameOf(proto.code[i].b)) != 0) checked.insert(i);
   }
   return checked;
-}
-
-// Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
-// an opcode that reads `a` without storing it is still reported as a write.
-bool writesRegister(const Instruction& ins, int reg) {
-  switch (ins.op) {
-    case OpCode::JMP:
-    case OpCode::JMP_IF_FALSE:
-    case OpCode::JMP_IF_TRUE:
-    case OpCode::SETTABLE:
-    case OpCode::RETURN:
-    case OpCode::HALT:
-      return false;
-    case OpCode::ITER:
-      return ins.a == reg || ins.d == reg || ins.e == reg;
-    default:
-      return ins.a == reg;
-  }
-}
-
-// Bound-method call fusion (BACKLOG §6 item 35). A method call compiles to
-// `R[a] = R[b].<const name>` followed by the argument evaluations and
-// `CALL R[a], n`, so the two instructions are *not* adjacent. `fused[i]` holds
-// the name's constant index (`-c - 1`) for both instructions of such a pair and
-// 0 for everything else (a member name always has `c <= -1`).
-//
-// The pairing is the last write of R[a] before the `CALL`: the callee slot is
-// live from the `GETTABLE` to the call, so nothing else writes it, and a window
-// bounded by the first overwrite, a jump target or a control-flow instruction
-// keeps the peephole honest. `lowerInstruction` then parks the receiver in R[a]
-// instead of building a closure and hands it to `oskel_bound_call`, which
-// resolves the name and calls a method body directly: `xs.push(i)` in a loop
-// allocated a cell and a closure per iteration, ~44 ns against the push's own
-// 37 ns. The parked register is unobservable -- the `CALL` result overwrites it
-// and a member value is never read as a closure.
-std::vector<int> fusedMemberCalls(const Bytecode& proto,
-                                  const std::unordered_set<std::size_t>& targets) {
-  constexpr std::size_t kWindow = 32;
-  std::vector<int> fused(proto.code.size() + 1, 0);
-  for (std::size_t i = 0; i < proto.code.size(); ++i) {
-    const Instruction& get = proto.code[i];
-    if (get.op != OpCode::GETTABLE || get.c >= 0) {
-      continue;
-    }
-    for (std::size_t j = i + 1; j < proto.code.size() && j <= i + kWindow; ++j) {
-      if (targets.count(j) != 0) {
-        break;  // control can enter the window
-      }
-      const Instruction& ins = proto.code[j];
-      if (ins.op == OpCode::JMP || ins.op == OpCode::JMP_IF_FALSE ||
-          ins.op == OpCode::JMP_IF_TRUE || ins.op == OpCode::RETURN || ins.op == OpCode::HALT) {
-        break;  // control leaves the window
-      }
-      if (!writesRegister(ins, get.a)) {
-        continue;
-      }
-      if (ins.op == OpCode::CALL && ins.a == get.a) {
-        fused[i] = get.c;
-        fused[j] = get.c;
-      }
-      break;  // R[a] was rewritten by something else
-    }
-  }
-  return fused;
 }
 
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,

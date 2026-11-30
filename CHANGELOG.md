@@ -13,6 +13,21 @@ may change between minor versions.
 
 ### Changed
 
+- **A bound method call allocates nothing in the WebAssembly backend.** The
+  module bound a cell and a closure for `xs.push(i)` on every iteration, the
+  shape the native binary stopped doing, so `benchmarks/arrays.oskl` spent about
+  a third of its time on the binding. The method helpers now take the receiver
+  as a parameter instead of reading it out of the closure's captured cell, and
+  the same `fusedMemberCalls` analysis the AOT backend uses -- now shared
+  through `include/native/lower.h` -- pairs the `GETTABLE` with the `CALL` that
+  consumes it and hands the body `(window, argc, recvTag, recvPayload)`
+  directly. A member that is not a method (`arr.length()`) still takes the
+  ordinary call path with the same error, and a method read as a value
+  (`var f = xs.push`) still binds a closure, so `xs.push == xs.push` stays
+  `false`. `benchmarks/arrays.oskl` goes from 58.1 ms to 49.1 ms on the module
+  against 12 ms for the binary and 115 ms for the VM, and a module using all
+  four method families grows by 309 bytes.
+
 ### Fixed
 
 ## [0.4.0] - 2026-11-30

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 #include "bytecode.h"
@@ -41,6 +42,30 @@
 // AotClosure* self)`. `CALL` builds the argument window in the caller's
 // register file and dispatches through `oskel_call`; `RETURN` publishes R[a];
 // `CLOSURE` allocates an `AotClosure` for a capture-free child proto.
+// The offsets a jump can land on, so an analysis that reads the surrounding
+// instructions knows whether control can enter there some other way.
+std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto);
+
+// Bound-method call fusion (BACKLOG §6 items 35 and 39). A method call compiles
+// to `R[a] = R[b].<const name>` followed by the argument evaluations and
+// `CALL R[a], n`, so the two instructions are *not* adjacent. The result holds
+// the name's constant index (`-c - 1`) for both instructions of such a pair and
+// 0 for everything else (a member name always has `c <= -1`).
+//
+// The pairing is the last write of R[a] before the `CALL`: the callee slot is
+// live from the `GETTABLE` to the call, so nothing else writes it, and a window
+// bounded by the first overwrite, a jump target or a control-flow instruction
+// keeps the peephole honest. Both backends share this analysis so the two
+// cannot fuse different shapes: `lower.cpp` parks the receiver and calls
+// `oskel_bound_call`, `wasm.cpp` calls the method helper with the receiver as a
+// parameter. Either way the call binds no closure -- `xs.push(i)` in a loop
+// allocated a cell and a closure per iteration.
+//
+// `jumpTargets` is `jumpTargetIndices(proto)`, passed in because both backends
+// compute it anyway.
+std::vector<int> fusedMemberCalls(const Bytecode& proto,
+                                  const std::unordered_set<std::size_t>& jumpTargets);
+
 struct LoweringError : std::exception {
   explicit LoweringError(std::string message) : message(std::move(message)) {}
   std::string message;
