@@ -2196,48 +2196,47 @@ void Compiler::compileStmt(const Stmt& stmt) {
   DepthGuard guard(*this);
   currentLine_ = stmt.line;
   currentCol_ = stmt.col;
-  std::visit(
-      Overloaded{
-          [&](const ExprStmt& s) {
-              checkDiscardedCall(*s.expr);
-              compileExpr(*s.expr);
-              freeReg();
-          },
-          [&](const LetStmt& s) { compileLet(s); },
-          [&](const FnDeclStmt& s) { compileFnDecl(s, stmt.line, stmt.col); },
-          [&](const StructDeclStmt& s) { compileStructDecl(s, stmt.line, stmt.col); },
-          // An enum is compile-time metadata: `registerEnumDecls` recorded its
-          // members before anything in the block was compiled, and every use is
-          // a `LOADK` of the folded integer. The declaration emits nothing.
-          [&](const EnumDeclStmt&) {},
-          // An annotation declaration is compile-time metadata too: the parser
-          // validated every use against it and nothing reaches the bytecode.
-          [&](const AnnotationDeclStmt&) {},
-          [&](const BlockStmt& s) {
-            pushScope();
-            compileBlockBody(s);
-            // A standalone block is a scope: its deferred blocks run on exit.
-            emitDeferredBlocks(scopes_.size());
-            popScope();
-          },
-          [&](const ReturnStmt& s) { compileReturn(s); },
-          [&](const IfStmt& s) { compileIf(s); },
-          [&](const WhileStmt& s) { compileWhile(s); },
-          [&](const DoWhileStmt& s) { compileDoWhile(s); },
-          [&](const ForStmt& s) { compileFor(s); },
-          [&](const ForInStmt& s) { compileForIn(s); },
-          [&](const SwitchStmt& s) { compileSwitch(s); },
-          [&](const BreakStmt&) { compileBreak(stmt); },
-          [&](const ContinueStmt&) { compileContinue(stmt); },
-          [&](const DeferStmt& s) { compileDefer(s); },
-          [&](const ImportStmt& s) { compileImport(s, stmt.line, stmt.col); },
-          [&](const ExternBlockStmt& s) { compileExternBlock(s, stmt.line, stmt.col); },
-          [&](const auto&) {
-            fail("this statement is not supported by the bytecode compiler yet (Phase 6)",
-                 stmt.line, stmt.col);
-          },
-      },
-      stmt.node);
+  std::visit(Overloaded{
+                 [&](const ExprStmt& s) {
+                   checkDiscardedCall(*s.expr);
+                   compileExpr(*s.expr);
+                   freeReg();
+                 },
+                 [&](const LetStmt& s) { compileLet(s); },
+                 [&](const FnDeclStmt& s) { compileFnDecl(s, stmt.line, stmt.col); },
+                 [&](const StructDeclStmt& s) { compileStructDecl(s, stmt.line, stmt.col); },
+                 // An enum is compile-time metadata: `registerEnumDecls` recorded its
+                 // members before anything in the block was compiled, and every use is
+                 // a `LOADK` of the folded integer. The declaration emits nothing.
+                 [&](const EnumDeclStmt&) {},
+                 // An annotation declaration is compile-time metadata too: the parser
+                 // validated every use against it and nothing reaches the bytecode.
+                 [&](const AnnotationDeclStmt&) {},
+                 [&](const BlockStmt& s) {
+                   pushScope();
+                   compileBlockBody(s);
+                   // A standalone block is a scope: its deferred blocks run on exit.
+                   emitDeferredBlocks(scopes_.size());
+                   popScope();
+                 },
+                 [&](const ReturnStmt& s) { compileReturn(s); },
+                 [&](const IfStmt& s) { compileIf(s); },
+                 [&](const WhileStmt& s) { compileWhile(s); },
+                 [&](const DoWhileStmt& s) { compileDoWhile(s); },
+                 [&](const ForStmt& s) { compileFor(s); },
+                 [&](const ForInStmt& s) { compileForIn(s); },
+                 [&](const SwitchStmt& s) { compileSwitch(s); },
+                 [&](const BreakStmt&) { compileBreak(stmt); },
+                 [&](const ContinueStmt&) { compileContinue(stmt); },
+                 [&](const DeferStmt& s) { compileDefer(s); },
+                 [&](const ImportStmt& s) { compileImport(s, stmt.line, stmt.col); },
+                 [&](const ExternBlockStmt& s) { compileExternBlock(s, stmt.line, stmt.col); },
+                 [&](const auto&) {
+                   fail("this statement is not supported by the bytecode compiler yet (Phase 6)",
+                        stmt.line, stmt.col);
+                 },
+             },
+             stmt.node);
 }
 
 void Compiler::compileLet(const LetStmt& s) {

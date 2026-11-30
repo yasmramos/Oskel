@@ -1326,8 +1326,7 @@ void testAnnotations() {
                      "default for annotation field");
   expectCompileError("@interface R { p: string; }\nfn f() { @R fn g() {} }\n",
                      "only allowed on a top-level");
-  expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n",
-                     "annotation must precede");
+  expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n", "annotation must precede");
   expectCompileError("@interface interface {}\n", "expected an annotation name");
   expectCompileError("@interface MustUse {}\n", "reserved annotation name");
 }

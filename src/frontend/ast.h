@@ -659,10 +659,10 @@ struct ExternBlockStmt {
   std::vector<FnDeclStmt> decls;   // each `fn ...;`, all `isNative`
 };
 
-using StmtNode = std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt,
-                              AnnotationDeclStmt, BlockStmt, IfStmt, WhileStmt, DoWhileStmt,
-                              ForStmt, ForInStmt, BreakStmt, ContinueStmt, ReturnStmt,
-                              ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
+using StmtNode =
+    std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt, AnnotationDeclStmt,
+                 BlockStmt, IfStmt, WhileStmt, DoWhileStmt, ForStmt, ForInStmt, BreakStmt,
+                 ContinueStmt, ReturnStmt, ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
 
 struct Stmt {
   StmtNode node;

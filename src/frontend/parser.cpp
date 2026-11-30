@@ -1122,14 +1122,14 @@ AttributeSet Parser::parseAttributes() {
       attributes.mustUse = true;
     } else if (annotationNames_.count(name.lexeme) != 0) {
       if (!atTopLevel_) {
-        throw CompileError{"annotation '@" + name.lexeme +
-                               "' is only allowed on a top-level declaration",
-                           name.line, name.col};
+        throw CompileError{
+            "annotation '@" + name.lexeme + "' is only allowed on a top-level declaration",
+            name.line, name.col};
       }
       for (const AnnotationUse& existing : attributes.annotations) {
         if (existing.name == name.lexeme) {
-          throw CompileError{"annotation '@" + name.lexeme + "' is applied twice",
-                             name.line, name.col};
+          throw CompileError{"annotation '@" + name.lexeme + "' is applied twice", name.line,
+                             name.col};
         }
       }
       AnnotationUse use;
@@ -1176,18 +1176,15 @@ StmtPtr Parser::parseAnnotationDecl() {
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
   if (name.lexeme == "MustUse") {
-    throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line,
-                       name.col};
+    throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line, name.col};
   }
   if (declaredAnnotations_.count(name.lexeme) != 0) {
-    throw CompileError{"annotation '" + name.lexeme + "' is already declared", name.line,
-                       name.col};
+    throw CompileError{"annotation '" + name.lexeme + "' is already declared", name.line, name.col};
   }
   if (declaredStructs_.count(name.lexeme) != 0 || structNames_.count(name.lexeme) != 0 ||
       declaredClasses_.count(name.lexeme) != 0 || classNames_.count(name.lexeme) != 0 ||
       declaredEnums_.count(name.lexeme) != 0 || enumNames_.count(name.lexeme) != 0) {
-    throw CompileError{"'" + name.lexeme + "' is already declared as a type", name.line,
-                       name.col};
+    throw CompileError{"'" + name.lexeme + "' is already declared as a type", name.line, name.col};
   }
   consume(Tok::LBrace, "expected '{' to start the annotation body");
 
@@ -1199,9 +1196,8 @@ StmtPtr Parser::parseAnnotationDecl() {
     if (match(Tok::Semicolon)) continue;
     const Token& field = consume(Tok::Ident, "expected an annotation field name");
     if (!seen.insert(field.lexeme).second) {
-      throw CompileError{
-          "duplicate field '" + field.lexeme + "' in annotation '" + decl.name + "'", field.line,
-          field.col};
+      throw CompileError{"duplicate field '" + field.lexeme + "' in annotation '" + decl.name + "'",
+                         field.line, field.col};
     }
     StructField entry;
     entry.name = field.lexeme;
@@ -1272,9 +1268,9 @@ void Parser::validateAnnotationUse(const AnnotationUse& use) const {
                          argument.line, argument.col};
     }
     if (!supplied.insert(argument.name).second) {
-      throw CompileError{"annotation '@" + use.name + "' supplies field '" + argument.name +
-                             "' twice",
-                         argument.line, argument.col};
+      throw CompileError{
+          "annotation '@" + use.name + "' supplies field '" + argument.name + "' twice",
+          argument.line, argument.col};
     }
     Value value;
     std::string reason;
@@ -1293,8 +1289,8 @@ void Parser::validateAnnotationUse(const AnnotationUse& use) const {
 }
 
 void Parser::checkAnnotationValue(const TypeRef& type, const Value& value,
-                                  const std::string& annotation, const std::string& field,
-                                  int line, int col) const {
+                                  const std::string& annotation, const std::string& field, int line,
+                                  int col) const {
   if (!type.isPresent() || type.name == "any") return;
   if (value.isNil() && type.nullable) return;
   auto fits = [&](const TypeRef& candidate) {
@@ -1355,8 +1351,8 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
       match(Tok::Semicolon);
     }
   }
-  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body), false,
-                  attributes.mustUse};
+  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body),
+                  false,       attributes.mustUse};
   decl.isAsync = isAsync;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
