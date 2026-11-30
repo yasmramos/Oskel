@@ -3762,6 +3762,68 @@ left open makes `close()` report BUSY.
 
 See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 
+### 12.28 Network addresses
+
+`std.net` is the **text** half of networking: parsing and formatting IPv4 and
+IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
+does no DNS lookup -- the standard library carries no socket, HTTP or TLS layer
+(BACKLOG §6 item 40), and a module that needed the host could not run on
+WebAssembly or on a bare-metal image.
+
+| Import | Binds |
+| --- | --- |
+| `import std.net;` | The namespace (`std.net.parseIPv4`). |
+| `import std.net.*;` | The members directly. |
+| `import std.net as net;` | The table under an alias. |
+| `import { parseIPv4, formatIPv4 } from std.net;` | Selected names. |
+
+An IPv4 address is an `int` in `0..4294967295` (the dotted quad read as one
+32-bit number) and an IPv6 address is an array of eight `int` groups in
+`0..65535`. No new runtime type is introduced, so an address compares, nests in
+a collection and prints with `str`.
+
+| Function | Description |
+| --- | --- |
+| `isIPv4(text)` / `parseIPv4(text)` / `formatIPv4(value)` | Dotted quad to `int` and back. A leading zero is rejected (`010` is not `8`). |
+| `isIPv6(text)` / `parseIPv6(text)` / `formatIPv6(groups)` | Eight groups; the parser accepts `::` and an embedded IPv4 tail, the formatter prints the RFC 5952 form. |
+| `isIP(text)` | Either family. |
+| `splitHostPort(text)` / `joinHostPort(host, port)` | `{host, port}` and back; an IPv6 host is bracketed when a port follows. |
+| `normalizeHost(text)` | Canonical host: addresses reformatted, a name lowercased with one trailing dot removed, brackets dropped. |
+| `prefixToMask(prefix)` / `maskToPrefix(mask)` | Netmask arithmetic; a non-contiguous mask is rejected. |
+| `networkOf(address, prefix)` / `broadcastOf(address, prefix)` | First and last address of the block. |
+| `addressCount(prefix)` / `hostCount(prefix)` | Addresses covered, and that count minus the network and broadcast address. |
+| `parseCIDR(text)` | `{network, prefix}`, with the address already masked. |
+| `contains(network, prefix, address)` | Membership; host bits in `network` are masked away. |
+| `isLoopback`, `isUnspecified`, `isPrivate`, `isLinkLocal`, `isMulticast` | RFC 1918/4193 and special-range tests over an IPv4 `int`. |
+| `defaultPort(scheme)` | `http`/`ws` 80, `https`/`wss` 443, `ftp` 21, `ssh`/`sftp` 22, `smtp` 25, `dns` 53, `imap` 143, `pop3` 110; `nil` otherwise. |
+
+```oskl
+import std.net.*;
+
+let address = parseIPv4("192.168.1.130");
+print(formatIPv4(networkOf(address, 24)));   // "192.168.1.0"
+print(formatIPv4(broadcastOf(address, 24))); // "192.168.1.255"
+print(isPrivate(address), hostCount(24));    // true 254
+
+let pair = splitHostPort("[::1]:8080");
+print(pair.host, pair.port);                 // "::1" 8080
+print(joinHostPort("::1", 8080));            // "[::1]:8080"
+print(formatIPv6(parseIPv6("2001:db8:0:0:0:0:0:1"))); // "2001:db8::1"
+```
+
+`formatIPv6` follows RFC 5952: lowercase, no leading zeros, and the longest run
+of two or more zero groups (the leftmost on a tie) replaced by `::`. An
+IPv4-mapped address therefore prints in hex groups (`::ffff:c000:201`), which
+names the same address; `parseIPv6` accepts both spellings. `hostCount` treats
+`/31` and `/32` as having no usable host, which is the classic definition and
+not RFC 3021's point-to-point special case.
+
+`std.url` (§12.22) keeps a URL as a map and owns the RFC 3986 half;
+`defaultPort` is the bridge, so a URL with no explicit port can be completed
+with the scheme's default. The module is pure Oskel over arrays, strings,
+loops, closures and the arithmetic/bitwise operators, so the VM,
+`oskel build` and WebAssembly produce the same text.
+
 ---
 
 ## 13. Errors and diagnostics
