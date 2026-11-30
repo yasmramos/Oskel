@@ -1329,6 +1329,8 @@ void testAnnotations() {
   expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n", "annotation must precede");
   expectCompileError("@interface interface {}\n", "expected an annotation name");
   expectCompileError("@interface MustUse {}\n", "reserved annotation name");
+  expectCompileError("@interface R {}\ninterface R {}\n", "already declared as an annotation");
+  expectCompileError("interface R {}\n@interface R {}\n", "already declared as a type");
 }
 
 void testTypeMismatchErrors() {
