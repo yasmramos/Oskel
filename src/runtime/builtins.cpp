@@ -1877,8 +1877,7 @@ void registerBuiltins(Runtime& in) {
     }
     std::uint64_t address = 0;
     for (int i = 0; i < 8; ++i) {
-      address |= static_cast<std::uint64_t>(
-                     static_cast<unsigned char>(pointer.bytes[offset + i]))
+      address |= static_cast<std::uint64_t>(static_cast<unsigned char>(pointer.bytes[offset + i]))
                  << (8 * i);
     }
     if (address == 0) {

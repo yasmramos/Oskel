@@ -16482,10 +16482,9 @@ void emitCstrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
 // raw by design: the pointer is a C address the program already owns, as in an
 // SDL event union, and the builtin is the only place that dereferences it.
 void emitCstrAtBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
-                       CodeGen::Label fail, const DataBlob& msgArgc,
-                       const DataBlob& msgType, const DataBlob& msgFreed,
-                       const DataBlob& msgNeeds, const DataBlob& msgOffsetType,
-                       const DataBlob& msgRange) {
+                       CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgType,
+                       const DataBlob& msgFreed, const DataBlob& msgNeeds,
+                       const DataBlob& msgOffsetType, const DataBlob& msgRange) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label offsetOk = cg.newLabel();
   CodeGen::Label hasBytes = cg.newLabel();
@@ -19182,9 +19181,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                     msgBufferType, msgBufferNegative, msgOom);
   emitCstrBuiltin(cg, handles.cstrBuiltin, strNew, ptrTextLen, fail, msgCstrArgc,
                   msgCstrType, msgCstrFreed);
-  emitCstrAtBuiltin(cg, handles.cstrAtBuiltin, strNew, fail, msgCstrAtArgc,
-                    msgCstrAtType, msgCstrAtFreed, msgCstrAtNeeds,
-                    msgCstrAtOffsetType, msgCstrAtRange);
+  emitCstrAtBuiltin(cg, handles.cstrAtBuiltin, strNew, fail, msgCstrAtArgc, msgCstrAtType,
+                    msgCstrAtFreed, msgCstrAtNeeds, msgCstrAtOffsetType, msgCstrAtRange);
   emitByteLenBuiltin(cg, handles.byteLenBuiltin, fail, msgByteLenArgc, msgByteLenType,
                      msgByteLenFreed);
   emitLoadByteBuiltin(cg, handles.loadByteBuiltin, fail, msgLoadArgc, msgLoadType,
