@@ -25,6 +25,11 @@ async fn main(): void {
   let c = task(3);
   assertEq(await c, 30);
   assertEq(await c, 30);
+  // The runtime tag survives an `any` erasure; the private fields are not
+  // reachable through the ordinary member path.
+  let erased: any = c;
+  assertEq(type(erased), "Future");
+  assertEq(erased.state, nil);
   for line in log {
     print(line);
   }

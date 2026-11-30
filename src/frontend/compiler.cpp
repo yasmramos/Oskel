@@ -309,6 +309,8 @@ bool stmtContainsSuspension(const Stmt& stmt) {
 constexpr const char* kAsyncSpawn = "__oskel_async_spawn";
 constexpr const char* kAsyncAwait = "__oskel_async_await";
 constexpr const char* kAsyncDrain = "__oskel_async_drain";
+constexpr const char* kAsyncFinish = "__oskel_async_finish";
+constexpr const char* kAsyncAwaited = "__oskel_async_awaited";
 constexpr const char* kAsyncYield = "__oskel_async_yield";
 
 // Registers the splitter reserves at the bottom of a suspending step frame
@@ -318,12 +320,45 @@ constexpr int kAsyncScratchCount = 8;
 
 const char* kAsyncPreludeSource = R"OSKEL(
 var __oskel_async_ready = [];
+var __oskel_async_tasks = [];
+var __oskel_async_rejected = [];
+var __oskel_async_next_id = 0;
+
+fn __oskel_async_get(future, key) {
+  return future.get("$" + key);
+}
+
+fn __oskel_async_set(future, key, value) {
+  future.set("$" + key, value);
+}
+
+fn __oskel_async_track_rejection(future) {
+  if (__oskel_async_get(future, "handled") != true) {
+    __oskel_async_set(future, "handled", false);
+    __oskel_async_rejected.push(future);
+  }
+}
+
+fn __oskel_async_untrack_task(task) {
+  if (task == nil) {
+    return;
+  }
+  var i = 0;
+  while (i < __oskel_async_tasks.length) {
+    if (__oskel_async_tasks[i]["id"] == task["id"]) {
+      __oskel_async_tasks.removeAt(i);
+    } else {
+      i = i + 1;
+    }
+  }
+}
 
 fn __oskel_async_settle(future, value) {
-  future["state"] = "fulfilled";
-  future["value"] = value;
-  future["error"] = nil;
-  let waiters = future["waiters"];
+  __oskel_async_set(future, "state", "fulfilled");
+  __oskel_async_set(future, "value", value);
+  __oskel_async_set(future, "error", nil);
+  __oskel_async_untrack_task(__oskel_async_get(future, "task"));
+  let waiters = __oskel_async_get(future, "waiters");
   if (waiters != nil) {
     for waiter in waiters {
       waiter["waiting"] = false;
@@ -331,14 +366,21 @@ fn __oskel_async_settle(future, value) {
       __oskel_async_ready.push(waiter);
     }
     waiters.clear();
+  }
+  // An async body that returns an error value is a rejection the caller must
+  // observe; a fire-and-forget task that settles with one is reported at the
+  // end of the script. Awaited futures were marked handled before the read.
+  if (isError(value)) {
+    __oskel_async_track_rejection(future);
   }
 }
 
 fn __oskel_async_reject(future, err) {
-  future["state"] = "rejected";
-  future["value"] = nil;
-  future["error"] = err;
-  let waiters = future["waiters"];
+  __oskel_async_set(future, "state", "rejected");
+  __oskel_async_set(future, "value", nil);
+  __oskel_async_set(future, "error", err);
+  __oskel_async_untrack_task(__oskel_async_get(future, "task"));
+  let waiters = __oskel_async_get(future, "waiters");
   if (waiters != nil) {
     for waiter in waiters {
       waiter["waiting"] = false;
@@ -347,11 +389,12 @@ fn __oskel_async_reject(future, err) {
     }
     waiters.clear();
   }
+  __oskel_async_track_rejection(future);
 }
 
 fn __oskel_async_step(task) {
   let future = task["future"];
-  if (future["state"] != "pending") {
+  if (__oskel_async_get(future, "state") != "pending") {
     return;
   }
   task["running"] = true;
@@ -373,13 +416,13 @@ fn __oskel_async_step(task) {
     let waiting = status["future"];
     if (waiting == nil) {
       __oskel_async_reject(future, error("async task suspended without a Future"));
-    } else if (waiting["state"] != "pending") {
+    } else if (__oskel_async_get(waiting, "state") != "pending") {
       task["waiting"] = false;
       task["enqueued"] = true;
       __oskel_async_ready.push(task);
     } else {
       task["waiting"] = true;
-      waiting["waiters"].push(task);
+      __oskel_async_get(waiting, "waiters").push(task);
     }
   }
 }
@@ -388,10 +431,10 @@ fn __oskel_async_spawn(future) {
   if (future == nil) {
     panic(error("spawn expects a Future"));
   }
-  if (future["state"] != "pending") {
+  if (__oskel_async_get(future, "state") != "pending") {
     return future;
   }
-  let task = future["task"];
+  let task = __oskel_async_get(future, "task");
   if (task == nil) {
     panic(error("spawn expects a Future created by an async function"));
   }
@@ -416,15 +459,44 @@ fn __oskel_async_drain() {
   }
 }
 
+fn __oskel_async_awaited(future) {
+  if (future != nil) {
+    __oskel_async_set(future, "handled", true);
+  }
+}
+
+fn __oskel_async_finish() {
+  __oskel_async_drain();
+  for task in __oskel_async_tasks {
+    if (task["waiting"] == true) {
+      let future = task["future"];
+      if (__oskel_async_get(future, "state") == "pending") {
+        panic(error("async deadlock: task '" + str(task["name"]) +
+                   "' is waiting on a pending Future that cannot run"));
+      }
+    }
+  }
+  for future in __oskel_async_rejected {
+    if (__oskel_async_get(future, "handled") != true) {
+      var err = __oskel_async_get(future, "error");
+      if (err == nil) {
+        err = __oskel_async_get(future, "value");
+      }
+      panic(error("async: unhandled rejection: " + str(err)));
+    }
+  }
+}
+
 fn __oskel_async_await(future) {
   if (future == nil) {
     panic(error("await expects a Future"));
   }
-  if (future["state"] == "pending") {
+  __oskel_async_set(future, "handled", true);
+  if (__oskel_async_get(future, "state") == "pending") {
     __oskel_async_spawn(future);
     __oskel_async_drain();
   }
-  if (future["state"] == "pending") {
+  if (__oskel_async_get(future, "state") == "pending") {
     panic(error("async deadlock: await on a pending Future that cannot run"));
   }
   return future;
@@ -1748,7 +1820,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // `async fn main` needs no top-level `await` (PHASE 11.2.2). The helpers are
   // global, so a module may have emitted them for this chunk.
   if (asyncPrelude_ || asyncPreludeEmitted_) {
-    compileHelperCall(kAsyncDrain, {}, currentLine_, currentCol_);
+    compileHelperCall(kAsyncFinish, {}, currentLine_, currentCol_);
   }
   emit(OpCode::HALT);
 
@@ -3738,15 +3810,18 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   // future and the task frame and returns the future without running the body.
   std::vector<MapEntry> futureEntries;
   futureEntries.push_back(entry("$future", literal(Value(true))));
-  futureEntries.push_back(entry("state", literal(Value(std::string("pending")))));
-  futureEntries.push_back(entry("value", literal(Value())));
-  futureEntries.push_back(entry("error", literal(Value())));
-  futureEntries.push_back(entry("waiters", makeExpr(ArrayExpr{}, line, col)));
+  futureEntries.push_back(entry("$state", literal(Value(std::string("pending")))));
+  futureEntries.push_back(entry("$value", literal(Value())));
+  futureEntries.push_back(entry("$error", literal(Value())));
+  futureEntries.push_back(entry("$waiters", makeExpr(ArrayExpr{}, line, col)));
+  futureEntries.push_back(entry("$handled", literal(Value(false))));
 
   std::vector<ExprPtr> args;
   for (const Param& param : params) args.push_back(variable(param.name));
   std::vector<MapEntry> taskEntries;
   taskEntries.push_back(entry("future", variable("$future")));
+  taskEntries.push_back(entry("name", literal(Value(name))));
+  taskEntries.push_back(entry("id", literal(Value(static_cast<int64_t>(0)))));
   taskEntries.push_back(entry("step", variable("$asyncStep")));
   taskEntries.push_back(entry("pc", literal(Value(static_cast<int64_t>(0)))));
   taskEntries.push_back(entry("args", makeExpr(ArrayExpr{std::move(args)}, line, col)));
@@ -3765,12 +3840,37 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   factoryStatements.push_back(makeStmt(
       LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col), Tok::Let},
       line, col));
+  ExprPtr taskId =
+      makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
+  factoryStatements.push_back(makeStmt(
+      ExprStmt{makeExpr(
+          AssignExpr{std::move(taskId), Tok::Eq, variable("__oskel_async_next_id"), line, col},
+          line, col)},
+      line, col));
+  ExprPtr nextId = makeExpr(BinaryExpr{variable("__oskel_async_next_id"), Tok::Plus,
+                                       literal(Value(static_cast<int64_t>(1))), line, col},
+                            line, col);
+  factoryStatements.push_back(makeStmt(
+      ExprStmt{makeExpr(
+          AssignExpr{variable("__oskel_async_next_id"), Tok::Eq, std::move(nextId), line, col},
+          line, col)},
+      line, col));
+  ExprPtr trackTask =
+      makeExpr(MemberExpr{variable("__oskel_async_tasks"), "push", false}, line, col);
+  factoryStatements.push_back(
+      makeStmt(ExprStmt{makeExpr(CallExpr{std::move(trackTask), {variable("$task")}}, line, col)},
+               line, col));
   ExprPtr target =
-      makeExpr(IndexExpr{variable("$future"), literal(Value(std::string("task")))}, line, col);
+      makeExpr(IndexExpr{variable("$future"), literal(Value(std::string("$task")))}, line, col);
   factoryStatements.push_back(makeStmt(
       ExprStmt{makeExpr(AssignExpr{std::move(target), Tok::Eq, variable("$task"), line, col}, line,
                         col)},
       line, col));
+  ExprPtr setClass = makeExpr(CallExpr{variable("$setClass"),
+                                       {variable("$future"), literal(Value(std::string("Future"))),
+                                        makeExpr(MapExpr{}, line, col)}},
+                              line, col);
+  factoryStatements.push_back(makeStmt(ExprStmt{std::move(setClass)}, line, col));
   ExprPtr spawnCall = makeExpr(CallExpr{variable(kAsyncSpawn), {variable("$future")}}, line, col);
   factoryStatements.push_back(makeStmt(ExprStmt{std::move(spawnCall)}, line, col));
   factoryStatements.push_back(makeStmt(ReturnStmt{variable("$future")}, line, col));
@@ -4863,6 +4963,7 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   int future = compileExpr(*awaited.operand);
+  compileHelperCall(kAsyncAwaited, {future}, line, col);
   // The operand's own register is the result, like `a!!`: the caller (a call
   // argument list, an assignment) expects the expression to leave its value in
   // the register it reserved, and reusing it keeps the arguments contiguous.
@@ -4875,7 +4976,7 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
     int rejected = allocReg();
     emit(OpCode::LOADK, rejected, addConstant(Value("rejected")));
     int isRejected = allocReg();
-    emit(OpCode::GETTABLE, state, future, -addString("state") - 1);
+    emit(OpCode::GETTABLE, state, future, -addString("$state") - 1);
     emit(OpCode::EQ, isFulfilled, state, fulfilled);
     emit(OpCode::EQ, isRejected, state, rejected);
     int toFulfilled = emitJump(OpCode::JMP_IF_TRUE, isFulfilled);
@@ -4884,11 +4985,11 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
     patchJump(toFulfilled, currentOffset());
     // The map is dead on this path after the read, so the payload replaces it
     // in place; the rejected path below still sees the map.
-    emit(OpCode::GETTABLE, future, future, -addString("value") - 1);
+    emit(OpCode::GETTABLE, future, future, -addString("$value") - 1);
     int endJump = emitJump(OpCode::JMP);
     patchJump(toRejected, currentOffset());
     int error = allocReg();
-    emit(OpCode::GETTABLE, error, future, -addString("error") - 1);
+    emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
     emit(OpCode::LOADK, future, addConstant(Value()));
     compileHelperCall("panic", {error}, line, col);
     freeReg();
@@ -4907,18 +5008,18 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   emit(OpCode::LOADK, rejected, addConstant(Value("rejected")));
   int isRejected = allocReg();
   const int stateStart = currentOffset();
-  emit(OpCode::GETTABLE, state, future, -addString("state") - 1);
+  emit(OpCode::GETTABLE, state, future, -addString("$state") - 1);
   emit(OpCode::EQ, isFulfilled, state, fulfilled);
   emit(OpCode::EQ, isRejected, state, rejected);
   int checkRejected = emitJump(OpCode::JMP_IF_FALSE, isFulfilled);
   // The map is dead on this path after the read, so the payload replaces it in
   // place; the rejected path below still sees the map.
-  emit(OpCode::GETTABLE, future, future, -addString("value") - 1);
+  emit(OpCode::GETTABLE, future, future, -addString("$value") - 1);
   int endJump = emitJump(OpCode::JMP);
   patchJump(checkRejected, currentOffset());
   int pending = emitJump(OpCode::JMP_IF_FALSE, isRejected);
   int error = allocReg();
-  emit(OpCode::GETTABLE, error, future, -addString("error") - 1);
+  emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
   emit(OpCode::LOADK, future, addConstant(Value()));
   compileHelperCall("panic", {error}, line, col);
   patchJump(pending, currentOffset());
@@ -5048,15 +5149,15 @@ void Compiler::emitAsyncDispatch(int line, int col) {
       emit(OpCode::LOADK, point.resultReg, addConstant(Value()));
     } else {
       emit(OpCode::GETTABLE, tmpReg, frameReg, -addString("awaiting") - 1);
-      emit(OpCode::GETTABLE, stateReg, tmpReg, -addString("state") - 1);
+      emit(OpCode::GETTABLE, stateReg, tmpReg, -addString("$state") - 1);
       emit(OpCode::LOADK, eqReg, addConstant(Value("fulfilled")));
       emit(OpCode::EQ, eqReg, stateReg, eqReg);
       int rejected = emitJump(OpCode::JMP_IF_FALSE, eqReg);
-      emit(OpCode::GETTABLE, point.resultReg, tmpReg, -addString("value") - 1);
+      emit(OpCode::GETTABLE, point.resultReg, tmpReg, -addString("$value") - 1);
       int done = emitJump(OpCode::JMP);
       patchJump(rejected, currentOffset());
       int error = allocReg();
-      emit(OpCode::GETTABLE, error, tmpReg, -addString("error") - 1);
+      emit(OpCode::GETTABLE, error, tmpReg, -addString("$error") - 1);
       compileHelperCall("panic", {error}, point.line, point.col);
       freeReg(2);
       patchJump(done, currentOffset());

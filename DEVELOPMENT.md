@@ -2523,28 +2523,36 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `tests/71_async_suspend_b.oskl` the loop, `switch`, `defer`, `try`, ternary
   and capture shapes on the VM, the AOT binary and the WASM module.
 - **Representation.** A future is an ordinary map built with the opcodes the
-  language already has: `{ "$future": true, state: "pending", value: nil,
-  error: nil, task: <task frame>, waiters: [] }`. The factory fills it, the
-  generated step returns `{ kind: "done", value: <payload> }` or
-  `{ kind: "failed", error: <error> }`, and `compileMakeStatus` builds that
-  status map. `compileAwait` reads the future with
-  `GETTABLE`/`EQ`/`JMP_IF_FALSE`/`JMP` and calls the scheduler helper when the
-  state is `"pending"`. No opcode, no builtin and no runtime tag is added, so
-  the VM, the AOT backend and the WASM backend share one implementation by
-  construction. The scheduler itself is ordinary Oskel emitted by
-  `compileAsyncPrelude` once per compilation session (the helpers are globals):
-  a ready array,
-  `__oskel_async_spawn`, `__oskel_async_drain`, `__oskel_async_await`,
-  `__oskel_async_yield`, `__oskel_async_step`, `__oskel_async_settle`,
-  `__oskel_async_reject`. A task frame carries `pc` (the resume point),
-  `regs` and `locals` (the spill), `awaiting` (the future it suspended on),
-  `done`, `enqueued`, `running` and `waiting`. A program with no async code
-  emits none of them, so its image stays byte-for-byte identical.
-- **Opaque at compile time (11.2.1).** The compiler rejects indexing, slicing,
-  iteration and member access (read or write) on a `Future`-typed value, so the
-  `state`/`value`/`error` protocol is not user-visible through a typed binding,
-  a parameter or a local alias. A value erased to `any` can still reach the map;
-  the runtime tag that closes that hole is PHASE 11.2.5.
+  language already has: `{ "$future": true, "$state": "pending", "$value": nil,
+  "$error": nil, "$task": <task frame>, "$waiters": [], "$handled": false }`.
+  The factory fills it, the generated step returns
+  `{ kind: "done", value: <payload> }` or `{ kind: "failed", error: <error> }`,
+  and `compileMakeStatus` builds that status map. `compileAwait` reads the
+  future with `GETTABLE`/`EQ`/`JMP_IF_FALSE`/`JMP` and calls the scheduler
+  helper when the state is `"pending"`. The private `$`-prefixed names keep the
+  protocol out of the ordinary member namespace; the scheduler reaches them
+  through `__oskel_async_get`/`__oskel_async_set`, which use the map accessors.
+  The factory tags the map with `$setClass(future, "Future", {})` (11.2.5), so
+  `type(future)` is `"Future"` and indexing it fails like any class instance.
+  No opcode is added, so the VM, the AOT backend and the WASM backend share one
+  implementation by construction. The scheduler itself is ordinary Oskel
+  emitted by `compileAsyncPrelude` once per compilation session (the helpers
+  are globals): a ready array, `__oskel_async_spawn`, `__oskel_async_drain`,
+  `__oskel_async_await`, `__oskel_async_yield`, `__oskel_async_step`,
+  `__oskel_async_settle`, `__oskel_async_reject`, plus the 11.2.4b
+  `__oskel_async_finish`, `__oskel_async_awaited` and the task/rejection
+  registries. A task frame carries `pc` (the resume point), `regs` and `locals`
+  (the spill), `awaiting` (the future it suspended on), `done`, `enqueued`,
+  `running` and `waiting`. A program with no async code emits none of them, so
+  its image stays byte-for-byte identical.
+- **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
+  rejects indexing, slicing, iteration and member access (read or write) on a
+  `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
+  user-visible through a typed binding, a parameter or a local alias. The
+  factory also tags the map as class `Future`, so `type(f)` is `"Future"` and
+  an `any`-erased value cannot index it; its ordinary member names (`state`,
+  `value`, `error`) are absent, so they read as nil. The scheduler's private
+  accessors are the only normal path to the `$`-prefixed fields.
 - **Typing.** `Future` joins the built-in type vocabulary. A call to an async
   function returns `Future`, so `let f: Future = f();` type-checks and
   `let n: int = await f();` checks the payload. `await` is a parser error
@@ -2595,11 +2603,12 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   task and `yield()` requeues it, so the ready tasks interleave; loops,
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
   `await` landed in 11.2.4a; there is no separate `join`, no promise chaining
-  (`then`), no async lambda and no cancellation; 11.2.4b adds the deadlock and
-  unhandled-rejection diagnostics, and 11.2.5 the runtime tag. `type(future)`
-  still says `"map"`, because the representation is a map and the type checker
-  erases `Future`; a value erased to `any` can still be passed to code
-  expecting a map, the deliberate trade-off of not adding a runtime tag.
+  (`then`), no async lambda, no cancellation and no async timers/I/O. 11.2.4b
+  reports a deadlock when the ready queue empties with a task still waiting, and
+  reports an unhandled rejection when a future settles with an error and is
+  never awaited. 11.2.5 tags the future map as class `Future`: `type(future)` is
+  `"Future"`, indexing it is rejected on all three engines, and the ordinary
+  `state`/`value`/`error` members are absent.
 
 ### Post-1.0 — UI library
 
@@ -2705,7 +2714,7 @@ Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalli
 Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E` and 6.7.5 `@MustUse` done)
 Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no inheritance, no new opcode, and identical on the VM and the AOT backend)
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
-Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics and 11.2.5 runtime tag not started)
+Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2: ✅ completed (`interface`/`trait`, `class ... implements`, and imported interfaces; see the section above)
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
@@ -2778,7 +2787,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches) plus the PHASE 11.2.4a top-level `await`; 11.2.4b (deadlock/unhandled-rejection diagnostics) and 11.2.5 (runtime tag) are not implemented. |
+| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag; cancellation and async timers/I/O remain optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static

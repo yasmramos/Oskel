@@ -433,6 +433,7 @@ struct CollectionEnv {
   const DataBlob* msgBadAssign;
   const DataBlob* msgBadField;
   const DataBlob* msgNoField;
+  const DataBlob* msgClassIndex;
   const DataBlob* msgBadIn;
   const DataBlob* msgMapMembershipKey;
   const DataBlob* msgStringMembershipOperand;
@@ -8485,6 +8486,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label failArrayType = cg.newLabel();
   CodeGen::Label failStrType = cg.newLabel();
   CodeGen::Label failMapType = cg.newLabel();
+  CodeGen::Label failClassIndex = cg.newLabel();
   CodeGen::Label failArrRange = cg.newLabel();
   CodeGen::Label failStrRange = cg.newLabel();
   CodeGen::Label failIndex = cg.newLabel();
@@ -8570,6 +8572,9 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.bind(map);
   cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
   cg.jcc(Jcc::Ne, failMapType);
+  cg.movFromMem(R8, R12, kTableClassNameOffset);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Ne, failClassIndex);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, Rbp, -32);
   cg.callLabel(env.mapFind);
@@ -8598,6 +8603,8 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   emitFailCall(cg, env.fail, *env.msgStringIndexType);
   cg.bind(failMapType);
   emitFailCall(cg, env.fail, *env.msgMapKeyType);
+  cg.bind(failClassIndex);
+  emitFailCall(cg, env.fail, *env.msgClassIndex);
   cg.bind(failArrRange);
   cg.movFromMem(Rax, Rbp, -32);     // the index as written, like normalizeIndex
   emitFailParts(cg, gMsgText.failDynamic, gMsgText.sbNew, gMsgText.sbAppend,
@@ -8639,6 +8646,7 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label failArrType = cg.newLabel();
   CodeGen::Label failMapType = cg.newLabel();
+  CodeGen::Label failClassIndex = cg.newLabel();
   CodeGen::Label failImmutable = cg.newLabel();
   CodeGen::Label failAssign = cg.newLabel();
 
@@ -8710,6 +8718,9 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.bind(map);
   cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
   cg.jcc(Jcc::Ne, failMapType);
+  cg.movFromMem(R8, R12, kTableClassNameOffset);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Ne, failClassIndex);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, Rbp, -32);
   cg.callLabel(env.mapFind);
@@ -8764,6 +8775,8 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   emitFailCall(cg, env.fail, *env.msgArrayIndexType);
   cg.bind(failMapType);
   emitFailCall(cg, env.fail, *env.msgMapKeyType);
+  cg.bind(failClassIndex);
+  emitFailCall(cg, env.fail, *env.msgClassIndex);
   cg.bind(failImmutable);
   emitFailCall(cg, env.fail, *env.msgImmutable);
   cg.bind(failAssign);
@@ -18107,6 +18120,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgBadAssign = addText("cannot assign to an index of a value of type");
   DataBlob msgBadField = addText("cannot set a field on a value of type");
   DataBlob msgNoField = addText("class instance has no such field");
+  DataBlob msgClassIndex = addText("cannot index a class instance; use .field");
   DataBlob msgBadIn = addText("operator 'in' is not supported for");
   DataBlob msgMapMembershipKey = addText("map membership requires a string key");
   DataBlob msgStringMembershipOperand = addText("string membership requires a string operand");
@@ -18753,6 +18767,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   env.msgBadAssign = &msgBadAssign;
   env.msgBadField = &msgBadField;
   env.msgNoField = &msgNoField;
+  env.msgClassIndex = &msgClassIndex;
   env.msgBadIn = &msgBadIn;
   env.msgMapMembershipKey = &msgMapMembershipKey;
   env.msgStringMembershipOperand = &msgStringMembershipOperand;

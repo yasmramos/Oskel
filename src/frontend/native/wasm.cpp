@@ -880,9 +880,8 @@ struct Runtime {
                 sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0,
                 sCannotSetField = 0, sNoField = 0, sCannotSlice = 0, sSliceStartInt = 0,
                 sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
-  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0,
-                sArrayRange = 0, sMapMembership = 0, sStringMembership = 0,
-                sCannotAssignIndex = 0;
+  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sArrayRange = 0,
+                sMapMembership = 0, sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
                 sTrimEnd = 0, sSplit = 0, sLines = 0, sReplace = 0,
                 sReplaceFirst = 0, sStartsWith = 0, sEndsWith = 0,
@@ -1144,6 +1143,7 @@ struct Runtime {
     sSliceStepZero = pool.addString("slice step must not be zero");
     sArrayIndexInt = pool.addString("array index must be an integer");
     sMapKeyString = pool.addString("map keys must be strings");
+    sClassIndex = pool.addString("cannot index a class instance; use .field");
     sStringIndexInt = pool.addString("string index must be an integer");
     sArrayRange = pool.addString("array index out of range");
     sMapMembership = pool.addString("map membership requires a string key");
@@ -11606,6 +11606,15 @@ std::uint32_t Runtime::emitIndexGet() {
   f.end();
   f.lget(1);
   f.i32WrapI64();
+  f.i64Load(kMapClassNameOffset);
+  f.i32WrapI64();
+  f.i32c(0);
+  f.i32Ne();
+  f.if_();
+  emitFailStatic(f, sClassIndex);
+  f.end();
+  f.lget(1);
+  f.i32WrapI64();
   f.lget(3);
   f.i32WrapI64();
   f.call(mapGet);
@@ -11748,6 +11757,15 @@ std::uint32_t Runtime::emitIndexSet() {
   f.i32Eqz();
   f.if_();
   emitFailStatic(f, sMapKeyString);
+  f.end();
+  f.lget(1);
+  f.i32WrapI64();
+  f.i64Load(kMapClassNameOffset);
+  f.i32WrapI64();
+  f.i32c(0);
+  f.i32Ne();
+  f.if_();
+  emitFailStatic(f, sClassIndex);
   f.end();
   f.lget(1);
   f.i32WrapI64();

@@ -39,6 +39,30 @@ may change between minor versions.
   longer leaks into a nested body). `tests/72_async_top_level.oskl`,
   `tests/native_build_async_top_level.oskl` (VM/AOT/WASM) and
   `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.10.
+- **Deadlock and unhandled-rejection diagnostics (PHASE 11.2.4b).** The
+  generated scheduler now tracks live tasks and rejected futures. When the
+  ready queue empties, `__oskel_async_finish` scans the task registry: a task
+  still waiting on a pending future reports `async deadlock: task '<name>' is
+  waiting on a pending Future that cannot run` instead of hanging, and a future
+  that settled with an error and was never awaited reports
+  `async: unhandled rejection: <err>`. `await` marks a future handled before it
+  reads the payload, so a handled rejection stays quiet. Covered by
+  `tests/errors/async_deadlock.oskl`,
+  `tests/errors/async_unhandled_rejection.oskl` and
+  `tests/71_async_errors.oskl`.
+
+- **Runtime `Future` tag (PHASE 11.2.5).** The future factory tags the map as
+  class `Future`, so `type(f)` is `"Future"` even after the static type is
+  erased to `any`. The protocol fields moved to private `$state`/`$value`/
+  `$error`/`$task`/`$waiters`/`$handled` keys; the scheduler reaches them
+  through `__oskel_async_get`/`__oskel_async_set` and `compileAwait` uses the
+  constant keys, while ordinary `state`/`value`/`error` members are absent.
+  Indexing a tagged future is rejected as a class-instance error on the VM,
+  the AOT binary and WASM; the AOT and WASM index helpers now check the
+  class-name word, closing a parity gap for every class instance. Covered by
+  `tests/71_async_errors.oskl`, the VM/AOT/WASM scheduler fixture and
+  `tests/errors/async_future_any_index.oskl`.
+
 - **SQLite3 (`std.sqlite`).** A `Database`/`Statement` wrapper over the C
   API: positional `?` parameters, `exec`/`run`/`query`, transactions,
   step-by-step statements, and TEXT/NULL/BLOB round trips. The C declarations
@@ -247,8 +271,10 @@ may change between minor versions.
   value are compile errors, so user code cannot read or forge the
   `state`/`value`/`error` protocol that `await` owns. A local alias, a
   parameter and a returned future keep the type. A future is still a map at run
-  time, so a value erased to `any` can bypass the check until PHASE 11.2.5 adds
-  a runtime tag. `tests/errors/async_future_*.oskl` pin every rejected form.
+  time, but PHASE 11.2.5 tags it as class `Future` and moves the protocol to
+  private `$`-prefixed keys, so an `any`-erased value cannot index it and has no
+  ordinary `state`/`value`/`error` members. `tests/errors/async_future_*.oskl`
+  pin every rejected form.
 - **`oskel build` map lookups are O(1) (BACKLOG §6 item 6).** The AOT map kept
   an insertion-ordered entries array and `mapFind` scanned it, so a loop over a
   large map was O(n²) where the VM used an `unordered_map`. The map header now
