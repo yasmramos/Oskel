@@ -14115,7 +14115,31 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "panic") {
     arityBetween(0, 1);
-    failMaybeArg(0, sPanic);
+    // `panic` reports the argument's text like the VM's `Value::toString()`: a
+    // string is its bytes, an error value is its message. `failMaybeArg` only
+    // understood a string, so `panic(error("..."))` printed "panic".
+    f.lget(1);
+    f.i32c(1);
+    f.i32GeS();
+    f.if_();
+    {
+      std::uint32_t msg = f.addLocal(kI32);
+      argTag(0);
+      argPayload(0);
+      f.call(toStr);
+      f.lset(msg);
+      f.lget(msg);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(msg);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.call(fail);
+      f.unreachable();
+    }
+    f.else_();
+    emitFailStatic(f, sPanic);
+    f.end();
     retNil();
     return index;
   }
