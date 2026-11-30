@@ -137,7 +137,8 @@ static std::string randomExpr(Rng& rng, int depth) {
     }
   }
   const int choice = rng.below(10);
-  if (choice == 0) return "(-" + randomExpr(rng, depth - 1) + ")";
+  // The space keeps a generated `-(-10)` from spelling the `--` token.
+  if (choice == 0) return "(- " + randomExpr(rng, depth - 1) + ")";
   if (choice == 1) return "(~" + randomExpr(rng, depth - 1) + ")";
   static const char* ops[] = {"+", "-", "*", "&", "|", "^"};
   const char* op = ops[rng.below(6)];

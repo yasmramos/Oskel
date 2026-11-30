@@ -1,0 +1,3 @@
+// expect-exit: 65
+// `++`/`--` need a variable, index or member target.
+++1;

@@ -557,9 +557,11 @@ class Lexer {
         if (c1 == '.') return make(Tok::DotDot, 2);
         return make(Tok::Dot, 1);
       case '+':
+        if (c1 == '+') return make(Tok::PlusPlus, 2);
         if (c1 == '=') return make(Tok::PlusEq, 2);
         return make(Tok::Plus, 1);
       case '-':
+        if (c1 == '-') return make(Tok::MinusMinus, 2);
         if (c1 == '=') return make(Tok::MinusEq, 2);
         return make(Tok::Minus, 1);
       case '*':

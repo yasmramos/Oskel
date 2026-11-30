@@ -232,12 +232,16 @@ struct AssignExpr {
   // parse time, so evaluators never need to re-check it at runtime.
   ExprPtr target;
   Tok op = Tok::Eq;
+  // Null for `++`/`--`, which have an implicit operand of one.
   ExprPtr value;
   // Position of the assignment operator itself, which usually differs from
   // Expr::line/col of the enclosing node; kept intentionally for precise
   // diagnostics (same convention as BinaryExpr::opLine/opCol).
   int opLine = 1;
   int opCol = 1;
+  // `x++`/`x--` yield the value before the update; `++x`/`--x` yield the value
+  // after it. Only meaningful when `op` is PlusPlus or MinusMinus.
+  bool postfix = false;
 };
 
 struct TernaryExpr {

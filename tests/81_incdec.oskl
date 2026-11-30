@@ -1,0 +1,95 @@
+// Prefix and postfix `++`/`--`.
+//
+// Both forms work on every assignable target (variable, index and member) and
+// lower to the existing GET/ADD-or-SUB/SET sequence, so the VM, the AOT binary
+// and WASM share the semantics. Postfix yields the old value; prefix yields the
+// new one.
+
+var n = 1;
+assertEq(n++, 1);
+assertEq(n, 2);
+assertEq(++n, 3);
+assertEq(n, 3);
+assertEq(n--, 3);
+assertEq(n, 2);
+assertEq(--n, 1);
+assertEq(n, 1);
+
+// The update is an expression, so it composes with the other operators.
+var x = 1;
+assertEq(x++ + ++x, 4); // 1 + 3; x is 3 afterwards
+assertEq(x, 3);
+
+// Indexed and member targets are evaluated once and updated in place.
+var a = [10, 20];
+assertEq(a[0]++, 10);
+assertEq(a[0], 11);
+assertEq(++a[1], 21);
+assertEq(a[1], 21);
+
+var obj = {n: 5};
+assertEq(obj.n++, 5);
+assertEq(obj.n, 6);
+assertEq(++obj["n"], 7);
+assertEq(obj.n, 7);
+
+// The receiver and index are evaluated once, even when the index itself has a
+// side effect.
+var idx = 0;
+var values = [5, 6];
+assertEq(values[idx++]++, 5);
+assertEq(idx, 1);
+assertEq(values[0], 6);
+
+// Local and captured variables use the same path.
+fn localUpdate() {
+  var v = 4;
+  let old = v--;
+  return [old, v];
+}
+assertEq(localUpdate(), [4, 3]);
+
+fn counter() {
+  var v = 0;
+  let bump = () => v++;
+  let read = () => v;
+  let first = bump();
+  let second = bump();
+  return [first, second, read()];
+}
+assertEq(counter(), [0, 1, 2]);
+
+// Floating-point targets keep their type.
+var d = 1.5;
+assertEq(d++, 1.5);
+assertEq(d, 2.5);
+assertEq(++d, 3.5);
+var f = 1.5f;
+assertEq(f--, 1.5f);
+assertEq(f, 0.5f);
+
+// A class field is an ordinary member target.
+class Counter {
+  n: int = 0;
+  fn bump(): int { return ++self.n; }
+}
+let c = Counter();
+assertEq(c.bump(), 1);
+assertEq(c.n, 1);
+assertEq(c.n++, 1);
+assertEq(c.n, 2);
+
+// In a loop the postfix form advances the variable while yielding the old one.
+var i = 0;
+var sum = 0;
+while (i < 3) {
+  sum += i++;
+}
+assertEq(sum, 3);
+assertEq(i, 3);
+
+var total = 0;
+for (var j = 0; j < 3; j++) {
+  total += j;
+}
+assertEq(total, 3);
