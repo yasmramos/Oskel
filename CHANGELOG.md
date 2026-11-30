@@ -11,7 +11,23 @@ may change between minor versions.
 
 ### Added
 
+- **Prefix and postfix `++`/`--`.** Both forms work on variables, indexes and
+  members, yield the old value for the postfix form and the new value for the
+  prefix one, and respect `let`/`const` immutability. They lower to the existing
+  `GET`, `ADD`/`SUB` and `SET` sequence, so the VM, AOT and WASM backends agree
+  without a new opcode. Covered by `tests/81_incdec.oskl`, the error fixtures
+  under `tests/errors/incdec_*.oskl`, the VM/AOT parity fixture
+  `tests/native_build_compound_ops.oskl` and the WASM parity fixture
+  `tests/native_build_wasm.oskl`.
+
 ### Changed
+
+- Raised the VM call-depth default from 2000 to 100000. Interpreted frames live
+  on the heap, so the guard is a runaway-recursion backstop rather than a small
+  fixed stack limit; `tests/82_deep_recursion.oskl` pins a 5000-deep call.
+  Calls that re-enter the VM through C++ (`pcall`, a sort comparator or an FFI
+  callback) keep a separate 1000-level guard so they cannot overflow the host
+  stack.
 
 ### Fixed
 

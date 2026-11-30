@@ -215,6 +215,20 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // interpreted body: same arity, same integer-only inputs.
   if (JitFunction* jitted = jitFor(function->proto, args)) return jitted->call(args);
 
+  // `Runtime::maxDepth` bounds interpreted frames, which live on the heap.
+  // This call re-enters the VM from C++ (pcall, a comparator or an FFI
+  // callback), so each level also consumes host stack; keep that recursion
+  // well below the old 2000-frame guard while direct recursion uses the higher
+  // interpreted limit.
+  if (hostCallDepth_ >= kMaxHostCallDepth) {
+    fail("maximum re-entrant call depth exceeded (possible infinite recursion)", line, col);
+  }
+  struct HostDepthGuard {
+    int& depth;
+    explicit HostDepthGuard(int& d) : depth(d) { ++depth; }
+    ~HostDepthGuard() { --depth; }
+  } hostDepthGuard(hostCallDepth_);
+
   const int savedLine = currentLine;
   const int savedCol = currentCol;
   // The nested loop must stop when the frame it pushed is popped. Comparing

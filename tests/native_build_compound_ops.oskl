@@ -1,8 +1,8 @@
 // Fixture for `oskel build` (tests/build_binary.cmake): the compound bitwise
-// assignments `&=`, `|=`, `^=`, `<<=` and `>>=`. They add no opcode -- the
-// compiler lowers each one to `GET; op; SET` over the existing BAND/BOR/BXOR/
-// SHL/SHR -- so the AOT backend must agree with the development VM byte for
-// byte, on a variable, an index and a member target.
+// assignments `&=`, `|=`, `^=`, `<<=` and `>>=`, plus prefix/postfix `++`/`--`.
+// They add no opcode -- the compiler lowers each one to `GET; op; SET` over
+// existing opcodes -- so the AOT backend must agree with the development VM
+// byte for byte, on a variable, an index and a member target.
 //
 // Everything here stays on the portable primitive surface, so the same program
 // also runs on the VM as an ordinary script test, which is the reference.
@@ -76,3 +76,26 @@ print(negate(-9223372036854775808));
 print(2 ** 3);
 print(2 ** -1);
 print(2.0 ** -1);
+
+// Prefix/postfix updates use the same GET; ADD/SUB; SET shape on variables,
+// indexes and members. Postfix yields the old value; prefix yields the new one.
+var step = 1;
+print(step++);
+print(step);
+print(++step);
+print(step--);
+print(--step);
+
+var steps = [10];
+print(steps[0]++);
+print(steps[0]);
+print(++steps[0]);
+
+var counter = {n: 5};
+print(counter.n++);
+print(counter.n);
+print(++counter["n"]);
+
+var decimal = 1.5;
+print(decimal++);
+print(++decimal);
