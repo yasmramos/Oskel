@@ -1476,7 +1476,10 @@ every read instead).
 `sleep(ms)` is an `async fn`, not a blocking call: it yields in a loop until
 `clock()` reaches the deadline, so the other ready tasks keep running. There is
 no event loop yet, so the wait itself burns CPU; a timer that does not spin
-needs a host hook, which is a later slice.
+needs a host hook, which is a later slice. The wait is bounded by the resolution
+of `clock()`, which is the platform's: Windows counts milliseconds with a tick
+coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
+two short deadlines inside one tick may wake in either order.
 
 ```oskel
 async fn ticker(): void {

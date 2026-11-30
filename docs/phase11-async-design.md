@@ -474,6 +474,12 @@ draining, and the deadline is a boxed local that survives the suspension. There
 is no event loop, so the wait burns CPU; a timer that does not spin needs a host
 hook (and an event loop) on each engine, which is the I/O slice.
 
+The wait is bounded by the resolution of `clock()`, not by the request: on
+Windows the AOT handle is `GetTickCount64`, whose tick is coarser than a
+millisecond, so a sub-tick sleep rounds up and two short deadlines inside one
+tick may wake in either order. `tests/71_async_sleep.oskl` therefore asserts
+that both sleepers wake, never which one wakes first.
+
 ## 10. Tests
 
 - `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
