@@ -490,13 +490,10 @@ needs the bundled SDL3 and Skia libraries.
 - WASM imports `oskel.write`, `oskel.exit`, `oskel.time` and `oskel.clock`;
   a WASM host supplies them.
 
-**Available in both, but with different semantics:**
+**Parity:**
 
-- **`map.get` is O(n) in AOT** (linear scan) instead of O(1) in the VM, so a
-  loop that looks up every key of a large map is O(n²) in a compiled binary.
-  Indexing (`m[key]`) uses the map's own lookup.
-
-Every VM/AOT parity fixture under `tests/native_build_*.oskl` compares the two
+The AOT map uses a lazy hash index, so `map.get` is O(1) like the VM. Every
+VM/AOT parity fixture under `tests/native_build_*.oskl` compares the two
 outputs byte for byte; remaining divergences are tracked in `docs/BACKLOG.md`.
 
 ## Bare metal (experimental)

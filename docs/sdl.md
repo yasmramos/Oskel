@@ -93,7 +93,7 @@ oskel build examples/sdl/window.oskl -o window
 in the host linker command. It is repeatable, it requires `--mode hosted` (the
 freestanding image has no linker), and the name is restricted to letters,
 digits, `_`, `+`, `-` and `.`. See
-`docs/language.md` for the flag and `docs/BACKLOG.md` §7 for the FFI limits.
+`docs/language.md` for the flag and §4.6/§16 for the FFI limits.
 The hosted link is available on Linux, Windows and macOS x86-64. The SDL3
 module is exercised on all three: the hosted fixture runs on Linux, Windows and
 Intel macOS, while the macOS arm64 runner exercises the VM half only. A target

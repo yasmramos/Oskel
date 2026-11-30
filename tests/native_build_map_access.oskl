@@ -1,5 +1,5 @@
 // Fixture for `oskel build` (tests/build_binary.cmake): the collection access
-// rules BACKLOG §13 items 4-6 ask to settle. Both engines already agree, and
+// rules settled in BACKLOG §13 items 4-6. Both engines already agree, and
 // this fixture is what keeps them agreeing:
 //
 //   - a missing map key reads as `nil` through indexing and through a member

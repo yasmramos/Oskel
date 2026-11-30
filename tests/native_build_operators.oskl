@@ -1,5 +1,5 @@
 // Fixture for `oskel build` (tests/build_binary.cmake): the operator edge cases
-// BACKLOG §13 items 1-3 ask about. Each is a rule both engines must share, and
+// settled in BACKLOG §13 items 1-3. Each is a rule both engines must share, and
 // `pcall` turns a raised error into a value, so the wording is compared and not
 // only the result:
 //
