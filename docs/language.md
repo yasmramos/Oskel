@@ -12,7 +12,7 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` (PHASE 11.2.3a/11.2.3b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
@@ -28,7 +28,7 @@ The language surface this reference documents is implemented on the development 
    - [4.7 `struct`](#47-struct)
    - [4.8 `class`](#48-class)
    - [4.9 `enum`](#49-enum)
-   - [4.10 `async fn`, `await`, `spawn` and `yield`](#410-async-fn-await-spawn-and-yield)
+   - [4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep`](#410-async-fn-await-spawn-yield-cancel-and-sleep)
 5. [Operators](#5-operators)
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
@@ -1338,7 +1338,7 @@ not as a runtime global.
 
 ---
 
-### 4.10 `async fn`, `await`, `spawn` and `yield` (partial)
+### 4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)
 
 > **PHASE 11.2.3 suspends every construct that can contain an `await`; 11.2.4a adds top-level `await`.**
 > Calling an `async fn` returns a pending `Future` and enqueues its task;
@@ -1346,8 +1346,9 @@ not as a runtime global.
 > dispatch when the future settles, and `yield()` parks it at the back of
 > the ready queue. Loops, `switch`, `defer` and `try` may all contain an
 > `await`. A top-level `await` is accepted and drains the same queue.
-> Deadlock and unhandled-rejection diagnostics are 11.2.4b, and the runtime
-> `Future` tag is 11.2.5.
+> Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
+> `Future` tag is 11.2.5, and cancellation plus the cooperative `sleep` are
+> 11.2.5b.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -1414,7 +1415,8 @@ print(name);   // user-7
 - The compiler treats `Future` as opaque (PHASE 11.2.1): indexing, slicing,
   iterating and reading or assigning a member on a `Future`-typed value are
   compile errors. A local alias, a parameter and a returned future keep the
-  type, so only `await` reads the payload.
+  type, so only `await` reads the payload. `cancel` is the one member a future
+  exposes (PHASE 11.2.5b).
 - At run time a future is a class-tagged map with the private fields `$state`
   (`"pending"`, `"fulfilled"` or `"rejected"`), `$value`, `$error`, `$task`,
   `$waiters` and `$handled`; `type(future)` is `"Future"`. The private names and
@@ -1426,6 +1428,69 @@ print(name);   // user-7
 - The feature adds **no opcode and no builtin**: the factory/step split and the
   scheduler are ordinary Oskel over `NEWTABLE`/`SETTABLE`/`GETTABLE`, `CALL`
   and `RETURN`, so the VM, the AOT backend and WASM agree by construction.
+
+#### Cancelling a task and the cooperative timer
+
+`cancel(f)` and `f.cancel()` retire a task and report whether it was still
+pending. Cancellation is cooperative: the scheduler is single-threaded, so a
+task can only be retired while it is **not running** — before it starts, or
+while it is suspended on a future. A task that is already running finishes its
+step; a cancelled future settles with the error value
+`error("async task cancelled")`, so `await` observes it like any other payload:
+
+```oskel
+async fn slow(): int {
+  await sleep(50);
+  return 1;
+}
+
+async fn main(): void {
+  let f = slow();
+  print(f.cancel());        // true: it had not started
+  print(cancel(f));         // false: it is settled, so cancelling is a no-op
+  print(isError(await f));  // true
+  print((await f).message); // async task cancelled
+  print(type(f));           // Future
+}
+
+main();
+```
+
+| state of `f` | `cancel(f)` |
+| --- | --- |
+| pending, task never started or still in the ready queue | the task is removed from the queue and never runs; `true` |
+| pending, task suspended on another future | the task is removed from that future's waiters; `true` |
+| pending, task running (it cancels itself) | the settlement stands and the status the step returns is discarded; `true` |
+| settled | no-op; `false` |
+| not a `Future` | `panic(error("cancel expects a Future"))` |
+
+A cancellation is deliberate, so it is **not** reported as an unhandled
+rejection at the end of the script, and the waiter of a cancelled future
+resumes with the cancellation value instead of failing. The free function
+`cancel(f)` works on any value, including an `any`-erased future; the method
+form needs no static type either, because the factory stores a bound closure in
+the future map. That closure is created once with the future, so
+`f.cancel == f.cancel` is `true` (a bound array method binds a fresh closure on
+every read instead).
+
+`sleep(ms)` is an `async fn`, not a blocking call: it yields in a loop until
+`clock()` reaches the deadline, so the other ready tasks keep running. There is
+no event loop yet, so the wait itself burns CPU; a timer that does not spin
+needs a host hook, which is a later slice.
+
+```oskel
+async fn ticker(): void {
+  await sleep(10);
+  print("tick");
+}
+
+async fn main(): void {
+  let t = spawn ticker();
+  await t;
+}
+
+main();
+```
 
 A future is not a promise with `then`/`catch`; an error value crosses the
 boundary as the payload and can be inspected with `isError`. `Future` is opaque
@@ -4221,7 +4286,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   in an SDL3 window, runs the event loop, feeds SDL text input and recreates
   its frame target on resize. Selection/clipboard/IME editing, a scrolling
   container and dirty-region redraw are post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures); cancellation, promise chaining and async lambdas are not implemented.
+- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and asynchronous I/O are not implemented.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).

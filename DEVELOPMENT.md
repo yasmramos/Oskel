@@ -2561,6 +2561,31 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   (the spill), `awaiting` (the future it suspended on), `done`, `enqueued`,
   `running` and `waiting`. A program with no async code emits none of them, so
   its image stays byte-for-byte identical.
+- **11.2.5b (done) — cancellation and the cooperative timer.** `cancel(f)` and
+  `f.cancel()` retire a task and report whether it was still pending;
+  `sleep(ms)` is an `async fn` that yields in a loop until `clock()` reaches
+  its deadline. Cancellation is cooperative because the scheduler is
+  single-threaded: a task is retired while it has not started or while it is
+  suspended, never while it runs. The helper takes the task out of the ready
+  queue (by `id`), out of the waiters of the future it suspended on and out of
+  the task registry, then sets `$handled` **before** settling the future with
+  `error("async task cancelled")`. That order is the contract: `await` sees the
+  value like any other payload, the waiter resumes with it, and a deliberate
+  cancellation is not reported as an unhandled rejection. `__oskel_async_step`
+  discards the status a step returns when its future is no longer `pending`, so
+  a task that cancels itself terminates. `cancel(future)` is a plain prelude
+  function; `f.cancel()` is a bound closure the factory stores in the future
+  map (written before `$setClass` tags it, because indexing a class instance is
+  a runtime error), which is what makes the method form work whatever the
+  receiver's static type is -- and why `f.cancel == f.cancel` is `true`, unlike
+  a bound array method. The opacity rule allows that one member name and keeps
+  rejecting every other member, index, slice and iteration. No opcode and no
+  backend change: the settlement reuses the state `compileAwait` already
+  understands. `sleep` burns CPU because there is no event loop; a timer that
+  does not spin needs a host hook, which is the asynchronous I/O slice.
+  `tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl` and
+  `tests/native_build_async_cancel.oskl` pin the surface on the VM, the AOT
+  binary and the WASM module.
 - **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
   rejects indexing, slicing, iteration and member access (read or write) on a
   `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
@@ -2606,7 +2631,12 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
     carries `asyncReturnTypes_`. A suspending step also boxes its locals
     (`boxLocals_`), records each suspension point (`suspendPoints_`) and
     `emitAsyncDispatch` restores it; `currentAsyncBody_` (not
-    `currentIsAsync_`) drives the status wrapping.
+    `currentIsAsync_`) drives the status wrapping. 11.2.5b adds the
+    `__oskel_async_cancel`/`__oskel_async_untrack_*`/`__oskel_async_future_cancel`
+    helpers and `async fn sleep` to the prelude, stores the `cancel` closure in
+    the factory's future map, allows that one member name in the opacity check
+    and gives `f.cancel()` the `bool` type; a call to `cancel` counts as a use
+    of the scheduler in `stmtContainsAsync`.
   - AOT/WASM: no backend change. `tests/65_async.oskl` and
     `tests/65_async_modules.oskl` are compared with the VM byte for byte by
     `oskel.build_binary_async*` and `oskel.build_wasm_async*`;
@@ -2619,12 +2649,14 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   task and `yield()` requeues it, so the ready tasks interleave; loops,
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
   `await` landed in 11.2.4a; there is no separate `join`, no promise chaining
-  (`then`), no async lambda, no cancellation and no async timers/I/O. 11.2.4b
+  (`then`), no async lambda and no asynchronous I/O. 11.2.4b
   reports a deadlock when the ready queue empties with a task still waiting, and
   reports an unhandled rejection when a future settles with an error and is
   never awaited. 11.2.5 tags the future map as class `Future`: `type(future)` is
   `"Future"`, indexing it is rejected on all three engines, and the ordinary
-  `state`/`value`/`error` members are absent.
+  `state`/`value`/`error` members are absent (`cancel` is the one member a
+  future exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`;
+  asynchronous I/O, which needs a real event loop, is still open.
 
 ### Post-1.0 — UI library
 

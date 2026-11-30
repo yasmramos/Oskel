@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
+  `f.cancel()` retire a task and report whether it was still pending. A task can
+  be cancelled while it has not started or while it is suspended on another
+  future; the future then settles with `error("async task cancelled")`, so
+  `await` observes the value and the cancellation is not reported as an
+  unhandled rejection. `sleep(ms)` is an `async fn` that yields until `clock()`
+  reaches its deadline, so it keeps the other ready tasks running (it burns CPU
+  because there is no event loop yet). Both are ordinary Oskel in the generated
+  scheduler prelude, so the VM, the AOT binary and the WASM module agree by
+  construction. Covered by `tests/71_async_cancel.oskl`,
+  `tests/71_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
 - **User-defined annotations.** `@interface Name { field: type = default; ... }`
   declares an annotation for the module; `@Name(field = value, ...)` before a
   top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches

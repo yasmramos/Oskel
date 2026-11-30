@@ -1,0 +1,44 @@
+// PHASE 11.2.5b: the cooperative timer.
+//
+// `sleep(ms)` is an async function, not a blocking call: it yields in a loop
+// until `clock()` reaches the deadline, so the other ready tasks keep running
+// and the wait itself burns CPU. A timer that does not spin needs a host hook
+// (a real event loop), which is a later slice. Nothing here asserts a wall
+// clock reading: the order is what matters, and the ready queue is FIFO.
+
+var log = [];
+
+async fn napper(tag: string, ms: int): void {
+  await sleep(ms);
+  log.push(tag);
+}
+
+async fn main(): void {
+  // A zero-length sleep does not suspend.
+  await sleep(0);
+  log.push("zero");
+  assertEq(log, ["zero"]);
+
+  // A cancelled sleeper never wakes.
+  let cancelled = napper("cancelled", 5);
+  yield();
+  assertEq(cancelled.cancel(), true);
+  await cancelled;
+  assertEq(log, ["zero"]);
+
+  // Two sleepers keep their own deadlines and both wake, in deadline order.
+  let first = spawn napper("first", 1);
+  let second = spawn napper("second", 3);
+  await first;
+  await second;
+  assertEq(log, ["zero", "first", "second"]);
+
+  // A spawned sleep is a task like any other.
+  spawn napper("spawned", 0);
+  await sleep(1);
+  assertEq(log, ["zero", "first", "second", "spawned"]);
+
+  print("async sleep ok");
+}
+
+main();
