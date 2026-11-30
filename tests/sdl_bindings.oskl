@@ -34,6 +34,8 @@ assertEq(std.internal.sdl.loadU32(height, 0), 240);
 
 let renderer = std.internal.sdl.SDL_CreateRenderer(window, nil);
 assert(renderer != nil);
+assertEq(std.internal.sdl.startTextInput(window), true);
+assertEq(std.internal.sdl.stopTextInput(window), true);
 
 // `SDL_FRect` is four binary32 values. These are the exact bit patterns, so
 // the test pins the pure-Oskel IEEE 754 encoder rather than only the
@@ -123,6 +125,29 @@ assertEq(std.internal.sdl.SDL_PushEvent(event), true);
 assertEq(pollType(received, std.internal.sdl.SDL_EVENT_MOUSE_MOTION), true);
 assertEq(std.internal.sdl.mouseX(received), 12.5f);
 assertEq(std.internal.sdl.mouseY(received), -7.25f);
+
+// Text input: the union stores a pointer to a NUL-terminated UTF-8 string.
+// `ptrToInt` is opaque in the VM (a buffer has no address there), so the real
+// pointer half runs under `oskel build`; the zero-pointer path runs everywhere.
+assertEq(cstrAt(buffer(8), 0), "");
+let textBuffer = buffer(3);
+storeByte(textBuffer, 0, 72);
+storeByte(textBuffer, 1, 105);
+storeByte(textBuffer, 2, 0);
+let textToken = ptrToInt(textBuffer);
+if (textToken != 0) {
+  drain(event);
+  std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_TEXT_INPUT);
+  var textByte = 0;
+  while (textByte < 8) {
+    storeByte(event, std.internal.sdl.SDL_EVENT_TEXT_OFFSET + textByte,
+              (textToken >> (8 * textByte)) & 255);
+    textByte = textByte + 1;
+  }
+  assertEq(std.internal.sdl.SDL_PushEvent(event), true);
+  assertEq(pollType(received, std.internal.sdl.SDL_EVENT_TEXT_INPUT), true);
+  assertEq(std.internal.sdl.textInput(received), "Hi");
+}
 
 // Seven-argument surface functions: the seventh integer argument spills to the
 // outgoing stack area in the AOT thunk, and the VM's typed call lets the C++

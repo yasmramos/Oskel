@@ -1603,6 +1603,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       // arena, so every target backs them and they are seeded unconditionally.
       {"cstring", rt.cstringBuiltin},
       {"cstr", rt.cstrBuiltin},
+      {"cstrAt", rt.cstrAtBuiltin},
       {"buffer", rt.bufferBuiltin},
       {"byteLen", rt.byteLenBuiltin},
       {"loadByte", rt.loadByteBuiltin},

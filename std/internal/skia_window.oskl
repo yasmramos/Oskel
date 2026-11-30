@@ -20,29 +20,86 @@ fn measure(text, size): int {
   return skia_ui.measure(text, size);
 }
 
-fn frame(root, width, height, surface, canvas, pixels, texture, renderer): bool {
-  canvas.clear(0xFFFFFFFF);
-  skia_ui.render(ui.commands(root), canvas);
+// Owns the raster surface and the streaming texture that present one frame.
+// A resize recreates all of them together, so no frame can upload a buffer of
+// the old size into a texture of the new one.
+class Target {
+  width: int;
+  height: int;
+  renderer: ptr;
+  texture: ptr;
+  surface;
+  canvas;
+  pixels: ptr;
 
-  let image = surface.makeImageSnapshot();
-  if (!image.valid()) {
-    image.close();
-    return false;
+  fn init(renderer: ptr, width: int, height: int) {
+    self.renderer = renderer;
+    self.width = width;
+    self.height = height;
+    self.texture = nil;
+    self.surface = nil;
+    self.pixels = nil;
+    self._create();
   }
-  let rowBytes = width * 4;
-  if (!skia.readPixels(image, pixels, rowBytes)) {
-    image.close();
-    return false;
-  }
-  image.close();
 
-  if (!sdl.updateTexture(texture, pixels, rowBytes)) {
-    return false;
+  fn _create(): bool {
+    self.texture = sdl.createTexture(
+      self.renderer, sdl.SDL_PIXELFORMAT_ARGB8888,
+      sdl.SDL_TEXTUREACCESS_STREAMING, self.width, self.height);
+    if (self.texture == nil) {
+      return false;
+    }
+    self.surface = skia.Surfaces.raster(self.width, self.height);
+    if (!self.surface.valid()) {
+      return false;
+    }
+    self.canvas = self.surface.getCanvas();
+    self.pixels = buffer(self.width * self.height * 4);
+    return true;
   }
-  if (!sdl.renderTexture(renderer, texture)) {
-    return false;
+
+  fn close() {
+    if (self.texture != nil) {
+      sdl.destroyTexture(self.texture);
+      self.texture = nil;
+    }
+    if (self.surface != nil) {
+      self.surface.close();
+      self.surface = nil;
+    }
   }
-  return sdl.present(renderer);
+
+  fn resize(width: int, height: int): bool {
+    self.close();
+    self.width = width;
+    self.height = height;
+    return self._create();
+  }
+
+  fn frame(root): bool {
+    self.canvas.clear(0xFFFFFFFF);
+    skia_ui.render(ui.commands(root), self.canvas);
+
+    let image = self.surface.makeImageSnapshot();
+    if (!image.valid()) {
+      image.close();
+      return false;
+    }
+    let rowBytes = self.width * 4;
+    if (!skia.readPixels(image, self.pixels, rowBytes)) {
+      image.close();
+      return false;
+    }
+    image.close();
+
+    if (!sdl.updateTexture(self.texture, self.pixels, rowBytes)) {
+      return false;
+    }
+    if (!sdl.renderTexture(self.renderer, self.texture)) {
+      return false;
+    }
+    return sdl.present(self.renderer);
+  }
 }
 
 // Dispatch a complete press/release at window coordinates to the deepest
@@ -60,12 +117,17 @@ fn run(title, root, width, height, maxFrames): int {
     sdl.quit();
   }
 
-  let window = sdl.SDL_CreateWindow(title, width, height, 0);
+  let window = sdl.SDL_CreateWindow(title, width, height,
+                                    sdl.SDL_WINDOW_RESIZABLE);
   if (window == nil) {
     panic("SDL_CreateWindow: " + sdl.lastError());
   }
   defer {
     sdl.SDL_DestroyWindow(window);
+  }
+  _ = sdl.startTextInput(window);
+  defer {
+    _ = sdl.stopTextInput(window);
   }
 
   let renderer = sdl.SDL_CreateRenderer(window, nil);
@@ -76,28 +138,18 @@ fn run(title, root, width, height, maxFrames): int {
     sdl.SDL_DestroyRenderer(renderer);
   }
 
-  let texture = sdl.createTexture(
-    renderer, sdl.SDL_PIXELFORMAT_ARGB8888,
-    sdl.SDL_TEXTUREACCESS_STREAMING, width, height);
-  if (texture == nil) {
-    panic("SDL_CreateTexture: " + sdl.lastError());
+  let target = Target(renderer, width, height);
+  if (target.texture == nil || target.surface == nil) {
+    panic("Skia/SDL: could not create the frame target");
   }
   defer {
-    sdl.destroyTexture(texture);
+    target.close();
   }
 
-  let surface = skia.Surfaces.raster(width, height);
-  if (!surface.valid()) {
-    panic("Skia: could not create a raster surface");
-  }
-  defer {
-    surface.close();
-  }
-
-  let canvas = surface.getCanvas();
-  let pixels = buffer(width * height * 4);
   let event = sdl.eventBuffer();
-  ui.layoutWith(root, width, height, measure);
+  var viewWidth = width;
+  var viewHeight = height;
+  ui.layoutWith(root, viewWidth, viewHeight, measure);
 
   var running = true;
   var frames = 0;
@@ -107,9 +159,63 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_QUIT) {
         running = false;
       }
-      if (kind == sdl.SDL_EVENT_KEY_DOWN &&
-          sdl.keyCode(event) == sdl.SDLK_ESCAPE) {
-        running = false;
+      if (kind == sdl.SDL_EVENT_KEY_DOWN) {
+        let key = sdl.keyCode(event);
+        if (key == sdl.SDLK_ESCAPE) {
+          running = false;
+        } else if (key == sdl.SDLK_TAB) {
+          if (sdl.shiftDown()) {
+            _ = ui.focusPrevious(root);
+          } else {
+            _ = ui.focusNext(root);
+          }
+        } else if (key == sdl.SDLK_RETURN) {
+          if (ui.submitFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_SPACE) {
+          if (ui.activateFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_BACKSPACE) {
+          if (ui.backspaceFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_DELETE) {
+          if (ui.deleteFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_LEFT) {
+          if (ui.moveCaretFocused(root, -1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_RIGHT) {
+          if (ui.moveCaretFocused(root, 1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        }
+      }
+      if (kind == sdl.SDL_EVENT_TEXT_INPUT) {
+        if (ui.insertText(root, sdl.textInput(event))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
+      }
+      if (kind == sdl.SDL_EVENT_WINDOW_RESIZED) {
+        let sizeW = buffer(4);
+        let sizeH = buffer(4);
+        if (sdl.SDL_GetWindowSize(window, sizeW, sizeH)) {
+          let nextW = sdl.loadU32(sizeW, 0);
+          let nextH = sdl.loadU32(sizeH, 0);
+          if (nextW > 0 && nextH > 0 &&
+              (nextW != viewWidth || nextH != viewHeight)) {
+            viewWidth = nextW;
+            viewHeight = nextH;
+            if (!target.resize(viewWidth, viewHeight)) {
+              panic("Skia/SDL: could not resize the frame target");
+            }
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        }
       }
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
           kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -125,7 +231,7 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_UP &&
           sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
         if (ui.pointerUp(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
-          ui.layoutWith(root, width, height, measure);
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }
     }
@@ -133,7 +239,7 @@ fn run(title, root, width, height, maxFrames): int {
     if (!running) {
       break;
     }
-    if (!frame(root, width, height, surface, canvas, pixels, texture, renderer)) {
+    if (!target.frame(root)) {
       panic("Skia/SDL: could not present a frame");
     }
     frames = frames + 1;

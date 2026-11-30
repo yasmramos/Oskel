@@ -110,7 +110,7 @@ assertEq(checks, 1);
 assertEq(lastCheck, true);
 assertEq(controlHit.checked, true);
 let checked = ui.commands(control);
-assertEq(len(checked), 4);
+assertEq(len(checked), 5);
 assertEq(checked[1].color, 0xFFD1D5DB);
 assertEq(checked[2].color, 0xFF2563EB);
 assertEq(checked[2].w, 8);
@@ -121,7 +121,7 @@ assertEq(ui.click(control, 8, 8), true);
 assertEq(checks, 2);
 assertEq(lastCheck, false);
 assertEq(controlHit.checked, false);
-assertEq(len(ui.commands(control)), 3);
+assertEq(len(ui.commands(control)), 4);
 
 // A row places the next widget after the checkbox's measured width.
 let measuredCheck = ui.Window("Check row", 200, 30,
@@ -213,5 +213,129 @@ assertEq(ui.commands(styled)[1].color, 0xFF000000);
 let tinted = ui.Window("Tinted", 40, 20, ui.Text("T", 10).withColor(0xFF00FF00));
 ui.layout(tinted, 40, 20);
 assertEq(ui.commands(tinted)[1].color, 0xFF00FF00);
+
+
+// Wrapped text breaks at word boundaries and keeps an explicit newline as a
+// hard break. The display list carries one text command per line.
+let wrapped = ui.Text("one two three", 10).withWrap();
+let wrappedSize = wrapped.measure(60, (text, size) => int(len(text) * size * 0.6));
+assertEq(wrappedSize[0], 42);
+assertEq(wrappedSize[1], 28);
+let wrapWindow = ui.Window("Wrap", 60, 80, wrapped);
+ui.layout(wrapWindow, 60, 80);
+let wrapCommands = ui.commands(wrapWindow);
+assertEq(len(wrapCommands), 3);
+assertEq(wrapCommands[1].text, "one two");
+assertEq(wrapCommands[2].text, "three");
+assertEq(wrapCommands[1].y, 10);
+assertEq(wrapCommands[2].y, 24);
+
+let hardBreak = ui.Window("Break", 60, 60,
+  ui.Text("a\nb", 10).withWrap());
+ui.layout(hardBreak, 60, 60);
+let breakCommands = ui.commands(hardBreak);
+assertEq(len(breakCommands), 3);
+assertEq(breakCommands[1].text, "a");
+assertEq(breakCommands[2].text, "b");
+
+// A word wider than the line is split between characters.
+let longWord = ui.Window("Long", 60, 60,
+  ui.Text("abcdefghijkl", 10).withWrap());
+ui.layout(longWord, 60, 60);
+let longCommands = ui.commands(longWord);
+assertEq(len(longCommands), 3);
+assertEq(longCommands[1].text, "abcdefghij");
+assertEq(longCommands[2].text, "kl");
+
+// Without `withWrap`, text stays on one line even when it is wider.
+let unwrapped = ui.Window("No wrap", 20, 20, ui.Text("one two", 10));
+ui.layout(unwrapped, 20, 20);
+assertEq(len(ui.commands(unwrapped)), 2);
+assertEq(ui.commands(unwrapped)[1].text, "one two");
+
+
+// Keyboard focus cycles through interactive widgets in tree order, and a
+// pointer press focuses the widget under the cursor.
+var focusClicks = 0;
+let focusButton = ui.Button("A", () => focusClicks = focusClicks + 1);
+let focusCheck = ui.Checkbox("B", false, (checked) => nil);
+let focusRoot = ui.Window("Focus", 120, 80,
+  ui.Column(0, [focusButton, focusCheck]));
+ui.layout(focusRoot, 120, 80);
+assertEq(type(ui.focusNext(focusRoot)), "Button");
+assert(focusButton.focus);
+assert(!focusCheck.focus);
+let focusCommands = ui.commands(focusRoot);
+assertEq(focusCommands[3].kind, "focus");
+assertEq(focusCommands[3].color, 0xFF111827);
+assertEq(focusCommands[3].size, 2);
+assertEq(type(ui.focusNext(focusRoot)), "Checkbox");
+assert(!focusButton.focus);
+assert(focusCheck.focus);
+assertEq(type(ui.focusNext(focusRoot)), "Button");
+assertEq(type(ui.focusPrevious(focusRoot)), "Checkbox");
+assertEq(type(ui.focusPrevious(focusRoot)), "Button");
+assertEq(ui.activateFocused(focusRoot), true);
+assertEq(focusClicks, 1);
+_ = ui.focusNext(focusRoot);
+assertEq(ui.activateFocused(focusRoot), true);
+assertEq(focusCheck.checked, true);
+assert(ui.pointerDown(focusRoot, 10, 10));
+assert(focusButton.focus);
+assert(!focusCheck.focus);
+assertEq(ui.clearFocus(focusRoot), true);
+assert(!focusButton.focus);
+assertEq(ui.clearFocus(focusRoot), false);
+assertEq(ui.activateFocused(focusRoot), false);
+let noFocus = ui.Window("No focus", 40, 20, ui.Text("T", 10));
+ui.layout(noFocus, 40, 20);
+assert(ui.focusNext(noFocus) == nil);
+assertEq(ui.activateFocused(noFocus), false);
+
+
+// A TextField edits at its caret, reports each value and submits on Return.
+var typed = "";
+var submitted = "";
+let field = ui.TextField("ab", "Name", (value) => typed = value)
+  .withSubmit((value) => submitted = value);
+let form = ui.Window("Form", 160, 30, ui.Column(0, [field]));
+ui.layout(form, 160, 30);
+assertEq(type(ui.focusNext(form)), "TextField");
+assert(field.focus);
+let fieldCommands = ui.commands(form);
+assertEq(fieldCommands[2].text, "ab");
+assertEq(fieldCommands[3].kind, "rect");
+assertEq(fieldCommands[4].kind, "focus");
+assertEq(ui.insertText(form, "c"), true);
+assertEq(field.value, "abc");
+assertEq(typed, "abc");
+assertEq(field.caret, 3);
+assertEq(ui.backspaceFocused(form), true);
+assertEq(field.value, "ab");
+assertEq(ui.deleteFocused(form), false);
+assertEq(ui.moveCaretFocused(form, -1), true);
+assertEq(field.caret, 1);
+assertEq(ui.deleteFocused(form), true);
+assertEq(field.value, "a");
+assertEq(ui.insertText(form, "X"), true);
+assertEq(field.value, "aX");
+assertEq(ui.submitFocused(form), true);
+assertEq(submitted, "aX");
+assertEq(ui.activateFocused(form), false);
+ui.layout(form, 160, 30);
+assertEq(ui.commands(form)[2].text, "aX");
+assertEq(ui.commands(form)[2].color, 0xFF111827);
+
+// An empty field shows the placeholder, and a click focuses it.
+var placeholderField = ui.TextField("", "Name", (value) => nil);
+let placeholderForm = ui.Window("Placeholder", 160, 30,
+  ui.Column(0, [placeholderField]));
+ui.layout(placeholderForm, 160, 30);
+assertEq(ui.commands(placeholderForm)[2].text, "Name");
+assertEq(ui.commands(placeholderForm)[2].color, 0xFF9CA3AF);
+assert(ui.pointerDown(placeholderForm, 10, 10));
+assert(placeholderField.focus);
+assertEq(ui.commands(placeholderForm)[3].kind, "rect");
+assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 
 print("ui ok");

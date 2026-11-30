@@ -395,11 +395,15 @@ class Spacer implements Widget {
   }
 }
 
-// Black text at `size`. Use `withColor` for an explicit ARGB colour.
+// Black text at `size`. Use `withColor` for an explicit ARGB colour and
+// `withWrap` to break long lines at the available width.
 class Text implements Widget {
   content: string;
   size: int;
   color: int = 0xFF000000;
+  wrap: bool = false;
+  lines: array;
+  lineHeight: int;
   x: int = 0;
   y: int = 0;
   w: int = 0;
@@ -408,6 +412,8 @@ class Text implements Widget {
   fn init(content: string, size: int) {
     self.content = content;
     self.size = size;
+    self.lines = [content];
+    self.lineHeight = int(size * 1.4);
   }
 
   fn withColor(color: int) {
@@ -415,8 +421,23 @@ class Text implements Widget {
     return self;
   }
 
+  fn withWrap() {
+    self.wrap = true;
+    return self;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
-    return [measure(self.content, self.size), int(self.size * 1.4)];
+    self.lineHeight = int(self.size * 1.4);
+    if (self.wrap && maxWidth > 0) {
+      self.lines = _wrapText(self.content, self.size, maxWidth, measure);
+    } else {
+      self.lines = [self.content];
+    }
+    var width = 0;
+    for line in self.lines {
+      width = _max(width, measure(line, self.size));
+    }
+    return [width, len(self.lines) * self.lineHeight];
   }
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
@@ -424,12 +445,19 @@ class Text implements Widget {
     self.y = y;
     self.w = w;
     self.h = h;
+    if (self.wrap && w > 0) {
+      self.lines = _wrapText(self.content, self.size, w, measure);
+    }
     return self;
   }
 
   fn collect(out: array) {
-    _push(out, "text", self.x, self.y + self.size, self.w, self.h, self.color,
-          self.content, self.size);
+    var baseline = self.y + self.size;
+    for line in self.lines {
+      _push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
+            line, self.size);
+      baseline = baseline + self.lineHeight;
+    }
   }
 
   fn hitTest(x: int, y: int) {
@@ -459,8 +487,11 @@ class Button implements Widget, Interactive {
   hoverBackground: int = 0xFF1D4ED8;
   pressedBackground: int = 0xFF1E40AF;
   color: int = 0xFFFFFFFF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
   hover: bool = false;
   pressed: bool = false;
+  focus: bool = false;
   x: int = 0;
   y: int = 0;
   w: int = 0;
@@ -506,6 +537,10 @@ class Button implements Widget, Interactive {
     _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
     _push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
           self.w - 24, self.size, self.color, self.label, self.size);
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
   }
 
   fn hitTest(x: int, y: int) {
@@ -547,8 +582,11 @@ class Checkbox implements Widget, Interactive {
   pressedBackground: int = 0xFF9CA3AF;
   checkedColor: int = 0xFF2563EB;
   color: int = 0xFF000000;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
   hover: bool = false;
   pressed: bool = false;
+  focus: bool = false;
   x: int = 0;
   y: int = 0;
   w: int = 0;
@@ -591,6 +629,10 @@ class Checkbox implements Widget, Interactive {
           self.y + int((self.h + self.size) / 2),
           self.w - self.box - self.gap, self.size, self.color, self.label,
           self.size);
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
   }
 
   fn hitTest(x: int, y: int) {
@@ -619,6 +661,183 @@ class Checkbox implements Widget, Interactive {
   }
 }
 
+// A single-line text input. The value is edited at `caret`; `onChange` sees the
+// new value after every edit and `onSubmit` runs on Return. A TextField takes
+// focus from Tab or a click, and the window loop feeds it SDL text input.
+class TextField implements Widget {
+  value: string;
+  placeholder: string;
+  onChange: function;
+  onSubmit: function = nil;
+  size: int = 14;
+  padding: int = 12;
+  background: int = 0xFFFFFFFF;
+  focusBackground: int = 0xFFF9FAFB;
+  hoverBackground: int = 0xFFF3F4F6;
+  pressedBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  placeholderColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  caret: int = 0;
+  caretX: int = 0;
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(value: string, placeholder: string, onChange: function) {
+    self.value = value;
+    self.placeholder = placeholder;
+    self.onChange = onChange;
+    self.caret = len(value);
+  }
+
+  fn withSubmit(callback: function) {
+    self.onSubmit = callback;
+    return self;
+  }
+
+  fn withStyle(background: int, focusBackground: int, color: int,
+               placeholderColor: int) {
+    self.background = background;
+    self.focusBackground = focusBackground;
+    self.color = color;
+    self.placeholderColor = placeholderColor;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let shown = self.value == "" ? self.placeholder : self.value;
+    return [measure(shown, self.size) + self.padding * 2,
+            int(self.size * 1.4) + 16];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    self.caretX = x + self.padding + measure(self.value[0:self.caret], self.size);
+    let maxX = x + w - self.padding;
+    if (self.caretX > maxX) {
+      self.caretX = maxX;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.focus) {
+      fill = self.focusBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    let shown = self.value == "" ? self.placeholder : self.value;
+    let shownColor = self.value == "" ? self.placeholderColor : self.color;
+    _push(out, "text", self.x + self.padding,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.padding * 2, self.size, shownColor, shown, self.size);
+    if (self.focus) {
+      _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
+            self.size, self.color, "", 0);
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (_contains(self, x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return _setHoverFlag(self, x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return _setPressedFlag(self, x, y);
+  }
+
+  fn clearPressed(): bool {
+    return _clearPressedFlag(self);
+  }
+
+  // A TextField does not activate on Space; the text input event inserts the
+  // space. Return is routed through `submit`.
+  fn activate(): bool {
+    return false;
+  }
+
+  fn insert(text: string): bool {
+    if (text == "") {
+      return false;
+    }
+    let before = self.value[0:self.caret];
+    let after = self.value[self.caret:len(self.value)];
+    self.value = before + text + after;
+    self.caret = self.caret + len(text);
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn backspace(): bool {
+    if (self.caret <= 0) {
+      return false;
+    }
+    self.value = self.value[0:self.caret - 1] + self.value[self.caret:len(self.value)];
+    self.caret = self.caret - 1;
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn deleteForward(): bool {
+    if (self.caret >= len(self.value)) {
+      return false;
+    }
+    self.value = self.value[0:self.caret] + self.value[self.caret + 1:len(self.value)];
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn moveCaret(delta: int): bool {
+    var next = self.caret + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > len(self.value)) {
+      next = len(self.value);
+    }
+    if (next == self.caret) {
+      return false;
+    }
+    self.caret = next;
+    return true;
+  }
+
+  fn submit(): bool {
+    if (self.onSubmit == nil) {
+      return false;
+    }
+    self.onSubmit(self.value);
+    return true;
+  }
+}
+
 // --- shared helpers ---------------------------------------------------------
 
 fn _max(a, b) {
@@ -631,6 +850,56 @@ fn _max(a, b) {
 // The default advance used when no renderer supplies a font metric.
 fn _fixedAdvance(text, size): int {
   return int(len(text) * size * 0.6);
+}
+
+// Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
+// hard breaks; a word wider than the line is split between characters so it
+// never overflows.
+fn _wrapText(content, size, maxWidth, measure): array {
+  var lines = [];
+  for paragraph in content.split("\n") {
+    if (paragraph == "") {
+      lines[len(lines)] = "";
+      continue;
+    }
+    var current = "";
+    for word in paragraph.split(" ") {
+      if (word == "") {
+        continue;
+      }
+      let candidate = current == "" ? word : current + " " + word;
+      if (measure(candidate, size) <= maxWidth) {
+        current = candidate;
+        continue;
+      }
+      if (current != "") {
+        lines[len(lines)] = current;
+        current = "";
+      }
+      if (measure(word, size) <= maxWidth) {
+        current = word;
+        continue;
+      }
+      var piece = "";
+      for ch in word {
+        let next = piece + ch;
+        if (piece != "" && measure(next, size) > maxWidth) {
+          lines[len(lines)] = piece;
+          piece = ch;
+        } else {
+          piece = next;
+        }
+      }
+      current = piece;
+    }
+    if (current != "") {
+      lines[len(lines)] = current;
+    }
+  }
+  if (len(lines) == 0) {
+    lines[len(lines)] = "";
+  }
+  return lines;
 }
 
 fn _contains(node, x, y) {
@@ -661,6 +930,75 @@ fn _clearPressedFlag(node): bool {
     return true;
   }
   return false;
+}
+
+// Interactive widgets in tree order. Focus traversal is deliberately a free
+// helper over the class names, so adding a widget does not widen `Widget` with
+// a method every container has to forward.
+fn _collectFocusable(node, out) {
+  let kind = type(node);
+  if (kind == "Button" || kind == "Checkbox" || kind == "TextField") {
+    out[len(out)] = node;
+    return;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    _collectFocusable(node.child, out);
+    return;
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      _collectFocusable(child, out);
+    }
+  }
+}
+
+fn _focusAt(list, index) {
+  var i = 0;
+  while (i < len(list)) {
+    list[i].focus = i == index;
+    i = i + 1;
+  }
+  return list[index];
+}
+
+fn _focusedIndex(list): int {
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].focus) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Focus the interactive widget under the pointer, if there is one. Returns
+// whether the focused widget changed.
+fn _focusHit(root, x, y): bool {
+  let hit = root.hitTest(x, y);
+  if (hit == nil) {
+    return clearFocus(root);
+  }
+  let kind = type(hit);
+  if (kind != "Button" && kind != "Checkbox" && kind != "TextField") {
+    return clearFocus(root);
+  }
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  var next = -1;
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].x == hit.x && list[i].y == hit.y) {
+      next = i;
+    }
+    i = i + 1;
+  }
+  if (next < 0 || next == index) {
+    return false;
+  }
+  _ = _focusAt(list, next);
+  return true;
 }
 
 fn _push(out, kind, x, y, w, h, color, content, size) {
@@ -708,6 +1046,126 @@ fn hitTest(root, x, y) {
   return root.hitTest(x, y);
 }
 
+// Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
+// through `Button`, `Checkbox` and `TextField` in tree order; `activateFocused`
+// runs the focused widget's action. The window loop maps Tab, Return and Space
+// to these, and a headless caller can drive the same state directly.
+@MustUse
+fn focusNext(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  if (len(list) == 0) {
+    return nil;
+  }
+  let index = _focusedIndex(list);
+  var next = 0;
+  if (index >= 0) {
+    next = (index + 1) % len(list);
+  }
+  return _focusAt(list, next);
+}
+
+@MustUse
+fn focusPrevious(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  if (len(list) == 0) {
+    return nil;
+  }
+  let index = _focusedIndex(list);
+  var next = len(list) - 1;
+  if (index >= 0) {
+    next = (index - 1 + len(list)) % len(list);
+  }
+  return _focusAt(list, next);
+}
+
+@MustUse
+fn clearFocus(root): bool {
+  var list = [];
+  _collectFocusable(root, list);
+  var changed = false;
+  for node in list {
+    if (node.focus) {
+      node.focus = false;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+@MustUse
+fn activateFocused(root): bool {
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  if (index < 0) {
+    return false;
+  }
+  return list[index].activate();
+}
+
+fn _focusedNode(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  if (index < 0) {
+    return nil;
+  }
+  return list[index];
+}
+
+// Return on a TextField submits it; on a Button or Checkbox it is the same as
+// Space. A TextField's `activate` is deliberately a no-op so a space reaches it
+// through SDL's text input instead of running twice.
+@MustUse
+fn submitFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "TextField") {
+    return node.submit();
+  }
+  return node.activate();
+}
+
+@MustUse
+fn insertText(root, text): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.insert(text);
+}
+
+@MustUse
+fn backspaceFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.backspace();
+}
+
+@MustUse
+fn deleteFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.deleteForward();
+}
+
+@MustUse
+fn moveCaretFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.moveCaret(delta);
+}
+
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a
 // widget changed state, so a caller can decide to redraw.
 @MustUse
@@ -721,7 +1179,8 @@ fn pointerMove(root, x, y): bool {
 fn pointerDown(root, x, y): bool {
   let hovered = root.setHover(x, y);
   let pressed = root.setPressed(x, y);
-  return hovered || pressed;
+  let focused = _focusHit(root, x, y);
+  return hovered || pressed || focused;
 }
 
 // Clears hover and pressed when the pointer leaves the window or the window

@@ -11,6 +11,24 @@ may change between minor versions.
 
 ### Added
 
+- **UI interaction and layout.** `std.ui` now wraps text at word boundaries
+  (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
+  `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
+  `TextField` with a caret, `onChange`, `onSubmit`, Backspace/Delete and arrow
+  editing. `std.ui.window` maps Tab, Return, Space, Backspace, Delete and the
+  arrow keys to the focused widget, feeds SDL text input into the field, and
+  recreates its raster surface, texture and pixel buffer together when
+  `SDL_EVENT_WINDOW_RESIZED` changes the viewport. Focused buttons and
+  checkboxes draw a border through the new `focus` display-list command. The
+  VM/AOT fixture `tests/native_build_ui.oskl` covers wrapping, focus traversal
+  and text editing, and `tests/cxxbind/skia_window_test.oskl` covers resizing
+  the frame target.
+- **`cstrAt(handle, offset)`.** Reads a C pointer stored in a `cstring`/buffer
+  and copies the NUL-terminated string it names, so an SDL event's
+  `SDL_TextInputEvent.text` reaches Oskel in both engines. The VM builtin and
+  the x86-64 AOT emitter are covered by `tests/sdl_bindings.oskl`; the SDL text
+  input bindings (`SDL_StartTextInput`, `SDL_StopTextInput`) are generated from
+  `bindings/sdl/sdl3_subset.h`.
 - **Prefix and postfix `++`/`--`.** Both forms work on variables, indexes and
   members, yield the old value for the postfix form and the new value for the
   prefix one, and respect `let`/`const` immutability. They lower to the existing
