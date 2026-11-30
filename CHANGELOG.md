@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **User-defined annotations.** `@interface Name { field: type = default; ... }`
+  declares an annotation for the module; `@Name(field = value, ...)` before a
+  top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
+  it. The parser validates each use against the declaration: unknown field,
+  duplicate field, missing required field, non-constant value and wrong type
+  are compile errors. Both the declaration and its uses are compile-time
+  metadata, so the bytecode is identical with and without annotations and the
+  VM and the AOT backend agree. `@MustUse` keeps its built-in semantics and the name
+  `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
+  interface declaration. Covered by
+  `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
+  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line

@@ -34,6 +34,7 @@ The language surface this reference documents is implemented on the development 
 7. [Functions and closures](#7-functions-and-closures)
    - [7.6 `native fn`](#76-native-fn)
    - [7.7 `@MustUse`](#77-mustuse)
+   - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
 9. [Strings](#9-strings)
 10. [Maps](#10-maps)
@@ -2229,11 +2230,63 @@ fn use() {
 }
 ```
 
-Only `@MustUse` is a known attribute. An unknown attribute is a compile error
-rather than being silently ignored, so a typo cannot drop the check; and an
-attribute must precede a `fn` or `native fn` declaration. Attribute names are
-`PascalCase` (`@MustUse`), like the future `@Dynamic`, so they are never
-confused with the `camelCase` of ordinary identifiers.
+`@MustUse` is built in. Other attributes are user-defined annotations (§7.8),
+and an attribute must precede a `fn`, `async fn`, `native fn`, `struct`, `class`
+or `enum` declaration. An unknown attribute is a compile error rather than
+being silently ignored, so a typo cannot drop a check. Attribute names are
+`PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
+ordinary identifiers.
+
+---
+
+### 7.8 User-defined annotations
+
+An `@interface` declaration introduces an annotation for the rest of the
+module. It has named fields with an optional type and default value:
+
+```oskel
+@interface Route {
+  path: string = "/";
+  level: int = 1;
+}
+```
+
+A use supplies fields by name. Omitted fields take their default; a field with
+no default is required:
+
+```oskel
+@Route(path = "/users")
+fn handler() {}
+
+@Route(level = 2)       // path defaults to "/"
+struct User { name: string; }
+
+@interface Test {}      // a marker annotation: no fields
+
+@Test
+fn smoke() {}
+```
+
+A user annotation may precede a `fn`, `async fn`, `native fn`, `struct`,
+`class` or `enum` declaration, at the top level only. A use may appear before
+its `@interface` declaration, because the whole module is scanned first.
+
+The parser validates every use against the declaration: the annotation must
+exist, every argument must name a field, a field cannot be supplied twice, a
+required field must be present, and every value (and every default) must be a
+compile-time constant assignable to the field's type. An enum member is
+accepted for an enum-typed field.
+
+Both the declaration and its uses are **compile-time metadata**: they emit no
+bytecode, so the bytecode of a program is identical with and without them, and
+the VM and the AOT backend behave the same. Annotations are therefore not
+values and cannot be read at run time; they are the input a tool such as
+`oskelp` reads from the AST.
+
+`@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
+`MustUse` is reserved and cannot be declared as an annotation; `interface` is
+the keyword of the interface declaration (§4.8.1), so `@interface` is the only
+spelling that introduces an annotation.
 
 ---
 

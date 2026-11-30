@@ -591,7 +591,10 @@ a section is a closed item.
     `--release` that changes nothing would be a cosmetic lie.
 
 15. **[P2]** `oskelp`: add a `@Test` attribute, so a test file is not limited
-    to a whole program that exits `0`.
+    to a whole program that exits `0`. The language now supports user-defined
+    annotations (`@interface`, docs/language.md §7.8), so this item is unblocked;
+    `oskelp` still has to read the annotations from the AST and run each marked
+    function.
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
@@ -617,6 +620,7 @@ git history. Item numbers are stable and never reused.
 - #3 — `parseSwitch` accepts only literals and ranges as `case` labels; a `const` label (`case FOO:`) fails. (closed).
 - #4 — `parseImport` did not reject `from` being a user variable, so `import { x } from from;` was ambiguous, and `import m.from;` silently resolved a... (closed).
 - #5 — `parseProgram` pre-scanned `structNames_` without requiring `struct` to be followed by `{`, so a malformed declaration was either registered... (closed).
+- #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
