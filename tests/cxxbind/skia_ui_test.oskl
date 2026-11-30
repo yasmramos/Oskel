@@ -74,4 +74,47 @@ assertEq(skia.imagePixel(checkedImage, 8, 8), 0xFF2563EB);
 checkedImage.close();
 controlCanvas.close();
 controlSurface.close();
+// An image command decodes the file once and scales it into its box.
+let directImage = skia.Images.load("pixel.png");
+assert(directImage.valid());
+directImage.close();
+let picture = ui.Window("Picture", 20, 20, ui.Image("pixel.png", 20, 20));
+ui.layout(picture, 20, 20);
+let pictureSurface = skia.Surfaces.raster(20, 20);
+let pictureCanvas = pictureSurface.getCanvas();
+skia_ui.render(ui.commands(picture), pictureCanvas);
+let pictureImage = pictureSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pictureImage, 5, 5), 0xFFFF0000);
+assertEq(skia.imagePixel(pictureImage, 15, 5), 0xFF00FF00);
+assertEq(skia.imagePixel(pictureImage, 5, 15), 0xFF0000FF);
+assertEq(skia.imagePixel(pictureImage, 15, 15), 0xFFFFFFFF);
+pictureImage.close();
+pictureCanvas.close();
+pictureSurface.close();
+skia_ui.clearCache();
+
+// A Scroll clips its child: the button below the 10px viewport stays white,
+// and after scrolling it moves into the visible band.
+let scroll = ui.Scroll(10,
+  ui.Column(0, [
+    ui.Text("A", 10),
+    ui.Button("B", () => nil),
+  ]));
+let scrollRoot = ui.Window("Scroll", 40, 40, scroll);
+ui.layout(scrollRoot, 40, 40);
+let scrollSurface = skia.Surfaces.raster(40, 40);
+let scrollCanvas = scrollSurface.getCanvas();
+skia_ui.render(ui.commands(scrollRoot), scrollCanvas);
+let clippedImage = scrollSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(clippedImage, 5, 17), 0xFFFFFFFF);
+clippedImage.close();
+assert(scroll.scrollTo(14));
+ui.layout(scrollRoot, 40, 40);
+skia_ui.render(ui.commands(scrollRoot), scrollCanvas);
+let scrolledImage = scrollSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(scrolledImage, 5, 5), 0xFF2563EB);
+scrolledImage.close();
+scrollCanvas.close();
+scrollSurface.close();
+
 print("skia ui ok");

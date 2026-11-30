@@ -926,6 +926,7 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DOSKEL_EXPECT_UI=${OSKEL_SKIA_FOUND}"
       "-DOSKEL_UI_TEST=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/skia_ui_test.oskl"
+      "-DOSKEL_PIXEL=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/pixel.png"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/21_std_math.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/install_stdlib.cmake")
 

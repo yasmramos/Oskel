@@ -19,6 +19,10 @@ assertEq(std.internal.sdl.SDL_EVENT_SCANCODE_OFFSET, 24);
 assertEq(std.internal.sdl.SDL_EVENT_KEY_OFFSET, 28);
 assertEq(std.internal.sdl.SDL_EVENT_MOTION_X_OFFSET, 28);
 assertEq(std.internal.sdl.SDL_EVENT_MOTION_Y_OFFSET, 32);
+assertEq(std.internal.sdl.SDL_EVENT_WHEEL_X_OFFSET, 24);
+assertEq(std.internal.sdl.SDL_EVENT_WHEEL_Y_OFFSET, 28);
+assertEq(std.internal.sdl.SDL_EVENT_WHEEL_MOUSE_X_OFFSET, 36);
+assertEq(std.internal.sdl.SDL_EVENT_WHEEL_MOUSE_Y_OFFSET, 40);
 
 assertEq(std.internal.sdl.initVideo(), true);
 
@@ -125,6 +129,21 @@ assertEq(std.internal.sdl.SDL_PushEvent(event), true);
 assertEq(pollType(received, std.internal.sdl.SDL_EVENT_MOUSE_MOTION), true);
 assertEq(std.internal.sdl.mouseX(received), 12.5f);
 assertEq(std.internal.sdl.mouseY(received), -7.25f);
+
+// Mouse wheel: the scroll amount and the pointer position are four separate
+// floats in SDL_MouseWheelEvent, not the motion offsets.
+drain(event);
+std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_MOUSE_WHEEL);
+std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_X_OFFSET, 2.5f);
+std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_Y_OFFSET, -1.5f);
+std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_MOUSE_X_OFFSET, 12.0f);
+std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_MOUSE_Y_OFFSET, 34.0f);
+assertEq(std.internal.sdl.SDL_PushEvent(event), true);
+assertEq(pollType(received, std.internal.sdl.SDL_EVENT_MOUSE_WHEEL), true);
+assertEq(std.internal.sdl.wheelX(received), 2.5f);
+assertEq(std.internal.sdl.wheelY(received), -1.5f);
+assertEq(std.internal.sdl.wheelMouseX(received), 12.0f);
+assertEq(std.internal.sdl.wheelMouseY(received), 34.0f);
 
 // Text input: the union stores a pointer to a NUL-terminated UTF-8 string.
 // `ptrToInt` is opaque in the VM (a buffer has no address there), so the real

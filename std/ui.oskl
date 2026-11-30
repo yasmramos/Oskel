@@ -10,6 +10,10 @@
 // test) consumes the list. The module never calls a window or graphics API
 // itself.
 //
+// The display list carries `rect`, `text`, `focus`, `image`, `clip` and
+// `clipEnd` commands. `clip` opens a rectangular clip that stays active until
+// the matching `clipEnd`; a renderer must restore the previous clip there.
+//
 //   import std.ui as ui;
 //
 //   let root = ui.Window("Demo", 320, 200,
@@ -377,6 +381,181 @@ class Spacer implements Widget {
   }
 
   fn collect(out: array) {}
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return false;
+  }
+
+  fn clearPressed(): bool {
+    return false;
+  }
+}
+
+// A fixed-size viewport over one child. `viewport` is the visible height;
+// the child keeps its measured height and is translated by `offset`. Drawing
+// is clipped to the viewport, and `scrollBy` clamps the offset to the content.
+class Scroll implements Widget {
+  viewport: int;
+  step: int = 40;
+  offset: int = 0;
+  contentHeight: int = 0;
+  child;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(viewport: int, child) {
+    self.viewport = viewport;
+    self.child = child;
+  }
+
+  fn withStep(step: int) {
+    self.step = step;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth, measure);
+    return [inner[0], self.viewport];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = self.viewport;
+    let inner = self.child.measure(w, measure);
+    self.contentHeight = inner[1];
+    self._clamp();
+    self.child.place(x, y - self.offset, w, self.contentHeight, measure);
+    return self;
+  }
+
+  fn maxOffset(): int {
+    let limit = self.contentHeight - self.h;
+    if (limit < 0) {
+      return 0;
+    }
+    return limit;
+  }
+
+  fn _clamp() {
+    let limit = self.maxOffset();
+    if (self.offset > limit) {
+      self.offset = limit;
+    }
+    if (self.offset < 0) {
+      self.offset = 0;
+    }
+  }
+
+  // Positive `delta` moves the content up (towards the end of the content).
+  fn scrollBy(delta: int): bool {
+    var next = self.offset + delta;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  fn scrollTo(value: int): bool {
+    var next = value;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  fn collect(out: array) {
+    _push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+    self.child.collect(out);
+    _push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y + self.offset);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (!_contains(self, x, y)) {
+      return self.child.setHover(-1, -1);
+    }
+    return self.child.setHover(x, y + self.offset);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!_contains(self, x, y)) {
+      return self.child.setPressed(-1, -1);
+    }
+    return self.child.setPressed(x, y + self.offset);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}
+
+// A bitmap loaded from `source` by the renderer, scaled to `width` by
+// `height`. The widget itself only carries the path and the box, so it stays
+// on the portable surface and a headless test can inspect the command.
+class Image implements Widget {
+  source: string;
+  width: int;
+  height: int;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(source: string, width: int, height: int) {
+    self.source = source;
+    self.width = width;
+    self.height = height;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = self.width;
+    self.h = self.height;
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+  }
 
   fn hitTest(x: int, y: int) {
     return nil;
@@ -941,7 +1120,7 @@ fn _collectFocusable(node, out) {
     out[len(out)] = node;
     return;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
     _collectFocusable(node.child, out);
     return;
   }
@@ -999,6 +1178,34 @@ fn _focusHit(root, x, y): bool {
   }
   _ = _focusAt(list, next);
   return true;
+}
+
+// The deepest Scroll under `(x, y)`, or nil. Coordinates are translated into
+// the child's content space at every Scroll boundary.
+fn _scrollHit(node, x, y) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (!_contains(node, x, y)) {
+      return nil;
+    }
+    let hit = _scrollHit(node.child, x, y + node.offset);
+    if (hit != nil) {
+      return hit;
+    }
+    return node;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _scrollHit(node.child, x, y);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _scrollHit(child, x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
 }
 
 fn _push(out, kind, x, y, w, h, color, content, size) {
@@ -1164,6 +1371,25 @@ fn moveCaretFocused(root, delta): bool {
     return false;
   }
   return node.moveCaret(delta);
+}
+
+// The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
+// widget's `step` before calling `scrollBy`.
+@MustUse
+fn scrollAt(root, x, y) {
+  return _scrollHit(root, x, y);
+}
+
+// Scrolls the deepest `Scroll` under `(x, y)` by `delta` pixels (positive
+// moves the content up). Returns whether the offset changed, so the caller can
+// lay the tree out again.
+@MustUse
+fn wheel(root, x, y, delta): bool {
+  let scroll = _scrollHit(root, x, y);
+  if (scroll == nil) {
+    return false;
+  }
+  return scroll.scrollBy(delta);
 }
 
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a

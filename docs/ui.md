@@ -1,9 +1,9 @@
 # Declarative UI (`std/ui.oskl`)
 
 `std/ui.oskl` is the first declarative widget layer. It builds a tree of
-widgets, measures and places it, and emits a **display list** of rectangles and
-text. It does not open a window and does not call a graphics API: SDL3 owns the
-window and the events, and Skia consumes the display list.
+widgets, measures and places it, and emits a **display list** of rectangles,
+text, images and clips. It does not open a window and does not call a graphics
+API: SDL3 owns the window and the events, and Skia consumes the display list.
 
 The release SDK bundles both native libraries under `lib/oskel/ui`, next to the
 engine. Importing `std.ui.window` is enough: the engine finds SDL3 and the Skia
@@ -26,7 +26,7 @@ let root = ui.Window("Demo", 320, 200,
 ui.layout(root, 320, 200);
 
 for cmd in ui.commands(root) {
-  // cmd.kind is "rect" or "text"; a backend draws it.
+  // cmd.kind is "rect", "text", "image", "clip" or "clipEnd".
 }
 
 let button = ui.hitTest(root, 10, 40);
@@ -58,7 +58,8 @@ tightly packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws that
 texture and presents the renderer. Mouse motion updates the hovered widget, a
 left press marks it pressed, and a release on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing
-outside the widget cancels the click.
+outside the widget cancels the click. The mouse wheel scrolls the deepest
+`Scroll` under the pointer by whole `step`s.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -100,6 +101,8 @@ a headless test can drive the same state:
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
+| `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
+| `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
 
 `std.internal.sdl`, `std.internal.skia`, `std.internal.skia_ui` and
 `std.internal.skia_window` are implementation details. They are importable, but
@@ -120,6 +123,8 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default) |
+| `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
 A widget is an instance of a class implementing `Widget`. Each class owns its
 `measure`, `place`, `collect`, `hitTest` and pointer-state methods; `layout`
@@ -150,6 +155,9 @@ keys to these helpers.
 - A column gives each child the full width and stacks it by its measured height.
 - A row gives each child its measured width and the full height.
 - Padding insets its child by `all` on every side.
+- A `Scroll` gives its child the full width and the child's measured height,
+  places it at `y - offset`, and reports its `viewport` as its own height.
+  `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`.
 - `layout` measures text as `0.6 * size` per character and `1.4 * size` per
   line, so a headless layout stays deterministic. Wrapped text breaks at word
   boundaries, keeps explicit `\n` as a hard break and splits a word wider than
@@ -170,13 +178,19 @@ keys to these helpers.
 | `rect` | `x`, `y`, `w`, `h`, `color` |
 | `text` | `text`, `x`, `y`, `size`, `color` |
 | `focus` | `x`, `y`, `w`, `h`, `color`, `size` (border thickness) |
+| `image` | `x`, `y`, `w`, `h`, `text` (source path) |
+| `clip` | `x`, `y`, `w`, `h`; opens a rectangular clip |
+| `clipEnd` | no fields; restores the previous clip |
 
 `y` is the text baseline. The window emits its background rectangle, a button
 emits its background rectangle followed by its label, a checkbox emits its box
 (and an inner square when checked) followed by its label, a text field emits its
 background, text or placeholder, caret and focus ring, and containers emit their
 children. A focused button, checkbox or text field appends one `focus` command, which
-the Skia backend draws as four border rectangles.
+the Skia backend draws as four border rectangles. A `Scroll` wraps its child in
+one `clip`/`clipEnd` pair. A renderer must save the clip state at `clip` and
+restore it at `clipEnd`; commands between them, including nested clips, stay
+inside the rectangle.
 
 ## Skia backend
 
@@ -207,10 +221,13 @@ build.
   scrolling or IME composition handling yet; the caret is clamped to the right
   edge when the text is wider than the field. Text input arrives through SDL3's
   `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8.
-- There is no alignment, border or scrolling container yet, and no animation
-  beyond the window's per-frame redraw. `std.ui.window` uses Skia's real advance
-  width through `layoutWith`; headless `layout` keeps the deterministic fixed
-  advance.
+- There is no alignment, border or animation beyond the window's per-frame
+  redraw. `Scroll` has no scrollbar and only moves vertically; a horizontal
+  scroller and a draggable thumb are still missing. `Image` loads from a file
+  path, always scales into its box (no aspect-ratio fit) and silently draws
+  nothing when the renderer cannot decode the file. `std.ui.window` uses
+  Skia's real advance width through `layoutWith`; headless `layout` keeps the
+  deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
   `onClick`, `hover`, `pressed` and `focus`; a `Checkbox` stores `checked`,
   `onChange`, `hover`, `pressed` and `focus`; a `TextField` stores `value`,
@@ -232,8 +249,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The widget tree, wrapping, focus traversal, text editing, layout, display list, hit test and checkbox toggle run on the VM. |
+| `oskel.native_build_ui` | The widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
-| `cxxbind.skia` | The Skia bridge renders the display list, and `skia_window_test.oskl` presents it through an SDL3 dummy window and resizes the frame target. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button and checkbox pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
