@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.4.0] - 2026-11-30
+
+### Added
+
 - **Real suspension at `await` (PHASE 11.2.3a/11.2.3b).** A body with `await`
   or `yield` is now split into a resumable state machine instead of one eager
   step: every local is boxed in a one-element array so a closure created before
@@ -2204,7 +2212,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/yasmramos/Oskel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/yasmramos/Oskel/releases/tag/v0.1.0
