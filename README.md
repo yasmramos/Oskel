@@ -653,7 +653,7 @@ Current limitations:
 - The body of `if`, `while`, `for` and `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - Slicing syntax works for strings and arrays (`s[1:3]`, `a[2:]`, `a[:-1]`), with negative bounds counted from the end and an optional step (`a[::2]`, `a[::-1]` reverses); `substr`/`slice` remain available.
 - `upper` and `lower` apply the Unicode simple case mapping; `trim*` and word splitting still treat ASCII whitespace as whitespace.
-- The maximum call depth is 2000.
+- The maximum call depth is 100000; interpreted frames live on the heap, so the guard is a runaway-recursion backstop rather than a small fixed stack limit.
 - Memory is managed with reference counting plus a cycle collector (`src/core/gc.h`) that reclaims unreachable cycles, including a bound native method stored in its own receiver (`a.f = a.push`).
 
 Ideas for future versions:

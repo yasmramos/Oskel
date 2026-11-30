@@ -1,0 +1,8 @@
+// The VM keeps interpreted call frames on the heap, so its call-depth guard is
+// a runaway-recursion backstop, not a small fixed stack limit. This depth is
+// well above the historical 2000-frame cap.
+fn depth(n: int): int {
+  if (n == 0) { return 0; }
+  return 1 + depth(n - 1);
+}
+assertEq(depth(5000), 5000);

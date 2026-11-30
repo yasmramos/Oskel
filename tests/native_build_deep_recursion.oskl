@@ -2,13 +2,13 @@
 //
 // A recursive function whose frame holds 64 locals, called 1500 times.
 // The AOT runtime has no call-depth guard, so the recursion a native binary
-// reaches is bounded only by the OS stack: the VM's 2000-frame limit is the
+// reaches is bounded only by the OS stack: the VM's call-depth limit is the
 // interpreter's, not the generated code's. Windows reserves 1 MiB by default
 // and Linux 8 MiB, so this program used to run as a Linux AOT binary and be
 // killed with no message on Windows. The PE stack reserve is now 8 MiB on both
 // (see `kPeStackReserve`).
 //
-// The depth stays under the VM's 2000-frame limit, so the development VM runs
+// The depth stays under the VM's call-depth limit, so the development VM runs
 // the same program as the reference output.
 
 fn rec(n: int): int {

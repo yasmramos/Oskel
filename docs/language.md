@@ -2091,7 +2091,7 @@ print(example()()); // 2
 
 ### 7.5 Recursion and depth
 
-Recursion works both in declared functions and in named lambdas. The runtime limits the call depth to **2000**; exceeding it produces a runtime error.
+Recursion works both in declared functions and in named lambdas. The VM keeps interpreted call frames on the heap and limits the call depth to **100000**; exceeding it produces a runtime error. The limit is a runaway-recursion backstop, not the size of the C++ stack. Calls that re-enter the VM through a host builtin or callback (a recursive `pcall`, a sort comparator, an FFI callback) are additionally capped at 1000 to keep the C++ stack safe.
 
 ```oskel
 fn factorial(n) {
@@ -4146,7 +4146,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.
 - `upper` and `lower` apply the Unicode simple case mapping (see §9).
-- Maximum call depth: 2000.
+- Maximum call depth: 100000.
 - Source nesting is bounded: deeply nested expressions and statements (nested parentheses, arrays, blocks, string interpolation, or a very long operator chain) are rejected at compile time with `expression nesting is too deep` instead of overflowing the stack. The limit is far above any nesting a real program reaches.
 - Memory is managed with reference counting plus a cycle collector. Unreachable cycles (a function stored in the scope it closes over, an array that contains itself, **a bound method stored in its own receiver such as `a.f = a.push`**) are reclaimed. Destruction is deferred to an explicit work list, so a deeply nested structure — a container chain (`a = [a]` in a loop), a closure chain (each closure capturing the previous one) or any mix — is freed with a constant C++ stack depth instead of overflowing the stack.
 - Sorting with custom comparators relies on the comparator defining a strict order.
