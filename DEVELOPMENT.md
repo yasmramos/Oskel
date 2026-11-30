@@ -856,6 +856,21 @@ Slices, each independently shippable:
   `Compiler::warnings()`), and the CLI prints them to stderr while the program
   still runs. Tested by `tests/35_must_use.oskl`, the `unknown_attribute` and
   `attribute_before_let` error cases and `testMustUse` in `compiler_test.cpp`.
+- **6.7.6 user-defined annotations (done)** — `@interface Name { field: type =
+  default; ... }` declares an annotation; `@Name(field = value, ...)` before a
+  top-level `fn`/`async fn`/`native fn`/`struct`/`class`/`enum` attaches it.
+  `@interface` reuses the `interface` keyword of PHASE 12.1 after the `@`, so
+  no lexer token is added. The parser pre-scans annotation names (a use may
+  precede its declaration), parses the declaration into `AnnotationDeclStmt`
+  and stores it in `annotationDecls_`, then validates every use after
+  `resolveTopLevelConsts` so a value may name a top-level `const` or an enum
+  member. Uses ride on the declaration node
+  (`FnDeclStmt`/`StructDeclStmt`/`EnumDeclStmt.annotations`, and the desugared
+  class constructor). No opcode, compiler, VM or AOT change: the declaration
+  and its uses emit nothing, so the bytecode is identical with and without
+  them. `@MustUse` keeps its built-in flag; `MustUse` is reserved as an
+  annotation name. Tested by `tests/83_annotations.oskl` and `testAnnotations`
+  in `compiler_test.cpp`.
 
 ### PHASE 6.8 — `class` (sugar over the map-plus-closures idiom) ✅
 
@@ -2285,8 +2300,9 @@ backend but none of its emission code:
   `tests/run_wasm.cjs` is the Node host that supplies them.
 
 Supported today (PHASE 9.1): `nil`/`bool`/`int`/`float`/`double`/`string`,
-ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, the six
-comparisons, `in`), `for`/`while`/`do`/`switch`/`break`/`continue`, globals,
+ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, prefix and
+postfix `++`/`--`, the six comparisons, `in`),
+`for`/`while`/`do`/`switch`/`break`/`continue`, globals,
 locals, closures and upvalues (captured locals are boxed in cells), error
 values with `message`/`code`, character indexing, arrays and maps (literals,
 indexing with negative indices, assignment/append, `length`, `for ... in`
@@ -2709,9 +2725,9 @@ Phase 3: ✅ completed
 Phase 4: ✅ completed (VM as the dev engine: `oskel`, `oskel -e` and the REPL compile to bytecode and run on the VM; the AST interpreter and its `--ast` flag are gone)
 Phase 5: ✅ completed and tested
 Phase 6: ✅ completed (6a-6f done)
-Phase 6.5: ✅ completed (Java-style `import`, `switch`, `defer`, type annotations/inference/nullable `T?` and nullability expressions `?.`/`??`/`!!`, `struct`, `native fn`, variadic `rest...` parameters and the `std.math` module). Post-6.5 additions: slicing syntax `obj[start:end:step]` for strings and arrays with an optional step (still one `$slice` helper call, no new opcode), the short-circuiting compound assignments `&&=`, `||=` and `??=` (existing `EQ`/`NEQ`/`JMP_IF_*`/`MOVE` opcodes, no new opcode), the post-test loop `do { ... } while (cond);` (existing `JMP`/`JMP_IF_TRUE` opcodes, no new opcode), optional parentheses in `for ... in` (`for (x in xs)`, told apart from the classic header by a `( name in` lookahead), the key/value form `for k, v in map` (a second loop variable after a comma binds the value of each pair, which `ITER` now yields directly, no new opcode and no helper call) and brace-less single-statement bodies for `if`/`else`/`while`/`for`/`for-in` (a single statement wrapped in a block, so the bytecode is unchanged). The compound bitwise assignments `&=`, `|=`, `^=`, `<<=` and `>>=` close the last gap in the assignment operators: five new tokens in the lexer, one case each in `isAssignOp` and `compoundOpCode`, and the existing `BAND`/`BOR`/`BXOR`/`SHL`/`SHR` opcodes behind the same `GET; op; SET` shape as `+=` (no new opcode, VM and AOT in the same change).
+Phase 6.5: ✅ completed (Java-style `import`, `switch`, `defer`, type annotations/inference/nullable `T?` and nullability expressions `?.`/`??`/`!!`, `struct`, `native fn`, variadic `rest...` parameters and the `std.math` module). Post-6.5 additions: slicing syntax `obj[start:end:step]` for strings and arrays with an optional step (still one `$slice` helper call, no new opcode), the short-circuiting compound assignments `&&=`, `||=` and `??=` (existing `EQ`/`NEQ`/`JMP_IF_*`/`MOVE` opcodes, no new opcode), the post-test loop `do { ... } while (cond);` (existing `JMP`/`JMP_IF_TRUE` opcodes, no new opcode), optional parentheses in `for ... in` (`for (x in xs)`, told apart from the classic header by a `( name in` lookahead), the key/value form `for k, v in map` (a second loop variable after a comma binds the value of each pair, which `ITER` now yields directly, no new opcode and no helper call) and brace-less single-statement bodies for `if`/`else`/`while`/`for`/`for-in` (a single statement wrapped in a block, so the bytecode is unchanged). The compound bitwise assignments `&=`, `|=`, `^=`, `<<=` and `>>=` close the last gap in the assignment operators: five new tokens in the lexer, one case each in `isAssignOp` and `compoundOpCode`, and the existing `BAND`/`BOR`/`BXOR`/`SHL`/`SHR` opcodes behind the same `GET; op; SET` shape as `+=` (no new opcode, VM and AOT in the same change). Prefix and postfix `++`/`--` use the same `GET; ADD/SUB; SET` shape, yield the old value for the postfix form and the new one for the prefix form, and add only the two lexer tokens plus the parser, AST and compiler update form.
 Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalling, pointers, structs by value and callbacks)
-Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E` and 6.7.5 `@MustUse` done)
+Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E`, 6.7.5 `@MustUse` and 6.7.6 user-defined annotations done)
 Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no inheritance, no new opcode, and identical on the VM and the AOT backend)
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)

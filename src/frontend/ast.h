@@ -197,6 +197,24 @@ struct StructField {
   int col = 1;
 };
 
+// One named value in an annotation use: `@Route(path = "/users")`.
+struct AnnotationArgument {
+  std::string name;
+  ExprPtr value;
+  int line = 1;
+  int col = 1;
+};
+
+// `@Name` or `@Name(field = value, ...)` before a declaration. Annotations are
+// compile-time metadata: they emit no bytecode and the parser validates them
+// against the `@interface` declaration in the same module.
+struct AnnotationUse {
+  std::string name;
+  std::vector<AnnotationArgument> arguments;
+  int line = 1;
+  int col = 1;
+};
+
 // One entry of a struct literal (`Point { x: 1, y: 2 }`). The field name is
 // always an identifier, so no computed key is possible.
 struct StructLitEntry {
@@ -232,12 +250,16 @@ struct AssignExpr {
   // parse time, so evaluators never need to re-check it at runtime.
   ExprPtr target;
   Tok op = Tok::Eq;
+  // Null for `++`/`--`, which have an implicit operand of one.
   ExprPtr value;
   // Position of the assignment operator itself, which usually differs from
   // Expr::line/col of the enclosing node; kept intentionally for precise
   // diagnostics (same convention as BinaryExpr::opLine/opCol).
   int opLine = 1;
   int opCol = 1;
+  // `x++`/`x--` yield the value before the update; `++x`/`--x` yield the value
+  // after it. Only meaningful when `op` is PlusPlus or MinusMinus.
+  bool postfix = false;
 };
 
 struct TernaryExpr {
@@ -467,6 +489,9 @@ struct FnDeclStmt {
   // compiler stores `Future` in the call-site type table and wraps each
   // returned value in a future map.
   bool isAsync = false;
+  // `@Route(...) fn f() ...`: user annotations attached to the declaration.
+  // Compile-time metadata only; they never reach the bytecode.
+  std::vector<AnnotationUse> annotations{};
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no
@@ -477,6 +502,8 @@ struct FnDeclStmt {
 struct StructDeclStmt {
   std::string name;
   std::vector<StructField> fields;
+  // `@Route(...) struct S { ... }`: compile-time metadata only.
+  std::vector<AnnotationUse> annotations{};
 };
 
 // One member of an `enum` declaration. `value` is the folded integer value:
@@ -496,6 +523,17 @@ struct EnumMember {
 struct EnumDeclStmt {
   std::string name;
   std::vector<EnumMember> members;
+  // `@Route(...) enum E { ... }`: compile-time metadata only.
+  std::vector<AnnotationUse> annotations{};
+};
+
+// `@interface Name { field: type = default; ... }`. An annotation declaration
+// is compile-time metadata: it emits no bytecode, and the parser keeps it in
+// its annotation table to validate every `@Name` use in the module. `fields`
+// reuses `StructField` (name, type and optional default).
+struct AnnotationDeclStmt {
+  std::string name;
+  std::vector<StructField> fields;
 };
 
 struct BlockStmt {
@@ -621,10 +659,10 @@ struct ExternBlockStmt {
   std::vector<FnDeclStmt> decls;   // each `fn ...;`, all `isNative`
 };
 
-using StmtNode = std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt,
-                              BlockStmt, IfStmt, WhileStmt, DoWhileStmt, ForStmt, ForInStmt,
-                              BreakStmt, ContinueStmt, ReturnStmt, ImportStmt, SwitchStmt,
-                              DeferStmt, ExternBlockStmt>;
+using StmtNode =
+    std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt, AnnotationDeclStmt,
+                 BlockStmt, IfStmt, WhileStmt, DoWhileStmt, ForStmt, ForInStmt, BreakStmt,
+                 ContinueStmt, ReturnStmt, ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
 
 struct Stmt {
   StmtNode node;
@@ -722,6 +760,19 @@ inline void collectStmtChildren(Stmt& stmt, std::vector<ExprPtr>& exprs,
           pushChild(exprs, node.init);
         } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
           pushChild(stmts, node.body);
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, StructDeclStmt>) {
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, EnumDeclStmt>) {
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, AnnotationDeclStmt>) {
+          for (StructField& field : node.fields) pushChild(exprs, field.initializer);
         } else if constexpr (std::is_same_v<T, BlockStmt>) {
           for (StmtPtr& inner : node.stmts) pushChild(stmts, inner);
         } else if constexpr (std::is_same_v<T, IfStmt>) {

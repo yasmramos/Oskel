@@ -372,16 +372,26 @@ a section is a closed item.
     column, stack trace and source snippet are still missing. The remaining
     diagnostics are tracked in `docs/aot-diagnostics.md` §4.
 
-39. **[P2]** The WebAssembly backend still binds a closure per method call, the
-    shape item 35 removed from the native binary: `xs.push(i)` costs ~120 ns per
-    call there against ~52 ns through a closure read once into a variable, so
-    `benchmarks/arrays.oskl` spends ~30 ms of its 61.8 ms (31 ms of which is
-    Node's startup) on the binding. The fix is the same fusion --
-    `tests/native_build_bound_call.oskl` is already the fixture, and it passes on
-    the module because the behaviour is identical, only the allocation is not --
-    but the WASM method values are receiver-capturing closures built by
-    `emitMethodValue`, so the direct call needs a body-dispatch path in
-    `wasm.cpp` next to `emitMemberGet`, not a reuse of the AOT helper.
+39. **[P2] [done]** The WebAssembly backend bound a closure per method call,
+    the shape item 35 removed from the native binary: `xs.push(i)` cost ~120 ns
+    per call there against ~52 ns through a closure read once into a variable, so
+    `benchmarks/arrays.oskl` spent ~30 ms of its 61.8 ms on the binding. The
+    method helpers now take the receiver as a parameter instead of reading it out
+    of the bound closure's captured cell, so a fused call -- the same
+    `fusedMemberCalls` analysis the AOT backend uses, now shared through
+    `include/native/lower.h` -- hands the body `(window, argc, recvTag,
+    recvPayload)` and allocates nothing; `memberGet` reports through a third
+    result whether it already called a method, and a member that is not one
+    (`arr.length()`) still takes the ordinary `callValue` path with the same
+    error. `methodDispatch` unpacks the cell of a closure for the value path
+    (`var f = xs.push`), so a method read as a value still binds one and
+    `xs.push == xs.push` stays `false`. Measured on the same host:
+    `benchmarks/arrays.oskl` goes from 58.1 ms to 49.1 ms on the module (the
+    binary is 12 ms, the VM 115 ms) and a module that uses all four method
+    families grows by 309 bytes, because only each branch's tail is duplicated,
+    never the name comparisons. `tests/native_build_bound_call.oskl` already
+    walked every selector on all three engines; `oskel.build_wasm_bound_call`
+    is the module half.
 
 ---
 
@@ -568,9 +578,11 @@ a section is a closed item.
    the tutorial can use `examples/ui/window.oskl` as its starting point.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
-   `std/ui.oskl` and the window loop landed; still pending are text input and
-   further input widgets, text wrapping, keyboard focus, resize handling and a
-   dirty-region redraw. See `docs/sdl.md` and `docs/cxxbind.md`.
+   `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
+   focus, a single-line `TextField` with SDL text input and window-resize
+   handling; still pending are selection/clipboard/IME editing, further input
+   widgets (slider, list, menu), a scrolling container and a dirty-region
+   redraw. See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
 
@@ -579,7 +591,10 @@ a section is a closed item.
     `--release` that changes nothing would be a cosmetic lie.
 
 15. **[P2]** `oskelp`: add a `@Test` attribute, so a test file is not limited
-    to a whole program that exits `0`.
+    to a whole program that exits `0`. The language now supports user-defined
+    annotations (`@interface`, docs/language.md §7.8), so this item is unblocked;
+    `oskelp` still has to read the annotations from the AST and run each marked
+    function.
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
@@ -605,6 +620,7 @@ git history. Item numbers are stable and never reused.
 - #3 — `parseSwitch` accepts only literals and ranges as `case` labels; a `const` label (`case FOO:`) fails. (closed).
 - #4 — `parseImport` did not reject `from` being a user variable, so `import { x } from from;` was ambiguous, and `import m.from;` silently resolved a... (closed).
 - #5 — `parseProgram` pre-scanned `structNames_` without requiring `struct` to be followed by `{`, so a malformed declaration was either registered... (closed).
+- #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 

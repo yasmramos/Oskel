@@ -2335,6 +2335,18 @@ if(BUILD_TESTING)
     # time with the hosted engine's wording and exit 70, not read the seeded slot
     # as `nil` (BACKLOG §6 item 30). The fixture's assignment exists, so the
     # program compiles and the failure is the runtime one the VM raises.
+    # `panic` reports its argument's text like the VM: an error value is its
+    # message, not the literal word. A fatal fixture pins the wording on each
+    # backend, because `pcall` is VM/AOT-only and cannot carry it to WASM.
+    add_test(NAME oskel.build_panic_message
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_panic_message"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_panic_message.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=boom from a value"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     add_test(NAME oskel.build_unset_global
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_unset_global"
@@ -2482,6 +2494,20 @@ if(BUILD_TESTING)
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The WASM module reports a runtime error without the VM's position prefix,
+    # so the harness checks the exit code and the message text instead.
+    add_test(NAME oskel.build_wasm_panic_message
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_panic_message"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_panic_message.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_EXPECTED_EXIT=70"
+        "-DWASM_EXPECTED_MESSAGE=runtime error: boom from a value"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # `range` takes one or two bounds: `range(5)` starts at 0. The fixture also

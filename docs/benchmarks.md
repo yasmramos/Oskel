@@ -5,24 +5,24 @@ process included; the `startup` row is the process baseline to subtract. `fail` 
 implementation is installed and its output was wrong or it crashed -- the footnote names
 the reason -- and `n/a` that its runtime is not installed here.
 
-- measured: 2026-11-26 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
+- measured: 2026-11-30 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
 - engine: `/workspace/project/Oskel/build/oskel`
 
 | benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | python | node |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | 2.8 | 1.9 | 0.3 | 30.9 | 0.7 | 12.9 | 30.9 |
-| fib | 725.4 | 707.7 | 46.0 | 84.2 | 2.1 | 107.4 | 40.8 |
-| arrays | 115.0 | 116.2 | 12.7 | 62.8 | 1.7 | 35.8 | 46.3 |
-| strings | 22.8 | 23.3 | 5.2 | 43.4 | 2.6 | 19.4 | 38.2 |
+| startup | 1.5 | 1.6 | 0.3 | 29.9 | 0.7 | 11.6 | 26.7 |
+| fib | 701.0 | 726.6 | 49.0 | 82.6 | 2.0 | 106.1 | 37.5 |
+| arrays | 114.9 | 114.7 | 12.0 | 49.8 | 1.6 | 31.0 | 42.5 |
+| strings | 22.4 | 22.4 | 4.8 | 42.3 | 2.5 | 18.0 | 39.8 |
 
 Same numbers relative to `oskel-aot` (lower is better):
 
 | benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | python | node |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | x11.06 | x7.44 | x121.23 | x2.59 | x50.59 | x121.18 |
-| fib | x15.78 | x15.40 | x1.83 | x0.05 | x2.34 | x0.89 |
-| arrays | x9.07 | x9.16 | x4.95 | x0.13 | x2.83 | x3.65 |
-| strings | x4.37 | x4.47 | x8.32 | x0.50 | x3.72 | x7.32 |
+| startup | x5.94 | x6.10 | x115.65 | x2.55 | x44.89 | x103.33 |
+| fib | x14.31 | x14.84 | x1.69 | x0.04 | x2.17 | x0.77 |
+| arrays | x9.56 | x9.54 | x4.15 | x0.13 | x2.58 | x3.54 |
+| strings | x4.63 | x4.63 | x8.74 | x0.51 | x3.72 | x8.23 |
 
 Commands:
 
@@ -36,7 +36,7 @@ Commands:
 
 Runtimes:
 
-- `oskel-vm`: Oskel 0.3.0
+- `oskel-vm`: Oskel 0.4.0
 - `c`: cc (Debian 14.2.0-19) 14.2.0
 - `python`: Python 3.13.15
 - `node`: v24.22.2

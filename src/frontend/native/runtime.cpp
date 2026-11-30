@@ -12139,9 +12139,12 @@ void emitAssertBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label truthy,
 }
 
 // `AotValue oskel_builtin_panic(AotValue* args, long argc, AotClosure* self)`: the
-// public `panic`. It always fails; a string first argument is the message.
+// public `panic`. It always fails, reporting the argument's text the way the VM's
+// `Value::toString()` does -- a string is its bytes, an error value is its
+// message -- so the compiled wording starts with the interpreter's.
 void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                      CodeGen::Label failDynamic, const DataBlob& msgPanic) {
+                      CodeGen::Label failDynamic, CodeGen::Label strBuiltin,
+                      const DataBlob& msgPanic) {
   CodeGen::Label noMsg = cg.newLabel();
 
   cg.bind(label);
@@ -12152,10 +12155,13 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
   cg.movReg(R12, Rsi);          // argc
   cg.testReg(R12);
   cg.jcc(Jcc::Eq, noMsg);
-  cg.movFromMem(Rax, Rbx, 0);   // args[0] tag
+  // `self` still sits in rdx, which `str` takes as its third argument.
+  cg.movReg(Rdi, Rbx);       // args window
+  cg.movImm(Rsi, 1);         // one argument
+  cg.callLabel(strBuiltin);  // rax:rdx = Str value
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
   cg.jcc(Jcc::Ne, noMsg);
-  cg.movFromMem(Rdi, Rbx, 8);   // args[0] payload (AotString*)
+  cg.movReg(Rdi, Rdx);          // AotString*
   cg.movFromMem(Rsi, Rdi, 0);   // length
   cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
   cg.callLabel(failDynamic);
@@ -16471,6 +16477,93 @@ void emitCstrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
   epilogue(cg);
 }
 
+// `cstrAt(handle, offset)`: read a C pointer stored at `offset` in a
+// `cstring`/`buffer` and copy the NUL-terminated text it points at. The load is
+// raw by design: the pointer is a C address the program already owns, as in an
+// SDL event union, and the builtin is the only place that dereferences it.
+void emitCstrAtBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
+                       CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgType,
+                       const DataBlob& msgFreed, const DataBlob& msgNeeds,
+                       const DataBlob& msgOffsetType, const DataBlob& msgRange) {
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label offsetOk = cg.newLabel();
+  CodeGen::Label hasBytes = cg.newLabel();
+  CodeGen::Label offsetNonNeg = cg.newLabel();
+  CodeGen::Label inRange = cg.newLabel();
+  CodeGen::Label empty = cg.newLabel();
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label copy = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(argcOk);
+  emitPtrArgCheck(cg, Rdi, 0, Rbx, fail, msgType, msgFreed);
+  cg.movFromMem(Rax, Rdi, -16);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, offsetOk);
+  emitFailCall(cg, fail, msgOffsetType);
+
+  cg.bind(offsetOk);
+  cg.movFromMem(R12, Rdi, -8);
+  cg.movFromMem(Rax, Rbx, kPtrKindOffset);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, hasBytes);
+  emitFailCall(cg, fail, msgNeeds);
+
+  cg.bind(hasBytes);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Ge, offsetNonNeg);
+  emitFailCall(cg, fail, msgRange);
+
+  cg.bind(offsetNonNeg);
+  cg.movFromMem(Rax, Rbx, kPtrLengthOffset);
+  cg.movReg(Rdx, R12);
+  cg.subRegImm32(Rdx, -8);
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, inRange);
+  emitFailCall(cg, fail, msgRange);
+
+  cg.bind(inRange);
+  cg.movFromMem(Rdi, Rbx, kPtrDataOffset);
+  cg.addReg(Rdi, R12);
+  cg.movFromMem(Rdi, Rdi, 0);
+  cg.testReg(Rdi);
+  cg.jcc(Jcc::Eq, empty);
+  cg.movReg(Rbx, Rdi);
+  cg.movReg(R12, Rdi);
+  cg.movImm(Rdx, 0);
+  cg.bind(loop);
+  cg.movzxFromMem(Rax, R12, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, copy);
+  cg.subRegImm32(R12, -1);
+  cg.subRegImm32(Rdx, -1);
+  cg.jmp(loop);
+
+  cg.bind(copy);
+  cg.movReg(Rdi, Rbx);
+  cg.movReg(Rsi, Rdx);
+  cg.callLabel(strNew);
+  cg.jmp(done);
+
+  cg.bind(empty);
+  cg.movImm(Rdi, 0);
+  cg.movImm(Rsi, 0);
+  cg.callLabel(strNew);
+
+  cg.bind(done);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // `byteLen(handle)`: how many bytes the handle owns, as an `int`. A `cstring`
 // counts its text and not its terminator (the hosted builtin drops the trailing
 // NUL), a buffer counts every byte, and a `void *` owns none.
@@ -18288,6 +18381,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgCstrArgc = addText("cstr() expects 1 argument");
   DataBlob msgCstrType = addText("cstr() expects a pointer argument");
   DataBlob msgCstrFreed = addText("cstr() used a pointer after it was freed");
+  DataBlob msgCstrAtArgc = addText("cstrAt() expects 2 arguments");
+  DataBlob msgCstrAtType = addText("cstrAt() expects a pointer buffer");
+  DataBlob msgCstrAtFreed = addText("cstrAt() used a pointer after it was freed");
+  DataBlob msgCstrAtNeeds = addText("cstrAt() needs a cstring or buffer");
+  DataBlob msgCstrAtOffsetType = addText("cstrAt() expects an integer offset");
+  DataBlob msgCstrAtRange = addText("cstrAt() offset is out of range");
   DataBlob msgByteLenArgc = addText("byteLen() expects 1 argument");
   DataBlob msgByteLenType = addText("byteLen() expects a pointer argument");
   DataBlob msgByteLenFreed = addText("byteLen() used a pointer after it was freed");
@@ -19082,6 +19181,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                     msgBufferType, msgBufferNegative, msgOom);
   emitCstrBuiltin(cg, handles.cstrBuiltin, strNew, ptrTextLen, fail, msgCstrArgc,
                   msgCstrType, msgCstrFreed);
+  emitCstrAtBuiltin(cg, handles.cstrAtBuiltin, strNew, fail, msgCstrAtArgc, msgCstrAtType,
+                    msgCstrAtFreed, msgCstrAtNeeds, msgCstrAtOffsetType, msgCstrAtRange);
   emitByteLenBuiltin(cg, handles.byteLenBuiltin, fail, msgByteLenArgc, msgByteLenType,
                      msgByteLenFreed);
   emitLoadByteBuiltin(cg, handles.loadByteBuiltin, fail, msgLoadArgc, msgLoadType,
@@ -19186,7 +19287,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                  msgChrSurrogate, msgOom, msgChrArgc);
   emitAssertBuiltin(cg, handles.assertBuiltin, handles.truthy, fail, failDynamic,
                     msgAssert);
-  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, msgPanic);
+  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, handles.strBuiltin, msgPanic);
   emitRoundingBuiltin(cg, handles.floorBuiltin, msgFloorType, msgFloorArgc,
                       AotRoundMode::Floor);
   emitRoundingBuiltin(cg, handles.ceilBuiltin, msgCeilType, msgCeilArgc,

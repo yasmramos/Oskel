@@ -145,4 +145,13 @@ expectExact(() => 1 >= "a", "cannot compare 'int' with 'string'");
 expectExact(() => 1 in 2, "operator 'in' is not supported for 'int' and 'int'");
 expectPrefix(() => "a" & 1, "unsupported operand types for");
 
+// `panic` reports its argument's text the way the VM's `toString()` does: a
+// string is its bytes, an error value is its message and any other value its
+// `str` form. It used to report a bare "panic" for anything but a string.
+expectExact(() => panic("plain"), "plain");
+expectExact(() => panic(error("boom from a value")), "boom from a value");
+expectExact(() => panic(42), "42");
+expectExact(() => panic(nil), "nil");
+expectExact(() => panic(), "panic");
+
 print("runtime error messages ok");

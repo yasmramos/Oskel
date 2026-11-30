@@ -11,9 +11,84 @@ may change between minor versions.
 
 ### Added
 
+- **User-defined annotations.** `@interface Name { field: type = default; ... }`
+  declares an annotation for the module; `@Name(field = value, ...)` before a
+  top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
+  it. The parser validates each use against the declaration: unknown field,
+  duplicate field, missing required field, non-constant value and wrong type
+  are compile errors. Both the declaration and its uses are compile-time
+  metadata, so the bytecode is identical with and without annotations and the
+  VM and the AOT backend agree. `@MustUse` keeps its built-in semantics and the name
+  `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
+  interface declaration. Covered by
+  `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
+  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **UI interaction and layout.** `std.ui` now wraps text at word boundaries
+  (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
+  `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
+  `TextField` with a caret, `onChange`, `onSubmit`, Backspace/Delete and arrow
+  editing. `std.ui.window` maps Tab, Return, Space, Backspace, Delete and the
+  arrow keys to the focused widget, feeds SDL text input into the field, and
+  recreates its raster surface, texture and pixel buffer together when
+  `SDL_EVENT_WINDOW_RESIZED` changes the viewport. Focused buttons and
+  checkboxes draw a border through the new `focus` display-list command. The
+  VM/AOT fixture `tests/native_build_ui.oskl` covers wrapping, focus traversal
+  and text editing, and `tests/cxxbind/skia_window_test.oskl` covers resizing
+  the frame target.
+- **`cstrAt(handle, offset)`.** Reads a C pointer stored in a `cstring`/buffer
+  and copies the NUL-terminated string it names, so an SDL event's
+  `SDL_TextInputEvent.text` reaches Oskel in both engines. The VM builtin and
+  the x86-64 AOT emitter are covered by `tests/sdl_bindings.oskl`; the SDL text
+  input bindings (`SDL_StartTextInput`, `SDL_StopTextInput`) are generated from
+  `bindings/sdl/sdl3_subset.h`.
+- **Prefix and postfix `++`/`--`.** Both forms work on variables, indexes and
+  members, yield the old value for the postfix form and the new value for the
+  prefix one, and respect `let`/`const` immutability. They lower to the existing
+  `GET`, `ADD`/`SUB` and `SET` sequence, so the VM, AOT and WASM backends agree
+  without a new opcode. Covered by `tests/81_incdec.oskl`, the error fixtures
+  under `tests/errors/incdec_*.oskl`, the VM/AOT parity fixture
+  `tests/native_build_compound_ops.oskl` and the WASM parity fixture
+  `tests/native_build_wasm.oskl`.
+
 ### Changed
 
+- **A bound method call allocates nothing in the WebAssembly backend.** The
+  module bound a cell and a closure for `xs.push(i)` on every iteration, the
+  shape the native binary stopped doing, so `benchmarks/arrays.oskl` spent about
+  a third of its time on the binding. The method helpers now take the receiver
+  as a parameter instead of reading it out of the closure's captured cell, and
+  the same `fusedMemberCalls` analysis the AOT backend uses -- now shared
+  through `include/native/lower.h` -- pairs the `GETTABLE` with the `CALL` that
+  consumes it and hands the body `(window, argc, recvTag, recvPayload)`
+  directly. A member that is not a method (`arr.length()`) still takes the
+  ordinary call path with the same error, and a method read as a value
+  (`var f = xs.push`) still binds a closure, so `xs.push == xs.push` stays
+  `false`. `benchmarks/arrays.oskl` goes from 58.1 ms to 49.1 ms on the module
+  against 12 ms for the binary and 115 ms for the VM, and a module using all
+  four method families grows by 309 bytes.
+
+- Raised the VM call-depth default from 2000 to 100000. Interpreted frames live
+  on the heap, so the guard is a runaway-recursion backstop rather than a small
+  fixed stack limit; `tests/82_deep_recursion.oskl` pins a 5000-deep call.
+  Calls that re-enter the VM through C++ (`pcall`, a sort comparator or an FFI
+  callback) keep a separate 1000-level guard so they cannot overflow the host
+  stack.
+
 ### Fixed
+
+- **`panic` reports its argument's text on every engine.** `panic` prints what
+  the VM's `toString()` prints: a string is its bytes, an error value is its
+  message, and any other value its `str` form. The AOT emitter converted only a
+  string argument and fell back to the static word `panic` for everything else,
+  so `panic(error("boom"))` printed `panic` in a native binary; the WASM emitter
+  had the same gap. Both now convert through `str`/`toStr` before failing, so the
+  compiled wording starts with the interpreter's.
+  `tests/native_build_runtime_error_messages.oskl` pins the non-fatal shapes
+  through `pcall` on the VM and the binary, and
+  `tests/native_build_panic_message.oskl` pins the fatal wording on the VM, a
+  native binary (`oskel.build_panic_message`) and a WASM module
+  (`oskel.build_wasm_panic_message`, which needed `WASM_EXPECTED_EXIT` and
+  `WASM_EXPECTED_MESSAGE` in `tests/wasm_case.cmake`).
 
 ## [0.4.0] - 2026-11-30
 

@@ -132,9 +132,12 @@ if(DEFINED OSKEL_CHECK_NO_POSITIONS)
       "the frozen binary lost the position but not the tool prefix:\n"
       "${frozen_stderr}")
   endif()
-  file(SIZE "${out}" debug_size)
-  file(SIZE "${frozen}" frozen_size)
-  if(debug_size EQUAL frozen_size)
+  # Compare the bytes, not the file size: a PE image pads every section to
+  # FileAlignment, so dropping the position data can leave the size unchanged
+  # even though the content differs (the Windows runners hit exactly that).
+  file(SHA256 "${out}" debug_hash)
+  file(SHA256 "${frozen}" frozen_hash)
+  if(debug_hash STREQUAL frozen_hash)
     message(FATAL_ERROR "--no-source-positions did not change the image")
   endif()
 endif()

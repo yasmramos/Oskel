@@ -34,6 +34,7 @@ The language surface this reference documents is implemented on the development 
 7. [Functions and closures](#7-functions-and-closures)
    - [7.6 `native fn`](#76-native-fn)
    - [7.7 `@MustUse`](#77-mustuse)
+   - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
 9. [Strings](#9-strings)
 10. [Maps](#10-maps)
@@ -465,6 +466,10 @@ dereference an arbitrary location. This keeps Oskel memory-safe and keeps the
 allocation visible to the cycle collector. `type()` reports `ptr` for a `void *`
 and `cstring` for a C string, and a `cstring` upcasts to `ptr` without losing
 its kind. Pointers compare by identity (like functions), not by their contents.
+The one controlled exception is `cstrAt(handle, offset)`: it reads a C pointer
+already stored in a handle's bytes and copies the string it names, which is how
+a union field such as an SDL event's `text` reaches Oskel without exposing a
+general dereference operator.
 
 The development engine owns the storage through the handle and exposes it with
 these builtins:
@@ -473,6 +478,7 @@ these builtins:
 | --- | --- |
 | `cstring(s)` | Builds a `cstring` from a Oskel string (bytes plus a NUL). |
 | `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. |
+| `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
@@ -1439,9 +1445,9 @@ From highest to lowest precedence:
 
 | Precedence | Operators | Associativity |
 | --- | --- | --- |
-| 1 | `()` `[]` `.` `?.` `!!` | left |
+| 1 | `()` `[]` `.` `?.` `!!` `++` `--` (postfix) | left |
 | 2 | `**` | right |
-| 3 | `!` `-` `+` `~` (unary) `try` (prefix) | right |
+| 3 | `!` `-` `+` `~` `++` `--` (unary/prefix) `try` (prefix) | right |
 | 4 | `*` `/` `%` | left |
 | 5 | `+` `-` | left |
 | 6 | `..` `..=` | left |
@@ -1690,7 +1696,27 @@ Like the other compound operators, they work on indexes and members
 read the target once and lower to the existing opcodes (`EQ`/`NEQ`,
 `JMP_IF_FALSE`/`JMP_IF_TRUE`, `MOVE`), so no opcode is added.
 
-There are no `++` or `--`; use `+= 1` and `-= 1`.
+### 5.10 Increment and decrement
+
+`++` and `--` update a variable, an index or a member by one. The prefix form
+yields the new value; the postfix form yields the old one:
+
+```oskel
+var n = 1;
+assertEq(n++, 1);
+assertEq(n, 2);
+assertEq(++n, 3);
+assertEq(n--, 3);
+assertEq(--n, 1);
+```
+
+The target is evaluated once, so `a[i]++` reads the index once and writes the
+same element back. Updates accept the same targets as assignment; a `let` or
+`const` binding is rejected at compile time, and `a?.b` is read-only and is not
+a valid target. They are numeric operations: applying one to a non-numeric
+target raises the same unsupported-operand error as `+` or `-`. No new opcode
+is added; the compiler lowers an update to `GET`, `ADD`/`SUB` with one and
+`SET`.
 
 ---
 
@@ -2091,7 +2117,7 @@ print(example()()); // 2
 
 ### 7.5 Recursion and depth
 
-Recursion works both in declared functions and in named lambdas. The runtime limits the call depth to **2000**; exceeding it produces a runtime error.
+Recursion works both in declared functions and in named lambdas. The VM keeps interpreted call frames on the heap and limits the call depth to **100000**; exceeding it produces a runtime error. The limit is a runaway-recursion backstop, not the size of the C++ stack. Calls that re-enter the VM through a host builtin or callback (a recursive `pcall`, a sort comparator, an FFI callback) are additionally capped at 1000 to keep the C++ stack safe.
 
 ```oskel
 fn factorial(n) {
@@ -2204,11 +2230,63 @@ fn use() {
 }
 ```
 
-Only `@MustUse` is a known attribute. An unknown attribute is a compile error
-rather than being silently ignored, so a typo cannot drop the check; and an
-attribute must precede a `fn` or `native fn` declaration. Attribute names are
-`PascalCase` (`@MustUse`), like the future `@Dynamic`, so they are never
-confused with the `camelCase` of ordinary identifiers.
+`@MustUse` is built in. Other attributes are user-defined annotations (§7.8),
+and an attribute must precede a `fn`, `async fn`, `native fn`, `struct`, `class`
+or `enum` declaration. An unknown attribute is a compile error rather than
+being silently ignored, so a typo cannot drop a check. Attribute names are
+`PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
+ordinary identifiers.
+
+---
+
+### 7.8 User-defined annotations
+
+An `@interface` declaration introduces an annotation for the rest of the
+module. It has named fields with an optional type and default value:
+
+```oskel
+@interface Route {
+  path: string = "/";
+  level: int = 1;
+}
+```
+
+A use supplies fields by name. Omitted fields take their default; a field with
+no default is required:
+
+```oskel
+@Route(path = "/users")
+fn handler() {}
+
+@Route(level = 2)       // path defaults to "/"
+struct User { name: string; }
+
+@interface Test {}      // a marker annotation: no fields
+
+@Test
+fn smoke() {}
+```
+
+A user annotation may precede a `fn`, `async fn`, `native fn`, `struct`,
+`class` or `enum` declaration, at the top level only. A use may appear before
+its `@interface` declaration, because the whole module is scanned first.
+
+The parser validates every use against the declaration: the annotation must
+exist, every argument must name a field, a field cannot be supplied twice, a
+required field must be present, and every value (and every default) must be a
+compile-time constant assignable to the field's type. An enum member is
+accepted for an enum-typed field.
+
+Both the declaration and its uses are **compile-time metadata**: they emit no
+bytecode, so the bytecode of a program is identical with and without them, and
+the VM and the AOT backend behave the same. Annotations are therefore not
+values and cannot be read at run time; they are the input a tool such as
+`oskelp` reads from the AST.
+
+`@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
+`MustUse` is reserved and cannot be declared as an annotation; `interface` is
+the keyword of the interface declaration (§4.8.1), so `@interface` is the only
+spelling that introduces an annotation.
 
 ---
 
@@ -2676,7 +2754,7 @@ operating on the truncated path. These three read or write a whole file; use
 | --- | --- |
 | `assert(condition, message?)` | Fails if the condition is falsy. |
 | `assertEq(expected, actual, message?)` | Fails if they are not equal. |
-| `panic(message?)` | Raises a runtime error. |
+| `panic(message?)` | Raises a runtime error whose text is the argument's `str` form: a string is its bytes, an error value its message, anything else its `str` (so `panic(error("boom"))` reports `boom`). |
 | `pcall(fn, args...)` | Calls `fn` and turns a runtime error into a value (see §13.1). |
 | `error(message, code?)` | Builds an error value (see §13.2). |
 | `isError(value)` | `true` only for an error value (see §13.2). |
@@ -2693,6 +2771,7 @@ are never a machine address the program can dereference.
 | --- | --- |
 | `cstring(s)` | Builds a `cstring` from a string (bytes plus a NUL). |
 | `cstr(p)` | Reads a `cstring`/buffer back as a string (a `cstring` stops at the first NUL). |
+| `cstrAt(p, offset)` | Reads the C string pointer stored at `offset` inside a handle. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `byteLen(p)` | Bytes the handle owns. |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
@@ -4129,24 +4208,26 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. `interface`/`trait` declarations (see §4.8.1) are compile-time contracts checked by `implements`; there is **no inheritance**, no default method body and no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). Both are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
-- No `++`, `--` or default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
+- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (its `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
-  tree, deterministic layout, a `rect`/`text` display list and button hit
-  testing, all plain Oskel over the portable primitive surface. Skia renders it
-  through `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window`
-  presents it in an SDL3 window and runs the event loop. Input widgets, real
-  font metrics, text wrapping and dirty-region redraw are post-1.0 work.
+  tree, deterministic layout, a `rect`/`text`/`focus` display list, text
+  wrapping, keyboard focus, pointer hit testing and a single-line `TextField`,
+  all plain Oskel over the portable primitive surface. Skia renders it through
+  `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
+  in an SDL3 window, runs the event loop, feeds SDL text input and recreates
+  its frame target on resize. Selection/clipboard/IME editing, a scrolling
+  container and dirty-region redraw are post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures); cancellation, promise chaining and async lambdas are not implemented.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.
 - `upper` and `lower` apply the Unicode simple case mapping (see §9).
-- Maximum call depth: 2000.
+- Maximum call depth: 100000.
 - Source nesting is bounded: deeply nested expressions and statements (nested parentheses, arrays, blocks, string interpolation, or a very long operator chain) are rejected at compile time with `expression nesting is too deep` instead of overflowing the stack. The limit is far above any nesting a real program reaches.
 - Memory is managed with reference counting plus a cycle collector. Unreachable cycles (a function stored in the scope it closes over, an array that contains itself, **a bound method stored in its own receiver such as `a.f = a.push`**) are reclaimed. Destruction is deferred to an explicit work list, so a deeply nested structure — a container chain (`a = [a]` in a loop), a closure chain (each closure capturing the previous one) or any mix — is freed with a constant C++ stack depth instead of overflowing the stack.
 - Sorting with custom comparators relies on the comparator defining a strict order.
