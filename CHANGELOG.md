@@ -29,10 +29,39 @@ may change between minor versions.
   the x86-64 AOT emitter are covered by `tests/sdl_bindings.oskl`; the SDL text
   input bindings (`SDL_StartTextInput`, `SDL_StopTextInput`) are generated from
   `bindings/sdl/sdl3_subset.h`.
+- **Prefix and postfix `++`/`--`.** Both forms work on variables, indexes and
+  members, yield the old value for the postfix form and the new value for the
+  prefix one, and respect `let`/`const` immutability. They lower to the existing
+  `GET`, `ADD`/`SUB` and `SET` sequence, so the VM, AOT and WASM backends agree
+  without a new opcode. Covered by `tests/81_incdec.oskl`, the error fixtures
+  under `tests/errors/incdec_*.oskl`, the VM/AOT parity fixture
+  `tests/native_build_compound_ops.oskl` and the WASM parity fixture
+  `tests/native_build_wasm.oskl`.
 
 ### Changed
 
+- Raised the VM call-depth default from 2000 to 100000. Interpreted frames live
+  on the heap, so the guard is a runaway-recursion backstop rather than a small
+  fixed stack limit; `tests/82_deep_recursion.oskl` pins a 5000-deep call.
+  Calls that re-enter the VM through C++ (`pcall`, a sort comparator or an FFI
+  callback) keep a separate 1000-level guard so they cannot overflow the host
+  stack.
+
 ### Fixed
+
+- **`panic` reports its argument's text on every engine.** `panic` prints what
+  the VM's `toString()` prints: a string is its bytes, an error value is its
+  message, and any other value its `str` form. The AOT emitter converted only a
+  string argument and fell back to the static word `panic` for everything else,
+  so `panic(error("boom"))` printed `panic` in a native binary; the WASM emitter
+  had the same gap. Both now convert through `str`/`toStr` before failing, so the
+  compiled wording starts with the interpreter's.
+  `tests/native_build_runtime_error_messages.oskl` pins the non-fatal shapes
+  through `pcall` on the VM and the binary, and
+  `tests/native_build_panic_message.oskl` pins the fatal wording on the VM, a
+  native binary (`oskel.build_panic_message`) and a WASM module
+  (`oskel.build_wasm_panic_message`, which needed `WASM_EXPECTED_EXIT` and
+  `WASM_EXPECTED_MESSAGE` in `tests/wasm_case.cmake`).
 
 ## [0.4.0] - 2026-11-30
 

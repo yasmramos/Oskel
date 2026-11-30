@@ -69,7 +69,7 @@ constexpr std::uint64_t kPeImageBase = 0x140000000;
 
 // The stack the loader reserves for the generated process. Windows' own
 // default is 1 MiB, but the AOT runtime has no call-depth guard -- the VM's
-// 2000-frame limit is the interpreter's, not the native code's -- so the
+// call-depth limit is the interpreter's, not the native code's -- so the
 // recursion a program reaches is bounded only by the OS stack. Linux hands a
 // process 8 MiB by default (`ulimit -s`), so reserving the same here keeps a
 // program that runs as a Linux AOT binary from being killed on Windows: a few

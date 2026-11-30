@@ -1,0 +1,10 @@
+// expect-exit: 70
+// expect-message: boom from a value
+// `panic` reports its argument's text the way the VM's `toString()` does: an
+// error value is its message, a string its bytes and any other value its `str`
+// form. A string argument always worked; an error value used to print the bare
+// word "panic" in a native binary and in a WASM module. The non-fatal shapes
+// live in `tests/native_build_runtime_error_messages.oskl`, which reads them
+// through `pcall`; this fixture is the fatal one because `pcall` is VM/AOT-only.
+
+panic(error("boom from a value"));

@@ -748,6 +748,9 @@ bool isLogicalAssignOp(Tok op) {
   return op == Tok::AmpAmpEq || op == Tok::PipePipeEq || op == Tok::QuestionQuestionEq;
 }
 
+// `++`/`--` are represented as assignments with an implicit operand of one.
+bool isUpdateOp(Tok op) { return op == Tok::PlusPlus || op == Tok::MinusMinus; }
+
 // The union of two known types (PHASE 6.7.4), used to type `e catch d`: the
 // result is either the operand or the fallback. `any` or an unknown on either
 // side collapses to unknown, which keeps untyped code unchecked. `nil` folds
@@ -1487,6 +1490,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     type.name = literal->value.typeName();  // "nil" for a nil literal
     type.nullable = literal->value.isNil();
     return type;
+  }
+  // `x++`/`++x` yield the target's type: the update adds one to it, so a
+  // numeric target keeps its numeric type.
+  if (const auto* update = std::get_if<AssignExpr>(&expr.node)) {
+    if (isUpdateOp(update->op)) return inferExprType(*update->target);
   }
   if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
     LocalVar local;
@@ -4566,6 +4574,25 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       return value;
     }
 
+    if (isUpdateOp(assign.op)) {
+      // Read the target once, keep the old value for a postfix update, then
+      // add/subtract one and write it back. The expression yields the old
+      // value for `x++` and the new one for `++x`.
+      int result = -1;
+      if (assign.postfix) result = allocReg();
+      int current = allocReg();
+      readTarget(current);
+      if (assign.postfix) emit(OpCode::MOVE, result, current);
+      int one = allocReg();
+      emit(OpCode::LOADK, one, addConstant(Value(static_cast<std::int64_t>(1))));
+      emit(assign.op == Tok::PlusPlus ? OpCode::ADD : OpCode::SUB, current, current, one);
+      freeReg();
+      writeTarget(current);
+      if (!assign.postfix) return current;
+      freeReg();
+      return result;
+    }
+
     // `&&=`, `||=` and `??=`: the target is read once and written back only
     // when the operator does not short-circuit (see compileLogicalAssign).
     if (isLogicalAssignOp(assign.op)) {
@@ -4615,6 +4642,24 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     int value = compileExpr(*assign.value);
     emit(OpCode::SETTABLE, value, object, key);
     emit(OpCode::MOVE, object, value);
+    freeReg(nextReg_ - object - 1);
+    return object;
+  }
+
+  if (isUpdateOp(assign.op)) {
+    // The receiver and key were evaluated once above. Read the element once,
+    // preserve the old value for a postfix update, then store the new one.
+    int result = -1;
+    if (assign.postfix) result = allocReg();
+    int current = allocReg();
+    emit(OpCode::GETTABLE, current, object, key);
+    if (assign.postfix) emit(OpCode::MOVE, result, current);
+    int one = allocReg();
+    emit(OpCode::LOADK, one, addConstant(Value(static_cast<std::int64_t>(1))));
+    emit(assign.op == Tok::PlusPlus ? OpCode::ADD : OpCode::SUB, current, current, one);
+    freeReg();
+    emit(OpCode::SETTABLE, current, object, key);
+    emit(OpCode::MOVE, object, assign.postfix ? result : current);
     freeReg(nextReg_ - object - 1);
     return object;
   }

@@ -12139,9 +12139,12 @@ void emitAssertBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label truthy,
 }
 
 // `AotValue oskel_builtin_panic(AotValue* args, long argc, AotClosure* self)`: the
-// public `panic`. It always fails; a string first argument is the message.
+// public `panic`. It always fails, reporting the argument's text the way the VM's
+// `Value::toString()` does -- a string is its bytes, an error value is its
+// message -- so the compiled wording starts with the interpreter's.
 void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                      CodeGen::Label failDynamic, const DataBlob& msgPanic) {
+                      CodeGen::Label failDynamic, CodeGen::Label strBuiltin,
+                      const DataBlob& msgPanic) {
   CodeGen::Label noMsg = cg.newLabel();
 
   cg.bind(label);
@@ -12152,10 +12155,13 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
   cg.movReg(R12, Rsi);          // argc
   cg.testReg(R12);
   cg.jcc(Jcc::Eq, noMsg);
-  cg.movFromMem(Rax, Rbx, 0);   // args[0] tag
+  // `self` still sits in rdx, which `str` takes as its third argument.
+  cg.movReg(Rdi, Rbx);       // args window
+  cg.movImm(Rsi, 1);         // one argument
+  cg.callLabel(strBuiltin);  // rax:rdx = Str value
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
   cg.jcc(Jcc::Ne, noMsg);
-  cg.movFromMem(Rdi, Rbx, 8);   // args[0] payload (AotString*)
+  cg.movReg(Rdi, Rdx);          // AotString*
   cg.movFromMem(Rsi, Rdi, 0);   // length
   cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
   cg.callLabel(failDynamic);
@@ -19283,7 +19289,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                  msgChrSurrogate, msgOom, msgChrArgc);
   emitAssertBuiltin(cg, handles.assertBuiltin, handles.truthy, fail, failDynamic,
                     msgAssert);
-  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, msgPanic);
+  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, handles.strBuiltin, msgPanic);
   emitRoundingBuiltin(cg, handles.floorBuiltin, msgFloorType, msgFloorArgc,
                       AotRoundMode::Floor);
   emitRoundingBuiltin(cg, handles.ceilBuiltin, msgCeilType, msgCeilArgc,

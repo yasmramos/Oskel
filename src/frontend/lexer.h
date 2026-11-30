@@ -73,7 +73,9 @@ enum class Tok {
   Arrow,
   // operators
   Plus,
+  PlusPlus,
   Minus,
+  MinusMinus,
   Star,
   Slash,
   Percent,

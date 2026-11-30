@@ -1444,9 +1444,9 @@ From highest to lowest precedence:
 
 | Precedence | Operators | Associativity |
 | --- | --- | --- |
-| 1 | `()` `[]` `.` `?.` `!!` | left |
+| 1 | `()` `[]` `.` `?.` `!!` `++` `--` (postfix) | left |
 | 2 | `**` | right |
-| 3 | `!` `-` `+` `~` (unary) `try` (prefix) | right |
+| 3 | `!` `-` `+` `~` `++` `--` (unary/prefix) `try` (prefix) | right |
 | 4 | `*` `/` `%` | left |
 | 5 | `+` `-` | left |
 | 6 | `..` `..=` | left |
@@ -1695,7 +1695,27 @@ Like the other compound operators, they work on indexes and members
 read the target once and lower to the existing opcodes (`EQ`/`NEQ`,
 `JMP_IF_FALSE`/`JMP_IF_TRUE`, `MOVE`), so no opcode is added.
 
-There are no `++` or `--`; use `+= 1` and `-= 1`.
+### 5.10 Increment and decrement
+
+`++` and `--` update a variable, an index or a member by one. The prefix form
+yields the new value; the postfix form yields the old one:
+
+```oskel
+var n = 1;
+assertEq(n++, 1);
+assertEq(n, 2);
+assertEq(++n, 3);
+assertEq(n--, 3);
+assertEq(--n, 1);
+```
+
+The target is evaluated once, so `a[i]++` reads the index once and writes the
+same element back. Updates accept the same targets as assignment; a `let` or
+`const` binding is rejected at compile time, and `a?.b` is read-only and is not
+a valid target. They are numeric operations: applying one to a non-numeric
+target raises the same unsupported-operand error as `+` or `-`. No new opcode
+is added; the compiler lowers an update to `GET`, `ADD`/`SUB` with one and
+`SET`.
 
 ---
 
@@ -2096,7 +2116,7 @@ print(example()()); // 2
 
 ### 7.5 Recursion and depth
 
-Recursion works both in declared functions and in named lambdas. The runtime limits the call depth to **2000**; exceeding it produces a runtime error.
+Recursion works both in declared functions and in named lambdas. The VM keeps interpreted call frames on the heap and limits the call depth to **100000**; exceeding it produces a runtime error. The limit is a runaway-recursion backstop, not the size of the C++ stack. Calls that re-enter the VM through a host builtin or callback (a recursive `pcall`, a sort comparator, an FFI callback) are additionally capped at 1000 to keep the C++ stack safe.
 
 ```oskel
 fn factorial(n) {
@@ -2681,7 +2701,7 @@ operating on the truncated path. These three read or write a whole file; use
 | --- | --- |
 | `assert(condition, message?)` | Fails if the condition is falsy. |
 | `assertEq(expected, actual, message?)` | Fails if they are not equal. |
-| `panic(message?)` | Raises a runtime error. |
+| `panic(message?)` | Raises a runtime error whose text is the argument's `str` form: a string is its bytes, an error value its message, anything else its `str` (so `panic(error("boom"))` reports `boom`). |
 | `pcall(fn, args...)` | Calls `fn` and turns a runtime error into a value (see §13.1). |
 | `error(message, code?)` | Builds an error value (see §13.2). |
 | `isError(value)` | `true` only for an error value (see §13.2). |
@@ -4135,7 +4155,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. `interface`/`trait` declarations (see §4.8.1) are compile-time contracts checked by `implements`; there is **no inheritance**, no default method body and no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). Both are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
-- No `++`, `--` or default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
+- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (its `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
@@ -4154,7 +4174,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.
 - `upper` and `lower` apply the Unicode simple case mapping (see §9).
-- Maximum call depth: 2000.
+- Maximum call depth: 100000.
 - Source nesting is bounded: deeply nested expressions and statements (nested parentheses, arrays, blocks, string interpolation, or a very long operator chain) are rejected at compile time with `expression nesting is too deep` instead of overflowing the stack. The limit is far above any nesting a real program reaches.
 - Memory is managed with reference counting plus a cycle collector. Unreachable cycles (a function stored in the scope it closes over, an array that contains itself, **a bound method stored in its own receiver such as `a.f = a.push`**) are reclaimed. Destruction is deferred to an explicit work list, so a deeply nested structure — a container chain (`a = [a]` in a loop), a closure chain (each closure capturing the previous one) or any mix — is freed with a constant C++ stack depth instead of overflowing the stack.
 - Sorting with custom comparators relies on the comparator defining a strict order.
