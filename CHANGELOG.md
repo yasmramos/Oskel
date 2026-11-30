@@ -31,6 +31,20 @@ may change between minor versions.
 
 ### Fixed
 
+- **`panic` reports its argument's text on every engine.** `panic` prints what
+  the VM's `toString()` prints: a string is its bytes, an error value is its
+  message, and any other value its `str` form. The AOT emitter converted only a
+  string argument and fell back to the static word `panic` for everything else,
+  so `panic(error("boom"))` printed `panic` in a native binary; the WASM emitter
+  had the same gap. Both now convert through `str`/`toStr` before failing, so the
+  compiled wording starts with the interpreter's.
+  `tests/native_build_runtime_error_messages.oskl` pins the non-fatal shapes
+  through `pcall` on the VM and the binary, and
+  `tests/native_build_panic_message.oskl` pins the fatal wording on the VM, a
+  native binary (`oskel.build_panic_message`) and a WASM module
+  (`oskel.build_wasm_panic_message`, which needed `WASM_EXPECTED_EXIT` and
+  `WASM_EXPECTED_MESSAGE` in `tests/wasm_case.cmake`).
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

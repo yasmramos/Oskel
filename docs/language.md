@@ -2696,7 +2696,7 @@ operating on the truncated path. These three read or write a whole file; use
 | --- | --- |
 | `assert(condition, message?)` | Fails if the condition is falsy. |
 | `assertEq(expected, actual, message?)` | Fails if they are not equal. |
-| `panic(message?)` | Raises a runtime error. |
+| `panic(message?)` | Raises a runtime error whose text is the argument's `str` form: a string is its bytes, an error value its message, anything else its `str` (so `panic(error("boom"))` reports `boom`). |
 | `pcall(fn, args...)` | Calls `fn` and turns a runtime error into a value (see §13.1). |
 | `error(message, code?)` | Builds an error value (see §13.2). |
 | `isError(value)` | `true` only for an error value (see §13.2). |
