@@ -880,9 +880,8 @@ struct Runtime {
                 sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0,
                 sCannotSetField = 0, sNoField = 0, sCannotSlice = 0, sSliceStartInt = 0,
                 sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
-  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0,
-                sArrayRange = 0, sMapMembership = 0, sStringMembership = 0,
-                sCannotAssignIndex = 0, sClassIndex = 0;
+  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sArrayRange = 0,
+                sMapMembership = 0, sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
                 sTrimEnd = 0, sSplit = 0, sLines = 0, sReplace = 0,
                 sReplaceFirst = 0, sStartsWith = 0, sEndsWith = 0,

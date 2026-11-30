@@ -3843,32 +3843,33 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   ExprPtr taskId =
       makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
   factoryStatements.push_back(makeStmt(
-      ExprStmt{makeExpr(AssignExpr{std::move(taskId), Tok::Eq,
-                                   variable("__oskel_async_next_id"), line, col}, line, col)},
+      ExprStmt{makeExpr(
+          AssignExpr{std::move(taskId), Tok::Eq, variable("__oskel_async_next_id"), line, col},
+          line, col)},
       line, col));
-  ExprPtr nextId = makeExpr(
-      BinaryExpr{variable("__oskel_async_next_id"), Tok::Plus, literal(Value(static_cast<int64_t>(1))),
-                 line, col},
-      line, col);
+  ExprPtr nextId = makeExpr(BinaryExpr{variable("__oskel_async_next_id"), Tok::Plus,
+                                       literal(Value(static_cast<int64_t>(1))), line, col},
+                            line, col);
   factoryStatements.push_back(makeStmt(
-      ExprStmt{makeExpr(AssignExpr{variable("__oskel_async_next_id"), Tok::Eq,
-                                   std::move(nextId), line, col}, line, col)},
+      ExprStmt{makeExpr(
+          AssignExpr{variable("__oskel_async_next_id"), Tok::Eq, std::move(nextId), line, col},
+          line, col)},
       line, col));
   ExprPtr trackTask =
       makeExpr(MemberExpr{variable("__oskel_async_tasks"), "push", false}, line, col);
-  factoryStatements.push_back(makeStmt(
-      ExprStmt{makeExpr(CallExpr{std::move(trackTask), {variable("$task")}}, line, col)}, line, col));
+  factoryStatements.push_back(
+      makeStmt(ExprStmt{makeExpr(CallExpr{std::move(trackTask), {variable("$task")}}, line, col)},
+               line, col));
   ExprPtr target =
       makeExpr(IndexExpr{variable("$future"), literal(Value(std::string("$task")))}, line, col);
   factoryStatements.push_back(makeStmt(
       ExprStmt{makeExpr(AssignExpr{std::move(target), Tok::Eq, variable("$task"), line, col}, line,
                         col)},
       line, col));
-  ExprPtr setClass = makeExpr(
-      CallExpr{variable("$setClass"),
-               {variable("$future"), literal(Value(std::string("Future"))),
-                makeExpr(MapExpr{}, line, col)}},
-      line, col);
+  ExprPtr setClass = makeExpr(CallExpr{variable("$setClass"),
+                                       {variable("$future"), literal(Value(std::string("Future"))),
+                                        makeExpr(MapExpr{}, line, col)}},
+                              line, col);
   factoryStatements.push_back(makeStmt(ExprStmt{std::move(setClass)}, line, col));
   ExprPtr spawnCall = makeExpr(CallExpr{variable(kAsyncSpawn), {variable("$future")}}, line, col);
   factoryStatements.push_back(makeStmt(ExprStmt{std::move(spawnCall)}, line, col));
