@@ -2825,7 +2825,7 @@ none of them.**
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` |
 
-**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.3.0**:
+**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.4.0**:
 
 ```text
 myapp.oskpkg

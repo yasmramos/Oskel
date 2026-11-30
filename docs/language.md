@@ -1,6 +1,6 @@
 # Oskel Language Reference
 
-Language version: **0.3.0**
+Language version: **0.4.0**
 
 This guide describes the syntax and semantics of Oskel as implemented by the compiler and the register-based VM included in this repository.
 
@@ -4385,7 +4385,7 @@ there is no package reader and no native-library loader.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` | ✅ |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` | ✅ |
 
-**`.oskpkg` format** (ZIP) — planned, not implemented in 0.3.0:
+**`.oskpkg` format** (ZIP) — planned, not implemented in 0.4.0:
 
 ```text
 myapp.oskpkg
