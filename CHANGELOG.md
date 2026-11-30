@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **User-defined annotations.** `@interface Name { field: type = default; ... }`
+  declares an annotation for the module; `@Name(field = value, ...)` before a
+  top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
+  it. The parser validates each use against the declaration: unknown field,
+  duplicate field, missing required field, non-constant value and wrong type
+  are compile errors. Both the declaration and its uses are compile-time
+  metadata, so the bytecode is identical with and without annotations and the
+  VM and the AOT backend agree. `@MustUse` keeps its built-in semantics; the
+  names `MustUse` and `interface` are reserved. Covered by
+  `tests/69_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
+  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
 - **The release SDK bundles SDL3 and Skia.** `std.ui` and `std.ui.window` no
   longer depend on libraries the user installs. The artifacts workflow builds a
   shared SDL3 and a static Skia with vcpkg, links the static archive into

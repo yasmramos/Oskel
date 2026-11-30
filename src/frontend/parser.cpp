@@ -159,6 +159,14 @@ StmtPtr Parser::parseProgram() {
     if (tokens_[i].type == Tok::Enum && tokens_[i + 1].type == Tok::Ident) {
       enumNames_.insert(tokens_[i + 1].lexeme);
     }
+    // A user annotation is visible to the whole module: `@Route` may precede
+    // its `@interface Route` declaration. `interface` stays an identifier, so
+    // `@interface` is recognized by this three-token sequence.
+    if (i + 2 < tokens_.size() && tokens_[i].type == Tok::At &&
+        tokens_[i + 1].type == Tok::Ident && tokens_[i + 1].lexeme == "interface" &&
+        tokens_[i + 2].type == Tok::Ident) {
+      annotationNames_.insert(tokens_[i + 2].lexeme);
+    }
   }
   // Imported enums are visible to the whole module too (PHASE 6.9 across
   // modules), so they are seeded before the first statement is parsed. The
@@ -178,6 +186,7 @@ StmtPtr Parser::parseProgram() {
   // available to every subsequent const initializer. Re-running the pass is
   // idempotent (the parser state was consumed by the first pass).
   resolveTopLevelConsts(program);
+  validateAnnotations(*program);
   return program;
 }
 
@@ -535,7 +544,7 @@ StmtPtr Parser::parseStatement() {
   if (check(Tok::At)) return parseAttributedDecl();
   if (match(Tok::Async)) {
     consume(Tok::Fn, "expected 'fn' after 'async'");
-    return parseFnDecl(false, true);
+    return parseFnDecl(AttributeSet(), true);
   }
   if (match(Tok::Fn)) return parseFnDecl();
   if (match(Tok::Native)) return parseNativeDecl();
@@ -959,39 +968,253 @@ bool Parser::foldConstant(const Expr& expr, Value& out, std::string& reason) con
 }
 
 StmtPtr Parser::parseAttributedDecl() {
-  // `@name` before a declaration (PHASE 6.7.5). Only `@MustUse` is known; an
-  // unknown attribute is rejected rather than ignored, so a typo cannot
-  // silently drop the check. Attributes are metadata: they set a flag on the
-  // declaration and add no bytecode.
-  advance();  // '@'
-  bool mustUse = parseAttributes();
+  // `@name` before a declaration (PHASE 6.7.5). `@MustUse` is built in; every
+  // other name must be declared with `@interface` in this module. An unknown
+  // attribute is rejected rather than ignored, so a typo cannot silently drop
+  // a check. Attributes are metadata: they set flags on the declaration and
+  // add no bytecode.
+  const Token& at = advance();  // '@'
+  if (check(Tok::Ident) && peek().lexeme == "interface") return parseAnnotationDecl();
+  AttributeSet attributes = parseAttributes();
   if (match(Tok::Async)) {
     consume(Tok::Fn, "expected 'fn' after 'async'");
-    return parseFnDecl(mustUse, true);
+    return parseFnDecl(std::move(attributes), true);
   }
-  if (match(Tok::Fn)) return parseFnDecl(mustUse);
-  if (match(Tok::Native)) return parseNativeDecl(mustUse);
-  error(peek(), "an attribute must precede a 'fn', 'async fn' or 'native fn' declaration");
+  if (match(Tok::Fn)) return parseFnDecl(std::move(attributes));
+  if (match(Tok::Native)) return parseNativeDecl(std::move(attributes));
+  if (match(Tok::Struct)) {
+    if (attributes.mustUse) error(at, "attribute before a struct");
+    return parseStructDecl(std::move(attributes.annotations));
+  }
+  if (match(Tok::Class)) {
+    if (attributes.mustUse) error(at, "attribute before a class");
+    return parseClassDecl(std::move(attributes.annotations));
+  }
+  if (match(Tok::Enum)) {
+    if (attributes.mustUse) error(at, "attribute before an enum");
+    return parseEnumDecl(std::move(attributes.annotations));
+  }
+  if (attributes.mustUse) error(peek(), "attribute before a non-function");
+  error(peek(),
+        "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or "
+        "'enum' declaration");
 }
 
 // One or more `@name` attributes. The caller has already consumed the first
-// `@`. Returns whether `@MustUse` appeared; a duplicate is harmless.
-bool Parser::parseAttributes() {
-  bool mustUse = false;
+// `@`. `@MustUse` is built in; a user annotation must have been declared with
+// `@interface`. A duplicate annotation is rejected rather than merged.
+AttributeSet Parser::parseAttributes() {
+  AttributeSet attributes;
   for (;;) {
     const Token& name = consume(Tok::Ident, "expected an attribute name after '@'");
     if (name.lexeme == "MustUse") {
-      mustUse = true;
+      if (check(Tok::LParen)) {
+        error(peek(), "'@MustUse' does not take arguments");
+      }
+      attributes.mustUse = true;
+    } else if (annotationNames_.count(name.lexeme) != 0) {
+      if (!atTopLevel_) {
+        throw CompileError{"annotation '@" + name.lexeme +
+                               "' is only allowed on a top-level declaration",
+                           name.line, name.col};
+      }
+      for (const AnnotationUse& existing : attributes.annotations) {
+        if (existing.name == name.lexeme) {
+          throw CompileError{"annotation '@" + name.lexeme + "' is applied twice",
+                             name.line, name.col};
+        }
+      }
+      AnnotationUse use;
+      use.name = name.lexeme;
+      use.line = name.line;
+      use.col = name.col;
+      if (match(Tok::LParen)) {
+        if (!check(Tok::RParen)) {
+          for (;;) {
+            const Token& argument = consume(Tok::Ident, "expected an annotation field name");
+            consume(Tok::Eq, "expected '=' after the annotation field name");
+            AnnotationArgument entry;
+            entry.name = argument.lexeme;
+            entry.line = argument.line;
+            entry.col = argument.col;
+            entry.value = parseExpression();
+            use.arguments.push_back(std::move(entry));
+            if (!match(Tok::Comma)) break;
+          }
+        }
+        consume(Tok::RParen, "expected ')' to close the annotation arguments");
+      }
+      attributes.annotations.push_back(std::move(use));
     } else {
       throw CompileError{"unknown attribute '@" + name.lexeme + "'", name.line, name.col};
     }
     if (!check(Tok::At)) break;
     advance();  // consume the next '@'
   }
-  return mustUse;
+  return attributes;
 }
 
-StmtPtr Parser::parseFnDecl(bool mustUse, bool isAsync) {
+// `@interface Name { field: type = default; ... }`. The declaration is
+// compile-time metadata: it emits no bytecode and every use is validated after
+// the module is parsed (so a use may precede the declaration). The field
+// grammar mirrors a `struct` field plus an optional `= default`.
+StmtPtr Parser::parseAnnotationDecl() {
+  const Token& at = previous();
+  if (nestingDepth_ > 0) {
+    throw CompileError{"'@interface' is only allowed at the top level of a module", at.line,
+                       at.col};
+  }
+  consume(Tok::Ident, "expected 'interface' after '@'");
+  const Token& name = consume(Tok::Ident, "expected an annotation name");
+  rejectEnumNameAsBinding(name);
+  if (name.lexeme == "interface" || name.lexeme == "MustUse") {
+    throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line,
+                       name.col};
+  }
+  if (declaredAnnotations_.count(name.lexeme) != 0) {
+    throw CompileError{"annotation '" + name.lexeme + "' is already declared", name.line,
+                       name.col};
+  }
+  if (declaredStructs_.count(name.lexeme) != 0 || structNames_.count(name.lexeme) != 0 ||
+      declaredClasses_.count(name.lexeme) != 0 || classNames_.count(name.lexeme) != 0 ||
+      declaredEnums_.count(name.lexeme) != 0 || enumNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as a type", name.line,
+                       name.col};
+  }
+  consume(Tok::LBrace, "expected '{' to start the annotation body");
+
+  AnnotationDeclStmt decl;
+  decl.name = name.lexeme;
+  std::unordered_set<std::string> seen;
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the annotation body");
+    if (match(Tok::Semicolon)) continue;
+    const Token& field = consume(Tok::Ident, "expected an annotation field name");
+    if (!seen.insert(field.lexeme).second) {
+      throw CompileError{
+          "duplicate field '" + field.lexeme + "' in annotation '" + decl.name + "'", field.line,
+          field.col};
+    }
+    StructField entry;
+    entry.name = field.lexeme;
+    entry.line = field.line;
+    entry.col = field.col;
+    entry.type = parseTypeAnnotation();
+    if (!entry.type.isPresent()) error(field, "expected a type for the annotation field");
+    if (match(Tok::Eq)) entry.initializer = parseExpression();
+    decl.fields.push_back(std::move(entry));
+    if (!match(Tok::Semicolon) && !check(Tok::RBrace)) {
+      error(peek(), "expected ';' or '}' after the annotation field");
+    }
+  }
+  consume(Tok::RBrace, "expected '}' to close the annotation body");
+  match(Tok::Semicolon);
+
+  declaredAnnotations_.insert(decl.name);
+  annotationNames_.insert(decl.name);
+  annotationDecls_[decl.name] = decl;
+  return makeStmt(std::move(decl), at.line, at.col);
+}
+
+void Parser::validateAnnotations(const Stmt& program) const {
+  const auto* block = std::get_if<BlockStmt>(&program.node);
+  if (block == nullptr) return;
+  for (const StmtPtr& stmt : block->stmts) {
+    if (!stmt) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&stmt->node)) {
+      for (const AnnotationUse& use : fn->annotations) validateAnnotationUse(use);
+    } else if (const auto* decl = std::get_if<StructDeclStmt>(&stmt->node)) {
+      for (const AnnotationUse& use : decl->annotations) validateAnnotationUse(use);
+    } else if (const auto* decl = std::get_if<EnumDeclStmt>(&stmt->node)) {
+      for (const AnnotationUse& use : decl->annotations) validateAnnotationUse(use);
+    }
+  }
+  for (const auto& entry : annotationDecls_) {
+    for (const StructField& field : entry.second.fields) {
+      if (!field.initializer) continue;
+      Value value;
+      std::string reason;
+      if (!foldConstant(*field.initializer, value, reason)) {
+        throw CompileError{"default for annotation field '" + entry.first + "." + field.name +
+                               "' must be a compile-time constant: " + reason,
+                           field.line, field.col};
+      }
+      checkAnnotationValue(field.type, value, entry.first, field.name, field.line, field.col);
+    }
+  }
+}
+
+void Parser::validateAnnotationUse(const AnnotationUse& use) const {
+  auto found = annotationDecls_.find(use.name);
+  if (found == annotationDecls_.end()) {
+    throw CompileError{"unknown attribute '@" + use.name + "'", use.line, use.col};
+  }
+  const AnnotationDeclStmt& decl = found->second;
+  std::unordered_set<std::string> supplied;
+  for (const AnnotationArgument& argument : use.arguments) {
+    const StructField* field = nullptr;
+    for (const StructField& candidate : decl.fields) {
+      if (candidate.name == argument.name) {
+        field = &candidate;
+        break;
+      }
+    }
+    if (field == nullptr) {
+      throw CompileError{"annotation '@" + use.name + "' has no field '" + argument.name + "'",
+                         argument.line, argument.col};
+    }
+    if (!supplied.insert(argument.name).second) {
+      throw CompileError{"annotation '@" + use.name + "' supplies field '" + argument.name +
+                             "' twice",
+                         argument.line, argument.col};
+    }
+    Value value;
+    std::string reason;
+    if (!foldConstant(*argument.value, value, reason)) {
+      throw CompileError{"value for annotation field '" + use.name + "." + argument.name +
+                             "' must be a compile-time constant: " + reason,
+                         argument.line, argument.col};
+    }
+    checkAnnotationValue(field->type, value, use.name, field->name, argument.line, argument.col);
+  }
+  for (const StructField& field : decl.fields) {
+    if (supplied.count(field.name) != 0 || field.initializer) continue;
+    throw CompileError{"annotation '@" + use.name + "' requires a value for '" + field.name + "'",
+                       use.line, use.col};
+  }
+}
+
+void Parser::checkAnnotationValue(const TypeRef& type, const Value& value,
+                                  const std::string& annotation, const std::string& field,
+                                  int line, int col) const {
+  if (!type.isPresent() || type.name == "any") return;
+  if (value.isNil() && type.nullable) return;
+  auto fits = [&](const TypeRef& candidate) {
+    if (!candidate.isPresent() || candidate.name == "any") return true;
+    if (value.isNil()) return candidate.nullable;
+    const std::string actual = value.typeName();
+    if (candidate.name == actual) return true;
+    if (isIntegerTypeName(candidate.name) && value.isInt()) return true;
+    if (candidate.name == "float" && (value.isInt() || value.isFloat())) return true;
+    if (candidate.name == "double" && value.isNumber()) return true;
+    // An enum member folds to its integer value; the field's declared type
+    // keeps the enum identity, so an int literal is accepted here.
+    return enumNames_.count(candidate.name) != 0 && value.isInt();
+  };
+  if (type.isUnion()) {
+    for (const std::string& member : type.members()) {
+      if (fits(TypeRef{member, false})) return;
+    }
+  } else if (fits(type)) {
+    return;
+  }
+  const std::string actual = value.isNil() ? "nil" : value.typeName();
+  throw CompileError{"cannot use a '" + actual + "' value for annotation field '" + annotation +
+                         "." + field + "': the field is '" + describeType(type) + "'",
+                     line, col};
+}
+
+StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   const Token& keyword = previous();
   if (check(Tok::LParen)) {
     error(peek(),
@@ -1028,8 +1251,9 @@ StmtPtr Parser::parseFnDecl(bool mustUse, bool isAsync) {
     match(Tok::Semicolon);
   }
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body), false,
-                  mustUse};
+                  attributes.mustUse};
   decl.isAsync = isAsync;
+  decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -1041,7 +1265,7 @@ StmtPtr Parser::parseFnDecl(bool mustUse, bool isAsync) {
 // Like `struct` and `import`, it is module-level metadata, so it is only
 // allowed at the top level. It has no body: a `{ ... }` or `=>` body is
 // rejected, and the declaration ends with `;`.
-StmtPtr Parser::parseNativeDecl(bool mustUse) {
+StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   const Token& keyword = previous();
   if (nestingDepth_ > 0) {
     throw CompileError{"'native fn' is only allowed at the top level of a module", keyword.line,
@@ -1059,7 +1283,8 @@ StmtPtr Parser::parseNativeDecl(bool mustUse) {
   consume(Tok::Semicolon, "expected ';' after the 'native fn' declaration");
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
   decl.isNative = true;
-  decl.mustUse = mustUse;
+  decl.mustUse = attributes.mustUse;
+  decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -1164,7 +1389,7 @@ FnDeclStmt Parser::parseExternFnDecl() {
 // optional (`struct P { x: int; y; }`). Declaring a name twice in the same
 // struct is an error. The declaration is registered so later annotations and
 // literals can refer to it.
-StmtPtr Parser::parseStructDecl() {
+StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
   if (nestingDepth_ > 0) {
     // Like `import`, a struct is module-level metadata: declaring it inside a
@@ -1180,6 +1405,10 @@ StmtPtr Parser::parseStructDecl() {
   }
   if (declaredClasses_.count(name.lexeme) != 0) {
     throw CompileError{"'" + name.lexeme + "' is already declared as a class", name.line,
+                       name.col};
+  }
+  if (annotationNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
                        name.col};
   }
   consume(Tok::LBrace, "expected '{' to start the struct body");
@@ -1209,6 +1438,7 @@ StmtPtr Parser::parseStructDecl() {
   consume(Tok::RBrace, "expected '}' to close the struct body");
   match(Tok::Semicolon);
 
+  decl.annotations = std::move(annotations);
   structNames_.insert(decl.name);
   declaredStructs_.insert(decl.name);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -1217,7 +1447,7 @@ StmtPtr Parser::parseStructDecl() {
 // `enum Name { A, B = 5, C }` (PHASE 6.9). A scoped set of integer constants.
 // The declaration is compile-time metadata: it emits no bytecode, and each
 // member is folded here to the `int64_t` the compiler will load at a use.
-StmtPtr Parser::parseEnumDecl() {
+StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
   if (nestingDepth_ > 0) {
     throw CompileError{"'enum' is only allowed at the top level of a module", keyword.line,
@@ -1233,6 +1463,10 @@ StmtPtr Parser::parseEnumDecl() {
   }
   if (declaredClasses_.count(name.lexeme) != 0) {
     throw CompileError{"'" + name.lexeme + "' is already declared as a class", name.line,
+                       name.col};
+  }
+  if (annotationNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
                        name.col};
   }
   consume(Tok::LBrace, "expected '{' to start the enum body");
@@ -1316,6 +1550,7 @@ StmtPtr Parser::parseEnumDecl() {
   match(Tok::Semicolon);
   restoreBare();
 
+  decl.annotations = std::move(annotations);
   enumNames_.insert(decl.name);
   declaredEnums_.insert(decl.name);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -1423,7 +1658,7 @@ static SelfWrites collectSelfWrites(const Stmt& stmt) {
   return out;
 }
 
-StmtPtr Parser::parseClassDecl() {
+StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
   if (nestingDepth_ > 0) {
     // Like `struct`, a class is module-level metadata.
@@ -1437,6 +1672,10 @@ StmtPtr Parser::parseClassDecl() {
   }
   if (declaredStructs_.count(name.lexeme) != 0) {
     throw CompileError{"'" + name.lexeme + "' is already declared as a struct", name.line,
+                       name.col};
+  }
+  if (annotationNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
                        name.col};
   }
   consume(Tok::LBrace, "expected '{' to start the class body");
@@ -1658,6 +1897,7 @@ StmtPtr Parser::parseClassDecl() {
   constructor.body = makeStmt(BlockStmt{std::move(body)}, keyword.line, keyword.col);
   constructor.isClassConstructor = true;
   constructor.classFields = fields;
+  constructor.annotations = std::move(annotations);
   // The method signatures ride along so the compiler can reject an assignment
   // that would replace a method with a value of the wrong shape (PHASE 6.8.1).
   for (const Method& method : methods) {

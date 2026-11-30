@@ -10,6 +10,13 @@
 #include "frontend/ast.h"
 #include "frontend/lexer.h"
 
+// The attributes parsed before a declaration. `@MustUse` has compiler
+// semantics; the rest are user annotations validated against `@interface`.
+struct AttributeSet {
+  bool mustUse = false;
+  std::vector<AnnotationUse> annotations;
+};
+
 class Parser {
  public:
   explicit Parser(std::vector<Token> tokens, std::string where = "<source>");
@@ -156,6 +163,15 @@ class Parser {
   // same file is caught while a name merely made visible by the pre-scan is
   // not mistaken for one.
   std::unordered_set<std::string> declaredEnums_;
+  // `@interface Name { ... }` declarations, keyed by name. The parser validates
+  // every use after the whole module is parsed, so a use may precede the
+  // declaration. Compile-time metadata only.
+  std::unordered_map<std::string, AnnotationDeclStmt> annotationDecls_;
+  // Annotation names visible to the whole module, pre-scanned in `parseProgram`
+  // so a use written before its `@interface` is still recognized.
+  std::unordered_set<std::string> annotationNames_;
+  // The annotations actually declared during this parse, for duplicate checks.
+  std::unordered_set<std::string> declaredAnnotations_;
   // Folded value of every enum member, keyed by its qualified name
   // (`Color.RED`). Used by `foldConstant` so `const X = Color.RED;` folds.
   std::unordered_map<std::string, Value> enumValues_;
@@ -173,6 +189,14 @@ class Parser {
   // Seeds the enums of every top-level import in the token stream. Runs once
   // at the start of `parseProgram`, before any statement is parsed.
   void prescanImportedEnums();
+  // Validates every user annotation use after the whole module is parsed: the
+  // annotation must be declared, every required field must be supplied, no
+  // unknown field may appear, and every value/default must be a compile-time
+  // constant assignable to the field's type.
+  void validateAnnotations(const Stmt& program) const;
+  void validateAnnotationUse(const AnnotationUse& use) const;
+  void checkAnnotationValue(const TypeRef& type, const Value& value, const std::string& annotation,
+                            const std::string& field, int line, int col) const;
   // Seeds the enums an import makes visible. `selected` is the selective list
   // (empty for a qualified/wildcard import); `alias` is the qualified binding
   // path (`geom`, `g`, `pkg.geom`), empty for selective/wildcard. A bare enum
@@ -254,32 +278,34 @@ class Parser {
   // `@MustUse fn f() ...` (PHASE 6.7.5): `mustUse` is true when an attribute
   // was parsed before the declaration. Attributes are metadata, so they are
   // stored on the node and never reach the bytecode.
-  StmtPtr parseFnDecl(bool mustUse = false, bool isAsync = false);
+  StmtPtr parseFnDecl(AttributeSet attributes = AttributeSet(), bool isAsync = false);
   // `native fn name(params): ret;` (PHASE 6.5): a bodyless declaration that
   // binds a name to a host-registered native function.
-  StmtPtr parseNativeDecl(bool mustUse = false);
-  // One or more `@name` attributes before a declaration (PHASE 6.7.5). Only
-  // `@MustUse` is known; any other attribute is a compile error. The caller has
-  // already consumed the `@`.
-  bool parseAttributes();
-  // `@MustUse fn f() ...` / `@MustUse native fn f();` (PHASE 6.7.5): parses the
+  StmtPtr parseNativeDecl(AttributeSet attributes = AttributeSet());
+  // One or more `@name` attributes before a declaration (PHASE 6.7.5). The
+  // caller has already consumed the `@`.
+  AttributeSet parseAttributes();
+  // `@MustUse fn f() ...` / `@Route(...) struct S { ... }`: parses the
   // attribute list and then the declaration it annotates.
   StmtPtr parseAttributedDecl();
+  // `@interface Name { field: type = default; ... }`: a user annotation
+  // declaration. It is compile-time metadata, so it emits no bytecode.
+  StmtPtr parseAnnotationDecl();
   // `extern "C" { fn ...; }` or `extern fn ...;` (PHASE 6.6): C declarations.
   StmtPtr parseExternDecl();
   // One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
   // has already consumed the `fn`.
   FnDeclStmt parseExternFnDecl();
   // `struct Name { field: T; ... }` (PHASE 6.5). A data-only declaration.
-  StmtPtr parseStructDecl();
+  StmtPtr parseStructDecl(std::vector<AnnotationUse> annotations = {});
   // `enum Name { A, B = 5, C }` (PHASE 6.9). Compile-time metadata: each
   // member is an integer constant, resolved to a `LOADK` at its use.
-  StmtPtr parseEnumDecl();
+  StmtPtr parseEnumDecl(std::vector<AnnotationUse> annotations = {});
   // `class Name { field: T; ...; fn method(...) { ... } }`. A class is sugar
   // over the map-plus-closures idiom: the parser desugars it into an ordinary
   // top-level constructor function, so no AST node, opcode, compiler or VM
   // change is involved (see the definition).
-  StmtPtr parseClassDecl();
+  StmtPtr parseClassDecl(std::vector<AnnotationUse> annotations = {});
   // Body that follows a `=>`: a `{ ... }` block, or a single expression that
   // is desugared into a block holding one `return`. `arrow` is the `=>` token.
   StmtPtr parseFunctionBody(const Token& arrow);

@@ -1144,7 +1144,10 @@ divergence or robustness, **[P2]** performance, **[P3]** cleanup or tooling.
     each other, a registry requirement that names a member is rejected, and
     members stay out of the lockfile.
 15. **[P2]** `oskelp`: add a `@Test` attribute, so a test file is not limited
-    to a whole program that exits `0`.
+    to a whole program that exits `0`. The language now supports user-defined
+    annotations (`@interface`, docs/language.md §7.8), so this item is unblocked;
+    `oskelp` still has to read the annotations from the AST and run each marked
+    function.
 16. **[P2] [done]** `oskelint`: the linter (`docs/oskelint.md`) landed as a
     fifth binary, with the `builtin-shadow` rule. Shadowing a builtin is legal
     and the standard library re-exports its own builtins, so the check belongs
@@ -1155,3 +1158,9 @@ divergence or robustness, **[P2]** performance, **[P3]** cleanup or tooling.
     oskelint` is empty). Pending: more rules (an unused declaration, a `var`
     that is never reassigned, a `@MustUse` value discarded), a `--fix` mode and
     a config file.
+17. **[P2] [done]** user-defined annotations landed (`@interface`, docs/language.md
+    §7.8). A declaration lists named fields with an optional type and default;
+    a use is validated against it (unknown field, duplicate, missing required
+    field, non-constant value, wrong type) and is compile-time metadata only,
+    so the bytecode is identical with and without annotations. `@MustUse` keeps
+    its built-in semantics. This unblocks item 15.

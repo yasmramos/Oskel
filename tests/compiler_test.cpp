@@ -1144,6 +1144,73 @@ void testMustUse() {
   expectCompileError("@MustUse\nstruct S { x: int; }\n", "attribute before a struct");
 }
 
+void testAnnotations() {
+  // A `@interface` declaration and its uses are compile-time metadata: they
+  // emit no bytecode, so the annotated program is byte for byte the plain one.
+  Bytecode annotated = compileSource(
+      "@interface Test {}\n"
+      "@Test\n"
+      "fn f(): int { return 1; }\n"
+      "print(f());\n");
+  Bytecode plain = compileSource("fn f(): int { return 1; }\nprint(f());\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // A use may precede the declaration, and a field default fills an omitted
+  // argument.
+  compileSource(
+      "@Route(path = \"/users\")\n"
+      "fn handler() {}\n"
+      "@interface Route {\n"
+      "  path: string = \"/\";\n"
+      "  count: int = 1;\n"
+      "}\n");
+
+  // Every declaration kind accepts a user annotation, including a class (its
+  // desugared constructor carries it).
+  compileSource(
+      "@Tag(level = 2)\n"
+      "struct S { x: int; }\n"
+      "@Tag\n"
+      "enum E { A }\n"
+      "@Tag\n"
+      "class C { x: int; }\n"
+      "@interface Tag { level: int = 1; }\n");
+
+  // An enum member folds to its integer value and is accepted for an enum
+  // typed field.
+  compileSource(
+      "enum Color { RED, GREEN }\n"
+      "@interface Paint { color: Color = Color.RED; }\n"
+      "@Paint(color = Color.GREEN)\n"
+      "fn f() {}\n");
+
+  // A union field accepts any alternative, and a nullable field accepts nil.
+  compileSource(
+      "@interface Flexible { v: int | string = 1; }\n"
+      "@Flexible(v = \"x\")\n"
+      "fn f() {}\n"
+      "@interface Maybe { v: string? = nil; }\n"
+      "@Maybe\n"
+      "fn g() {}\n");
+
+  expectCompileError("@unknown fn f() {}\n", "unknown attribute");
+  expectCompileError("@interface Test {}\n@interface Test {}\n", "already declared");
+  expectCompileError("@interface Test {}\n@Test @Test fn f() {}\n", "applied twice");
+  expectCompileError("@interface R { p: string; }\n@R fn f() {}\n", "requires a value");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(q = 1) fn f() {}\n", "has no field");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(p = 1) fn f() {}\n", "cannot use");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(p = foo()) fn f() {}\n",
+                     "compile-time constant");
+  expectCompileError("@interface R { p: string = foo(); }\nfn f() {}\n",
+                     "default for annotation field");
+  expectCompileError("@interface R { p: string; }\nfn f() { @R fn g() {} }\n",
+                     "only allowed on a top-level");
+  expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n",
+                     "annotation must precede");
+  expectCompileError("@interface interface {}\n", "reserved annotation name");
+  expectCompileError("@interface MustUse {}\n", "reserved annotation name");
+}
+
 void testTypeMismatchErrors() {
   expectCompileError("let x: int = \"s\";\n", "string into int");
   expectCompileError("let x: int = 1.5;\n", "float into int");
@@ -1879,6 +1946,7 @@ int main() {
   testDiagnosticSnippetLineEndings();
   testRuntimeTraceElision();
   testMustUse();
+  testAnnotations();
   testClassSugar();
   testTypeMismatchErrors();
   testFloatLiteralRange();

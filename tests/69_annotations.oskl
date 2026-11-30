@@ -1,0 +1,66 @@
+// User-defined annotations.
+//
+// `@interface Name { field: type = default; ... }` declares an annotation in
+// the module. `@Name(field = value, ...)` before a top-level `fn`, `struct`,
+// `class` or `enum` attaches it. Both the declaration and the uses are
+// compile-time metadata: they emit no bytecode, so the VM and a compiled
+// binary behave exactly the same.
+
+@interface Test {}
+
+@interface Route {
+  path: string = "/";
+  level: int = 1;
+}
+
+@interface ColorTag {
+  color: Color = Color.RED;
+}
+
+enum Color { RED, GREEN }
+
+// A use may precede its declaration, and omitted fields take their defaults.
+@Test
+@Route(path = "/users")
+fn handler(): string {
+  return "users";
+}
+
+@Test
+struct User {
+  name: string;
+}
+
+@Test
+class Service {
+  name: string;
+}
+
+@Test
+enum Status { OK, FAILED }
+
+@ColorTag(color = Color.GREEN)
+fn painted(): Color {
+  return Color.GREEN;
+}
+
+assertEq(handler(), "users");
+assertEq(painted(), Color.GREEN);
+assertEq(Color.GREEN, 1);
+assertEq(Status.FAILED, 1);
+
+let user = User { name: "Ada" };
+assertEq(user.name, "Ada");
+let service = Service();
+service.name = "api";
+assertEq(service.name, "api");
+
+@interface Located {
+  path: string;
+  line: int = 0;
+}
+
+@Located(path = "/health")
+fn health() {}
+
+print("ok");

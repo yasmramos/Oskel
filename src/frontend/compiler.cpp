@@ -1670,6 +1670,9 @@ void Compiler::compileStmt(const Stmt& stmt) {
           // members before anything in the block was compiled, and every use is
           // a `LOADK` of the folded integer. The declaration emits nothing.
           [&](const EnumDeclStmt&) {},
+          // An annotation declaration is compile-time metadata too: the parser
+          // validated every use against it and nothing reaches the bytecode.
+          [&](const AnnotationDeclStmt&) {},
           [&](const BlockStmt& s) {
             pushScope();
             compileBlockBody(s);
