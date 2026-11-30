@@ -391,13 +391,16 @@ it as a caveat:
   to a callback is rejected by both engines, and a struct through a C variadic
   is still PHASE 7f work; the callback and variadic surfaces themselves are
   done.
-- A bound method call allocates nothing (BACKLOG §6 item 35). `xs.push(i)`
-  compiles to `GETTABLE R[a], R[b], <const name>` plus the argument evaluations
-  and `CALL R[a], n`, so the two instructions are **not** adjacent;
-  `fusedMemberCalls` in `lower.cpp` pairs them by scanning for the first write of
-  the callee register (the slot is live from the read to the call, so only the
-  `CALL` writes it) and refuses to fuse across a jump target or a control-flow
-  instruction. The `GETTABLE` then parks the receiver value in R[a] and the
+- A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
+  and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
+  argument evaluations and `CALL R[a], n`, so the two instructions are **not**
+  adjacent; `fusedMemberCalls` -- in `lower.cpp`, declared in
+  `include/native/lower.h` because the WASM backend fuses the same shape --
+  pairs them by scanning for the first write of the callee register (the slot is
+  live from the read to the call, so only the `CALL` writes it) and refuses to
+  fuse across a jump target or a control-flow instruction. `jumpTargetIndices`
+  is shared for the same reason: two analyses that disagreed about where control
+  can enter would fuse different shapes. The `GETTABLE` then parks the receiver value in R[a] and the
   `CALL` reaches `oskel_bound_call`, which is `oskel_member_get`'s own body
   emitted a second time with `MemberUse::Call`: the same name comparisons, but
   each method tail calls the body with a stack-built `self` whose upvalue slot
@@ -669,9 +672,28 @@ it as a caveat:
   The JS API passes an `i32` as a *signed* number, so an address above 2 GiB
   arrives negative and `new Uint8Array` rejects it with a `RangeError` that
   looks like a broken module (item 37). Do not "simplify" the mask away.
-- `arrays` pays for a bound-method closure per `xs.push(i)` in AOT (item 35)
-  and the table shows it. That is the real overhead of the code a user writes;
-  do not make the benchmark cache the closure to flatter the binary.
+- The WASM method helpers take the receiver as a parameter, not out of a bound
+  closure's captured cell: `(window, argc, recvTag, recvPayload)` under its own
+  type (`tMethod`), while `tValue` stays the `(window, argc, self)` shape the
+  function table holds. A fused call therefore reaches the body with no
+  allocation at all, and the value path (`var f = xs.push`) still binds a
+  closure whose `+8` selector `methodDispatch` turns into the same four
+  arguments. Two consequences. `memberGet` grew the pair of the fusion: params
+  4/5/6 are the call mode and the argument window, and the third result is
+  `handled`, which says whether it already called a method -- a member that is
+  not one (`arr.length()`) goes through the new `callValue` helper, so the
+  "is not callable" message is the same one a plain `CALL` reports. And a method
+  branch is now a `methodTail` call, which emits the direct call or the
+  binding; adding a selector means adding it to `kEntries`, to
+  `reserveArrayMethods` (with `tMethod`) and to the branch list of
+  `emitMemberGet`, or the fusion silently returns nil.
+  The mode check costs 309 bytes on a module that uses all four families
+  (`tests/native_build_bound_call.oskl`), because only the tail is duplicated,
+  never the name comparisons.
+- `arrays` no longer pays for a bound-method closure per `xs.push(i)` on any
+  engine (items 35 and 39): 58.1 -> 49.1 ms on the module, 116 -> 12 ms on the
+  binary. That is the real overhead of the code a user writes; do not make the
+  benchmark cache the closure to flatter the backends.
 
 ## The own linker (PHASE 10)
 

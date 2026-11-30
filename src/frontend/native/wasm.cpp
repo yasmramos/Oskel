@@ -809,13 +809,11 @@ struct Runtime {
   ModuleBuilder& m;
   StaticPool& pool;
 
-  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tValue = 0,
-                tStart = 0, tBin = 0, tFmtDouble = 0,
-                tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0,
-                tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
-                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0,
-                tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0;
+  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tValue = 0, tMethod = 0, tMember = 0,
+                tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0,
+                tFmtInt = 0, tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
+                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
+                tToStrDepth = 0, tInvoke = 0, tBindMethod = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -906,11 +904,10 @@ struct Runtime {
                 bnMulSmall = 0, bnShl = 0, bnSub = 0, bnAdd = 0,
                 bnMulPow10 = 0, bnDivMod = 0;
 
-  std::uint32_t alloc = 0, fail = 0, writeStr = 0, utf8Len = 0, newStr = 0,
-                concat = 0, strCmp = 0, fmtInt = 0, fmtDouble = 0, fmtRange = 0,
-                toStr = 0, quote = 0, reprStr = 0, truthy = 0, iterStep = 0,
-                typeName = 0, fmtFunc = 0, memberGet = 0, memberSet = 0,
-                utf8ByteOffset = 0, indexGet = 0, indexSet = 0;
+  std::uint32_t alloc = 0, fail = 0, writeStr = 0, utf8Len = 0, newStr = 0, concat = 0, strCmp = 0,
+                fmtInt = 0, fmtDouble = 0, fmtRange = 0, toStr = 0, quote = 0, reprStr = 0,
+                truthy = 0, iterStep = 0, typeName = 0, fmtFunc = 0, memberGet = 0, memberSet = 0,
+                callValue = 0, utf8ByteOffset = 0, indexGet = 0, indexSet = 0;
   std::uint32_t utf8SeqLen = 0, decodeCodePoint = 0, encodeUtf8 = 0,
                 caseLookup = 0, caseMap = 0, strFind = 0, strSliceBytes = 0,
                 strReverse = 0;
@@ -932,6 +929,16 @@ struct Runtime {
     tTime = m.typeFor({}, {kI64});
     tClock = m.typeFor({}, {kF64});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
+    // A bound-method helper takes the receiver explicitly instead of reading it
+    // out of a closure's captured cell, so a fused call reaches it without
+    // binding one.
+    tMethod = m.typeFor({kI32, kI32, kI64, kI64}, {kI64, kI64});
+    // `memberGet` resolves a constant member name. The last parameter pair and
+    // the third result are the fused bound call (BACKLOG §6 item 39): in call
+    // mode it reaches the method body with `(window, argc)` instead of binding
+    // a closure, and reports whether it did (`handled`), so a member that is
+    // not a method still takes the ordinary call path.
+    tMember = m.typeFor({kI64, kI64, kI64, kI64, kI32, kI32, kI32}, {kI64, kI64, kI32});
     tStart = m.typeFor({}, {});
     tBin = m.typeFor({kI64, kI64, kI64, kI64}, {kI64, kI64});
     tUn = m.typeFor({kI64, kI64}, {kI64, kI64});
@@ -1282,6 +1289,7 @@ struct Runtime {
   std::uint32_t emitBuiltin(const std::string& name);
   std::uint32_t emitMemberGet();
   std::uint32_t emitMemberSet();
+  std::uint32_t emitCallValue();
   void reserveArrayMethods();
   void emitArrayMethods();
   void emitStringMethods();
@@ -5242,14 +5250,63 @@ static void emitRangeCount(Func& f, std::uint32_t start, std::uint32_t end,
   f.end();
 }
 
+// The ordinary call of a value: what a `CALL` does once its callee is in a
+// register. A fused bound call reaches it when the member it resolved turned
+// out not to be a method (`arr.length()`), so the two paths report the same
+// "is not callable" error.
+std::uint32_t Runtime::emitCallValue() {
+  std::uint32_t index = m.reserveFunction(tMethod);
+  Func f(m, index, {kI32, kI32, kI64, kI64});
+  f.lget(2);
+  f.i64c(static_cast<std::int64_t>(kFunc));
+  f.i64Eq();
+  f.i32Eqz();
+  f.if_();
+  emitFailStatic(f, sNotCallable);
+  f.end();
+  f.lget(0);
+  f.lget(1);
+  f.lget(3);
+  f.i32WrapI64();
+  f.lget(3);
+  f.i32WrapI64();
+  f.i32Load(0);
+  f.callIndirect(tValue);
+  f.ret();
+  return index;
+}
+
 std::uint32_t Runtime::emitMemberGet() {
-  std::uint32_t index = m.reserveFunction(tBin);
-  Func f(m, index, {kI64, kI64, kI64, kI64});
-  std::uint32_t addr = f.addLocal(kI32), idx = f.addLocal(kI32),
-                entry = f.addLocal(kI32), methods = f.addLocal(kI32),
-                start = f.addLocal(kI64),
-                end = f.addLocal(kI64), incl = f.addLocal(kI32),
-                count = f.addLocal(kI64), range = f.addLocal(kI32);
+  std::uint32_t index = m.reserveFunction(tMember);
+  Func f(m, index, {kI64, kI64, kI64, kI64, kI32, kI32, kI32});
+  std::uint32_t addr = f.addLocal(kI32), idx = f.addLocal(kI32), entry = f.addLocal(kI32),
+                methods = f.addLocal(kI32), start = f.addLocal(kI64), end = f.addLocal(kI64),
+                incl = f.addLocal(kI32), count = f.addLocal(kI64), range = f.addLocal(kI32),
+                resultTag = f.addLocal(kI64), resultPayload = f.addLocal(kI64);
+  // Params: 0/1 the receiver, 2/3 the name, 4 call mode, 5/6 the argument
+  // window of that call. A bound-method read and a call of it reach the same
+  // helper; only the read binds a closure (`var f = xs.push`).
+  constexpr std::uint32_t kMode = 4, kWindow = 5, kArgc = 6;
+  auto methodTail = [&](const char* owner, const char* method, std::uint64_t selector) {
+    f.lget(kMode);
+    f.if_();
+    f.lget(kWindow);
+    f.lget(kArgc);
+    f.lget(0);
+    f.lget(1);
+    f.call(methodHelpers[selector]);
+    f.lset(resultPayload);
+    f.lset(resultTag);
+    f.else_();
+    emitMethodValue(f, owner, method, selector);
+    f.lset(resultPayload);
+    f.lset(resultTag);
+    f.end();
+    f.lget(resultTag);
+    f.lget(resultPayload);
+    f.i32c(1);
+    f.ret();
+  };
 
   // An error exposes its `message` and `code` fields.
   f.lget(0);
@@ -5273,6 +5330,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(0);
+  f.i32c(0);
   f.ret();
   f.end();
   f.lget(3);
@@ -5285,6 +5343,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(8);
+  f.i32c(0);
   f.ret();
   f.end();
   emitFailStatic(f, sNoMember);
@@ -5331,6 +5390,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
   f.i64Load(kMapEntryPayloadOffset);
+  f.i32c(0);
   f.ret();
   f.end();
   // A user method in the class method table wins over the built-in map
@@ -5364,6 +5424,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
   f.i64Load(kMapEntryPayloadOffset);
+  f.i32c(0);
   f.ret();
   f.end();
   f.end();
@@ -5376,6 +5437,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapLengthOffset);
+  f.i32c(0);
   f.ret();
   f.end();
   f.lget(addr);
@@ -5383,83 +5445,74 @@ std::uint32_t Runtime::emitMemberGet() {
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "keys", kMethodMapKeys);
-  f.ret();
+  methodTail("map", "keys", kMethodMapKeys);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sValues));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "values", kMethodMapValues);
-  f.ret();
+  methodTail("map", "values", kMethodMapValues);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sEntries));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "entries", kMethodMapEntries);
-  f.ret();
+  methodTail("map", "entries", kMethodMapEntries);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sHas));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "has", kMethodMapHas);
-  f.ret();
+  methodTail("map", "has", kMethodMapHas);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sGet));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "get", kMethodMapGet);
-  f.ret();
+  methodTail("map", "get", kMethodMapGet);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSet));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "set", kMethodMapSet);
-  f.ret();
+  methodTail("map", "set", kMethodMapSet);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sDelete));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "delete", kMethodMapDelete);
-  f.ret();
+  methodTail("map", "delete", kMethodMapDelete);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sMerge));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "merge", kMethodMapMerge);
-  f.ret();
+  methodTail("map", "merge", kMethodMapMerge);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sClone));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "clone", kMethodMapClone);
-  f.ret();
+  methodTail("map", "clone", kMethodMapClone);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sClear));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "map", "clear", kMethodMapClear);
-  f.ret();
+  methodTail("map", "clear", kMethodMapClear);
   f.end();
   f.i64c(static_cast<std::int64_t>(kNil));
   f.i64c(0);
+  f.i32c(0);
   f.ret();
   f.end();
 
@@ -5477,6 +5530,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kArrayLengthOffset);
+  f.i32c(0);
   f.ret();
   f.end();
   f.lget(addr);
@@ -5484,192 +5538,168 @@ std::uint32_t Runtime::emitMemberGet() {
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "push", kMethodArrayPush);
-  f.ret();
+  methodTail("array", "push", kMethodArrayPush);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sPop));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "pop", kMethodArrayPop);
-  f.ret();
+  methodTail("array", "pop", kMethodArrayPop);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sShift));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "shift", kMethodArrayShift);
-  f.ret();
+  methodTail("array", "shift", kMethodArrayShift);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sUnshift));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "unshift", kMethodArrayUnshift);
-  f.ret();
+  methodTail("array", "unshift", kMethodArrayUnshift);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sInsert));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "insert", kMethodArrayInsert);
-  f.ret();
+  methodTail("array", "insert", kMethodArrayInsert);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sRemoveAt));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "removeAt", kMethodArrayRemoveAt);
-  f.ret();
+  methodTail("array", "removeAt", kMethodArrayRemoveAt);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sContains));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "contains", kMethodArrayContains);
-  f.ret();
+  methodTail("array", "contains", kMethodArrayContains);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sIndexOf));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "indexOf", kMethodArrayIndexOf);
-  f.ret();
+  methodTail("array", "indexOf", kMethodArrayIndexOf);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sClear));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "clear", kMethodArrayClear);
-  f.ret();
+  methodTail("array", "clear", kMethodArrayClear);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSlice));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "slice", kMethodArraySlice);
-  f.ret();
+  methodTail("array", "slice", kMethodArraySlice);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sConcat));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "concat", kMethodArrayConcat);
-  f.ret();
+  methodTail("array", "concat", kMethodArrayConcat);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sReversed));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "reversed", kMethodArrayReversed);
-  f.ret();
+  methodTail("array", "reversed", kMethodArrayReversed);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sClone));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "clone", kMethodArrayClone);
-  f.ret();
+  methodTail("array", "clone", kMethodArrayClone);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSum));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "sum", kMethodArraySum);
-  f.ret();
+  methodTail("array", "sum", kMethodArraySum);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sJoin));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "join", kMethodArrayJoin);
-  f.ret();
+  methodTail("array", "join", kMethodArrayJoin);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sMap));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "map", kMethodArrayMap);
-  f.ret();
+  methodTail("array", "map", kMethodArrayMap);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sFilter));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "filter", kMethodArrayFilter);
-  f.ret();
+  methodTail("array", "filter", kMethodArrayFilter);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sEach));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "each", kMethodArrayEach);
-  f.ret();
+  methodTail("array", "each", kMethodArrayEach);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sFind));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "find", kMethodArrayFind);
-  f.ret();
+  methodTail("array", "find", kMethodArrayFind);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sAny));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "any", kMethodArrayAny);
-  f.ret();
+  methodTail("array", "any", kMethodArrayAny);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sAll));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "all", kMethodArrayAll);
-  f.ret();
+  methodTail("array", "all", kMethodArrayAll);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sReduce));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "reduce", kMethodArrayReduce);
-  f.ret();
+  methodTail("array", "reduce", kMethodArrayReduce);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSort));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "sort", kMethodArraySort);
-  f.ret();
+  methodTail("array", "sort", kMethodArraySort);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSorted));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "array", "sorted", kMethodArraySorted);
-  f.ret();
+  methodTail("array", "sorted", kMethodArraySorted);
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -5688,6 +5718,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.call(utf8Len);
+  f.i32c(0);
   f.ret();
   f.end();
   f.lget(addr);
@@ -5695,152 +5726,133 @@ std::uint32_t Runtime::emitMemberGet() {
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "upper", kMethodStrUpper);
-  f.ret();
+  methodTail("string", "upper", kMethodStrUpper);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sLower));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "lower", kMethodStrLower);
-  f.ret();
+  methodTail("string", "lower", kMethodStrLower);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sTrim));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "trim", kMethodStrTrim);
-  f.ret();
+  methodTail("string", "trim", kMethodStrTrim);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sTrimStart));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "trimStart", kMethodStrTrimStart);
-  f.ret();
+  methodTail("string", "trimStart", kMethodStrTrimStart);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sTrimEnd));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "trimEnd", kMethodStrTrimEnd);
-  f.ret();
+  methodTail("string", "trimEnd", kMethodStrTrimEnd);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSplit));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "split", kMethodStrSplit);
-  f.ret();
+  methodTail("string", "split", kMethodStrSplit);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sLines));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "lines", kMethodStrLines);
-  f.ret();
+  methodTail("string", "lines", kMethodStrLines);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sReplace));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "replace", kMethodStrReplace);
-  f.ret();
+  methodTail("string", "replace", kMethodStrReplace);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sReplaceFirst));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "replaceFirst", kMethodStrReplaceFirst);
-  f.ret();
+  methodTail("string", "replaceFirst", kMethodStrReplaceFirst);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sStartsWith));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "startsWith", kMethodStrStartsWith);
-  f.ret();
+  methodTail("string", "startsWith", kMethodStrStartsWith);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sEndsWith));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "endsWith", kMethodStrEndsWith);
-  f.ret();
+  methodTail("string", "endsWith", kMethodStrEndsWith);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sContains));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "contains", kMethodStrContains);
-  f.ret();
+  methodTail("string", "contains", kMethodStrContains);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sIndexOf));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "indexOf", kMethodStrIndexOf);
-  f.ret();
+  methodTail("string", "indexOf", kMethodStrIndexOf);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sSubstr));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "substr", kMethodStrSubstr);
-  f.ret();
+  methodTail("string", "substr", kMethodStrSubstr);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sChars));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "chars", kMethodStrChars);
-  f.ret();
+  methodTail("string", "chars", kMethodStrChars);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sRepeat));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "repeat", kMethodStrRepeat);
-  f.ret();
+  methodTail("string", "repeat", kMethodStrRepeat);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sReversed));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "reversed", kMethodStrReversed);
-  f.ret();
+  methodTail("string", "reversed", kMethodStrReversed);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sPadStart));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "padStart", kMethodStrPadStart);
-  f.ret();
+  methodTail("string", "padStart", kMethodStrPadStart);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sPadEnd));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "string", "padEnd", kMethodStrPadEnd);
-  f.ret();
+  methodTail("string", "padEnd", kMethodStrPadEnd);
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -5871,6 +5883,7 @@ std::uint32_t Runtime::emitMemberGet() {
   emitRangeCount(f, start, end, incl, count);
   f.i64c(static_cast<std::int64_t>(kInt));
   f.lget(count);
+  f.i32c(0);
   f.ret();
   f.end();
   f.lget(addr);
@@ -5878,16 +5891,14 @@ std::uint32_t Runtime::emitMemberGet() {
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "range", "toArray", kMethodRangeToArray);
-  f.ret();
+  methodTail("range", "toArray", kMethodRangeToArray);
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sContains));
   f.call(strCmp);
   f.i32Eqz();
   f.if_();
-  emitMethodValue(f, "range", "contains", kMethodRangeContains);
-  f.ret();
+  methodTail("range", "contains", kMethodRangeContains);
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -5983,21 +5994,15 @@ std::uint32_t Runtime::emitMemberSet() {
 // The method helpers are reserved before `emitCore` so the dispatcher and the
 // method closures can refer to them, and their bodies are emitted after it so
 // they can call the runtime helpers (`arrayPush`, `alloc`, ...).
-// Reads the receiver a method closure captured. The closure's first upvalue
-// is a cell holding the receiver's tag and payload.
-static void emitReadReceiver(Func& f, std::uint32_t cell, std::uint32_t header,
-                             std::uint32_t recvTag, std::uint32_t recvPayload) {
+// Reads the receiver a method helper was handed. The helper takes it as the two
+// value parameters, so a fused call reaches the body with no closure in
+// between; `methodDispatch` unpacks a bound closure's captured cell into the
+// same pair for the value path (`var f = xs.push`).
+static void emitReadReceiver(Func& f, std::uint32_t header, std::uint32_t recvTag,
+                             std::uint32_t recvPayload) {
   f.lget(2);
-  f.i32c(40);
-  f.i32Add();
-  f.i64Load(0);
-  f.i32WrapI64();
-  f.lset(cell);
-  f.lget(cell);
-  f.i64Load(0);
   f.lset(recvTag);
-  f.lget(cell);
-  f.i64Load(8);
+  f.lget(3);
   f.lset(recvPayload);
   f.lget(recvPayload);
   f.i32WrapI64();
@@ -6216,70 +6221,69 @@ static void emitInsertionSort(
 // they can call the runtime helpers (`arrayPush`, `equals`, `alloc`, ...).
 void Runtime::reserveArrayMethods() {
   methodHelpers.clear();
-  methodHelpers.push_back(m.reserveFunction(tValue));  // push
-  methodHelpers.push_back(m.reserveFunction(tValue));  // pop
-  methodHelpers.push_back(m.reserveFunction(tValue));  // shift
-  methodHelpers.push_back(m.reserveFunction(tValue));  // unshift
-  methodHelpers.push_back(m.reserveFunction(tValue));  // insert
-  methodHelpers.push_back(m.reserveFunction(tValue));  // removeAt
-  methodHelpers.push_back(m.reserveFunction(tValue));  // contains
-  methodHelpers.push_back(m.reserveFunction(tValue));  // indexOf
-  methodHelpers.push_back(m.reserveFunction(tValue));  // clear
-  methodHelpers.push_back(m.reserveFunction(tValue));  // slice
-  methodHelpers.push_back(m.reserveFunction(tValue));  // concat
-  methodHelpers.push_back(m.reserveFunction(tValue));  // reversed
-  methodHelpers.push_back(m.reserveFunction(tValue));  // clone
-  methodHelpers.push_back(m.reserveFunction(tValue));  // sum
-  methodHelpers.push_back(m.reserveFunction(tValue));  // join
-  methodHelpers.push_back(m.reserveFunction(tValue));  // map
-  methodHelpers.push_back(m.reserveFunction(tValue));  // filter
-  methodHelpers.push_back(m.reserveFunction(tValue));  // each
-  methodHelpers.push_back(m.reserveFunction(tValue));  // find
-  methodHelpers.push_back(m.reserveFunction(tValue));  // any
-  methodHelpers.push_back(m.reserveFunction(tValue));  // all
-  methodHelpers.push_back(m.reserveFunction(tValue));  // reduce
-  methodHelpers.push_back(m.reserveFunction(tValue));  // sort
-  methodHelpers.push_back(m.reserveFunction(tValue));  // sorted
-  methodHelpers.push_back(m.reserveFunction(tValue));  // keys
-  methodHelpers.push_back(m.reserveFunction(tValue));  // values
-  methodHelpers.push_back(m.reserveFunction(tValue));  // entries
-  methodHelpers.push_back(m.reserveFunction(tValue));  // has
-  methodHelpers.push_back(m.reserveFunction(tValue));  // get
-  methodHelpers.push_back(m.reserveFunction(tValue));  // set
-  methodHelpers.push_back(m.reserveFunction(tValue));  // delete
-  methodHelpers.push_back(m.reserveFunction(tValue));  // merge
-  methodHelpers.push_back(m.reserveFunction(tValue));  // clone
-  methodHelpers.push_back(m.reserveFunction(tValue));  // clear
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.upper
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.lower
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.trim
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.trimStart
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.trimEnd
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.split
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.lines
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.replace
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.replaceFirst
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.startsWith
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.endsWith
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.contains
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.indexOf
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.substr
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.chars
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.repeat
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.reversed
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.padStart
-  methodHelpers.push_back(m.reserveFunction(tValue));  // string.padEnd
-  methodHelpers.push_back(m.reserveFunction(tValue));  // range.toArray
-  methodHelpers.push_back(m.reserveFunction(tValue));  // range.contains
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // push
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // pop
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // shift
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // unshift
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // insert
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // removeAt
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // contains
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // indexOf
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // clear
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // slice
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // concat
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // reversed
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // clone
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // sum
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // join
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // map
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // filter
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // each
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // find
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // any
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // all
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // reduce
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // sort
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // sorted
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // keys
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // values
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // entries
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // has
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // get
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // set
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // delete
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // merge
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // clone
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // clear
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.upper
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.lower
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.trim
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.trimStart
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.trimEnd
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.split
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.lines
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.replace
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.replaceFirst
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.startsWith
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.endsWith
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.contains
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.indexOf
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.substr
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.chars
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.repeat
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.reversed
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.padStart
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.padEnd
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // range.toArray
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // range.contains
 }
 
 void Runtime::emitArrayMethods() {
   {
-    Func f(m, methodHelpers[kMethodArrayPush], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  i = f.addLocal(kI32);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    Func f(m, methodHelpers[kMethodArrayPush], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), i = f.addLocal(kI32);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i32c(0);
     f.lset(i);
     f.block();
@@ -6314,10 +6318,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayPop], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayPop], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -6325,7 +6328,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -6360,10 +6363,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayShift], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayShift], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), tag = f.addLocal(kI64),
                   payload = f.addLocal(kI64);
     f.lget(1);
@@ -6372,7 +6374,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -6415,13 +6417,12 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayUnshift], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  i = f.addLocal(kI32), addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayUnshift], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), i = f.addLocal(kI32), addr = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), lastTag = f.addLocal(kI64),
                   lastPayload = f.addLocal(kI64);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(1);
     f.lset(i);
     f.block();
@@ -6499,10 +6500,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayInsert], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayInsert], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t idx = f.addLocal(kI64), len = f.addLocal(kI64),
                   oldLen = f.addLocal(kI64), valueTag = f.addLocal(kI64),
                   valuePayload = f.addLocal(kI64);
@@ -6512,7 +6512,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kInt));
@@ -6607,10 +6607,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayRemoveAt], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayRemoveAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t idx = f.addLocal(kI64), len = f.addLocal(kI64),
                   tag = f.addLocal(kI64), payload = f.addLocal(kI64);
     f.lget(1);
@@ -6619,7 +6618,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kInt));
@@ -6705,10 +6704,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayContains], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayContains], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t i = f.addLocal(kI64), len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -6716,7 +6714,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -6769,10 +6767,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayIndexOf], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayIndexOf], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32);
     std::uint32_t i = f.addLocal(kI64), len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -6780,7 +6777,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -6833,16 +6830,16 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayClear], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodArrayClear], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64c(0);
     f.i64Store(kArrayLengthOffset);
@@ -6851,11 +6848,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArraySlice], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
-                  oldItems = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArraySlice], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), newHeader = f.addLocal(kI32),
+                  newItems = f.addLocal(kI32), oldItems = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), start = f.addLocal(kI64),
                   end = f.addLocal(kI64), count = f.addLocal(kI64);
     f.lget(1);
@@ -6864,7 +6860,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -6953,12 +6949,11 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayConcat], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
-                  selfItems = f.addLocal(kI32), otherItems = f.addLocal(kI32),
-                  otherHeader = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayConcat], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), newHeader = f.addLocal(kI32),
+                  newItems = f.addLocal(kI32), selfItems = f.addLocal(kI32),
+                  otherItems = f.addLocal(kI32), otherHeader = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), otherLen = f.addLocal(kI64),
                   total = f.addLocal(kI64);
     f.lget(1);
@@ -6967,7 +6962,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kArray));
@@ -7034,11 +7029,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayReversed], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
-                  oldItems = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayReversed], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), newHeader = f.addLocal(kI32),
+                  newItems = f.addLocal(kI32), oldItems = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -7046,7 +7040,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -7105,11 +7099,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayClone], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
-                  oldItems = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArrayClone], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), newHeader = f.addLocal(kI32),
+                  newItems = f.addLocal(kI32), oldItems = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -7117,7 +7110,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -7150,10 +7143,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArraySum], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  addr = f.addLocal(kI32), allInts = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodArraySum], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32),
+                  allInts = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   intTotal = f.addLocal(kI64), floatTotal = f.addLocal(kF64);
@@ -7163,7 +7156,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
@@ -7262,8 +7255,8 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayJoin], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+    Func f(m, methodHelpers[kMethodArrayJoin], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32), sep = f.addLocal(kI32),
                   out = f.addLocal(kI32), parts = f.addLocal(kI32), itemStr = f.addLocal(kI32),
                   dst = f.addLocal(kI32);
@@ -7275,7 +7268,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(1);
     f.i32c(1);
     f.i32Eq();
@@ -7456,14 +7449,14 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayMap], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), newHeader = f.addLocal(kI32),
-                  newItems = f.addLocal(kI32), oldItems = f.addLocal(kI32),
-                  itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
-                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodArrayMap], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32),
+                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
+                  oldItems = f.addLocal(kI32), itemTag = f.addLocal(kI64),
+                  itemPayload = f.addLocal(kI64), resTag = f.addLocal(kI64),
+                  resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -7471,7 +7464,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7560,14 +7553,14 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayFilter], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), newHeader = f.addLocal(kI32),
-                  newItems = f.addLocal(kI32), oldItems = f.addLocal(kI32),
-                  itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
-                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodArrayFilter], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32),
+                  newHeader = f.addLocal(kI32), newItems = f.addLocal(kI32),
+                  oldItems = f.addLocal(kI32), itemTag = f.addLocal(kI64),
+                  itemPayload = f.addLocal(kI64), resTag = f.addLocal(kI64),
+                  resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64),
                   count = f.addLocal(kI64);
     f.lget(1);
@@ -7576,7 +7569,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7676,11 +7669,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayEach], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArrayEach], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
@@ -7690,7 +7682,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7750,11 +7742,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayFind], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArrayFind], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
@@ -7764,7 +7755,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7832,11 +7823,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayAny], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArrayAny], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
@@ -7846,7 +7836,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7914,11 +7904,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayAll], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArrayAll], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
@@ -7928,7 +7917,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -7997,11 +7986,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArrayReduce], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArrayReduce], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), oldItems = f.addLocal(kI32),
                   itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
                   accTag = f.addLocal(kI64), accPayload = f.addLocal(kI64),
                   resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64);
@@ -8016,7 +8004,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kFunc));
@@ -8111,18 +8099,15 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArraySort], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), hasCmp = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArraySort], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), hasCmp = f.addLocal(kI32),
                   copyHeader = f.addLocal(kI32), copyItems = f.addLocal(kI32),
-                  recvItems = f.addLocal(kI32), items = f.addLocal(kI32),
-                  i = f.addLocal(kI64), j = f.addLocal(kI64),
-                  keyTag = f.addLocal(kI64), keyPayload = f.addLocal(kI64),
+                  recvItems = f.addLocal(kI32), items = f.addLocal(kI32), i = f.addLocal(kI64),
+                  j = f.addLocal(kI64), keyTag = f.addLocal(kI64), keyPayload = f.addLocal(kI64),
                   prevTag = f.addLocal(kI64), prevPayload = f.addLocal(kI64),
-                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64),
-                  less = f.addLocal(kI32);
+                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64), less = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -8130,7 +8115,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i32c(0);
     f.lset(hasCmp);
     f.i32c(0);
@@ -8208,18 +8193,15 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodArraySorted], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  cbClosure = f.addLocal(kI32), cbSlot = f.addLocal(kI32),
-                  window = f.addLocal(kI32), hasCmp = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodArraySorted], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), cbClosure = f.addLocal(kI32),
+                  cbSlot = f.addLocal(kI32), window = f.addLocal(kI32), hasCmp = f.addLocal(kI32),
                   copyHeader = f.addLocal(kI32), copyItems = f.addLocal(kI32),
-                  recvItems = f.addLocal(kI32), items = f.addLocal(kI32),
-                  i = f.addLocal(kI64), j = f.addLocal(kI64),
-                  keyTag = f.addLocal(kI64), keyPayload = f.addLocal(kI64),
+                  recvItems = f.addLocal(kI32), items = f.addLocal(kI32), i = f.addLocal(kI64),
+                  j = f.addLocal(kI64), keyTag = f.addLocal(kI64), keyPayload = f.addLocal(kI64),
                   prevTag = f.addLocal(kI64), prevPayload = f.addLocal(kI64),
-                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64),
-                  less = f.addLocal(kI32);
+                  resTag = f.addLocal(kI64), resPayload = f.addLocal(kI64), less = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -8227,7 +8209,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i32c(0);
     f.lset(hasCmp);
     f.i32c(0);
@@ -8291,11 +8273,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapKeys], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  entries = f.addLocal(kI32), entry = f.addLocal(kI32),
-                  newHeader = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapKeys], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), entries = f.addLocal(kI32),
+                  entry = f.addLocal(kI32), newHeader = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -8303,7 +8284,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kMapLengthOffset);
     f.lset(len);
@@ -8349,11 +8330,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapValues], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  entries = f.addLocal(kI32), entry = f.addLocal(kI32),
-                  newHeader = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapValues], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), entries = f.addLocal(kI32),
+                  entry = f.addLocal(kI32), newHeader = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -8361,7 +8341,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kMapLengthOffset);
     f.lset(len);
@@ -8408,11 +8388,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapEntries], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  entries = f.addLocal(kI32), entry = f.addLocal(kI32),
-                  newHeader = f.addLocal(kI32), pair = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapEntries], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), entries = f.addLocal(kI32),
+                  entry = f.addLocal(kI32), newHeader = f.addLocal(kI32), pair = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -8420,7 +8399,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(kMapLengthOffset);
     f.lset(len);
@@ -8482,17 +8461,16 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapHas], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  keyPtr = f.addLocal(kI32), idx = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapHas], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), keyPtr = f.addLocal(kI32), idx = f.addLocal(kI32);
     f.lget(1);
     f.i32c(1);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kStr));
@@ -8516,10 +8494,9 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapGet], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  keyPtr = f.addLocal(kI32), idx = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodMapGet], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), keyPtr = f.addLocal(kI32), idx = f.addLocal(kI32),
                   entries = f.addLocal(kI32), entry = f.addLocal(kI32);
     f.lget(1);
     f.i32c(1);
@@ -8531,7 +8508,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kStr));
@@ -8586,17 +8563,16 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapSet], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  keyPtr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapSet], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), keyPtr = f.addLocal(kI32);
     f.lget(1);
     f.i32c(2);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kStr));
@@ -8624,17 +8600,16 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapDelete], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  keyPtr = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapDelete], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), keyPtr = f.addLocal(kI32);
     f.lget(1);
     f.i32c(1);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kStr));
@@ -8654,11 +8629,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapMerge], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  otherHeader = f.addLocal(kI32), entries = f.addLocal(kI32),
-                  entry = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapMerge], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), otherHeader = f.addLocal(kI32),
+                  entries = f.addLocal(kI32), entry = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
@@ -8666,7 +8640,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.i64c(static_cast<std::int64_t>(kMap));
@@ -8721,11 +8695,10 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapClone], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  entries = f.addLocal(kI32), entry = f.addLocal(kI32),
-                  newHeader = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodMapClone], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), entries = f.addLocal(kI32),
+                  entry = f.addLocal(kI32), newHeader = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
@@ -8733,7 +8706,7 @@ void Runtime::emitArrayMethods() {
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.call(newMap);
     f.i32WrapI64();
     f.lset(newHeader);
@@ -8782,16 +8755,16 @@ void Runtime::emitArrayMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodMapClear], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodMapClear], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sBadArity);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.call(mapClear);
     f.i64c(static_cast<std::int64_t>(kMap));
@@ -8921,12 +8894,11 @@ void Runtime::emitStringMethods() {
   };
 
   {
-    Func f(m, methodHelpers[kMethodStrUpper], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrUpper], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32c(1);
     f.call(caseMap);
@@ -8934,12 +8906,11 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrLower], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrLower], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32c(0);
     f.call(caseMap);
@@ -8947,13 +8918,12 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrTrimStart], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  start = f.addLocal(kI32), len = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrTrimStart], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), len = f.addLocal(kI32),
                   b = f.addLocal(kI32), result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
     f.lset(len);
@@ -8992,13 +8962,12 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrTrimEnd], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  end = f.addLocal(kI32), b = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrTrimEnd], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), end = f.addLocal(kI32), b = f.addLocal(kI32),
                   result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
     f.lset(end);
@@ -9035,13 +9004,12 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrTrim], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  start = f.addLocal(kI32), end = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrTrim], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), end = f.addLocal(kI32),
                   b = f.addLocal(kI32), result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
     f.lset(end);
@@ -9105,12 +9073,12 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrContains], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  needle = f.addLocal(kI32), cond = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrContains], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
+                  cond = f.addLocal(kI32);
     arity1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
     f.lget(needle);
@@ -9122,12 +9090,12 @@ void Runtime::emitStringMethods() {
     retBool(f, cond);
   }
   {
-    Func f(m, methodHelpers[kMethodStrStartsWith], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  needle = f.addLocal(kI32), cond = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrStartsWith], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
+                  cond = f.addLocal(kI32);
     arity1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
     f.lget(needle);
@@ -9139,13 +9107,12 @@ void Runtime::emitStringMethods() {
     retBool(f, cond);
   }
   {
-    Func f(m, methodHelpers[kMethodStrEndsWith], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  needle = f.addLocal(kI32), start = f.addLocal(kI32),
-                  cond = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrEndsWith], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
+                  start = f.addLocal(kI32), cond = f.addLocal(kI32);
     arity1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(needle);
     f.i32Load(0);
@@ -9173,14 +9140,13 @@ void Runtime::emitStringMethods() {
     retBool(f, cond);
   }
   {
-    Func f(m, methodHelpers[kMethodStrIndexOf], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  needle = f.addLocal(kI32), found = f.addLocal(kI32),
-                  i = f.addLocal(kI32), count = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrIndexOf], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
+                  found = f.addLocal(kI32), i = f.addLocal(kI32), count = f.addLocal(kI32),
                   b = f.addLocal(kI32);
     arity1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
     f.lget(needle);
@@ -9233,14 +9199,13 @@ void Runtime::emitStringMethods() {
     retInt(f, count);
   }
   {
-    Func f(m, methodHelpers[kMethodStrSubstr], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  start = f.addLocal(kI32), count = f.addLocal(kI32),
-                  len = f.addLocal(kI32), byteStart = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrSubstr], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), start = f.addLocal(kI32),
+                  count = f.addLocal(kI32), len = f.addLocal(kI32), byteStart = f.addLocal(kI32),
                   byteEnd = f.addLocal(kI32), result = f.addLocal(kI32);
     arity1to2(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, start);
     f.lget(header);
     f.call(utf8Len);
@@ -9319,13 +9284,12 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrChars], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32), off = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrChars], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), off = f.addLocal(kI32),
                   len = f.addLocal(kI32), clen = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
     f.i32WrapI64();
@@ -9368,25 +9332,23 @@ void Runtime::emitStringMethods() {
     retArray(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrReversed], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrReversed], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.call(strReverse);
     f.lset(result);
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrRepeat], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  n = f.addLocal(kI32), slen = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrRepeat], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), n = f.addLocal(kI32), slen = f.addLocal(kI32),
                   out = f.addLocal(kI32), i = f.addLocal(kI32);
     arity1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, n);
     f.lget(n);
     f.i32c(0);
@@ -9451,16 +9413,14 @@ void Runtime::emitStringMethods() {
     retStr(f, out);
   }
   {
-    Func f(m, methodHelpers[kMethodStrSplit], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32), sep = f.addLocal(kI32),
-                  i = f.addLocal(kI32), start = f.addLocal(kI32),
-                  b = f.addLocal(kI32), found = f.addLocal(kI32),
-                  off = f.addLocal(kI32), clen = f.addLocal(kI32),
+    Func f(m, methodHelpers[kMethodStrSplit], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), sep = f.addLocal(kI32),
+                  i = f.addLocal(kI32), start = f.addLocal(kI32), b = f.addLocal(kI32),
+                  found = f.addLocal(kI32), off = f.addLocal(kI32), clen = f.addLocal(kI32),
                   len = f.addLocal(kI32);
     arity0to1(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
     f.i32WrapI64();
@@ -9631,14 +9591,13 @@ void Runtime::emitStringMethods() {
     retArray(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrLines], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  result = f.addLocal(kI32), len = f.addLocal(kI32),
-                  start = f.addLocal(kI32), i = f.addLocal(kI32),
-                  end = f.addLocal(kI32), b = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrLines], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), len = f.addLocal(kI32),
+                  start = f.addLocal(kI32), i = f.addLocal(kI32), end = f.addLocal(kI32),
+                  b = f.addLocal(kI32);
     arity0(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
     f.i32WrapI64();
@@ -9752,15 +9711,13 @@ void Runtime::emitStringMethods() {
     retArray(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrReplaceFirst], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  from = f.addLocal(kI32), to = f.addLocal(kI32),
-                  found = f.addLocal(kI32), len = f.addLocal(kI32),
-                  prefix = f.addLocal(kI32), suffix = f.addLocal(kI32),
-                  tmp = f.addLocal(kI32), result = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrReplaceFirst], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), from = f.addLocal(kI32), to = f.addLocal(kI32),
+                  found = f.addLocal(kI32), len = f.addLocal(kI32), prefix = f.addLocal(kI32),
+                  suffix = f.addLocal(kI32), tmp = f.addLocal(kI32), result = f.addLocal(kI32);
     arity2(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, from);
     needStr(f, 1, to);
     f.lget(from);
@@ -9817,14 +9774,13 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
-    Func f(m, methodHelpers[kMethodStrReplace], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  from = f.addLocal(kI32), to = f.addLocal(kI32),
-                  found = f.addLocal(kI32), len = f.addLocal(kI32),
-                  pos = f.addLocal(kI32), result = f.addLocal(kI32);
+    Func f(m, methodHelpers[kMethodStrReplace], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), from = f.addLocal(kI32), to = f.addLocal(kI32),
+                  found = f.addLocal(kI32), len = f.addLocal(kI32), pos = f.addLocal(kI32),
+                  result = f.addLocal(kI32);
     arity2(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, from);
     needStr(f, 1, to);
     f.lget(from);
@@ -9889,17 +9845,15 @@ void Runtime::emitStringMethods() {
 
   auto emitPad = [&](std::uint32_t helper, bool atStart, std::uint32_t fillMsg,
                      std::uint32_t largeMsg) {
-    Func f(m, methodHelpers[helper], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  width = f.addLocal(kI32), fill = f.addLocal(kI32),
-                  current = f.addLocal(kI32), keep = f.addLocal(kI32),
-                  fillChars = f.addLocal(kI32), padding = f.addLocal(kI32),
-                  dst = f.addLocal(kI32), remaining = f.addLocal(kI32),
-                  off = f.addLocal(kI32), copied = f.addLocal(kI32),
-                  clen = f.addLocal(kI32), result = f.addLocal(kI32);
+    Func f(m, methodHelpers[helper], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), width = f.addLocal(kI32), fill = f.addLocal(kI32),
+                  current = f.addLocal(kI32), keep = f.addLocal(kI32), fillChars = f.addLocal(kI32),
+                  padding = f.addLocal(kI32), dst = f.addLocal(kI32), remaining = f.addLocal(kI32),
+                  off = f.addLocal(kI32), copied = f.addLocal(kI32), clen = f.addLocal(kI32),
+                  result = f.addLocal(kI32);
     arity1to2(f);
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, width);
     f.lget(1);
     f.i32c(2);
@@ -10056,20 +10010,18 @@ void Runtime::emitStringMethods() {
 
 void Runtime::emitRangeMethods() {
   {
-    Func f(m, methodHelpers[kMethodRangeToArray], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64),
-                  start = f.addLocal(kI64), end = f.addLocal(kI64),
-                  incl = f.addLocal(kI32), count = f.addLocal(kI64),
-                  i = f.addLocal(kI64), step = f.addLocal(kI64),
-                  arrTag = f.addLocal(kI64), arrPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodRangeToArray], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), start = f.addLocal(kI64), end = f.addLocal(kI64),
+                  incl = f.addLocal(kI32), count = f.addLocal(kI64), i = f.addLocal(kI64),
+                  step = f.addLocal(kI64), arrTag = f.addLocal(kI64), arrPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(0);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sToArrayArgc);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i64Load(0);
     f.lset(start);
@@ -10129,16 +10081,16 @@ void Runtime::emitRangeMethods() {
     f.ret();
   }
   {
-    Func f(m, methodHelpers[kMethodRangeContains], {kI32, kI32, kI32});
-    std::uint32_t cell = f.addLocal(kI32), header = f.addLocal(kI32),
-                  recvTag = f.addLocal(kI64), recvPayload = f.addLocal(kI64);
+    Func f(m, methodHelpers[kMethodRangeContains], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
     f.i32Ne();
     f.if_();
     emitFailStatic(f, sContainsArgc);
     f.end();
-    emitReadReceiver(f, cell, header, recvTag, recvPayload);
+    emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
     f.lget(0);
@@ -10153,11 +10105,17 @@ void Runtime::emitRangeMethods() {
 
 void Runtime::emitMethodDispatch() {
   Func f(m, methodDispatch, {kI32, kI32, kI32});
-  std::uint32_t selector = f.addLocal(kI32);
+  std::uint32_t selector = f.addLocal(kI32), cell = f.addLocal(kI32);
   f.lget(2);
   f.i64Load(8);
   f.i32WrapI64();
   f.lset(selector);
+  f.lget(2);
+  f.i32c(40);
+  f.i32Add();
+  f.i64Load(0);
+  f.i32WrapI64();
+  f.lset(cell);
   for (std::size_t i = 0; i < methodHelpers.size(); ++i) {
     f.lget(selector);
     f.i32c(static_cast<std::int32_t>(i));
@@ -10165,7 +10123,10 @@ void Runtime::emitMethodDispatch() {
     f.if_();
     f.lget(0);
     f.lget(1);
-    f.lget(2);
+    f.lget(cell);
+    f.i64Load(0);
+    f.lget(cell);
+    f.i64Load(8);
     f.call(methodHelpers[i]);
     f.ret();
     f.end();
@@ -12970,6 +12931,7 @@ void Runtime::emitCore() {
   slice = emitSlice();
   memberGet = emitMemberGet();
   memberSet = emitMemberSet();
+  callValue = emitCallValue();
   unNeg = emitUnary(0);
   unNot = emitUnary(1);
   unBitNot = emitUnary(2);
@@ -15043,6 +15005,13 @@ struct Lowering {
   std::vector<int> instructionBlock;
   int sentinelBlock = 0;
 
+  // Bound-method call fusion (BACKLOG §6 item 39), shared with the AOT backend:
+  // `fusedNames[i]` is the member name of a `GETTABLE`/`CALL` pair, so the read
+  // parks the receiver and the call reaches the method body directly.
+  std::vector<int> fusedNames;
+  int currentIndex = 0;
+  std::uint32_t fusedTagLocal = 0, fusedPayloadLocal = 0, fusedHandledLocal = 0;
+
   int blockOfInstruction(int index) const {
     if (index < 0 || index >= static_cast<int>(instructionBlock.size())) return sentinelBlock;
     return instructionBlock[static_cast<std::size_t>(index)];
@@ -15147,6 +15116,10 @@ void Lowering::emitInstruction(
     std::uint32_t curPayloadLocal, std::uint32_t doneLocal,
     std::uint32_t vTagLocal, std::uint32_t vPayloadLocal,
     std::size_t protoIndex, int blockIndex) {
+  const int fusedName =
+      (currentIndex >= 0 && static_cast<std::size_t>(currentIndex) < fusedNames.size())
+          ? fusedNames[static_cast<std::size_t>(currentIndex)]
+          : 0;
   const std::uint32_t functionIndex = protoFunc[&proto];
   Func f(m, functionIndex, {kI32, kI32, kI32});
 
@@ -15390,21 +15363,45 @@ void Lowering::emitInstruction(
         f.lget(regPayload.at(static_cast<std::size_t>(instr.a + 1 + j)));
         f.i64Store(8);
       }
-      f.lget(regTag.at(static_cast<std::size_t>(instr.a)));
-      f.i64c(static_cast<std::int64_t>(kFunc));
-      f.i64Eq();
-      f.i32Eqz();
-      f.if_();
-      rt.emitFailStatic(f, rt.sNotCallable);
-      f.end();
+      if (fusedName != 0) {
+        // A bound method call (BACKLOG §6 item 39): the `GETTABLE` that loaded
+        // the callee parked the receiver in R[a] instead of binding a closure,
+        // so resolve the name again here and hand the method body its receiver
+        // directly. `handled` says whether it was a method; a member that is
+        // not one (`arr.length()`) takes the ordinary call.
+        f.lget(regTag.at(static_cast<std::size_t>(instr.a)));
+        f.lget(regPayload.at(static_cast<std::size_t>(instr.a)));
+        f.i64c(static_cast<std::int64_t>(kStr));
+        f.i64c(static_cast<std::int64_t>(
+            stringAddr[protoIndex][static_cast<std::size_t>(-fusedName - 1)]));
+        f.i32c(1);  // call mode
+        f.lget(windowLocal);
+        f.i32c(argc);
+        f.call(rt.memberGet);
+        f.lset(fusedHandledLocal);
+        f.lset(fusedPayloadLocal);
+        f.lset(fusedTagLocal);
+        f.lget(fusedHandledLocal);
+        f.i32Eqz();
+        f.if_();
+        f.lget(windowLocal);
+        f.i32c(argc);
+        f.lget(fusedTagLocal);
+        f.lget(fusedPayloadLocal);
+        f.call(rt.callValue);
+        f.lset(fusedPayloadLocal);
+        f.lset(fusedTagLocal);
+        f.end();
+        f.lget(fusedTagLocal);
+        f.lget(fusedPayloadLocal);
+        storeReg(instr.a);
+        break;
+      }
       f.lget(windowLocal);
       f.i32c(argc);
+      f.lget(regTag.at(static_cast<std::size_t>(instr.a)));
       f.lget(regPayload.at(static_cast<std::size_t>(instr.a)));
-      f.i32WrapI64();
-      f.lget(regPayload.at(static_cast<std::size_t>(instr.a)));
-      f.i32WrapI64();
-      f.i32Load(0);
-      f.callIndirect(rt.tValue);
+      f.call(rt.callValue);
       storeReg(instr.a);
       break;
     }
@@ -15524,6 +15521,13 @@ void Lowering::emitInstruction(
       f.ret();
       break;
     case OpCode::GETTABLE: {
+      if (fusedName != 0) {
+        // The call that consumes this read resolves the name (BACKLOG §6 item
+        // 39): park the receiver instead of binding a closure for it.
+        loadReg(instr.b);
+        storeReg(instr.a);
+        break;
+      }
       loadReg(instr.b);
       if (instr.c >= 0) {
         loadReg(instr.c);
@@ -15532,7 +15536,11 @@ void Lowering::emitInstruction(
         f.i64c(static_cast<std::int64_t>(kStr));
         f.i64c(static_cast<std::int64_t>(
             stringAddr[protoIndex][static_cast<std::size_t>(-instr.c - 1)]));
+        f.i32c(0);  // a read binds a method value, it does not call it
+        f.i32c(0);
+        f.i32c(0);
         f.call(rt.memberGet);
+        f.drop();  // `handled`
       }
       storeReg(instr.a);
       break;
@@ -15602,6 +15610,10 @@ void Lowering::emitProto(const Bytecode& proto, std::size_t protoIndex) {
   const std::uint32_t doneLocal = f.addLocal(kI32);
   const std::uint32_t vTagLocal = f.addLocal(kI64);
   const std::uint32_t vPayloadLocal = f.addLocal(kI64);
+  fusedNames = fusedMemberCalls(proto, jumpTargetIndices(proto));
+  fusedTagLocal = f.addLocal(kI64);
+  fusedPayloadLocal = f.addLocal(kI64);
+  fusedHandledLocal = f.addLocal(kI32);
 
   const int required = proto.numParams - (proto.variadic ? 1 : 0);
   if (proto.variadic) {
@@ -15728,6 +15740,7 @@ void Lowering::emitProto(const Bytecode& proto, std::size_t protoIndex) {
                         ? leaders[static_cast<std::size_t>(k + 1)]
                         : count;
     for (int i = start; i < end; ++i) {
+      currentIndex = i;
       emitInstruction(proto, proto.code[static_cast<std::size_t>(i)], regTag,
                       regPayload, localTag, localPayload, localCell, pcLocal,
                       windowLocal, addrLocal, itTagLocal, itPayloadLocal,

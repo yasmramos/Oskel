@@ -372,16 +372,26 @@ a section is a closed item.
     column, stack trace and source snippet are still missing. The remaining
     diagnostics are tracked in `docs/aot-diagnostics.md` §4.
 
-39. **[P2]** The WebAssembly backend still binds a closure per method call, the
-    shape item 35 removed from the native binary: `xs.push(i)` costs ~120 ns per
-    call there against ~52 ns through a closure read once into a variable, so
-    `benchmarks/arrays.oskl` spends ~30 ms of its 61.8 ms (31 ms of which is
-    Node's startup) on the binding. The fix is the same fusion --
-    `tests/native_build_bound_call.oskl` is already the fixture, and it passes on
-    the module because the behaviour is identical, only the allocation is not --
-    but the WASM method values are receiver-capturing closures built by
-    `emitMethodValue`, so the direct call needs a body-dispatch path in
-    `wasm.cpp` next to `emitMemberGet`, not a reuse of the AOT helper.
+39. **[P2] [done]** The WebAssembly backend bound a closure per method call,
+    the shape item 35 removed from the native binary: `xs.push(i)` cost ~120 ns
+    per call there against ~52 ns through a closure read once into a variable, so
+    `benchmarks/arrays.oskl` spent ~30 ms of its 61.8 ms on the binding. The
+    method helpers now take the receiver as a parameter instead of reading it out
+    of the bound closure's captured cell, so a fused call -- the same
+    `fusedMemberCalls` analysis the AOT backend uses, now shared through
+    `include/native/lower.h` -- hands the body `(window, argc, recvTag,
+    recvPayload)` and allocates nothing; `memberGet` reports through a third
+    result whether it already called a method, and a member that is not one
+    (`arr.length()`) still takes the ordinary `callValue` path with the same
+    error. `methodDispatch` unpacks the cell of a closure for the value path
+    (`var f = xs.push`), so a method read as a value still binds one and
+    `xs.push == xs.push` stays `false`. Measured on the same host:
+    `benchmarks/arrays.oskl` goes from 58.1 ms to 49.1 ms on the module (the
+    binary is 12 ms, the VM 115 ms) and a module that uses all four method
+    families grows by 309 bytes, because only each branch's tail is duplicated,
+    never the name comparisons. `tests/native_build_bound_call.oskl` already
+    walked every selector on all three engines; `oskel.build_wasm_bound_call`
+    is the module half.
 
 ---
 
