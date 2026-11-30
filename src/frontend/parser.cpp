@@ -2571,6 +2571,15 @@ ExprPtr Parser::parsePower() {
 
 ExprPtr Parser::parseUnary() {
   DepthGuard guard(*this);
+  // `++x` / `--x`: prefix update. It binds like the other prefix operators,
+  // so `++a.b` updates the member and `++a[i]` updates the element.
+  if (check(Tok::PlusPlus) || check(Tok::MinusMinus)) {
+    const Token& op = advance();
+    auto operand = parseUnary();
+    if (!isAssignable(operand)) error(op, "invalid increment/decrement target");
+    return makeExpr(AssignExpr{std::move(operand), op.type, nullptr, op.line, op.col}, op.line,
+                    op.col);
+  }
   // `await expr` (PHASE 11.1): unwrap a `Future`. It binds like the other
   // prefix operators, so `await f().x` awaits the call and then reads `.x`.
   // It is allowed inside an `async fn` and at the program/module top level
@@ -2679,6 +2688,14 @@ ExprPtr Parser::parsePostfix() {
       // `a!!` (PHASE 6.5): non-null assertion; raises at runtime if `a` is nil.
       const Token& op = previous();
       expr = makeExpr(NonNullExpr{std::move(expr)}, op.line, op.col);
+    } else if (check(Tok::PlusPlus) || check(Tok::MinusMinus)) {
+      // `x++` / `x--`: postfix update. It yields the value before the update
+      // and binds tighter than every operator except the other postfix forms.
+      const Token& op = advance();
+      if (!isAssignable(expr)) error(op, "invalid increment/decrement target");
+      AssignExpr update{std::move(expr), op.type, nullptr, op.line, op.col};
+      update.postfix = true;
+      expr = makeExpr(std::move(update), op.line, op.col);
     } else {
       break;
     }

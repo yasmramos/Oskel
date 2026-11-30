@@ -26,6 +26,14 @@ print(0xFF & 0x0F, 0x01 | 0x02, 0x03 ^ 0x01, 1 << 4, 256 >> 4);
 // --- unary -----------------------------------------------------------------
 print(-5, !false, !0, ~0, !nil);
 
+// --- increment and decrement ----------------------------------------------
+var step = 1;
+print(step++, step, ++step, step--, --step);
+var slots = [10];
+print(slots[0]++, slots[0], ++slots[0]);
+var record = {n: 5};
+print(record.n++, record.n, ++record["n"]);
+
 // --- strings ---------------------------------------------------------------
 var text = "héllo";
 print(text, len(text), text[0], text[1], text[-1]);

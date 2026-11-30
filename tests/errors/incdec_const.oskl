@@ -1,0 +1,4 @@
+// expect-exit: 65
+// Prefix `++` is an assignment too, so a `const` binding is rejected.
+const x = 1;
+++x;

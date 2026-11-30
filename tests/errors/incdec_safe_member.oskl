@@ -1,0 +1,4 @@
+// expect-exit: 65
+// `a?.b` is read-only, so it cannot be an update target.
+let a = nil;
+a?.b++;

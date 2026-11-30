@@ -73,7 +73,10 @@ class Runtime {
   std::string sourceName;
   std::vector<std::string> scriptArgs;
   std::vector<Frame> stack;
-  int maxDepth = 2000;
+  // Interpreted calls keep their frames on the heap, so this is a
+  // runaway-recursion backstop rather than a C++ stack limit. 100000 leaves
+  // room for real recursive programs while still stopping an infinite one.
+  int maxDepth = 100000;
   int depth = 0;
   int currentLine = 1;
   int currentCol = 1;
