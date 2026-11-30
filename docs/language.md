@@ -1341,7 +1341,7 @@ not as a runtime global.
 > the ready queue. Loops, `switch`, `defer` and `try` may all contain an
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, and the runtime
-> tag is 11.2.5.
+> `Future` tag is 11.2.5.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -1409,22 +1409,25 @@ print(name);   // user-7
   iterating and reading or assigning a member on a `Future`-typed value are
   compile errors. A local alias, a parameter and a returned future keep the
   type, so only `await` reads the payload.
-- At run time a future is a map with the fields `state` (`"pending"`,
-  `"fulfilled"` or `"rejected"`), `value`, `error`, `task` and `waiters`;
-  `type(future)` is `"map"`. A task frame is another map with `future`, `step`,
-  `args`, `pc`, `regs`, `locals`, `awaiting`, `done`, `enqueued`, `running` and
-  `waiting`; `pc` is the resume point, `regs`/`locals` are the spill and
-  `awaiting` is the future it suspended on. A value erased to `any` can bypass
-  the compiler check until PHASE 11.2.5 adds a runtime tag.
+- At run time a future is a class-tagged map with the private fields `$state`
+  (`"pending"`, `"fulfilled"` or `"rejected"`), `$value`, `$error`, `$task`,
+  `$waiters` and `$handled`; `type(future)` is `"Future"`. The private names and
+  the class tag keep the protocol out of the ordinary member namespace, and
+  indexing an `any`-erased future is the class-instance error. A task frame is
+  another map with `future`, `step`, `args`, `pc`, `regs`, `locals`, `awaiting`,
+  `done`, `enqueued`, `running` and `waiting`; `pc` is the resume point,
+  `regs`/`locals` are the spill and `awaiting` is the future it suspended on.
 - The feature adds **no opcode and no builtin**: the factory/step split and the
   scheduler are ordinary Oskel over `NEWTABLE`/`SETTABLE`/`GETTABLE`, `CALL`
   and `RETURN`, so the VM, the AOT backend and WASM agree by construction.
 
 A future is not a promise with `then`/`catch`; an error value crosses the
 boundary as the payload and can be inspected with `isError`. `Future` is opaque
-to the type checker but not yet a runtime tag: the value is an ordinary map, so
-code that erases the type to `any` can still inspect or mutate its fields until
-PHASE 11.2.5.
+to the type checker and carries a runtime tag: an `any`-erased value reports
+`type(f) == "Future"`, cannot be indexed, and has no ordinary `state`/`value`/
+`error` members. A spawned task that settles with an error and is never awaited
+reports an unhandled rejection at the end of the script; a task left waiting on
+a future that cannot run reports a deadlock instead of hanging.
 
 ---
 
@@ -4137,7 +4140,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   through `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window`
   presents it in an SDL3 window and runs the event loop. Input widgets, real
   font metrics, text wrapping and dirty-region redraw are post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`) plus PHASE 11.2.4a top-level `await` (`spawn`/`yield`, pending futures): deadlock/unhandled-rejection diagnostics, cancellation, promise chaining and async lambdas are not implemented.
+- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures); cancellation, promise chaining and async lambdas are not implemented.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).

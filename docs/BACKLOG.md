@@ -342,17 +342,18 @@ a section is a closed item.
     branch may all contain an `await`. There is no separate `join`, no
     `then`/`catch` chaining, no async lambda, no cancellation and no async I/O
     driver; a pending future that can never run reports a deadlock error rather
-    than spinning. The future and task frames are plain maps, so
-    `type(future)` is `"map"` and a value erased to `any` can still reach the
-    keys; PHASE 11.2.5 tracks the runtime tag. PHASE 11.2.1 makes the type
-    checker enforce opacity (`tests/errors/async_future_*.oskl`). 11.2.4b adds
-    the deadlock and unhandled-rejection diagnostics; 11.2.5 adds the runtime
-    tag. Tests: `tests/65_async.oskl`, `tests/65_async_modules.oskl`,
+    than spinning. PHASE 11.2.1 makes the type checker enforce opacity
+    (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
+    unhandled-rejection diagnostics; 11.2.5 tags the future map as class
+    `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
+    is rejected, and the protocol lives under private `$`-prefixed keys. Tests:
+    `tests/65_async.oskl`, `tests/65_async_modules.oskl`,
     `tests/71_async_scheduler.oskl`, `tests/71_async_suspend.oskl`,
-    `tests/71_async_suspend_b.oskl`, `tests/72_async_top_level.oskl`,
+    `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
+    `tests/72_async_top_level.oskl`,
     `tests/native_build_async_scheduler.oskl`,
     `tests/native_build_async_top_level.oskl`,
-    `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn}.oskl`,
+    `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
     The design and slice table are in `docs/phase11-async-design.md`.
 
