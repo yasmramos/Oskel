@@ -3,8 +3,6 @@
 // form.
 //
 // These are the same operations as the array methods, provided as functions.
-// The AOT backend does not bind `sort`/`sorted` yet (`docs/BACKLOG.md` §6
-// item 1), so a program that must compile with `oskel build` uses these instead.
 // The module is pure Oskel: the same program runs on the VM and as a native
 // binary.
 

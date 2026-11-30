@@ -1818,7 +1818,7 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arity.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # The operator edge cases BACKLOG §13 items 1-3 ask about: `-INT64_MIN`
+    # The operator edge cases settled in BACKLOG §13 items 1-3: `-INT64_MIN`
     # wrapping, `2 ** -1` yielding a double, and a shift count outside 0..63
     # raising. Reached through function values so the compiler cannot fold the
     # operands, and wrapped in `pcall` so the message is compared too.
@@ -1829,7 +1829,7 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_operators.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # The collection access rules BACKLOG §13 items 4-6 ask to settle: a missing
+    # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
     add_test(NAME oskel.build_binary_map_access
@@ -1841,8 +1841,7 @@ if(BUILD_TESTING)
 
     # `std.json` is plain Oskel over the portable primitive surface, so it must
     # build to a native binary and agree with the VM. The fixture is the guard
-    # that keeps the module off the collection/string methods and
-    # `pcall`/`error`, which the AOT backend does not implement yet (PHASE 7f).
+    # that keeps the module on the portable primitive surface.
     add_test(NAME oskel.build_binary_json
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -1866,8 +1865,8 @@ if(BUILD_TESTING)
     # `std.datetime` is plain Oskel over the portable primitive surface, plus
     # the `time()` builtin the AOT runtime binds as the `now` handle (a syscall,
     # libc, a Win32 call or the CMOS RTC, one per target). The fixture is the
-    # guard that keeps the module off the collection/string methods and
-    # `pcall`/`error`, and that proves the wall clock works on every AOT path.
+    # guard that keeps the module on the portable primitive surface, and it
+    # proves the wall clock works on every AOT path.
     add_test(NAME oskel.build_binary_datetime
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -1886,8 +1885,7 @@ if(BUILD_TESTING)
 
     # `std.path` is plain Oskel over the portable primitive surface, so it must
     # build to a native binary and agree with the VM. The fixture is the guard
-    # that keeps the module off the collection/string methods and
-    # `pcall`/`error`, which the AOT backend does not implement yet (PHASE 7f).
+    # that keeps the module on the portable primitive surface.
     add_test(NAME oskel.build_binary_path
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -1958,8 +1956,7 @@ if(BUILD_TESTING)
 
     # `std.collections` is plain Oskel over the portable primitive surface, so
     # it must build to a native binary and agree with the VM. The fixture is the
-    # guard that keeps the module off `pcall`/`error` and the rest of the AOT
-    # gaps.
+    # guard that keeps the module on the portable primitive surface.
     add_test(NAME oskel.build_binary_collections
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"

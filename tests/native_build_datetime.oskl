@@ -4,9 +4,8 @@
 // `std.datetime` is written in plain Oskel over the portable primitive surface
 // (integer arithmetic, `str`/`int`/`type`/`len`, indexing, `for ... in`,
 // `panic`), so it must build to a native binary and agree with the development
-// VM byte for byte. This guards the module against a future edit that reaches
-// for a collection or string method or a `pcall`/`error`, none of which the AOT
-// backend implements yet (DEVELOPMENT.md PHASE 7f).
+// VM byte for byte. This guards the module against a future edit that leaves
+// the portable primitive surface for a host-only builtin.
 //
 // The output is deterministic on purpose: the build harness compares the
 // binary's stdout with the VM's, so the fixture never prints a raw `now()`
