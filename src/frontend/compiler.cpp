@@ -308,7 +308,6 @@ bool stmtContainsSuspension(const Stmt& stmt) {
 // unlikely to collide; the compiler refers to them by the same constants.
 constexpr const char* kAsyncSpawn = "__oskel_async_spawn";
 constexpr const char* kAsyncAwait = "__oskel_async_await";
-constexpr const char* kAsyncDrain = "__oskel_async_drain";
 constexpr const char* kAsyncFinish = "__oskel_async_finish";
 constexpr const char* kAsyncAwaited = "__oskel_async_awaited";
 constexpr const char* kAsyncYield = "__oskel_async_yield";
