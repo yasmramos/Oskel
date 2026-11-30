@@ -5,9 +5,8 @@
 // (indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
 // `for ... in`), so it must build to a native binary and agree with the
 // development VM byte for byte. This guards the module against a future edit
-// that reaches for a collection or string method (`.split`, `.map`, `.join`,
-// ...) or `pcall`/`error`, none of which the AOT backend implements yet
-// (DEVELOPMENT.md PHASE 7f), which would otherwise break a native build.
+// that leaves the portable primitive surface for a host-only builtin, which
+// would otherwise break a native build.
 
 import std.json;
 import std.json.*;

@@ -646,6 +646,10 @@ previous one.
   engine without the x86-64 stub still accepts, for `oskel build`, every shape
   the backend marshals itself.
 - Support for ints, floats, strings, structs, callbacks.
+- **Out-of-scope C shapes.** `long double`, `__int128`, an array by value (it
+  decays to a pointer at the ABI, so `ptr` spells it), a union and a bitfield
+  have no Oskel spelling; `docs/language.md` §4.6 records the reasons. A nested
+  callback and a struct parameter inside a callback are also out of scope.
 - **FFI type vocabulary (done)** — the type names needed to *spell* a C
   signature: `ptr` (`void *`), `cstring` (`const char *`), the fixed-width
   integers (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `uint` and
@@ -2709,8 +2713,8 @@ Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--link
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 2.0: ⬜ future (static with `@Dynamic`)
 
-Bugs are tracked in the git history and the regression tests; there is no
-separate bug log file.
+Bugs are tracked in the git history and the regression tests. `docs/BACKLOG.md`
+lists the open work and keeps a compact closed-item index for reference.
 
 Distribution model: freestanding ELF/PE by default (self-contained, no
 runtime to install); a hosted build links the host C library. Optional:
