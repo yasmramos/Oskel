@@ -22,6 +22,15 @@ may change between minor versions.
   scheduler prelude, so the VM, the AOT binary and the WASM module agree by
   construction. Covered by `tests/71_async_cancel.oskl`,
   `tests/71_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
+- **`std.net`, the network address module.** IPv4 as an `int` in
+  `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
+  IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,
+  membership), `host:port` text with bracketed IPv6, canonical host names, the
+  RFC 1918/4193 classification and the default port per scheme. It is the text
+  half of networking and opens no socket: sockets, DNS and HTTP/TLS stay out and
+  are recorded in BACKLOG §6 item 40. Pure Oskel over the portable primitive
+  surface, so the VM, `oskel build` and WebAssembly agree byte for byte
+  (`tests/84_std_net.oskl`, `tests/native_build_net.oskl`).
 - **User-defined annotations.** `@interface Name { field: type = default; ... }`
   declares an annotation for the module; `@Name(field = value, ...)` before a
   top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
