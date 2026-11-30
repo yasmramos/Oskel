@@ -1,13 +1,14 @@
 # PHASE 11.2 design — scheduler and suspension
 
-Status: **11.2.2, 11.2.3a/11.2.3b and 11.2.4a implemented; 11.2.4b and 11.2.5
-design only.** PHASE 11.1 provides `async fn`, `await` and `Future`; 11.2.1
-makes `Future` opaque to the compiler. 11.2.2 adds the pending-future producer,
-the cooperative ready queue, `spawn` and `yield`, and drains the queue before a
-script exits. 11.2.3 adds the state-machine splitter and real suspension for
-straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary
-branches (see §9.1). 11.2.4a adds top-level `await`; 11.2.4b adds the deadlock
-and unhandled-rejection diagnostics.
+Status: **11.2.1-11.2.4b and the 11.2.5 runtime tag implemented; cancellation
+and async timers/I/O remain optional.** PHASE 11.1 provides `async fn`, `await`
+and `Future`; 11.2.1 makes `Future` opaque to the compiler. 11.2.2 adds the
+pending-future producer, the cooperative ready queue, `spawn` and `yield`, and
+drains the queue before a script exits. 11.2.3 adds the state-machine splitter
+and real suspension for straight-line bodies, `if`, loops, `switch`, `defer`,
+`try` and ternary branches (see §9.1). 11.2.4a adds top-level `await`; 11.2.4b
+adds the deadlock and unhandled-rejection diagnostics; 11.2.5 tags the future
+map as class `Future` (see §9.2).
 
 `DEVELOPMENT.md` §PHASE 11 is the current status; this page is the design
 record for the slices that follow.
@@ -72,18 +73,20 @@ each backend must reimplement.
 
 A future is a map with a private protocol. The compiler treats the `Future`
 type as opaque: indexing a `Future`-typed value or assigning one of its members
-is a compile error, so ordinary code cannot inspect or mutate the state. A
-value whose static type was erased to `any` can still reach the keys; the
-runtime tag that closes that hole is 11.2.5.
+is a compile error, so ordinary code cannot inspect or mutate the state. 11.2.5
+closes the `any` hole at run time: the factory tags the map as class `Future`,
+so `type(f)` is `"Future"`, indexing it is rejected, and the protocol uses
+private `$`-prefixed keys that are not ordinary member names.
 
 ```text
 {
-  "$future": true,
-  "state":   "pending" | "fulfilled" | "rejected",
-  "value":   <payload> | nil,
-  "error":   <error> | nil,
-  "task":    <task frame> | nil,
-  "waiters": <array of tasks>
+  "$future":  true,
+  "$state":   "pending" | "fulfilled" | "rejected",
+  "$value":   <payload> | nil,
+  "$error":   <error> | nil,
+  "$task":    <task frame> | nil,
+  "$waiters": <array of tasks>,
+  "$handled": false
 }
 ```
 
@@ -111,13 +114,15 @@ suspended on. The factory enqueues the task when it builds the future, so
 `await f()` and `spawn f()` both see a pending task that the ready queue can
 run.
 
-`state` and `value` keep the PHASE 11.1 shape, so an existing `Future`-typed
-value remains readable. `task` is the resumable body; `waiters` are the tasks
-to enqueue when the future settles.
+`$state` and `$value` keep the PHASE 11.1 shape, so an existing `Future`-typed
+value remains readable through `await`. `$task` is the resumable body;
+`$waiters` are the tasks to enqueue when the future settles; `$handled` records
+whether an `await` observed a rejection.
 
 A rejected future carries an error value. `await` returns that error value, so
-`isError(await f())` keeps working; an unhandled rejection is not a process
-abort in 11.2.
+`isError(await f())` keeps working. 11.2.4b reports a rejection that no `await`
+observed at the end of the script, and reports a deadlock when the ready queue
+empties with a task still waiting.
 
 ### 3.2 Task frame
 
@@ -346,8 +351,9 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.3a | ✅ State-machine splitter: straight-line, `if`, `let`/`return`/expression awaits, `yield` | A task suspends at a pending future and resumes after it settles; interleaving order is asserted (`tests/71_async_suspend.oskl`) |
 | 11.2.3b | ✅ Loops (`while`/`for`/`for-in`/`do-while`), `switch`, `defer`/`try` and ternary branches across a suspension | A loop may await and resume per iteration; `break`/`continue`/`return` work across it (`tests/71_async_suspend_b.oskl`) |
 | 11.2.4a | ✅ Top-level `await` | A script or module may await at its top level; VM/AOT/WASM agree |
-| 11.2.4b | Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests |
-| 11.2.5 | Runtime tag, cancellation, async timers/I/O | Optional; only after 11.2.1-11.2.4 are stable |
+| 11.2.4b | ✅ Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests (`tests/errors/async_{unhandled_rejection,deadlock}.oskl`) |
+| 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
+| 11.2.5b | Cancellation, async timers/I/O | Optional; only after 11.2.1-11.2.4 are stable |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow
@@ -389,6 +395,29 @@ and `if` shapes; `tests/71_async_suspend_b.oskl` pins loops (including a
 `continue`), `switch`, `defer`, `try`, a ternary and a closure per loop
 iteration.
 
+### 9.2 11.2.4b/11.2.5 implementation: diagnostics and the runtime tag
+
+11.2.4b keeps two registries in the generated prelude. `__oskel_async_tasks`
+holds every live task frame; `__oskel_async_finish` drains the ready queue and
+then scans it: a task still `waiting` on a `pending` future cannot make
+progress, so it reports `async deadlock: task '<name>' is waiting on a pending
+Future that cannot run`. `__oskel_async_rejected` holds futures that settled
+with an error; `await` marks a future handled before reading it, and the same
+scan reports any future still unhandled as `async: unhandled rejection: <err>`.
+Both are ordinary Oskel over the task and future maps, so the three engines
+share them.
+
+11.2.5 tags the future at construction with
+`$setClass(future, "Future", {})`. The tag is a real class name, so `type(f)`
+reports `"Future"` even after the static type is erased to `any`. The protocol
+keys are `$`-prefixed, which keeps `state`, `value` and `error` out of the
+ordinary member namespace; the scheduler reads and writes them through
+`__oskel_async_get`/`__oskel_async_set`, which use the map accessors, and
+`compileAwait` reads `$state`/`$value`/`$error` with constant keys. Indexing a
+tagged future is rejected with the class-instance diagnostic on the VM, AOT and
+WASM; the AOT and WASM `indexGet`/`indexSet` now check the class-name word so
+they agree with the VM.
+
 ## 10. Tests
 
 - `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
@@ -402,8 +431,9 @@ iteration.
   `while`, a `continue` across a suspension, `switch`, `defer`, `try`, a
   ternary branch, two awaits in one expression, a method, and a closure per
   loop iteration.
-- `tests/71_async_errors.oskl` — a rejected future, `isError(await f())`, an
-  unhandled rejection and a deadlock (arrives with 11.2.4b).
+- `tests/71_async_errors.oskl` — a rejected future, `isError(await f())`, a
+  handled rejection, and the 11.2.5 `type(f) == "Future"` tag after an `any`
+  erasure.
 - `tests/72_async_top_level.oskl` — `await` in a top-level `let`, `if` and
   loop, with the scheduler order asserted.
 - `tests/native_build_async_top_level.oskl` — the 11.2.4a VM/AOT/WASM parity
@@ -414,7 +444,9 @@ iteration.
 - `tests/errors/async_spawn_outside.oskl`, `async_yield_outside.oskl`,
   `async_spawn_non_future.oskl` — the 11.2.2 compile diagnostics;
   `async_await_nested_fn.oskl` pins the async-context reset in a non-async
-  function. The deadlock fixture arrives with 11.2.4b.
+  function. `async_unhandled_rejection.oskl` and `async_deadlock.oskl` pin the
+  11.2.4b diagnostics; `async_future_any_index.oskl` pins the 11.2.5 tag
+  against indexing an `any`-erased future.
 
 Each parity fixture runs the same `-DOSKEL_ARGS` vector on the VM and the
 compiled binary, as `tests/build_binary.cmake` already does.
@@ -464,4 +496,6 @@ compiled binary, as `tests/build_binary.cmake` already does.
   The fixtures run on every CTest platform, and the WASM fixture runs where
   Node is present.
 
-Without approval of this checklist, 11.2.1 is not started.
+11.2.1 followed this checklist. 11.2.5 later adds the class-name word to the
+future map, so the AOT and WASM index helpers now check it; that is the only
+backend change the async work needed after 11.2.1.
