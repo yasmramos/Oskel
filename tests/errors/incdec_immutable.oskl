@@ -1,0 +1,4 @@
+// expect-exit: 65
+// `++` is an assignment, so it cannot mutate a `let` binding.
+let x = 1;
+x++;

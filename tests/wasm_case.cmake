@@ -12,11 +12,20 @@
 #   -DNODE_EXE=<path to node>
 #   -DWASM_RUNNER=<path to tests/run_wasm.cjs>
 #   -DWORK_DIR=<directory for the temporary module and outputs>
+# Optional:
+#   -DWASM_EXPECTED_EXIT=<code the VM and the module must exit with; 0 by default>
+#   -DWASM_EXPECTED_MESSAGE=<regex the module's stderr must match; empty means "any">
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME
    OR NOT DEFINED NODE_EXE OR NOT DEFINED WASM_RUNNER OR NOT DEFINED WORK_DIR)
   message(FATAL_ERROR
     "wasm_case.cmake requires OSKEL_EXE, OSKEL_SCRIPT, OSKEL_TEST_NAME, NODE_EXE, WASM_RUNNER and WORK_DIR")
+endif()
+
+if(DEFINED WASM_EXPECTED_EXIT)
+  set(expected_exit "${WASM_EXPECTED_EXIT}")
+else()
+  set(expected_exit 0)
 endif()
 
 set(module "${WORK_DIR}/${OSKEL_TEST_NAME}.wasm")
@@ -31,8 +40,9 @@ execute_process(
   OUTPUT_FILE "${vm_stdout}"
   TIMEOUT 60
 )
-if(NOT vm_exit EQUAL 0)
-  message(FATAL_ERROR "the VM failed to run the fixture (exit ${vm_exit})")
+if(NOT vm_exit EQUAL expected_exit)
+  message(FATAL_ERROR
+    "the VM exited ${vm_exit}, expected ${expected_exit}")
 endif()
 
 execute_process(
@@ -60,9 +70,10 @@ execute_process(
 file(READ "${vm_stdout}" vm_text)
 file(READ "${wasm_stdout}" wasm_text)
 file(READ "${wasm_stderr}" wasm_error_text)
-if(NOT wasm_exit EQUAL 0)
+if(NOT wasm_exit EQUAL expected_exit)
   message(FATAL_ERROR
-    "the WebAssembly module exited ${wasm_exit}\n--- stdout ---\n${wasm_text}\n"
+    "the WebAssembly module exited ${wasm_exit}, expected ${expected_exit}\n"
+    "--- stdout ---\n${wasm_text}\n"
     "--- stderr ---\n${wasm_error_text}")
 endif()
 if(NOT wasm_text STREQUAL vm_text)
@@ -70,4 +81,14 @@ if(NOT wasm_text STREQUAL vm_text)
     "the WebAssembly module disagrees with the VM\n"
     "--- vm ---\n${vm_text}\n--- wasm ---\n${wasm_text}\n"
     "--- wasm stderr ---\n${wasm_error_text}")
+endif()
+# The module reports a runtime error without the VM's `FILE:LINE:COL:` prefix,
+# so a fatal fixture pins the message itself rather than comparing the streams.
+if(DEFINED WASM_EXPECTED_MESSAGE AND NOT WASM_EXPECTED_MESSAGE STREQUAL "")
+  if(NOT wasm_error_text MATCHES "${WASM_EXPECTED_MESSAGE}")
+    message(FATAL_ERROR
+      "the WebAssembly module does not report the expected error\n"
+      "--- expected (regex) ---\n${WASM_EXPECTED_MESSAGE}\n"
+      "--- stderr ---\n${wasm_error_text}")
+  endif()
 endif()

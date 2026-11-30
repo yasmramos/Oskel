@@ -103,6 +103,15 @@
           }
         },
         {
+          "comment": "`interface Name` / `trait Name`",
+          "name": "meta.interface.oskl",
+          "match": "\\b(interface|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.interface.oskl" },
+            "2": { "name": "entity.name.type.interface.oskl" }
+          }
+        },
+        {
           "comment": "`class Name`",
           "name": "meta.class.oskl",
           "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
@@ -138,11 +147,11 @@
       "patterns": [
         {
           "name": "keyword.control.oskl",
-          "match": "\\b(?:if|else|while|do|for|in|break|continue|return|switch|case|default|try|catch|defer|await)\\b"
+          "match": "\\b(?:if|else|while|do|for|in|break|continue|return|switch|case|default|try|catch|defer|await|spawn|yield)\\b"
         },
         {
           "name": "storage.type.oskl",
-          "match": "\\b(?:let|var|const|fn|async|struct|enum|class|native|extern|import)\\b"
+          "match": "\\b(?:let|var|const|fn|async|struct|enum|class|interface|trait|implements|native|extern|import)\\b"
         }
       ]
     },
@@ -282,7 +291,7 @@
         {
           "comment": "Every `addNative` name in src/builtins.cpp. `tests/check_vscode_grammar.cmake` fails when this list and the compiler drift apart.",
           "name": "support.function.builtin.oskl",
-          "match": "\\b(?:print|write|eprint|input|len|type|repr|str|int|float|double|bool|error|isError|panic|pcall|assert|assertEq|range|chr|ord|sqrt|pow|exp|log|sin|cos|tan|ceil|floor|round|random|seed|clock|time|platform|arch|memSize|exit|args|cstring|cstr|ptrToInt|intToPtr|byteLen|loadByte|storeByte|readFile|writeFile|fileExists|fsOpen|fsRead|fsWrite|fsSeek|fsClose|fsRemove|fsRename|fsMkdir|fsRmdir|fsList|fsStat|fsCwd|fsChdir|free|buffer)\\b(?=\\s*\\()"
+          "match": "\\b(?:print|write|eprint|input|len|type|repr|str|int|float|double|bool|error|isError|panic|pcall|assert|assertEq|range|chr|ord|sqrt|pow|exp|log|sin|cos|tan|ceil|floor|round|random|seed|clock|time|platform|arch|memSize|exit|args|cstring|cstr|cstrAt|ptrToInt|intToPtr|byteLen|loadByte|storeByte|readFile|writeFile|fileExists|fsOpen|fsRead|fsWrite|fsSeek|fsClose|fsRemove|fsRename|fsMkdir|fsRmdir|fsList|fsStat|fsCwd|fsChdir|free|buffer)\\b(?=\\s*\\()"
         }
       ]
     },

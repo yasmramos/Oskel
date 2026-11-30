@@ -93,11 +93,12 @@ oskel build examples/sdl/window.oskl -o window
 in the host linker command. It is repeatable, it requires `--mode hosted` (the
 freestanding image has no linker), and the name is restricted to letters,
 digits, `_`, `+`, `-` and `.`. See
-`docs/language.md` for the flag and `docs/BACKLOG.md` §7 for the FFI limits.
+`docs/language.md` for the flag and §4.6/§16 for the FFI limits.
 The hosted link is available on Linux, Windows and macOS x86-64. The SDL3
-module is exercised on Linux; a target whose FFI surface the module needs (a
-struct by value or a callback) is rejected with a dedicated message before an
-image is written.
+module is exercised on all three: the hosted fixture runs on Linux, Windows and
+Intel macOS, while the macOS arm64 runner exercises the VM half only. A target
+whose FFI surface the module needs (a struct by value or a callback) is rejected
+with a dedicated message before an image is written.
 
 A freestanding build of a program that uses SDL3 fails with the dedicated
 message and exit 65, never with a mis-compiled binary:
@@ -121,6 +122,7 @@ directly:
   `SDL_RenderLine`, `SDL_RenderRect`, `SDL_RenderFillRect`,
   `SDL_RenderPresent`.
 - Events: `SDL_PollEvent`, `SDL_PushEvent`.
+- Text input: `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_GetModState`.
 - Time: `SDL_GetTicks`, `SDL_Delay`.
 
 SDL3 differs from SDL2 in ways the module reflects: `SDL_CreateWindow` takes no
@@ -142,11 +144,16 @@ The hand-written helpers keep the call sites short:
 | `setColor(renderer, r, g, b, a)` | `SDL_SetRenderDrawColor`. |
 | `clear`, `fillRect`, `drawRect`, `drawLine`, `drawPoint`, `present` | The matching renderer calls. |
 | `eventType`, `keyCode`, `keyScancode`, `mouseX`, `mouseY`, `mouseButton`, `mouseButtonDown` | Read an event. |
+| `startTextInput(window)` / `stopTextInput(window)` | Enable and disable SDL text input for the window. |
+| `shiftDown()` | Whether either Shift key is held, through `SDL_GetModState`. |
+| `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
-`SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`/`SDLK_RETURN`/
-`SDLK_SPACE`. Add the ones a program needs to the module; the generated block
-does not carry C enum values.
+`SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
+`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, the arrow keys and
+`SDL_KMOD_SHIFT`.
+Add the ones a program needs to the module; the generated block does not carry
+C enum values.
 
 ## Events
 
@@ -166,10 +173,19 @@ fixed-width:
 | `button.down` | 25 | `bool` |
 | `button.x` | 28 | `float` |
 | `button.y` | 32 | `float` |
+| `text.text` | 24 | `const char *` |
+
+`textInput(event)` reads that pointer with the `cstrAt(buffer, offset)` builtin,
+which loads the 64-bit pointer and copies the NUL-terminated string; a plain
+`cstr` would read the pointer bytes as text. The pointer half of
+`tests/sdl_bindings.oskl` runs under `oskel build`, because a VM buffer has no
+machine address for `ptrToInt`.
 
 `tests/sdl_bindings.oskl` pins these offsets by pushing a synthetic event of
 each kind and reading it back, so an SDL3 update that changed the layout fails
-the suite instead of silently returning garbage.
+the suite instead of silently returning garbage. `SDL_EVENT_WINDOW_RESIZED`
+carries no fields the loop needs: `std.ui.window` calls `SDL_GetWindowSize`
+after the event and recreates its frame target.
 
 A frame loop allocates the event buffer and the rectangle **once** and reuses
 them. The AOT arena only grows, so a buffer per frame would leak the previous
@@ -208,7 +224,7 @@ explicitly, so a malformed coordinate cannot spin the normalization loop.
 | --- | --- |
 | `sdl.bindgen` | The module's `extern "C"` block is exactly what `bindgen` emits from `bindings/sdl/sdl3_subset.h` (a header edit that was not regenerated fails here). |
 | `sdl.bindings` | The VM opens a window and a software renderer under `SDL_VIDEODRIVER=dummy`, draws, pushes/polls every event kind, reads the `SDL_FRect` bits, and writes/reads a surface pixel (the seven-argument `SDL_ReadSurfacePixel`/`SDL_WriteSurfacePixel`, the AOT stack spill). |
-| `oskel.build_hosted_sdl` | The same script compiled with `--mode hosted --link-lib SDL3` prints byte-for-byte the VM's output, and `ldd` shows `libSDL3`. |
+| `oskel.build_hosted_sdl` | The same script compiled with `--mode hosted --link-lib SDL3` prints byte-for-byte the VM's output on Linux, Windows and Intel macOS; Linux also checks `ldd` and macOS `otool -L` for `libSDL3`. |
 | `oskel.check.sdl_import` | `oskel -c` type-checks the module on every platform, without SDL3. |
 | `oskel.build_sdl_freestanding_error` | A freestanding build rejects a used `SDL_*` symbol with the dedicated message, exit 65, and writes no binary. |
 | `oskel.build_link_lib_usage_error` | `--link-lib` without `--mode hosted`, and an invalid library name, are usage errors (exit 64). |

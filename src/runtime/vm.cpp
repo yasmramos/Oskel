@@ -215,6 +215,20 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // interpreted body: same arity, same integer-only inputs.
   if (JitFunction* jitted = jitFor(function->proto, args)) return jitted->call(args);
 
+  // `Runtime::maxDepth` bounds interpreted frames, which live on the heap.
+  // This call re-enters the VM from C++ (pcall, a comparator or an FFI
+  // callback), so each level also consumes host stack; keep that recursion
+  // well below the old 2000-frame guard while direct recursion uses the higher
+  // interpreted limit.
+  if (hostCallDepth_ >= kMaxHostCallDepth) {
+    fail("maximum re-entrant call depth exceeded (possible infinite recursion)", line, col);
+  }
+  struct HostDepthGuard {
+    int& depth;
+    explicit HostDepthGuard(int& d) : depth(d) { ++depth; }
+    ~HostDepthGuard() { --depth; }
+  } hostDepthGuard(hostCallDepth_);
+
   const int savedLine = currentLine;
   const int savedCol = currentCol;
   // The nested loop must stop when the frame it pushed is popped. Comparing
@@ -745,6 +759,11 @@ Value VM::runFrames(std::size_t stopDepth) {
       }
 
       case OpCode::GETTABLE: {
+        // A safe point: a long-running loop that only mutates self-referencing
+        // tables creates cycles without allocating a new table or closure, so
+        // without this point the collector never runs. The operands live in
+        // registers, so the collector sees them.
+        gcCollectIfNeeded();
         const Value& object = getReg(instruction.b);
         if (instruction.c >= 0) {
           const Value& index = getReg(instruction.c);
@@ -757,6 +776,9 @@ Value VM::runFrames(std::size_t stopDepth) {
       }
 
       case OpCode::SETTABLE: {
+        // The write half of the table safe point above: a cycle born here is
+        // collected even when the program creates no further table.
+        gcCollectIfNeeded();
         Value value = getReg(instruction.a);
         const Value& object = getReg(instruction.b);
         if (instruction.c >= 0) {
@@ -808,13 +830,23 @@ Value VM::runFrames(std::size_t stopDepth) {
           if (!cursor.isNil() && !cursor.isInt()) {
             fail("invalid string iteration state", line, col);
           }
-          const std::vector<std::string> chars = utf8Chars(iterable.asStr());
-          const int64_t index = cursor.isNil() ? 0 : cursor.asInt();
-          if (index < 0 || static_cast<std::size_t>(index) >= chars.size()) {
+          // The cursor is a byte offset, not a character index: the step only
+          // reads the lead byte at the cursor and skips its continuation bytes,
+          // so a loop over an n-character string costs O(n) rather than
+          // rescanning from the start (and rebuilding the whole character
+          // vector) on every turn, which was O(n^2). The WASM backend has
+          // always used this shape. `nil` still means "start at the first byte".
+          const std::string& text = iterable.asStr();
+          const std::size_t size = text.size();
+          const int64_t offset = cursor.isNil() ? 0 : cursor.asInt();
+          if (offset < 0 || static_cast<std::size_t>(offset) >= size) {
             done = true;
           } else {
-            item = Value(chars[static_cast<std::size_t>(index)]);
-            cursor = Value(static_cast<int64_t>(index + 1));
+            std::size_t end = static_cast<std::size_t>(offset) + 1;
+            while (end < size && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+            item = Value(text.substr(static_cast<std::size_t>(offset),
+                                     end - static_cast<std::size_t>(offset)));
+            cursor = Value(static_cast<int64_t>(end));
           }
         } else if (iterable.isMap()) {
           if (!cursor.isNil() && !cursor.isInt()) {

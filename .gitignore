@@ -4,6 +4,9 @@ build2/
 build-ci/
 build_asan/
 build-cmake/
+build-cmake2/
+build-debug/
+build-gc-stress/
 
 # IDE
 .vs/

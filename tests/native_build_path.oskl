@@ -4,9 +4,8 @@
 // `std.path` is written in plain Oskel over the portable primitive surface
 // (indexing, slicing, `len`, `ord`/`chr`, `str`, `for ... in`, closures), so it
 // must build to a native binary and agree with the development VM byte for
-// byte. This guards the module against a future edit that reaches for a
-// collection or string method or a `pcall`/`error`, none of which the AOT
-// backend implements yet (DEVELOPMENT.md PHASE 7f).
+// byte. This guards the module against a future edit that leaves the portable
+// primitive surface for a host-only builtin.
 //
 // Every line is deterministic and platform-independent: the separator is `/`
 // and a `\` is folded to `/`, so the binary prints the same text on Linux and

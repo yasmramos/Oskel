@@ -1,8 +1,12 @@
 #include "native/macho.h"
 
+#include "native/codesign.h"
+
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +27,8 @@ constexpr std::uint32_t kUuid = 0x1B;
 constexpr std::uint32_t kBuildVersion = 0x32;
 constexpr std::uint32_t kMain = 0x80000028;
 constexpr std::uint32_t kDyldInfoOnly = 0x80000022;
+constexpr std::uint32_t kCodeSignature = 0x1D;
+constexpr std::uint32_t kLinkeditDataCommandSize = 16;
 constexpr std::uint32_t kHeaderSize = 32;
 constexpr std::uint32_t kSegmentCommandSize = 72;
 constexpr std::uint32_t kSectionSize = 80;
@@ -42,6 +48,9 @@ constexpr std::uint8_t kNExt = 0x01;
 constexpr std::uint8_t kNUndef = 0x00;
 constexpr std::uint8_t kNSect = 0x0E;
 constexpr std::uint8_t kRelocBranch = 2;
+// The identity an ad-hoc signature records. It is a label, not a certificate:
+// nothing signs it, and `codesign -dv` reports it as the image's identifier.
+constexpr const char* kSignatureIdentifier = "oskel";
 
 std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
   return (value + alignment - 1) / alignment * alignment;
@@ -119,14 +128,27 @@ struct MachReloc {
   std::uint32_t address = 0;
   std::string symbol;
   bool branch = false;
+  std::uint8_t type = kRelocBranch;
+  bool pcrel = true;
+  std::uint8_t length = 2;
+};
+
+struct MachSymbol {
+  std::string name;
+  bool defined = false;
+  std::uint8_t section = 0;
+  std::uint64_t value = 0;
 };
 
 struct MachObject {
   std::vector<std::uint8_t> text;
   std::vector<std::uint8_t> rodata;
   std::vector<MachReloc> relocs;
+  std::vector<MachSymbol> symbols;
   std::vector<std::string> imports;
   std::uint32_t entryOffset = 0;
+  std::uint64_t textOffset = 0;    // assigned by the relocatable link
+  std::uint64_t rodataOffset = 0;  // assigned by the relocatable link
 };
 
 MachObject parseMachObject(const LinkInput& input) {
@@ -186,10 +208,7 @@ MachObject parseMachObject(const LinkInput& input) {
   MachObject object;
   object.text = reader.bytes(textOffset, textSize);
   if (constSize != 0) object.rodata = reader.bytes(constOffset, constSize);
-  std::vector<std::string> names;
-  std::vector<bool> defined;
-  names.reserve(static_cast<std::size_t>(symCount));
-  defined.reserve(static_cast<std::size_t>(symCount));
+  object.symbols.reserve(static_cast<std::size_t>(symCount));
   for (std::uint64_t i = 0; i < symCount; ++i) {
     const std::uint64_t base = symOffset + i * 16;
     const std::uint32_t nameOffset = reader.u32(base);
@@ -198,10 +217,13 @@ MachObject parseMachObject(const LinkInput& input) {
     const std::uint64_t value = reader.u64(base + 8);
     std::string name = nameOffset == 0 ? std::string() : reader.string(strOffset + nameOffset);
     if (!name.empty() && name[0] == '_') name.erase(name.begin());
-    names.push_back(name);
-    const bool isDefined = (type & kNSect) != 0;
-    defined.push_back(isDefined);
-    if (isDefined && name == "main") {
+    MachSymbol symbol;
+    symbol.name = std::move(name);
+    symbol.defined = (type & kNSect) != 0;
+    symbol.section = section;
+    symbol.value = value;
+    object.symbols.push_back(symbol);
+    if (symbol.defined && symbol.name == "main") {
       if (section != 1) throw LinkError("'main' is not in __text");
       object.entryOffset = static_cast<std::uint32_t>(value);
     }
@@ -214,22 +236,23 @@ MachObject parseMachObject(const LinkInput& input) {
     const bool external = ((info >> 27) & 1) != 0;
     const std::uint8_t type = static_cast<std::uint8_t>(info >> 28);
     if (!external) throw LinkError("the Mach-O linker does not support internal relocations yet");
-    if (symbolIndex >= names.size()) throw LinkError("a Mach-O relocation names an out-of-range symbol");
-    if (type != kRelocBranch) {
-      throw LinkError("the Mach-O linker does not support external data imports yet: '" +
-                      names[symbolIndex] + "'");
+    if (symbolIndex >= object.symbols.size()) {
+      throw LinkError("a Mach-O relocation names an out-of-range symbol");
     }
     MachReloc reloc;
     reloc.address = address;
-    reloc.symbol = names[symbolIndex];
-    reloc.branch = true;
+    reloc.symbol = object.symbols[symbolIndex].name;
+    reloc.branch = type == kRelocBranch;
+    reloc.type = type;
+    reloc.pcrel = ((info >> 24) & 1) != 0;
+    reloc.length = static_cast<std::uint8_t>((info >> 25) & 0x3);
     object.relocs.push_back(reloc);
   }
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    if (!defined[i] && !names[i].empty() &&
-        std::find(object.imports.begin(), object.imports.end(), names[i]) ==
+  for (const MachSymbol& symbol : object.symbols) {
+    if (!symbol.defined && !symbol.name.empty() &&
+        std::find(object.imports.begin(), object.imports.end(), symbol.name) ==
             object.imports.end()) {
-      object.imports.push_back(names[i]);
+      object.imports.push_back(symbol.name);
     }
   }
   return object;
@@ -262,7 +285,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint32_t sizeofcmds =
       kSegmentCommandSize + (kSegmentCommandSize + kSectionSize * textSections) +
       (kSegmentCommandSize + kSectionSize * dataSections) + kSegmentCommandSize + 24 +
-      dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48;
+      dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48 + kLinkeditDataCommandSize;
 
   const std::uint64_t textFileOffset = alignUp(kHeaderSize + sizeofcmds, 16);
   const std::uint64_t constFileOffset =
@@ -331,8 +354,12 @@ std::vector<std::uint8_t> linkMachOExecutable(
       const std::string name = "_" + imports[i];
       bind.insert(bind.end(), name.begin(), name.end());
       bind.push_back(0);
-      bind.push_back(0x51);  // SET_TYPE_IMM, pointer
-      bind.push_back(0x32);  // SET_SEGMENT_AND_OFFSET_ULEB, __DATA
+      bind.push_back(0x51);  // SET_TYPE_IMM, BIND_TYPE_POINTER
+      // SET_SEGMENT_AND_OFFSET_ULEB with segment index 2 (__PAGEZERO, __TEXT,
+      // __DATA, __LINKEDIT -- see the segment() calls below). The opcode
+      // carries the index in its low nibble; 0x32 is SET_DYLIB_SPECIAL_IMM and
+      // would desynchronise the whole stream.
+      bind.push_back(0x72);
       std::uint64_t value = i * 8;
       do {
         std::uint8_t byte = static_cast<std::uint8_t>(value & 0x7F);
@@ -348,16 +375,44 @@ std::vector<std::uint8_t> linkMachOExecutable(
   std::vector<std::uint8_t> text = object.text;
   std::unordered_map<std::string, std::size_t> importIndex;
   for (std::size_t i = 0; i < imports.size(); ++i) importIndex.emplace(imports[i], i);
-  for (const MachReloc& reloc : object.relocs) {
-    const auto found = importIndex.find(reloc.symbol);
-    if (found == importIndex.end()) {
-      throw LinkError("unresolved Mach-O symbol '" + reloc.symbol + "'");
+  std::unordered_map<std::string, const MachSymbol*> definedSymbols;
+  for (const MachSymbol& symbol : object.symbols) {
+    if (symbol.defined && !symbol.name.empty()) {
+      definedSymbols.emplace(symbol.name, &symbol);
     }
-    const std::uint64_t stub =
-        kTextVmaddr + stubsFileOffset + found->second * kStubSize;
+  }
+  for (const MachReloc& reloc : object.relocs) {
+    if (!reloc.pcrel) {
+      throw LinkError("the Mach-O linker does not support absolute relocations yet: '" +
+                      reloc.symbol + "'");
+    }
+    std::uint64_t target = 0;
+    const auto defined = definedSymbols.find(reloc.symbol);
+    if (defined != definedSymbols.end()) {
+      const MachSymbol& symbol = *defined->second;
+      if (symbol.section == 1) {
+        target = kTextVmaddr + textFileOffset + symbol.value;
+      } else if (symbol.section == 2 && hasConst) {
+        target = kTextVmaddr + textFileOffset + symbol.value;
+      } else {
+        throw LinkError("a Mach-O relocation names '" + reloc.symbol +
+                        "', which is not in __text or __const");
+      }
+    } else {
+      const auto found = importIndex.find(reloc.symbol);
+      if (found == importIndex.end()) {
+        throw LinkError("unresolved Mach-O symbol '" + reloc.symbol + "'");
+      }
+      // A call reaches the import through __stubs; a data reference reaches the
+      // non-lazy symbol pointer in __got, exactly like a C compiler's own
+      // Mach-O object.
+      target = reloc.branch
+                   ? kTextVmaddr + stubsFileOffset + found->second * kStubSize
+                   : dataVmaddr + found->second * 8;
+    }
     const std::uint64_t field = kTextVmaddr + textFileOffset + reloc.address;
     const std::int32_t displacement =
-        static_cast<std::int32_t>(stub - (field + 4));
+        static_cast<std::int32_t>(target - (field + 4));
     put32(text, reloc.address, static_cast<std::uint32_t>(displacement));
   }
   std::vector<std::uint8_t> stubs(stubsSize, 0);
@@ -375,15 +430,24 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint64_t stroff = symoff + symtab.size();
   const std::uint64_t indirectsymoff = stroff + strtab.size();
   const std::uint64_t bindoff = indirectsymoff + indirect.size();
-  const std::uint64_t linkeditSize = bindoff + bind.size() - linkeditFileOffset;
+  // The signature is the tail of __LINKEDIT, and its offset is also the
+  // CodeDirectory's `codeLimit`: it begins after every table it describes, so
+  // the offset is known before the signature is built and the slot count
+  // follows from it. That is the fixed point, and it settles in one step
+  // because nothing below the signature depends on its size.
+  const std::uint64_t signatureOffset = codesign::alignSignatureOffset(bindoff + bind.size());
+  const std::uint32_t signatureSlots = codesign::codeSlots(signatureOffset);
+  const std::uint64_t signatureBytes =
+      codesign::signatureSize(kSignatureIdentifier, signatureSlots);
+  const std::uint64_t linkeditSize = signatureOffset + signatureBytes - linkeditFileOffset;
   const std::uint64_t linkeditVmsize = alignUp(linkeditSize, kPageSize);
 
-  std::vector<std::uint8_t> out(static_cast<std::size_t>(linkeditFileOffset + linkeditSize), 0);
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(signatureOffset + signatureBytes), 0);
   put32(out, 0, kMagic64);
   put32(out, 4, kCpuX86_64);
   put32(out, 8, kCpuSubtypeX86_64All);
   put32(out, 12, kFileTypeExecute);
-  put32(out, 16, 12);  // ncmds
+  put32(out, 16, 13);  // ncmds
   put32(out, 20, sizeofcmds);
   put32(out, 24, kMhFlags);
   put32(out, 28, 0);
@@ -443,20 +507,27 @@ std::vector<std::uint8_t> linkMachOExecutable(
                  0, 0);
   }
   if (hasImports) {
+    // `reserved1` of a stub section is the index of its first entry in the
+    // indirect symbol table, which starts with the stub block, so it is 0.
+    // `reserved2` is the stub's stride, which dyld needs to walk the section.
     writeSection("__stubs", "__TEXT", kTextVmaddr + stubsFileOffset, stubsSize,
                  static_cast<std::uint32_t>(stubsFileOffset), 1,
                  kSectionTypeSymbolStubs | kSectionAttributesPureInstructions |
                      kSectionAttributesSomeInstructions,
-                 static_cast<std::uint32_t>(imports.size()), kStubSize);
+                 0, kStubSize);
   }
   const std::size_t dataCommand = segment("__DATA", dataVmaddr, dataFileSize,
                                           dataFileOffset, dataFileSize, 3, 3,
                                           dataSections);
   section = dataCommand + kSegmentCommandSize;
   if (hasImports) {
-    writeSection("__got", "__DATA", dataVmaddr, gotSize,
-                 static_cast<std::uint32_t>(dataFileOffset), 3,
-                 kSectionTypeNonLazySymbolPointers, 0, 0);
+    // `__got` follows `__stubs` in the indirect symbol table: the first
+    // `imports.size()` entries describe the stubs, the next block the GOT
+    // pointers. `reserved1` is the index of the section's first entry, so it is
+    // `imports.size()`, not 0 -- 0 would name the stub block.
+    writeSection("__got", "__DATA", dataVmaddr, gotSize, static_cast<std::uint32_t>(dataFileOffset),
+                 3, kSectionTypeNonLazySymbolPointers, static_cast<std::uint32_t>(imports.size()),
+                 0);
   }
   segment("__LINKEDIT", linkeditVmaddr, linkeditVmsize, linkeditFileOffset,
           linkeditSize, 1, 1, 0);
@@ -532,6 +603,12 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, cmd + 36, 0);
   put32(out, cmd + 40, 0);
   put32(out, cmd + 44, 0);
+  cmd += 48;
+  put32(out, cmd, kCodeSignature);
+  put32(out, cmd + 4, kLinkeditDataCommandSize);
+  put32(out, cmd + 8, static_cast<std::uint32_t>(signatureOffset));
+  put32(out, cmd + 12, static_cast<std::uint32_t>(signatureBytes));
+  cmd += kLinkeditDataCommandSize;
 
   std::memcpy(out.data() + textFileOffset, text.data(), text.size());
   if (hasConst) std::memcpy(out.data() + constFileOffset, object.rodata.data(), object.rodata.size());
@@ -541,5 +618,235 @@ std::vector<std::uint8_t> linkMachOExecutable(
   std::memcpy(out.data() + stroff, strtab.data(), strtab.size());
   if (!indirect.empty()) std::memcpy(out.data() + indirectsymoff, indirect.data(), indirect.size());
   if (!bind.empty()) std::memcpy(out.data() + bindoff, bind.data(), bind.size());
+
+  // The header, every load command and every table above are final, so the
+  // pages can be hashed. `code` is the image up to the signature, with its
+  // `LC_CODE_SIGNATURE` fields already written: they were derivable before the
+  // hash, so no field has to be zeroed or patched afterwards.
+  const std::vector<std::uint8_t> code(out.begin(), out.begin() + signatureOffset);
+  // The main executable starts at the beginning of __TEXT and spans the same
+  // pages; the kernel reads the entry point from these on arm64.
+  const std::vector<std::uint8_t> signature = codesign::adHocSignature(
+      code, kSignatureIdentifier, 0, textFileSize, codesign::kExecSegMainBinary);
+  if (signature.size() != signatureBytes) {
+    throw LinkError("internal: the signature size moved between layout and emission");
+  }
+  std::memcpy(out.data() + signatureOffset, signature.data(), signature.size());
+  return out;
+}
+
+std::vector<std::uint8_t> linkRelocatableMachO(
+    const std::vector<LinkInput>& inputs, const LinkOptions& options) {
+  if (inputs.empty()) throw LinkError("no input objects");
+  if (options.target.arch != Arch::X86_64 || options.target.os != Os::MacOs) {
+    throw LinkError("the Mach-O relocatable link supports x86_64-macos-sysv only");
+  }
+  std::vector<MachObject> objects;
+  objects.reserve(inputs.size());
+  for (const LinkInput& input : inputs) objects.push_back(parseMachObject(input));
+
+  std::uint64_t textSize = 0;
+  std::uint64_t constSize = 0;
+  for (MachObject& object : objects) {
+    object.textOffset = alignUp(textSize, 16);
+    textSize = object.textOffset + object.text.size();
+    object.rodataOffset = alignUp(constSize, 8);
+    constSize = object.rodataOffset + object.rodata.size();
+  }
+  std::vector<std::uint8_t> text(static_cast<std::size_t>(textSize), 0);
+  std::vector<std::uint8_t> rodata(static_cast<std::size_t>(constSize), 0);
+  for (const MachObject& object : objects) {
+    std::copy(object.text.begin(), object.text.end(),
+              text.begin() + static_cast<std::ptrdiff_t>(object.textOffset));
+    std::copy(object.rodata.begin(), object.rodata.end(),
+              rodata.begin() + static_cast<std::ptrdiff_t>(object.rodataOffset));
+  }
+
+  struct OutSymbol {
+    std::string name;
+    bool defined = false;
+    std::uint8_t section = 0;
+    std::uint64_t value = 0;
+  };
+  std::vector<OutSymbol> symbols;
+  symbols.push_back(OutSymbol{});
+  std::unordered_map<std::string, std::uint32_t> definedIndex;
+  const bool hasConst = constSize != 0;
+  const std::uint64_t constBase = hasConst ? alignUp(textSize, 8) : 0;
+  for (const MachObject& object : objects) {
+    for (const MachSymbol& symbol : object.symbols) {
+      if (!symbol.defined || symbol.name.empty()) continue;
+      if (definedIndex.count(symbol.name) != 0) {
+        throw LinkError("duplicate Mach-O symbol '" + symbol.name + "'");
+      }
+      std::uint64_t value = 0;
+      if (symbol.section == 1) {
+        value = object.textOffset + symbol.value;
+      } else if (symbol.section == 2) {
+        value = constBase + object.rodataOffset + symbol.value;
+      } else {
+        throw LinkError("'" + symbol.name + "' is not in __text or __const");
+      }
+      definedIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
+      symbols.push_back(OutSymbol{symbol.name, true, symbol.section, value});
+    }
+  }
+  std::unordered_map<std::string, std::uint32_t> undefinedIndex;
+  for (const MachObject& object : objects) {
+    for (const MachSymbol& symbol : object.symbols) {
+      if (symbol.defined || symbol.name.empty()) continue;
+      if (definedIndex.count(symbol.name) != 0 || undefinedIndex.count(symbol.name) != 0) {
+        continue;
+      }
+      undefinedIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
+      symbols.push_back(OutSymbol{symbol.name, false, 0, 0});
+    }
+  }
+
+  const auto push8 = [](std::vector<std::uint8_t>& out, std::uint8_t value) {
+    out.push_back(value);
+  };
+  const auto push16 = [](std::vector<std::uint8_t>& out, std::uint16_t value) {
+    out.push_back(static_cast<std::uint8_t>(value));
+    out.push_back(static_cast<std::uint8_t>(value >> 8));
+  };
+  const auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+  };
+  const auto push64 = [](std::vector<std::uint8_t>& out, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+  };
+
+  std::vector<std::uint8_t> relocs;
+  for (const MachObject& object : objects) {
+    for (const MachReloc& reloc : object.relocs) {
+      std::uint32_t index = 0;
+      const auto defined = definedIndex.find(reloc.symbol);
+      if (defined != definedIndex.end()) {
+        index = defined->second;
+      } else {
+        const auto undefined = undefinedIndex.find(reloc.symbol);
+        if (undefined == undefinedIndex.end()) {
+          throw LinkError("unresolved Mach-O symbol '" + reloc.symbol + "'");
+        }
+        index = undefined->second;
+      }
+      push32(relocs, static_cast<std::uint32_t>(object.textOffset + reloc.address));
+      const std::uint32_t word =
+          index | (reloc.pcrel ? (1u << 24) : 0u) |
+          (static_cast<std::uint32_t>(reloc.length) << 25) | (1u << 27) |
+          (static_cast<std::uint32_t>(reloc.type) << 28);
+      push32(relocs, word);
+    }
+  }
+
+  std::vector<std::uint8_t> strtab(1, 0);
+  std::vector<std::uint8_t> symtab;
+  for (const OutSymbol& symbol : symbols) {
+    std::uint32_t nameOffset = 0;
+    if (!symbol.name.empty()) {
+      nameOffset = static_cast<std::uint32_t>(strtab.size());
+      strtab.push_back('_');  // Mach-O external names carry the C underscore
+      strtab.insert(strtab.end(), symbol.name.begin(), symbol.name.end());
+      strtab.push_back(0);
+    }
+    push32(symtab, nameOffset);
+    push8(symtab, static_cast<std::uint8_t>(
+                       symbol.defined ? (kNSect | kNExt) : (kNUndef | kNExt)));
+    push8(symtab, symbol.defined ? symbol.section : 0);
+    push16(symtab, 0);
+    push64(symtab, symbol.value);
+  }
+
+  const std::uint32_t sectionCount = hasConst ? 2u : 1u;
+  const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
+  const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
+  const std::uint64_t textFileOffset = alignUp(32u + sizeofcmds, 16);
+  const std::uint64_t constFileOffset =
+      hasConst ? alignUp(textFileOffset + textSize, 8) : 0;
+  const std::uint64_t sectionEnd =
+      hasConst ? constFileOffset + constSize : textFileOffset + textSize;
+  const std::uint64_t relocOffset = alignUp(sectionEnd, 8);
+  const std::uint64_t symtabOffset = alignUp(relocOffset + relocs.size(), 8);
+  const std::uint64_t strtabOffset = symtabOffset + symtab.size();
+  const std::uint64_t sectionBytes = sectionEnd - textFileOffset;
+
+  std::vector<std::uint8_t> out;
+  out.reserve(static_cast<std::size_t>(strtabOffset + strtab.size()));
+  push32(out, kMagic64);
+  push32(out, kCpuX86_64);
+  push32(out, kCpuSubtypeX86_64All);
+  push32(out, kFileTypeObject);
+  push32(out, 3);  // segment, build version, symtab
+  push32(out, sizeofcmds);
+  push32(out, 0x2000);  // MH_SUBSECTIONS_VIA_SYMBOLS
+  push32(out, 0);
+
+  push32(out, kSegment64);
+  push32(out, segmentCommandSize);
+  appendFixedName(out, "", 16);
+  push64(out, 0);  // vmaddr
+  push64(out, sectionBytes);
+  push64(out, textFileOffset);
+  push64(out, sectionBytes);
+  push32(out, 7);
+  push32(out, 7);
+  push32(out, sectionCount);
+  push32(out, 0);
+
+  appendFixedName(out, "__text", 16);
+  appendFixedName(out, "__TEXT", 16);
+  push64(out, 0);
+  push64(out, textSize);
+  push32(out, static_cast<std::uint32_t>(textFileOffset));
+  push32(out, 4);
+  push32(out, static_cast<std::uint32_t>(relocOffset));
+  push32(out, static_cast<std::uint32_t>(relocs.size() / 8));
+  push32(out, kTextAttributes);
+  push32(out, 0);
+  push32(out, 0);
+  push32(out, 0);
+
+  if (hasConst) {
+    appendFixedName(out, "__const", 16);
+    appendFixedName(out, "__TEXT", 16);
+    push64(out, constFileOffset - textFileOffset);
+    push64(out, constSize);
+    push32(out, static_cast<std::uint32_t>(constFileOffset));
+    push32(out, 3);
+    push32(out, 0);
+    push32(out, 0);
+    push32(out, 0);
+    push32(out, 0);
+    push32(out, 0);
+    push32(out, 0);
+  }
+
+  push32(out, kBuildVersion);
+  push32(out, 24);
+  push32(out, kPlatformMacOs);
+  push32(out, kMacOs10_15);
+  push32(out, kMacOs10_15);
+  push32(out, 0);
+
+  push32(out, kSymtab);
+  push32(out, 24);
+  push32(out, static_cast<std::uint32_t>(symtabOffset));
+  push32(out, static_cast<std::uint32_t>(symbols.size()));
+  push32(out, static_cast<std::uint32_t>(strtabOffset));
+  push32(out, static_cast<std::uint32_t>(strtab.size()));
+
+  padTo(out, 16);
+  if (out.size() != textFileOffset) {
+    throw std::logic_error("native/macho: internal error, relocatable header size mismatch");
+  }
+  out.insert(out.end(), text.begin(), text.end());
+  padTo(out, 8);
+  out.insert(out.end(), rodata.begin(), rodata.end());
+  padTo(out, 8);
+  out.insert(out.end(), relocs.begin(), relocs.end());
+  padTo(out, 8);
+  out.insert(out.end(), symtab.begin(), symtab.end());
+  out.insert(out.end(), strtab.begin(), strtab.end());
   return out;
 }

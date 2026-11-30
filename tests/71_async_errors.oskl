@@ -1,0 +1,42 @@
+// PHASE 11.2.4: errors and rejected futures.
+//
+// An async body that returns an error value settles its future with that
+// payload, exactly like a synchronous call. Awaiting the future observes the
+// error and marks it handled, so the end-of-script diagnostic does not report
+// it. A fire-and-forget task that settles with an error is an unhandled
+// rejection (see tests/errors/async_unhandled_rejection.oskl); a task that
+// waits on a future that can never settle is a deadlock (see
+// tests/errors/async_deadlock.oskl).
+
+async fn fail(): error {
+  return error("boom");
+}
+
+async fn recover(): error {
+  return error("recovered", 7);
+}
+
+async fn main(): void {
+  // A direct await observes the payload; the future is handled.
+  let first = fail();
+  assertEq(isError(await first), true);
+  assertEq((await first).message, "boom");
+
+  // Awaiting a fresh future through a call expression is handled too.
+  let second = await recover();
+  assertEq(isError(second), true);
+  assertEq(second.message, "recovered");
+  assertEq(second.code, 7);
+
+  // Awaiting the same future twice is stable and still handled.
+  assertEq(isError(await first), true);
+
+  // PHASE 11.2.5: a future is tagged at run time, even through `any`.
+  let erased: any = first;
+  assertEq(type(erased), "Future");
+  assertEq(erased.state, nil);
+
+  print("async errors ok");
+}
+
+main();

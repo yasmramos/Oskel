@@ -27,6 +27,486 @@ namespace {
 // reaches.
 constexpr int kMaxCompileDepth = 256;
 
+// True when the static type is a `Future`, including a union that can hold one.
+// A union is rejected because the runtime value may be the future branch.
+bool isFutureType(const TypeRef& type) {
+  if (!type.isPresent()) return false;
+  if (type.name == "Future") return true;
+  for (const std::string& alternative : type.alternatives) {
+    if (alternative == "Future") return true;
+  }
+  return false;
+}
+
+bool stmtContainsAsync(const Stmt& stmt);
+
+bool exprContainsAsync(const Expr& expr) {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, AwaitExpr> || std::is_same_v<T, SpawnExpr> ||
+                      std::is_same_v<T, YieldExpr>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, InterpExpr>) {
+          for (const InterpPart& part : node.parts) {
+            if (const auto* inner = std::get_if<ExprPtr>(&part.content)) {
+              if (*inner && exprContainsAsync(**inner)) return true;
+            }
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+          for (const ExprPtr& element : node.elements) {
+            if (element && exprContainsAsync(*element)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, MapExpr>) {
+          for (const MapEntry& entry : node.entries) {
+            if (entry.keyExpr && exprContainsAsync(*entry.keyExpr)) return true;
+            if (entry.value && exprContainsAsync(*entry.value)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+          for (const StructLitEntry& entry : node.entries) {
+            if (entry.value && exprContainsAsync(*entry.value)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, UnaryExpr> || std::is_same_v<T, NonNullExpr>) {
+          return node.operand && exprContainsAsync(*node.operand);
+        } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+          return (node.lhs && exprContainsAsync(*node.lhs)) ||
+                 (node.rhs && exprContainsAsync(*node.rhs));
+        } else if constexpr (std::is_same_v<T, AssignExpr>) {
+          return (node.target && exprContainsAsync(*node.target)) ||
+                 (node.value && exprContainsAsync(*node.value));
+        } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+          return (node.condition && exprContainsAsync(*node.condition)) ||
+                 (node.thenExpr && exprContainsAsync(*node.thenExpr)) ||
+                 (node.elseExpr && exprContainsAsync(*node.elseExpr));
+        } else if constexpr (std::is_same_v<T, CallExpr>) {
+          if (node.callee && exprContainsAsync(*node.callee)) return true;
+          for (const ExprPtr& arg : node.args) {
+            if (arg && exprContainsAsync(*arg)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, IndexExpr>) {
+          return (node.object && exprContainsAsync(*node.object)) ||
+                 (node.index && exprContainsAsync(*node.index));
+        } else if constexpr (std::is_same_v<T, SliceExpr>) {
+          return (node.object && exprContainsAsync(*node.object)) ||
+                 (node.start && exprContainsAsync(*node.start)) ||
+                 (node.end && exprContainsAsync(*node.end)) ||
+                 (node.step && exprContainsAsync(*node.step));
+        } else if constexpr (std::is_same_v<T, MemberExpr>) {
+          return node.object && exprContainsAsync(*node.object);
+        } else if constexpr (std::is_same_v<T, RangeExpr>) {
+          return (node.start && exprContainsAsync(*node.start)) ||
+                 (node.end && exprContainsAsync(*node.end));
+        } else if constexpr (std::is_same_v<T, TryExpr>) {
+          return node.operand && exprContainsAsync(*node.operand);
+        } else if constexpr (std::is_same_v<T, CatchExpr>) {
+          return (node.operand && exprContainsAsync(*node.operand)) ||
+                 (node.fallback && exprContainsAsync(*node.fallback));
+        } else if constexpr (std::is_same_v<T, LambdaExpr>) {
+          return node.isAsync || (node.body && stmtContainsAsync(*node.body));
+        } else {
+          return false;
+        }
+      },
+      expr.node);
+}
+
+bool stmtContainsAsync(const Stmt& stmt) {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ExprStmt>) {
+          return node.expr && exprContainsAsync(*node.expr);
+        } else if constexpr (std::is_same_v<T, LetStmt>) {
+          return node.init && exprContainsAsync(*node.init);
+        } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
+          return node.isAsync || (node.body && stmtContainsAsync(*node.body));
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          for (const StmtPtr& inner : node.stmts) {
+            if (inner && stmtContainsAsync(*inner)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return (node.condition && exprContainsAsync(*node.condition)) ||
+                 (node.thenBranch && stmtContainsAsync(*node.thenBranch)) ||
+                 (node.elseBranch && stmtContainsAsync(*node.elseBranch));
+        } else if constexpr (std::is_same_v<T, WhileStmt>) {
+          return (node.condition && exprContainsAsync(*node.condition)) ||
+                 (node.body && stmtContainsAsync(*node.body));
+        } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
+          return (node.body && stmtContainsAsync(*node.body)) ||
+                 (node.condition && exprContainsAsync(*node.condition));
+        } else if constexpr (std::is_same_v<T, ForStmt>) {
+          return (node.init && stmtContainsAsync(*node.init)) ||
+                 (node.condition && exprContainsAsync(*node.condition)) ||
+                 (node.step && exprContainsAsync(*node.step)) ||
+                 (node.body && stmtContainsAsync(*node.body));
+        } else if constexpr (std::is_same_v<T, ForInStmt>) {
+          return (node.iterable && exprContainsAsync(*node.iterable)) ||
+                 (node.body && stmtContainsAsync(*node.body));
+        } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+          return node.value && exprContainsAsync(*node.value);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.subject && exprContainsAsync(*node.subject)) return true;
+          for (const SwitchCase& entry : node.cases) {
+            for (const ExprPtr& value : entry.values) {
+              if (value && exprContainsAsync(*value)) return true;
+            }
+            if (entry.body && stmtContainsAsync(*entry.body)) return true;
+          }
+          return node.defaultBody && stmtContainsAsync(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, DeferStmt>) {
+          return node.body && stmtContainsAsync(*node.body);
+        } else if constexpr (std::is_same_v<T, ExternBlockStmt>) {
+          for (const FnDeclStmt& decl : node.decls) {
+            if (decl.body && stmtContainsAsync(*decl.body)) return true;
+          }
+          return false;
+        } else {
+          return false;
+        }
+      },
+      stmt.node);
+}
+
+// True when an expression of *this* function body contains an `await` or a
+// `yield` (PHASE 11.2.3). A nested lambda or function is its own step, so the
+// walk stops there; `spawn` is not a suspension, but an `await` in its operand
+// belongs to this body.
+bool exprContainsSuspension(const Expr& expr) {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, AwaitExpr> || std::is_same_v<T, YieldExpr>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, SpawnExpr>) {
+          return node.operand && exprContainsSuspension(*node.operand);
+        } else if constexpr (std::is_same_v<T, InterpExpr>) {
+          for (const InterpPart& part : node.parts) {
+            if (const auto* inner = std::get_if<ExprPtr>(&part.content)) {
+              if (*inner && exprContainsSuspension(**inner)) return true;
+            }
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+          for (const ExprPtr& element : node.elements) {
+            if (element && exprContainsSuspension(*element)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, MapExpr>) {
+          for (const MapEntry& entry : node.entries) {
+            if (entry.keyExpr && exprContainsSuspension(*entry.keyExpr)) return true;
+            if (entry.value && exprContainsSuspension(*entry.value)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+          for (const StructLitEntry& entry : node.entries) {
+            if (entry.value && exprContainsSuspension(*entry.value)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, UnaryExpr> || std::is_same_v<T, NonNullExpr>) {
+          return node.operand && exprContainsSuspension(*node.operand);
+        } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+          return (node.lhs && exprContainsSuspension(*node.lhs)) ||
+                 (node.rhs && exprContainsSuspension(*node.rhs));
+        } else if constexpr (std::is_same_v<T, AssignExpr>) {
+          return (node.target && exprContainsSuspension(*node.target)) ||
+                 (node.value && exprContainsSuspension(*node.value));
+        } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+          return (node.condition && exprContainsSuspension(*node.condition)) ||
+                 (node.thenExpr && exprContainsSuspension(*node.thenExpr)) ||
+                 (node.elseExpr && exprContainsSuspension(*node.elseExpr));
+        } else if constexpr (std::is_same_v<T, CallExpr>) {
+          if (node.callee && exprContainsSuspension(*node.callee)) return true;
+          for (const ExprPtr& arg : node.args) {
+            if (arg && exprContainsSuspension(*arg)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, IndexExpr>) {
+          return (node.object && exprContainsSuspension(*node.object)) ||
+                 (node.index && exprContainsSuspension(*node.index));
+        } else if constexpr (std::is_same_v<T, SliceExpr>) {
+          return (node.object && exprContainsSuspension(*node.object)) ||
+                 (node.start && exprContainsSuspension(*node.start)) ||
+                 (node.end && exprContainsSuspension(*node.end)) ||
+                 (node.step && exprContainsSuspension(*node.step));
+        } else if constexpr (std::is_same_v<T, MemberExpr>) {
+          return node.object && exprContainsSuspension(*node.object);
+        } else if constexpr (std::is_same_v<T, RangeExpr>) {
+          return (node.start && exprContainsSuspension(*node.start)) ||
+                 (node.end && exprContainsSuspension(*node.end));
+        } else if constexpr (std::is_same_v<T, TryExpr>) {
+          return node.operand && exprContainsSuspension(*node.operand);
+        } else if constexpr (std::is_same_v<T, CatchExpr>) {
+          return (node.operand && exprContainsSuspension(*node.operand)) ||
+                 (node.fallback && exprContainsSuspension(*node.fallback));
+        } else {
+          return false;
+        }
+      },
+      expr.node);
+}
+
+bool stmtContainsSuspension(const Stmt& stmt) {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ExprStmt>) {
+          return node.expr && exprContainsSuspension(*node.expr);
+        } else if constexpr (std::is_same_v<T, LetStmt>) {
+          return node.init && exprContainsSuspension(*node.init);
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          for (const StmtPtr& inner : node.stmts) {
+            if (inner && stmtContainsSuspension(*inner)) return true;
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return (node.condition && exprContainsSuspension(*node.condition)) ||
+                 (node.thenBranch && stmtContainsSuspension(*node.thenBranch)) ||
+                 (node.elseBranch && stmtContainsSuspension(*node.elseBranch));
+        } else if constexpr (std::is_same_v<T, WhileStmt>) {
+          return (node.condition && exprContainsSuspension(*node.condition)) ||
+                 (node.body && stmtContainsSuspension(*node.body));
+        } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
+          return (node.body && stmtContainsSuspension(*node.body)) ||
+                 (node.condition && exprContainsSuspension(*node.condition));
+        } else if constexpr (std::is_same_v<T, ForStmt>) {
+          return (node.init && stmtContainsSuspension(*node.init)) ||
+                 (node.condition && exprContainsSuspension(*node.condition)) ||
+                 (node.step && exprContainsSuspension(*node.step)) ||
+                 (node.body && stmtContainsSuspension(*node.body));
+        } else if constexpr (std::is_same_v<T, ForInStmt>) {
+          return (node.iterable && exprContainsSuspension(*node.iterable)) ||
+                 (node.body && stmtContainsSuspension(*node.body));
+        } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+          return node.value && exprContainsSuspension(*node.value);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.subject && exprContainsSuspension(*node.subject)) return true;
+          for (const SwitchCase& entry : node.cases) {
+            for (const ExprPtr& value : entry.values) {
+              if (value && exprContainsSuspension(*value)) return true;
+            }
+            if (entry.body && stmtContainsSuspension(*entry.body)) return true;
+          }
+          return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, DeferStmt>) {
+          return node.body && stmtContainsSuspension(*node.body);
+        } else {
+          return false;
+        }
+      },
+      stmt.node);
+}
+
+// The scheduler helpers (PHASE 11.2.2). They are ordinary Oskel over maps and
+// arrays: the VM, AOT and WASM already run those, so no backend grows a second
+// calling convention. The names use a `__oskel_` prefix so user code is very
+// unlikely to collide; the compiler refers to them by the same constants.
+constexpr const char* kAsyncSpawn = "__oskel_async_spawn";
+constexpr const char* kAsyncAwait = "__oskel_async_await";
+constexpr const char* kAsyncFinish = "__oskel_async_finish";
+constexpr const char* kAsyncAwaited = "__oskel_async_awaited";
+constexpr const char* kAsyncYield = "__oskel_async_yield";
+
+// Registers the splitter reserves at the bottom of a suspending step frame
+// (PHASE 11.2.3). The body's temporaries start above them, so the dispatch can
+// use the window without saving or restoring it.
+constexpr int kAsyncScratchCount = 8;
+
+const char* kAsyncPreludeSource = R"OSKEL(
+var __oskel_async_ready = [];
+var __oskel_async_tasks = [];
+var __oskel_async_rejected = [];
+var __oskel_async_next_id = 0;
+
+fn __oskel_async_get(future, key) {
+  return future.get("$" + key);
+}
+
+fn __oskel_async_set(future, key, value) {
+  future.set("$" + key, value);
+}
+
+fn __oskel_async_track_rejection(future) {
+  if (__oskel_async_get(future, "handled") != true) {
+    __oskel_async_set(future, "handled", false);
+    __oskel_async_rejected.push(future);
+  }
+}
+
+fn __oskel_async_untrack_task(task) {
+  if (task == nil) {
+    return;
+  }
+  var i = 0;
+  while (i < __oskel_async_tasks.length) {
+    if (__oskel_async_tasks[i]["id"] == task["id"]) {
+      __oskel_async_tasks.removeAt(i);
+    } else {
+      i = i + 1;
+    }
+  }
+}
+
+fn __oskel_async_settle(future, value) {
+  __oskel_async_set(future, "state", "fulfilled");
+  __oskel_async_set(future, "value", value);
+  __oskel_async_set(future, "error", nil);
+  __oskel_async_untrack_task(__oskel_async_get(future, "task"));
+  let waiters = __oskel_async_get(future, "waiters");
+  if (waiters != nil) {
+    for waiter in waiters {
+      waiter["waiting"] = false;
+      waiter["enqueued"] = true;
+      __oskel_async_ready.push(waiter);
+    }
+    waiters.clear();
+  }
+  // An async body that returns an error value is a rejection the caller must
+  // observe; a fire-and-forget task that settles with one is reported at the
+  // end of the script. Awaited futures were marked handled before the read.
+  if (isError(value)) {
+    __oskel_async_track_rejection(future);
+  }
+}
+
+fn __oskel_async_reject(future, err) {
+  __oskel_async_set(future, "state", "rejected");
+  __oskel_async_set(future, "value", nil);
+  __oskel_async_set(future, "error", err);
+  __oskel_async_untrack_task(__oskel_async_get(future, "task"));
+  let waiters = __oskel_async_get(future, "waiters");
+  if (waiters != nil) {
+    for waiter in waiters {
+      waiter["waiting"] = false;
+      waiter["enqueued"] = true;
+      __oskel_async_ready.push(waiter);
+    }
+    waiters.clear();
+  }
+  __oskel_async_track_rejection(future);
+}
+
+fn __oskel_async_step(task) {
+  let future = task["future"];
+  if (__oskel_async_get(future, "state") != "pending") {
+    return;
+  }
+  task["running"] = true;
+  let step = task["step"];
+  let status = step(task);
+  task["running"] = false;
+  let kind = status["kind"];
+  if (kind == "done") {
+    __oskel_async_settle(future, status["value"]);
+  } else if (kind == "failed") {
+    __oskel_async_reject(future, status["error"]);
+  } else if (kind == "yielded") {
+    task["waiting"] = false;
+    task["enqueued"] = true;
+    __oskel_async_ready.push(task);
+  } else {
+    // Suspended on another future: wait until it settles, then the waiter is
+    // enqueued again. The single-threaded scheduler makes the check race-free.
+    let waiting = status["future"];
+    if (waiting == nil) {
+      __oskel_async_reject(future, error("async task suspended without a Future"));
+    } else if (__oskel_async_get(waiting, "state") != "pending") {
+      task["waiting"] = false;
+      task["enqueued"] = true;
+      __oskel_async_ready.push(task);
+    } else {
+      task["waiting"] = true;
+      __oskel_async_get(waiting, "waiters").push(task);
+    }
+  }
+}
+
+fn __oskel_async_spawn(future) {
+  if (future == nil) {
+    panic(error("spawn expects a Future"));
+  }
+  if (__oskel_async_get(future, "state") != "pending") {
+    return future;
+  }
+  let task = __oskel_async_get(future, "task");
+  if (task == nil) {
+    panic(error("spawn expects a Future created by an async function"));
+  }
+  if (task["running"] == true) {
+    return future;
+  }
+  if (task["waiting"] == true) {
+    return future;
+  }
+  if (task["enqueued"] == false) {
+    task["enqueued"] = true;
+    __oskel_async_ready.push(task);
+  }
+  return future;
+}
+
+fn __oskel_async_drain() {
+  while (__oskel_async_ready.length > 0) {
+    let task = __oskel_async_ready.shift();
+    task["enqueued"] = false;
+    __oskel_async_step(task);
+  }
+}
+
+fn __oskel_async_awaited(future) {
+  if (future != nil) {
+    __oskel_async_set(future, "handled", true);
+  }
+}
+
+fn __oskel_async_finish() {
+  __oskel_async_drain();
+  for task in __oskel_async_tasks {
+    if (task["waiting"] == true) {
+      let future = task["future"];
+      if (__oskel_async_get(future, "state") == "pending") {
+        panic(error("async deadlock: task '" + str(task["name"]) +
+                   "' is waiting on a pending Future that cannot run"));
+      }
+    }
+  }
+  for future in __oskel_async_rejected {
+    if (__oskel_async_get(future, "handled") != true) {
+      var err = __oskel_async_get(future, "error");
+      if (err == nil) {
+        err = __oskel_async_get(future, "value");
+      }
+      panic(error("async: unhandled rejection: " + str(err)));
+    }
+  }
+}
+
+fn __oskel_async_await(future) {
+  if (future == nil) {
+    panic(error("await expects a Future"));
+  }
+  __oskel_async_set(future, "handled", true);
+  if (__oskel_async_get(future, "state") == "pending") {
+    __oskel_async_spawn(future);
+    __oskel_async_drain();
+  }
+  if (__oskel_async_get(future, "state") == "pending") {
+    panic(error("async deadlock: await on a pending Future that cannot run"));
+  }
+  return future;
+}
+
+fn __oskel_async_yield() {
+  __oskel_async_drain();
+  return nil;
+}
+)OSKEL";
+
 }  // namespace
 
 Compiler::DepthGuard::DepthGuard(const Compiler& compiler) : compiler_(compiler) {
@@ -268,6 +748,9 @@ bool isLogicalAssignOp(Tok op) {
   return op == Tok::AmpAmpEq || op == Tok::PipePipeEq || op == Tok::QuestionQuestionEq;
 }
 
+// `++`/`--` are represented as assignments with an implicit operand of one.
+bool isUpdateOp(Tok op) { return op == Tok::PlusPlus || op == Tok::MinusMinus; }
+
 // The union of two known types (PHASE 6.7.4), used to type `e catch d`: the
 // result is either the operand or the fallback. `any` or an unknown on either
 // side collapses to unknown, which keeps untyped code unchecked. `nil` folds
@@ -389,7 +872,9 @@ int Compiler::allocLocalSlot() {
 int Compiler::declareLocal(const std::string& name, bool isImmutable, const TypeRef& type) {
   int slot = allocLocalSlot();
   Scope& scope = scopes_.back();
-  scope.vars[name] = LocalVar{name, slot, isImmutable, type};
+  LocalVar var{name, slot, isImmutable, type};
+  var.boxed = boxLocals_ && name != "$frame";
+  scope.vars[name] = var;
   return slot;
 }
 
@@ -423,11 +908,11 @@ int Compiler::resolveFromFrame(Bytecode& proto, std::unordered_map<std::string, 
   UpvalDesc descriptor;
   LocalVar local;
   if (resolveLocalIn(parent->scopes, name, local)) {
-    descriptor = UpvalDesc{true, local.slot};
+    descriptor = UpvalDesc{true, local.slot, local.boxed};
   } else {
     int outer = resolveFromFrame(parent->bc, parent->upvalueNames, parent->enclosing, name);
     if (outer < 0) return -1;
-    descriptor = UpvalDesc{false, outer};
+    descriptor = UpvalDesc{false, outer, parent->bc.upvalues[static_cast<size_t>(outer)].boxed};
   }
 
   proto.upvalues.push_back(descriptor);
@@ -505,52 +990,25 @@ bool Compiler::lookupGlobalType(const std::string& name, TypeRef& out) const {
 // is unknown/`any`, when the types match, or when `from` is `int` widening to
 // `float`. `nil` only fits a nullable target. This is the single place the
 // assignment rule lives, shared by declarations, plain assignments and
-// parameters.
-void Compiler::checkAssignable(const TypeRef& from, const TypeRef& to,
-                               const std::string& context, int line, int col) {
-  // Union source (PHASE 6.7.4): every alternative must fit the target, so a
-  // value read out of the union never surprises the destination. Recursing per
-  // member also makes union-to-union fall out for free.
-  if (from.isUnion()) {
-    for (const std::string& member : from.members()) {
-      checkAssignable(TypeRef{member, from.nullable}, to, context, line, col);
-    }
-    return;
-  }
-
-  // Union target: the value may take any alternative, so it fits when it fits
-  // at least one. `nil` fits only when the union is nullable, and a nullable
-  // source needs a nullable target (the `?` of one member does not cover the
-  // whole union), so both are decided before probing.
-  if (to.isUnion()) {
-    if (from.name == "nil") {
-      if (to.nullable) return;
-      fail("cannot assign 'nil' to '" + describeType(to) + "' in " + context +
-               ": a nullable value is not allowed here (add '| nil' or '?')",
-           line, col);
-    }
-    if (from.nullable && !to.nullable) {
-      fail("cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
-               context + ": a nullable value is not allowed here (add '| nil' or '?')",
-           line, col);
-    }
-    TypeRef plain = from;
-    plain.nullable = false;
-    for (const std::string& member : to.members()) {
-      if (assignError(plain, TypeRef{member, false}, context).empty()) return;
-    }
-    fail("cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
-             context,
-         line, col);
-  }
-
+// parameters: it asks `assignError` for the verdict and reports it.
+void Compiler::checkAssignable(const TypeRef& from, const TypeRef& to, const std::string& context,
+                               int line, int col) {
   std::string error = assignError(from, to, context);
   if (!error.empty()) fail(error, line, col);
 }
 
-// The single-assignment rule without the union case, as a message ("" means the
-// assignment is allowed). Kept separate so the union path can probe members
-// without aborting the compilation on the first miss.
+// The hint that turns a rejected nullable value into something actionable: a
+// plain target can name its own nullable spelling, a union cannot, so it offers
+// both. Shared by the `nil` case and the nullable-source case so the two
+// cannot drift apart.
+static std::string nullableHint(const TypeRef& to) {
+  if (to.isUnion()) return "a nullable value is not allowed here (add '| nil' or '?')";
+  return "a nullable value is not allowed here (use '" + to.name + "?')";
+}
+
+// The assignment rule as a message ("" means the assignment is allowed). It
+// covers unions by recursion, so the plain and the union cases are one rule
+// rather than two that can disagree.
 std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
                                   const std::string& context) const {
   if (!to.isPresent() || !from.isPresent()) return "";  // any / unknown
@@ -572,8 +1030,39 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
   // annotation is not written nullable (`native fn free(p: ptr); free(nil);`).
   if (from.name == "nil") {
     if (to.nullable || isPointerTypeName(to.name) || to.isCallback()) return "";
-    return "cannot assign 'nil' to '" + describeType(to) + "' in " + context +
-           ": a nullable value is not allowed here (use '" + to.name + "?')";
+    return "cannot assign 'nil' to '" + describeType(to) + "' in " + context + ": " +
+           nullableHint(to);
+  }
+
+  // A nullable value needs a nullable target, union or not: the `?` of one
+  // alternative does not cover the whole union, so this is decided before the
+  // members are probed.
+  if (from.nullable && !to.nullable) {
+    return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+           context + ": " + nullableHint(to);
+  }
+
+  // Union source (PHASE 6.7.4): every alternative must fit the target, so a
+  // value read out of the union never surprises the destination. The rejection
+  // names the union as a whole: no single member is what the caller wrote.
+  if (from.isUnion()) {
+    for (const std::string& member : from.members()) {
+      if (assignError(TypeRef{member, from.nullable}, to, context).empty()) continue;
+      return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+             context;
+    }
+    return "";
+  }
+
+  // Union target: the value may take any alternative, so it fits when it fits
+  // at least one.
+  if (to.isUnion()) {
+    TypeRef plain = from;
+    plain.nullable = false;
+    for (const std::string& member : to.members()) {
+      if (assignError(plain, TypeRef{member, false}, context).empty()) return "";
+    }
+    return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " + context;
   }
 
   // A Oskel function is the value behind a callback (`fn(int, int): int`): any
@@ -588,14 +1077,7 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
   // -- or an enum and a plain int -- is a mistake the compiler can catch. The
   // value can be turned into an int explicitly with `int(...)`.
   if (isEnumTypeName(from.name) || isEnumTypeName(to.name)) {
-    if (from.name == to.name) {
-      if (from.nullable && !to.nullable) {
-        return "cannot assign '" + describeType(from) + "' to '" + describeType(to) +
-               "' in " + context + ": a nullable value is not allowed here (use '" +
-               to.name + "?')";
-      }
-      return "";
-    }
+    if (from.name == to.name) return "";
     if (isEnumTypeName(from.name) && isEnumTypeName(to.name)) {
       return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
              context + ": different enum types";
@@ -604,16 +1086,7 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
            context + ": an enum value is not an int (convert it explicitly with 'int(...)')";
   }
 
-  if (from.name == to.name) {
-    // Same type; a nullable value does not fit a non-nullable slot unless the
-    // value is provably non-nil (which `from.nullable` already encodes).
-    if (from.nullable && !to.nullable) {
-      return "cannot assign '" + describeType(from) + "' to '" + describeType(to) +
-             "' in " + context + ": a nullable value is not allowed here (use '" +
-             to.name + "?')";
-    }
-    return "";
-  }
+  if (from.name == to.name) return "";
 
   // FFI pointers (PHASE 6.6): a `cstring` is also a `ptr` (upcast to `void*`);
   // the reverse needs an explicit cast, so it is not implicit. A Oskel `string`
@@ -1018,6 +1491,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     type.nullable = literal->value.isNil();
     return type;
   }
+  // `x++`/`++x` yield the target's type: the update adds one to it, so a
+  // numeric target keeps its numeric type.
+  if (const auto* update = std::get_if<AssignExpr>(&expr.node)) {
+    if (isUpdateOp(update->op)) return inferExprType(*update->target);
+  }
   if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
     LocalVar local;
     if (resolveLocal(variable->name, local)) return local.type;
@@ -1045,6 +1523,10 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     inner.nullable = false;
     return inner;
   }
+  // `spawn f()` (PHASE 11.2.2): the factory call yields a Future.
+  if (std::get_if<SpawnExpr>(&expr.node) != nullptr) return TypeRef{"Future", false};
+  // `yield()` (PHASE 11.2.2): the helper returns nil.
+  if (std::get_if<YieldExpr>(&expr.node) != nullptr) return TypeRef{"nil", false};
   // `await f()` (PHASE 11.1): the payload of an async function, recovered from
   // the declaration table. A `Future`-typed operand or an unknown one yields no
   // static type; `compileAwait` is where a non-Future operand is rejected.
@@ -1126,6 +1608,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     }
   }
   return TypeRef{};  // any other shape: unknown, so no check
+}
+
+void Compiler::checkFutureAccess(const Expr& object, int line, int col) const {
+  if (!isFutureType(inferExprType(object))) return;
+  fail("a Future is opaque; use 'await' to read its value", line, col);
 }
 
 // The declared fields of a struct or class, or null when `name` is neither.
@@ -1220,6 +1707,8 @@ void Compiler::resetChunk(const std::string& name) {
   predeclaredFnSlots_.clear();
   inFunction_ = false;
   currentIsAsync_ = false;
+  currentAsyncBody_ = false;
+  asyncPrelude_ = false;
   currentLine_ = 1;
   currentCol_ = 1;
   moduleBody_ = false;
@@ -1245,6 +1734,8 @@ void Compiler::clearSession() {
   nativeSigs_.clear();
   functionReturnTypes_.clear();
   asyncReturnTypes_.clear();
+  asyncPrelude_ = false;
+  asyncPreludeEmitted_ = false;
   functionParams_.clear();
   externSignatures_.clear();
   mustUseGlobals_.clear();
@@ -1278,6 +1769,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // The main chunk uses the global scope: its `let`s are globals, as in the
   // interpreter (and so the REPL keeps definitions between entries).
   scopes_.push_back(Scope{});
+  if (stmtContainsAsync(*program)) compileAsyncPrelude();
   if (const auto* block = std::get_if<BlockStmt>(&program->node)) {
     // Register the struct shapes first so a hoisted function (compiled next)
     // can already build a literal.
@@ -1331,11 +1823,38 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // chunk's proto (PHASE 7f.2).
   flushModuleNativeUses();
 
+  // A script's async tasks run to completion before the process exits, so an
+  // `async fn main` needs no top-level `await` (PHASE 11.2.2). The helpers are
+  // global, so a module may have emitted them for this chunk.
+  if (asyncPrelude_ || asyncPreludeEmitted_) {
+    compileHelperCall(kAsyncFinish, {}, currentLine_, currentCol_);
+  }
   emit(OpCode::HALT);
 
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
+}
+
+void Compiler::compileAsyncPrelude() {
+  asyncPrelude_ = true;
+  if (asyncPreludeEmitted_) return;
+  Parser parser(lex(kAsyncPreludeSource, 1, 1), "<async prelude>");
+  StmtPtr program = parser.parseProgram();
+  const bool savedModuleBody = moduleBody_;
+  moduleBody_ = false;
+  try {
+    if (const auto* block = std::get_if<BlockStmt>(&program->node)) {
+      compileBlockBody(*block);
+    } else {
+      compileStmt(*program);
+    }
+  } catch (...) {
+    moduleBody_ = savedModuleBody;
+    throw;
+  }
+  moduleBody_ = savedModuleBody;
+  asyncPreludeEmitted_ = true;
 }
 
 Bytecode Compiler::compileExpression(const ExprPtr& expr) {
@@ -1446,6 +1965,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
   if (!program) fail("empty program", 1, 1);
 
   scopes_.push_back(Scope{});
+  if (stmtContainsAsync(*program)) compileAsyncPrelude();
   const auto* block = std::get_if<BlockStmt>(&program->node);
   if (!block) {
     compileStmt(*program);
@@ -1574,9 +2094,16 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
           predeclaredLetSlots_[let] = slot;
           // Create the cell before any closure is built: a hoisted function
           // captures the slot while it is still nil, so the cell must already
-          // exist and be the one the later declaration fills in.
+          // exist and be the one the later declaration fills in. A suspending
+          // async body boxes it (PHASE 11.2.3).
           ensureNil();
-          emit(OpCode::DECLLOCAL, nilReg, slot);
+          if (boxLocals_) {
+            int box = emitBoxNew(nilReg, currentLine_, currentCol_);
+            emit(OpCode::DECLLOCAL, box, slot);
+            freeReg();
+          } else {
+            emit(OpCode::DECLLOCAL, nilReg, slot);
+          }
         }
       } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         blockTypes[fn->name] = TypeRef{"function", false};
@@ -1590,7 +2117,13 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
           slot = allocLocalSlot();
           blockSlots[fn->name] = slot;
           ensureNil();
-          emit(OpCode::DECLLOCAL, nilReg, slot);
+          if (boxLocals_) {
+            int box = emitBoxNew(nilReg, currentLine_, currentCol_);
+            emit(OpCode::DECLLOCAL, box, slot);
+            freeReg();
+          } else {
+            emit(OpCode::DECLLOCAL, nilReg, slot);
+          }
         }
         predeclaredFnSlots_[fn] = slot;
       }
@@ -1601,8 +2134,14 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
     // bodies capture the right cells even when the declaration appears later.
     std::unordered_map<std::string, LocalVar> beforeHoisting = scopes_.back().vars;
     for (const auto& [name, slot] : blockSlots) {
-      scopes_.back().vars[name] = LocalVar{name, slot, blockImmutable[name], blockTypes[name],
-                                           blockNatives[name], blockMustUse[name]};
+      LocalVar var{name,
+                   slot,
+                   blockImmutable[name],
+                   blockTypes[name],
+                   blockNatives[name],
+                   blockMustUse[name]};
+      var.boxed = boxLocals_;
+      scopes_.back().vars[name] = var;
     }
     for (const auto& child : block.stmts) {
       if (!child) continue;
@@ -1618,8 +2157,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
       if (!child) continue;
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         int slot = predeclaredFnSlots_[fn];
-        scopes_.back().vars[fn->name] =
-            LocalVar{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
+        LocalVar var{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
+        var.boxed = boxLocals_;
+        scopes_.back().vars[fn->name] = var;
       }
     }
   } else if (hasHoistedFunction) {
@@ -1751,25 +2291,47 @@ void Compiler::compileLet(const LetStmt& s) {
     auto predeclared = predeclaredLetSlots_.find(&s);
     if (predeclared != predeclaredLetSlots_.end()) {
       int slot = predeclared->second;
-      emit(OpCode::SETLOCAL, reg, slot);
-      scopes_.back().vars[s.name] = LocalVar{s.name, slot, s.kind != Tok::Var, declared};
+      if (boxLocals_) {
+        emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
+      } else {
+        emit(OpCode::SETLOCAL, reg, slot);
+      }
+      LocalVar var{s.name, slot, s.kind != Tok::Var, declared};
+      var.boxed = boxLocals_;
+      scopes_.back().vars[s.name] = var;
     } else if (s.kind == Tok::Var) {
       // `var` redeclares a binding only when it already exists in the *current*
       // scope. A declaration in a nested block shadows an enclosing binding by
       // creating a new cell.
       auto existing = scopes_.back().vars.find(s.name);
       if (existing != scopes_.back().vars.end()) {
-        emit(OpCode::SETLOCAL, reg, existing->second.slot);
+        if (existing->second.boxed) {
+          emitBoxedLocalWrite(existing->second.slot, reg, currentLine_, currentCol_);
+        } else {
+          emit(OpCode::SETLOCAL, reg, existing->second.slot);
+        }
         existing->second.type = declared;
       } else {
         int slot = declareLocal(s.name, false, declared);
-        emit(OpCode::DECLLOCAL, reg, slot);
+        if (boxLocals_) {
+          int box = emitBoxNew(reg, currentLine_, currentCol_);
+          emit(OpCode::DECLLOCAL, box, slot);
+          freeReg();
+        } else {
+          emit(OpCode::DECLLOCAL, reg, slot);
+        }
       }
     } else {
       // Nested block: frame-local variable. The declaration happens after the
       // initializer is compiled.
       int slot = declareLocal(s.name, s.kind != Tok::Var, declared);
-      emit(OpCode::DECLLOCAL, reg, slot);
+      if (boxLocals_) {
+        int box = emitBoxNew(reg, currentLine_, currentCol_);
+        emit(OpCode::DECLLOCAL, box, slot);
+        freeReg();
+      } else {
+        emit(OpCode::DECLLOCAL, reg, slot);
+      }
     }
   }
   freeReg();
@@ -1967,6 +2529,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
 // with '_' are exported.
 void Compiler::compileModuleBody(const StmtPtr& program) {
   pushScope();
+  if (program && stmtContainsAsync(*program)) compileAsyncPrelude();
 
   if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
     // Top-level names of the module shadow a bare enum member, exactly as they
@@ -2099,15 +2662,28 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
     names = module.symbols;
   } else {
     names = import.names;
-    // Validate that every selected name is actually exported. An enum is a
-    // compile-time export too, even though it has no table entry.
+    // An interface is a compile-time export too, but it has no table entry:
+    // the parser already made its name visible and the compiler must not emit
+    // a binding for it.
+    std::unordered_set<std::string> interfaces;
+    if (interfaceScanner_) {
+      for (const auto& entry : interfaceScanner_(import.module)) {
+        interfaces.insert(entry.first);
+      }
+    }
     for (const std::string& name : names) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
-      if (!isValue && module.enums.find(name) == module.enums.end()) {
+      if (!isValue && module.enums.find(name) == module.enums.end() &&
+          interfaces.find(name) == interfaces.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }
+    names.erase(std::remove_if(names.begin(), names.end(),
+                               [&](const std::string& name) {
+                                 return interfaces.find(name) != interfaces.end();
+                               }),
+                names.end());
   }
   compileNameImport(module, names, line, col);
 }
@@ -2514,9 +3090,14 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     // error).
     bc_.nativeFns.push_back(fn.name);
     emit(OpCode::GETGLOBAL, reg, addString(fn.name));
+  } else if (fn.isAsync) {
+    int factory = compileAsyncFunctionValue(fn.name, fn.params, fn.body, line, col, fn.returnType,
+                                            std::string());
+    emit(OpCode::MOVE, reg, factory);
+    freeReg();
   } else {
     int child = compileFunctionProto(fn.name, fn.params, fn.body, line, col, fn.returnType,
-                                     std::string(), fn.isAsync);
+                                     std::string(), false);
     emit(OpCode::CLOSURE, reg, child);
   }
 
@@ -2577,18 +3158,33 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     auto predeclared = predeclaredFnSlots_.find(&fn);
     if (predeclared != predeclaredFnSlots_.end()) {
       int slot = predeclared->second;
-      emit(OpCode::SETLOCAL, reg, slot);
-      scopes_.back().vars[fn.name] =
-          LocalVar{fn.name, slot, false, TypeRef{"function", false}, fn.isNative, fn.mustUse};
+      if (boxLocals_) {
+        emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
+      } else {
+        emit(OpCode::SETLOCAL, reg, slot);
+      }
+      LocalVar var{fn.name, slot, false, TypeRef{"function", false}, fn.isNative, fn.mustUse};
+      var.boxed = boxLocals_;
+      scopes_.back().vars[fn.name] = var;
     } else {
       auto existing = scopes_.back().vars.find(fn.name);
       if (existing != scopes_.back().vars.end()) {
-        emit(OpCode::SETLOCAL, reg, existing->second.slot);
+        if (existing->second.boxed) {
+          emitBoxedLocalWrite(existing->second.slot, reg, currentLine_, currentCol_);
+        } else {
+          emit(OpCode::SETLOCAL, reg, existing->second.slot);
+        }
         existing->second.isNative = fn.isNative;
         existing->second.isMustUse = fn.mustUse;
       } else {
         int slot = declareLocal(fn.name, false, TypeRef{"function", false});
-        emit(OpCode::DECLLOCAL, reg, slot);
+        if (boxLocals_) {
+          int box = emitBoxNew(reg, currentLine_, currentCol_);
+          emit(OpCode::DECLLOCAL, box, slot);
+          freeReg();
+        } else {
+          emit(OpCode::DECLLOCAL, reg, slot);
+        }
         scopes_.back().vars[fn.name].isNative = fn.isNative;
         scopes_.back().vars[fn.name].isMustUse = fn.mustUse;
       }
@@ -2992,7 +3588,7 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
   // An `async fn` returns a future, not the payload: wrap the value after the
   // deferred blocks so they cannot change what the future carries. The wrap is
   // ordinary map construction, so the VM, AOT and WASM agree by construction.
-  if (currentIsAsync_) reg = compileMakeFuture(reg, currentLine_, currentCol_);
+  if (currentAsyncBody_) reg = compileMakeStatus("done", reg, currentLine_, currentCol_);
   // A `return` at the top level of a function body is followed by the
   // implicit epilogue emitted in `compileFunctionProto`. Skipping the second
   // RETURN when the last instruction already returns keeps the frame stack
@@ -3004,10 +3600,10 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
   freeReg();
 }
 
-int Compiler::compileFunctionProto(const std::string& name,
-                                   const std::vector<Param>& params, const StmtPtr& body,
-                                   int line, int col, const TypeRef& returnType,
-                                   const std::string& ownerClass, bool isAsync) {
+int Compiler::compileFunctionProto(const std::string& name, const std::vector<Param>& params,
+                                   const StmtPtr& body, int line, int col,
+                                   const TypeRef& returnType, const std::string& ownerClass,
+                                   bool isAsync, bool asyncBody) {
   // Save the parent chunk and its compilation state. Functions are compiled
   // into their own proto with fresh registers, locals, scopes and loops.
   Bytecode parent = std::move(bc_);
@@ -3024,6 +3620,11 @@ int Compiler::compileFunctionProto(const std::string& name,
   const bool parentInFunction = inFunction_;
   const TypeRef parentReturnType = currentReturnType_;
   const bool parentIsAsync = currentIsAsync_;
+  const bool parentAsyncBody = currentAsyncBody_;
+  const bool parentBoxLocals = boxLocals_;
+  std::vector<AsyncSuspendPoint> parentSuspendPoints = std::move(suspendPoints_);
+  const int parentAsyncScratchBase = asyncScratchBase_;
+  const int parentAsyncBodyStart = asyncBodyStart_;
   const std::string parentOwnerClass = std::move(currentOwnerClass_);
 
   bc_ = Bytecode{};
@@ -3044,6 +3645,10 @@ int Compiler::compileFunctionProto(const std::string& name,
   // to this function, so any outer `defer` context must not reject it.
   deferStack_.clear();
   inFunction_ = true;
+  boxLocals_ = false;
+  suspendPoints_.clear();
+  asyncScratchBase_ = 0;
+  asyncBodyStart_ = 0;
 
   // The child frame keeps the parent's state alive so nested closures can
   // resolve and re-export upvalues through it (see `resolveFromFrame`). A
@@ -3064,6 +3669,12 @@ int Compiler::compileFunctionProto(const std::string& name,
   saved.enclosing = funcStack_.empty() ? nullptr : &funcStack_.back();
   funcStack_.push_back(std::move(saved));
 
+  // A body that can suspend boxes its locals and splits at every `await` or
+  // `yield` (PHASE 11.2.3). A body with no suspension keeps the plain lowering,
+  // so a simple `async fn` is unchanged. The flag is set before the parameters
+  // are declared, so their `LocalVar` records the box.
+  boxLocals_ = asyncBody && body && stmtContainsSuspension(*body);
+
   // The function body lives in the parameter scope; it is not a nested block.
   pushScope();
   for (const Param& param : params) {
@@ -3074,15 +3685,38 @@ int Compiler::compileFunctionProto(const std::string& name,
   }
   currentReturnType_ = returnType;
   currentIsAsync_ = isAsync;
+  currentAsyncBody_ = asyncBody;
   currentOwnerClass_ = ownerClass;
 
   // Incoming arguments already sit in R0 .. R(n-1), so the prologue only has
-  // to box each one into its cell. Afterwards the registers are reusable.
+  // to box each one into its cell. Afterwards the registers are reusable. A
+  // suspending body boxes the parameter in a one-element array so a closure
+  // created before an `await` keeps sharing the binding after it; `$frame` is
+  // the step's own parameter and stays a plain value.
   for (size_t i = 0; i < params.size(); ++i) {
-    emit(OpCode::DECLLOCAL, static_cast<int>(i), static_cast<int>(i));
+    if (boxLocals_ && params[i].name != "$frame") {
+      const int savedNext = nextReg_;
+      nextReg_ = bc_.numParams;  // temporaries must not clobber the arguments
+      int box = emitBoxNew(static_cast<int>(i), line, col);
+      emit(OpCode::DECLLOCAL, box, static_cast<int>(i));
+      freeReg();
+      nextReg_ = savedNext;
+    } else {
+      emit(OpCode::DECLLOCAL, static_cast<int>(i), static_cast<int>(i));
+    }
   }
-  maxReg_ = bc_.numParams;
+  maxReg_ = std::max(maxReg_, bc_.numParams);
   nextReg_ = 0;
+
+  // Reserve the scratch window the splitter uses and jump over the body to the
+  // resume dispatch, which is emitted once every suspension point is known.
+  int dispatchJump = -1;
+  if (boxLocals_) {
+    asyncScratchBase_ = nextReg_;
+    for (int i = 0; i < kAsyncScratchCount; ++i) allocReg();
+    dispatchJump = emitJump(OpCode::JMP);
+    asyncBodyStart_ = currentOffset();
+  }
 
   if (!body) {
     fail("internal compiler error: function body is missing", line, col);
@@ -3101,8 +3735,13 @@ int Compiler::compileFunctionProto(const std::string& name,
   // Falling off the end of a function returns nil, like the interpreter.
   int nilReg = allocReg();
   emit(OpCode::LOADK, nilReg, addConstant(Value()));
-  if (currentIsAsync_) nilReg = compileMakeFuture(nilReg, line, col);
+  if (currentAsyncBody_) nilReg = compileMakeStatus("done", nilReg, line, col);
   emit(OpCode::RETURN, nilReg);
+
+  if (boxLocals_) {
+    patchJump(dispatchJump, currentOffset());
+    emitAsyncDispatch(line, col);
+  }
 
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
@@ -3126,11 +3765,132 @@ int Compiler::compileFunctionProto(const std::string& name,
   inFunction_ = savedParent.inFunction;
   currentReturnType_ = parentReturnType;
   currentIsAsync_ = parentIsAsync;
+  currentAsyncBody_ = parentAsyncBody;
+  boxLocals_ = parentBoxLocals;
+  suspendPoints_ = std::move(parentSuspendPoints);
+  asyncScratchBase_ = parentAsyncScratchBase;
+  asyncBodyStart_ = parentAsyncBodyStart;
   currentOwnerClass_ = std::move(parentOwnerClass);
 
   int index = static_cast<int>(bc_.children.size());
   bc_.children.push_back(std::make_shared<Bytecode>(std::move(proto)));
   return index;
+}
+
+int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vector<Param>& params,
+                                        const StmtPtr& body, int line, int col,
+                                        const TypeRef& returnType, const std::string& ownerClass) {
+  auto literal = [&](Value value) { return makeExpr(LiteralExpr{std::move(value)}, line, col); };
+  auto variable = [&](const std::string& var) { return makeExpr(VariableExpr{var}, line, col); };
+  auto entry = [](const std::string& key, ExprPtr value) {
+    return MapEntry{key, nullptr, std::move(value)};
+  };
+
+  // The step function takes the task frame as its only parameter and binds the
+  // declared parameters from `frame.args`. The rest of the body is unchanged,
+  // so parameter access, closures and nested functions keep their normal
+  // lowering.
+  std::vector<StmtPtr> bodyStatements;
+  for (size_t i = 0; i < params.size(); ++i) {
+    const Param& param = params[i];
+    ExprPtr args = makeExpr(IndexExpr{variable("$frame"), literal(Value("args"))}, line, col);
+    ExprPtr value =
+        makeExpr(IndexExpr{std::move(args), literal(Value(static_cast<int64_t>(i)))}, line, col);
+    TypeRef type = param.variadic ? TypeRef{"array", false} : param.type;
+    bodyStatements.push_back(
+        makeStmt(LetStmt{param.name, type, std::move(value), Tok::Let}, line, col));
+  }
+  if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
+    for (const StmtPtr& statement : block->stmts) bodyStatements.push_back(statement);
+  } else {
+    bodyStatements.push_back(body);
+  }
+  StmtPtr stepBody = makeStmt(BlockStmt{std::move(bodyStatements)}, line, col);
+  std::vector<Param> frameParam{Param{"$frame", TypeRef{}, false}};
+  int stepChild = compileFunctionProto(name + "$step", frameParam, stepBody, line, col, returnType,
+                                       ownerClass, false, true);
+
+  int stepReg = allocReg();
+  emit(OpCode::CLOSURE, stepReg, stepChild);
+  int stepSlot = declareLocal("$asyncStep", false, TypeRef{"function", false});
+  emit(OpCode::DECLLOCAL, stepReg, stepSlot);
+  freeReg();
+
+  // The factory is what the function name binds to. It builds the pending
+  // future and the task frame and returns the future without running the body.
+  std::vector<MapEntry> futureEntries;
+  futureEntries.push_back(entry("$future", literal(Value(true))));
+  futureEntries.push_back(entry("$state", literal(Value(std::string("pending")))));
+  futureEntries.push_back(entry("$value", literal(Value())));
+  futureEntries.push_back(entry("$error", literal(Value())));
+  futureEntries.push_back(entry("$waiters", makeExpr(ArrayExpr{}, line, col)));
+  futureEntries.push_back(entry("$handled", literal(Value(false))));
+
+  std::vector<ExprPtr> args;
+  for (const Param& param : params) args.push_back(variable(param.name));
+  std::vector<MapEntry> taskEntries;
+  taskEntries.push_back(entry("future", variable("$future")));
+  taskEntries.push_back(entry("name", literal(Value(name))));
+  taskEntries.push_back(entry("id", literal(Value(static_cast<int64_t>(0)))));
+  taskEntries.push_back(entry("step", variable("$asyncStep")));
+  taskEntries.push_back(entry("pc", literal(Value(static_cast<int64_t>(0)))));
+  taskEntries.push_back(entry("args", makeExpr(ArrayExpr{std::move(args)}, line, col)));
+  taskEntries.push_back(entry("regs", makeExpr(ArrayExpr{}, line, col)));
+  taskEntries.push_back(entry("locals", makeExpr(ArrayExpr{}, line, col)));
+  taskEntries.push_back(entry("done", literal(Value(false))));
+  taskEntries.push_back(entry("enqueued", literal(Value(false))));
+  taskEntries.push_back(entry("running", literal(Value(false))));
+  taskEntries.push_back(entry("waiting", literal(Value(false))));
+
+  std::vector<StmtPtr> factoryStatements;
+  factoryStatements.push_back(
+      makeStmt(LetStmt{"$future", TypeRef{}, makeExpr(MapExpr{std::move(futureEntries)}, line, col),
+                       Tok::Let},
+               line, col));
+  factoryStatements.push_back(makeStmt(
+      LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col), Tok::Let},
+      line, col));
+  ExprPtr taskId =
+      makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
+  factoryStatements.push_back(makeStmt(
+      ExprStmt{makeExpr(
+          AssignExpr{std::move(taskId), Tok::Eq, variable("__oskel_async_next_id"), line, col},
+          line, col)},
+      line, col));
+  ExprPtr nextId = makeExpr(BinaryExpr{variable("__oskel_async_next_id"), Tok::Plus,
+                                       literal(Value(static_cast<int64_t>(1))), line, col},
+                            line, col);
+  factoryStatements.push_back(makeStmt(
+      ExprStmt{makeExpr(
+          AssignExpr{variable("__oskel_async_next_id"), Tok::Eq, std::move(nextId), line, col},
+          line, col)},
+      line, col));
+  ExprPtr trackTask =
+      makeExpr(MemberExpr{variable("__oskel_async_tasks"), "push", false}, line, col);
+  factoryStatements.push_back(
+      makeStmt(ExprStmt{makeExpr(CallExpr{std::move(trackTask), {variable("$task")}}, line, col)},
+               line, col));
+  ExprPtr target =
+      makeExpr(IndexExpr{variable("$future"), literal(Value(std::string("$task")))}, line, col);
+  factoryStatements.push_back(makeStmt(
+      ExprStmt{makeExpr(AssignExpr{std::move(target), Tok::Eq, variable("$task"), line, col}, line,
+                        col)},
+      line, col));
+  ExprPtr setClass = makeExpr(CallExpr{variable("$setClass"),
+                                       {variable("$future"), literal(Value(std::string("Future"))),
+                                        makeExpr(MapExpr{}, line, col)}},
+                              line, col);
+  factoryStatements.push_back(makeStmt(ExprStmt{std::move(setClass)}, line, col));
+  ExprPtr spawnCall = makeExpr(CallExpr{variable(kAsyncSpawn), {variable("$future")}}, line, col);
+  factoryStatements.push_back(makeStmt(ExprStmt{std::move(spawnCall)}, line, col));
+  factoryStatements.push_back(makeStmt(ReturnStmt{variable("$future")}, line, col));
+  StmtPtr factoryBody = makeStmt(BlockStmt{std::move(factoryStatements)}, line, col);
+  int factoryChild = compileFunctionProto(name, params, factoryBody, line, col,
+                                          TypeRef{"Future", false}, ownerClass, false, false);
+
+  int factoryReg = allocReg();
+  emit(OpCode::CLOSURE, factoryReg, factoryChild);
+  return factoryReg;
 }
 
 int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
@@ -3148,9 +3908,13 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // copied: `compileFunctionProto` moves `currentOwnerClass_` into its saved
   // frame, which would dangle a reference into it.
   const std::string owner = lambda.ownerClass.empty() ? currentOwnerClass_ : lambda.ownerClass;
-  int child = compileFunctionProto(lambda.name.empty() ? "<anonymous>" : lambda.name, lambda.params,
-                                   lambda.body, line, col, lambda.returnType, owner,
-                                   lambda.isAsync);
+  const std::string name = lambda.name.empty() ? "<anonymous>" : lambda.name;
+  if (lambda.isAsync) {
+    return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
+                                     owner);
+  }
+  int child = compileFunctionProto(name, lambda.params, lambda.body, line, col, lambda.returnType,
+                                   owner, false);
   int reg = allocReg();
   emit(OpCode::CLOSURE, reg, child);
   return reg;
@@ -3266,6 +4030,7 @@ void Compiler::compileFor(const ForStmt& s) {
 }
 
 void Compiler::compileForIn(const ForInStmt& s) {
+  checkFutureAccess(*s.iterable, s.iterable->line, s.iterable->col);
   // Evaluate the iterable once. The cursor starts as nil, which tells ITER to
   // initialize it from the iterable on the first call (0 for arrays, strings
   // and maps; the start bound for ranges).
@@ -3292,14 +4057,26 @@ void Compiler::compileForIn(const ForInStmt& s) {
   // the body capture the value of their own iteration (interpreter parity).
   pushScope();
   int slot = declareLocal(s.var, false);
-  emit(OpCode::DECLLOCAL, item, slot);
+  if (boxLocals_) {
+    int box = emitBoxNew(item, currentLine_, currentCol_);
+    emit(OpCode::DECLLOCAL, box, slot);
+    freeReg();
+  } else {
+    emit(OpCode::DECLLOCAL, item, slot);
+  }
 
   // `for k, v in map`: the second variable holds the value that ITER produced
   // alongside the key (a non-map iterable makes ITER raise with a message that
   // points at the loop).
   if (!s.valueVar.empty()) {
     int valueSlot = declareLocal(s.valueVar, false);
-    emit(OpCode::DECLLOCAL, value, valueSlot);
+    if (boxLocals_) {
+      int box = emitBoxNew(value, currentLine_, currentCol_);
+      emit(OpCode::DECLLOCAL, box, valueSlot);
+      freeReg();
+    } else {
+      emit(OpCode::DECLLOCAL, value, valueSlot);
+    }
   }
 
   loops_.push_back(Loop{});
@@ -3602,11 +4379,28 @@ int Compiler::compileVariable(const std::string& name) {
   // for the lowerer to count.
   if (nativeSigFor(name) != nullptr) recordNativeUse(name);
   if (resolveLocal(name, local)) {
-    emit(OpCode::GETLOCAL, reg, local.slot);
+    if (local.boxed) {
+      int box = allocReg();
+      emit(OpCode::GETLOCAL, box, local.slot);
+      int zero = emitZeroReg();
+      emit(OpCode::GETTABLE, reg, box, zero);
+      freeReg(2);
+    } else {
+      emit(OpCode::GETLOCAL, reg, local.slot);
+    }
   } else if (int upvalue = resolveUpvalue(name); upvalue >= 0) {
     // Captured by an enclosing function: a shared cell reached through the
-    // closure's upvalue list (PHASE 6b).
-    emit(OpCode::GETUPVAL, reg, upvalue);
+    // closure's upvalue list (PHASE 6b). A boxed capture is read through its
+    // one-element array (PHASE 11.2.3).
+    if (bc_.upvalues[static_cast<size_t>(upvalue)].boxed) {
+      int box = allocReg();
+      emit(OpCode::GETUPVAL, box, upvalue);
+      int zero = emitZeroReg();
+      emit(OpCode::GETTABLE, reg, box, zero);
+      freeReg(2);
+    } else {
+      emit(OpCode::GETUPVAL, reg, upvalue);
+    }
   } else {
     emit(OpCode::GETGLOBAL, reg, addString(importBindingName(name)));
   }
@@ -3704,6 +4498,55 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       fail("cannot assign to immutable variable '" + name + "'", line, col);
     }
 
+    // A local of a suspending async body, and an upvalue that captures one, is
+    // a box (a one-element array); the read and the write go through it
+    // (PHASE 11.2.3).
+    const bool localBoxed = isLocal && local.boxed;
+    const bool upvalueBoxed =
+        upvalueSlot >= 0 && bc_.upvalues[static_cast<size_t>(upvalueSlot)].boxed;
+    auto readTarget = [&](int dest) {
+      if (isLocal) {
+        if (localBoxed) {
+          int box = allocReg();
+          emit(OpCode::GETLOCAL, box, local.slot);
+          int zero = emitZeroReg();
+          emit(OpCode::GETTABLE, dest, box, zero);
+          freeReg(2);
+        } else {
+          emit(OpCode::GETLOCAL, dest, local.slot);
+        }
+      } else if (upvalueSlot >= 0) {
+        if (upvalueBoxed) {
+          int box = allocReg();
+          emit(OpCode::GETUPVAL, box, upvalueSlot);
+          int zero = emitZeroReg();
+          emit(OpCode::GETTABLE, dest, box, zero);
+          freeReg(2);
+        } else {
+          emit(OpCode::GETUPVAL, dest, upvalueSlot);
+        }
+      } else {
+        emit(OpCode::GETGLOBAL, dest, addString(importBindingName(name)));
+      }
+    };
+    auto writeTarget = [&](int value) {
+      if (isLocal) {
+        if (localBoxed) {
+          emitBoxedLocalWrite(local.slot, value, line, col);
+        } else {
+          emit(OpCode::SETLOCAL, value, local.slot);
+        }
+      } else if (upvalueSlot >= 0) {
+        if (upvalueBoxed) {
+          emitBoxedUpvalueWrite(upvalueSlot, value, line, col);
+        } else {
+          emit(OpCode::SETUPVAL, value, upvalueSlot);
+        }
+      } else {
+        emitAssignGlobal(value, importBindingName(name));
+      }
+    };
+
     // Type check (PHASE 6.5): a plain assignment must respect the binding's
     // declared or inferred type. Compound assignments (+=, ...) are left alone
     // because their result type is not tracked statically.
@@ -3730,36 +4573,35 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
 
     if (assign.op == Tok::Eq) {
       int value = compileExpr(*assign.value);
-      if (isLocal) {
-        emit(OpCode::SETLOCAL, value, local.slot);
-      } else if (upvalueSlot >= 0) {
-        emit(OpCode::SETUPVAL, value, upvalueSlot);
-      } else {
-        emitAssignGlobal(value, importBindingName(name));
-      }
+      writeTarget(value);
       return value;
+    }
+
+    if (isUpdateOp(assign.op)) {
+      // Read the target once, keep the old value for a postfix update, then
+      // add/subtract one and write it back. The expression yields the old
+      // value for `x++` and the new one for `++x`.
+      int result = -1;
+      if (assign.postfix) result = allocReg();
+      int current = allocReg();
+      readTarget(current);
+      if (assign.postfix) emit(OpCode::MOVE, result, current);
+      int one = allocReg();
+      emit(OpCode::LOADK, one, addConstant(Value(static_cast<std::int64_t>(1))));
+      emit(assign.op == Tok::PlusPlus ? OpCode::ADD : OpCode::SUB, current, current, one);
+      freeReg();
+      writeTarget(current);
+      if (!assign.postfix) return current;
+      freeReg();
+      return result;
     }
 
     // `&&=`, `||=` and `??=`: the target is read once and written back only
     // when the operator does not short-circuit (see compileLogicalAssign).
     if (isLogicalAssignOp(assign.op)) {
       int current = allocReg();
-      if (isLocal) {
-        emit(OpCode::GETLOCAL, current, local.slot);
-      } else if (upvalueSlot >= 0) {
-        emit(OpCode::GETUPVAL, current, upvalueSlot);
-      } else {
-        emit(OpCode::GETGLOBAL, current, addString(importBindingName(name)));
-      }
-      return compileLogicalAssign(assign, current, [&] {
-        if (isLocal) {
-          emit(OpCode::SETLOCAL, current, local.slot);
-        } else if (upvalueSlot >= 0) {
-          emit(OpCode::SETUPVAL, current, upvalueSlot);
-        } else {
-          emitAssignGlobal(current, importBindingName(name));
-        }
-      });
+      readTarget(current);
+      return compileLogicalAssign(assign, current, [&] { writeTarget(current); });
     }
 
     OpCode op;
@@ -3768,24 +4610,12 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     }
 
     int current = allocReg();
-    if (isLocal) {
-      emit(OpCode::GETLOCAL, current, local.slot);
-    } else if (upvalueSlot >= 0) {
-      emit(OpCode::GETUPVAL, current, upvalueSlot);
-    } else {
-      emit(OpCode::GETGLOBAL, current, addString(importBindingName(name)));
-    }
+    readTarget(current);
     int right = compileExpr(*assign.value);
     emit(op, current, current, right);
     freeReg();
 
-    if (isLocal) {
-      emit(OpCode::SETLOCAL, current, local.slot);
-    } else if (upvalueSlot >= 0) {
-      emit(OpCode::SETUPVAL, current, upvalueSlot);
-    } else {
-      emitAssignGlobal(current, importBindingName(name));
-    }
+    writeTarget(current);
     return current;
   }
 
@@ -3796,9 +4626,11 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
   int object = 0;
   int key = 0;
   if (const auto* index = std::get_if<IndexExpr>(&assign.target->node)) {
+    checkFutureAccess(*index->object, assign.target->line, assign.target->col);
     object = compileExpr(*index->object);
     key = compileExpr(*index->index);
   } else if (const auto* member = std::get_if<MemberExpr>(&assign.target->node)) {
+    checkFutureAccess(*member->object, assign.target->line, assign.target->col);
     checkFieldAssign(*member, assign);
     // A compound assignment reads the member first; record the name for the
     // WASM backend's method reachability analysis (PHASE 9.4).
@@ -3813,6 +4645,24 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     int value = compileExpr(*assign.value);
     emit(OpCode::SETTABLE, value, object, key);
     emit(OpCode::MOVE, object, value);
+    freeReg(nextReg_ - object - 1);
+    return object;
+  }
+
+  if (isUpdateOp(assign.op)) {
+    // The receiver and key were evaluated once above. Read the element once,
+    // preserve the old value for a postfix update, then store the new one.
+    int result = -1;
+    if (assign.postfix) result = allocReg();
+    int current = allocReg();
+    emit(OpCode::GETTABLE, current, object, key);
+    if (assign.postfix) emit(OpCode::MOVE, result, current);
+    int one = allocReg();
+    emit(OpCode::LOADK, one, addConstant(Value(static_cast<std::int64_t>(1))));
+    emit(assign.op == Tok::PlusPlus ? OpCode::ADD : OpCode::SUB, current, current, one);
+    freeReg();
+    emit(OpCode::SETTABLE, current, object, key);
+    emit(OpCode::MOVE, object, assign.postfix ? result : current);
     freeReg(nextReg_ - object - 1);
     return object;
   }
@@ -3916,7 +4766,10 @@ int Compiler::compileTry(const TryExpr& node, int line, int col) {
   // Leaving the function exits every scope in it, so every deferred block runs
   // (LIFO) before the RETURN, exactly as for an explicit `return`.
   emitDeferredBlocks(1);
-  emit(OpCode::RETURN, result);
+  // The error path leaves an async step too, so it must return the scheduler
+  // status rather than the raw value (PHASE 11.2.3).
+  int status = currentAsyncBody_ ? compileMakeStatus("done", result, line, col) : result;
+  emit(OpCode::RETURN, status);
   patchJump(skip, currentOffset());
   lastWasConditionalReturn_ = true;
   return result;
@@ -4080,32 +4933,75 @@ int Compiler::compileSlice(const SliceExpr& slice, int line, int col) {
   return object;
 }
 
-// Builds the map an `async fn` returns. A future is deliberately a plain map:
-// the VM, the AOT backend and the WASM backend all already construct and read
-// maps, so async needs no runtime tag, no builtin and no opcode. The keys are
-// the private protocol `await` reads (`state`, `value`, `error`); user code can
-// see them, but the type checker keeps a `Future` away from ordinary map code.
-int Compiler::compileMakeFuture(int value, int line, int col) {
+// ------------------------------------------------------------------- boxes
+
+int Compiler::emitZeroReg() {
+  int reg = allocReg();
+  emit(OpCode::LOADK, reg, addConstant(Value(static_cast<std::int64_t>(0))));
+  return reg;
+}
+
+int Compiler::emitBoxNew(int value, int line, int col) {
+  currentLine_ = line;
+  currentCol_ = col;
+  int box = allocReg();
+  emit(OpCode::NEWTABLE, box, 1, 0);
+  int zero = emitZeroReg();
+  emit(OpCode::SETTABLE, value, box, zero);
+  freeReg();
+  return box;
+}
+
+void Compiler::emitBoxedLocalWrite(int slot, int value, int line, int col) {
+  currentLine_ = line;
+  currentCol_ = col;
+  int box = allocReg();
+  emit(OpCode::GETLOCAL, box, slot);
+  int zero = emitZeroReg();
+  emit(OpCode::SETTABLE, value, box, zero);
+  freeReg(2);
+}
+
+void Compiler::emitBoxedUpvalueWrite(int index, int value, int line, int col) {
+  currentLine_ = line;
+  currentCol_ = col;
+  int box = allocReg();
+  emit(OpCode::GETUPVAL, box, index);
+  int zero = emitZeroReg();
+  emit(OpCode::SETTABLE, value, box, zero);
+  freeReg(2);
+}
+
+int Compiler::asyncFrameSlot(int line, int col) {
+  LocalVar local;
+  if (!resolveLocal("$frame", local)) {
+    fail("internal compiler error: async step has no $frame", line, col);
+  }
+  return local.slot;
+}
+
+// Builds the status map a generated async step returns to the scheduler
+// (PHASE 11.2.2). It is an ordinary map, so the VM, AOT and WASM share it.
+int Compiler::compileMakeStatus(const std::string& kind, int value, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   int map = allocReg();
   emit(OpCode::NEWTABLE, map, 0, 1);
-  int state = allocReg();
-  emit(OpCode::LOADK, state, addConstant(Value("fulfilled")));
-  emit(OpCode::SETTABLE, state, map, -addString("state") - 1);
+  int kindReg = allocReg();
+  emit(OpCode::LOADK, kindReg, addConstant(Value(kind)));
+  emit(OpCode::SETTABLE, kindReg, map, -addString("kind") - 1);
   freeReg();
   emit(OpCode::SETTABLE, value, map, -addString("value") - 1);
-  int nil = allocReg();
-  emit(OpCode::LOADK, nil, addConstant(Value()));
-  emit(OpCode::SETTABLE, nil, map, -addString("error") - 1);
-  freeReg();
   return map;
 }
 
-// `await expr` (PHASE 11.1): read the future's state and yield its payload, or
-// raise the carried error. Every path is an existing opcode or a `panic` call,
-// so the three engines behave identically. A pending future has no scheduler in
-// this phase; it is a runtime error rather than a silent nil.
+// `await expr` (PHASE 11.1/11.2.2/11.2.3): read the future's state and yield
+// its payload, or raise the carried error. At the top level a pending future
+// is handed to the scheduler, which runs ready tasks until the future settles
+// (the chunk is not a task, so it cannot suspend). Inside an async body that
+// can suspend, the pending path spills the frame and returns a `suspended`
+// status; the dispatch resumes it with the settled value. Every path is an
+// existing opcode or a helper call, so the three engines behave identically.
 int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   TypeRef operandType = inferExprType(*awaited.operand);
   if (operandType.isPresent() && operandType.name != "Future" && operandType.name != "any") {
@@ -4114,38 +5010,214 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   int future = compileExpr(*awaited.operand);
+  compileHelperCall(kAsyncAwaited, {future}, line, col);
   // The operand's own register is the result, like `a!!`: the caller (a call
   // argument list, an assignment) expects the expression to leave its value in
   // the register it reserved, and reusing it keeps the arguments contiguous.
+
+  if (currentAsyncBody_) {
+    int state = allocReg();
+    int fulfilled = allocReg();
+    emit(OpCode::LOADK, fulfilled, addConstant(Value("fulfilled")));
+    int isFulfilled = allocReg();
+    int rejected = allocReg();
+    emit(OpCode::LOADK, rejected, addConstant(Value("rejected")));
+    int isRejected = allocReg();
+    emit(OpCode::GETTABLE, state, future, -addString("$state") - 1);
+    emit(OpCode::EQ, isFulfilled, state, fulfilled);
+    emit(OpCode::EQ, isRejected, state, rejected);
+    int toFulfilled = emitJump(OpCode::JMP_IF_TRUE, isFulfilled);
+    int toRejected = emitJump(OpCode::JMP_IF_TRUE, isRejected);
+    int point = emitSuspend(future, future, false, line, col);
+    patchJump(toFulfilled, currentOffset());
+    // The map is dead on this path after the read, so the payload replaces it
+    // in place; the rejected path below still sees the map.
+    emit(OpCode::GETTABLE, future, future, -addString("$value") - 1);
+    int endJump = emitJump(OpCode::JMP);
+    patchJump(toRejected, currentOffset());
+    int error = allocReg();
+    emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
+    emit(OpCode::LOADK, future, addConstant(Value()));
+    compileHelperCall("panic", {error}, line, col);
+    freeReg();
+    const int end = currentOffset();
+    patchJump(endJump, end);
+    suspendPoints_[static_cast<size_t>(point)].resumeOffset = end;
+    freeReg(nextReg_ - future - 1);
+    return future;
+  }
+
   int state = allocReg();
-  emit(OpCode::GETTABLE, state, future, -addString("state") - 1);
   int fulfilled = allocReg();
   emit(OpCode::LOADK, fulfilled, addConstant(Value("fulfilled")));
   int isFulfilled = allocReg();
-  emit(OpCode::EQ, isFulfilled, state, fulfilled);
   int rejected = allocReg();
   emit(OpCode::LOADK, rejected, addConstant(Value("rejected")));
   int isRejected = allocReg();
+  const int stateStart = currentOffset();
+  emit(OpCode::GETTABLE, state, future, -addString("$state") - 1);
+  emit(OpCode::EQ, isFulfilled, state, fulfilled);
   emit(OpCode::EQ, isRejected, state, rejected);
   int checkRejected = emitJump(OpCode::JMP_IF_FALSE, isFulfilled);
   // The map is dead on this path after the read, so the payload replaces it in
   // place; the rejected path below still sees the map.
-  emit(OpCode::GETTABLE, future, future, -addString("value") - 1);
+  emit(OpCode::GETTABLE, future, future, -addString("$value") - 1);
   int endJump = emitJump(OpCode::JMP);
   patchJump(checkRejected, currentOffset());
   int pending = emitJump(OpCode::JMP_IF_FALSE, isRejected);
   int error = allocReg();
-  emit(OpCode::GETTABLE, error, future, -addString("error") - 1);
+  emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
   emit(OpCode::LOADK, future, addConstant(Value()));
   compileHelperCall("panic", {error}, line, col);
   patchJump(pending, currentOffset());
-  emit(OpCode::LOADK, future, addConstant(Value()));
-  int message = allocReg();
-  emit(OpCode::LOADK, message, addConstant(Value("await on a pending Future is not supported yet")));
-  compileHelperCall("panic", {message}, line, col);
+  compileHelperCall(kAsyncAwait, {future}, line, col);
+  int resume = emitJump(OpCode::JMP);
+  patchJump(resume, stateStart);
   patchJump(endJump, currentOffset());
   freeReg(nextReg_ - future - 1);
   return future;
+}
+
+// Emits the suspend path of an `await`/`yield` (PHASE 11.2.3). The frame is a
+// map: `regs` and `locals` carry the live registers and the boxed locals, `pc`
+// names the resume point, and `awaiting` is the future a `suspended` task waits
+// on. `resultReg` is the register the dispatch fills with the settled value (or
+// nil for a `yield`). Returns the index of the recorded suspension point.
+int Compiler::emitSuspend(int futureReg, int resultReg, bool isYield, int line, int col) {
+  const int frameReg = asyncScratchBase_ + 0;
+  const int arrReg = asyncScratchBase_ + 1;
+  const int idxReg = asyncScratchBase_ + 2;
+  const int tmpReg = asyncScratchBase_ + 3;
+  const int frameSlot = asyncFrameSlot(line, col);
+
+  AsyncSuspendPoint point;
+  point.resumeId = static_cast<int>(suspendPoints_.size()) + 1;
+  point.resultReg = resultReg;
+  point.regCount = nextReg_;
+  point.localCount = nextLocal_;
+  point.isYield = isYield;
+  point.line = line;
+  point.col = col;
+
+  currentLine_ = line;
+  currentCol_ = col;
+  emit(OpCode::GETLOCAL, frameReg, frameSlot);
+
+  // The body's temporaries live above the scratch window, so the window itself
+  // is never part of the saved state. The arrays are dense: `regs[j]` is the
+  // j-th live temporary (register `base + kAsyncScratchCount + j`) and
+  // `locals[j]` is local `j + 1`. Building them from index 0 grows the array,
+  // which is the only way `SETTABLE` appends.
+  emit(OpCode::NEWTABLE, arrReg, 0, 0);
+  for (int i = asyncScratchBase_ + kAsyncScratchCount, j = 0; i < point.regCount; ++i, ++j) {
+    emit(OpCode::LOADK, idxReg, addConstant(Value(static_cast<std::int64_t>(j))));
+    emit(OpCode::SETTABLE, i, arrReg, idxReg);
+  }
+  emit(OpCode::SETTABLE, arrReg, frameReg, -addString("regs") - 1);
+
+  // Local 0 is the step's `$frame` parameter, rebound on every call.
+  emit(OpCode::NEWTABLE, arrReg, 0, 0);
+  for (int i = 1, j = 0; i < point.localCount; ++i, ++j) {
+    emit(OpCode::LOADK, idxReg, addConstant(Value(static_cast<std::int64_t>(j))));
+    emit(OpCode::GETLOCAL, tmpReg, i);
+    emit(OpCode::SETTABLE, tmpReg, arrReg, idxReg);
+  }
+  emit(OpCode::SETTABLE, arrReg, frameReg, -addString("locals") - 1);
+
+  emit(OpCode::LOADK, tmpReg, addConstant(Value(static_cast<std::int64_t>(point.resumeId))));
+  emit(OpCode::SETTABLE, tmpReg, frameReg, -addString("pc") - 1);
+  if (!isYield) {
+    emit(OpCode::SETTABLE, futureReg, frameReg, -addString("awaiting") - 1);
+  }
+
+  int map = allocReg();
+  emit(OpCode::NEWTABLE, map, 0, 1);
+  int kind = allocReg();
+  emit(OpCode::LOADK, kind, addConstant(Value(isYield ? "yielded" : "suspended")));
+  emit(OpCode::SETTABLE, kind, map, -addString("kind") - 1);
+  if (!isYield) {
+    emit(OpCode::SETTABLE, futureReg, map, -addString("future") - 1);
+  }
+  freeReg();
+  emit(OpCode::RETURN, map);
+  freeReg();
+
+  point.resumeOffset = currentOffset();
+  suspendPoints_.push_back(point);
+  return static_cast<int>(suspendPoints_.size()) - 1;
+}
+
+// Emits the `pc` dispatch of a suspended step (PHASE 11.2.3). The dispatch
+// restores the spilled registers and boxed locals, writes the settled value
+// into the await's result register, and jumps to the resume offset. A `yield`
+// resumes with nil.
+void Compiler::emitAsyncDispatch(int line, int col) {
+  const int frameReg = asyncScratchBase_ + 0;
+  const int pcReg = asyncScratchBase_ + 1;
+  const int arrReg = asyncScratchBase_ + 2;
+  const int idxReg = asyncScratchBase_ + 3;
+  const int tmpReg = asyncScratchBase_ + 4;
+  const int eqReg = asyncScratchBase_ + 5;
+  const int stateReg = asyncScratchBase_ + 6;
+  const int frameSlot = asyncFrameSlot(line, col);
+
+  currentLine_ = line;
+  currentCol_ = col;
+  // The dispatch can call `panic`; keep its temporaries above the scratch
+  // window, which the restore loop uses.
+  nextReg_ = asyncScratchBase_ + kAsyncScratchCount;
+  if (maxReg_ < nextReg_) maxReg_ = nextReg_;
+
+  emit(OpCode::GETLOCAL, frameReg, frameSlot);
+  emit(OpCode::GETTABLE, pcReg, frameReg, -addString("pc") - 1);
+  emit(OpCode::LOADK, tmpReg, addConstant(Value(static_cast<std::int64_t>(0))));
+  emit(OpCode::EQ, eqReg, pcReg, tmpReg);
+  int toBody = emitJump(OpCode::JMP_IF_TRUE, eqReg);
+  patchJump(toBody, asyncBodyStart_);
+
+  for (const AsyncSuspendPoint& point : suspendPoints_) {
+    emit(OpCode::LOADK, tmpReg, addConstant(Value(static_cast<std::int64_t>(point.resumeId))));
+    emit(OpCode::EQ, eqReg, pcReg, tmpReg);
+    int skip = emitJump(OpCode::JMP_IF_FALSE, eqReg);
+
+    emit(OpCode::GETTABLE, arrReg, frameReg, -addString("regs") - 1);
+    for (int i = asyncScratchBase_ + kAsyncScratchCount, j = 0; i < point.regCount; ++i, ++j) {
+      emit(OpCode::LOADK, idxReg, addConstant(Value(static_cast<std::int64_t>(j))));
+      emit(OpCode::GETTABLE, i, arrReg, idxReg);
+    }
+    emit(OpCode::GETTABLE, arrReg, frameReg, -addString("locals") - 1);
+    for (int i = 1, j = 0; i < point.localCount; ++i, ++j) {
+      emit(OpCode::LOADK, idxReg, addConstant(Value(static_cast<std::int64_t>(j))));
+      emit(OpCode::GETTABLE, tmpReg, arrReg, idxReg);
+      emit(OpCode::DECLLOCAL, tmpReg, i);
+    }
+
+    if (point.isYield) {
+      emit(OpCode::LOADK, point.resultReg, addConstant(Value()));
+    } else {
+      emit(OpCode::GETTABLE, tmpReg, frameReg, -addString("awaiting") - 1);
+      emit(OpCode::GETTABLE, stateReg, tmpReg, -addString("$state") - 1);
+      emit(OpCode::LOADK, eqReg, addConstant(Value("fulfilled")));
+      emit(OpCode::EQ, eqReg, stateReg, eqReg);
+      int rejected = emitJump(OpCode::JMP_IF_FALSE, eqReg);
+      emit(OpCode::GETTABLE, point.resultReg, tmpReg, -addString("$value") - 1);
+      int done = emitJump(OpCode::JMP);
+      patchJump(rejected, currentOffset());
+      int error = allocReg();
+      emit(OpCode::GETTABLE, error, tmpReg, -addString("$error") - 1);
+      compileHelperCall("panic", {error}, point.line, point.col);
+      freeReg(2);
+      patchJump(done, currentOffset());
+    }
+
+    int jump = emitJump(OpCode::JMP);
+    patchJump(jump, point.resumeOffset);
+    patchJump(skip, currentOffset());
+  }
+
+  // The factory seeds `pc` with 0, so this only catches a corrupted frame.
+  int fallback = emitJump(OpCode::JMP);
+  patchJump(fallback, asyncBodyStart_);
 }
 
 int Compiler::compileInterpolation(const InterpExpr& interpolation, int /*line*/, int /*col*/) {
@@ -4269,9 +5341,12 @@ int Compiler::compileExpr(const Expr& expr) {
             return compileAssign(assign, expr.line, expr.col);
           },
           [&](const CallExpr& call) -> int { return compileCall(call, expr.line, expr.col); },
-          [&](const LambdaExpr& lambda) -> int { return compileLambda(lambda, expr.line, expr.col); },
+          [&](const LambdaExpr& lambda) -> int {
+            return compileLambda(lambda, expr.line, expr.col);
+          },
           [&](const TernaryExpr& ternary) -> int { return compileTernary(ternary); },
           [&](const IndexExpr& index) -> int {
+            checkFutureAccess(*index.object, expr.line, expr.col);
             int object = compileExpr(*index.object);
             int key = compileExpr(*index.index);
             emit(OpCode::GETTABLE, object, object, key);
@@ -4279,9 +5354,11 @@ int Compiler::compileExpr(const Expr& expr) {
             return object;
           },
           [&](const SliceExpr& slice) -> int {
+            checkFutureAccess(*slice.object, expr.line, expr.col);
             return compileSlice(slice, expr.line, expr.col);
           },
           [&](const MemberExpr& member) -> int {
+            if (member.object) checkFutureAccess(*member.object, expr.line, expr.col);
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are
             // compile-time constants, not table reads: emit a `LOADK` of the
             // folded integer. The parser rejects a binding with an enum name,
@@ -4356,9 +5433,29 @@ int Compiler::compileExpr(const Expr& expr) {
           [&](const AwaitExpr& awaited) -> int {
             return compileAwait(awaited, expr.line, expr.col);
           },
-          [&](const RangeExpr& range) -> int {
-            return compileRange(range, expr.line, expr.col);
+          [&](const SpawnExpr& spawned) -> int {
+            TypeRef operandType = inferExprType(*spawned.operand);
+            if (operandType.isPresent() && operandType.name != "Future" &&
+                operandType.name != "any") {
+              fail("'spawn' expects a Future, found '" + describeType(operandType) + "'", expr.line,
+                   expr.col);
+            }
+            int future = compileExpr(*spawned.operand);
+            compileHelperCall(kAsyncSpawn, {future}, expr.line, expr.col);
+            freeReg();
+            return future;
           },
+          [&](const YieldExpr&) -> int {
+            if (currentAsyncBody_) {
+              // A real yield: requeue the task and resume after the scheduler
+              // runs the other ready tasks (PHASE 11.2.3).
+              int result = allocReg();
+              emitSuspend(-1, result, true, expr.line, expr.col);
+              return result;
+            }
+            return compileHelperCall(kAsyncYield, {}, expr.line, expr.col);
+          },
+          [&](const RangeExpr& range) -> int { return compileRange(range, expr.line, expr.col); },
           [&](const TryExpr& node) -> int { return compileTry(node, expr.line, expr.col); },
           [&](const CatchExpr& node) -> int { return compileCatch(node, expr.line, expr.col); },
           [&](const auto&) -> int {

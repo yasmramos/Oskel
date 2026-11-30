@@ -139,35 +139,46 @@ Parser::TopLevelScope::~TopLevelScope() { flag_ = previous_; }
 StmtPtr Parser::parseProgram() {
   TopLevelScope topLevel(atTopLevel_);
   // A `struct` name is visible to the whole module, like a hoisted `fn`, so a
-  // literal or an annotation may appear before the declaration. `struct` is a
-  // keyword, so the only `struct Name` sequence is a declaration; a name that
-  // is never declared this way stays out of the set, keeping `name { ... }` a
-  // variable followed by a block.
-  for (size_t i = 0; i + 1 < tokens_.size(); ++i) {
-    if (tokens_[i].type == Tok::Struct && tokens_[i + 1].type == Tok::Ident) {
+  // literal or an annotation may appear before the declaration. The pre-scan
+  // requires the `{` every declaration needs: a malformed `struct Name` must
+  // not make `Name { ... }` parse as a literal elsewhere, and the declaration
+  // itself reports the missing brace.
+  auto declaresType = [&](size_t i, Tok kind) {
+    return tokens_[i].type == kind && i + 2 < tokens_.size() &&
+           tokens_[i + 1].type == Tok::Ident && tokens_[i + 2].type == Tok::LBrace;
+  };
+  for (size_t i = 0; i + 2 < tokens_.size(); ++i) {
+    if (declaresType(i, Tok::Struct)) {
       structNames_.insert(tokens_[i + 1].lexeme);
     }
     // A `class` name is visible to the whole module too, so an annotation
     // written before the declaration is still accepted. It is kept apart from
     // `structNames_` so `Name { ... }` stays a struct literal only for a real
     // `struct` (a class is instantiated by calling its name, not with braces).
-    if (tokens_[i].type == Tok::Class && tokens_[i + 1].type == Tok::Ident) {
+    if (declaresType(i, Tok::Class)) {
       classNames_.insert(tokens_[i + 1].lexeme);
     }
     // An `enum` name is visible to the whole module too: `Color.RED` may be
     // written before the declaration, and `Color` is a valid annotation.
-    if (tokens_[i].type == Tok::Enum && tokens_[i + 1].type == Tok::Ident) {
+    if (declaresType(i, Tok::Enum)) {
       enumNames_.insert(tokens_[i + 1].lexeme);
     }
+    // An interface is a type annotation too, and a class may implement one
+    // declared later in the file. The contract itself is validated at the end
+    // of the parse, but the name must be accepted as a type from the start.
+    if ((declaresType(i, Tok::Interface) || declaresType(i, Tok::Trait)) &&
+        !(i > 0 && tokens_[i - 1].type == Tok::At)) {
+      classNames_.insert(tokens_[i + 1].lexeme);
+    }
     // A user annotation is visible to the whole module: `@Route` may precede
-    // its `@interface Route` declaration. `interface` stays an identifier, so
+    // its `@interface Route` declaration. `interface` is a keyword, so
     // `@interface` is recognized by this three-token sequence.
     if (i + 2 < tokens_.size() && tokens_[i].type == Tok::At &&
-        tokens_[i + 1].type == Tok::Ident && tokens_[i + 1].lexeme == "interface" &&
-        tokens_[i + 2].type == Tok::Ident) {
+        tokens_[i + 1].type == Tok::Interface && tokens_[i + 2].type == Tok::Ident) {
       annotationNames_.insert(tokens_[i + 2].lexeme);
     }
   }
+  rejectMalformedTypeDeclarations();
   // Imported enums are visible to the whole module too (PHASE 6.9 across
   // modules), so they are seeded before the first statement is parsed. The
   // compiler registers the same names when it compiles the imports.
@@ -187,11 +198,69 @@ StmtPtr Parser::parseProgram() {
   // idempotent (the parser state was consumed by the first pass).
   resolveTopLevelConsts(program);
   validateAnnotations(*program);
+  validateInterfaces();
   return program;
 }
 
+void Parser::rejectMalformedTypeDeclarations() const {
+  // Only a declaration at brace depth 0 is checked: inside a body the
+  // declaration is already an error for a different reason, and reporting it
+  // here would hide that message. A `{` may also come from a map literal or a
+  // function body, so the depth is the only cheap signal the token stream
+  // carries.
+  int depth = 0;
+  for (size_t i = 0; i + 1 < tokens_.size(); ++i) {
+    const Token& token = tokens_[i];
+    if (token.type == Tok::LBrace) {
+      ++depth;
+      continue;
+    }
+    if (token.type == Tok::RBrace) {
+      if (depth > 0) --depth;
+      continue;
+    }
+    if (depth != 0) continue;
+    const bool isTypeKeyword =
+        token.type == Tok::Struct || token.type == Tok::Class || token.type == Tok::Enum;
+    if (!isTypeKeyword) continue;
+    const char* keyword = token.type == Tok::Struct  ? "struct"
+                          : token.type == Tok::Class ? "class"
+                                                     : "enum";
+    const Token& name = tokens_[i + 1];
+    if (name.type != Tok::Ident) {
+      throw CompileError{std::string("expected a ") + keyword + " name", name.line, name.col};
+    }
+    // A class may carry an `implements A, b.C` clause before its body, so the
+    // brace is not necessarily the token that follows the name.
+    size_t next = i + 2;
+    if (token.type == Tok::Class && next < tokens_.size() &&
+        tokens_[next].type == Tok::Implements) {
+      ++next;
+      while (next < tokens_.size()) {
+        if (tokens_[next].type != Tok::Ident) break;
+        ++next;
+        while (next + 1 < tokens_.size() && tokens_[next].type == Tok::Dot &&
+               tokens_[next + 1].type == Tok::Ident) {
+          next += 2;
+        }
+        if (next < tokens_.size() && tokens_[next].type == Tok::Comma) {
+          ++next;
+          continue;
+        }
+        break;
+      }
+    }
+    if (next >= tokens_.size() || tokens_[next].type != Tok::LBrace) {
+      const Token& found = next < tokens_.size() ? tokens_[next] : name;
+      throw CompileError{
+          std::string("expected '{' to start the ") + keyword + " body, found " + describe(found),
+          found.line, found.col};
+    }
+  }
+}
+
 void Parser::prescanImportedEnums() {
-  if (!enumScanner_) return;
+  if (!enumScanner_ && !interfaceScanner_) return;
   // Imports are top-level only, so the scan ignores everything inside braces.
   // It reads the import grammar from the token vector instead of consuming the
   // main parser state: the statements are parsed afterwards, in source order.
@@ -232,7 +301,10 @@ void Parser::prescanImportedEnums() {
             j += 2;
           }
         }
-        if (!path.empty()) seedImportedEnums(path, names, "", false);
+        if (!path.empty()) {
+          seedImportedEnums(path, names, "", false);
+          seedImportedInterfaces(path, names, "", false);
+        }
       }
       i = j;
       continue;
@@ -251,6 +323,7 @@ void Parser::prescanImportedEnums() {
     if (j + 1 < tokens_.size() && tokens_[j].type == Tok::Dot &&
         tokens_[j + 1].type == Tok::Star) {
       seedImportedEnums(path, {}, "", true);
+      seedImportedInterfaces(path, {}, "", true);
       i = j + 1;
       continue;
     }
@@ -262,8 +335,10 @@ void Parser::prescanImportedEnums() {
     }
     if (!alias.empty()) {
       seedImportedEnums(path, {}, alias, false);
+      seedImportedInterfaces(path, {}, alias, false);
     } else {
       seedImportedEnums(path, {}, path, false);
+      seedImportedInterfaces(path, {}, path, false);
       // `import a.b;` also binds the short name `b` (the compiler does the
       // same), so `b.Enum.MEMBER` is valid as well as `a.b.Enum.MEMBER`.
       const size_t dot = path.rfind('.');
@@ -271,6 +346,7 @@ void Parser::prescanImportedEnums() {
         const std::string shortName = path.substr(dot + 1);
         if (shortName != path.substr(0, path.find('.'))) {
           seedImportedEnums(path, {}, shortName, false);
+          seedImportedInterfaces(path, {}, shortName, false);
         }
       }
     }
@@ -304,6 +380,37 @@ void Parser::seedImportedEnums(const std::string& module,
       if (entry.first.empty() || entry.first[0] == '_') continue;
       seedEnum(alias + "." + entry.first, entry.second, false);
     }
+  }
+}
+
+void Parser::seedImportedInterfaces(const std::string& module,
+                                    const std::vector<std::string>& selected,
+                                    const std::string& alias, bool wildcard) {
+  if (!interfaceScanner_) return;
+  const auto interfaces = interfaceScanner_(module);
+  if (interfaces.empty()) return;
+  auto seed = [&](const std::string& visibleName, const InterfaceInfo& info) {
+    if (visibleName.empty() || visibleName[0] == '_') return;
+    // A declaration in this file owns the name, and the first import that
+    // binds a name owns it too, like `seedEnum`.
+    if (declaredInterfaceNames_.count(visibleName) != 0) return;
+    if (interfaces_.count(visibleName) != 0) return;
+    interfaces_[visibleName] = info;
+    if (visibleName.find('.') == std::string::npos) classNames_.insert(visibleName);
+  };
+  if (!selected.empty()) {
+    for (const std::string& name : selected) {
+      auto found = interfaces.find(name);
+      if (found != interfaces.end()) seed(name, found->second);
+    }
+    return;
+  }
+  if (wildcard) {
+    for (const auto& entry : interfaces) seed(entry.first, entry.second);
+    return;
+  }
+  if (!alias.empty()) {
+    for (const auto& entry : interfaces) seed(alias + "." + entry.first, entry.second);
   }
 }
 
@@ -550,6 +657,7 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Native)) return parseNativeDecl();
   if (match(Tok::Extern)) return parseExternDecl();
   if (match(Tok::Struct)) return parseStructDecl();
+  if (match(Tok::Interface) || match(Tok::Trait)) return parseInterfaceDecl();
   if (match(Tok::Class)) return parseClassDecl();
   if (match(Tok::Enum)) return parseEnumDecl();
   if (match(Tok::If)) return parseIf();
@@ -974,7 +1082,7 @@ StmtPtr Parser::parseAttributedDecl() {
   // a check. Attributes are metadata: they set flags on the declaration and
   // add no bytecode.
   const Token& at = advance();  // '@'
-  if (check(Tok::Ident) && peek().lexeme == "interface") return parseAnnotationDecl();
+  if (check(Tok::Interface)) return parseAnnotationDecl();
   AttributeSet attributes = parseAttributes();
   if (match(Tok::Async)) {
     consume(Tok::Fn, "expected 'fn' after 'async'");
@@ -1064,10 +1172,10 @@ StmtPtr Parser::parseAnnotationDecl() {
     throw CompileError{"'@interface' is only allowed at the top level of a module", at.line,
                        at.col};
   }
-  consume(Tok::Ident, "expected 'interface' after '@'");
+  consume(Tok::Interface, "expected 'interface' after '@'");
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
-  if (name.lexeme == "interface" || name.lexeme == "MustUse") {
+  if (name.lexeme == "MustUse") {
     throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line,
                        name.col};
   }
@@ -1226,29 +1334,26 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   auto params = parseParams();
   TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
   StmtPtr body;
-  if (check(Tok::Arrow)) {
-    const Token& arrow = advance();
-    const bool isBlock = check(Tok::LBrace);
-    if (isAsync) {
-      AsyncScope scope(asyncDepth_, asyncDepth_ + 1);
+  {
+    // A function body is a hard boundary for `await`: an `async fn` enters with
+    // a positive depth, any other function resets it to zero, so `await` inside
+    // a non-async function nested in an async one is rejected too.
+    FunctionScope function(functionDepth_);
+    AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
+    if (check(Tok::Arrow)) {
+      const Token& arrow = advance();
+      const bool isBlock = check(Tok::LBrace);
       body = parseFunctionBody(arrow);
+      // An expression body is a statement of its own and needs a terminator.
+      if (isBlock) {
+        match(Tok::Semicolon);
+      } else {
+        consume(Tok::Semicolon, "expected ';' after the function body");
+      }
     } else {
-      body = parseFunctionBody(arrow);
-    }
-    // An expression body is a statement of its own and needs a terminator.
-    if (isBlock) {
+      body = parseBlock();
       match(Tok::Semicolon);
-    } else {
-      consume(Tok::Semicolon, "expected ';' after the function body");
     }
-  } else {
-    if (isAsync) {
-      AsyncScope scope(asyncDepth_, asyncDepth_ + 1);
-      body = parseBlock();
-    } else {
-      body = parseBlock();
-    }
-    match(Tok::Semicolon);
   }
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body), false,
                   attributes.mustUse};
@@ -1658,6 +1763,96 @@ static SelfWrites collectSelfWrites(const Stmt& stmt) {
   return out;
 }
 
+StmtPtr Parser::parseInterfaceDecl() {
+  const Token& keyword = previous();
+  if (nestingDepth_ > 0) {
+    throw CompileError{"an interface is only allowed at the top level of a module",
+                       keyword.line, keyword.col};
+  }
+  const Token& name = consume(Tok::Ident, "expected an interface name");
+  if (declaredInterfaceNames_.count(name.lexeme) != 0) {
+    throw CompileError{"interface '" + name.lexeme + "' is already declared", name.line,
+                       name.col};
+  }
+  if (declaredClasses_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as a class", name.line,
+                       name.col};
+  }
+  if (declaredStructs_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as a struct", name.line,
+                       name.col};
+  }
+  consume(Tok::LBrace, "expected '{' to start the interface body");
+  InterfaceInfo info;
+  info.name = name.lexeme;
+  info.line = name.line;
+  info.col = name.col;
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the interface body");
+    if (match(Tok::Semicolon)) continue;
+    consume(Tok::Fn, "expected 'fn' in an interface body");
+    const Token& methodName = consume(Tok::Ident, "expected a method name");
+    std::vector<Param> params = parseParams();
+    parseTypeAnnotation(/*allowVoid=*/true);
+    consume(Tok::Semicolon, "expected ';' after an interface method");
+    if (info.methods.count(methodName.lexeme) != 0) {
+      throw CompileError{"duplicate method '" + methodName.lexeme + "' in interface '" +
+                             name.lexeme + "'",
+                         methodName.line, methodName.col};
+    }
+    InterfaceMethodInfo method;
+    method.name = methodName.lexeme;
+    method.arity = params.size();
+    for (const Param& param : params) method.variadic = method.variadic || param.variadic;
+    method.line = methodName.line;
+    method.col = methodName.col;
+    info.methods[method.name] = std::move(method);
+  }
+  consume(Tok::RBrace, "expected '}' to close the interface body");
+  match(Tok::Semicolon);
+  interfaces_[name.lexeme] = std::move(info);
+  declaredInterfaceNames_.insert(name.lexeme);
+  // An interface is a valid type annotation, like a class name.
+  classNames_.insert(name.lexeme);
+  // The declaration is compile-time metadata only.
+  return makeStmt(BlockStmt{}, keyword.line, keyword.col);
+}
+
+void Parser::validateInterfaces() const {
+  for (const PendingImplementation& pending : pendingImplementations_) {
+    for (const std::string& interfaceName : pending.interfaceNames) {
+      const auto found = interfaces_.find(interfaceName);
+      if (found == interfaces_.end()) {
+        throw CompileError{"class '" + pending.className + "' implements unknown interface '" +
+                               interfaceName + "'",
+                           pending.line, pending.col};
+      }
+      for (const auto& entry : found->second.methods) {
+        const InterfaceMethodInfo& required = entry.second;
+        const auto method = pending.methods.find(required.name);
+        if (method == pending.methods.end()) {
+          throw CompileError{"class '" + pending.className + "' does not implement interface '" +
+                                 interfaceName + "': missing method '" + required.name + "'",
+                             pending.line, pending.col};
+        }
+        if (method->second.arity != required.arity) {
+          throw CompileError{"method '" + required.name + "' of class '" + pending.className +
+                                 "' takes " + std::to_string(method->second.arity) +
+                                 " argument(s), but interface '" + interfaceName +
+                                 "' requires " + std::to_string(required.arity),
+                             method->second.line, method->second.col};
+        }
+        if (method->second.variadic != required.variadic) {
+          throw CompileError{"method '" + required.name + "' of class '" + pending.className +
+                                 "' does not match the variadic signature of interface '" +
+                                 interfaceName + "'",
+                             method->second.line, method->second.col};
+        }
+      }
+    }
+  }
+}
+
 StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
   if (nestingDepth_ > 0) {
@@ -1677,6 +1872,25 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   if (annotationNames_.count(name.lexeme) != 0) {
     throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
                        name.col};
+  }
+  if (declaredInterfaceNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as an interface", name.line,
+                       name.col};
+  }
+  std::vector<std::string> implementedInterfaces;
+  if (match(Tok::Implements)) {
+    do {
+      const Token& first = consume(Tok::Ident, "expected an interface name");
+      std::string interfaceName = first.lexeme;
+      // A qualified import binds `alias.Interface` (PHASE 12.2); the parser
+      // seeds exactly that key, so the dotted spelling is the lookup name.
+      while (match(Tok::Dot)) {
+        const Token& part = consume(Tok::Ident, "expected an interface name after '.'");
+        interfaceName += ".";
+        interfaceName += part.lexeme;
+      }
+      implementedInterfaces.push_back(std::move(interfaceName));
+    } while (match(Tok::Comma));
   }
   consume(Tok::LBrace, "expected '{' to start the class body");
 
@@ -1722,28 +1936,22 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
         if (param.name == "self") error(methodName, "'self' is reserved inside a class");
       }
       method.returnType = parseTypeAnnotation(/*allowVoid=*/true);
-      if (check(Tok::Arrow)) {
-        const Token& arrow = advance();
-        const bool isBlock = check(Tok::LBrace);
-        if (isAsync) {
-          AsyncScope scope(asyncDepth_, asyncDepth_ + 1);
+      {
+        FunctionScope function(functionDepth_);
+        AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
+        if (check(Tok::Arrow)) {
+          const Token& arrow = advance();
+          const bool isBlock = check(Tok::LBrace);
           method.body = parseFunctionBody(arrow);
+          if (isBlock) {
+            match(Tok::Semicolon);
+          } else {
+            consume(Tok::Semicolon, "expected ';' after the method body");
+          }
         } else {
-          method.body = parseFunctionBody(arrow);
-        }
-        if (isBlock) {
+          method.body = parseBlock();
           match(Tok::Semicolon);
-        } else {
-          consume(Tok::Semicolon, "expected ';' after the method body");
         }
-      } else {
-        if (isAsync) {
-          AsyncScope scope(asyncDepth_, asyncDepth_ + 1);
-          method.body = parseBlock();
-        } else {
-          method.body = parseBlock();
-        }
-        match(Tok::Semicolon);
       }
       methods.push_back(std::move(method));
       continue;
@@ -1780,6 +1988,23 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
                              name.lexeme + "'",
                          method.line, method.col};
     }
+  }
+  if (!implementedInterfaces.empty()) {
+    PendingImplementation pending;
+    pending.className = name.lexeme;
+    pending.interfaceNames = implementedInterfaces;
+    pending.line = name.line;
+    pending.col = name.col;
+    for (const Method& method : methods) {
+      InterfaceMethodInfo info;
+      info.name = method.name;
+      info.arity = method.params.size();
+      for (const Param& param : method.params) info.variadic = info.variadic || param.variadic;
+      info.line = method.line;
+      info.col = method.col;
+      pending.methods[method.name] = std::move(info);
+    }
+    pendingImplementations_.push_back(std::move(pending));
   }
 
   // `init` defines the constructor: its parameters are the ones the caller
@@ -1847,28 +2072,40 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     binding.init = makeExpr(std::move(map), keyword.line, keyword.col);
     body.push_back(makeStmt(std::move(binding), keyword.line, keyword.col));
   }
-  // 2. `self.method = (params): ret => { ... };` for every method. The lambda
-  //    captures `self`, which is why the receiver is explicit in the body.
-  for (const Method& method : methods) {
-    LambdaExpr lambda;
-    lambda.params = method.params;
-    lambda.body = method.body;
-    lambda.name = name.lexeme + "." + method.name;
-    lambda.returnType = method.returnType;
-    lambda.ownerClass = name.lexeme;
-    lambda.isAsync = method.isAsync;
-    ExprPtr target = makeExpr(
-        MemberExpr{makeExpr(VariableExpr{"self"}, method.line, method.col), method.name, false},
-        method.line, method.col);
-    AssignExpr assign;
-    assign.target = std::move(target);
-    assign.op = Tok::Eq;
-    assign.value = makeExpr(std::move(lambda), method.line, method.col);
-    assign.opLine = method.line;
-    assign.opCol = method.col;
-    body.push_back(
-        makeStmt(ExprStmt{makeExpr(std::move(assign), method.line, method.col)}, method.line,
-                 method.col));
+  // 2. `let $methods = { method: (params): ret => { ... }, ... };`. The
+  //    lambdas capture `self`, which is why the receiver is explicit in the
+  //    body. Methods live in their own table, not in the instance fields.
+  {
+    MapExpr methodMap;
+    for (const Method& method : methods) {
+      LambdaExpr lambda;
+      lambda.params = method.params;
+      lambda.body = method.body;
+      lambda.name = name.lexeme + "." + method.name;
+      lambda.returnType = method.returnType;
+      lambda.ownerClass = name.lexeme;
+      lambda.isAsync = method.isAsync;
+      MapEntry entry;
+      entry.literalKey = method.name;
+      entry.value = makeExpr(std::move(lambda), method.line, method.col);
+      methodMap.entries.push_back(std::move(entry));
+    }
+    LetStmt binding;
+    binding.name = "$methods";
+    binding.kind = Tok::Let;
+    binding.init = makeExpr(std::move(methodMap), keyword.line, keyword.col);
+    body.push_back(makeStmt(std::move(binding), keyword.line, keyword.col));
+
+    // 2b. `$setClass(self, "Persona", $methods);`: attach the class identity
+    // and the method table. A hidden `$` name cannot collide with user code.
+    CallExpr setClass;
+    setClass.callee = makeExpr(VariableExpr{"$setClass"}, keyword.line, keyword.col);
+    setClass.args.push_back(makeExpr(VariableExpr{"self"}, keyword.line, keyword.col));
+    setClass.args.push_back(
+        makeExpr(LiteralExpr{Value(name.lexeme)}, keyword.line, keyword.col));
+    setClass.args.push_back(makeExpr(VariableExpr{"$methods"}, keyword.line, keyword.col));
+    body.push_back(makeStmt(ExprStmt{makeExpr(std::move(setClass), keyword.line, keyword.col)},
+                            keyword.line, keyword.col));
   }
   // 3. `self.init(<constructor arguments>);`
   if (init != nullptr) {
@@ -1957,6 +2194,7 @@ ExprPtr Parser::parseLambda() {
   {
     // A lambda is not an async function: `await` cannot cross its boundary,
     // even when the lambda is written inside an async function body.
+    FunctionScope function(functionDepth_);
     AsyncScope scope(asyncDepth_, 0);
     body = parseFunctionBody(arrow);
   }
@@ -2209,6 +2447,12 @@ StmtPtr Parser::parseImport() {
       while (true) {
         if (check(Tok::RBrace)) break;
         const Token& name = consume(Tok::Ident, "expected an imported name");
+        // `from` is the contextual keyword that follows the list, not a name
+        // the import may introduce: allowing it would make the declaration
+        // ambiguous with a user binding named `from`.
+        if (name.lexeme == "from") {
+          error(name, "'from' cannot be used as an imported name");
+        }
         // An imported enum is a name the import introduces, not a binding that
         // shadows one; a local enum of the same name still wins and is rejected.
         if (importedEnumNames_.count(name.lexeme) == 0) rejectEnumNameAsBinding(name);
@@ -2221,6 +2465,12 @@ StmtPtr Parser::parseImport() {
       error(peek(), "expected 'from' after the imported names");
     }
     advance();
+    // A module path that starts with `from` is the same identifier as the
+    // keyword that just preceded it, so `import { x } from from;` is
+    // ambiguous. Reject it instead of guessing which `from` is the module.
+    if (check(Tok::Ident) && peek().lexeme == "from") {
+      error(peek(), "'from' is a keyword and cannot name a module in a selective import");
+    }
     stmt.module = parseImportPath();
     consume(Tok::Semicolon, "expected ';' after the import declaration");
     return makeStmt(std::move(stmt), keyword.line, keyword.col);
@@ -2247,6 +2497,15 @@ StmtPtr Parser::parseImport() {
 }
 
 std::string Parser::parseImportPath() {
+  // `from` is the separator of the selective form, so a module literally named
+  // `from` would make `import { x } from from;` unreadable. Reject it here, at
+  // the one place a module path is read, so every import form agrees.
+  if (check(Tok::Ident) && peek().lexeme == "from") {
+    throw CompileError{
+        "'from' is a keyword and cannot name a module; rename the module or "
+        "import it under another name",
+        peek().line, peek().col};
+  }
   const Token& first = consume(Tok::Ident, "expected a module name");
   std::string path = first.lexeme;
   while (check(Tok::Dot)) {
@@ -2254,6 +2513,12 @@ std::string Parser::parseImportPath() {
     // dot belongs to the caller (the wildcard `.*` case).
     if (!peek(1).is(Tok::Ident)) break;
     advance();  // '.'
+    // `m.from` is as ambiguous as a bare `from`, and it silently became a
+    // module named "m.from" before.
+    if (peek().lexeme == "from") {
+      throw CompileError{"'from' is a keyword and cannot be a module path segment", peek().line,
+                         peek().col};
+    }
     path += '.';
     path += advance().lexeme;
   }
@@ -2546,16 +2811,47 @@ ExprPtr Parser::parsePower() {
 
 ExprPtr Parser::parseUnary() {
   DepthGuard guard(*this);
+  // `++x` / `--x`: prefix update. It binds like the other prefix operators,
+  // so `++a.b` updates the member and `++a[i]` updates the element.
+  if (check(Tok::PlusPlus) || check(Tok::MinusMinus)) {
+    const Token& op = advance();
+    auto operand = parseUnary();
+    if (!isAssignable(operand)) error(op, "invalid increment/decrement target");
+    return makeExpr(AssignExpr{std::move(operand), op.type, nullptr, op.line, op.col}, op.line,
+                    op.col);
+  }
   // `await expr` (PHASE 11.1): unwrap a `Future`. It binds like the other
   // prefix operators, so `await f().x` awaits the call and then reads `.x`.
-  // The parser rejects it outside an `async fn`; a lambda resets the depth.
+  // It is allowed inside an `async fn` and at the program/module top level
+  // (PHASE 11.2.4a); any other function body rejects it.
   if (check(Tok::Await)) {
     const Token& op = advance();
-    if (asyncDepth_ == 0) {
-      throw CompileError{"'await' is only allowed inside an 'async fn'", op.line, op.col};
+    if (asyncDepth_ == 0 && functionDepth_ > 0) {
+      throw CompileError{"'await' is only allowed inside an 'async fn' or at the top level",
+                         op.line, op.col};
     }
     auto operand = parseUnary();
     return makeExpr(AwaitExpr{std::move(operand)}, op.line, op.col);
+  }
+  // `spawn expr` (PHASE 11.2.2): start an async call as a task. It binds like
+  // `await`, so `spawn f()` spawns the call, not a member of its result.
+  if (check(Tok::Spawn)) {
+    const Token& op = advance();
+    if (asyncDepth_ == 0) {
+      throw CompileError{"'spawn' is only allowed inside an 'async fn'", op.line, op.col};
+    }
+    auto operand = parseUnary();
+    return makeExpr(SpawnExpr{std::move(operand)}, op.line, op.col);
+  }
+  // `yield()` (PHASE 11.2.2): hand control to the ready queue. The empty
+  // parentheses are optional in statement position, so `yield;` is accepted.
+  if (check(Tok::Yield)) {
+    const Token& op = advance();
+    if (asyncDepth_ == 0) {
+      throw CompileError{"'yield' is only allowed inside an 'async fn'", op.line, op.col};
+    }
+    if (match(Tok::LParen)) consume(Tok::RParen, "expected ')' after 'yield('");
+    return makeExpr(YieldExpr{}, op.line, op.col);
   }
   // `try expr` (PHASE 6.7.3): prefix propagation. It binds like the other
   // prefix operators (`-`, `!`, `~`), so it applies to the whole postfix
@@ -2632,6 +2928,14 @@ ExprPtr Parser::parsePostfix() {
       // `a!!` (PHASE 6.5): non-null assertion; raises at runtime if `a` is nil.
       const Token& op = previous();
       expr = makeExpr(NonNullExpr{std::move(expr)}, op.line, op.col);
+    } else if (check(Tok::PlusPlus) || check(Tok::MinusMinus)) {
+      // `x++` / `x--`: postfix update. It yields the value before the update
+      // and binds tighter than every operator except the other postfix forms.
+      const Token& op = advance();
+      if (!isAssignable(expr)) error(op, "invalid increment/decrement target");
+      AssignExpr update{std::move(expr), op.type, nullptr, op.line, op.col};
+      update.postfix = true;
+      expr = makeExpr(std::move(update), op.line, op.col);
     } else {
       break;
     }

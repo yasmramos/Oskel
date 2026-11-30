@@ -1,0 +1,19 @@
+// expect-exit: 70
+// Two tasks wait on each other's futures. The ready queue empties with both
+// tasks still waiting, so the end-of-script check reports a deadlock instead of
+// hanging or silently exiting.
+
+async fn hold(box: map): int {
+  return await box["f"];
+}
+
+async fn main(): void {
+  let box1: map = {};
+  let box2: map = {};
+  let first = hold(box1);
+  let second = hold(box2);
+  box1["f"] = second;
+  box2["f"] = first;
+}
+
+main();

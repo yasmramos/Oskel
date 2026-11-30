@@ -57,7 +57,9 @@ struct AotRuntimeHandles {
   CodeGen::Label truthy;         // long      oskel_truthy(AotValue a)
   // Bump allocation from the arena seeded by `oskel_init_arena`: returns an
   // 8-byte-aligned pointer, or null when the region is exhausted. The size is
-  // in rdi.
+  // in rdi. It grows by mapping a new chunk (`entry.arenaGrow`) and preserves
+  // every register except rax and the r10/r11 scratch pair -- the contract the
+  // emitted helpers are written against, not the System V one.
   CodeGen::Label alloc;          // void* oskel_alloc(long size)
   // String concatenation: allocates `lenA + lenB + 8` bytes, writes the
   // combined length and bytes, and returns an `AotValue` (tag Str). Used by
@@ -123,6 +125,15 @@ struct AotRuntimeHandles {
   CodeGen::Label tableNew;   // AotValue oskel_table_new(long kind)
   CodeGen::Label tableGet;   // AotValue oskel_table_get(AotValue obj, AotValue index)
   CodeGen::Label memberGet;  // AotValue oskel_member_get(AotValue obj, AotValue name)
+  // `AotValue oskel_bound_call(AotValue recv, AotValue name, long argc,
+  // AotValue* args)`: the same constant-name resolution as `memberGet`, but a
+  // bound method's body is called directly instead of being bound to a fresh
+  // closure over a heap cell. `lower.cpp` reaches it from the fused
+  // `GETTABLE`+`CALL` pair, so `xs.push(i)` allocates nothing per call
+  // (BACKLOG §6 item 35). Anything that is not a method is handed to
+  // `oskel_call`, and every error message is `memberGet`'s.
+  CodeGen::Label boundCall;  // AotValue oskel_bound_call(AotValue recv, AotValue name, long argc,
+                             // AotValue* args)
   CodeGen::Label tableSet;   // void oskel_table_set(AotValue obj, AotValue index, AotValue value)
   CodeGen::Label memberSet;  // void oskel_member_set(AotValue obj, AotValue name, AotValue value)
   CodeGen::Label contains;   // AotValue oskel_contains(AotValue needle, AotValue haystack)
@@ -159,6 +170,9 @@ struct AotRuntimeHandles {
   // `$slice` (`obj[start:end:step]`): slices a string by UTF-8 character or an
   // array by element, following Python's bounds rule.
   CodeGen::Label sliceBuiltin;     // AotValue oskel_builtin_slice(AotValue* args, long argc, AotClosure* self)
+  // `$setClass(obj, name, methods)`: attaches the class identity and method
+  // table to an instance map (PHASE 12).
+  CodeGen::Label setClassBuiltin;  // AotValue oskel_builtin_set_class(AotValue* args, long argc, AotClosure* self)
   // The public standard-library builtins (PHASE 7c.5a). They use the proto
   // convention too and are seeded into their global slots like `print`, so a
   // call reaches them through the ordinary `oskel_call` path. Each is a pure
@@ -380,6 +394,7 @@ struct AotRuntimeHandles {
   // them.
   CodeGen::Label cstringBuiltin;   // AotValue oskel_builtin_cstring(AotValue* args, long argc, AotClosure* self)
   CodeGen::Label cstrBuiltin;      // AotValue oskel_builtin_cstr(...)
+  CodeGen::Label cstrAtBuiltin;    // AotValue oskel_builtin_cstr_at(...)
   CodeGen::Label bufferBuiltin;    // AotValue oskel_builtin_buffer(...)
   CodeGen::Label byteLenBuiltin;   // AotValue oskel_builtin_byte_len(...)
   CodeGen::Label loadByteBuiltin;  // AotValue oskel_builtin_load_byte(...)
@@ -516,6 +531,15 @@ struct AotThunkParam {
   // is either wholly in registers (one entry per eightbyte) or wholly on the
   // stack (no entries; it is in `AotExternThunk::stackArgs` instead).
   std::int64_t stackOffset = -1;
+  // Win64 assigns the register by argument position, not by class. This is the
+  // position after the hidden `sret` shift (0..), or -1 for a System V thunk.
+  int win64Position = -1;
+  // A Win64 struct that travels in one GPR because its size is 1, 2, 4 or 8
+  // bytes (the value, zero-extended), or by reference because it is any other
+  // size (the address of a caller-owned copy). Both use `structIndex`; the
+  // buffer lives in the thunk frame at `AotStructLayout::bufOffset`.
+  int win64StructBytes = 0;
+  bool structByRef = false;
 };
 
 // One by-value struct in a thunk's signature: its C layout plus one data-island
@@ -531,6 +555,10 @@ struct AotStructLayout {
   ffi::StructLayout layout;
   std::vector<CodeGen::Label> fieldNameLabels;  // parallel to `layout.fields`
   int bufSlot = -1;
+  // Byte offset from `AotExternThunk`'s struct-buffer base. System V uses
+  // 16-byte slots; Win64 reserves the layout's padded size for a by-reference
+  // copy and 8 bytes for an inline 1/2/4/8-byte value.
+  std::int64_t bufOffset = -1;
 };
 
 // A struct passed in the outgoing stack-argument area: a class-MEMORY struct,
@@ -684,6 +712,13 @@ struct AotRuntimeExtras {
   // when some `GETGLOBAL` can reach a slot nothing has assigned, so a program
   // that assigns before it reads keeps its image byte for byte.
   bool needsGlobalGetChecked = false;
+  // PHASE 7g.3: the source path a runtime error names. Null (or empty) leaves
+  // the sink exactly as it was -- `oskel: <message>` with no position -- so a
+  // caller that wants no diagnostics gets the byte-identical image.
+  const char* sourcePath = nullptr;
+  // The hidden global the lowering publishes the current source line into, or
+  // -1 when no position tracking is emitted.
+  int sourceLineSlot = -1;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,

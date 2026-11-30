@@ -6,8 +6,8 @@ upload step.
 
 ## 1. Version
 
-`0.3.0` is the single source of truth for the version in `include/version.h`
-(`OSKEL_VERSION`) and `CMakeLists.txt` (`project(oskel VERSION 0.3.0 ...)`).
+`0.4.0` is the single source of truth for the version in `include/version.h`
+(`OSKEL_VERSION`) and `CMakeLists.txt` (`project(oskel VERSION 0.4.0 ...)`).
 `src/main.cpp` reads the header, so the binary's `--version`, the installers and
 the package names can never drift. The CMake configure step **fails** when the
 two disagree, and the `version_consistency` test checks the built binary prints
@@ -22,7 +22,7 @@ grep '^project(' CMakeLists.txt
 
 The CI derives the version from the tag when releasing (`v0.1.0` → `0.1.0`) and
 from `CMakeLists.txt` on a branch push or pull request, so a branch build is
-packaged as `0.3.0` too.
+packaged as `0.4.0` too.
 
 ## 2. Pre-flight
 
@@ -41,12 +41,13 @@ value before configuring if CMake does not see it. The release SDK must contain
 `lib/oskel/ui` with SDL3 and `libskia_shim`; the `install_stdlib` test fails when
 that directory is missing.
 
-- The suite is green on Linux, Windows and macOS; the CI runs all three.
+- The suite is green on Linux, Windows and macOS (arm64 and Intel); the CI runs
+  all four jobs.
 - The AOT execution tests (`oskel.build_binary`) run on Linux x86-64 only and
   skip themselves elsewhere.
-- The hosted-mode tests build and run on Linux and Windows x86-64, and on an
-  x86-64 macOS host. The arm64 macOS runner builds the x86-64 Mach-O image and
-  checks its libSystem dependency but does not run it (that needs Rosetta).
+- The hosted-mode tests build and run on Linux, Windows and Intel macOS x86-64.
+  The arm64 macOS runner builds the x86-64 Mach-O image and checks its libSystem
+  dependency but does not run it (that needs Rosetta).
 - Update `CHANGELOG.md`: move the entries under `[Unreleased]` into a new
   `[x.y.z] - YYYY-MM-DD` section and leave `[Unreleased]` empty.
 
@@ -61,15 +62,16 @@ git pull --rebase origin main
 git merge --no-ff develop        # or open and merge a release/x.y.z PR
 git push origin main
 
-git tag -a v0.3.0 -m "Oskel 0.3.0"
-git push origin v0.3.0
+git tag -a v0.4.0 -m "Oskel 0.4.0"
+git push origin v0.4.0
 ```
 
 The tag push triggers `.github/workflows/artifacts.yml`, which:
 
-1. builds and tests on Linux, Windows and macOS;
+1. builds and tests on Linux, Windows and macOS (arm64 and Intel);
 2. packages the engine (`oskel` + `share/oskel/std`), the Windows installer,
-   the Linux `.deb`/`.rpm`, the macOS `.pkg`/`.dmg` and the VS Code extension;
+   the Linux `.deb`/`.rpm`, the arm64 macOS `.pkg`/`.dmg` and the VS Code
+   extension;
 3. creates the GitHub Release with `--generate-notes` and a `SHA256SUMS` file.
 
 Branch pushes and pull requests stop at the artifacts; only a tag publishes.
@@ -94,7 +96,7 @@ are correct.
   survives an upload and silently hides a final release from the "Latest" slot:
 
   ```sh
-  gh release view v0.3.0 --json isPrerelease,isDraft,assets \
+  gh release view v0.4.0 --json isPrerelease,isDraft,assets \
     -q '.isPrerelease, .isDraft, (.assets | length)'
   gh api repos/yasmramos/Oskel/releases/latest -q '.tag_name'
   ```
@@ -103,13 +105,13 @@ are correct.
 - Check the release assets:
 
   ```sh
-  gh release view v0.3.0
+  gh release view v0.4.0
   ```
 
 - Download and verify the checksums:
 
   ```sh
-  gh release download v0.3.0
+  gh release download v0.4.0
   sha256sum -c SHA256SUMS
   ```
 
