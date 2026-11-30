@@ -1778,6 +1778,10 @@ StmtPtr Parser::parseInterfaceDecl() {
     throw CompileError{"'" + name.lexeme + "' is already declared as a struct", name.line,
                        name.col};
   }
+  if (annotationNames_.count(name.lexeme) != 0) {
+    throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
+                       name.col};
+  }
   consume(Tok::LBrace, "expected '{' to start the interface body");
   InterfaceInfo info;
   info.name = name.lexeme;
