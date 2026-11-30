@@ -78,6 +78,9 @@ bool SDL_RenderTexture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_F
 
 bool SDL_PollEvent(SDL_Event *event);
 bool SDL_PushEvent(SDL_Event *event);
+bool SDL_StartTextInput(SDL_Window *window);
+bool SDL_StopTextInput(SDL_Window *window);
+int SDL_GetModState(void);
 
 Uint64 SDL_GetTicks(void);
 void SDL_Delay(Uint32 ms);

@@ -568,9 +568,11 @@ a section is a closed item.
    the tutorial can use `examples/ui/window.oskl` as its starting point.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
-   `std/ui.oskl` and the window loop landed; still pending are text input and
-   further input widgets, text wrapping, keyboard focus, resize handling and a
-   dirty-region redraw. See `docs/sdl.md` and `docs/cxxbind.md`.
+   `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
+   focus, a single-line `TextField` with SDL text input and window-resize
+   handling; still pending are selection/clipboard/IME editing, further input
+   widgets (slider, list, menu), a scrolling container and a dirty-region
+   redraw. See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
 

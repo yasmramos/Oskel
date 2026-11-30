@@ -122,6 +122,7 @@ directly:
   `SDL_RenderLine`, `SDL_RenderRect`, `SDL_RenderFillRect`,
   `SDL_RenderPresent`.
 - Events: `SDL_PollEvent`, `SDL_PushEvent`.
+- Text input: `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_GetModState`.
 - Time: `SDL_GetTicks`, `SDL_Delay`.
 
 SDL3 differs from SDL2 in ways the module reflects: `SDL_CreateWindow` takes no
@@ -143,11 +144,16 @@ The hand-written helpers keep the call sites short:
 | `setColor(renderer, r, g, b, a)` | `SDL_SetRenderDrawColor`. |
 | `clear`, `fillRect`, `drawRect`, `drawLine`, `drawPoint`, `present` | The matching renderer calls. |
 | `eventType`, `keyCode`, `keyScancode`, `mouseX`, `mouseY`, `mouseButton`, `mouseButtonDown` | Read an event. |
+| `startTextInput(window)` / `stopTextInput(window)` | Enable and disable SDL text input for the window. |
+| `shiftDown()` | Whether either Shift key is held, through `SDL_GetModState`. |
+| `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
-`SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`/`SDLK_RETURN`/
-`SDLK_SPACE`. Add the ones a program needs to the module; the generated block
-does not carry C enum values.
+`SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
+`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, the arrow keys and
+`SDL_KMOD_SHIFT`.
+Add the ones a program needs to the module; the generated block does not carry
+C enum values.
 
 ## Events
 
@@ -167,10 +173,19 @@ fixed-width:
 | `button.down` | 25 | `bool` |
 | `button.x` | 28 | `float` |
 | `button.y` | 32 | `float` |
+| `text.text` | 24 | `const char *` |
+
+`textInput(event)` reads that pointer with the `cstrAt(buffer, offset)` builtin,
+which loads the 64-bit pointer and copies the NUL-terminated string; a plain
+`cstr` would read the pointer bytes as text. The pointer half of
+`tests/sdl_bindings.oskl` runs under `oskel build`, because a VM buffer has no
+machine address for `ptrToInt`.
 
 `tests/sdl_bindings.oskl` pins these offsets by pushing a synthetic event of
 each kind and reading it back, so an SDL3 update that changed the layout fails
-the suite instead of silently returning garbage.
+the suite instead of silently returning garbage. `SDL_EVENT_WINDOW_RESIZED`
+carries no fields the loop needs: `std.ui.window` calls `SDL_GetWindowSize`
+after the event and recreates its frame target.
 
 A frame loop allocates the event buffer and the rectangle **once** and reuses
 them. The AOT arena only grows, so a buffer per frame would leak the previous

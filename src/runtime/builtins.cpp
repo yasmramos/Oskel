@@ -1861,6 +1861,32 @@ void registerBuiltins(Runtime& in) {
     return Value(std::string(bytes.begin(), bytes.end()));
   });
 
+  // Reads a C pointer stored at `offset` inside a `cstring`/`buffer` and copies
+  // the NUL-terminated text it points at. This is how an event union exposes a
+  // `const char *` field (`SDL_TextInputEvent.text`) to the development engine;
+  // the AOT backend lowers the same builtin to a raw load plus `strNew`.
+  in.addNative("cstrAt", [](Runtime& in, Args args) -> Value {
+    need(in, "cstrAt", args, 2);
+    PtrObj& pointer = wantPtr(in, "cstrAt", args[0], "buffer");
+    int64_t offset = wantInt(in, "cstrAt", args[1], "offset");
+    if (pointer.kind == PtrKind::Void) {
+      in.fail("cstrAt() needs a cstring or buffer");
+    }
+    if (offset < 0 || static_cast<std::size_t>(offset) + 8 > pointer.bytes.size()) {
+      in.fail("cstrAt() offset " + std::to_string(offset) + " is out of range");
+    }
+    std::uint64_t address = 0;
+    for (int i = 0; i < 8; ++i) {
+      address |= static_cast<std::uint64_t>(
+                     static_cast<unsigned char>(pointer.bytes[offset + i]))
+                 << (8 * i);
+    }
+    if (address == 0) {
+      return Value(std::string());
+    }
+    return Value(std::string(reinterpret_cast<const char*>(address)));
+  });
+
   // Number of bytes a handle owns: a `cstring` counts up to (not including) the
   // NUL, a buffer counts all its bytes, a `void *` has no size.
   in.addNative("byteLen", [](Runtime& in, Args args) -> Value {

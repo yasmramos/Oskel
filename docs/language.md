@@ -465,6 +465,10 @@ dereference an arbitrary location. This keeps Oskel memory-safe and keeps the
 allocation visible to the cycle collector. `type()` reports `ptr` for a `void *`
 and `cstring` for a C string, and a `cstring` upcasts to `ptr` without losing
 its kind. Pointers compare by identity (like functions), not by their contents.
+The one controlled exception is `cstrAt(handle, offset)`: it reads a C pointer
+already stored in a handle's bytes and copies the string it names, which is how
+a union field such as an SDL event's `text` reaches Oskel without exposing a
+general dereference operator.
 
 The development engine owns the storage through the handle and exposes it with
 these builtins:
@@ -473,6 +477,7 @@ these builtins:
 | --- | --- |
 | `cstring(s)` | Builds a `cstring` from a Oskel string (bytes plus a NUL). |
 | `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. |
+| `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
@@ -2693,6 +2698,7 @@ are never a machine address the program can dereference.
 | --- | --- |
 | `cstring(s)` | Builds a `cstring` from a string (bytes plus a NUL). |
 | `cstr(p)` | Reads a `cstring`/buffer back as a string (a `cstring` stops at the first NUL). |
+| `cstrAt(p, offset)` | Reads the C string pointer stored at `offset` inside a handle. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `byteLen(p)` | Bytes the handle owns. |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
@@ -4135,11 +4141,13 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
-  tree, deterministic layout, a `rect`/`text` display list and button hit
-  testing, all plain Oskel over the portable primitive surface. Skia renders it
-  through `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window`
-  presents it in an SDL3 window and runs the event loop. Input widgets, real
-  font metrics, text wrapping and dirty-region redraw are post-1.0 work.
+  tree, deterministic layout, a `rect`/`text`/`focus` display list, text
+  wrapping, keyboard focus, pointer hit testing and a single-line `TextField`,
+  all plain Oskel over the portable primitive surface. Skia renders it through
+  `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
+  in an SDL3 window, runs the event loop, feeds SDL text input and recreates
+  its frame target on resize. Selection/clipboard/IME editing, a scrolling
+  container and dirty-region redraw are post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures); cancellation, promise chaining and async lambdas are not implemented.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
