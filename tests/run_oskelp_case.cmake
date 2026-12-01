@@ -74,6 +74,14 @@ function(require_contains label haystack needle)
   endif()
 endfunction()
 
+function(require_not_contains label haystack needle)
+  string(FIND "${haystack}" "${needle}" position)
+  if(NOT position EQUAL -1)
+    message(FATAL_ERROR
+      "${label}: did not expect '${needle}' in:\n${haystack}")
+  endif()
+endfunction()
+
 function(require_file_contains path needle)
   file(READ "${path}" contents)
   string(FIND "${contents}" "${needle}" position)
@@ -153,6 +161,20 @@ if(OSKEL_AOT_RUNNABLE)
   require_contains("oskelp test --native" "${run_out}" "test result: ok")
 endif()
 
+# --- 5a. A whole-program file is one test selected by its path -------------
+file(WRITE "${WORK_DIR}/demo/tests/plain.oskl" [=[
+print("plain test");
+]=])
+
+run_oskelp("${WORK_DIR}/demo" test plain)
+require_success("oskelp test <whole-file filter>")
+require_contains("oskelp test <whole-file filter>" "${run_out}"
+                 "test tests/plain.oskl ...")
+require_contains("oskelp test <whole-file filter>" "${run_out}" "plain test")
+require_contains("oskelp test <whole-file filter>" "${run_out}"
+                 "1 passed; 0 failed; 1 filtered out")
+file(REMOVE "${WORK_DIR}/demo/tests/plain.oskl")
+
 # --- 5b. One `@Test` per function, isolated from a failing sibling ---------
 file(WRITE "${WORK_DIR}/demo/tests/attributes.oskl" [=[
 @Test
@@ -197,6 +219,45 @@ if(OSKEL_AOT_RUNNABLE)
   require_contains("oskelp test --native with a failing @Test" "${run_out}"
                    "test tests/attributes.oskl::still_runs ... ok")
 endif()
+
+# --- 5b2. A filter selects a test by file or by @Test name ----------------
+run_oskelp("${WORK_DIR}/demo" test passes)
+require_success("oskelp test <filter>")
+require_contains("oskelp test <filter>" "${run_out}"
+                 "test tests/attributes.oskl::passes ... ok")
+require_not_contains("oskelp test <filter>" "${run_out}" "::fails")
+require_not_contains("oskelp test <filter>" "${run_out}" "::still_runs")
+require_contains("oskelp test <filter>" "${run_out}"
+                 "1 passed; 0 failed; 3 filtered out")
+
+run_oskelp("${WORK_DIR}/demo" test smoke)
+require_success("oskelp test <file filter>")
+require_contains("oskelp test <file filter>" "${run_out}"
+                 "test tests/smoke.oskl::greets ... ok")
+require_not_contains("oskelp test <file filter>" "${run_out}"
+                     "tests/attributes.oskl")
+require_contains("oskelp test <file filter>" "${run_out}"
+                 "1 passed; 0 failed; 3 filtered out")
+
+run_oskelp("${WORK_DIR}/demo" test does-not-exist)
+require_success("oskelp test <no match>")
+require_contains("oskelp test <no match>" "${run_out}"
+                 "0 passed; 0 failed; 4 filtered out")
+
+run_oskelp("${WORK_DIR}/demo" test one two)
+require_failure("oskelp test rejects two filters" "64")
+require_contains("oskelp test rejects two filters" "${run_err}"
+                 "a single filter is expected")
+
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" test passes --native)
+  require_success("oskelp test --native <filter>")
+  require_contains("oskelp test --native <filter>" "${run_out}"
+                   "test tests/attributes.oskl::passes ... ok")
+  require_not_contains("oskelp test --native <filter>" "${run_out}" "::fails")
+  require_contains("oskelp test --native <filter>" "${run_out}"
+                   "1 passed; 0 failed; 3 filtered out")
+endif()
 file(REMOVE "${WORK_DIR}/demo/tests/attributes.oskl")
 
 # --- 5c. `std.test` is an ordinary program, so `test` runs it whole ---------
@@ -215,6 +276,15 @@ require_success("oskelp test with std.test")
 require_contains("oskelp test with std.test" "${run_out}"
                  "test framework::works ... ok")
 require_contains("oskelp test with std.test" "${run_out}" "test result: ok")
+
+run_oskelp("${WORK_DIR}/demo" test framework)
+require_success("oskelp test <std.test file filter>")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "test tests/framework.oskl ...")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "framework::works ... ok")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "1 passed; 0 failed; 1 filtered out")
 
 if(OSKEL_AOT_RUNNABLE)
   run_oskelp("${WORK_DIR}/demo" test --native)

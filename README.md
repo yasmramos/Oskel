@@ -241,6 +241,7 @@ cd hello
 ../build/oskelp run          # the VM, for the fast development loop
 ../build/oskelp build        # target/hello, the native binary
 ../build/oskelp test         # @Test functions or std.test suites under tests/
+../build/oskelp test greets  # only tests whose file or @Test name matches
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
@@ -302,7 +303,7 @@ oskelp build               builds the project to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
-oskelp test                runs the tests under tests/
+oskelp test [<filter>]     runs the tests under tests/
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```

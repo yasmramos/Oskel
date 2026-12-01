@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelp test <filter>`.** A positional, case-sensitive substring selects
+  tests by file path or `@Test` name; a filter that matches a file path selects
+  every `@Test` in it, and a file without `@Test` is one whole-program test
+  selected by its path. The summary reports `N filtered out`, a filter that
+  matches nothing exits `0`, and `--native` filters the same way. Covered by
+  `tests/run_oskelp_case.cmake`.
 - **`asm fn` inline assembly (PHASE 13).** A module-level declaration
   `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
   whose body is a target-neutral list of x86-64 instructions, parsed by the
