@@ -288,6 +288,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
+  `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at
+  byte 0; the binding always wrote the Linux layout, so `bind` and `connect`
+  failed on macOS. `ipv4Address` now selects the layout from `platform()`, and
+  `tests/71_net_sockets.oskl` asserts the platform-specific family bytes.
+
 - **A C function can no longer mutate an Oskel string through a `cstring`
   argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote
   through the pointer changed the Oskel string; the AOT thunk already

@@ -9,8 +9,9 @@ import std.internal.net as net;
 
 fn checkAddressEncoding(): void {
   let addr = net.ipv4Address("127.0.0.1", 8080);
-  assertEq(loadByte(addr, 0), 2);
-  assertEq(loadByte(addr, 1), 0);
+  let bsd = platform() == "macos";
+  assertEq(loadByte(addr, 0), bsd ? net.SOCKADDR_IN_BYTES : net.AF_INET);
+  assertEq(loadByte(addr, 1), bsd ? net.AF_INET : 0);
   assertEq(loadByte(addr, 2), 0x1F);
   assertEq(loadByte(addr, 3), 0x90);
   assertEq(loadByte(addr, 4), 127);
