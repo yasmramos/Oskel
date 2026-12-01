@@ -101,6 +101,17 @@ it as a caveat:
   but cannot select its internal cases, which exist only at run time. Do not mix
   `run` with `@Test` in one file; `tests/run_oskelp_case.cmake` covers both
   engines.
+- `oskelp bench [<filter>]` runs every `benches/**/*.oskl` as an ordinary whole
+  program and reports the best wall-clock time of `--iterations` runs (default
+  one). There is deliberately no `@Bench` annotation and no harness API: the
+  compiler stays minimal, the harness times the process, and a benchmark that
+  needs a tighter measurement uses `clock()` itself. `--native` compiles once
+  into `target/benches/` and times the binary; the filter is the same
+  case-sensitive path substring as `test`; a non-zero benchmark exits `101`
+  after the remaining files run. At a virtual workspace root it covers every
+  member, and `--package` narrows it. `tests/run_oskelp_case.cmake` covers the
+  filter, the iteration count, the failure path, the native path and the
+  workspace.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -539,6 +550,12 @@ it as a caveat:
   matched to the VM's but cannot go in that fixture: a raised runtime error is
   not a value, so `try`/`catch` does not capture it and `build_binary.cmake`
   requires exit 0 from both engines.
+- A `str` passed as a `cstring`/`ptr` is copied into a per-call buffer, so a C
+  callee that writes through the pointer cannot mutate the Oskel string; the
+  AOT thunk already materialises the same copy in the arena. The copy also
+  covers a `cstring` field of a by-value struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the two engines.
 - The development engine's FFI no longer links a host FFI library. A fixed
   scalar signature (and a register struct on System V) is a compile-time thunk;
   a C variadic, a class-MEMORY struct and a callback use an x86-64 descriptor or
@@ -1239,6 +1256,25 @@ it as a caveat:
   `async_spawn_non_future`, `async_await_nested_fn`).
 
 
+## Inline assembly (`asm fn`, PHASE 13)
+
+- The x86-64 assembler accepts the 64-bit GPRs and the 32-bit sub-registers
+  (`eax`..`r15d`); a 16-bit or 8-bit spelling (`ax`, `al`, `dx`) is rejected by
+  name, not silently encoded at a different width. A 32-bit write zero-extends
+  into its 64-bit register, and the two register operands of one instruction
+  must have the same width. `push`/`pop` stay 64-bit in long mode.
+- In `89 /r` the **reg field is the source** and **rm is the destination**, so
+  REX.R extends the source and REX.B the destination. `movReg32` had them
+  swapped (`REX.R` for the destination), which only surfaced with `r8d`-`r15d`;
+  `add32Ext` in `tests/native_build_asm.oskl` is the regression. The other
+  hand-written 32-bit encoders (`movToMem32`, `movFromMem32`, `aluReg32`,
+  `aluImm32`, `shift32`) already had the fields right.
+- A memory operand's base must be a 64-bit register: 32-bit addressing does not
+  exist in 64-bit mode, so `[eax]` is a clear lowering error.
+- `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
+  builds the same 32-bit forms on every host without calling them, and
+  `tests/asm_16bit.oskl` / `tests/asm_frame32.oskl` pin the rejection paths.
+
 ## The VS Code extension
 
 - `editors/vscode` holds a dependency-free extension (language id, TextMate
@@ -1543,9 +1579,10 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test [<filter>]` runs
+  `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
-  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real
+  and exits 101 when one fails, and `oskelp bench [<filter>]` times
+  `benches/**/*.oskl` the same way. `tests/run_oskelp_case.cmake` drives the real
   binary through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must

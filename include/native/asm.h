@@ -14,9 +14,10 @@
 // label fixups.
 //
 // The first slice is deliberately straight-line and GPR-only: no labels,
-// branches, 32-bit sub-registers or SSE. A form outside that surface is a
+// branches, 16/8-bit sub-registers or SSE. A form outside that surface is a
 // `LoweringError` with the instruction's source position, never a silently
-// mis-encoded instruction.
+// mis-encoded instruction. The 32-bit sub-registers (`eax`..`r15d`) are
+// supported; a write to one zero-extends into the 64-bit register.
 
 namespace native_asm {
 

@@ -299,6 +299,12 @@ int commandCheck(const std::string& manifestPath, const BuildOptions& options,
                  const std::string& argv0);
 int commandTest(const std::string& manifestPath, const BuildOptions& options, bool native,
                 const std::string& filter, const std::string& argv0);
+// Runs every `.oskl` file under `benches/` (or the ones whose path contains
+// `filter`) and reports the best wall-clock time of `iterations` runs. A bench
+// file is an ordinary program: there is no annotation and no harness API.
+// `native` compiles it with `oskelc` (or `oskel build`) and times the binary.
+int commandBench(const std::string& manifestPath, const BuildOptions& options, bool native,
+                 const std::string& filter, int iterations, const std::string& argv0);
 int commandClean(const std::string& manifestPath, const std::string& argv0);
 int commandTree(const std::string& manifestPath, const std::string& package,
                 const std::string& argv0);

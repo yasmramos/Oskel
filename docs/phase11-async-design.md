@@ -1,6 +1,6 @@
 # PHASE 11.2 design — scheduler and suspension
 
-Status: **11.2.1-11.2.6a implemented; asynchronous I/O remains (11.2.6b).** PHASE 11.1 provides `async fn`, `await`
+Status: **11.2.1-11.2.6a implemented; the hosted POSIX TCP socket foundation has landed, but asynchronous I/O remains (11.2.6b).** PHASE 11.1 provides `async fn`, `await`
 and `Future`; 11.2.1 makes `Future` opaque to the compiler. 11.2.2 adds the
 pending-future producer, the cooperative ready queue, `spawn` and `yield`, and
 drains the queue before a script exits. 11.2.3 adds the state-machine splitter
@@ -356,7 +356,7 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
 | 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
 | 11.2.6a | ✅ Async lambdas, `then`/`catch` chaining, `joinAll`/`allFutures`/`race` | An async lambda may await; a chain flattens an async callback; join and race return the expected values on VM/AOT/WASM (`tests/71_async_surface.oskl`) |
-| 11.2.6b | Asynchronous I/O (a real event loop) | Not started: it needs a per-platform poller and a host hook for every engine |
+| 11.2.6b | Asynchronous I/O (a real event loop) | Foundation only: `std.internal.net` is the synchronous hosted POSIX TCP binding (`tests/71_net_sockets.oskl`); the per-platform poller and the host hook for every engine are still open |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow

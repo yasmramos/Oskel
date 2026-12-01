@@ -25,6 +25,18 @@ may change between minor versions.
   socket, so it runs identically on the VM, under `oskel build` and on
   WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
   transport and TLS stay in BACKLOG §6 item 40.
+
+- **Hosted POSIX TCP sockets (`std.internal.net`).** The first socket slice is a
+  thin `extern "C"` binding for IPv4 TCP: `tcpSocket`, `ipv4Address`,
+  `addressPort`, `localPort`, `bindIPv4`, `connectIPv4`, `listenIPv4`,
+  `sendAll`, `recvExact`, `shutdown` and `closeSocket`. The development VM
+  resolves the symbols through libc and `oskel build --mode hosted` links them
+  through the host C library; freestanding, WebAssembly and Windows remain
+  unsupported and are documented as such. The loopback fixture
+  `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
+  external network or thread.
+
+
 - **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
   before a lambda (`async (x: int) => ...`) makes the body its own async
   context, so `await`, `spawn` and `yield` work inside it while a non-async
@@ -42,6 +54,14 @@ may change between minor versions.
   selected by its path. The summary reports `N filtered out`, a filter that
   matches nothing exits `0`, and `--native` filters the same way. Covered by
   `tests/run_oskelp_case.cmake`.
+- **`oskelp bench [<filter>]`.** Runs the ordinary programs under `benches/`
+  and reports the best wall-clock time of `--iterations` runs (default one),
+  with the same case-sensitive path filter as `test`, `--native` timing the
+  compiled binary and a non-zero exit reporting `FAILED` before the command
+  exits `101`. There is no `@Bench` annotation and no compiler change; the
+  harness times the process and a benchmark can use `clock()` for a tighter
+  measurement. Covered by `tests/run_oskelp_case.cmake`, including the
+  workspace and native paths.
 - **`asm fn` inline assembly (PHASE 13).** A module-level declaration
   `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
   whose body is a target-neutral list of x86-64 instructions, parsed by the
@@ -227,6 +247,15 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **A C function can no longer mutate an Oskel string through a `cstring`
+  argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote
+  through the pointer changed the Oskel string; the AOT thunk already
+  materialised a NUL-terminated copy in the arena. The VM now copies each
+  string into a per-call buffer, including a `cstring` field of a by-value
+  struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the behaviour.
 
 - **`panic` reports its argument's text on every engine.** `panic` prints what
   the VM's `toString()` prints: a string is its bytes, an error value is its

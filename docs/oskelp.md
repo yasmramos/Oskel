@@ -19,6 +19,7 @@ oskelp build            compile the entry point to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
 oskelp test [<filter>]  run the tests under tests/
+oskelp bench [<filter>] time the programs under benches/
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
 ```
@@ -44,6 +45,8 @@ hello/
       greeting.oskl          another module of the same package
   tests/
     smoke.oskl               a test
+  benches/
+    arrays.oskl              a benchmark
   target/
     hello                    the native binary (generated)
   .oskel/
@@ -98,8 +101,8 @@ The directory that holds this manifest owns one `oskel.lock`, one
 (`alpha = { path = "../alpha" }`). A registry requirement that names a member
 is rejected: the workspace copy is the one the build uses.
 
-- At a virtual workspace root (no `[package]`), `build`, `check` and `test`
-  cover every member. Inside a member they cover that member, and
+- At a virtual workspace root (no `[package]`), `build`, `check`, `test` and
+  `bench` cover every member. Inside a member they cover that member, and
   `--package <name>` (`-p <name>`) selects a named one.
 - `run`, `add`, `remove` and `publish` need exactly one member. They use
   `--package`, then the member the command was invoked from, then the only
@@ -486,6 +489,41 @@ A test imports the package under test, not a sibling test file:
 `oskelc --list-tests <file.oskl>` prints the same names for tooling; `oskelp`
 uses it to discover tests without linking the engine. A file with no `@Test`
 functions prints nothing.
+
+### `oskelp bench [<filter>] [--native] [--iterations <n>] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+
+Runs every `.oskl` file under `benches/`, recursively, in sorted order, and
+reports the best wall-clock time of `--iterations` runs (default `1`). A bench
+file is an ordinary whole program: there is no `@Bench` annotation and no
+harness API, so the compiler and the VM stay untouched. The harness times the
+process, including the VM or binary startup; a benchmark that needs a tighter
+measurement can time its own loop with `clock()` and print the result.
+
+```oskel
+// benches/arrays.oskl
+var total = 0;
+for i in 0..100000 {
+  total += i;
+}
+print("sum=${total}");
+```
+
+```text
+sum=4999950000
+bench benches/arrays.oskl ... ok (42.17 ms)
+
+bench result: ok. 1 benchmark; 0 failed
+```
+
+A benchmark that exits non-zero is reported as `FAILED (exit <code>)`, the
+remaining files still run, and the command exits `101`; a compile failure in
+`--native` is reported the same way with `compile exit <code>`. `--native`
+compiles each file once with `oskelc` (falling back to `oskel build`) into
+`target/benches/` and times the binary, not the compiler. The filter is a
+case-sensitive substring of the file path, like `oskelp test`; a filter that
+matches nothing exits `0` and the summary reports `N filtered out`. At a
+virtual workspace root the command covers every member; `--package` narrows it
+to one.
 
 ### `oskelp clean`
 

@@ -461,10 +461,12 @@ is not implicit. The integer family (`int`, the fixed-width types, `uint`,
 `size_t`) is mutually assignable at compile time and widens to `float`/`double`,
 following the same numeric rule as `int`.
 
-A C function's `const char *` **parameter** may also be spelled `string`: a Oskel
-string is NUL-terminated and stays alive for the whole call, so its bytes are a
-valid `const char *` (`extern fn strlen(s: string): int;`). A `string` is not a
-valid *return* type — a C function that returns text returns a `cstring`.
+A C function's `const char *` **parameter** may also be spelled `string`: the
+engine copies the Oskel string into a NUL-terminated buffer for the call, so its
+bytes are a valid `const char *` (`extern fn strlen(s: string): int;`) and a C
+function that writes through the pointer cannot mutate the Oskel string. A
+`string` is not a valid *return* type — a C function that returns text returns a
+`cstring`.
 
 **Pointer values.** A `ptr`/`cstring` is an **opaque handle**, never a machine
 address: the program can pass it to a native and read it back, but it can never
@@ -575,9 +577,10 @@ let n: size_t = strlen("hi");
 ```
 
 A Oskel `string` is a valid `cstring` argument (`strlen("hi")`), and a parameter
-may be spelled `string` directly: a Oskel string is NUL-terminated and stays alive
-for the whole call, so its bytes are a valid `const char *`. A `string` is not a
-valid *return* type; a C function returns a `cstring`. A `ptr` argument accepts
+may be spelled `string` directly: the engine copies it into a NUL-terminated
+buffer for the call, so its bytes are a valid `const char *` and C writing
+through the pointer cannot mutate the Oskel string. A `string` is not a valid
+*return* type; a C function returns a `cstring`. A `ptr` argument accepts
 `nil` (NULL) and an owned `cstring`/buffer, whose bytes are the address the C
 callee receives.
 
@@ -2438,8 +2441,9 @@ print(add(2, 3));   // 5
 
 The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
-separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
+sub-register (`eax`..`r15d`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]`. The body sees the
 target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
@@ -2448,12 +2452,15 @@ The first slice is straight-line and general-purpose-register only. It supports
 `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
 (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
 `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
-(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
-branch is a compile error with the instruction's source position, not a
-mis-encoded instruction. A floating-point, struct or callback parameter/return
-and a C variadic are rejected at compile time, because the body's ABI is the
-scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
+(`eax`..`r15d`) are accepted by those forms and zero-extend their result into
+the 64-bit register; the operands of one instruction must have the same width.
+A 16-bit or 8-bit sub-register (`ax`, `al`), an indexed memory operand
+(`[rax+rbx*8]`), a label or a branch is a compile error with the instruction's
+source position, not a mis-encoded instruction. A floating-point, struct or
+callback parameter/return and a C variadic are rejected at compile time,
+because the body's ABI is the scalar integer path; a `ptr` or `cstring`
+parameter travels as the raw address.
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
@@ -4059,9 +4066,9 @@ See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
-does no DNS lookup -- the standard library carries no socket, HTTP or TLS layer
-(BACKLOG §6 item 40), and a module that needed the host could not run on
-WebAssembly or on a bare-metal image.
+does no DNS lookup. The socket binding is the internal `std.internal.net`
+module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
 | --- | --- |
@@ -4116,6 +4123,48 @@ not RFC 3021's point-to-point special case.
 completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
+
+### 12.28.1 Hosted POSIX TCP sockets
+
+`std.internal.net` is the first socket slice. It is internal, hosted and
+POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
+`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close` through libc, and
+`oskel build --mode hosted` links them through the host C library. Freestanding,
+WebAssembly and Windows are not supported yet; importing the module there is a
+hosted-only program. The text parser stays in `std.net`, so the two modules do
+not duplicate the IPv4 grammar.
+
+| Function | Description |
+| --- | --- |
+| `tcpSocket()` | A new IPv4 TCP descriptor, or `SOCKET_ERROR`. |
+| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for `host:port`. |
+| `addressPort(addr)` / `localPort(fd)` | Port in host order, from an address or a bound descriptor. |
+| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
+| `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
+| `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `closeSocket(fd)` | Half-close both directions and release the descriptor. |
+
+```oskl
+import std.internal.net as net;
+
+let server = net.listenIPv4("127.0.0.1", 0, 8);
+let client = net.tcpSocket();
+net.connectIPv4(client, "127.0.0.1", server.port);
+let peer = net.accept(server.fd, nil, nil);
+
+net.sendAll(client, "hello");
+print(net.recvExact(peer, 5));   // "hello"
+
+net.closeSocket(peer);
+net.closeSocket(client);
+net.closeSocket(server.fd);
+```
+
+`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+on the VM and as a hosted AOT binary; no external network or thread is needed.
+`connect` completes against the listen backlog before `accept`, so the fixture
+is deterministic.
+
 
 ### 12.29 Testing
 
@@ -5005,7 +5054,7 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 2) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |
