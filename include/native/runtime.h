@@ -438,7 +438,7 @@ struct AotRuntimeHandles {
   // `bool` ("something became ready"). It marshals the array of file handles
   // into a stack buffer and parks in the `entry.wait` handle, so the program's
   // timer and its I/O readiness are one call (PHASE 11.2.6c).
-  CodeGen::Label waitBuiltin;      // AotValue oskel_builtin_wait(AotValue* args, long argc, AotClosure* self)
+  CodeGen::Label waitBuiltin;  // AotValue oskel_builtin_wait(...)
   // `args()`: the script arguments as an array of strings, read from the hidden
   // `$args` global the chunk fills at entry from the process command line.
   CodeGen::Label argsBuiltin;      // AotValue oskel_builtin_args(AotValue* args, long argc, AotClosure* self)

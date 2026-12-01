@@ -79,10 +79,7 @@ std::string normalizeNewlines(const std::string& source) {
 class Lexer {
  public:
   Lexer(const std::string& source, int startLine, int startCol, bool internal = false)
-      : src_(normalizeNewlines(source)),
-        line_(startLine),
-        col_(startCol),
-        internal_(internal) {}
+      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {}
 
   std::vector<Token> run() {
     std::vector<Token> tokens;

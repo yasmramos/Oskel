@@ -17914,8 +17914,8 @@ void emitClockBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label monotoni
 // false would spin the scheduler).
 void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel,
                      CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgFds,
-                     const DataBlob& msgMany, const DataBlob& msgTimeout,
-                     const DataBlob& msgHandle, const DataBlob& msgUnsupported) {
+                     const DataBlob& msgMany, const DataBlob& msgTimeout, const DataBlob& msgHandle,
+                     const DataBlob& msgUnsupported) {
   constexpr std::int64_t kMaxDescriptors = 64;
   constexpr std::int32_t kFrameBytes = 536;  // 64 * 8 descriptors + alignment
   constexpr std::int32_t kBufferOffset = 8;
@@ -17945,9 +17945,9 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   emitFailCall(cg, fail, msgFds);
 
   cg.bind(isArray);
-  cg.movFromMem(R8, Rdi, 8);   // AotArray*
-  cg.movFromMem(Rbx, R8, 0);   // length
-  cg.movFromMem(R8, R8, 16);   // items
+  cg.movFromMem(R8, Rdi, 8);  // AotArray*
+  cg.movFromMem(Rbx, R8, 0);  // length
+  cg.movFromMem(R8, R8, 16);  // items
   cg.cmpImm32(Rbx, static_cast<std::int32_t>(kMaxDescriptors));
   cg.jcc(Jcc::Le, countOk);
   emitFailCall(cg, fail, msgMany);
@@ -17983,7 +17983,7 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   emitFailCall(cg, fail, msgHandle);
 
   cg.bind(notReleased);
-  cg.movFromMem(R11, R10, 8);   // data: the descriptor
+  cg.movFromMem(R11, R10, 8);  // data: the descriptor
   cg.movToMem(R9, 0, R11);
   cg.addImm32(R8, 16);
   cg.addImm32(R9, 8);
@@ -19446,8 +19446,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     DataBlob msgWaitHandle = addText("$wait() expects open file handles");
     DataBlob msgWaitUnsupported =
         addText("waiting on file descriptors is not supported on this target");
-    emitWaitBuiltin(cg, handles.waitBuiltin, entry.wait, fail, msgWaitArgc, msgWaitFds,
-                    msgWaitMany, msgWaitTimeout, msgWaitHandle, msgWaitUnsupported);
+    emitWaitBuiltin(cg, handles.waitBuiltin, entry.wait, fail, msgWaitArgc, msgWaitFds, msgWaitMany,
+                    msgWaitTimeout, msgWaitHandle, msgWaitUnsupported);
   }
   // `platform()`/`arch()`: the target names are compile-time constants, so the
   // body only has to return a static `AotString`. They are seeded on every

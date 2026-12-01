@@ -172,8 +172,8 @@ int PlatformFreestanding::waitReadable(const int* fds, std::size_t count, int ti
   for (std::size_t i = 0; i < count; ++i) {
     set[i] = PollFd{fds[i], static_cast<short>(1), 0};  // POLLIN
   }
-  const long result =
-      rawSyscall(kSysPoll, reinterpret_cast<long>(set), static_cast<long>(count), timeoutMs, 0, 0, 0);
+  const long result = rawSyscall(kSysPoll, reinterpret_cast<long>(set), static_cast<long>(count),
+                                 timeoutMs, 0, 0, 0);
   if (isError(result) || result <= 0) return 0;
   int readyCount = 0;
   for (std::size_t i = 0; i < count; ++i) {
