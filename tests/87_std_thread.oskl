@@ -1,0 +1,131 @@
+// std.thread (PHASE 15.1): OS threads over a shared heap.
+//
+// The VM is the reference engine for the Java-style model: workers share the
+// heap and the global table, `Mutex` serializes a critical section and
+// `Channel` passes values. Every assertion is deterministic, so the fixture
+// also documents the contract the AOT backend will have to match when it grows
+// a thread runtime.
+
+import std.thread;
+
+// --- a local closure captured by four workers -------------------------------
+
+fn sharedCounter() {
+  let counter = { n: 0 };
+  let mutex = thread.Mutex();
+  let workers = [];
+
+  var i = 0;
+  while (i < 4) {
+    workers.push(thread.start(() => {
+      var k = 0;
+      while (k < 500) {
+        mutex.with(() => {
+          counter.n = counter.n + 1;
+        });
+        k = k + 1;
+      }
+      return k;
+    }));
+    i = i + 1;
+  }
+
+  var j = 0;
+  while (j < len(workers)) {
+    assertEq(workers[j].join(), 500);
+    j = j + 1;
+  }
+  assertEq(counter.n, 2000);
+  assertEq(workers[0].isAlive(), false);
+}
+
+sharedCounter();
+
+// --- a global written under a mutex ----------------------------------------
+
+var total = 0;
+let globalMutex = thread.Mutex();
+let increment = thread.start(() => {
+  globalMutex.with(() => {
+    total = total + 1;
+  });
+  return total;
+});
+assertEq(increment.join(), 1);
+assertEq(total, 1);
+
+// --- arguments, return value and thread identity ----------------------------
+
+let sum = thread.startWith((a, b) => a + b, [20, 22]);
+assertEq(sum.id() > 0, true);
+assertEq(sum.join(), 42);
+assertEq(sum.isAlive(), false);
+assertEq(isError(sum.join()), true);
+assertEq(type(thread.currentId()), "int");
+assertEq(thread.currentId() != 0, true);
+
+// --- channels ---------------------------------------------------------------
+
+let channel = thread.Channel(0);
+let producer = thread.start(() => {
+  channel.send("hola");
+  channel.send(7);
+  return 9;
+});
+assertEq(channel.receive(), "hola");
+assertEq(channel.receive(), 7);
+assertEq(producer.join(), 9);
+
+let bounded = thread.Channel(1);
+let boundedProducer = thread.start(() => {
+  bounded.send(1);
+  bounded.send(2);
+  return 0;
+});
+assertEq(bounded.receive(), 1);
+assertEq(bounded.receive(), 2);
+assertEq(boundedProducer.join(), 0);
+bounded.close();
+assertEq(isError(bounded.receive()), true);
+
+// --- a worker can start another worker --------------------------------------
+
+let nested = thread.start(() => {
+  let inner = thread.start(() => 21);
+  return inner.join() * 2;
+});
+assertEq(nested.join(), 42);
+
+// --- `Mutex.with` unlocks when its body raises ------------------------------
+
+assertEq(thread.Mutex().with(() => 7), 7);
+
+let failingMutex = thread.Mutex();
+let guarded = pcall(() => {
+  failingMutex.with(() => {
+    panic("locked body");
+  });
+});
+assertEq(guarded.ok, false);
+assertEq(guarded.error.message, "locked body");
+let afterFailure = thread.start(() => {
+  failingMutex.with(() => {});
+  return 2;
+});
+assertEq(afterFailure.join(), 2);
+
+// --- a failing worker becomes an error value --------------------------------
+
+let failing = thread.start(() => {
+  panic("boom");
+  return 0;
+});
+let failure = failing.join();
+assertEq(isError(failure), true);
+assertEq(failure.message, "boom");
+
+// --- pause and yield are available on the main thread -----------------------
+
+thread.pause(1);
+thread.yieldNow();
+print("std.thread ok");

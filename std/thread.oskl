@@ -1,0 +1,153 @@
+// Standard library: OS threads, mutexes and channels (PHASE 15.1).
+//
+//   import std.thread;
+//
+//   let mutex = thread.Mutex();
+//   let t = thread.start(() => mutex.with(() => 1));
+//   print(t.join());          // 1
+//
+// These are real system threads, not the cooperative tasks of `async fn`.
+// Every worker shares the program's heap and global table, exactly like a
+// Java thread shares the JVM heap; there is no global interpreter lock, so
+// two workers can run at the same time.
+//
+// Sharing mutable state is the programmer's responsibility, as it is in Java:
+// a `Mutex` (or a `Channel`) is the synchronization point. The runtime makes
+// the value graph safe to move between threads (atomic reference counts) and
+// keeps the cycle collector quiescent while workers are alive, so a worker
+// can allocate freely; cycles created by workers are reclaimed after the last
+// join. An unsynchronized write to the same array, map or global from two
+// workers is a data race and remains a program error.
+//
+// The AOT backend has no thread runtime yet: `oskel build` rejects this module
+// with a dedicated message (PHASE 15.2).
+
+// Capture the host bindings when the module loads. A program-level global with
+// one of these names would otherwise shadow the builtin inside the module,
+// because builtins and globals share one namespace.
+let _threadStart = threadStart;
+let _threadJoin = threadJoin;
+let _threadIsAlive = threadIsAlive;
+let _threadYield = threadYield;
+let _threadSleep = threadSleep;
+let _threadCurrentId = threadCurrentId;
+let _mutexCreate = mutexCreate;
+let _mutexLock = mutexLock;
+let _mutexUnlock = mutexUnlock;
+let _channelCreate = channelCreate;
+let _channelSend = channelSend;
+let _channelReceive = channelReceive;
+let _channelClose = channelClose;
+let _error = error;
+let _str = str;
+let _pcall = pcall;
+let _panic = panic;
+
+// A handle to a running OS thread. `join` blocks the calling thread until the
+// worker returns (or raises); the returned value is the worker's result, or an
+// error value when the worker failed.
+class Thread {
+  _id;
+  _joined;
+
+  fn init(id: int) {
+    self._id = id;
+    self._joined = false;
+  }
+
+  fn id(): int {
+    return self._id;
+  }
+
+  fn isAlive(): bool {
+    if (self._joined) return false;
+    return _threadIsAlive(self._id);
+  }
+
+  fn join(): any {
+    if (self._joined) {
+      return _error("thread " + _str(self._id) + " was already joined");
+    }
+    self._joined = true;
+    return _threadJoin(self._id);
+  }
+}
+
+// A mutual-exclusion lock. `with` releases it even when the body raises.
+class Mutex {
+  _id;
+
+  fn init() {
+    self._id = _mutexCreate();
+  }
+
+  fn lock() {
+    _mutexLock(self._id);
+  }
+
+  fn unlock() {
+    _mutexUnlock(self._id);
+  }
+
+  fn with(body: fn(): any): any {
+    self.lock();
+    // `defer` runs when a `try` propagates an error value, not when a runtime
+    // error is raised, so a raised body would leave the mutex locked. `pcall`
+    // catches the raise, the unlock always runs, and the original message is
+    // raised again for the caller.
+    let result = _pcall(body);
+    self.unlock();
+    if (!result.ok) {
+      _panic(result.error.message);
+    }
+    return result.value;
+  }
+}
+
+// A FIFO channel. A capacity of 0 is unbounded; a positive capacity blocks
+// `send` while the queue is full. `receive` blocks until a value is available;
+// after `close`, it returns the queued values and then an error value.
+class Channel {
+  _id;
+
+  fn init(capacity: int) {
+    self._id = _channelCreate(capacity);
+  }
+
+  fn send(value: any) {
+    _channelSend(self._id, value);
+  }
+
+  fn receive(): any {
+    return _channelReceive(self._id);
+  }
+
+  fn close() {
+    _channelClose(self._id);
+  }
+}
+
+// Starts `body` on a new OS thread. The closure shares the program's globals
+// and heap; pass its inputs through `startWith` when they are not captured.
+fn start(body: fn(): any): Thread {
+  return Thread(_threadStart(body, []));
+}
+
+fn startWith(body: fn(): any, args: array): Thread {
+  return Thread(_threadStart(body, args));
+}
+
+// Yields the CPU to another runnable thread.
+fn yieldNow() {
+  _threadYield();
+}
+
+// Sleeps the calling thread for `ms` milliseconds (0 just yields).
+fn pause(ms: int) {
+  _threadSleep(ms);
+}
+
+// A stable identifier for the calling OS thread.
+fn currentId(): int {
+  return _threadCurrentId();
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -56,6 +57,56 @@ class Runtime {
   virtual void memberSet(const Value& object, const std::string& name, Value value, int line, int col) = 0;
   virtual Value binary(Tok op, const Value& left, const Value& right, int line, int col) = 0;
   virtual bool lessThan(const Value& left, const Value& right, int line, int col) = 0;
+
+  // OS threads and the synchronization primitives (PHASE 15.1). The VM backs
+  // them with real `std::thread`s; an engine without a thread runtime reports
+  // the feature instead of pretending. The default implementations keep the
+  // interface honest for any other Runtime subclass.
+  virtual std::int64_t threadStart(const Value& callee, std::vector<Value> args) {
+    (void)callee;
+    (void)args;
+    fail("threads are not available in this engine");
+  }
+  virtual Value threadJoin(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
+  virtual bool threadIsAlive(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
+  virtual void threadYield() {}
+  virtual void threadSleep(std::int64_t ms) {
+    (void)ms;
+    fail("threads are not available in this engine");
+  }
+  virtual std::int64_t threadCurrentId() { return 0; }
+  virtual std::int64_t mutexCreate() { fail("threads are not available in this engine"); }
+  virtual void mutexLock(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
+  virtual void mutexUnlock(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
+  virtual std::int64_t channelCreate(std::int64_t capacity) {
+    (void)capacity;
+    fail("threads are not available in this engine");
+  }
+  virtual void channelSend(std::int64_t id, Value value) {
+    (void)id;
+    (void)value;
+    fail("threads are not available in this engine");
+  }
+  virtual Value channelReceive(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
+  virtual void channelClose(std::int64_t id) {
+    (void)id;
+    fail("threads are not available in this engine");
+  }
 
   void addNative(const std::string& name, NativeFn fn) {
     defineGlobal(name, makeNative(name, std::move(fn)));

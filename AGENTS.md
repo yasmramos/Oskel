@@ -748,10 +748,10 @@ it as a caveat:
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
-- `tests/run_wasm.cjs` masks the three `oskel.write` parameters with `>>> 0`.
-  The JS API passes an `i32` as a *signed* number, so an address above 2 GiB
-  arrives negative and `new Uint8Array` rejects it with a `RangeError` that
-  looks like a broken module (item 37). Do not "simplify" the mask away.
+- `hosts/wasm/oskel_host.mjs` masks the three `oskel.write` parameters with
+  `>>> 0`. The JS API passes an `i32` as a *signed* number, so an address above
+  2 GiB arrives negative and `new Uint8Array` rejects it with a `RangeError`
+  that looks like a broken module (item 37). Do not "simplify" the mask away.
 - The WASM method helpers take the receiver as a parameter, not out of a bound
   closure's captured cell: `(window, argc, recvTag, recvPayload)` under its own
   type (`tMethod`), while `tValue` stays the `(window, argc, self)` shape the
@@ -944,9 +944,21 @@ it as a caveat:
   deliberately stays x86-64-only, because `requireSupportedTarget` guards the
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
-  `oskel.time() -> i64` and `oskel.clock() -> f64`, and exports `_start`.
-  `tests/run_wasm.cjs` is the Node host that supplies all four; the tests are
-  skipped where Node is absent.
+  `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.pcall(...) -> i32` and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports
+  `_start`, `memory`, `__oskel_invoke` and `__oskel_alloc`.
+  `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
+  Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
+  `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
+- `pcall` is a host trampoline, not a WASM exception. The builtin builds the
+  argument window and calls `oskel.pcall`; the host calls `__oskel_invoke`
+  inside a `try`. A runtime error reaches it through `oskel.fail`, so only the
+  tried call unwinds; `exit()` still leaves the process. The error message is
+  written by the host into a string header in the message buffer, not as raw
+  bytes: the error value stores the header address.
+- The transcendentals are host imports because WASM has no such instructions.
+  The host's `Math` must agree with the VM's libm for values a fixture prints;
+  `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
 - The runtime helpers (`print`, `toStr`, `repr`, the operators, iteration,
   member access, the builtins) are ordinary WASM functions emitted by
   `Runtime` in the same file, not a hand-written blob. Registers are `(i64 tag,
@@ -1083,6 +1095,41 @@ it as a caveat:
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. A new accessor needs a value in both fixtures.
+
+## Real threads (`std/thread.oskl`, PHASE 15)
+
+- `std.thread` is the **Java-style** layer: real OS threads, a shared heap and
+  a shared global table, no GIL. `async fn` remains the cooperative layer; do
+  not describe the two as the same feature.
+- `VM::fork()` creates a worker VM: registers, frames, locals and the debug
+  stack are private, while `VMShared` (globals, immutable set) and the
+  `ThreadManager` are shared. A new piece of per-execution state belongs on the
+  VM, not on `VMShared`; a new piece of program-wide state belongs on
+  `VMShared` under its recursive mutex.
+- `RefCounted::refs` is atomic and `destroyRefCounted` uses a thread-local
+  pending list. Do not turn either back into a single-threaded global: a value
+  can be released on the worker that last held it.
+- The cycle collector is **quiescent while `runtimeThreadCount() > 0`**. It has
+  no stop-the-world protocol; collecting while a worker can mutate the heap
+  would be unsafe. Worker-created cycles are reclaimed after the last join, and
+  `gcCollect`/`gcCollectIfNeeded` return early while a worker is alive. The
+  counter lives in `src/core/gc.cpp` so `oskelc` links it without the runtime.
+- Shared mutable arrays, maps and globals are the programmer's responsibility,
+  exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
+  runtime guarantees atomic ownership transfer and a safe collector, not
+  synchronization of arbitrary writes.
+- `ThreadManager` owns the thread records, the mutex registry and the channel
+  queues. `threadStart` forks the VM before starting the thread; `join` waits on
+  the record and erases it after `std::thread::join`, so a second join returns
+  an error value. A worker must not join itself, and a `Mutex` is not recursive.
+- The thread builtins are registered in `src/runtime/builtins.cpp` and listed as
+  VM-only in `tests/check_builtin_parity.cmake`; the lowerer rejects them by
+  name with a dedicated message and exit 65. Adding an AOT thread entry (PHASE
+  15.2) means seeding them in the lowerer, not just deleting the exception.
+- Tests: `tests/87_std_thread.oskl` (VM) and
+  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake` (AOT
+  rejection). The grammar check requires every new builtin in
+  `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)
 
@@ -1479,11 +1526,12 @@ it as a caveat:
   engine is self-consistent, so a builtin only the VM has is invisible to every
   other test: it runs in `oskel` and fails `oskel build` with "global 'X' is
   read but never assigned". The names that are VM-only on purpose live in a list
-  in that script and in BACKLOG §6 item 25; the check also fails when a listed
+  in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list is **empty** today: BACKLOG §6 item 25 landed the pointer, file,
-  `clock`, `args` and `std.fs.dir` builtins, so every name `addNative`
-  registers is seeded by the AOT backend on at least one target. Several names
+  The list holds the thread builtins until PHASE 15.2; every other name
+  `addNative` registers is seeded by the AOT backend on at least one target
+  (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
+  `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
   its own message: the streaming file builtins and `input` on anything but bare metal,
   `args` where the entry receives an argument vector (Linux freestanding and

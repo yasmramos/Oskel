@@ -3150,6 +3150,69 @@ pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
 and `free`, so it behaves identically on the VM, under `oskel build` and on
 WebAssembly.
 
+### 12.8.2 `std.thread` — OS threads, mutexes and channels
+
+`std.thread` is the **real-thread** layer. Unlike `async fn` (§4.10), whose
+tasks are cooperative and run on one interpreter thread, a `thread.Thread` is
+an OS thread and two workers can execute at the same time. They share the
+program's heap and global table, like Java threads share the JVM heap; there is
+no global interpreter lock.
+
+```oskel
+import std.thread;
+
+let counter = { n: 0 };
+let mutex = thread.Mutex();
+
+let workers = [];
+var i = 0;
+while (i < 4) {
+  workers.push(thread.start(() => {
+    mutex.with(() => {
+      counter.n = counter.n + 1;
+    });
+    return counter.n;
+  }));
+  i = i + 1;
+}
+
+var j = 0;
+while (j < len(workers)) {
+  print(workers[j].join());
+  j = j + 1;
+}
+```
+
+| API | Meaning |
+| --- | --- |
+| `thread.start(body)` | Starts `body` on a new OS thread and returns a `Thread`. |
+| `thread.startWith(body, args)` | The same, with `args` passed to the closure. |
+| `Thread.id()` | A positive identifier for the worker. |
+| `Thread.isAlive()` | Whether the worker has not settled yet. |
+| `Thread.join()` | Blocks until the worker returns; yields its value, or an `error` value when the worker raised. A second join returns an error. |
+| `thread.currentId()` | The calling OS thread's identifier. |
+| `thread.yieldNow()` | Yields the CPU to another runnable thread. |
+| `thread.pause(ms)` | Sleeps the calling thread; `0` just yields. |
+| `thread.Mutex()` | A non-reentrant mutex. `lock`, `unlock`, and `with(body)` (which unlocks even when the body raises). |
+| `thread.Channel(capacity)` | A FIFO channel. `0` is unbounded; a positive capacity blocks `send` while full. `send`, `receive` and `close`. |
+
+`Mutex` and `Channel` are the synchronization points. A worker may read and
+write any captured local, global, array or map, but an unsynchronized write
+from two workers is a data race and remains a program error, exactly as it is
+in Java. The runtime makes the **value graph** safe to move between threads:
+reference counts are atomic, and the cycle collector stays quiescent while a
+worker is alive, so workers can allocate freely. Cycles created by workers are
+reclaimed after the last join.
+
+A worker must not join itself, and a `Mutex` is not recursive; both block
+forever, as they do in Java. `Channel.receive` after `close` drains the queued
+values and then returns an `error` value; `send` after `close` is a runtime
+error.
+
+The AOT backend has no thread runtime yet: `oskel build` rejects a program that
+uses `std.thread` with a dedicated message and exit 65 (PHASE 15.2). The VM is
+the reference engine for this module.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON
@@ -4486,7 +4549,9 @@ reports a raised error by jumping back into the innermost active `pcall`, so the
 program keeps control exactly as it does on the VM. The one difference is the
 message: it is the bare text (`division by zero`), not the CLI's
 `file:line:col: runtime error: ` decoration, which belongs to the process sink
-that a caught error never reaches.
+that a caught error never reaches. A WebAssembly module gets the same shape
+through its host: `oskel.fail` throws the error to the host's `pcall`
+trampoline, which rebuilds the error value and returns control to the module.
 
 ### 13.2 Errors as values
 
@@ -4840,6 +4905,11 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (its `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
+- `std.thread` is VM-only (PHASE 15.1). Real OS threads share the heap and
+  global table; `Mutex` and `Channel` synchronize them. The AOT backend has no
+  thread entry, so `oskel build` rejects the thread builtins with a dedicated
+  message and exit 65 (PHASE 15.2), and freestanding/WASM will keep rejecting
+  the module.
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a
@@ -5005,6 +5075,7 @@ print(sqrt(25));            // 5
 ```
 
 The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
+`std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
 `std.fs` (§12.15) and `std.test` (§12.29). `std.io` is split into class modules

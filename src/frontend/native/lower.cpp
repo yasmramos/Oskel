@@ -1859,6 +1859,22 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
+  // `std.thread` (PHASE 15.1) is backed by the development VM's OS-thread
+  // runtime. The AOT backend has no thread entry, shared arena or synchronization
+  // primitives yet, so name the module instead of leaving the generic
+  // "read but never assigned" message a typo would produce. A user binding with
+  // the same name shadows the builtin and is left to the ordinary global path.
+  for (const char* name :
+       {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
+        "threadCurrentId", "mutexCreate", "mutexLock", "mutexUnlock", "channelCreate",
+        "channelSend", "channelReceive", "channelClose"}) {
+    if (unassignedRead(name)) {
+      throw LoweringError(
+          "lowering: std.thread requires the development VM; the AOT backend has no thread "
+          "runtime (PHASE 15.2)");
+    }
+  }
+
   // `memSize()` is bare metal only: its value comes from the multiboot map, and
   // no hosted prelude binds the handle.
   if (target.os == Os::Freestanding) {

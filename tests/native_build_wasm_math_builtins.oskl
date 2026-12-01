@@ -1,0 +1,16 @@
+// PHASE 9: the transcendental builtins are host imports in the WebAssembly
+// backend. The host's Math must agree with the VM's libm for these values.
+print(pow(2, 10));
+print(pow(2.0, 0.5));
+print(pow(9, 0.5));
+print(sin(0));
+print(cos(0));
+print(tan(0));
+print(log(1));
+print(exp(0));
+print(exp(1));
+print(sin(1));
+print(cos(1));
+print(tan(1));
+print(log(2));
+print(pow(2.5, 3.0));

@@ -19,6 +19,30 @@ may change between minor versions.
   `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
   array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
   `_tls_used` fields and the `.tls` bytes.
+- **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
+  `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
+  `std.math` runs on WebAssembly instead of failing when the host has no
+  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  throws the runtime error to the host, which invokes the exported
+  `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
+  tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`
+  runs in any JavaScript runtime, `hosts/wasm/browser.html` is a browser demo
+  and `hosts/wasm/wasi.mjs` maps the streams and clocks onto
+  `wasi_snapshot_preview1`. New fixtures: `build_wasm_math_builtins`,
+  `build_wasm_pcall`, `build_wasm_pcall_fatal`, `build_wasm_wasi_host` and
+  `build_wasm_pcall_wasi`.
+- **`std.thread`: real OS threads (PHASE 15.1).** `thread.start` runs a
+  closure on a new OS thread that shares the program's heap and global table;
+  there is no global interpreter lock, so two workers execute in parallel.
+  `Thread.join` returns the worker's value (or an `error` value when it raised),
+  `Mutex` serializes a critical section, and `Channel` passes values between
+  workers. The VM forks itself per worker so registers and frames are private,
+  reference counts are atomic, deferred destruction is thread-local, and the
+  cycle collector stays quiescent while workers run, reclaiming worker-created
+  cycles after the last join. `tests/87_std_thread.oskl` covers captured
+  locals, shared globals, nested workers, errors, bounded and unbounded
+  channels. The AOT backend rejects the module with a dedicated message and
+  exit 65 until PHASE 15.2 grows a thread entry.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
@@ -32,7 +56,6 @@ may change between minor versions.
   is not switched automatically, and the `.oskc` path applies the same gate.
   Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
   `oskelc.oskc_net_requirement`.
-
 - **`std.mem`: safe memory buffers (PHASE 14.1).** `Buffer(n)` owns a
   fixed-size byte allocation, `Span` is a non-owning view returned by
   `Buffer.slice`, and `CString` wraps a NUL-terminated value with a known
