@@ -440,6 +440,24 @@ it as a caveat:
   plus the shapes around the fusion (a receiver that is an expression, a call in
   a branch or a loop condition, a nested call in the argument list, a class
   method reached through a map) and compares all three engines byte for byte.
+- The emitted code is a **threaded interpreter unless a fast path is inlined**:
+  `ADD`, the comparisons, `GETGLOBAL` and the branch condition were each a
+  `call` into a helper that re-dispatched on the operand tags, so a `while` loop
+  spent six calls per iteration. They are now inline for the common case
+  (`emitIntArith`/`emitIntCompare` in `src/frontend/native/lower.cpp`, the
+  global slot read as two loads off `r15`, the truthiness rule in three
+  compares) with the helper kept as the slow path. Two rules keep it correct:
+  **the tag checks run before anything is written**, so a pair that is not
+  `int`/`int` reaches the helper with its operands untouched (floats, string
+  and array concatenation, the mixed promotion and the operand-type message
+  all live there), and **the inline body must be the helper's own arithmetic**
+  -- the int path wraps, so `add`/`sub`/`imul` are exact, and the compare is
+  signed. `tests/native_build_int_fast_path.oskl` pins both halves against the
+  VM; a new inline path gets a line there rather than a green `fib` only.
+  Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
+  The remaining gap is the call itself (`oskel_call` plus the argument window
+  copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
