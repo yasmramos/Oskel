@@ -378,33 +378,33 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
-  return [resolver, scanners](const std::string& path, int line, int col)
-             -> Compiler::ImportedSource {
-    std::string file;
-    std::string message;
-    if (!resolver.resolve(path, file, message)) {
-      throw CompileError{message, line, col};
-    }
-    std::string moduleSource;
-    if (!readSourceFile(file, moduleSource)) {
-      throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
-    }
-    try {
-      Parser parser(lex(moduleSource), file);
-      parser.setEnumScanner(scanners.enums);
-      parser.setInterfaceScanner(scanners.interfaces);
-      parser.setClassScanner(scanners.classes);
-      StmtPtr program = parser.parseProgram();
-      for (const Warning &warning : parser.warnings())
-        printCompileWarning(file, moduleSource, warning, platformPosix());
-      // The module decides its own strictness: a migrated file in `std` must
-      // not be dragged into the loose mode of the program that imports it.
-      return Compiler::ImportedSource{std::move(program),
-                                      Compiler::sourceRequestsLooseTypes(moduleSource)};
-    } catch (const CompileError &error) {
-      throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
-    }
-  };
+  return
+      [resolver, scanners](const std::string& path, int line, int col) -> Compiler::ImportedSource {
+        std::string file;
+        std::string message;
+        if (!resolver.resolve(path, file, message)) {
+          throw CompileError{message, line, col};
+        }
+        std::string moduleSource;
+        if (!readSourceFile(file, moduleSource)) {
+          throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
+        }
+        try {
+          Parser parser(lex(moduleSource), file);
+          parser.setEnumScanner(scanners.enums);
+          parser.setInterfaceScanner(scanners.interfaces);
+          parser.setClassScanner(scanners.classes);
+          StmtPtr program = parser.parseProgram();
+          for (const Warning& warning : parser.warnings())
+            printCompileWarning(file, moduleSource, warning, platformPosix());
+          // The module decides its own strictness: a migrated file in `std` must
+          // not be dragged into the loose mode of the program that imports it.
+          return Compiler::ImportedSource{std::move(program),
+                                          Compiler::sourceRequestsLooseTypes(moduleSource)};
+        } catch (const CompileError& error) {
+          throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
+        }
+      };
 }
 
 // The AOT targets `--target` accepts, keyed by the canonical backend name from
@@ -1225,9 +1225,8 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 // belongs.
 //
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
-int emitBytecodeFile(const std::string &source, const std::string &name,
-                     const std::string &output, const std::string &argv0,
-                     const std::string &tool, TypeRule typeRule) {
+int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
+                     const std::string& argv0, const std::string& tool, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1659,6 +1658,5 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   }
   return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                      buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool,
-                     buildTypeRule);
+                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool, buildTypeRule);
 }

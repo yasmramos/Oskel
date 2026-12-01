@@ -190,8 +190,7 @@ class Compiler {
     StmtPtr program;
     bool looseTypes = false;
   };
-  using ImportLoader =
-      std::function<ImportedSource(const std::string& path, int line, int col)>;
+  using ImportLoader = std::function<ImportedSource(const std::string& path, int line, int col)>;
   void setImportLoader(ImportLoader loader) { importLoader_ = std::move(loader); }
 
   // Makes a module's compile-time interfaces visible to `compileImport`

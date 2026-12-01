@@ -340,8 +340,7 @@ static void testLoadSharesModuleCache() {
   ReplSession session;
   auto loader = [](const std::string& path, int line, int col) -> Compiler::ImportedSource {
     if (path == "load.mod") {
-      return {Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>")
-                  .parseProgram(),
+      return {Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>").parseProgram(),
               true};
     }
     throw CompileError{"module '" + path + "' not found", line, col};

@@ -1021,8 +1021,7 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
     *out += "  }\n\n";
     for (const Method& m : cls.methods) {
       if (m.isCtor || m.isDtor) continue;
-      *out += "  fn " + m.name + "(" + paramsText(m.params, oskelType) + "): " +
-              oskelType(m.ret);
+      *out += "  fn " + m.name + "(" + paramsText(m.params, oskelType) + "): " + oskelType(m.ret);
       *out += " {\n";
       *out += "    ";
       const std::string call = methodSymbol(b, cls, m.name) + "(self.handle";
@@ -1056,8 +1055,7 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
   }
 
   for (const Function& fn : b.functions) {
-    *out += "fn " + fn.name + "(" + paramsText(fn.params, oskelType) + "): " +
-            oskelType(fn.ret);
+    *out += "fn " + fn.name + "(" + paramsText(fn.params, oskelType) + "): " + oskelType(fn.ret);
     *out += " {\n";
     *out += "  ";
     const std::string call = functionSymbol(b, fn) + "(" + oskelArgsText(fn.params) + ")";
