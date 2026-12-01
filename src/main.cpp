@@ -39,6 +39,7 @@ const char* kUsage =
     "  oskel <file.oskl> [args]   run a script\n"
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
+    "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
     "  oskel build <file.oskl>    compile to a native binary (AOT)\n"
     "\n"
     "options:\n"
@@ -538,6 +539,14 @@ int main(int argc, char **argv) {
 #endif
 
   std::vector<std::string> arguments(argv + 1, argv + argc);
+
+  // `oskel --list-tests <file.oskl> [-o <out>]`: front-end-only discovery for
+  // `oskelp test`, sharing `runListTestsCommand` with `oskelc` so both report
+  // exactly the same names.
+  if (!arguments.empty() && arguments[0] == "--list-tests") {
+    return runListTestsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                               argv[0], "oskel", kUsage);
+  }
 
   // `oskel build <file.oskl> [-o <out>]`: the AOT backend. It is a subcommand,
   // not a script, so it is intercepted before the ordinary argument parsing.

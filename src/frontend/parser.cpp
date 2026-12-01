@@ -1141,46 +1141,78 @@ bool Parser::foldConstant(const Expr& expr, Value& out, std::string& reason) con
 }
 
 StmtPtr Parser::parseAttributedDecl() {
-  // `@name` before a declaration (PHASE 6.7.5). `@MustUse` is built in; every
-  // other name must be declared with `@interface` in this module. An unknown
-  // attribute is rejected rather than ignored, so a typo cannot silently drop
-  // a check. Attributes are metadata: they set flags on the declaration and
-  // add no bytecode.
+  // `@name` before a declaration (PHASE 6.7.5). `@MustUse` and `@Test` are
+  // built in; every other name must be declared with `@interface` in this
+  // module. An unknown attribute is rejected rather than ignored, so a typo
+  // cannot silently drop a check. Attributes are metadata: they set flags on
+  // the declaration and add no bytecode.
   const Token& at = advance();  // '@'
   if (check(Tok::Interface)) return parseAnnotationDecl();
   AttributeSet attributes = parseAttributes();
   if (match(Tok::Async)) {
+    if (attributes.test) {
+      throw CompileError{"'@Test' cannot be combined with 'async'", at.line, at.col};
+    }
     consume(Tok::Fn, "expected 'fn' after 'async'");
     return parseFnDecl(std::move(attributes), true);
   }
   if (match(Tok::Fn)) return parseFnDecl(std::move(attributes));
-  if (match(Tok::Native)) return parseNativeDecl(std::move(attributes));
+  if (match(Tok::Native)) {
+    if (attributes.test) {
+      throw CompileError{"'@Test' applies only to a function with a body", at.line, at.col};
+    }
+    return parseNativeDecl(std::move(attributes));
+  }
   if (match(Tok::Struct)) {
     if (attributes.mustUse) error(at, "attribute before a struct");
+    if (attributes.test) {
+      throw CompileError{"'@Test' applies only to a function", at.line, at.col};
+    }
     return parseStructDecl(std::move(attributes.annotations));
   }
   if (match(Tok::Class)) {
     if (attributes.mustUse) error(at, "attribute before a class");
+    if (attributes.test) {
+      throw CompileError{"'@Test' applies only to a function", at.line, at.col};
+    }
     return parseClassDecl(std::move(attributes.annotations));
   }
   if (match(Tok::Enum)) {
     if (attributes.mustUse) error(at, "attribute before an enum");
+    if (attributes.test) {
+      throw CompileError{"'@Test' applies only to a function", at.line, at.col};
+    }
     return parseEnumDecl(std::move(attributes.annotations));
   }
   if (attributes.mustUse) error(peek(), "attribute before a non-function");
+  if (attributes.test) {
+    throw CompileError{"'@Test' applies only to a function", at.line, at.col};
+  }
   error(peek(),
         "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or "
         "'enum' declaration");
 }
 
 // One or more `@name` attributes. The caller has already consumed the first
-// `@`. `@MustUse` is built in; a user annotation must have been declared with
-// `@interface`. A duplicate annotation is rejected rather than merged.
+// `@`. `@MustUse` and `@Test` are built in; a user annotation must have been
+// declared with `@interface`. A duplicate annotation is rejected rather than
+// merged.
 AttributeSet Parser::parseAttributes() {
   AttributeSet attributes;
   for (;;) {
     const Token& name = consume(Tok::Ident, "expected an attribute name after '@'");
-    if (name.lexeme == "MustUse") {
+    if (name.lexeme == "Test") {
+      if (!atTopLevel_) {
+        throw CompileError{"'@Test' is only allowed on a top-level function", name.line, name.col};
+      }
+      if (check(Tok::LParen)) {
+        throw CompileError{"'@Test' does not take arguments", name.line, name.col};
+      }
+      if (attributes.test) {
+        throw CompileError{"annotation '@Test' is applied twice", name.line, name.col};
+      }
+      attributes.test = true;
+    } else if (name.lexeme == "MustUse") {
       if (check(Tok::LParen)) {
         error(peek(), "'@MustUse' does not take arguments");
       }
@@ -1240,7 +1272,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   consume(Tok::Interface, "expected 'interface' after '@'");
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
-  if (name.lexeme == "MustUse") {
+  if (name.lexeme == "MustUse" || name.lexeme == "Test") {
     throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line, name.col};
   }
   if (declaredAnnotations_.count(name.lexeme) != 0) {
@@ -1394,6 +1426,14 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   rejectEnumNameAsBinding(name);
   auto params = parseParams();
   TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
+  if (attributes.test) {
+    if (!params.empty()) {
+      throw CompileError{"a '@Test' function takes no parameters", name.line, name.col};
+    }
+    if (returnType.isPresent() && returnType.name != "void") {
+      throw CompileError{"a '@Test' function must return 'void'", name.line, name.col};
+    }
+  }
   StmtPtr body;
   {
     // A function body is a hard boundary for `await`: an `async fn` enters with
@@ -1419,6 +1459,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body),
                   false,       attributes.mustUse};
   decl.isAsync = isAsync;
+  decl.isTest = attributes.test;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }

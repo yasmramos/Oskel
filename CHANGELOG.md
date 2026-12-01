@@ -52,7 +52,15 @@ may change between minor versions.
   `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
   interface declaration. Covered by
   `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
-  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **`@Test` and a Cargo-style test harness.** `@Test` marks a top-level function
+  with no parameters and a `void` (or omitted) return type as a test entry
+  point; `Test` is reserved like `MustUse`. `oskelc --list-tests` (and
+  `oskel --list-tests`) exposes the names to tooling, and `oskelp test` runs
+  each function in its own process, reports `file::test ... ok/FAILED`, and
+  keeps the whole-file contract for files without `@Test`. The generated runner
+  is ordinary Oskel, so the VM and `--native` compile the same call. Covered by
+  `tests/compiler_test.cpp` (`testTestAttribute`) and the `oskelp.end_to_end`
+  CTest.
 - **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
   clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
   configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
