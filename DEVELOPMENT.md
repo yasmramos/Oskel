@@ -2852,6 +2852,7 @@ Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
+Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3021,6 +3022,36 @@ forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 and `tests/asm_wasm_reject.cmake` pin the two engine rejections.
 `tests/asm_parse.oskl` and `tests/check/asm_*.oskl` cover the front end on
 every platform, including the ones where the x86-64 backend does not execute.
+
+### PHASE 14 — Safe memory (`std.mem`) 🔶 in progress
+
+The FFI handle is intentionally opaque: `ptr`/`cstring` cross the C boundary but
+a program never dereferences one. PHASE 14 adds the ergonomic layer without a
+new runtime type, opcode or backend path.
+
+- **14.1 (done) — `Buffer`, `Span` and `CString`.** `std/mem.oskl` is pure
+  Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
+  and `free`. `Buffer(n)` owns a fixed-size allocation, `Span` is a non-owning
+  view returned by `Buffer.slice`, and `CString` wraps a NUL-terminated value
+  with a known length. A `ByteView` trait supplies the typed 8/16/32/64-bit
+  accessors, `bytes`, `toString`, `copy` and `fill`, so `Buffer` and `Span`
+  share one surface. Every accessor names its endianness; every index is
+  bounds-checked; `close` is idempotent and a byte access after close is a
+  runtime error.
+  There is deliberately no `Buffer.wrap(rawPtr)`: the VM cannot dereference an
+  opaque token while the AOT backend can, so accepting one would diverge. A C
+  call writes into a `Buffer` the program owns (`b.ptr()`), and a C string is
+  read through `CString`/`fromCString`. The module captures its builtins at load
+  time, because a program-level global named `buffer`/`free`/`loadByte` would
+  otherwise shadow them inside the module.
+  Tests: `tests/85_std_mem.oskl` (VM, including the error paths through
+  `pcall`), `tests/native_build_mem.oskl` (the same happy-path surface on the
+  AOT and WASM backends, compared byte for byte with the VM).
+- **14.2 (future)** — `Reader`/`Writer` cursors and `f32`/`f64` accessors (the
+  latter need `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble` builtins with
+  their AOT/WASM lowering).
+- **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
+  a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
 
 ## 8. File extensions and packaging
 

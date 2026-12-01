@@ -1,0 +1,604 @@
+// Standard library: safe memory buffers over the FFI handle.
+//
+// `ptr`/`cstring` stay opaque: a program passes them to a native and gets them
+// back, but never dereferences an arbitrary address. This module adds the
+// ergonomic layer on top:
+//
+//   import std.mem;
+//
+//   let b = mem.Buffer(16);          // owns 16 zero bytes
+//   defer { b.close(); }
+//   b.setU32BE(0, 0x4F534B45);
+//   print(b.u32BE(0));               // 1330858821
+//
+// `Buffer` owns a `buffer(n)` handle, `Span` is a non-owning view over a
+// `Buffer` (no copy and no pointer arithmetic) and `CString` wraps a C string.
+// Every access is bounds-checked and every integer accessor names its
+// endianness. The module is pure Oskel over the portable primitive surface, so
+// the VM, `oskel build` and WebAssembly agree by construction.
+//
+// A raw pointer returned by C cannot be wrapped: the VM has no way to
+// dereference an opaque token while the AOT backend does, so allowing it would
+// break parity and safety. Pass an owned `Buffer` as an out-parameter, or copy
+// a NUL-terminated string through `CString`.
+
+import std.bytes;
+
+// Capture the builtins when the module loads. A program-level global named
+// `buffer`, `free` or `loadByte` would otherwise shadow the builtin inside the
+// module, because builtins and globals share one namespace.
+let _buffer = buffer;
+let _free = free;
+let _loadByte = loadByte;
+let _storeByte = storeByte;
+let _cstring = cstring;
+let _cstr = cstr;
+let _byteLen = byteLen;
+
+// The read/write surface shared by `Buffer` and `Span`. A class supplies
+// `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
+// `toString`, `copy` and `fill` are inherited from here.
+trait ByteView {
+  fn length(): int;
+  fn at(index: int): int;
+  fn setAt(index: int, value: int);
+  fn _checkRange(index: int, width: int);
+
+  fn _checkByte(value: int) {
+    if (value < 0 || value > 255) {
+      panic("mem: byte must be in 0..255, got " + str(value));
+    }
+  }
+
+  // --- unsigned reads -------------------------------------------------------
+
+  fn u8(index: int): int {
+    return self.at(index);
+  }
+
+  fn u16LE(index: int): int {
+    self._checkRange(index, 2);
+    return self.at(index) | (self.at(index + 1) << 8);
+  }
+
+  fn u16BE(index: int): int {
+    self._checkRange(index, 2);
+    return (self.at(index) << 8) | self.at(index + 1);
+  }
+
+  fn u32LE(index: int): int {
+    self._checkRange(index, 4);
+    return self.at(index)
+      | (self.at(index + 1) << 8)
+      | (self.at(index + 2) << 16)
+      | (self.at(index + 3) << 24);
+  }
+
+  fn u32BE(index: int): int {
+    self._checkRange(index, 4);
+    return (self.at(index) << 24)
+      | (self.at(index + 1) << 16)
+      | (self.at(index + 2) << 8)
+      | self.at(index + 3);
+  }
+
+  // A 64-bit value above 2^63-1 is the corresponding negative `int`, because
+  // every Oskel integer is a signed 64-bit value.
+  fn u64LE(index: int): int {
+    self._checkRange(index, 8);
+    return self.at(index)
+      | (self.at(index + 1) << 8)
+      | (self.at(index + 2) << 16)
+      | (self.at(index + 3) << 24)
+      | (self.at(index + 4) << 32)
+      | (self.at(index + 5) << 40)
+      | (self.at(index + 6) << 48)
+      | (self.at(index + 7) << 56);
+  }
+
+  fn u64BE(index: int): int {
+    self._checkRange(index, 8);
+    return (self.at(index) << 56)
+      | (self.at(index + 1) << 48)
+      | (self.at(index + 2) << 40)
+      | (self.at(index + 3) << 32)
+      | (self.at(index + 4) << 24)
+      | (self.at(index + 5) << 16)
+      | (self.at(index + 6) << 8)
+      | self.at(index + 7);
+  }
+
+  // --- signed reads ---------------------------------------------------------
+
+  fn i8(index: int): int {
+    let value = self.u8(index);
+    return value >= 0x80 ? value - 0x100 : value;
+  }
+
+  fn i16LE(index: int): int {
+    let value = self.u16LE(index);
+    return value >= 0x8000 ? value - 0x10000 : value;
+  }
+
+  fn i16BE(index: int): int {
+    let value = self.u16BE(index);
+    return value >= 0x8000 ? value - 0x10000 : value;
+  }
+
+  fn i32LE(index: int): int {
+    let value = self.u32LE(index);
+    return value >= 0x80000000 ? value - 0x100000000 : value;
+  }
+
+  fn i32BE(index: int): int {
+    let value = self.u32BE(index);
+    return value >= 0x80000000 ? value - 0x100000000 : value;
+  }
+
+  // The 64-bit pattern is already the signed value, so the unsigned read is
+  // the signed read.
+  fn i64LE(index: int): int {
+    return self.u64LE(index);
+  }
+
+  fn i64BE(index: int): int {
+    return self.u64BE(index);
+  }
+
+  // --- unsigned writes ------------------------------------------------------
+
+  fn setU8(index: int, value: int) {
+    self.setAt(index, value);
+  }
+
+  fn setU16LE(index: int, value: int) {
+    self._checkRange(index, 2);
+    if (value < 0 || value > 0xFFFF) {
+      panic("mem: value " + str(value) + " is out of range for u16");
+    }
+    self.setAt(index, value & 0xFF);
+    self.setAt(index + 1, (value >> 8) & 0xFF);
+  }
+
+  fn setU16BE(index: int, value: int) {
+    self._checkRange(index, 2);
+    if (value < 0 || value > 0xFFFF) {
+      panic("mem: value " + str(value) + " is out of range for u16");
+    }
+    self.setAt(index, (value >> 8) & 0xFF);
+    self.setAt(index + 1, value & 0xFF);
+  }
+
+  fn setU32LE(index: int, value: int) {
+    self._checkRange(index, 4);
+    if (value < 0 || value > 0xFFFFFFFF) {
+      panic("mem: value " + str(value) + " is out of range for u32");
+    }
+    self.setAt(index, value & 0xFF);
+    self.setAt(index + 1, (value >> 8) & 0xFF);
+    self.setAt(index + 2, (value >> 16) & 0xFF);
+    self.setAt(index + 3, (value >> 24) & 0xFF);
+  }
+
+  fn setU32BE(index: int, value: int) {
+    self._checkRange(index, 4);
+    if (value < 0 || value > 0xFFFFFFFF) {
+      panic("mem: value " + str(value) + " is out of range for u32");
+    }
+    self.setAt(index, (value >> 24) & 0xFF);
+    self.setAt(index + 1, (value >> 16) & 0xFF);
+    self.setAt(index + 2, (value >> 8) & 0xFF);
+    self.setAt(index + 3, value & 0xFF);
+  }
+
+  fn setU64LE(index: int, value: int) {
+    self._checkRange(index, 8);
+    self.setAt(index, value & 0xFF);
+    self.setAt(index + 1, (value >> 8) & 0xFF);
+    self.setAt(index + 2, (value >> 16) & 0xFF);
+    self.setAt(index + 3, (value >> 24) & 0xFF);
+    self.setAt(index + 4, (value >> 32) & 0xFF);
+    self.setAt(index + 5, (value >> 40) & 0xFF);
+    self.setAt(index + 6, (value >> 48) & 0xFF);
+    self.setAt(index + 7, (value >> 56) & 0xFF);
+  }
+
+  fn setU64BE(index: int, value: int) {
+    self._checkRange(index, 8);
+    self.setAt(index, (value >> 56) & 0xFF);
+    self.setAt(index + 1, (value >> 48) & 0xFF);
+    self.setAt(index + 2, (value >> 40) & 0xFF);
+    self.setAt(index + 3, (value >> 32) & 0xFF);
+    self.setAt(index + 4, (value >> 24) & 0xFF);
+    self.setAt(index + 5, (value >> 16) & 0xFF);
+    self.setAt(index + 6, (value >> 8) & 0xFF);
+    self.setAt(index + 7, value & 0xFF);
+  }
+
+  // --- signed writes --------------------------------------------------------
+
+  fn setI8(index: int, value: int) {
+    self._checkRange(index, 1);
+    if (value < -0x80 || value > 0x7F) {
+      panic("mem: value " + str(value) + " is out of range for i8");
+    }
+    self.setAt(index, value < 0 ? value + 0x100 : value);
+  }
+
+  fn setI16LE(index: int, value: int) {
+    if (value < -0x8000 || value > 0x7FFF) {
+      panic("mem: value " + str(value) + " is out of range for i16");
+    }
+    self.setU16LE(index, value < 0 ? value + 0x10000 : value);
+  }
+
+  fn setI16BE(index: int, value: int) {
+    if (value < -0x8000 || value > 0x7FFF) {
+      panic("mem: value " + str(value) + " is out of range for i16");
+    }
+    self.setU16BE(index, value < 0 ? value + 0x10000 : value);
+  }
+
+  fn setI32LE(index: int, value: int) {
+    if (value < -0x80000000 || value > 0x7FFFFFFF) {
+      panic("mem: value " + str(value) + " is out of range for i32");
+    }
+    self.setU32LE(index, value < 0 ? value + 0x100000000 : value);
+  }
+
+  fn setI32BE(index: int, value: int) {
+    if (value < -0x80000000 || value > 0x7FFFFFFF) {
+      panic("mem: value " + str(value) + " is out of range for i32");
+    }
+    self.setU32BE(index, value < 0 ? value + 0x100000000 : value);
+  }
+
+  // A signed 64-bit value already has its two's-complement bytes, so the
+  // unsigned writer is the signed writer.
+  fn setI64LE(index: int, value: int) {
+    self.setU64LE(index, value);
+  }
+
+  fn setI64BE(index: int, value: int) {
+    self.setU64BE(index, value);
+  }
+
+  // --- views and bulk helpers ----------------------------------------------
+
+  // A copy of the bytes in this view, composable with `std.bytes`.
+  fn bytes(): array {
+    self._checkRange(0, 0);
+    var out = [];
+    var i = 0;
+    while (i < self.length()) {
+      out[len(out)] = self.at(i);
+      i = i + 1;
+    }
+    return out;
+  }
+
+  // Decodes the view as UTF-8. For raw bytes use `bytes()`.
+  fn toString(): string {
+    return std.bytes.toString(self.bytes());
+  }
+
+  // A new owned `Buffer` with the bytes of this view.
+  fn copy(): Buffer {
+    self._checkRange(0, 0);
+    let out = Buffer(self.length());
+    var i = 0;
+    while (i < self.length()) {
+      out.setAt(i, self.at(i));
+      i = i + 1;
+    }
+    return out;
+  }
+
+  // Writes `value` into every byte of this view.
+  fn fill(value: int) {
+    self._checkRange(0, 0);
+    self._checkByte(value);
+    var i = 0;
+    while (i < self.length()) {
+      self.setAt(i, value);
+      i = i + 1;
+    }
+  }
+}
+
+// A non-owning view over a `Buffer`. Create one with `Buffer.slice`.
+class Span implements ByteView {
+  _owner: Buffer;
+  _start: int;
+  _size: int;
+
+  fn init(owner: Buffer, start: int, size: int) {
+    owner._checkOpen();
+    if (start < 0 || size < 0 || start > owner._size || size > owner._size - start) {
+      panic("mem.Span: range " + str(start) + ".." + str(start + size)
+        + " is outside a " + str(owner._size) + "-byte buffer");
+    }
+    self._owner = owner;
+    self._start = start;
+    self._size = size;
+  }
+
+  fn length(): int {
+    return self._size;
+  }
+
+  fn isClosed(): bool {
+    return self._owner.isClosed();
+  }
+
+  fn _checkRange(index: int, width: int) {
+    self._owner._checkOpen();
+    if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
+      panic("mem.Span: byte range " + str(index) + ".." + str(index + width)
+        + " is outside a " + str(self._size) + "-byte span");
+    }
+  }
+
+  fn at(index: int): int {
+    self._checkRange(index, 1);
+    return _loadByte(self._owner._handle, self._start + index);
+  }
+
+  fn setAt(index: int, value: int) {
+    self._checkRange(index, 1);
+    self._checkByte(value);
+    _storeByte(self._owner._handle, self._start + index, value);
+  }
+
+  // The buffer this view belongs to.
+  fn buffer(): Buffer {
+    return self._owner;
+  }
+
+  // A sub-view, relative to this view. `end` is exclusive.
+  fn slice(start: int, end: int): Span {
+    self._owner._checkOpen();
+    if (start < 0 || end < start || end > self._size) {
+      panic("mem.Span: slice " + str(start) + ".." + str(end)
+        + " is outside a " + str(self._size) + "-byte span");
+    }
+    return Span(self._owner, self._start + start, end - start);
+  }
+}
+
+// An owned, fixed-size byte buffer.
+//
+//   let b = Buffer(4);
+//   defer { b.close(); }
+//   b.setU16BE(0, 0x1234);
+//   print(b.u16BE(0));   // 4660
+class Buffer implements ByteView {
+  _handle: ptr;
+  _size: int;
+  _closed: bool;
+
+  fn init(size: int) {
+    if (size < 0) {
+      panic("mem.Buffer: size must not be negative");
+    }
+    self._handle = _buffer(size);
+    self._size = size;
+    self._closed = false;
+  }
+
+  fn length(): int {
+    return self._size;
+  }
+
+  fn isClosed(): bool {
+    return self._closed;
+  }
+
+  fn _checkOpen() {
+    if (self._closed) {
+      panic("mem.Buffer: the buffer was closed");
+    }
+  }
+
+  fn _checkRange(index: int, width: int) {
+    self._checkOpen();
+    if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
+      panic("mem.Buffer: byte range " + str(index) + ".." + str(index + width)
+        + " is outside a " + str(self._size) + "-byte buffer");
+    }
+  }
+
+  fn at(index: int): int {
+    self._checkRange(index, 1);
+    return _loadByte(self._handle, index);
+  }
+
+  fn setAt(index: int, value: int) {
+    self._checkRange(index, 1);
+    self._checkByte(value);
+    _storeByte(self._handle, index, value);
+  }
+
+  // The FFI handle. It does not transfer ownership: the `Buffer` still frees
+  // it in `close`.
+  fn ptr(): ptr {
+    self._checkOpen();
+    return self._handle;
+  }
+
+  // A borrowed view over `[start, end)`. No copy.
+  fn slice(start: int, end: int): Span {
+    self._checkOpen();
+    if (start < 0 || end < start || end > self._size) {
+      panic("mem.Buffer: slice " + str(start) + ".." + str(end)
+        + " is outside a " + str(self._size) + "-byte buffer");
+    }
+    return Span(self, start, end - start);
+  }
+
+  // Copies `source` into `[offset, offset + source.length())`. The copy goes
+  // through a temporary, so an overlapping source is safe.
+  fn copyFrom(source: Span, offset: int) {
+    self._checkRange(offset, source.length());
+    let tmp = source.bytes();
+    var i = 0;
+    while (i < len(tmp)) {
+      self.setAt(offset + i, tmp[i]);
+      i = i + 1;
+    }
+  }
+
+  // Releases the storage. Idempotent; a later byte access raises a runtime error.
+  fn close() {
+    if (self._closed) {
+      return;
+    }
+    _free(self._handle);
+    self._closed = true;
+  }
+}
+
+// A NUL-terminated C string with a known length.
+//
+//   let name = CString("oskel");
+//   defer { name.close(); }
+//   print(name.toString(), name.length());
+//
+// `CString(text)` owns a fresh copy. `CString(value)` where `value` is already
+// a `cstring` borrows it; use `cstringOwn` to take ownership.
+class CString {
+  _handle: cstring;
+  _size: int;
+  _owned: bool;
+  _closed: bool;
+
+  fn init(value) {
+    let kind = type(value);
+    if (kind == "string") {
+      self._handle = _cstring(value);
+      self._owned = true;
+    } else if (kind == "cstring") {
+      self._handle = value;
+      self._owned = false;
+    } else {
+      panic("mem.CString: expected a string or cstring, got '" + kind + "'");
+    }
+    self._size = _byteLen(self._handle);
+    self._closed = false;
+  }
+
+  // The number of bytes before the terminator.
+  fn length(): int {
+    return self._size;
+  }
+
+  fn isClosed(): bool {
+    return self._closed;
+  }
+
+  fn _checkOpen() {
+    if (self._closed) {
+      panic("mem.CString: the string was closed");
+    }
+  }
+
+  fn _checkIndex(index: int) {
+    self._checkOpen();
+    if (index < 0 || index >= self._size) {
+      panic("mem.CString: index " + str(index) + " is outside a "
+        + str(self._size) + "-byte string");
+    }
+  }
+
+  // One byte, without the terminator.
+  fn at(index: int): int {
+    self._checkIndex(index);
+    return _loadByte(self._handle, index);
+  }
+
+  // A copy of the bytes before the terminator.
+  fn bytes(): array {
+    self._checkOpen();
+    var out = [];
+    var i = 0;
+    while (i < self._size) {
+      out[len(out)] = self.at(i);
+      i = i + 1;
+    }
+    return out;
+  }
+
+  // The text. Stops at the first NUL, like C.
+  fn toString(): string {
+    self._checkOpen();
+    return _cstr(self._handle);
+  }
+
+  // The FFI handle. It does not transfer ownership.
+  fn ptr(): cstring {
+    self._checkOpen();
+    return self._handle;
+  }
+
+  // Releases the storage when this object owns it. Idempotent.
+  fn close() {
+    if (self._closed) {
+      return;
+    }
+    if (self._owned) {
+      _free(self._handle);
+    }
+    self._closed = true;
+  }
+}
+
+// --- factories --------------------------------------------------------------
+
+// A buffer with the UTF-8 bytes of `text`.
+fn fromString(text: string): Buffer {
+  return fromBytes(std.bytes.fromString(text));
+}
+
+// A buffer with a copy of `bytes`.
+fn fromBytes(bytes: array): Buffer {
+  if (!std.bytes.isValid(bytes)) {
+    panic("mem.fromBytes: expected an array of bytes (integers in 0..255)");
+  }
+  let out = Buffer(len(bytes));
+  var i = 0;
+  while (i < len(bytes)) {
+    out.setAt(i, bytes[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+// A buffer with a copy of a C string, without its terminator.
+fn fromCString(value: cstring): Buffer {
+  let n = _byteLen(value);
+  let out = Buffer(n);
+  var i = 0;
+  while (i < n) {
+    out.setAt(i, _loadByte(value, i));
+    i = i + 1;
+  }
+  return out;
+}
+
+// A non-owning `CString` over a C value.
+fn cstringView(value: cstring): CString {
+  return CString(value);
+}
+
+// An owning `CString` over a C value.
+fn cstringOwn(value: cstring): CString {
+  let out = CString(value);
+  out._owned = true;
+  return out;
+}
+
+// A `CString` copy of a buffer. Bytes after the first NUL are not visible
+// through the resulting C string.
+fn cstringFromBuffer(value: Buffer): CString {
+  return CString(_cstr(value.ptr()));
+}

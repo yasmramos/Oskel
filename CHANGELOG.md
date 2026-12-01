@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **`std.mem`: safe memory buffers (PHASE 14.1).** `Buffer(n)` owns a
+  fixed-size byte allocation, `Span` is a non-owning view returned by
+  `Buffer.slice`, and `CString` wraps a NUL-terminated value with a known
+  length. A `ByteView` trait gives both `Buffer` and `Span` the typed
+  `u8`/`i8`/`u16LE`/`u16BE`/.../`i64BE` accessors, `bytes`, `toString`, `copy`
+  and `fill`; `Buffer` adds `copyFrom`. Every accessor names its endianness and
+  every index is bounds-checked. `close` is idempotent and a byte access after
+  close is a runtime error. There is no pointer arithmetic and no
+  `Buffer.wrap(rawPtr)`: the opaque FFI handle stays the only way to reach C
+  memory, so the VM, the AOT backend and WebAssembly keep the same semantics.
+  The module is pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`,
+  `cstr`, `byteLen` and `free`; `tests/85_std_mem.oskl` covers the VM
+  (including the error paths through `pcall`), and `tests/native_build_mem.oskl`
+  is shared by the AOT and WASM parity tests.
 - **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
   object compiled by MSVC carries its unwind tables as `.pdata`/`.xdata`; they
   now travel in the PE `.rdata` and the optional header's exception directory
