@@ -93,8 +93,8 @@ std::int64_t pointerAddress(Runtime& rt, const Value& value, const std::string& 
                             CallScratch* scratch) {
   if (value.isNil()) return 0;  // NULL
   if (value.isStr()) {
-    const char* text = scratch != nullptr ? scratch->copyString(value.asStr())
-                                          : value.asStr().c_str();
+    const char* text =
+        scratch != nullptr ? scratch->copyString(value.asStr()) : value.asStr().c_str();
     return reinterpret_cast<std::int64_t>(text);
   }
   if (!value.isPtr()) {
@@ -212,9 +212,8 @@ void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::s
   std::size_t alignment = 8;
   ParamClass cls = ParamClass::Int;
   scalarFieldLayout(type, size, alignment, cls);
-  std::int64_t raw = (cls == ParamClass::Pointer)
-                         ? pointerAddress(rt, value, type, scratch)
-                         : marshalGpr(rt, value, cls, type, scratch);
+  std::int64_t raw = (cls == ParamClass::Pointer) ? pointerAddress(rt, value, type, scratch)
+                                                  : marshalGpr(rt, value, cls, type, scratch);
   std::memcpy(bytes.data() + offset, &raw, size);
 }
 
@@ -347,10 +346,9 @@ Value dispatch(void* address, ReturnClass rc, StructShape shape, const StructLay
     switch (classes[Index]) {
       case ParamClass::Int:
       case ParamClass::Pointer:
-        return dispatch<Index + 1>(address, rc, shape, layout, returnType, classes, types, values,
-                                   rt, scratch, built...,
-                                   marshalGpr(rt, values[Index], classes[Index], types[Index],
-                                              scratch));
+        return dispatch<Index + 1>(
+            address, rc, shape, layout, returnType, classes, types, values, rt, scratch, built...,
+            marshalGpr(rt, values[Index], classes[Index], types[Index], scratch));
       case ParamClass::Float:
       case ParamClass::Double:
         return dispatch<Index + 1>(address, rc, shape, layout, returnType, classes, types, values,

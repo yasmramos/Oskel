@@ -1963,8 +1963,7 @@ struct SymbolPlatform final : Platform {
     if (symbol == "oskelTestAdd") return reinterpret_cast<void*>(&oskelTestAdd);
     if (symbol == "oskelTestScale") return reinterpret_cast<void*>(&oskelTestScale);
     if (symbol == "oskelTestGreeting") return reinterpret_cast<void*>(&oskelTestGreeting);
-    if (symbol == "oskelTestMutateCString")
-      return reinterpret_cast<void*>(&oskelTestMutateCString);
+    if (symbol == "oskelTestMutateCString") return reinterpret_cast<void*>(&oskelTestMutateCString);
     if (symbol == "oskelTestUnterminated")
       return reinterpret_cast<void*>(&oskelTestUnterminated);
     if (symbol == "oskelTestBump") return reinterpret_cast<void*>(&oskelTestBump);
