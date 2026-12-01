@@ -468,6 +468,112 @@ assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
 assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
 assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
 
+// A List selects a row with a click or the arrow keys and reports the index.
+var pickCount = 0;
+var lastPick = -1;
+fn onPick(index) {
+  pickCount = pickCount + 1;
+  lastPick = index;
+}
+let list = ui.List(["Alpha", "Beta", "Gamma"], 1, onPick);
+let listRoot = ui.Window("List", 160, 120, list);
+ui.layout(listRoot, 160, 120);
+assertEq(type(list), "List");
+assertEq(list.selected, 1);
+assertEq(list.measure(160, (text, size) => len(text) * size)[0], 160);
+assertEq(list.measure(160, (text, size) => len(text) * size)[1], 88);
+let listCommands = ui.commands(list);
+assertEq(len(listCommands), 5);
+assertEq(listCommands[0].kind, "rect");
+assertEq(listCommands[0].w, 160);
+assertEq(listCommands[0].h, 120);
+assertEq(listCommands[0].color, 0xFFFFFFFF);
+assertEq(listCommands[1].kind, "text");
+assertEq(listCommands[1].text, "Alpha");
+assertEq(listCommands[1].x, 8);
+assertEq(listCommands[1].y, 27);
+assertEq(listCommands[1].color, 0xFF111827);
+assertEq(listCommands[2].kind, "rect");
+assertEq(listCommands[2].y, 32);
+assertEq(listCommands[2].w, 160);
+assertEq(listCommands[2].h, 24);
+assertEq(listCommands[2].color, 0xFFDBEAFE);
+assertEq(listCommands[3].text, "Beta");
+assertEq(listCommands[3].color, 0xFF1D4ED8);
+assertEq(listCommands[4].text, "Gamma");
+
+assertEq(type(ui.focusNext(listRoot)), "List");
+assert(list.focus);
+assertEq(len(ui.commands(list)), 6);
+assertEq(ui.commands(list)[5].kind, "focus");
+assertEq(ui.commands(list)[5].size, 2);
+
+assert(ui.pointerMove(listRoot, 20, 68));
+assertEq(list.hoverIndex, 2);
+assert(ui.commands(list)[4].kind, "rect");
+assertEq(ui.commands(list)[4].y, 56);
+assertEq(ui.commands(list)[4].color, 0xFFF3F4F6);
+assertEq(ui.commands(list)[5].text, "Gamma");
+
+assert(ui.pointerDown(listRoot, 20, 20));
+assertEq(list.selected, 0);
+assertEq(list.pressed, true);
+assertEq(pickCount, 1);
+assertEq(lastPick, 0);
+assertEq(ui.pointerUp(listRoot, 20, 20), false);
+assert(!list.pressed);
+assertEq(ui.commands(list)[1].color, 0xFFDBEAFE);
+assertEq(ui.commands(list)[2].text, "Alpha");
+assertEq(ui.commands(list)[2].color, 0xFF1D4ED8);
+
+assert(ui.pointerDown(listRoot, 20, 20));
+assertEq(pickCount, 1);
+assertEq(ui.pointerUp(listRoot, 20, 20), false);
+
+assert(ui.pointerDown(listRoot, 20, 68));
+assertEq(list.selected, 2);
+assertEq(pickCount, 2);
+assertEq(lastPick, 2);
+assertEq(ui.pointerUp(listRoot, 20, 68), false);
+assertEq(ui.adjustFocused(listRoot, -1), true);
+assertEq(list.selected, 1);
+assertEq(pickCount, 3);
+assertEq(ui.adjustFocused(listRoot, 1), true);
+assertEq(list.selected, 2);
+assertEq(pickCount, 4);
+assertEq(ui.adjustFocused(listRoot, 1), false);
+assertEq(ui.adjustFocused(listRoot, -5), true);
+assertEq(list.selected, 0);
+assertEq(pickCount, 5);
+assertEq(ui.adjustFocused(listRoot, -1), false);
+assertEq(ui.activateFocused(listRoot), false);
+
+assert(ui.pointerDown(listRoot, 20, 2));
+assertEq(list.selected, 0);
+assertEq(pickCount, 5);
+assertEq(ui.pointerUp(listRoot, 20, 2), false);
+
+let emptyList = ui.List([], -1, onPick);
+assertEq(emptyList.selected, -1);
+let emptyListRoot = ui.Window("Empty list", 160, 60, emptyList);
+ui.layout(emptyListRoot, 160, 60);
+assertEq(emptyList.measure(160, (text, size) => len(text) * size)[1], 16);
+assertEq(type(ui.focusNext(emptyListRoot)), "List");
+assertEq(ui.adjustFocused(emptyListRoot, 1), false);
+assert(ui.pointerDown(emptyListRoot, 20, 20));
+assertEq(emptyList.selected, -1);
+assertEq(ui.pointerUp(emptyListRoot, 20, 20), false);
+
+let styledList = ui.List(["A", "B"], 0, (index) => nil).withRowHeight(32)
+  .withSize(16)
+  .withStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404, 0xFF050505);
+let styledListRoot = ui.Window("Styled list", 160, 100, styledList);
+ui.layout(styledListRoot, 160, 100);
+assertEq(styledList.measure(160, (text, size) => len(text) * size)[1], 80);
+assertEq(ui.commands(styledList)[0].color, 0xFF010101);
+assertEq(ui.commands(styledList)[1].color, 0xFF030303);
+assertEq(ui.commands(styledList)[2].color, 0xFF050505);
+
 // A Scroll clips its viewport and translates hit testing by the offset. The
 // content is taller than the viewport, so the offset is clamped at both ends.
 let scrollButton = ui.Button("B", () => nil);

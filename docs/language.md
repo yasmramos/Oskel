@@ -4766,8 +4766,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a clipped vertical `Scroll` and an `Image` widget, all plain Oskel over the
-  portable primitive surface. Skia renders it through
+  a selectable `List`, a clipped vertical `Scroll` and an `Image` widget, all
+  plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, and recreates its frame target on resize. Selection/clipboard/IME
