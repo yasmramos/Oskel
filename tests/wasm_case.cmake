@@ -2,8 +2,8 @@
 #
 # Compiles a .oskl program to a `.wasm` module with
 # `oskel build --target wasm32-freestanding-wasm`, runs it under Node with the
-# two host imports the module declares (`oskel.write` and `oskel.exit`), and
-# compares its output with the development VM's, byte for byte.
+# host module (`hosts/wasm/oskel_host.mjs` or the WASI adapter), and compares
+# its output with the development VM's, byte for byte.
 #
 # Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>

@@ -2299,8 +2299,13 @@ backend but none of its emission code:
   `(i32 args, i32 argc, i32 self) -> (i64, i64)`; the callee's table slot is
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
-  `oskel.time() -> i64` and `oskel.clock() -> f64`, and exports `_start`.
-  `tests/run_wasm.cjs` is the Node host that supplies them.
+  `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.pcall(...) -> i32` and the six transcendental functions (`pow`, `sin`,
+  `cos`, `tan`, `log`, `exp`). It exports `_start`, `memory`,
+  `__oskel_invoke` (the host trampoline entry) and `__oskel_alloc` (a scratch
+  allocator for a host that needs an iovec). `hosts/wasm/oskel_host.mjs` is the
+  portable host; `tests/run_wasm.cjs` is the Node CLI and `hosts/wasm/wasi.mjs`
+  maps the same surface onto `wasi_snapshot_preview1`.
 
 Supported today (PHASE 9.1): `nil`/`bool`/`int`/`float`/`double`/`string`,
 ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, prefix and
@@ -2348,21 +2353,23 @@ the host clock is what lets `std/datetime` read `time()`/`clock()`.
 
 Still open, and each reported rather than mis-compiled:
 
-- **Transcendental builtins** (`sin`, `cos`, `tan`, `log`, `exp`, ...) are not
-  bound yet; `std.math` builds and its `abs`/`min`/`max`/`clamp`/`sqrt`/`PI`/`E`
-  subset agrees with the VM, but a call to an unbound name reports the gap.
-- **`pcall`** is still VM-only, which is why `native_build_sort_methods.oskl`
-  keeps its strong-guarantee case in the AOT suite and
-  `native_build_wasm_sort_methods.oskl` covers the rest. The range method
-  error cases (`toArray(1)`, `contains()`, a non-integer `contains` operand and
-  a range too large to materialise) stay in `native_build_range_methods.oskl`
-  for the same reason; `native_build_wasm_range_methods.oskl` covers the
-  successful paths and `oskel.build_wasm_range_methods` runs it.
+- The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`) are
+  host imports, because WebAssembly has no transcendental instructions. The
+  host's `Math` must agree with the VM's libm for the values a program prints;
+  `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
+- `pcall` is a host trampoline: the builtin builds the argument window and calls
+  `oskel.pcall`, whose host invokes the exported `__oskel_invoke` inside a
+  `try`. A runtime error reaches the host through `oskel.fail`, so only the
+  tried call is unwound and the module continues. `exit()` is not caught,
+  exactly like the VM. `tests/native_build_wasm_pcall.oskl` covers the success
+  path, nested calls, the strong sort guarantee and a deep unwind;
+  `tests/native_build_wasm_pcall_fatal.oskl` pins the non-function error.
+- `input`, `args`, `memSize` and the file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
-  *declares* `native fn sin` (through `import std.math`) still builds, while a
-  call to `sin` reports the gap. The list of unbound names is
-  `supportedBuiltins()` in `src/frontend/native/wasm.cpp`.
+  *declares* `native fn input` still builds, while a call to it reports the gap.
+  The list of unbound names is the complement of `supportedBuiltins()` in
+  `src/frontend/native/wasm.cpp`.
 - A used `extern "C"` or `native fn` symbol with no builtin stub is a build
   error, the WASM counterpart of the AOT backend's message.
 - `double` printing is the shortest round-trip form the VM emits. The WASM
@@ -2383,8 +2390,11 @@ output with the VM's byte for byte. The fixture covers the scalar core, arrays,
 maps, slicing and variadics; `oskel.build_wasm_datetime`,
 `oskel.build_wasm_collections`, `oskel.build_wasm_math` and
 `oskel.build_wasm_double_format` add `std/datetime`, `std/collections`,
-`std/math` and the full-range double formatter. The tests need Node and are
-skipped where it is absent.
+`std/math` and the full-range double formatter. `oskel.build_wasm_math_builtins`,
+`oskel.build_wasm_pcall` and `oskel.build_wasm_pcall_fatal` pin the host math
+imports and the `pcall` trampoline, and `oskel.build_wasm_wasi_host` /
+`oskel.build_wasm_pcall_wasi` run the same modules through the WASI adapter.
+The tests need Node and are skipped where it is absent.
 
 ### PHASE 10 — The project's own linker 🔶 in progress
 

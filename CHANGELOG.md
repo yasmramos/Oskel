@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
+  `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
+  `std.math` runs on WebAssembly instead of failing when the host has no
+  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  throws the runtime error to the host, which invokes the exported
+  `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
+  tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`
+  runs in any JavaScript runtime, `hosts/wasm/browser.html` is a browser demo
+  and `hosts/wasm/wasi.mjs` maps the streams and clocks onto
+  `wasi_snapshot_preview1`. New fixtures: `build_wasm_math_builtins`,
+  `build_wasm_pcall`, `build_wasm_pcall_fatal`, `build_wasm_wasi_host` and
+  `build_wasm_pcall_wasi`.
 - **`std.thread`: real OS threads (PHASE 15.1).** `thread.start` runs a
   closure on a new OS thread that shares the program's heap and global table;
   there is no global interpreter lock, so two workers execute in parallel.

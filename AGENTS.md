@@ -748,10 +748,10 @@ it as a caveat:
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
-- `tests/run_wasm.cjs` masks the three `oskel.write` parameters with `>>> 0`.
-  The JS API passes an `i32` as a *signed* number, so an address above 2 GiB
-  arrives negative and `new Uint8Array` rejects it with a `RangeError` that
-  looks like a broken module (item 37). Do not "simplify" the mask away.
+- `hosts/wasm/oskel_host.mjs` masks the three `oskel.write` parameters with
+  `>>> 0`. The JS API passes an `i32` as a *signed* number, so an address above
+  2 GiB arrives negative and `new Uint8Array` rejects it with a `RangeError`
+  that looks like a broken module (item 37). Do not "simplify" the mask away.
 - The WASM method helpers take the receiver as a parameter, not out of a bound
   closure's captured cell: `(window, argc, recvTag, recvPayload)` under its own
   type (`tMethod`), while `tValue` stays the `(window, argc, self)` shape the
@@ -940,9 +940,21 @@ it as a caveat:
   deliberately stays x86-64-only, because `requireSupportedTarget` guards the
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
-  `oskel.time() -> i64` and `oskel.clock() -> f64`, and exports `_start`.
-  `tests/run_wasm.cjs` is the Node host that supplies all four; the tests are
-  skipped where Node is absent.
+  `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.pcall(...) -> i32` and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports
+  `_start`, `memory`, `__oskel_invoke` and `__oskel_alloc`.
+  `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
+  Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
+  `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
+- `pcall` is a host trampoline, not a WASM exception. The builtin builds the
+  argument window and calls `oskel.pcall`; the host calls `__oskel_invoke`
+  inside a `try`. A runtime error reaches it through `oskel.fail`, so only the
+  tried call unwinds; `exit()` still leaves the process. The error message is
+  written by the host into a string header in the message buffer, not as raw
+  bytes: the error value stores the header address.
+- The transcendentals are host imports because WASM has no such instructions.
+  The host's `Math` must agree with the VM's libm for values a fixture prints;
+  `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
 - The runtime helpers (`print`, `toStr`, `repr`, the operators, iteration,
   member access, the builtins) are ordinary WASM functions emitted by
   `Runtime` in the same file, not a hand-written blob. Registers are `(i64 tag,

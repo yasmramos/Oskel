@@ -4549,7 +4549,9 @@ reports a raised error by jumping back into the innermost active `pcall`, so the
 program keeps control exactly as it does on the VM. The one difference is the
 message: it is the bare text (`division by zero`), not the CLI's
 `file:line:col: runtime error: ` decoration, which belongs to the process sink
-that a caught error never reaches.
+that a caught error never reaches. A WebAssembly module gets the same shape
+through its host: `oskel.fail` throws the error to the host's `pcall`
+trampoline, which rebuilds the error value and returns control to the module.
 
 ### 13.2 Errors as values
 
