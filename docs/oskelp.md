@@ -18,7 +18,7 @@ oskelp outdated         show the registry updates that are available
 oskelp build            compile the entry point to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
-oskelp test             run every tests/**/*.oskl
+oskelp test [<filter>]  run the tests under tests/
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
 ```
@@ -399,18 +399,93 @@ Runs `oskel -c` on the entry point, so syntax, type and import errors are
 reported without executing anything. At a virtual workspace root it checks
 every member.
 
-### `oskelp test [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
-Runs every `.oskl` file under `tests/`, recursively, in sorted order. A test
-passes when its process exits with `0`; any other exit code is a failure. The
-summary is `test result: ok. N passed; 0 failed`, and the command exits `101`
-when at least one test fails (the cargo convention). `--native` compiles each
-test with `oskelc` and runs the binary, which is the AOT parity check. At a
-virtual workspace root it tests every member; `--package` narrows it.
+Runs every `.oskl` file under `tests/`, recursively, in sorted order. A file
+that declares `@Test` functions is a **test module**: each function is one test,
+run in its own process, so a panic in one test does not stop the others and the
+file's top-level setup is re-run for every test. A file without `@Test`
+functions keeps the original whole-program contract: it passes when its process
+exits with `0`.
+
+```oskel
+// tests/smoke.oskl
+import { message } from hello.greeting;
+
+@Test
+fn greets() {
+  let text = message("test");
+  if (text != "Hello, test!") {
+    panic("expected 'Hello, test!', got '${text}'");
+  }
+}
+```
+
+`@Test` is a built-in attribute, not a user annotation. It is accepted only on
+a top-level `fn` with no parameters and a `void` (or omitted) return type; the
+name `Test` is reserved and cannot be declared with `@interface`. The function
+is ordinary code, so the VM and the AOT backend compile the same call.
+
+The output names the source and the function, which is what a CI log needs to
+identify a failure:
+
+```text
+test tests/smoke.oskl::greets ... ok
+test tests/attributes.oskl::fails ... FAILED (exit 70)
+test result: FAILED. 3 passed; 1 failed
+```
+
+`oskelp test <filter>` runs only the tests whose file path or `@Test` name
+contains `<filter>` (a case-sensitive substring), like `cargo test <filter>`. A
+filter that matches a file path selects every `@Test` in that file; a file
+without `@Test` is one whole-program test selected by its path. The summary
+reports how many tests were left out, and a filter that matches nothing exits
+`0`:
+
+```text
+test tests/smoke.oskl::greets ... ok
+test result: ok. 1 passed; 0 failed; 3 filtered out
+```
+
+A file can also use the `std.test` framework instead of `@Test`. It is an
+explicit runner written in Oskel, so it needs no annotation processor: `run`
+registers the suites and cases, `std.test` catches each failure with `pcall`,
+prints the per-case report and exits `1` when something failed.
+
+```oskel
+// tests/arithmetic.oskl
+import { run, test, beforeEach, assertEqual } from std.test;
+
+run("arithmetic", () => {
+  var value = 0;
+  beforeEach(() => { value = 1; });
+
+  test("adds", () => {
+    assertEqual(2, value + 1);
+  });
+});
+```
+
+A file that uses `run` has no `@Test` functions, so `oskelp test` runs it as a
+whole program; its exit code is the result. A filter selects the file by its
+path but cannot select its internal cases, which exist only at run time.
+`std.test` also provides nested `suite`, `beforeAll`/`afterAll`,
+`beforeEach`/`afterEach`, `assertTrue`, `assertFalse`, `assertNotEqual`,
+`assertNil`, `assertNotNil`, `assertContains`, `assertNotContains`,
+`assertPanics` and `fail` (see `docs/language.md` §12.29). Do not mix `@Test`
+and `run` in one file.
+
+`--native` compiles each generated runner with `oskelc` and runs the binary,
+which is the AOT parity check. At a virtual workspace root it tests every
+member; `--package` narrows it.
 
 A test imports the package under test, not a sibling test file:
 `import { message } from hello.greeting;` works because the module root is
 `src/`.
+
+`oskelc --list-tests <file.oskl>` prints the same names for tooling; `oskelp`
+uses it to discover tests without linking the engine. A file with no `@Test`
+functions prints nothing.
 
 ### `oskelp clean`
 
@@ -492,6 +567,7 @@ identically.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
 - No build profiles. `target/<name>` is the only output.
-- Tests are whole files that exit `0`; there is no `@Test` attribute yet.
+- No expected-failure tests or parallel test execution; a test is a `@Test`
+  function or a whole file that exits `0`.
 
 These are tracked in `docs/BACKLOG.md` §20.

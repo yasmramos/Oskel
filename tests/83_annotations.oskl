@@ -6,7 +6,7 @@
 // compile-time metadata: they emit no bytecode, so the VM and a compiled
 // binary behave exactly the same.
 
-@interface Test {}
+@interface Tag {}
 
 @interface Route {
   path: string = "/";
@@ -20,23 +20,23 @@
 enum Color { RED, GREEN }
 
 // A use may precede its declaration, and omitted fields take their defaults.
-@Test
+@Tag
 @Route(path = "/users")
 fn handler(): string {
   return "users";
 }
 
-@Test
+@Tag
 struct User {
   name: string;
 }
 
-@Test
+@Tag
 class Service {
   name: string;
 }
 
-@Test
+@Tag
 enum Status { OK, FAILED }
 
 @ColorTag(color = Color.GREEN)

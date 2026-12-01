@@ -42,7 +42,7 @@
     "attributes": {
       "patterns": [
         {
-          "comment": "`@MustUse` (PHASE 6.7.5). It is the only attribute, but an unknown one is highlighted too so the compiler's error reads naturally.",
+          "comment": "`@MustUse` and `@Test` (PHASE 6.7.5). User annotations (`@interface`) and an unknown attribute are highlighted too, so the compiler's error reads naturally.",
           "name": "meta.attribute.oskl",
           "match": "(@)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
@@ -130,9 +130,9 @@
           }
         },
         {
-          "comment": "`native fn` / `extern fn` / `extern \"C\" { fn ... }` declarations",
+          "comment": "`native fn` / `extern fn` / `extern \"C\" { fn ... }` / `asm fn` declarations",
           "name": "meta.function.extern.oskl",
-          "match": "\\b(native|extern)\\b(?:\\s+(\"(?:[^\"\\\\]|\\\\.)*\"))?\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(native|extern|asm)\\b(?:\\s+(\"(?:[^\"\\\\]|\\\\.)*\"))?\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.oskl" },
             "2": { "name": "string.quoted.double.abi.oskl" },
@@ -151,7 +151,8 @@
         },
         {
           "name": "storage.type.oskl",
-          "match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|extern|import)\\b"
+"match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|extern|asm|import)\\b"
+
         }
       ]
     },

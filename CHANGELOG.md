@@ -11,6 +11,86 @@ may change between minor versions.
 
 ### Added
 
+- **`std.http`, the HTTP/1.1 message module.** Building, parsing and
+  serializing the text a request or a response is made of: `Request(method, url)`
+  classifies an absolute URL, an origin-form target, `*` or an authority
+  (`CONNECT`), keeps `scheme`/`host`/`port`/`target` and emits the wire form with
+  `Host` and `Content-Length` added only when the message has no explicit one;
+  `Response(status, body)` fills the reason phrase from
+  `std.http.status.statusText`; `parseRequest`/`parseResponse` read a message
+  split at the first blank line (CRLF or a bare LF) and keep the body verbatim,
+  with `tryParse*` returning `{ok, value, error}`. Header lists are arrays of
+  `{name, value}` compared case-insensitively, so `Set-Cookie` repeats survive
+  and `setHeader` replaces in place. It is the message half of HTTP and opens no
+  socket, so it runs identically on the VM, under `oskel build` and on
+  WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
+  transport and TLS stay in BACKLOG §6 item 40.
+- **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
+  before a lambda (`async (x: int) => ...`) makes the body its own async
+  context, so `await`, `spawn` and `yield` work inside it while a non-async
+  lambda still rejects `await`. `future.then(cb)` and `future.catch(cb)` chain
+  a synchronous or async callback, flatten a returned `Future`, and propagate
+  or recover from an error value. `joinAll(futures)` awaits every future in
+  order and returns its results, `allFutures` is the alias, and `race` returns
+  the first settled value. The short names `join` and `all` stay available for
+  `std.path` and `std.collections`. Covered by `tests/71_async_surface.oskl`
+  on the VM, the AOT binary and the WASM module.
+
+- **`oskelp test <filter>`.** A positional, case-sensitive substring selects
+  tests by file path or `@Test` name; a filter that matches a file path selects
+  every `@Test` in it, and a file without `@Test` is one whole-program test
+  selected by its path. The summary reports `N filtered out`, a filter that
+  matches nothing exits `0`, and `--native` filters the same way. Covered by
+  `tests/run_oskelp_case.cmake`.
+- **`asm fn` inline assembly (PHASE 13).** A module-level declaration
+  `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
+  whose body is a target-neutral list of x86-64 instructions, parsed by the
+  front end and assembled by the AOT backend through the existing `CodeGen`
+  primitives. The first slice is straight-line, GPR-only and supports `mov`,
+  `add`/`sub`/`and`/`or`/`xor`/`cmp`, `shl`/`shr`, `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int`, `in`/`out`,
+  `cpuid` and `rdtsc`; the compiler rejects a floating-point/struct/callback
+  parameter or return, and the assembler rejects an unknown mnemonic,
+  register, operand shape or a displacement/immediate that does not fit its
+  field with exit 65. The VM seeds a trap that reports the native-only
+  limitation, and the WebAssembly backend rejects a used declaration; an unused
+  one is harmless on both. `.oskc` is now version 3 and round-trips the bodies.
+  `tests/native_build_asm.oskl`, `tests/asm_privileged.oskl`,
+  `tests/asm_bad_mnemonic.oskl`, `tests/asm_vm_trap.cmake`,
+  `tests/asm_wasm_reject.cmake` and the cross-platform
+  `tests/check/asm_*.oskl` cover it.
+
+- **`std.test`, an explicit test framework.** `run` registers a root suite,
+  `suite` nests one, `test` declares a case, and
+  `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the lifecycle hooks.
+  The assertions (`assertTrue`, `assertFalse`, `assertEqual`,
+  `assertNotEqual`, `assertNil`, `assertNotNil`, `assertContains`,
+  `assertNotContains`, `assertPanics` and `fail`) catch each case with `pcall`,
+  so one failure does not stop the others; the runner prints
+  `suite::case ... ok/FAILED` and exits `1` when anything failed. It is written
+  in pure Oskel over the portable primitive surface, so it needs no annotation
+  processor and behaves identically on the VM and under `oskel build`.
+  Covered by `tests/std_test.oskl`, the expected-failure fixture
+  `tests/std_test_failure.oskl` and the VM/AOT parity fixture
+  `tests/native_build_std_test.oskl`.
+- **The benchmark suite compares against Rust, Go and Java.** The four
+  programs of `benchmarks/` existed for C, CPython, Node, Lua and LuaJIT; they
+  now also exist as `*.rs` (`rustc -O`), `*.go` (`go build`) and `*.java`
+  (`javac` + `java`), each printing the checksum the runner verifies against the
+  VM before it times anything. A column whose toolchain is missing is absent
+  from the table, like a missing `lua`, so the suite still runs with `cc` alone.
+  `docs/benchmarks.md` is regenerated with the three columns.
+
+- **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
+  with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
+  client connects without repeating the table. Both take URL text or a map
+  `parse` returned, the explicit port wins over the default, an IPv6 host is
+  bracketed only when a port follows (so the text feeds
+  `std.net.splitHostPort`) and a URL with no host yields `nil`. The table
+  itself lives in `std.net.defaultPort`, so `std.url` imports `std.net` one way;
+  `std.net` imports nothing, so the pair cannot cycle. Covered by
+  `tests/75_std_url.oskl` and the VM/AOT/WASM fixture
+  `tests/native_build_url.oskl`.
 - **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
   `f.cancel()` retire a task and report whether it was still pending. A task can
   be cancelled while it has not started or while it is suspended on another
@@ -42,7 +122,15 @@ may change between minor versions.
   `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
   interface declaration. Covered by
   `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
-  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **`@Test` and a Cargo-style test harness.** `@Test` marks a top-level function
+  with no parameters and a `void` (or omitted) return type as a test entry
+  point; `Test` is reserved like `MustUse`. `oskelc --list-tests` (and
+  `oskel --list-tests`) exposes the names to tooling, and `oskelp test` runs
+  each function in its own process, reports `file::test ... ok/FAILED`, and
+  keeps the whole-file contract for files without `@Test`. The generated runner
+  is ordinary Oskel, so the VM and `--native` compile the same call. Covered by
+  `tests/compiler_test.cpp` (`testTestAttribute`) and the `oskelp.end_to_end`
+  CTest.
 - **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
   clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
   configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
@@ -53,6 +141,24 @@ may change between minor versions.
   VM/AOT fixture covers scrolling, clipping and the image command, and
   `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
   `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
+- **UI scrollbars.** A `Scroll` whose content overflows now paints a vertical
+  track and a proportional thumb as ordinary `rect` commands inside its clip.
+  The thumb darkens on hover and while pressed, a track click pages towards the
+  pointer, and dragging the thumb maps its travel onto the offset range; the
+  drag continues after the pointer leaves the viewport. `withScrollbar(false)`
+  hides the bar, and the new `pointerDrag(root, x, y)` helper lets the window
+  loop lay the tree out while dragging. Pure Oskel over the portable surface,
+  covered by `tests/native_build_ui.oskl` on the VM and AOT and by
+  `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
+  colours.
+- **UI `Component` base class.** Every `std.ui` widget now extends
+  `Component`, which owns the frame, the `hover`/`pressed`/`focus` state and
+  the no-op layout, hit-test and pointer defaults. A subclass overrides only
+  its measurement, drawing and child traversal, so a new widget no longer
+  repeats the same fields and helpers. The base stays display-list only: it
+  never paints, listens for events or knows a backend. `Widget` remains the
+  compile-time contract and `Interactive` is unchanged. Covered by
+  `tests/native_build_ui.oskl` on the VM and AOT.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
@@ -81,6 +187,22 @@ may change between minor versions.
   `tests/native_build_wasm.oskl`.
 
 ### Changed
+
+- **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
+  `MUL` and comparison was a call into a runtime helper that dispatched on the
+  operand tags, and every global read was a call too, so a `while` loop spent
+  six calls per iteration on work that is one instruction each. The emitter now
+  tests both tags inline and emits the wrapping `add`/`sub`/`imul` (or the
+  signed `cmp` plus `setcc`) directly, falling back to the helper only for a
+  pair that is not `int`/`int` -- floats, string and array concatenation, the
+  mixed-type promotion and the operand-type message all still live there.
+  `GETGLOBAL`/`SETGLOBAL` load and store the 16-byte slot off the global base
+  instead of calling `oskel_global_get`/`_set` (a read that can observe an
+  unset slot keeps the checked helper), and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline
+  the three-case truthiness rule. `benchmarks/fib.oskl` drops from 48.7 ms to
+  27.8 ms and `arrays.oskl` from 12.1 ms to 9.0 ms against the same C baseline;
+  `tests/native_build_int_fast_path.oskl` pins both halves against the VM,
+  including the wrapping arithmetic and the pairs the helper still owns.
 
 - **A bound method call allocates nothing in the WebAssembly backend.** The
   module bound a cell and a closure for `xs.push(i)` on every iteration, the
@@ -631,6 +753,7 @@ may change between minor versions.
   to its destination instead of truncating it, and `dir.walk` returns every
   entry below a path, sorted, built in Oskel over `listDir`/`isDir` so it runs
   unchanged under `oskel build`.
+
 - **`bindgen --abi` selects the destination ABI.** A generated module must not
   emit a shape the destination cannot marshal: `--abi system-v` emits
   struct-by-value, callbacks and variadics; `--abi win64` emits only the

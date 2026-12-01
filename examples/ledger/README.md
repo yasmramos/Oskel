@@ -105,7 +105,7 @@ ledger/
     reports.oskl             ReportBuilder and the text reports
     storage.oskl             JSON persistence and CSV import/export
     demo.oskl                the fixed sample business
-  tests/                     `oskelp test` runs every file
+  tests/                     `oskelp test` runs every test
   samples/journal.csv        a CSV the import command accepts
   data/                      the default data directory (JSON is ignored)
 ```

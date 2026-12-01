@@ -76,6 +76,31 @@ it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
+  return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
+  error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
+  a front-end-only query that prints the names, one per line. `oskelp test`
+  calls it through the compiler instead of re-parsing Oskel, writes a runner
+  that appends `name();` to the test source, and runs one process per function
+  so a panic does not hide its siblings; a file without `@Test` keeps the
+  whole-program exit-0 contract. The runner is deleted after each run, the
+  native binary stays in `target/tests`. `oskelp test <filter>` selects a
+  subset after discovery: the filter is a case-sensitive substring of the file
+  path or the `@Test` name, a file-path match selects every function in it, and
+  a whole-program file is one test selected by its path. The summary reports
+  `N filtered out`; a filter that matches nothing exits `0`.
+  `tests/run_oskelp_case.cmake` covers discovery, isolation, filtering and both
+  engines.
+- `std/test.oskl` is the **explicit** test framework: `run` registers a root
+  suite, `suite` nests one, `test` declares a case, and
+  `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the hooks. It is pure
+  Oskel over the portable surface and needs no annotation processor, so a file
+  that uses it is an ordinary program: `oskelp test` runs it whole and uses its
+  exit code. A failing assertion is caught by `pcall`, so the remaining cases
+  still run and the runner exits `1`. A filter selects such a file by its path
+  but cannot select its internal cases, which exist only at run time. Do not mix
+  `run` with `@Test` in one file; `tests/run_oskelp_case.cmake` covers both
+  engines.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -415,6 +440,24 @@ it as a caveat:
   plus the shapes around the fusion (a receiver that is an expression, a call in
   a branch or a loop condition, a nested call in the argument list, a class
   method reached through a map) and compares all three engines byte for byte.
+- The emitted code is a **threaded interpreter unless a fast path is inlined**:
+  `ADD`, the comparisons, `GETGLOBAL` and the branch condition were each a
+  `call` into a helper that re-dispatched on the operand tags, so a `while` loop
+  spent six calls per iteration. They are now inline for the common case
+  (`emitIntArith`/`emitIntCompare` in `src/frontend/native/lower.cpp`, the
+  global slot read as two loads off `r15`, the truthiness rule in three
+  compares) with the helper kept as the slow path. Two rules keep it correct:
+  **the tag checks run before anything is written**, so a pair that is not
+  `int`/`int` reaches the helper with its operands untouched (floats, string
+  and array concatenation, the mixed promotion and the operand-type message
+  all live there), and **the inline body must be the helper's own arithmetic**
+  -- the int path wraps, so `add`/`sub`/`imul` are exact, and the compare is
+  signed. `tests/native_build_int_fast_path.oskl` pins both halves against the
+  VM; a new inline path gets a line there rather than a green `fib` only.
+  Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
+  The remaining gap is the call itself (`oskel_call` plus the argument window
+  copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -1082,6 +1125,49 @@ it as a caveat:
   `cxxbind.end_to_end` fixture is the other guard: a non-UI binding whose
   symbols share the Skia names must stay a freestanding build.
 
+## Inline assembly (`asm fn`)
+
+- `asm fn name(params): ret { mnemonic operands; ... }` is a module-level
+  native binding whose body is a target-neutral instruction list (PHASE 11).
+  It is not a macro system: there is no `asm!`, no template expansion and no
+  expression interpolation.
+- The parser accepts any *word* as a mnemonic, because `in` and `int` are
+  language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
+  mnemonic/register/operand vocabulary. A new instruction means adding a
+  `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
+- The supported surface is straight-line and GPR-only: `mov` (register,
+  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register, an
+  indexed memory operand, a label/branch or an SSE register is a clear build
+  error (exit 65) with the instruction's line and column.
+- The AOT backend emits each body through the ordinary scalar `extern "C"`
+  thunk, with `AotExternThunk::target` bound to a local label instead of an
+  external symbol. `native_asm::emitAsmFunction` writes the prologue
+  (`push rbp; mov rbp, rsp; push rbx/rdi/rsi/r11/r12/r13/r14/r15`, keeping rsp 16-byte
+  aligned), the body and the epilogue. A body must not `ret` or `leave` (the
+  compiler emits the epilogue) and must not write `rbp`/`rsp`; the assembler
+  rejects all three.
+- The VM seeds a native trap for every declaration in the proto tree, so a call
+  reports `asm function '<name>' requires a native build` and exit 70; an
+  unused declaration is harmless. The WebAssembly backend rejects a *used* one
+  with `asm function '<name>' is only available for x86-64 native targets` and
+  exit 65; an unused one binds `nil` and builds.
+- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+  and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
+  must update `writeChunk`/`readChunk` and the layout comment in
+  `include/bytecode_io.h`.
+- Tests: `tests/asm_case.cmake` builds and runs `native_build_asm.oskl` against
+  a golden output and asserts the ELF is static; it deliberately does **not**
+  compare with the VM, because the VM cannot execute the body. Do not route a
+  calling fixture through `tests/build_binary.cmake`. The VM glob skips
+  `native_build_asm` and `asm_bad_mnemonic`; `asm_parse.oskl` and
+  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
+  `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
+  end.
+
 ## `async` / `await` (PHASE 11.2.2)
 
 - An `async fn` compiles to a **factory** and a **step** proto. The factory
@@ -1151,6 +1237,7 @@ it as a caveat:
   top-level await for VM/AOT/WASM. The compile diagnostics live in
   `tests/errors/async_*.oskl` (`async_spawn_outside`, `async_yield_outside`,
   `async_spawn_non_future`, `async_await_nested_fn`).
+
 
 ## The VS Code extension
 
@@ -1456,9 +1543,10 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test` runs every `tests/**/*.oskl` and exits
-  101 when one fails. `tests/run_oskelp_case.cmake` drives the real binary
-  through the whole workflow, including publish/consume, `add` without
+  `--native` is given, and `oskelp test [<filter>]` runs
+  `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
+  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real
+  binary through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
   keep that test green. A `[workspace]` root owns one `oskel.lock`,
@@ -1525,10 +1613,29 @@ and a feature that works only in AOT is a bug. Concretely:
   groups, CIDR, `host:port`, RFC 1918 classification and `defaultPort` -- and
   deliberately carries no socket, DNS or HTTP/TLS (BACKLOG §6 item 40): a socket
   is `extern "C"`, hosted only, and could not be tested against the real
-  network in CI. `std.url` owns the RFC 3986 half and stays separate, so the two
-  compose instead of one growing the other's tables. The fixture
+  network in CI. `std.url` owns the RFC 3986 half and imports `std.net` one way
+  for its `hostPort`/`defaultPort` bridge (a reverse import would be a cycle),
+  so the two compose instead of one growing the other's tables. The fixture
   (`tests/native_build_net.oskl`) rides the `std_module` foreach in
   `CMakeLists.txt`, which registers it for AOT and WebAssembly in one place.
+- `std.http` is the HTTP/1.1 *message* surface: `Request`/`Response` classes
+  (`std/http/Request.oskl`, `std/http/Response.oskl`), `message` (parsing),
+  `status` (reason phrases and the class predicates), `headers` (the
+  case-insensitive `{name, value}` list the classes store) and `target` (the
+  four request-target forms of RFC 9112 §3.2), with `std/http.oskl` the facade.
+  The target classification lives in `target.oskl` because both the builder and
+  the parser need it: the builder panics with the message the parser returns as
+  `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
+  never leak a panic out of a `try` call. `text()` frames the body it carries --
+  it adds `Content-Length` when the block declares neither it nor
+  `Transfer-Encoding` -- so a message that arrived without framing gains one
+  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  authority is bracketed even without a port (`Host: [::1]`), which is why
+  `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
+  brackets only the form carrying a port). Like `std.net` it opens no socket,
+  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  (`tests/native_build_http.oskl`) is registered through the same `std_module`
+  foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

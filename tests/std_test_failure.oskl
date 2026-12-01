@@ -1,0 +1,15 @@
+// expect-exit: 1
+// A failing assertion must fail its case, keep the other cases running and
+// make the process exit non-zero so `oskelp test` reports the file as failed.
+
+import { run, test, assertEqual } from std.test;
+
+run("failure", () => {
+  test("passes", () => {
+    assertEqual(2, 1 + 1);
+  });
+
+  test("fails", () => {
+    assertEqual(2, 3);
+  });
+});

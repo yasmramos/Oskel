@@ -1,0 +1,11 @@
+// A VM-safe `asm fn` fixture: the declaration parses and binds, and the
+// program never calls it, so the VM runs it (the trap is installed but not
+// reached). This is the cross-platform front-end coverage; the execution
+// coverage is `tests/native_build_asm.oskl`, built by `tests/asm_case.cmake`.
+
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}
+
+print("ok");

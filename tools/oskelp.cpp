@@ -2500,14 +2500,16 @@ std::string greetingTemplate() {
 }
 
 std::string testTemplate(const std::string& packageName) {
-  return "// Run with `oskelp test`. Exit 0 means the test passed.\n\n"
-         "import { message } from " + packageName + ".greeting;\n\n"
-         "let text = message(\"test\");\n"
-         "if (text != \"Hello, test!\") {\n"
-         "  print(\"expected 'Hello, test!', got '${text}'\");\n"
-         "  exit(1);\n"
-         "}\n"
-         "print(\"smoke: ok\");\n";
+  std::string source = "// Run with `oskelp test`. Every `@Test` function is one test.\n\n";
+  source += "import { message } from " + packageName + ".greeting;\n\n";
+  source += "@Test\n";
+  source += "fn greets() {\n";
+  source += "  let text = message(\"test\");\n";
+  source += "  if (text != \"Hello, test!\") {\n";
+  source += "    panic(\"expected 'Hello, test!', got '${text}'\");\n";
+  source += "  }\n";
+  source += "}\n";
+  return source;
 }
 
 bool writeIfMissing(const fs::path& path, const std::string& text,
@@ -3493,8 +3495,44 @@ int commandCheck(const std::string& manifestPath, const BuildOptions& options,
   return kOk;
 }
 
-int commandTest(const std::string& manifestPath, const BuildOptions& options,
-                bool native, const std::string& argv0) {
+// Asks the front end for the `@Test` functions of one file. The compiler owns
+// the annotation grammar, so `oskelp` never re-parses Oskel: it reads the names
+// the same parser the build uses produced. The listing goes through a file
+// instead of a pipe because the child is spawned directly, with no shell, on
+// every platform.
+bool discoverTests(const std::string& lister, const std::string& file,
+                   const std::vector<std::pair<std::string, std::string>>& env,
+                   const std::string& workingDir, const fs::path& listingPath,
+                   std::vector<std::string>& names, int& child) {
+  std::error_code ec;
+  fs::remove(listingPath, ec);
+  child = runProcess({lister, "--list-tests", file, "-o", listingPath.string()}, env, workingDir);
+  if (child != 0) return false;
+  std::string text;
+  if (!readSourceFile(listingPath.string(), text)) {
+    child = kIoError;
+    return false;
+  }
+  std::istringstream lines(text);
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty()) names.push_back(line);
+  }
+  fs::remove(listingPath, ec);
+  return true;
+}
+
+namespace {
+
+bool testFilterMatches(const std::string& filter, const std::string& text) {
+  return filter.empty() || text.find(filter) != std::string::npos;
+}
+
+}  // namespace
+
+int commandTest(const std::string& manifestPath, const BuildOptions& options, bool native,
+                const std::string& filter, const std::string& argv0) {
   Workspace workspace;
   Resolution resolution;
   std::string error;
@@ -3524,10 +3562,17 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
     return kFailure;
   }
 
+  std::string lister;
+  if (!findTool(argv0, "oskelc", lister) && !findTool(argv0, "oskel", lister)) {
+    reportError("cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL");
+    return kFailure;
+  }
+
   std::string depsDir =
       (fs::path(workspace.rootDir) / ".oskel" / "deps").string();
   int passed = 0;
   int failed = 0;
+  int filtered = 0;
   bool anyTests = false;
   for (const Manifest* member : members) {
     fs::path testsDir = fs::path(member->dir) / "tests";
@@ -3548,68 +3593,127 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
                              ? fs::path(workspace.rootDir) / "target" /
                                    "tests" / member->package.name
                              : fs::path(member->dir) / "target" / "tests";
-    if (native) {
-      std::error_code ec;
-      fs::create_directories(binaryDir, ec);
-      if (ec) {
-        reportError("cannot create '" + binaryDir.string() + "'");
-        return kIoError;
-      }
+    std::error_code ec;
+    fs::create_directories(binaryDir, ec);
+    if (ec) {
+      reportError("cannot create '" + binaryDir.string() + "'");
+      return kIoError;
     }
+
+    const auto env = projectEnvironment(*member, depsDir);
+    auto runSourceFile = [&](const std::string& path, const fs::path& binary) -> int {
+      if (!native) return runProcess({oskel, path}, env, member->dir);
+      std::vector<std::string> argv = {compiler};
+      argv.insert(argv.end(), prefix.begin(), prefix.end());
+      argv.push_back(path);
+      argv.push_back("-o");
+      argv.push_back(binary.string());
+      if (!options.target.empty()) {
+        argv.push_back("--target");
+        argv.push_back(options.target);
+      }
+      if (!options.mode.empty()) {
+        argv.push_back("--mode");
+        argv.push_back(options.mode);
+      }
+      int child = runProcess(argv, env, member->dir);
+      if (child == 0) child = runProcess({binary.string()}, env, member->dir);
+      return child;
+    };
 
     for (const std::string& file : files) {
       std::string display = relativeDisplay(member->dir, file);
       if (workspace.isWorkspace) display = member->package.name + "/" + display;
-      std::cout << "test " << display << " ... " << std::flush;
-      int child = 0;
-      if (native) {
-        std::string binaryName;
-        for (char c : relativeDisplay(testsDir, file)) {
-          if (c == '/' || c == '\\' || c == '.') {
-            binaryName += '_';
-          } else {
-            binaryName += c;
-          }
+
+      std::string binaryName;
+      for (char c : relativeDisplay(testsDir, file)) {
+        if (c == '/' || c == '\\' || c == '.') {
+          binaryName += '_';
+        } else {
+          binaryName += c;
         }
-        fs::path binary =
-            binaryDir /
-            (binaryName + (executableIsWindows(options.target) ? ".exe" : ""));
-        std::vector<std::string> argv = {compiler};
-        argv.insert(argv.end(), prefix.begin(), prefix.end());
-        argv.push_back(file);
-        argv.push_back("-o");
-        argv.push_back(binary.string());
-        if (!options.target.empty()) {
-          argv.push_back("--target");
-          argv.push_back(options.target);
-        }
-        if (!options.mode.empty()) {
-          argv.push_back("--mode");
-          argv.push_back(options.mode);
-        }
-        child =
-            runProcess(argv, projectEnvironment(*member, depsDir), member->dir);
-        if (child == 0) {
-          child = runProcess({binary.string()},
-                             projectEnvironment(*member, depsDir), member->dir);
-        }
-      } else {
-        child = runProcess({oskel, file}, projectEnvironment(*member, depsDir),
-                           member->dir);
       }
-      if (child == 0) {
-        std::cout << "ok\n";
-        ++passed;
-      } else {
-        std::cout << "FAILED (exit " << child << ")\n";
+      const std::string exeSuffix = executableIsWindows(options.target) ? ".exe" : "";
+
+      std::vector<std::string> names;
+      int child = 0;
+      if (!discoverTests(lister, file, env, member->dir, binaryDir / (binaryName + ".tests"), names,
+                         child)) {
+        std::cout << "test " << display << " ... FAILED (discovery exit " << child << ")\n";
         ++failed;
+        continue;
+      }
+
+      // A file without `@Test` is a whole-program test: preserve the original
+      // contract (exit 0 means it passed) so existing suites keep working.
+      if (names.empty()) {
+        if (!testFilterMatches(filter, display)) {
+          ++filtered;
+          continue;
+        }
+        std::cout << "test " << display << " ... " << std::flush;
+        child = runSourceFile(file, binaryDir / (binaryName + exeSuffix));
+        if (child == 0) {
+          std::cout << "ok\n";
+          ++passed;
+        } else {
+          std::cout << "FAILED (exit " << child << ")\n";
+          ++failed;
+        }
+        continue;
+      }
+
+      const bool fileMatches = testFilterMatches(filter, display);
+      std::vector<std::string> selected;
+      for (const std::string& name : names) {
+        if (fileMatches || testFilterMatches(filter, name)) {
+          selected.push_back(name);
+        }
+      }
+      filtered += static_cast<int>(names.size() - selected.size());
+      if (selected.empty()) continue;
+
+      std::string source;
+      if (!readSourceFile(file, source)) {
+        std::cout << "test " << display << " ... FAILED (cannot read)\n";
+        ++failed;
+        continue;
+      }
+
+      // One process per `@Test`, so a panic in one function cannot hide the
+      // rest and top-level setup is re-run for every test.
+      for (const std::string& name : selected) {
+        std::cout << "test " << display << "::" << name << " ... " << std::flush;
+        fs::path runner = binaryDir / (binaryName + "." + name + ".oskl");
+        std::string runnerSource = source;
+        if (!runnerSource.empty() && runnerSource.back() != '\n') {
+          runnerSource += '\n';
+        }
+        runnerSource += name + "();\n";
+        std::string writeError;
+        if (!writeTextFile(runner, runnerSource, writeError)) {
+          std::cout << "FAILED (" << writeError << ")\n";
+          ++failed;
+          continue;
+        }
+        child = runSourceFile(runner.string(), binaryDir / (binaryName + "." + name + exeSuffix));
+        fs::remove(runner, ec);
+        if (child == 0) {
+          std::cout << "ok\n";
+          ++passed;
+        } else {
+          std::cout << "FAILED (exit " << child << ")\n";
+          ++failed;
+        }
       }
     }
   }
 
   if (!anyTests) return kOk;
-  std::cout << "\ntest result: " << (failed == 0 ? "ok" : "FAILED") << ". "
-            << passed << " passed; " << failed << " failed\n";
+  std::cout << "\ntest result: " << (failed == 0 ? "ok" : "FAILED") << ". " << passed << " passed; "
+            << failed << " failed";
+  if (filtered > 0) std::cout << "; " << filtered << " filtered out";
+  std::cout << "\n";
   return failed == 0 ? kOk : kTestsFailed;
 }
 

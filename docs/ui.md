@@ -90,6 +90,7 @@ a headless test can drive the same state:
 | Function | Meaning |
 | --- | --- |
 | `pointerMove(root, x, y)` | mark the interactive widget under `(x, y)` hovered; returns whether the state changed |
+| `pointerDrag(root, x, y)` | continue a scrollbar drag at `(x, y)`; returns whether the offset changed |
 | `pointerDown(root, x, y)` | mark the interactive widget under `(x, y)` pressed; returns whether the state changed |
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
@@ -112,6 +113,7 @@ they are not part of the public API and are not documented for users.
 
 | Class | Meaning |
 | --- | --- |
+| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus` state and no-op defaults; not drawn on its own |
 | `Window(title, width, height, child)` | top-level frame and background |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
@@ -123,23 +125,30 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
-| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default) |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
-A widget is an instance of a class implementing `Widget`. Each class owns its
-`measure`, `place`, `collect`, `hitTest` and pointer-state methods; `layout`
-and `commands` are thin entry points. `type(node)` reports the class name, so a
-`Checkbox` is a `Checkbox`, not a map with a `kind`. Oskel erases classes to
-maps with a method table, so the VM and `oskel build` run the same code.
+A widget is a class extending `Component`, which implements the `Widget`
+contract. `Component` owns the frame (`x`, `y`, `w`, `h`), the pointer/focus
+state (`hover`, `pressed`, `focus`) and the no-op defaults for `measure`,
+`place`, `collect`, `hitTest`, `setHover`, `setPressed` and `clearPressed`; a
+subclass overrides only what it needs. It never paints, listens for events or
+knows a backend: the display list and the window loop stay outside the base.
+`type(node)` reports the concrete class name, so a `Checkbox` is a `Checkbox`,
+not a map with a `kind`. Oskel erases classes to maps with a method table, so
+the VM and `oskel build` run the same code.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
-tree. A `Button`, `Checkbox` and `TextField` carry `hover`, `pressed` and
-`focus`, which the pointer and keyboard primitives mutate; a button or checkbox
-fill comes from `background`, `hoverBackground` or `pressedBackground` in that
-precedence, and a focused widget emits a `focus` command. A checked checkbox
-paints a filled square inside the box. A wrapped `Text` caches the lines its
-last measure or place produced and emits one `text` command per line.
+tree. Every `Component` carries `hover`, `pressed` and `focus`, which the
+pointer and keyboard primitives mutate; only `Button`, `Checkbox` and
+`TextField` use them for colour and focus. A widget that is not interactive
+overrides `hitTest` to return `nil`, which also keeps the inherited pointer
+helpers inert. A button or checkbox fill comes from `background`,
+`hoverBackground` or `pressedBackground` in that precedence, and a focused
+widget emits a `focus` command. A checked checkbox paints a filled square
+inside the box. A wrapped `Text` caches the lines its last measure or place
+produced and emits one `text` command per line.
 
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
 widgets in tree order; `activateFocused(root)` runs a button or toggles a
@@ -157,7 +166,12 @@ keys to these helpers.
 - Padding insets its child by `all` on every side.
 - A `Scroll` gives its child the full width and the child's measured height,
   places it at `y - offset`, and reports its `viewport` as its own height.
-  `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`.
+  `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`. The scrollbar
+  overlays the right edge and does not reduce the child's width; its track is
+  inset by `barMargin`, its thumb is at least `minThumbHeight` pixels tall and
+  proportional to the visible fraction, and it is only drawn when the content
+  overflows. `barWidth`, `barMargin`, `minThumbHeight`, `barColor`,
+  `thumbColor`, `thumbHoverColor` and `thumbPressedColor` are public fields.
 - `layout` measures text as `0.6 * size` per character and `1.4 * size` per
   line, so a headless layout stays deterministic. Wrapped text breaks at word
   boundaries, keeps explicit `\n` as a hard break and splits a word wider than
@@ -188,9 +202,11 @@ emits its background rectangle followed by its label, a checkbox emits its box
 background, text or placeholder, caret and focus ring, and containers emit their
 children. A focused button, checkbox or text field appends one `focus` command, which
 the Skia backend draws as four border rectangles. A `Scroll` wraps its child in
-one `clip`/`clipEnd` pair. A renderer must save the clip state at `clip` and
-restore it at `clipEnd`; commands between them, including nested clips, stay
-inside the rectangle.
+one `clip`/`clipEnd` pair. When the content overflows it also emits the
+scrollbar track and thumb as two `rect` commands inside that pair, after the
+child so the bar paints on top. A renderer must save the clip state at `clip`
+and restore it at `clipEnd`; commands between them, including nested clips,
+stay inside the rectangle.
 
 ## Skia backend
 
@@ -222,12 +238,12 @@ build.
   edge when the text is wider than the field. Text input arrives through SDL3's
   `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8.
 - There is no alignment, border or animation beyond the window's per-frame
-  redraw. `Scroll` has no scrollbar and only moves vertically; a horizontal
-  scroller and a draggable thumb are still missing. `Image` loads from a file
-  path, always scales into its box (no aspect-ratio fit) and silently draws
-  nothing when the renderer cannot decode the file. `std.ui.window` uses
-  Skia's real advance width through `layoutWith`; headless `layout` keeps the
-  deterministic fixed advance.
+  redraw. `Image` loads from a file path, always scales into its box (no
+  aspect-ratio fit) and silently draws nothing when the renderer cannot decode
+  the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
+  keyboard paging are still missing. `std.ui.window` uses Skia's real advance
+  width through `layoutWith`; headless `layout` keeps the deterministic fixed
+  advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
   `onClick`, `hover`, `pressed` and `focus`; a `Checkbox` stores `checked`,
   `onChange`, `hover`, `pressed` and `focus`; a `TextField` stores `value`,
@@ -249,7 +265,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button and checkbox pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
