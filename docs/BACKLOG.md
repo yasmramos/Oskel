@@ -254,10 +254,10 @@ a section is a closed item.
     image with a dynamic import table (`kernel32.dll`/`ucrtbase.dll`) and a
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
     archives (PHASE 10.3b.2) and `args()` (PHASE 10.3b.3, `__getmainargs`) are
-    done; a `.pdata`/`.xdata` or `.tls` input is rejected with a dedicated
-    message (PHASE 10.3b.4): the AOT object emits no unwind data and the image
-    defines no TLS variables, so the PE exception and TLS directories stay
-    zero. Emitting unwind data is future container work. The macOS own linker
+    done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
+    the exception directory (index 3) points at the `.pdata` RVA and size, so an
+    MSVC C object links. A `.tls` input is still rejected, and emitting the
+    AOT's own unwind data and TLS is future container work. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for

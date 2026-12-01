@@ -880,11 +880,14 @@ it as a caveat:
   reads the same vector under `--linker cl` and the own linker.
   `oskel.build_hosted_own_windows_args` runs `args()` with an argument
   containing a space.
-- A `.pdata`/`.xdata` input is rejected in `parseCoffObject` with a dedicated
-  message: the AOT object emits no unwind data, so the PE exception directory
-  stays zero and a C++ exception must not cross an Oskel frame. A `.tls` input
-  is rejected too; the image defines no TLS variables, so the PE TLS directory
-  stays zero. Emitting `.pdata`/`.xdata` is future container work.
+- A `.pdata`/`.xdata` input is loaded by `parseCoffObject` as read-only data
+  (PHASE 10.3b.4b): the `.pdata` RUNTIME_FUNCTION array and the `.xdata`
+  UNWIND_INFO travel in the PE `.rdata`, and the optional header's exception
+  directory (index 3) points at the `.pdata` RVA and size. This is what lets a
+  C object compiled by MSVC be linked with `oskelld`/`--link-object`. A `.tls`
+  input is still rejected: the image defines no TLS variables, so the PE TLS
+  directory (index 9) stays zero. Emitting the AOT's own `.pdata`/`.xdata` and
+  TLS is future container work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

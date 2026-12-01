@@ -2475,12 +2475,13 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   message. `args()` is handled too: the generated `_start` calls
   `msvcrt.dll`'s `__getmainargs` and passes `(argc, argv)` to the Windows
   `main` wrapper, which moves `rcx`/`rdx` to the chunk's `rdi`/`rsi`; the
-  hosted `cl` path uses the same wrapper. A `.pdata`/`.xdata` input is rejected
-  with a dedicated message: the AOT object emits no unwind data, so the PE
-  exception directory stays zero and a C++ exception must not cross an Oskel
-  frame. A `.tls` input is rejected too; the image defines no TLS variables, so
-  the PE TLS directory stays zero. Emitting unwind data is a future container
-  feature.
+  hosted `cl` path uses the same wrapper. A `.pdata`/`.xdata` input is loaded as
+  read-only data (PHASE 10.3b.4b): the RUNTIME_FUNCTION array and the
+  UNWIND_INFO travel in the PE `.rdata` and the exception directory (index 3)
+  points at the `.pdata` RVA and size, so an MSVC-compiled C object links with
+  `oskelld`/`--link-object`. A `.tls` input is still rejected; the image defines
+  no TLS variables, so the PE TLS directory stays zero. Emitting the AOT's own
+  unwind data and TLS is a future container feature.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
