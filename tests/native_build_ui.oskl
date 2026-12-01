@@ -338,4 +338,47 @@ assert(placeholderField.focus);
 assertEq(ui.commands(placeholderForm)[3].kind, "rect");
 assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 
+// A Scroll clips its viewport and translates hit testing by the offset. The
+// content is taller than the viewport, so the offset is clamped at both ends.
+let scroll = ui.Scroll(10,
+  ui.Column(0, [
+    ui.Text("A", 10),
+    ui.Button("B", () => nil),
+  ]));
+let scrollRoot = ui.Window("Scroll", 100, 40, scroll);
+ui.layout(scrollRoot, 100, 40);
+assertEq(scroll.contentHeight, 49);
+assertEq(scroll.maxOffset(), 39);
+let scrollCommands = ui.commands(scrollRoot);
+assertEq(scrollCommands[1].kind, "clip");
+assertEq(scrollCommands[1].w, 100);
+assertEq(scrollCommands[1].h, 10);
+assertEq(scrollCommands[len(scrollCommands) - 1].kind, "clipEnd");
+assertEq(type(ui.scrollAt(scrollRoot, 5, 5)), "Scroll");
+assert(ui.scrollAt(scrollRoot, 5, 20) == nil);
+assertEq(ui.wheel(scrollRoot, 5, 5, 10), true);
+assertEq(scroll.offset, 10);
+ui.layout(scrollRoot, 100, 40);
+assertEq(scroll.child.children[0].y, -10);
+assertEq(type(ui.hitTest(scrollRoot, 5, 5)), "Button");
+assert(ui.hitTest(scrollRoot, 5, 20) == nil);
+assertEq(ui.wheel(scrollRoot, 5, 5, 100), true);
+assertEq(scroll.offset, 39);
+assertEq(ui.wheel(scrollRoot, 5, 5, 100), false);
+assertEq(scroll.scrollTo(0), true);
+assertEq(scroll.offset, 0);
+assertEq(scroll.scrollTo(0), false);
+assertEq(type(ui.focusNext(scrollRoot)), "Button");
+
+// An Image is a portable display-list command; the renderer resolves the path.
+let image = ui.Image("logo.png", 20, 10);
+let imageRoot = ui.Window("Image", 40, 20, image);
+ui.layout(imageRoot, 40, 20);
+let imageCommands = ui.commands(imageRoot);
+assertEq(len(imageCommands), 2);
+assertEq(imageCommands[1].kind, "image");
+assertEq(imageCommands[1].text, "logo.png");
+assertEq(imageCommands[1].w, 20);
+assertEq(imageCommands[1].h, 10);
+
 print("ui ok");

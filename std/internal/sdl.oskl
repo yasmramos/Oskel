@@ -32,6 +32,10 @@
 //   button.down   @ 25   (bool)
 //   button.x      @ 28   (float)
 //   button.y      @ 32   (float)
+//   wheel.x       @ 24   (float)
+//   wheel.y       @ 28   (float)
+//   wheel.mouse_x @ 36   (float)
+//   wheel.mouse_y @ 40   (float)
 //
 // `SDL_ReadSurfacePixel` and `SDL_WriteSurfacePixel` take seven arguments, so
 // they exercise the FFI's seventh-GPR stack spill.
@@ -114,6 +118,7 @@ const SDL_EVENT_TEXT_INPUT = 0x00000303;
 const SDL_EVENT_MOUSE_MOTION = 0x00000400;
 const SDL_EVENT_MOUSE_BUTTON_DOWN = 0x00000401;
 const SDL_EVENT_MOUSE_BUTTON_UP = 0x00000402;
+const SDL_EVENT_MOUSE_WHEEL = 0x00000403;
 
 // Keycodes (`SDL_Keycode`, the layout-independent `key` field).
 const SDLK_BACKSPACE = 8;
@@ -139,6 +144,10 @@ const SDL_EVENT_BUTTON_DOWN_OFFSET = 25;
 const SDL_EVENT_BUTTON_X_OFFSET = 28;
 const SDL_EVENT_BUTTON_Y_OFFSET = 32;
 const SDL_EVENT_TEXT_OFFSET = 24;
+const SDL_EVENT_WHEEL_X_OFFSET = 24;
+const SDL_EVENT_WHEEL_Y_OFFSET = 28;
+const SDL_EVENT_WHEEL_MOUSE_X_OFFSET = 36;
+const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
@@ -261,6 +270,23 @@ fn mouseButton(event: ptr): int {
 
 fn mouseButtonDown(event: ptr): bool {
   return loadByte(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
+}
+
+// SDL3 reports wheel motion as floats: positive `y` is away from the user.
+fn wheelX(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_X_OFFSET);
+}
+
+fn wheelY(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_Y_OFFSET);
+}
+
+fn wheelMouseX(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_MOUSE_X_OFFSET);
+}
+
+fn wheelMouseY(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_MOUSE_Y_OFFSET);
 }
 
 // `SDL_TextInputEvent.text` is a pointer to a NUL-terminated UTF-8 string in

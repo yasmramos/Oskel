@@ -145,6 +145,9 @@ fn run(title, root, width, height, maxFrames): int {
   defer {
     target.close();
   }
+  defer {
+    skia_ui.clearCache();
+  }
 
   let event = sdl.eventBuffer();
   var viewWidth = width;
@@ -232,6 +235,16 @@ fn run(title, root, width, height, maxFrames): int {
           sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
         if (ui.pointerUp(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
+      }
+      if (kind == sdl.SDL_EVENT_MOUSE_WHEEL) {
+        let scroll = ui.scrollAt(root, int(sdl.wheelMouseX(event)),
+                                 int(sdl.wheelMouseY(event)));
+        if (scroll != nil) {
+          let delta = -int(sdl.wheelY(event) * float(scroll.step));
+          if (scroll.scrollBy(delta)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
         }
       }
     }
