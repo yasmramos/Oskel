@@ -16,6 +16,9 @@ extern "C" {
   fn oskel_Font_delete(self: ptr): void;
   fn oskel_Font_setSize(self: ptr, size: float): void;
   fn oskel_Canvas_clear(self: ptr, color: uint32): void;
+  fn oskel_Canvas_save(self: ptr): int32;
+  fn oskel_Canvas_restore(self: ptr): void;
+  fn oskel_Canvas_clipRect(self: ptr, rect: ptr): void;
   fn oskel_Canvas_drawRect(self: ptr, rect: ptr, paint: ptr): void;
   fn oskel_Canvas_drawCircle(self: ptr, cx: float, cy: float, radius: float, paint: ptr): void;
   fn oskel_Surface_unref(self: ptr): void;
@@ -26,8 +29,10 @@ extern "C" {
   fn oskel_readPixels(img: ptr, dst: ptr, rowBytes: int32): bool;
   fn oskel_drawText(canvas: ptr, text: cstring, x: float, y: float, font: ptr, paint: ptr): void;
   fn oskel_measureText(text: cstring, size: float): float;
+  fn oskel_drawImage(canvas: ptr, image: ptr, x: float, y: float, w: float, h: float, paint: ptr): void;
   fn oskel_Rects_make(l: float, t: float, r: float, b: float): ptr;
   fn oskel_Surfaces_raster(w: int32, h: int32): ptr;
+  fn oskel_Images_load(path: cstring): ptr;
 }
 
 class Rect {
@@ -151,6 +156,18 @@ class Canvas {
     oskel_Canvas_clear(self.handle, color);
   }
 
+  fn save(): int {
+    return oskel_Canvas_save(self.handle);
+  }
+
+  fn restore() {
+    oskel_Canvas_restore(self.handle);
+  }
+
+  fn clipRect(rect: Rect) {
+    oskel_Canvas_clipRect(self.handle, rect.handle);
+  }
+
   fn drawRect(rect: Rect, paint: Paint) {
     oskel_Canvas_drawRect(self.handle, rect.handle, paint.handle);
   }
@@ -225,6 +242,10 @@ let Surfaces = {
   raster: (w: int, h: int) => Surface(oskel_Surfaces_raster(w, h), true),
 };
 
+let Images = {
+  load: (path: string) => Image(oskel_Images_load(path), true),
+};
+
 fn imagePixel(img: Image, x: int, y: int): int {
   return oskel_imagePixel(img.handle, x, y);
 }
@@ -239,5 +260,9 @@ fn drawText(canvas: Canvas, text: string, x: float, y: float, font: Font, paint:
 
 fn measureText(text: string, size: float): float {
   return oskel_measureText(text, size);
+}
+
+fn drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint) {
+  oskel_drawImage(canvas.handle, image.handle, x, y, w, h, paint.handle);
 }
 

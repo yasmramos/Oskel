@@ -926,6 +926,7 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DOSKEL_EXPECT_UI=${OSKEL_SKIA_FOUND}"
       "-DOSKEL_UI_TEST=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/skia_ui_test.oskl"
+      "-DOSKEL_PIXEL=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/pixel.png"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/21_std_math.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/install_stdlib.cmake")
 
@@ -1849,11 +1850,11 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_json.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # The application stdlib modules -- hashing, UUIDs, URLs, CLI parsing,
-    # logging, semantic versions and terminal styling -- are plain Oskel over
-    # the portable primitive surface, so each fixture must build to a native
-    # binary and agree with the VM byte for byte.
-    foreach(std_module hash uuid url cli log semver terminal)
+    # The application stdlib modules -- hashing, UUIDs, URLs, network
+    # addresses, CLI parsing, logging, semantic versions and terminal styling --
+    # are plain Oskel over the portable primitive surface, so each fixture must
+    # build to a native binary and agree with the VM byte for byte.
+    foreach(std_module hash uuid url net cli log semver terminal)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2049,6 +2050,16 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_interfaces"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_interfaces.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # `extends`/`super` (PHASE 12.1) are parser desugaring over maps and
+    # closures too, including an imported parent, an inherited interface
+    # default and a class module. The native binary must match the VM output.
+    add_test(NAME oskel.build_binary_class_inheritance
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_class_inheritance"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_class_inheritance.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # An `enum` (PHASE 6.9) is compile-time metadata too: a declaration emits
@@ -2433,6 +2444,18 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # `extends`/`super` are compile-time desugaring, so the WASM module must
+    # agree with the VM on the inherited fields, overrides and class modules.
+    add_test(NAME oskel.build_wasm_class_inheritance
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_class_inheritance"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_class_inheritance.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `async fn` / `await` (PHASE 11.1) lower to the same map operations the
     # backend already binds, so the WASM module must agree with the VM byte for
     # byte on the payload, recursion, methods and error values.
@@ -2684,7 +2707,7 @@ if(BUILD_TESTING)
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module hash uuid url cli log semver terminal)
+    foreach(std_module hash uuid url net cli log semver terminal)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -2823,6 +2846,7 @@ if(BUILD_TESTING)
       oskel.build_wasm_io oskel.build_wasm_math
       oskel.build_wasm_double_format oskel.build_wasm_tree_shake
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
+      oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
       oskel.build_wasm_terminal PROPERTIES TIMEOUT 120)
   endif()

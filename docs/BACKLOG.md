@@ -393,6 +393,21 @@ a section is a closed item.
     walked every selector on all three engines; `oskel.build_wasm_bound_call`
     is the module half.
 
+40. **[P2] Sockets, DNS and HTTP/TLS are not in the standard library.** `std.net`
+    is the *text* half of networking on purpose: IPv4/IPv6 parsing and
+    formatting, CIDR arithmetic and `host:port` text, all pure Oskel over the
+    portable primitive surface, so the VM, `oskel build` and WebAssembly agree
+    byte for byte. A socket needs `extern "C"` (`socket`/`connect`/`send`/
+    `recv`/`close`, plus Winsock initialisation on Windows), which is hosted
+    only: freestanding and WebAssembly would have to reject it with a dedicated
+    message, and arm64 macOS is a separate ABI case. DNS adds `getaddrinfo` and
+    a resolver; HTTP adds a request/response parser; TLS adds a crypto library
+    the project does not vendor. None of it can be tested deterministically
+    against the real network in CI either -- the fixture would have to spin up a
+    loopback server, which is a harness of its own. When this lands it should be
+    a `std.internal.net` binding (like `std.internal.sdl`) with the platform
+    differences in the prelude, and `std.net` keeps the address half.
+
 ---
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
@@ -579,10 +594,11 @@ a section is a closed item.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input and window-resize
-   handling; still pending are selection/clipboard/IME editing, further input
-   widgets (slider, list, menu), a scrolling container and a dirty-region
-   redraw. See `docs/sdl.md` and `docs/ui.md`.
+   focus, a single-line `TextField` with SDL text input, window-resize
+   handling, a clipped vertical `Scroll` and an `Image` widget; still pending
+   are selection/clipboard/IME editing, further input widgets (slider, list,
+   menu), scrollbars, aspect-ratio image fitting and a dirty-region redraw.
+   See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
 

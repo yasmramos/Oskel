@@ -37,19 +37,16 @@ ModuleResolver resolverFor(const std::string& name, const std::string& argv0);
 // The module loader the compiler uses for `import` declarations.
 Compiler::ImportLoader makeImportLoader(ModuleResolver resolver);
 
-// Builds the scanner the parser uses to make a module's enums visible at parse
-// time (PHASE 6.9 across modules). It resolves and parses each module once,
-// caching the result, so `import { Color } from geom;` and `geom.Color.RED`
-// are recognized before the compiler loads the module. A module that cannot be
-// read here is reported by the compiler with its own diagnostic.
-Parser::EnumScanner makeEnumScanner(ModuleResolver resolver);
+struct ModuleScanners {
+  Parser::EnumScanner enums;
+  Parser::InterfaceScanner interfaces;
+  Parser::ClassScanner classes;
+};
 
-// Builds the scanner the parser uses to make a module's interfaces visible at
-// parse time (PHASE 12.2). It parses each imported module once (with the enum
-// scanner too, so its annotations resolve) and caches the declarations it
-// exports, so `import { Shape } from geom;` and `implements Shape` work before
-// the compiler loads the module.
-Parser::InterfaceScanner makeInterfaceScanner(ModuleResolver resolver);
+// Builds the three module probes over one shared resolver. They are wired to
+// each other, so a probe parsing a module that mixes enums, interfaces and
+// class inheritance still sees every imported declaration.
+ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
 // The AOT target `--target` names, and the host's own target.
 bool parseTargetName(const std::string& name, Target& out);

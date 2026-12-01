@@ -291,7 +291,8 @@ That builds `skia_shim` from the vcpkg `unofficial::skia::skia` target into
 `std/internal/skia.oskl`; the shim stays in `build/ui/libskia_shim.so`.
 `oskel -c` accepts the module without Skia installed. Compiling the shim needs
 Skia's headers and `libskia`.
-`std/internal/skia_ui.oskl` is the backend for `std/ui`'s display list, and
+`std/internal/skia_ui.oskl` is the backend for `std/ui`'s display list
+(`rect`, `text`, `focus`, `image`, `clip` and `clipEnd`), and
 `std.ui.window` wires it to SDL3; `docs/ui.md` describes the public widget and
 window API. SDL3 owns the window and events, Skia owns the pixels.
 

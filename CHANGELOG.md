@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **`std.net`, the network address module.** IPv4 as an `int` in
+  `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
+  IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,
+  membership), `host:port` text with bracketed IPv6, canonical host names, the
+  RFC 1918/4193 classification and the default port per scheme. It is the text
+  half of networking and opens no socket: sockets, DNS and HTTP/TLS stay out and
+  are recorded in BACKLOG §6 item 40. Pure Oskel over the portable primitive
+  surface, so the VM, `oskel build` and WebAssembly agree byte for byte
+  (`tests/84_std_net.oskl`, `tests/native_build_net.oskl`).
 - **User-defined annotations.** `@interface Name { field: type = default; ... }`
   declares an annotation for the module; `@Name(field = value, ...)` before a
   top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
@@ -23,6 +32,16 @@ may change between minor versions.
   interface declaration. Covered by
   `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
   This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
+  clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
+  configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
+  the renderer loads and scales. The display list gains `clip`, `clipEnd` and
+  `image` commands; the Skia backend saves and restores the canvas around a
+  clip and caches decoded images by path. `std.ui.window` maps
+  `SDL_EVENT_MOUSE_WHEEL` to the deepest `Scroll` under the pointer. The
+  VM/AOT fixture covers scrolling, clipping and the image command, and
+  `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
+  `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line

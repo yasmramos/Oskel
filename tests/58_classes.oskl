@@ -8,7 +8,8 @@
 // runs the desugared program with no backend work (see tests/native_build_classes.oskl).
 //
 // Instantiating is calling the class name (`Point(3, 4)`); there is no `new`.
-// `self` is explicit inside a method. There is no inheritance.
+// `self` is explicit inside a method. Inheritance has its own fixtures in
+// tests/84_class_inheritance.oskl.
 
 class Point {
   x: int;

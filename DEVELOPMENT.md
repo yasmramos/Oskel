@@ -914,12 +914,15 @@ Design decisions, all enforced by the parser:
   class name is a value of type `function`.
 - **Explicit `self`.** A method reaches its receiver through `self`; the name is
   reserved inside a class body (a field, a method or a parameter may not use it).
-- **No inheritance.** There is no `extends`, no `super` and no base class;
-  composition is how one class reuses another.
+- **Inheritance is opt-in.** A class may extend one parent with `extends` and
+  reach it with `super` (PHASE 12.3); without `extends` a class is a flat shape
+  and composition is how one class reuses another. Multiple inheritance is not
+  supported; a class may implement several interfaces.
 - **`init` is optional** and defines the constructor's parameters. A variadic
   `init` is rejected (the constructor forwards its arguments one by one). Without
-  `init` the constructor takes no arguments and the fields keep their initial
-  `nil`.
+  `init` (and no parent `init`) the constructor takes no arguments and the
+  fields keep their initial `nil`; a child without `init` inherits the nearest
+  parent `init` (PHASE 12.3).
 - **A class name is a valid type annotation.** `classNames_` is pre-scanned in
   `parseProgram` (like `structNames_`) so an annotation written before the
   declaration is accepted, and the compiler records the name of every desugared
@@ -2668,9 +2671,11 @@ or an unknown interface is a compile error (exit 65).
 
 The declaration emits no bytecode and adds no opcode: an instance is still the
 class desugaring (a map plus closures), so the VM, the AOT backend and the WASM
-backend agree by construction. Interfaces are not a runtime type: there is no
-inheritance, no default method body and no `instanceof`; polymorphism remains
-dynamic through the receiver's method table.
+backend agree by construction. A method may carry a default body, which the
+parser injects into an implementing class that does not override it; two
+different defaults for one name are a conflict. Interfaces are not a runtime
+type: there is no `instanceof`, and polymorphism remains dynamic through the
+receiver's method table. Class inheritance itself is PHASE 12.3.
 
 Imports are compile-time metadata too (PHASE 12.2). A selective or wildcard
 import makes an interface visible by its own name, and a qualified import as
@@ -2690,7 +2695,43 @@ Fixtures: `tests/69_interfaces.oskl`,
 `tests/native_build_interfaces.oskl` (AOT and WASM, including a class that
 implements an imported interface), `tests/errors/interface_missing_method.oskl`
 and `tests/errors/interface_arity.oskl` (rejections). See `docs/language.md`
-§4.8.1.
+§4.8.2.
+
+### PHASE 12.3 — Class inheritance (`extends`/`super`) ✅
+
+A class may extend one parent: `class Dog extends Animal { ... }`. The parser
+resolves the effective shape (inherited fields, methods and `init` signature),
+generates the parent's field and method builders, and rewrites `super(...)` and
+`super.method(...)` to the parent's initializer and method table. The hierarchy
+is compile-time metadata over the same map-plus-closures desugaring, so it adds
+no opcode and behaves identically on the VM, the AOT backend and WASM.
+
+- `super(...)` runs the parent `init`; a child without `init` inherits the
+  nearest parent `init`, and a child `init` that omits `super(...)` gets an
+  implicit zero-argument call only when the parent `init` takes none. A missing
+  required call, an unknown parent and a cycle are compile errors.
+- `super.method(...)` is lexical: each class reaches the table of the parent it
+  named, even through a grandchild that overrides the same method again.
+- An override must keep the parent method's arity and async-ness. `init` may
+  change its parameter list because it defines the child's constructor.
+- A child may not redeclare a parent field, and a field may not share a name
+  with a method anywhere in the hierarchy.
+- The compiler records ancestors and interfaces, so a child instance is
+  assignable to its base class and to the interfaces its base implements.
+- An imported parent works through a selective, qualified or class-module
+  import; the scanner parses the module for its effective class shapes, and the
+  generated builders stay internal (`$` names) while remaining reachable through
+  the binding.
+
+Fixtures: `tests/84_class_inheritance.oskl` and
+`tests/84_class_inheritance_modules.oskl` (VM),
+`tests/native_build_class_inheritance.oskl` (AOT and WASM, including an imported
+parent and a class module), `tests/repl_test.cpp` (a child extends a class from
+an earlier REPL entry), and the `tests/errors/class_extends_unknown.oskl`,
+`class_inheritance_cycle.oskl`, `class_override_arity.oskl`,
+`class_override_async.oskl`, `class_missing_super_args.oskl`,
+`class_field_shadow_parent.oskl` and `class_interface_inherited_missing.oskl`
+rejections. See `docs/language.md` §4.8.1.
 
 ### Post-1.0 — Other features
 
@@ -2728,10 +2769,10 @@ Phase 6: ✅ completed (6a-6f done)
 Phase 6.5: ✅ completed (Java-style `import`, `switch`, `defer`, type annotations/inference/nullable `T?` and nullability expressions `?.`/`??`/`!!`, `struct`, `native fn`, variadic `rest...` parameters and the `std.math` module). Post-6.5 additions: slicing syntax `obj[start:end:step]` for strings and arrays with an optional step (still one `$slice` helper call, no new opcode), the short-circuiting compound assignments `&&=`, `||=` and `??=` (existing `EQ`/`NEQ`/`JMP_IF_*`/`MOVE` opcodes, no new opcode), the post-test loop `do { ... } while (cond);` (existing `JMP`/`JMP_IF_TRUE` opcodes, no new opcode), optional parentheses in `for ... in` (`for (x in xs)`, told apart from the classic header by a `( name in` lookahead), the key/value form `for k, v in map` (a second loop variable after a comma binds the value of each pair, which `ITER` now yields directly, no new opcode and no helper call) and brace-less single-statement bodies for `if`/`else`/`while`/`for`/`for-in` (a single statement wrapped in a block, so the bytecode is unchanged). The compound bitwise assignments `&=`, `|=`, `^=`, `<<=` and `>>=` close the last gap in the assignment operators: five new tokens in the lexer, one case each in `isAssignOp` and `compoundOpCode`, and the existing `BAND`/`BOR`/`BXOR`/`SHL`/`SHR` opcodes behind the same `GET; op; SET` shape as `+=` (no new opcode, VM and AOT in the same change). Prefix and postfix `++`/`--` use the same `GET; ADD/SUB; SET` shape, yield the old value for the postfix form and the new one for the prefix form, and add only the two lexer tokens plus the parser, AST and compiler update form.
 Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalling, pointers, structs by value and callbacks)
 Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E`, 6.7.5 `@MustUse` and 6.7.6 user-defined annotations done)
-Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no inheritance, no new opcode, and identical on the VM and the AOT backend)
+Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no new opcode, and identical on the VM and the AOT backend; single inheritance landed in PHASE 12.3)
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
-Phase 12.1/12.2: ✅ completed (`interface`/`trait`, `class ... implements`, and imported interfaces; see the section above)
+Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))

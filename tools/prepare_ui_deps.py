@@ -35,16 +35,18 @@ def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | No
 
 def platform_triplets() -> tuple[str, str, str]:
     """Return (SDL3 triplet, Skia triplet, Skia feature list)."""
+    # `core` suppresses the port's default features, so name every codec the
+    # bundled runtime decodes: `png` is what `ui.Image` loads.
     system = platform.system()
     machine = platform.machine().lower()
     if system == "Linux" and machine in ("x86_64", "amd64"):
-        return "x64-linux-sdl3", "x64-linux-skia", "core,freetype,fontconfig"
+        return "x64-linux-sdl3", "x64-linux-skia", "core,freetype,fontconfig,png"
     if system == "Darwin" and machine in ("arm64", "aarch64"):
-        return "arm64-osx-sdl3", "arm64-osx-skia", "core"
+        return "arm64-osx-sdl3", "arm64-osx-skia", "core,png"
     if system == "Darwin" and machine in ("x86_64", "amd64"):
-        return "x64-osx-sdl3", "x64-osx-skia", "core"
+        return "x64-osx-sdl3", "x64-osx-skia", "core,png"
     if system == "Windows" and machine in ("amd64", "x86_64"):
-        return "x64-windows-sdl3", "x64-windows-skia", "core"
+        return "x64-windows-sdl3", "x64-windows-skia", "core,png"
     raise SystemExit(
         f"prepare_ui_deps: no UI dependency triplet for {system} {machine}"
     )

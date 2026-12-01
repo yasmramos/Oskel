@@ -1,0 +1,42 @@
+// PHASE 12.1: inheritance across modules.
+//
+// A parent class, its interface and a class module are imported, then extended
+// by classes declared here. The child's builder reaches the imported parent's
+// builders through the module table, so defaults and methods keep the defining
+// module's scope.
+import { Animal, Dog, Named } from modules.inheritance_animal;
+import { Mixed, MixedKind } from modules.inheritance_mixed_exports;
+import modules.inheritance_animal as zoo;
+import modules.InheritanceDog;
+
+class LocalDog extends Animal {
+  fn init(label: string) { super(label); }
+  fn speak(): string { return "local"; }
+}
+
+class QualifiedDog extends zoo.Dog {
+  fn speak(): string { return "qualified"; }
+}
+
+class ClassModuleDog extends InheritanceDog {
+  fn speak(): string { return "class-module"; }
+  fn base(): string { return super.speak(); }
+}
+
+class NamedDog extends Dog implements Named {
+  fn name(): string { return "named"; }
+}
+
+class UsesMixed implements Mixed {
+  fn mixed(): string { return "mixed"; }
+}
+
+let local: Animal = LocalDog("a");
+assertEq(local.describe(), "a:local");
+assertEq(QualifiedDog("b").describe(), "b:qualified");
+assertEq(ClassModuleDog().speak(), "class-module");
+assertEq(ClassModuleDog().base(), "module");
+assertEq(NamedDog("c").greet(), "Hello named");
+assertEq(type(NamedDog("c")), "NamedDog");
+assertEq(UsesMixed().mixed(), "mixed");
+assertEq(MixedKind.A, 7);

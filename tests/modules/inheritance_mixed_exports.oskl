@@ -1,0 +1,14 @@
+// A module that mixes class inheritance with an interface and an enum export.
+// The interface and enum scanners must parse the class hierarchy too, so an
+// importer can use both names.
+import modules.InheritanceDog;
+
+interface Mixed {
+  fn mixed(): string;
+}
+
+enum MixedKind { A = 7 }
+
+class MixedDog extends InheritanceDog implements Mixed {
+  fn mixed(): string { return super.speak() + "!"; }
+}

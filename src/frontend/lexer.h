@@ -39,6 +39,8 @@ enum class Tok {
   Defer,
   Struct,
   Class,
+  Extends,
+  Super,
   Interface,
   Trait,
   Implements,

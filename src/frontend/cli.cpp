@@ -169,6 +169,11 @@ class EnumScannerImpl {
  public:
   explicit EnumScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
 
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
   std::unordered_map<std::string, std::vector<EnumMember>> scan(const std::string &path) {
     auto cached = cache_.find(path);
     if (cached != cache_.end()) return cached->second;
@@ -182,6 +187,8 @@ class EnumScannerImpl {
         try {
           Parser parser(lex(source), file);
           parser.setEnumScanner([this](const std::string &nested) { return scan(nested); });
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner(classScanner_);
           StmtPtr program = parser.parseProgram();
           if (const auto *block =
                   program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
@@ -204,6 +211,8 @@ class EnumScannerImpl {
 
  private:
   ModuleResolver resolver_;
+  Parser::InterfaceScanner interfaceScanner_;
+  Parser::ClassScanner classScanner_;
   std::unordered_map<std::string,
                      std::unordered_map<std::string, std::vector<EnumMember>>>
       cache_;
@@ -212,11 +221,6 @@ class EnumScannerImpl {
 
 }  // namespace
 
-Parser::EnumScanner makeEnumScanner(ModuleResolver resolver) {
-  auto scanner = std::make_shared<EnumScannerImpl>(std::move(resolver));
-  return [scanner](const std::string &path) { return scanner->scan(path); };
-}
-
 namespace {
 
 // Parses a module once and returns the interfaces it declares. The enum
@@ -224,8 +228,10 @@ namespace {
 // module also imports an enum can be read without a spurious annotation error.
 class InterfaceScannerImpl {
  public:
-  explicit InterfaceScannerImpl(ModuleResolver resolver)
-      : resolver_(std::move(resolver)), enumScanner_(makeEnumScanner(resolver_)) {}
+  explicit InterfaceScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
 
   std::unordered_map<std::string, Parser::InterfaceInfo> scan(const std::string &path) {
     auto cached = cache_.find(path);
@@ -242,6 +248,7 @@ class InterfaceScannerImpl {
           parser.setEnumScanner(enumScanner_);
           parser.setInterfaceScanner(
               [this](const std::string &nested) { return scan(nested); });
+          parser.setClassScanner(classScanner_);
           parser.parseProgram();
           result = parser.declaredInterfaces();
         } catch (const CompileError &) {
@@ -257,6 +264,7 @@ class InterfaceScannerImpl {
  private:
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
+  Parser::ClassScanner classScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, Parser::InterfaceInfo>>
       cache_;
   std::unordered_set<std::string> visiting_;
@@ -264,9 +272,99 @@ class InterfaceScannerImpl {
 
 }  // namespace
 
-Parser::InterfaceScanner makeInterfaceScanner(ModuleResolver resolver) {
-  auto scanner = std::make_shared<InterfaceScannerImpl>(std::move(resolver));
-  return [scanner](const std::string &path) { return scanner->scan(path); };
+// Parses a module once and returns the effective shape of every class it
+// declares. The enum and interface scanners are installed too, so a class that
+// implements an imported interface or uses an imported enum is read without a
+// spurious annotation error.
+class ClassScannerImpl {
+ public:
+  explicit ClassScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+
+  std::unordered_map<std::string, ClassInfo> scan(const std::string& path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, ClassInfo> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
+          parser.parseProgram();
+          result = parser.effectiveClassInfos();
+        } catch (const CompileError&) {
+          // The compiler reports the module's real error when it loads it.
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+ private:
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::InterfaceScanner interfaceScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, ClassInfo>> cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+ModuleScanners makeModuleScanners(ModuleResolver resolver) {
+  auto enums = std::make_shared<EnumScannerImpl>(resolver);
+  auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
+  auto classes = std::make_shared<ClassScannerImpl>(resolver);
+
+  Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
+  Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
+    return interfaces->scan(path);
+  };
+  Parser::ClassScanner classScanner = [classes](const std::string& path) {
+    return classes->scan(path);
+  };
+
+  // The probes call each other while parsing nested imports. Wire them through
+  // weak references so the bundle does not own a reference cycle.
+  std::weak_ptr<EnumScannerImpl> weakEnums = enums;
+  std::weak_ptr<InterfaceScannerImpl> weakInterfaces = interfaces;
+  std::weak_ptr<ClassScannerImpl> weakClasses = classes;
+  enums->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  enums->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  interfaces->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  interfaces->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  classes->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  classes->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner)};
 }
 
 // Builds the module loader the compiler uses for `import` declarations. It
@@ -276,12 +374,11 @@ Parser::InterfaceScanner makeInterfaceScanner(ModuleResolver resolver) {
 // module's own file name in the message.
 Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
   // The loader owns its resolver: it outlives the statement that built it. The
-  // same resolver backs the parser's enum scanner, so a module's own imports
-  // make their enums visible before the compiler compiles the module.
-  auto enumScanner = makeEnumScanner(resolver);
-  auto interfaceScanner = makeInterfaceScanner(resolver);
-  return [resolver, enumScanner, interfaceScanner](const std::string &path, int line,
-                                                   int col) -> StmtPtr {
+  // same resolver backs the parser's scanners, so a module's own imports make
+  // their enums, interfaces and class shapes visible before the compiler
+  // compiles the module.
+  auto scanners = makeModuleScanners(resolver);
+  return [resolver, scanners](const std::string& path, int line, int col) -> StmtPtr {
     std::string file;
     std::string message;
     if (!resolver.resolve(path, file, message)) {
@@ -293,8 +390,9 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
     }
     try {
       Parser parser(lex(moduleSource), file);
-      parser.setEnumScanner(enumScanner);
-      parser.setInterfaceScanner(interfaceScanner);
+      parser.setEnumScanner(scanners.enums);
+      parser.setInterfaceScanner(scanners.interfaces);
+      parser.setClassScanner(scanners.classes);
       StmtPtr program = parser.parseProgram();
       for (const Warning &warning : parser.warnings())
         printCompileWarning(file, moduleSource, warning, platformPosix());
@@ -908,12 +1006,12 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   StmtPtr program;
   std::vector<Warning> warnings;
   ModuleResolver resolver = resolverFor(name, argv0);
-  auto enumScanner = makeEnumScanner(resolver);
-  auto interfaceScanner = makeInterfaceScanner(resolver);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(enumScanner);
-    parser.setInterfaceScanner(interfaceScanner);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -931,8 +1029,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setEnumScanner(enumScanner);
-  compiler.setInterfaceScanner(interfaceScanner);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
     compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
@@ -1060,12 +1158,12 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   StmtPtr program;
   std::vector<Warning> warnings;
   ModuleResolver resolver = resolverFor(name, argv0);
-  auto enumScanner = makeEnumScanner(resolver);
-  auto interfaceScanner = makeInterfaceScanner(resolver);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(enumScanner);
-    parser.setInterfaceScanner(interfaceScanner);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -1079,8 +1177,8 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setEnumScanner(enumScanner);
-  compiler.setInterfaceScanner(interfaceScanner);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
     compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
