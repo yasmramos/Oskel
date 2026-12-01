@@ -17,6 +17,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
+| Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -677,7 +678,11 @@ argument. An error raised inside a callback cannot unwind
 through the C frame, so the extern call captures it and re-raises it once C
 returns: `pcall` catches it like any other runtime error. A struct the callback
 returns that does not match the declared shape (not a map, a missing field, a
-field of the wrong type) fails the same way. The AOT backend (PHASE 7f.8/7f.11)
+field of the wrong type) fails the same way. A `cstring` or `ptr` a callback
+returns, and a `cstring`/`ptr` field of a struct it returns, stays valid after
+the callback returns: C may retain the pointer. The engine keeps the backing
+storage alive for the callback's lifetime, just as the AOT backend keeps its
+arena copy. The AOT backend (PHASE 7f.8/7f.11)
 lowers callbacks to generated stubs and never links a host FFI library; it
 supports every scalar parameter and return class and a struct return by value,
 in the return registers or through the hidden `sret` pointer. A callback with a
@@ -3092,6 +3097,59 @@ are never a machine address the program can dereference.
 | `ptrToInt(p)` | Reads the opaque integer token back. |
 | `free(p)` | Releases the handle's storage. |
 
+### 12.8.1 `std.mem` — safe memory buffers
+
+`ptr`/`cstring` remain the opaque FFI handle: a program can pass one to a
+native and read it back, but it can never dereference an arbitrary address.
+`std.mem` builds the ergonomic layer on top, with no pointer arithmetic and no
+new runtime type:
+
+| Type / function | Meaning |
+| --- | --- |
+| `Buffer(n)` | Owns `n` zero-initialised bytes; `close()` releases them. |
+| `Buffer.length()` / `isClosed()` / `ptr()` | Size, state and the FFI handle. |
+| `Buffer.at(i)` / `setAt(i, byte)` | One byte, bounds-checked. |
+| `Buffer.u8`, `u16LE`, `u16BE`, `u32LE`, `u32BE`, `u64LE`, `u64BE` | Unsigned reads. |
+| `Buffer.i8`, `i16LE`, `i16BE`, `i32LE`, `i32BE`, `i64LE`, `i64BE` | Signed reads. |
+| `Buffer.setU8`, `setU16LE`, ... | Writes; a value outside the width is an error. |
+| `Buffer.slice(start, end)` | A `Span` over `[start, end)`; no copy. |
+| `Buffer.bytes()` / `toString()` / `copy()` / `fill(byte)` / `copyFrom(span, offset)` | Bulk helpers. |
+| `Span` | A borrowed view with the same read/write surface; `slice` is relative. |
+| `CString(text)` / `CString(value)` | Owns a string, or borrows an existing `cstring`; `close()` releases an owned one. |
+| `CString.length()` / `isClosed()` / `at(i)` / `bytes()` / `toString()` / `ptr()` | C string access; `toString` stops at NUL. |
+| `fromString(s)` / `fromBytes(bytes)` / `fromCString(cs)` | Owned `Buffer` factories. |
+| `cstringOwn(cs)` / `cstringView(cs)` / `cstringFromBuffer(b)` | `CString` factories. |
+
+Every accessor names its endianness and checks the bounds. `Buffer` owns its
+storage; `Span` borrows it and becomes unusable when the owner closes; `close`
+is idempotent. There is no pointer arithmetic, no cast from an integer and no
+`Buffer.wrap(rawPtr)`: the VM cannot dereference an opaque token, and allowing
+it would break VM/AOT parity. To let C write, pass `b.ptr()` as an
+out-parameter; to read a C string, use `CString` or `fromCString`.
+
+```oskel
+import std.mem;
+
+fn main() {
+  let b = mem.Buffer(16);
+  defer { b.close(); }
+  b.setU32BE(0, 0x4F534B45);
+  b.setU16LE(4, 1);
+  print(b.u32BE(0), b.u16LE(4));   // 1330858821 1
+
+  let view = b.slice(0, 6);
+  print(view.bytes());             // [79, 83, 75, 69, 1, 0]
+  view.setU8(4, 2);
+  print(b.u8(4));                  // 2
+}
+```
+
+`u64LE`/`u64BE` return the signed 64-bit `int` with those bytes: a value above
+`2^63-1` appears negative, and `i64LE`/`i64BE` are the same read. The module is
+pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
+and `free`, so it behaves identically on the VM, under `oskel build` and on
+WebAssembly.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON
@@ -4946,12 +5004,13 @@ print(math.sqrt(36));       // 6
 print(sqrt(25));            // 5
 ```
 
-The standard library ships `std.math` (§12.3), `std.json` (§12.9),
-`std.datetime` (§12.10), `std.path` (§12.11), `std.collections` (§12.12),
-`std.strings` (§12.13), `std.io` (§12.14), `std.fs` (§12.15) and `std.test`
-(§12.29). `std.io` is split into class modules (`std.io.StringReader`,
-`std.io.StringWriter`) and namespace modules (`std.io.reader`, `std.io.writer`,
-`std.io.text`) behind the `std.io` facade; `std.fs` is split the same way,
+The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
+`std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
+`std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
+`std.fs` (§12.15) and `std.test` (§12.29). `std.io` is split into class modules
+(`std.io.StringReader`, `std.io.StringWriter`) and namespace modules
+(`std.io.reader`, `std.io.writer`, `std.io.text`) behind the `std.io` facade;
+`std.fs` is split the same way,
 with `std.fs.File` as its class module and `std.fs.dir` as its directory
 namespace. The four import forms above apply to the facades, and the class
 modules add the direct form of §18.6.
