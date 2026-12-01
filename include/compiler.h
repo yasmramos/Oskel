@@ -201,6 +201,13 @@ class Compiler {
   // `oskel build` on an engine without a host FFI library.
   void setAbiCapabilities(ffi::AbiCapabilities caps) { abiCapabilities_ = caps; }
 
+  // Strict mode (BACKLOG item 43): every parameter and every return type must
+  // be written out, and `any` is the only way to say "dynamic". The language is
+  // heading there (a strongly typed Oskel with `any` as its single dynamic
+  // type), so this is the switch that lets `std` and the fixtures be migrated
+  // one module at a time instead of in one breaking change. Off by default.
+  void setStrictTypes(bool value) { strictTypes_ = value; }
+
   // Compiles a program that runs *in the current session* instead of starting
   // a clean one. `:load` uses this so a loaded file sees the session's structs,
   // types and imports, and merges its own definitions into the session, unlike
@@ -878,6 +885,11 @@ class Compiler {
   ffi::TypeSpec resolveTypeSpec(const TypeRef& type);
   // Rejects a union where a type must cross the FFI boundary (PHASE 6.7.4).
   void rejectUnionForFfi(const TypeRef& type, const std::string& position, int line, int col);
+
+  // Enforces the strict-mode signature rule on one user-written declaration.
+  // A no-op unless `setStrictTypes(true)`.
+  void requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
+                          const std::string& what, int line, int col);
   void compileReturn(const ReturnStmt& stmt);
   void compileIf(const IfStmt& stmt);
   void compileWhile(const WhileStmt& stmt);
@@ -1059,6 +1071,9 @@ class Compiler {
   // `setAbiCapabilities`. Defaults to this build's, which is what the
   // interpreter marshals.
   ffi::AbiCapabilities abiCapabilities_{};
+  // Whether a user-written signature must spell out every type; see
+  // `setStrictTypes`.
+  bool strictTypes_ = false;
   std::map<std::string, ImportedModule> loadedModules_;
   // Module paths currently being loaded, outermost first. A path that is
   // already on the stack when it is requested again closes a cycle

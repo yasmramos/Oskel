@@ -1,0 +1,11 @@
+// `--strict-types` fixture (BACKLOG item 43). Every signature here is written
+// the pre-strict way -- no parameter type, no return type -- so the flag must
+// reject the file and the default mode must accept it.
+//
+// The program is the smallest one that still exercises a call: if the flag ever
+// starts rejecting a *body* instead of a signature, this file would fail with
+// the wrong message and the test would say so.
+
+fn add(a, b) { return a + b; }
+
+print(add(1, 2));

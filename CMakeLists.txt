@@ -1153,6 +1153,16 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+    # `--strict-types` (BACKLOG item 43): the signature rule the language is
+    # migrating to. The fixture is written without annotations, so the flag must
+    # reject it and the default must accept it -- the rule is opt-in while `std`
+    # and the test corpus are migrated.
+    add_test(NAME oskelc.strict_types
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskelc.strict_types"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.cmake")
 
     # The flagship example must also build and agree with the VM, so the AOT
     # backend is exercised by a real program (a lexer, a parser and an

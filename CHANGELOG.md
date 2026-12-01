@@ -39,6 +39,13 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **`--strict-types` (PHASE 7h).** The language is migrating to a strongly typed
+  model where `any` is the only dynamic type, and the first step is a signature
+  rule: `oskelc --strict-types` and `oskel build --strict-types` reject a `fn` or
+  lambda whose parameter or return type is not written out, and the error names
+  `any` as the escape for a value that must stay dynamic. Off by default, so
+  every program written before the rule keeps compiling while `std` and the test
+  corpus are migrated (BACKLOG item 43).
 - **The declared types travel with the proto (PHASE 7h).** The AOT backend and
   the JIT consume a `Bytecode`, never the AST, so an annotation the compiler
   erased was invisible to both: the JIT re-derives types with a dataflow pass

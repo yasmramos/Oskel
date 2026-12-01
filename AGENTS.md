@@ -732,6 +732,40 @@ it as a caveat:
   a value that would differ under a naive cast (`0.0` instead of the real
   number); otherwise the regression the test exists to catch goes unnoticed.
 
+## The type system: strong typing, `any` as the only dynamic type
+
+Oskel is dynamically typed today and is migrating to a **strongly typed** model
+in which `any` is the single way to keep a value dynamic. Two decisions are
+already taken and constrain every slice that touches types:
+
+- **Annotations are not erased from the compiled artifact any more.** AOT and
+  the JIT consume a `Bytecode`, never the AST, so the frontend used to be a dead
+  end for a declared type. `TypeDesc` (`paramTypes`/`returnType`) rides on the
+  proto and `.oskc` v4 writes it (PHASE 7h). The *code* is unchanged — the VM
+  ignores the table, so VM/AOT/WASM parity holds by construction — and that is
+  the property to preserve: never make the VM read the table.
+- **An empty name means *unknown*, never `any`.** An unannotated parameter is
+  not a dynamic parameter; it is a parameter nobody wrote a type for. A backend
+  must take the generic path for it. `any` is the explicit spelling and must
+  never be specialized.
+
+The table is a **hint**, not a proof: a reassignment or an `any` can break an
+annotation at a point the checker does not see, so a backend that specializes on
+it must first prove the value holds the type (the JIT's dataflow analysis is the
+reference). A mis-compiled binary is worse than a slow one.
+
+`--strict-types` (`oskelc`, `oskel build`) is the on-ramp: it requires every
+parameter and return type on a user-written `fn`/lambda to be spelled out, and
+its error message names `any` as the escape. It is off by default so `std` and
+the 242-file corpus can be migrated module by module instead of in one breaking
+change. Do not make it the default until `std` is clean; then flip it and keep
+the flag as a no-op for one release.
+
+Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
+(scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
+is wrong), then the first consumer (an unboxed prologue and a direct call for an
+all-scalar signature), then mandatory annotations everywhere.
+
 ## Benchmarks
 
 - `benchmarks/` holds the suite: `startup`, `fib`, `arrays` and `strings`,

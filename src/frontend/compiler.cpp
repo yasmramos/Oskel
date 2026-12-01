@@ -3483,6 +3483,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   if (fn.isAsm) compileAsmSignature(fn, line, col);
+  requireAnnotations(fn.params, fn.returnType, "fn '" + fn.name + "'", line, col);
   int reg = allocReg();
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
@@ -3983,6 +3984,27 @@ void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int co
   }
 }
 
+// Strict mode: the signature rule the language is migrating to. `any` is the
+// one spelling that keeps a value dynamic, so a missing annotation is never a
+// synonym for it -- the error asks for the word, because the difference is what
+// a backend specializes on.
+void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
+                                  const std::string& what, int line, int col) {
+  if (!strictTypes_) return;
+  for (const Param& param : params) {
+    if (param.type.isPresent()) continue;
+    fail("parameter '" + param.name + "' of " + what +
+             " needs a type annotation in strict mode (write ': any' for a dynamic value)",
+         line, col);
+  }
+  if (!returnType.isPresent()) {
+    fail(what +
+             " needs a return type annotation in strict mode (write ': void' when it "
+             "returns nothing, or ': any' for a dynamic value)",
+         line, col);
+  }
+}
+
 // A union type is a compile-time-only construct (PHASE 6.7.4). It has no C
 // representation, so it is rejected wherever a type must cross the FFI
 // boundary: `extern "C"` signatures and struct fields that an extern passes by
@@ -4439,6 +4461,12 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // frame, which would dangle a reference into it.
   const std::string owner = lambda.ownerClass.empty() ? currentOwnerClass_ : lambda.ownerClass;
   const std::string name = lambda.name.empty() ? "<anonymous>" : lambda.name;
+  // Only a lambda the source actually wrote is checked: the parser synthesizes
+  // one per class method with the method's name and owner class, and those
+  // signatures are already validated where the method is declared.
+  if (lambda.name.empty() && lambda.ownerClass.empty()) {
+    requireAnnotations(lambda.params, lambda.returnType, "a lambda", line, col);
+  }
   if (lambda.isAsync) {
     return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
                                      owner);

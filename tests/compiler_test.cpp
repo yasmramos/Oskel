@@ -44,6 +44,31 @@ const Bytecode* findProto(const Bytecode& root, const std::string& name) {
   return nullptr;
 }
 
+// Strict mode is opt-in (`setStrictTypes`), so a helper of its own keeps the
+// default-mode tests untouched.
+Bytecode compileSourceStrict(const std::string& source) {
+  auto tokens = lex(source);
+  Parser parser(std::move(tokens), "<compiler-test>");
+  auto program = parser.parseProgram();
+  Compiler compiler;
+  compiler.setStrictTypes(true);
+  return compiler.compile(program);
+}
+
+void expectStrictErrorContaining(const std::string& source, const char* needle,
+                                 const char* what) {
+  try {
+    compileSourceStrict(source);
+  } catch (const CompileError& error) {
+    if (error.message.find(needle) != std::string::npos) return;
+    std::fprintf(stderr, "expected %s in the strict-mode error for %s, got: %s\n", needle, what,
+                 error.message.c_str());
+    std::exit(1);
+  }
+  std::fprintf(stderr, "expected a strict-mode CompileError for %s\n", what);
+  std::exit(1);
+}
+
 void expectCompileError(const std::string& source, const char* what) {
   try {
     compileSource(source);
@@ -67,6 +92,16 @@ void expectCompileErrorContaining(const std::string& source, const char* needle,
   }
   std::fprintf(stderr, "expected CompileError for %s\n", what);
   std::exit(1);
+}
+
+void expectCompilesStrict(const std::string& source) {
+  try {
+    compileSourceStrict(source);
+  } catch (const CompileError& error) {
+    std::fprintf(stderr, "expected strict mode to accept %s, got: %s\n", source.c_str(),
+                 error.message.c_str());
+    std::exit(1);
+  }
 }
 
 void expectCompiles(const std::string& source) {
@@ -1998,6 +2033,37 @@ void testExternCallbackSignatureIsRecordedOnTheProto() {
                      "non-scalar callback parameter");
 }
 
+void testStrictTypesRequiresAnnotations() {
+  // The language is heading to strong typing with `any` as the only dynamic
+  // type (BACKLOG item 43), so a missing annotation must never be read as
+  // "dynamic by default": strict mode makes the author say `any`.
+  expectStrictErrorContaining("fn f(a) { return a; }", "needs a type annotation in strict mode",
+                              "an untyped parameter");
+  expectStrictErrorContaining("fn f(a: int) { return a; }",
+                              "needs a return type annotation in strict mode",
+                              "an untyped return");
+  expectStrictErrorContaining("let f = (x) => x;",
+                              "needs a type annotation in strict mode", "an untyped lambda");
+  expectStrictErrorContaining("fn f(a: int): int { let g = (x) => x; return a; }",
+                              "needs a type annotation in strict mode",
+                              "a lambda nested in a typed function");
+
+  // `any` is the one spelling that keeps a value dynamic, and a fully written
+  // signature compiles -- including the FFI types and a struct by name.
+  expectCompilesStrict("fn f(a: any): any { return a; }");
+  expectCompilesStrict("fn f(a: int, b: string?): void { }");
+  expectCompilesStrict("fn f(a: cstring, b: ptr): int { return 0; }");
+  expectCompilesStrict("struct P { x: int }\nfn f(p: P): int { return p.x; }");
+  expectCompilesStrict("fn f(a: int...): int { return 0; }");
+
+  // Off by default: every fixture in `tests/` predates the rule.
+  expectCompiles("fn f(a) { return a; }");
+
+  // The rule is about the signature, not the body: an annotated signature with
+  // an untyped local is still accepted.
+  expectCompilesStrict("fn f(a: int): int { let x = a; return x; }");
+}
+
 void testCyclicImportIsRejected() {
   // A cycle (a -> b -> a) must be reported as a compile error instead of
   // recursing until the compiler overflows the stack. The loader maps dotted
@@ -2128,6 +2194,7 @@ int main() {
   testExternStructByValueIsAbiGated();
   testExternCallbackSignatureIsRecordedOnTheProto();
   testCyclicImportIsRejected();
+  testStrictTypesRequiresAnnotations();
 
   std::puts("compiler tests passed");
   return 0;

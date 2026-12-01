@@ -1056,7 +1056,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool emitObject, bool autoHostedForUi, bool sourcePositions,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool) {
+                const std::vector<std::string>& linkObjects, const std::string& tool,
+                bool strictTypes) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1091,6 +1092,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictTypes);
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1209,7 +1211,7 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
 int emitBytecodeFile(const std::string &source, const std::string &name,
                      const std::string &output, const std::string &argv0,
-                     const std::string &tool) {
+                     const std::string &tool, bool strictTypes) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1240,6 +1242,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictTypes);
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1283,8 +1286,13 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
                        const std::string &usage) {
   std::string file;
   std::string output;
+  bool strictTypes = false;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
+    if (arg == "--strict-types") {
+      strictTypes = true;
+      continue;
+    }
     if (arg == "-o" || arg == "--output") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1316,7 +1324,7 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool);
+  return emitBytecodeFile(source, file, output, argv0, tool, strictTypes);
 }
 
 // Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
@@ -1420,6 +1428,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
   bool buildSourcePositions = true;
+  bool buildStrictTypes = false;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   std::vector<std::string> buildLinkLibs;
@@ -1454,6 +1463,10 @@ int runBuildCommand(const std::vector<std::string> &arguments,
     }
     if (arg == "--no-source-positions") {
       buildSourcePositions = false;
+      continue;
+    }
+    if (arg == "--strict-types") {
+      buildStrictTypes = true;
       continue;
     }
     if (arg == "--mode") {
@@ -1622,5 +1635,6 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   }
   return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                      buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
+                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool,
+                     buildStrictTypes);
 }

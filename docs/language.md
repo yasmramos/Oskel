@@ -387,6 +387,12 @@ is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
 `any`, and a backend must still prove the value holds the type before it
 specializes. Nothing about the program's behaviour changes.
 
+Oskel is migrating to a strongly typed model where `any` is the only dynamic
+type. `oskelc --strict-types` and `oskel build --strict-types` are the on-ramp:
+they reject a `fn` or lambda whose parameters or return type are not written out,
+and the error names `any` as the escape for a value that must stay dynamic. The
+check is opt-in, so a program written before the rule keeps compiling.
+
 ```oskel
 let count: int = 5;
 let ratio: float = 0.5f;

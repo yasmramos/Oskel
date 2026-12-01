@@ -2436,6 +2436,22 @@ The tests need Node and are skipped where it is absent.
   types, so they need scope-aware slots rather than a `slot -> type` map
   (BACKLOG item 42).
 
+  The same phase adds the on-ramp to the model the language is heading to
+  (strong typing, `any` as the only dynamic type): `--strict-types` on `oskelc`
+  and `oskel build` requires every parameter and return type of a user-written
+  `fn` and lambda to be spelled out, and the error names `any` as the escape.
+  `Compiler::requireAnnotations` runs at the two AST sites rather than inside
+  `compileFunctionProto`, because that function also builds the synthesized
+  `$step`/factory protos of `async` and the parser-synthesized lambda behind a
+  class method, and neither has a signature the author wrote. The rule is opt-in
+  (`setStrictTypes`) so `std` and the 242-file corpus migrate module by module;
+  `compiler_test.testStrictTypesRequiresAnnotations` and
+  `oskelc.strict_types` pin the rejection and that the default still accepts the
+  old form. Checklist (AGENTS.md): no new lexer token, AST node, parser rule or
+  opcode -- the change is a `Compiler` setting, a CLI flag on two commands and
+  two calls at the AST sites, so the opcode/ASM 1:1 rule and the VM are
+  untouched.
+
 ### PHASE 10 — The project's own linker 🔶 in progress
 
 The AOT backend had two ways to close an image: the freestanding emitter wrote
