@@ -3523,8 +3523,16 @@ bool discoverTests(const std::string& lister, const std::string& file,
   return true;
 }
 
-int commandTest(const std::string& manifestPath, const BuildOptions& options,
-                bool native, const std::string& argv0) {
+namespace {
+
+bool testFilterMatches(const std::string& filter, const std::string& text) {
+  return filter.empty() || text.find(filter) != std::string::npos;
+}
+
+}  // namespace
+
+int commandTest(const std::string& manifestPath, const BuildOptions& options, bool native,
+                const std::string& filter, const std::string& argv0) {
   Workspace workspace;
   Resolution resolution;
   std::string error;
@@ -3564,6 +3572,7 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
       (fs::path(workspace.rootDir) / ".oskel" / "deps").string();
   int passed = 0;
   int failed = 0;
+  int filtered = 0;
   bool anyTests = false;
   for (const Manifest* member : members) {
     fs::path testsDir = fs::path(member->dir) / "tests";
@@ -3638,6 +3647,10 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
       // A file without `@Test` is a whole-program test: preserve the original
       // contract (exit 0 means it passed) so existing suites keep working.
       if (names.empty()) {
+        if (!testFilterMatches(filter, display)) {
+          ++filtered;
+          continue;
+        }
         std::cout << "test " << display << " ... " << std::flush;
         child = runSourceFile(file, binaryDir / (binaryName + exeSuffix));
         if (child == 0) {
@@ -3650,6 +3663,16 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
         continue;
       }
 
+      const bool fileMatches = testFilterMatches(filter, display);
+      std::vector<std::string> selected;
+      for (const std::string& name : names) {
+        if (fileMatches || testFilterMatches(filter, name)) {
+          selected.push_back(name);
+        }
+      }
+      filtered += static_cast<int>(names.size() - selected.size());
+      if (selected.empty()) continue;
+
       std::string source;
       if (!readSourceFile(file, source)) {
         std::cout << "test " << display << " ... FAILED (cannot read)\n";
@@ -3659,7 +3682,7 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
 
       // One process per `@Test`, so a panic in one function cannot hide the
       // rest and top-level setup is re-run for every test.
-      for (const std::string& name : names) {
+      for (const std::string& name : selected) {
         std::cout << "test " << display << "::" << name << " ... " << std::flush;
         fs::path runner = binaryDir / (binaryName + "." + name + ".oskl");
         std::string runnerSource = source;
@@ -3687,8 +3710,10 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options,
   }
 
   if (!anyTests) return kOk;
-  std::cout << "\ntest result: " << (failed == 0 ? "ok" : "FAILED") << ". "
-            << passed << " passed; " << failed << " failed\n";
+  std::cout << "\ntest result: " << (failed == 0 ? "ok" : "FAILED") << ". " << passed << " passed; "
+            << failed << " failed";
+  if (filtered > 0) std::cout << "; " << filtered << " filtered out";
+  std::cout << "\n";
   return failed == 0 ? kOk : kTestsFailed;
 }
 

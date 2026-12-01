@@ -339,9 +339,11 @@ a section is a closed item.
     closure created before the `await` keeps sharing the binding; the pending
     path spills the live registers and the boxed locals into the task frame and
     the dispatch restores them. Loops, `switch`, `defer`, `try` and a ternary
-    branch may all contain an `await`. There is no separate `join`, no
-    `then`/`catch` chaining, no async lambda and no async I/O driver; a pending
-    future that can never run reports a deadlock error rather than spinning.
+    branch may all contain an `await`. PHASE 11.2.6a adds async lambdas,
+    `then`/`catch` chaining and the `joinAll`/`allFutures`/`race` combinators
+    (the short names `join` and `all` stay free for `std.path` and
+    `std.collections`); there is still no async I/O driver. A pending future
+    that can never run reports a deadlock error rather than spinning.
     Cancellation (PHASE 11.2.5b) retires a task that has not started or is
     suspended: `cancel(f)` and `f.cancel()` settle the future with
     `error("async task cancelled")` and mark it handled, so an `await` observes
@@ -358,6 +360,7 @@ a section is a closed item.
     `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
     `tests/72_async_top_level.oskl`,
     `tests/native_build_async_scheduler.oskl`,
+    `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
@@ -415,6 +418,36 @@ a section is a closed item.
     loopback server, which is a harness of its own. When this lands it should be
     a `std.internal.net` binding (like `std.internal.sdl`) with the platform
     differences in the prelude, and `std.net` keeps the address half.
+
+32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
+    supported surface is straight-line and GPR-only: `mov` (register,
+    immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+    sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+    `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. What is still open:
+    - 32-bit/16-bit/8-bit sub-registers (`eax`, `edi`, `al`, `dx`), the SSE/XMM
+      registers and the other operand widths. The register map is the 64-bit
+      names only; a 32-bit spelling is a clear build error, not a silent
+      truncation.
+    - Labels, branches, loops, `call` to a symbol and the `ret`/`leave`
+      epilogue. A body is straight-line and the compiler emits the epilogue.
+    - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
+      symbol operand (`call printf`); only `[base+disp]` is parsed.
+    - A floating-point or struct parameter/return, a callback parameter and a
+      C variadic. The compiler rejects them because the body's ABI is the
+      scalar GPR path; supporting them needs an XMM/stack-argument prologue.
+    - The VM seeds a trap (exit 70) and WebAssembly rejects a used declaration
+      (exit 65). A body is x86-64 machine code, so neither can execute it; the
+      VM could only grow an interpreter for the same instruction list, which is
+      not planned.
+    - The `.oskc` format is version 3; an older image is rejected rather
+      than decoded with a missing section. There is no compatibility reader for
+      older images (the format is still pre-1.0).
+    Each unsupported shape fails with the instruction's source position and
+    exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
+    `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
+    `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
+    `tests/check/asm_*.oskl` pin the slice.
 
 ---
 
@@ -782,3 +815,4 @@ git history. Item numbers are stable and never reused.
 - #12 — `oskelp`: `add`, `remove`, `publish`, `update` and `outdated` landed. (closed).
 - #14 — `oskelp`: multi-member workspaces landed. (closed).
 - #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).
+- #17 — `oskelp test <filter>` landed: a case-sensitive substring selects tests by file path or `@Test` name, the summary counts the filtered-out tests, a no-match filter succeeds, and `--native` follows the same selection. (closed).

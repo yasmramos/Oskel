@@ -84,8 +84,23 @@ it as a caveat:
   that appends `name();` to the test source, and runs one process per function
   so a panic does not hide its siblings; a file without `@Test` keeps the
   whole-program exit-0 contract. The runner is deleted after each run, the
-  native binary stays in `target/tests`. `tests/run_oskelp_case.cmake` covers
-  discovery, isolation and both engines.
+  native binary stays in `target/tests`. `oskelp test <filter>` selects a
+  subset after discovery: the filter is a case-sensitive substring of the file
+  path or the `@Test` name, a file-path match selects every function in it, and
+  a whole-program file is one test selected by its path. The summary reports
+  `N filtered out`; a filter that matches nothing exits `0`.
+  `tests/run_oskelp_case.cmake` covers discovery, isolation, filtering and both
+  engines.
+- `std/test.oskl` is the **explicit** test framework: `run` registers a root
+  suite, `suite` nests one, `test` declares a case, and
+  `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the hooks. It is pure
+  Oskel over the portable surface and needs no annotation processor, so a file
+  that uses it is an ordinary program: `oskelp test` runs it whole and uses its
+  exit code. A failing assertion is caught by `pcall`, so the remaining cases
+  still run and the runner exits `1`. A filter selects such a file by its path
+  but cannot select its internal cases, which exist only at run time. Do not mix
+  `run` with `@Test` in one file; `tests/run_oskelp_case.cmake` covers both
+  engines.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -1092,6 +1107,49 @@ it as a caveat:
   `cxxbind.end_to_end` fixture is the other guard: a non-UI binding whose
   symbols share the Skia names must stay a freestanding build.
 
+## Inline assembly (`asm fn`)
+
+- `asm fn name(params): ret { mnemonic operands; ... }` is a module-level
+  native binding whose body is a target-neutral instruction list (PHASE 11).
+  It is not a macro system: there is no `asm!`, no template expansion and no
+  expression interpolation.
+- The parser accepts any *word* as a mnemonic, because `in` and `int` are
+  language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
+  mnemonic/register/operand vocabulary. A new instruction means adding a
+  `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
+- The supported surface is straight-line and GPR-only: `mov` (register,
+  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register, an
+  indexed memory operand, a label/branch or an SSE register is a clear build
+  error (exit 65) with the instruction's line and column.
+- The AOT backend emits each body through the ordinary scalar `extern "C"`
+  thunk, with `AotExternThunk::target` bound to a local label instead of an
+  external symbol. `native_asm::emitAsmFunction` writes the prologue
+  (`push rbp; mov rbp, rsp; push rbx/rdi/rsi/r11/r12/r13/r14/r15`, keeping rsp 16-byte
+  aligned), the body and the epilogue. A body must not `ret` or `leave` (the
+  compiler emits the epilogue) and must not write `rbp`/`rsp`; the assembler
+  rejects all three.
+- The VM seeds a native trap for every declaration in the proto tree, so a call
+  reports `asm function '<name>' requires a native build` and exit 70; an
+  unused declaration is harmless. The WebAssembly backend rejects a *used* one
+  with `asm function '<name>' is only available for x86-64 native targets` and
+  exit 65; an unused one binds `nil` and builds.
+- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+  and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
+  must update `writeChunk`/`readChunk` and the layout comment in
+  `include/bytecode_io.h`.
+- Tests: `tests/asm_case.cmake` builds and runs `native_build_asm.oskl` against
+  a golden output and asserts the ELF is static; it deliberately does **not**
+  compare with the VM, because the VM cannot execute the body. Do not route a
+  calling fixture through `tests/build_binary.cmake`. The VM glob skips
+  `native_build_asm` and `asm_bad_mnemonic`; `asm_parse.oskl` and
+  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
+  `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
+  end.
+
 ## `async` / `await` (PHASE 11.2.2)
 
 - An `async fn` compiles to a **factory** and a **step** proto. The factory
@@ -1161,6 +1219,7 @@ it as a caveat:
   top-level await for VM/AOT/WASM. The compile diagnostics live in
   `tests/errors/async_*.oskl` (`async_spawn_outside`, `async_yield_outside`,
   `async_spawn_non_future`, `async_await_nested_fn`).
+
 
 ## The VS Code extension
 
@@ -1466,9 +1525,10 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test` runs every `tests/**/*.oskl` and exits
-  101 when one fails. `tests/run_oskelp_case.cmake` drives the real binary
-  through the whole workflow, including publish/consume, `add` without
+  `--native` is given, and `oskelp test [<filter>]` runs
+  `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
+  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real
+  binary through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
   keep that test green. A `[workspace]` root owns one `oskel.lock`,

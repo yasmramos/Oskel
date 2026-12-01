@@ -2559,8 +2559,9 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   are globals): a ready array, `__oskel_async_spawn`, `__oskel_async_drain`,
   `__oskel_async_await`, `__oskel_async_yield`, `__oskel_async_step`,
   `__oskel_async_settle`, `__oskel_async_reject`, plus the 11.2.4b
-  `__oskel_async_finish`, `__oskel_async_awaited` and the task/rejection
-  registries. A task frame carries `pc` (the resume point), `regs` and `locals`
+  `__oskel_async_finish`, `__oskel_async_awaited`, the 11.2.6a
+  `__oskel_async_then`/`__oskel_async_catch`/`joinAll`/`allFutures`/`race`
+  helpers and the task/rejection registries. A task frame carries `pc` (the resume point), `regs` and `locals`
   (the spill), `awaiting` (the future it suspended on), `done`, `enqueued`,
   `running` and `waiting`. A program with no async code emits none of them, so
   its image stays byte-for-byte identical.
@@ -2581,7 +2582,7 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   map (written before `$setClass` tags it, because indexing a class instance is
   a runtime error), which is what makes the method form work whatever the
   receiver's static type is -- and why `f.cancel == f.cancel` is `true`, unlike
-  a bound array method. The opacity rule allows that one member name and keeps
+  a bound array method. The opacity rule allows those method names and keeps
   rejecting every other member, index, slice and iteration. No opcode and no
   backend change: the settlement reuses the state `compileAwait` already
   understands. `sleep` burns CPU because there is no event loop; a timer that
@@ -2589,6 +2590,24 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl` and
   `tests/native_build_async_cancel.oskl` pin the surface on the VM, the AOT
   binary and the WASM module.
+- **11.2.6a (done) — async lambdas, chaining and combinators.** `async` is
+  accepted before a lambda (`async (x: int) => ...`, or the single-parameter
+  `async x => ...`), and the lambda body is its own async context: `await`,
+  `spawn` and `yield` work inside it, while a non-async lambda still rejects
+  `await` across its boundary. The compiler already compiled an async lambda
+  through the factory/step pair; the parser now records the flag and the
+  lambda's declared parameter types. `future.then(cb)` and `future.catch(cb)`
+  are stored closures, like `cancel`: `then` awaits the receiver, propagates an
+  error value without calling `cb`, and otherwise calls `cb` and flattens a
+  returned `Future`; `catch` calls `cb` only on an error value and also
+  flattens a returned future. `joinAll(futures)` awaits every future in order
+  and keeps each result (an error value stays in its slot);
+  `allFutures(futures)` is its alias; `race(futures)` marks every input
+  handled, starts each task, and returns the first settled value. The short
+  names `join` and `all` are deliberately not used because an unqualified
+  `std.path.join` or `std.collections.all` import already owns them.
+  `tests/71_async_surface.oskl` pins the surface on the VM, the AOT binary and
+  the WASM module.
 - **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
   rejects indexing, slicing, iteration and member access (read or write) on a
   `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
@@ -2651,15 +2670,16 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
 - **Known limits (BACKLOG §6 item 32).** A pending `await` suspends the current
   task and `yield()` requeues it, so the ready tasks interleave; loops,
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
-  `await` landed in 11.2.4a; there is no separate `join`, no promise chaining
-  (`then`), no async lambda and no asynchronous I/O. 11.2.4b
-  reports a deadlock when the ready queue empties with a task still waiting, and
-  reports an unhandled rejection when a future settles with an error and is
-  never awaited. 11.2.5 tags the future map as class `Future`: `type(future)` is
-  `"Future"`, indexing it is rejected on all three engines, and the ordinary
-  `state`/`value`/`error` members are absent (`cancel` is the one member a
-  future exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`;
-  asynchronous I/O, which needs a real event loop, is still open.
+  `await` landed in 11.2.4a. 11.2.6a adds async lambdas, `then`/`catch`
+  chaining and `joinAll`/`allFutures`/`race`; there is still no asynchronous
+  I/O driver. 11.2.4b reports a deadlock when the ready queue empties with a
+  task still waiting, and reports an unhandled rejection when a future settles
+  with an error and is never awaited. 11.2.5 tags the future map as class
+  `Future`: `type(future)` is `"Future"`, indexing it is rejected on all three
+  engines, and the ordinary `state`/`value`/`error` members are absent (the
+  scheduler methods `cancel`, `then` and `catch` are the members a future
+  exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`; a real
+  event loop and asynchronous I/O are still open (11.2.6b).
 
 ### Post-1.0 — UI library
 
@@ -2808,7 +2828,9 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 32-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
+
 2.0: ⬜ future (static with `@Dynamic`)
 
 Bugs are tracked in the git history and the regression tests. `docs/BACKLOG.md`
@@ -2876,7 +2898,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag; cancellation and async timers/I/O remain optional. |
+| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, and the PHASE 11.2.6a async lambdas/chaining/combinators; asynchronous I/O remains optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static
@@ -2901,6 +2923,63 @@ none of them.**
   native backend).
 
 ---
+
+### PHASE 13 — Inline assembly (`asm fn`) 🔶 in progress
+
+Oskel has no `asm` statement and no macros. PHASE 13 adds the Rust-style
+declaration without the macro layer: `asm fn name(params): ret { ... }` at
+module level, beside `native fn` and `extern "C"`. It is a native binding whose
+body is a list of target-neutral instructions; the parser keeps them as
+mnemonics, registers, immediates and `[base+disp]` operands, and the x86-64 AOT
+backend is the only consumer that turns them into machine code. The VM and
+WebAssembly never execute a body.
+
+- **13.1 (done) — the declaration and the x86-64 assembler.** The lexer has an
+  `asm` keyword, `AsmStmt` carries the signature and the instruction list, and
+  the parser accepts the same `(name: type, ...): ret` signature as `fn`.
+  `Compiler::compileAsmSignature` records the function in `nativeSigs_` and in
+  the proto's `asmFns`, so a call type-checks like a `native fn` call; the
+  compiler rejects a `float`/`double`/`struct` parameter or return, a callback
+  parameter and a C variadic, because the body's ABI is the scalar GPR path;
+  `ptr`/`cstring` travel as the raw address, and a `void` return is allowed. `.oskc` is version 2 and
+  serializes the bodies; `oskelc` and `oskel build` reach the same assembler
+  from either a source file or an image.
+- The AOT backend builds the ordinary scalar `extern "C"` thunk for each
+  declaration and points it at a local label instead of a symbol
+  (`AotExternThunk::target`), so both link modes work and no external reference
+  is emitted. `native_asm::emitAsmFunction` writes the prologue
+  (`push rbp; mov rbp, rsp; push rbx/rdi/rsi/r11/r12/r13/r14/r15`), the body and the
+  epilogue; the body sees the System V argument registers (`rdi`, `rsi`, `rdx`,
+  `rcx`, `r8`, `r9`), returns in `rax`, and reads the seventh argument onward at
+  `[rbp+16]`, `[rbp+24]`, ... The compiler emits the epilogue, so `ret`/`leave`
+  in a body is rejected, and so is a write to `rbp`/`rsp`.
+- The supported surface is straight-line and GPR-only: `mov` (register,
+  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A mnemonic may be a keyword
+  (`in`, `int`), because the parser accepts any word in that position. An
+  unknown mnemonic, an unknown register (the 64-bit names only), a malformed
+  operand, an immediate or displacement wider than its field, or a `ret` is a
+  `LoweringError` with the instruction's line and column and exit 65.
+- The VM seeds a native trap for every declaration in the proto tree, so a
+  call reports `asm function '<name>' requires a native build` and exit 70
+  instead of "undefined variable"; an unused declaration is harmless. The
+  WebAssembly backend rejects a *used* one with
+  `asm function '<name>' is only available for x86-64 native targets` and exit
+  65; an unused one binds `nil` and builds. Both match the rule that a
+  target-specific feature must fail cleanly rather than emit a binary that
+  diverges.
+
+Testing: `tests/native_build_asm.oskl` is built and run by
+`tests/asm_case.cmake` (CTest `oskel.build_asm`), which compares a golden
+output (the nondeterministic `getpid`/`cpuid`/`rdtsc` calls are reduced to a
+boolean) and asserts the ELF is static. `tests/asm_privileged.oskl` exercises
+the privileged emitters without calling them. `tests/asm_bad_mnemonic.oskl`
+and `tests/asm_vm_trap.cmake` pin the two failure paths, and
+`tests/asm_wasm_reject.cmake` the WebAssembly rejection. `tests/asm_parse.oskl`
+and `tests/check/asm_*.oskl` cover the front end on every platform, including
+the ones where the x86-64 backend does not execute.
 
 ## 8. File extensions and packaging
 

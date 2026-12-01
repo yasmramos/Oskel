@@ -1,0 +1,315 @@
+// Standard library: a small test framework.
+//
+// Imported as `import std.test;` (qualified: `std.test.run`),
+// `import std.test.*;` (unqualified: `run`), or
+// `import { run, test, assertEqual } from std.test;`.
+//
+// The framework is ordinary Oskel. It does not add a compiler feature and does
+// not need an annotation processor: a test file calls `run` once, registers
+// cases with `test`, and the framework executes them, catches each failure with
+// `pcall`, prints a report and exits non-zero when something failed.
+//
+//   import { run, test, assertEqual } from std.test;
+//
+//   run("arithmetic", () => {
+//     test("adds", () => {
+//       assertEqual(2, 1 + 1);
+//     });
+//   });
+//
+// A file that uses `run` is a normal program, so `oskelp test` executes it as a
+// whole. A file that uses the built-in `@Test` attribute keeps the
+// process-per-function mode instead; do not mix both styles in one file.
+//
+// The module stays on the portable primitive surface: closures, arrays, maps,
+// `pcall`, `panic`, `type`, `str`, `write`, `print` and `exit` all work on the
+// development VM and under `oskel build`.
+
+// --- state ---------------------------------------------------------------
+
+var _stack = [];
+var _passed = 0;
+var _failed = 0;
+
+fn _newContext(name) {
+  return {
+    name: name,
+    tests: [],
+    suites: [],
+    beforeAll: [],
+    afterAll: [],
+    beforeEach: [],
+    afterEach: [],
+  };
+}
+
+fn _current() {
+  if (len(_stack) == 0) {
+    panic("std.test: test()/suite()/hooks must be called inside run()");
+  }
+  return _stack[len(_stack) - 1];
+}
+
+fn _errorText(value) {
+  if (value == nil) {
+    return "unknown error";
+  }
+  return str(value);
+}
+
+fn _describe(value) {
+  if (type(value) == "string") {
+    return "\"" + value + "\"";
+  }
+  return str(value);
+}
+
+fn _suitePath(prefix, name) {
+  if (prefix == "") {
+    return name;
+  }
+  return prefix + "::" + name;
+}
+
+fn _countTests(context) {
+  var count = len(context.tests);
+  for child in context.suites {
+    count += _countTests(child);
+  }
+  return count;
+}
+
+fn _runHooks(hooks, label) {
+  for hook in hooks {
+    let result = pcall(hook);
+    if (!result.ok) {
+      return label + ": " + _errorText(result.error);
+    }
+  }
+  return nil;
+}
+
+// --- public registration -------------------------------------------------
+
+fn run(name, body) {
+  if (type(body) != "function") {
+    panic("std.test: run() expects a function");
+  }
+  _stack = [];
+  _passed = 0;
+  _failed = 0;
+  let root = _newContext(name);
+  _stack.push(root);
+  let result = pcall(body);
+  _stack.pop();
+  if (!result.ok) {
+    print("suite " + name + " ... FAILED (body: " + _errorText(result.error) + ")");
+    _failed += 1;
+    _finish();
+    return;
+  }
+  _runSuite(root, "", [], []);
+  _finish();
+}
+
+fn suite(name, body) {
+  if (type(body) != "function") {
+    panic("std.test: suite() expects a function");
+  }
+  let parent = _current();
+  let context = _newContext(name);
+  _stack.push(context);
+  let result = pcall(body);
+  _stack.pop();
+  if (!result.ok) {
+    panic(result.error);
+  }
+  parent.suites.push(context);
+}
+
+fn test(name, body) {
+  if (type(body) != "function") {
+    panic("std.test: test() expects a function");
+  }
+  _current().tests.push({name: name, body: body});
+}
+
+fn beforeEach(body) {
+  if (type(body) != "function") {
+    panic("std.test: beforeEach() expects a function");
+  }
+  _current().beforeEach.push(body);
+}
+
+fn afterEach(body) {
+  if (type(body) != "function") {
+    panic("std.test: afterEach() expects a function");
+  }
+  _current().afterEach.push(body);
+}
+
+fn beforeAll(body) {
+  if (type(body) != "function") {
+    panic("std.test: beforeAll() expects a function");
+  }
+  _current().beforeAll.push(body);
+}
+
+fn afterAll(body) {
+  if (type(body) != "function") {
+    panic("std.test: afterAll() expects a function");
+  }
+  _current().afterAll.push(body);
+}
+
+// --- execution -----------------------------------------------------------
+
+fn _runTest(suitePath, entry, beforeEachHooks, afterEachHooks) {
+  write("test " + suitePath + "::" + entry.name + " ... ");
+  let setupError = _runHooks(beforeEachHooks, "beforeEach");
+  var bodyError = nil;
+  if (setupError == nil) {
+    let result = pcall(entry.body);
+    if (!result.ok) {
+      bodyError = _errorText(result.error);
+    }
+  }
+  let teardownError = _runHooks(afterEachHooks, "afterEach");
+  var failure = setupError;
+  if (failure == nil) {
+    failure = bodyError;
+  }
+  if (failure == nil) {
+    failure = teardownError;
+  }
+  if (failure == nil) {
+    print("ok");
+    _passed += 1;
+  } else {
+    print("FAILED (" + failure + ")");
+    _failed += 1;
+  }
+}
+
+fn _runSuite(context, prefix, inheritedBeforeEach, inheritedAfterEach) {
+  let suitePath = _suitePath(prefix, context.name);
+  let beforeAllError = _runHooks(context.beforeAll, "beforeAll");
+  if (beforeAllError != nil) {
+    print("suite " + suitePath + " ... FAILED (" + beforeAllError + ")");
+    let skipped = _countTests(context);
+    _failed += skipped == 0 ? 1 : skipped;
+    let afterAllError = _runHooks(context.afterAll, "afterAll");
+    if (afterAllError != nil) {
+      print("suite " + suitePath + " ... FAILED (" + afterAllError + ")");
+      _failed += 1;
+    }
+    return;
+  }
+
+  let beforeEachHooks = inheritedBeforeEach + context.beforeEach;
+  let afterEachHooks = context.afterEach + inheritedAfterEach;
+  for entry in context.tests {
+    _runTest(suitePath, entry, beforeEachHooks, afterEachHooks);
+  }
+  for child in context.suites {
+    _runSuite(child, suitePath, beforeEachHooks, afterEachHooks);
+  }
+
+  let afterAllError = _runHooks(context.afterAll, "afterAll");
+  if (afterAllError != nil) {
+    print("suite " + suitePath + " ... FAILED (" + afterAllError + ")");
+    _failed += 1;
+  }
+}
+
+fn _finish() {
+  print("");
+  print("test result: " + (_failed == 0 ? "ok" : "FAILED") + ". " +
+        str(_passed) + " passed; " + str(_failed) + " failed");
+  if (_failed != 0) {
+    exit(1);
+  }
+}
+
+// --- assertions ----------------------------------------------------------
+
+fn fail(message) {
+  panic(message);
+}
+
+fn assertTrue(condition) {
+  if (condition) {
+    return;
+  }
+  panic("assertion failed: expected true, got " + _describe(condition));
+}
+
+fn assertFalse(condition) {
+  if (!condition) {
+    return;
+  }
+  panic("assertion failed: expected false, got " + _describe(condition));
+}
+
+// `expected, actual`, like the `assertEq` builtin.
+fn assertEqual(expected, actual) {
+  if (actual == expected) {
+    return;
+  }
+  panic("assertion failed: expected " + _describe(expected) + ", got " + _describe(actual));
+}
+
+fn assertNotEqual(unexpected, actual) {
+  if (actual != unexpected) {
+    return;
+  }
+  panic("assertion failed: did not expect " + _describe(unexpected));
+}
+
+fn assertNil(value) {
+  if (value == nil) {
+    return;
+  }
+  panic("assertion failed: expected nil, got " + _describe(value));
+}
+
+fn assertNotNil(value) {
+  if (value != nil) {
+    return;
+  }
+  panic("assertion failed: expected a value, got nil");
+}
+
+fn assertContains(haystack, needle) {
+  let kind = type(haystack);
+  if (kind != "array" && kind != "string") {
+    panic("assertContains expects an array or a string, got " + kind);
+  }
+  if (haystack.contains(needle)) {
+    return;
+  }
+  panic("assertion failed: expected " + _describe(haystack) + " to contain " + _describe(needle));
+}
+
+fn assertNotContains(haystack, needle) {
+  let kind = type(haystack);
+  if (kind != "array" && kind != "string") {
+    panic("assertNotContains expects an array or a string, got " + kind);
+  }
+  if (!haystack.contains(needle)) {
+    return;
+  }
+  panic("assertion failed: did not expect " + _describe(haystack) + " to contain " +
+        _describe(needle));
+}
+
+fn assertPanics(body) {
+  if (type(body) != "function") {
+    panic("assertPanics expects a function");
+  }
+  let result = pcall(body);
+  if (result.ok) {
+    panic("assertion failed: expected the function to panic, but it returned " +
+          _describe(result.value));
+  }
+}

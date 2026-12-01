@@ -27,7 +27,7 @@ for language in languages {
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
-- `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. This is not yet a complete async runtime: there is no `then`/`catch` chaining, no separate `join`, no async lambda, no cancellation and no async I/O driver. The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
+- `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. Async lambdas, `then`/`catch` chaining, cancellation and the `joinAll`/`allFutures`/`race` combinators are implemented; asynchronous I/O (a real event loop) is still open. The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
 - String interpolation with `"${expression}"` and UTF-8 support.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
@@ -240,7 +240,8 @@ cd hello
 ../build/oskelp add json --version "^1.0.0"  # an explicit requirement
 ../build/oskelp run          # the VM, for the fast development loop
 ../build/oskelp build        # target/hello, the native binary
-../build/oskelp test         # the @Test functions under tests/
+../build/oskelp test         # @Test functions or std.test suites under tests/
+../build/oskelp test greets  # only tests whose file or @Test name matches
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
@@ -256,6 +257,12 @@ one `oskel.lock`, one `.oskel/deps` and one `target/` across its members;
 `--package`/`-p <name>` selects one. See
 [docs/oskelp.md](docs/oskelp.md) for the project layout, the manifest, the
 dependency model, workspaces, the registry layout and every command.
+
+Tests can use the built-in `@Test` attribute, which `oskelp test` runs one
+function per process, or the `std.test` explicit runner (`run`, nested
+`suite`, `beforeAll`/`afterAll`, `beforeEach`/`afterEach` and assertions). The
+runner is pure Oskel, so it needs no annotation processor; a file that uses it
+is an ordinary program and `oskelp test` uses its exit code.
 
 ### oskelint (the linter)
 
@@ -296,7 +303,7 @@ oskelp build               builds the project to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
-oskelp test                runs the tests under tests/
+oskelp test [<filter>]     runs the tests under tests/
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```

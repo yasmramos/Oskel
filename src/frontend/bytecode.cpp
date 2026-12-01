@@ -10,6 +10,7 @@ void bytecodeInit(Bytecode& bc) {
   bc.children.clear();
   bc.upvalues.clear();
   bc.externs.clear();
+  bc.asmFns.clear();
   bc.nativeFns.clear();
   bc.nativeUses.clear();
   bc.usedMethods.clear();

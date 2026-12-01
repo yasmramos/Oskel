@@ -1,5 +1,8 @@
 #include "frontend/parser.h"
 
+#include <cctype>
+#include <limits>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -721,6 +724,7 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Fn)) return parseFnDecl();
   if (match(Tok::Native)) return parseNativeDecl();
   if (match(Tok::Extern)) return parseExternDecl();
+  if (match(Tok::Asm)) return parseAsmDecl();
   if (match(Tok::Struct)) return parseStructDecl();
   if (match(Tok::Interface) || match(Tok::Trait)) return parseInterfaceDecl();
   if (match(Tok::Class)) return parseClassDecl();
@@ -1493,6 +1497,98 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.mustUse = attributes.mustUse;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
+}
+
+// `asm fn name(params): ret { ... }` (PHASE 13): a function whose body is
+// x86-64 assembly. The declaration follows the `native fn` path (no bytecode
+// body), so it is module-level metadata; the instructions are parsed with the
+// ordinary tokens (a mnemonic is an identifier, a register is an identifier, an
+// immediate is an integer, a memory operand is `[base+disp]`), which keeps the
+// parser free of any target dependency. The AOT backend resolves the names.
+StmtPtr Parser::parseAsmDecl() {
+  const Token& keyword = previous();
+  if (nestingDepth_ > 0) {
+    throw CompileError{"'asm fn' is only allowed at the top level of a module", keyword.line,
+                       keyword.col};
+  }
+  consume(Tok::Fn, "expected 'fn' after 'asm'");
+  const Token& name = consume(Tok::Ident, "expected a function name");
+  auto params = parseParams();
+  TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
+  consume(Tok::LBrace, "expected '{' to open the 'asm fn' body");
+  std::vector<AsmInstruction> body;
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'asm fn' body");
+    if (match(Tok::Semicolon)) continue;
+    body.push_back(parseAsmInstruction());
+  }
+  consume(Tok::RBrace, "expected '}' to close the 'asm fn' body");
+  match(Tok::Semicolon);
+  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
+  decl.isNative = true;
+  decl.isAsm = true;
+  decl.asmBody = std::move(body);
+  return makeStmt(std::move(decl), keyword.line, keyword.col);
+}
+
+AsmInstruction Parser::parseAsmInstruction() {
+  // A mnemonic is a word, not necessarily an identifier token: `in` and `int`
+  // are keywords of the language, and an assembly body must still be able to
+  // spell them. Anything that is not a word (punctuation, a literal) is
+  // rejected here; the assembler decides whether the mnemonic is known.
+  const Token& mnemonic = advance();
+  if (mnemonic.lexeme.empty() || !std::isalpha(static_cast<unsigned char>(mnemonic.lexeme[0]))) {
+    error(mnemonic, "expected an assembly mnemonic");
+  }
+  AsmInstruction instruction;
+  instruction.mnemonic = mnemonic.lexeme;
+  instruction.line = mnemonic.line;
+  instruction.col = mnemonic.col;
+  if (!check(Tok::Semicolon)) {
+    do {
+      instruction.operands.push_back(parseAsmOperand());
+    } while (match(Tok::Comma));
+  }
+  consume(Tok::Semicolon, "expected ';' after an assembly instruction");
+  return instruction;
+}
+
+AsmOperand Parser::parseAsmOperand() {
+  AsmOperand operand;
+  if (match(Tok::LBracket)) {
+    operand.kind = AsmOperand::Kind::Memory;
+    const Token& base = consume(Tok::Ident, "expected a base register in a memory operand");
+    operand.base = base.lexeme;
+    if (match(Tok::Plus) || match(Tok::Minus)) {
+      const bool negative = previous().type == Tok::Minus;
+      const Token& value = consume(Tok::Int, "expected a displacement after the sign");
+      if (value.intNeedsNegation) error(value, "integer literal is out of range");
+      operand.disp = negative ? -value.intValue : value.intValue;
+    }
+    consume(Tok::RBracket, "expected ']' to close a memory operand");
+    return operand;
+  }
+  if (match(Tok::Minus)) {
+    const Token& value = consume(Tok::Int, "expected an integer after '-'");
+    operand.kind = AsmOperand::Kind::Immediate;
+    operand.imm =
+        value.intNeedsNegation ? std::numeric_limits<std::int64_t>::min() : -value.intValue;
+    return operand;
+  }
+  if (check(Tok::Int)) {
+    const Token& value = advance();
+    if (value.intNeedsNegation) error(value, "integer literal is out of range");
+    operand.kind = AsmOperand::Kind::Immediate;
+    operand.imm = value.intValue;
+    return operand;
+  }
+  if (check(Tok::Ident)) {
+    const Token& name = advance();
+    operand.kind = AsmOperand::Kind::Register;
+    operand.name = name.lexeme;
+    return operand;
+  }
+  error(peek(), "expected a register, an immediate or a memory operand");
 }
 
 // `extern "C" { fn name(params): ret; ... }` or `extern fn name(params): ret;`
@@ -2670,13 +2766,13 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   return makeStmt(std::move(constructor), keyword.line, keyword.col);
 }
 
-bool Parser::atLambda() const {
-  if (check(Tok::Ident)) return peek(1).type == Tok::Arrow;
-  if (!check(Tok::LParen)) return false;
+bool Parser::atLambda(std::size_t offset) const {
+  if (peek(offset).type == Tok::Ident) return peek(offset + 1).type == Tok::Arrow;
+  if (peek(offset).type != Tok::LParen) return false;
   // `(` [ident [':' type] {, ident [':' type]} [,]] `)` `=>`. Parameters are
   // plain identifiers (with an optional type annotation), so this cannot be
   // confused with a parenthesized expression.
-  size_t i = 1;
+  size_t i = offset + 1;
   while (peek(i).type == Tok::Ident) {
     ++i;
     if (peek(i).type == Tok::Colon) {
@@ -2697,8 +2793,9 @@ bool Parser::atLambda() const {
   return peek(i).type == Tok::RParen && peek(i + 1).type == Tok::Arrow;
 }
 
-ExprPtr Parser::parseLambda() {
+ExprPtr Parser::parseLambda(bool isAsync) {
   const Token& first = peek();
+  if (isAsync) consume(Tok::Async, "expected 'async' before the lambda");
   std::vector<Param> params;
   if (check(Tok::Ident)) {
     Param param;
@@ -2711,15 +2808,17 @@ ExprPtr Parser::parseLambda() {
   const Token& arrow = consume(Tok::Arrow, "expected '=>' after the lambda parameters");
   StmtPtr body;
   {
-    // A lambda is not an async function: `await` cannot cross its boundary,
-    // even when the lambda is written inside an async function body.
+    // A lambda is a function boundary: `await` cannot cross it unless the
+    // lambda itself is declared `async`, even when it is written inside an
+    // async function body.
     FunctionScope function(functionDepth_);
-    AsyncScope scope(asyncDepth_, 0);
+    AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
     body = parseFunctionBody(arrow);
   }
   LambdaExpr lambda;
   lambda.params = std::move(params);
   lambda.body = std::move(body);
+  lambda.isAsync = isAsync;
   return makeExpr(std::move(lambda), first.line, first.col);
 }
 
@@ -3436,12 +3535,16 @@ ExprPtr Parser::parsePostfix() {
       }
     } else if (match(Tok::Dot)) {
       const Token& dot = previous();
-      const Token& name = consume(Tok::Ident, "expected a member name after '.'");
+      // `catch` is a keyword, but it is also a Future method name; after a dot
+      // the token is unambiguous, so accept it as a member name.
+      const Token& name =
+          check(Tok::Catch) ? advance() : consume(Tok::Ident, "expected a member name after '.'");
       expr = makeExpr(MemberExpr{std::move(expr), name.lexeme}, dot.line, dot.col);
     } else if (match(Tok::QuestionDot)) {
       // `a?.b` (PHASE 6.5): safe member access; yields nil when `a` is nil.
       const Token& dot = previous();
-      const Token& name = consume(Tok::Ident, "expected a member name after '?.'");
+      const Token& name =
+          check(Tok::Catch) ? advance() : consume(Tok::Ident, "expected a member name after '?.'");
       expr = makeExpr(MemberExpr{std::move(expr), name.lexeme, true}, dot.line, dot.col);
     } else if (match(Tok::BangBang)) {
       // `a!!` (PHASE 6.5): non-null assertion; raises at runtime if `a` is nil.
@@ -3503,6 +3606,10 @@ ExprPtr Parser::parsePrimary() {
       currentSuperInitUsed_ = true;
     }
     return table;
+  }
+  if (check(Tok::Async)) {
+    if (!atLambda(1)) error(peek(), "expected a lambda after 'async'");
+    return parseLambda(true);
   }
   if (atLambda()) return parseLambda();
   if (match(Tok::Ident)) {

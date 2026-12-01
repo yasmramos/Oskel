@@ -15,6 +15,9 @@ The language surface this reference documents is implemented on the development 
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
+| `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
+
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
 
@@ -35,6 +38,7 @@ The language surface this reference documents is implemented on the development 
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
    - [7.6 `native fn`](#76-native-fn)
+   - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
@@ -1461,8 +1465,9 @@ not as a runtime global.
 > the ready queue. Loops, `switch`, `defer` and `try` may all contain an
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
-> `Future` tag is 11.2.5, and cancellation plus the cooperative `sleep` are
-> 11.2.5b.
+> `Future` tag is 11.2.5, cancellation plus the cooperative `sleep` are
+> 11.2.5b, and async lambdas, `then`/`catch` chaining and the
+> `joinAll`/`allFutures`/`race` combinators are 11.2.6a.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -1519,9 +1524,11 @@ print(name);   // user-7
   nor unknown is a compile error.
 - `await` is allowed inside an `async fn` and at the **top level** of a program
   or module (PHASE 11.2.4a). It is rejected inside any other function body,
-  including a lambda and a non-async function nested in an async one: entering
-  a function body resets the async context. `spawn` and `yield` remain
-  async-function-only; at the top level use `await`, which drains the queue.
+  including a non-async lambda and a non-async function nested in an async one:
+  entering a function body resets the async context. A lambda declared with
+  `async` is its own async context, so `await`, `spawn` and `yield` work in its
+  body. `spawn` and `yield` remain async-function-only; at the top level use
+  `await`, which drains the queue.
 - An async method is declared with `async fn` inside a class and awaited like
   any other call: `await obj.m()`. A method replacement must match its
   asyncness.
@@ -1529,8 +1536,9 @@ print(name);   // user-7
 - The compiler treats `Future` as opaque (PHASE 11.2.1): indexing, slicing,
   iterating and reading or assigning a member on a `Future`-typed value are
   compile errors. A local alias, a parameter and a returned future keep the
-  type, so only `await` reads the payload. `cancel` is the one member a future
-  exposes (PHASE 11.2.5b).
+  type, so only `await` reads the payload. The scheduler methods `cancel`,
+  `then` and `catch` are the only members a future exposes (PHASE 11.2.5b and
+  11.2.6a).
 - At run time a future is a class-tagged map with the private fields `$state`
   (`"pending"`, `"fulfilled"` or `"rejected"`), `$value`, `$error`, `$task`,
   `$waiters` and `$handled`; `type(future)` is `"Future"`. The private names and
@@ -1609,13 +1617,56 @@ async fn main(): void {
 main();
 ```
 
-A future is not a promise with `then`/`catch`; an error value crosses the
-boundary as the payload and can be inspected with `isError`. `Future` is opaque
-to the type checker and carries a runtime tag: an `any`-erased value reports
-`type(f) == "Future"`, cannot be indexed, and has no ordinary `state`/`value`/
-`error` members. A spawned task that settles with an error and is never awaited
-reports an unhandled rejection at the end of the script; a task left waiting on
-a future that cannot run reports a deadlock instead of hanging.
+#### Async lambdas, chaining and combinators
+
+A lambda may be declared `async`, before either the parenthesized or the
+single-parameter form. Its body is its own async context, so `await`, `spawn`
+and `yield` work inside it; a non-async lambda still rejects `await`:
+
+```oskel
+let twice = async (x: int) => {
+  await sleep(1);
+  return x * 2;
+};
+print(await twice(21));   // 42
+```
+
+`future.then(cb)` returns a future for the callback's result. It awaits the
+receiver, propagates an error value without calling `cb`, and otherwise calls
+`cb` with the payload. If `cb` is an async function (or an async lambda), its
+future is flattened, so a chain stays one future per link. `future.catch(cb)`
+is the recovery path: it calls `cb` only when the payload is an error value, and
+also flattens a future the callback returns. Both methods are bound closures
+stored in the future map, so `f.then == f.then` is `true`:
+
+```oskel
+let value = inc(1).then((v) => v * 2).then((v) => v + 1);
+print(await value);       // 5
+
+let recovered = failing().catch((err) => 99);
+print(await recovered);   // 99
+```
+
+`joinAll(futures)` awaits every future in order and returns an array with each
+result; an error value stays in its slot. `allFutures(futures)` is the alias,
+and `race(futures)` starts every task, marks every input handled, and returns
+the first settled value (a loser is not cancelled). The short names `join` and
+`all` are not used because an unqualified `std.path.join` or
+`std.collections.all` import already owns them:
+
+```oskel
+let both = await joinAll([inc(1), inc(2)]);   // [2, 3]
+let first = await race([inc(5), inc(6)]);     // 6
+```
+
+An error value still crosses a future boundary as the payload and can be
+inspected with `isError`. `Future` is opaque to the type checker and carries a
+runtime tag: an `any`-erased value reports `type(f) == "Future"`, cannot be
+indexed, and has no ordinary `state`/`value`/`error` members. A spawned task
+that settles with an error and is never awaited reports an unhandled rejection
+at the end of the script; a task left waiting on a future that cannot run
+reports a deadlock instead of hanging. Asynchronous I/O (a real event loop) is
+still open; `sleep` remains the cooperative timer.
 
 ---
 
@@ -2367,6 +2418,50 @@ expose one to the checker.
 
 ---
 
+### 7.6.1 `asm fn`
+
+`asm fn` declares a native binding whose body is **x86-64 assembly** written in
+Oskel source, without a macro layer (there is no `asm!`). The declaration is
+module-level metadata, like `native fn` and `extern "C"`; the body is a
+target-neutral list of instructions that the AOT backend assembles. The
+development VM cannot execute the body and the WebAssembly backend has no
+inline assembly, so a call is a trap on the VM and a build error on WASM.
+
+```oskel
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}
+
+print(add(2, 3));   // 5
+```
+
+The signature is the same as `fn`: typed parameters, an optional return type,
+and a body in braces. Each instruction is `mnemonic operands;` with operands
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
+literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
+Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
+prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+
+The first slice is straight-line and general-purpose-register only. It supports
+`mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
+(register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
+`push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
+(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
+branch is a compile error with the instruction's source position, not a
+mis-encoded instruction. A floating-point, struct or callback parameter/return
+and a C variadic are rejected at compile time, because the body's ABI is the
+scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+
+The body is assembled for the x86-64 target only. `oskel build` (either link
+mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
+trap, so calling one reports `asm function '<name>' requires a native build`
+(exit 70); `oskel build --target wasm32-freestanding-wasm` rejects a **used**
+declaration (exit 65), while an unused one is harmless. A declaration that is
+never called therefore builds everywhere.
+
 ### 7.7 `@MustUse`
 
 A function may be declared `@MustUse`: the caller must do something with the
@@ -2470,7 +2565,8 @@ reserved. It marks a top-level function with no parameters and a
 `void` (or omitted) return type as a test entry point for `oskelp test`. The
 function itself is ordinary code: the attribute only tells the test harness to
 call it, so it adds no opcode and works identically in the VM and in a compiled
-binary.
+binary. `oskelp test <filter>` selects a subset by file path or function name;
+a file without `@Test` is one whole-program test selected by its path.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
@@ -4021,7 +4117,79 @@ completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
-### 12.29 HTTP messages
+### 12.29 Testing
+
+`std.test` is an explicit test runner written in Oskel. It needs no annotation
+processor: a file registers its cases with `test`, wraps them in `run`, and the
+framework executes them, catches each failure with `pcall`, prints
+`suite::case ... ok/FAILED`, and exits `1` when something failed. A file that
+uses `run` is an ordinary program, so `oskelp test` executes it as a whole.
+
+```oskel
+import {
+  run,
+  suite,
+  test,
+  beforeEach,
+  afterEach,
+  assertEqual,
+  assertPanics,
+} from std.test;
+
+run("arithmetic", () => {
+  var value = 0;
+
+  beforeEach(() => {
+    value = 1;
+  });
+
+  afterEach(() => {
+    value = 0;
+  });
+
+  test("adds", () => {
+    assertEqual(2, value + 1);
+  });
+
+  test("division by zero", () => {
+    assertPanics(() => 1 / 0);
+  });
+
+  suite("nested", () => {
+    test("inherits the parent hooks", () => {
+      assertEqual(1, value);
+    });
+  });
+});
+```
+
+| Function | Description |
+| --- | --- |
+| `run(name, body)` | Registers the root suite, executes it and reports the result. Call it once per file. |
+| `suite(name, body)` | A nested suite inside `run`; it inherits the parent `beforeEach`/`afterEach`. |
+| `test(name, body)` | A case in the current suite. |
+| `beforeAll`, `afterAll` | Run once around the current suite, including its child suites. |
+| `beforeEach`, `afterEach` | Run around every case in the current suite and its descendants. |
+| `assertTrue`, `assertFalse` | Truthiness checks (remember that `0` is truthy in Oskel). |
+| `assertEqual(expected, actual)`, `assertNotEqual(unexpected, actual)` | Structural equality, with both values in the failure message. |
+| `assertNil(value)`, `assertNotNil(value)` | `nil` checks. |
+| `assertContains(haystack, needle)`, `assertNotContains(...)` | Array or string membership. |
+| `assertPanics(body)` | Fails when `body` returns instead of raising. |
+| `fail(message)` | Fails with a custom message. |
+
+The order is deterministic: `beforeAll` of a suite runs before its own cases,
+the parent `beforeEach` runs before the child one, the child `afterEach` runs
+before the parent one, and child suites run after the parent's own cases. A
+failing hook fails its case; a failing `beforeAll` marks the whole suite as
+failed and skips its cases.
+
+The module is pure Oskel over closures, arrays, maps, `pcall`, `panic`, `type`,
+`str`, `write`, `print` and `exit`, so it behaves identically on the VM and
+under `oskel build`. A file may instead use the built-in `@Test` attribute
+(§7.8), which `oskelp test` runs one function per process; do not mix the two
+styles in one file.
+
+### 12.30 HTTP messages
 
 `std.http` is the **message** half of HTTP/1.1: building, parsing and
 serializing the text a request or a response is made of. Like `std.net` it opens
@@ -4555,7 +4723,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   wheel, and recreates its frame target on resize. Selection/clipboard/IME
   editing, scrollbars, aspect-ratio image fitting and dirty-region redraw are
   post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and asynchronous I/O are not implemented.
+- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
@@ -4709,12 +4877,13 @@ print(sqrt(25));            // 5
 
 The standard library ships `std.math` (§12.3), `std.json` (§12.9),
 `std.datetime` (§12.10), `std.path` (§12.11), `std.collections` (§12.12),
-`std.strings` (§12.13), `std.io` (§12.14) and `std.fs` (§12.15). `std.io` is
-split into class modules (`std.io.StringReader`, `std.io.StringWriter`) and
-namespace modules (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the
-`std.io` facade; `std.fs` is split the same way, with `std.fs.File` as its class
-module and `std.fs.dir` as its directory namespace. The four import forms above
-apply to the facades, and the class modules add the direct form of §18.6.
+`std.strings` (§12.13), `std.io` (§12.14), `std.fs` (§12.15) and `std.test`
+(§12.29). `std.io` is split into class modules (`std.io.StringReader`,
+`std.io.StringWriter`) and namespace modules (`std.io.reader`, `std.io.writer`,
+`std.io.text`) behind the `std.io` facade; `std.fs` is split the same way,
+with `std.fs.File` as its class module and `std.fs.dir` as its directory
+namespace. The four import forms above apply to the facades, and the class
+modules add the direct form of §18.6.
 `std.ui` (widgets) and `std.ui.window` (SDL3 window and event loop) are the UI
 layer (`docs/ui.md`).
 

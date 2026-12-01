@@ -453,6 +453,14 @@ class Parser {
   StmtPtr parseAnnotationDecl();
   // `extern "C" { fn ...; }` or `extern fn ...;` (PHASE 6.6): C declarations.
   StmtPtr parseExternDecl();
+  // `asm fn name(params): ret { mnemonic operands; ... }` (PHASE 13). The
+  // declaration is a native binding whose body is x86-64 assembly. It is
+  // module-level metadata like `native fn` and `extern "C"`: the parser keeps
+  // the instructions target-neutral, the AOT backend assembles them and the VM
+  // reports that they need a native build.
+  StmtPtr parseAsmDecl();
+  AsmInstruction parseAsmInstruction();
+  AsmOperand parseAsmOperand();
   // One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
   // has already consumed the `fn`.
   FnDeclStmt parseExternFnDecl();
@@ -512,8 +520,8 @@ class Parser {
   // the field names and types against the declaration is the compiler's job.
   ExprPtr parseStructLiteralBody(const std::string& typeName, int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
-  bool atLambda() const;
-  ExprPtr parseLambda();
+  bool atLambda(std::size_t offset = 0) const;
+  ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);
   std::vector<Param> parseParams(bool allowBareEllipsis = false, bool* outCVariadic = nullptr);

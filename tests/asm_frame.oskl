@@ -1,0 +1,8 @@
+// The prologue and epilogue own `rbp`/`rsp`: a body that writes either would
+// break the frame the compiler restores, so the assembler rejects it instead
+// of emitting a binary that faults on return.
+asm fn bad(): int64 {
+    mov rsp, rax;
+}
+
+print(bad());

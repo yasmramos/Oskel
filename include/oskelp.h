@@ -297,8 +297,8 @@ int commandRun(const std::string& manifestPath, const BuildOptions& options,
                const std::string& argv0);
 int commandCheck(const std::string& manifestPath, const BuildOptions& options,
                  const std::string& argv0);
-int commandTest(const std::string& manifestPath, const BuildOptions& options,
-                bool native, const std::string& argv0);
+int commandTest(const std::string& manifestPath, const BuildOptions& options, bool native,
+                const std::string& filter, const std::string& argv0);
 int commandClean(const std::string& manifestPath, const std::string& argv0);
 int commandTree(const std::string& manifestPath, const std::string& package,
                 const std::string& argv0);

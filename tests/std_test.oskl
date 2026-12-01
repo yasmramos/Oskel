@@ -1,0 +1,108 @@
+// The explicit runner in `std.test`: registration, nested suites, hooks and
+// assertions. A file without `@Test` is a normal program, so `oskelp test`
+// runs it whole and the framework owns the per-case report.
+
+import {
+  run,
+  suite,
+  test,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  assertTrue,
+  assertFalse,
+  assertEqual,
+  assertNotEqual,
+  assertNil,
+  assertNotNil,
+  assertContains,
+  assertNotContains,
+  assertPanics,
+  fail,
+} from std.test;
+
+var events = [];
+
+run("std.test", () => {
+  beforeAll(() => { events.push("beforeAll"); });
+  afterAll(() => { events.push("afterAll"); });
+  beforeEach(() => { events.push("beforeEach"); });
+  afterEach(() => { events.push("afterEach"); });
+
+  test("root", () => {
+    events.push("root");
+  });
+
+  suite("child", () => {
+    beforeAll(() => { events.push("child beforeAll"); });
+    afterAll(() => { events.push("child afterAll"); });
+    beforeEach(() => { events.push("child beforeEach"); });
+    afterEach(() => { events.push("child afterEach"); });
+
+    test("nested", () => {
+      events.push("child");
+    });
+  });
+
+  test("assertions", () => {
+    events.push("assertions");
+    assertTrue(true);
+    assertFalse(false);
+    assertEqual(2, 1 + 1);
+    assertNotEqual(2, 3);
+    assertNil(nil);
+    assertNotNil(1);
+    assertContains([1, 2, 3], 2);
+    assertContains("hello", "ell");
+    assertNotContains([1, 2, 3], 4);
+    assertNotContains("hello", "xyz");
+    assertPanics(() => 1 / 0);
+  });
+
+  test("failure messages", () => {
+    events.push("failure messages");
+    let equal = pcall(() => assertEqual(2, 3));
+    assertTrue(!equal.ok);
+    assertContains(str(equal.error), "expected 2");
+    assertContains(str(equal.error), "got 3");
+
+    let noPanic = pcall(() => assertPanics(() => 1));
+    assertTrue(!noPanic.ok);
+    assertContains(str(noPanic.error), "expected the function to panic");
+
+    let wrongKind = pcall(() => assertContains(1, 1));
+    assertTrue(!wrongKind.ok);
+    assertContains(str(wrongKind.error), "expects an array or a string");
+
+    let custom = pcall(() => fail("custom failure"));
+    assertTrue(!custom.ok);
+    assertContains(str(custom.error), "custom failure");
+  });
+});
+
+assertEqual(
+  [
+    "beforeAll",
+    "beforeEach",
+    "root",
+    "afterEach",
+    "beforeEach",
+    "assertions",
+    "afterEach",
+    "beforeEach",
+    "failure messages",
+    "afterEach",
+    "child beforeAll",
+    "beforeEach",
+    "child beforeEach",
+    "child",
+    "child afterEach",
+    "afterEach",
+    "child afterAll",
+    "afterAll",
+  ],
+  events
+);
+
+print("ok");

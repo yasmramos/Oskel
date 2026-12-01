@@ -29,8 +29,9 @@ WebAssembly column.
 Oskel appears four times: `oskel-vm` (the development VM, JIT on),
 `oskel-nojit` (`--no-jit`), `oskel-aot` (`oskel build`, the freestanding image)
 and `oskel-wasm` (`--target wasm32-freestanding-wasm` under `tests/run_wasm.cjs`).
-The other columns are reference points: C (`-O2`), CPython, Node, Lua 5.4 and
-LuaJIT.
+The other columns are reference points: C (`-O2`), Rust (`rustc -O`), Go, Java,
+CPython, Node, Lua 5.4 and LuaJIT. A column whose toolchain is not installed is
+absent from the table, exactly like a missing `lua`.
 
 The algorithm is the same everywhere and so are the sizes; where a language has
 no primitive for a step, the step is written by hand and the README says so
@@ -53,10 +54,15 @@ special-cased.
 - No CPU pinning, no `taskset`: the numbers move a few percent between runs.
   Read them as orders of magnitude and as a trend, not as a measurement of the
   hardware. Re-run with `--reps 9` before quoting a small difference.
-- Nothing here runs in CI. It needs `cc`, `node`, `lua` and `luajit`, and a
-  timing test on a shared runner is a flaky test. The suite is a developer tool:
-  `python3 benchmarks/run.py` after a change that touches allocation, the call
-  path, the method dispatch or the arena.
+- A managed runtime pays its start-up in every row: an empty JVM process costs
+  ~33 ms and an empty Node process ~27 ms, against ~0.3 ms for a static Oskel
+  image. Subtract the `startup` row before comparing the *work* of two such
+  runtimes -- `fib` on Java is 46.7 ms of which 13.6 ms is `fib`.
+- Nothing here runs in CI. It needs `cc`, and optionally `rustc`, `go`,
+  `javac`/`java`, `node`, `lua` and `luajit`; a timing test on a shared runner
+  is a flaky test. The suite is a developer tool: `python3 benchmarks/run.py`
+  after a change that touches allocation, the call path, the method dispatch or
+  the arena.
 
 ## Reading the table
 
@@ -76,9 +82,9 @@ Two things in it are expected and worth knowing before they look like bugs:
 
 ## Adding a benchmark
 
-Add `<name>.oskl`, `.c`, `.py`, `.js` and `.lua` beside the others, print one
-line whose values are computed from the same algorithm in every language, and
-list the name in `BENCHMARKS` in `run.py`. Keep the sizes small enough that the
+Add `<name>.oskl`, `.c`, `.rs`, `.go`, `.java`, `.py`, `.js` and `.lua` beside
+the others, print one line whose values are computed from the same algorithm in
+every language, and list the name in `BENCHMARKS` in `run.py`. Keep the sizes small enough that the
 whole suite finishes in seconds: the runner multiplies every row by
 `--reps + --warmup`, and `oskel-vm` is 350x slower than C on `fib`. A size that
 one backend cannot reach is a `fail` cell with its reason, not a smaller number
@@ -86,6 +92,7 @@ everywhere -- that is how item 36 was found.
 
 A new language column is one `Implementation` in `run.py` -- a prepare step
 that compiles, the argv that runs the program, and the command that names the
-runtime version -- plus the `<name>.<ext>` source. Rust, Go and Java fit the
-same shape; they are not here because the suite is meant to run on a working
-copy of the engine without a toolchain hunt.
+runtime version -- plus the `<name>.<ext>` source. `toolchain_impls` holds the
+three compiled ones (Rust, Go, Java); each is skipped when `which()` does not
+find its compiler, so the suite still runs on a working copy of the engine with
+no toolchain beyond `cc`.
