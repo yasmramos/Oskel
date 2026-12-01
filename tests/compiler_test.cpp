@@ -60,8 +60,7 @@ Bytecode compileSourceStrict(const std::string& source) {
   return compiler.compile(program);
 }
 
-void expectStrictErrorContaining(const std::string& source, const char* needle,
-                                 const char* what) {
+void expectStrictErrorContaining(const std::string& source, const char* needle, const char* what) {
   try {
     compileSourceStrict(source);
   } catch (const CompileError& error) {
@@ -2047,10 +2046,9 @@ void testStrictTypesRequiresAnnotations() {
   expectStrictErrorContaining("fn f(a) { return a; }", "needs a type annotation in strict mode",
                               "an untyped parameter");
   expectStrictErrorContaining("fn f(a: int) { return a; }",
-                              "needs a return type annotation in strict mode",
-                              "an untyped return");
-  expectStrictErrorContaining("let f = (x) => x;",
-                              "needs a type annotation in strict mode", "an untyped lambda");
+                              "needs a return type annotation in strict mode", "an untyped return");
+  expectStrictErrorContaining("let f = (x) => x;", "needs a type annotation in strict mode",
+                              "an untyped lambda");
   expectStrictErrorContaining("fn f(a: int): int { let g = (x) => x; return a; }",
                               "needs a type annotation in strict mode",
                               "a lambda nested in a typed function");
@@ -2100,8 +2098,8 @@ void testLooseTypesMarker() {
          "a trailing comment is not a header");
   assert(!Compiler::sourceRequestsLooseTypes("let s = \"oskel: loose-types\";") &&
          "a string literal is not a comment");
-  assert(!Compiler::sourceRequestsLooseTypes(
-             "// Strict is the default; see oskel: loose-types for the escape.\nfn f(a) { return a; }") &&
+  assert(!Compiler::sourceRequestsLooseTypes("// Strict is the default; see oskel: loose-types for "
+                                             "the escape.\nfn f(a) { return a; }") &&
          "a comment that mentions the marker must not opt out");
   assert(!Compiler::sourceRequestsLooseTypes(
              "\n\n\n\n\n\n\n\n\n\n\n// oskel: loose-types\nfn f(a) { return a; }") &&
@@ -2140,11 +2138,10 @@ void testCyclicImportIsRejected() {
 
   // A self-import is the shortest cycle and must be caught too.
   Compiler selfCompiler;
-  selfCompiler.setImportLoader(
-      [&](const std::string& path, int, int) -> Compiler::ImportedSource {
-        if (path == "cyclic.self") return loose("import cyclic.self;\n");
-        throw CompileError{"module '" + path + "' not found", 1, 1};
-      });
+  selfCompiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
+    if (path == "cyclic.self") return loose("import cyclic.self;\n");
+    throw CompileError{"module '" + path + "' not found", 1, 1};
+  });
   bool selfThrew = false;
   try {
     selfCompiler.compile(parseModule("import cyclic.self;\n"));
