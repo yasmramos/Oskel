@@ -21,12 +21,15 @@ async fn sleeper(id: int, ms: int): void {
 }
 
 async fn reader(): string {
-  writeFile("async_event_loop.tmp", "ready");
-  let f = fsOpen("async_event_loop.tmp", "r");
+  // The name carries the fixture's own tag: CTest runs the VM and the parity
+  // fixture in parallel, and two processes must not share one scratch file.
+  let path = "async_event_loop_aot_" + str(int(clock() * 1000000)) + ".tmp";
+  writeFile(path, "ready");
+  let f = fsOpen(path, "r");
   let ready = await awaitReady(f, 0);
-  let text = readFile("async_event_loop.tmp");
+  let text = readFile(path);
   fsClose(f);
-  fsRemove("async_event_loop.tmp");
+  fsRemove(path);
   return str(ready) + "/" + text;
 }
 
@@ -51,14 +54,15 @@ async fn burst(descending: bool): int {
 async fn main(): void {
   let start = clock();
   let before = __oskel_async_steps;
-  spawn sleeper(1, 30);
-  spawn sleeper(2, 10);
+  let first = spawn sleeper(1, 30);
+  let second = spawn sleeper(2, 10);
   await sleep(60);
+  await first;
+  await second;
   let ms = int((clock() - start) * 1000);
 
-  let both = log.clone();
-  both.sort();
-  print(both.join(","));
+  print(log.length == 2 && log.contains("done 1") && log.contains("done 2")
+        ? "both ran " + log.join(",") : "missing " + log.join(","));
   print("waited " + str(ms >= 50));
   print("parked " + str(__oskel_async_steps - before < 40));
   // The image parks in `poll(2)` on Linux, so the descriptor half is identical
