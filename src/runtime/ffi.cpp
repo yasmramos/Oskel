@@ -724,6 +724,8 @@ std::uint64_t scalarRaw(Runtime& rt, const Value& value, const std::string& type
 Value callDynamic(Runtime& rt, const std::string& name, void* address,
                   const std::vector<TypeSpec>& paramTypes, const TypeSpec& returnType,
                   bool variadic, std::vector<Value>& args) {
+  std::fprintf(stderr, "callDynamic start %s\n", name.c_str());
+  std::fflush(stderr);
   const std::size_t fixedCount = paramTypes.size();
   if (variadic) {
     if (args.size() < fixedCount) {
@@ -887,7 +889,11 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
   if (stub == nullptr) {
     rt.fail("cannot allocate the extern \"C\" call trampoline");
   }
+  std::fprintf(stderr, "callDynamic before stub\n");
+  std::fflush(stderr);
   stub(&descriptor);
+  std::fprintf(stderr, "callDynamic after stub\n");
+  std::fflush(stderr);
   for (Ref<CallbackObj>& callback : callbacks) {
     if (callback->hasPendingError) {
       rt.fail(callback->pendingMessage, callback->pendingLine, callback->pendingCol);
@@ -901,7 +907,12 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
 
   if (returnType.isStruct) {
     if (retLayout.isMemory || win64ReturnByRef) {
-      return boxStructResult(rt, retLayout, reinterpret_cast<const char*>(sret.data()));
+      std::fprintf(stderr, "callDynamic before box memory\n");
+      std::fflush(stderr);
+      Value result = boxStructResult(rt, retLayout, reinterpret_cast<const char*>(sret.data()));
+      std::fprintf(stderr, "callDynamic after box memory\n");
+      std::fflush(stderr);
+      return result;
     }
     if (kHostWin64) {
       char bytes[16] = {0};
