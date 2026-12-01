@@ -113,6 +113,7 @@ they are not part of the public API and are not documented for users.
 
 | Class | Meaning |
 | --- | --- |
+| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus` state and no-op defaults; not drawn on its own |
 | `Window(title, width, height, child)` | top-level frame and background |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
@@ -127,20 +128,27 @@ they are not part of the public API and are not documented for users.
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
-A widget is an instance of a class implementing `Widget`. Each class owns its
-`measure`, `place`, `collect`, `hitTest` and pointer-state methods; `layout`
-and `commands` are thin entry points. `type(node)` reports the class name, so a
-`Checkbox` is a `Checkbox`, not a map with a `kind`. Oskel erases classes to
-maps with a method table, so the VM and `oskel build` run the same code.
+A widget is a class extending `Component`, which implements the `Widget`
+contract. `Component` owns the frame (`x`, `y`, `w`, `h`), the pointer/focus
+state (`hover`, `pressed`, `focus`) and the no-op defaults for `measure`,
+`place`, `collect`, `hitTest`, `setHover`, `setPressed` and `clearPressed`; a
+subclass overrides only what it needs. It never paints, listens for events or
+knows a backend: the display list and the window loop stay outside the base.
+`type(node)` reports the concrete class name, so a `Checkbox` is a `Checkbox`,
+not a map with a `kind`. Oskel erases classes to maps with a method table, so
+the VM and `oskel build` run the same code.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
-tree. A `Button`, `Checkbox` and `TextField` carry `hover`, `pressed` and
-`focus`, which the pointer and keyboard primitives mutate; a button or checkbox
-fill comes from `background`, `hoverBackground` or `pressedBackground` in that
-precedence, and a focused widget emits a `focus` command. A checked checkbox
-paints a filled square inside the box. A wrapped `Text` caches the lines its
-last measure or place produced and emits one `text` command per line.
+tree. Every `Component` carries `hover`, `pressed` and `focus`, which the
+pointer and keyboard primitives mutate; only `Button`, `Checkbox` and
+`TextField` use them for colour and focus. A widget that is not interactive
+overrides `hitTest` to return `nil`, which also keeps the inherited pointer
+helpers inert. A button or checkbox fill comes from `background`,
+`hoverBackground` or `pressedBackground` in that precedence, and a focused
+widget emits a `focus` command. A checked checkbox paints a filled square
+inside the box. A wrapped `Text` caches the lines its last measure or place
+produced and emits one `text` command per line.
 
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
 widgets in tree order; `activateFocused(root)` runs a button or toggles a
@@ -257,7 +265,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button and checkbox pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

@@ -11,6 +11,21 @@ may change between minor versions.
 
 ### Added
 
+- **`std.http`, the HTTP/1.1 message module.** Building, parsing and
+  serializing the text a request or a response is made of: `Request(method, url)`
+  classifies an absolute URL, an origin-form target, `*` or an authority
+  (`CONNECT`), keeps `scheme`/`host`/`port`/`target` and emits the wire form with
+  `Host` and `Content-Length` added only when the message has no explicit one;
+  `Response(status, body)` fills the reason phrase from
+  `std.http.status.statusText`; `parseRequest`/`parseResponse` read a message
+  split at the first blank line (CRLF or a bare LF) and keep the body verbatim,
+  with `tryParse*` returning `{ok, value, error}`. Header lists are arrays of
+  `{name, value}` compared case-insensitively, so `Set-Cookie` repeats survive
+  and `setHeader` replaces in place. It is the message half of HTTP and opens no
+  socket, so it runs identically on the VM, under `oskel build` and on
+  WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
+  transport and TLS stay in BACKLOG §6 item 40.
+
 - **Hosted POSIX TCP sockets (`std.internal.net`).** The first socket slice is a
   thin `extern "C"` binding for IPv4 TCP: `tcpSocket`, `ipv4Address`,
   `addressPort`, `localPort`, `bindIPv4`, `connectIPv4`, `listenIPv4`,
@@ -20,6 +35,7 @@ may change between minor versions.
   unsupported and are documented as such. The loopback fixture
   `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
   external network or thread.
+
 
 - **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
   before a lambda (`async (x: int) => ...`) makes the body its own async
@@ -147,6 +163,14 @@ may change between minor versions.
   covered by `tests/native_build_ui.oskl` on the VM and AOT and by
   `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
   colours.
+- **UI `Component` base class.** Every `std.ui` widget now extends
+  `Component`, which owns the frame, the `hover`/`pressed`/`focus` state and
+  the no-op layout, hit-test and pointer defaults. A subclass overrides only
+  its measurement, drawing and child traversal, so a new widget no longer
+  repeats the same fields and helpers. The base stays display-list only: it
+  never paints, listens for events or knows a backend. `Widget` remains the
+  compile-time contract and `Interactive` is unchanged. Covered by
+  `tests/native_build_ui.oskl` on the VM and AOT.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
@@ -175,6 +199,22 @@ may change between minor versions.
   `tests/native_build_wasm.oskl`.
 
 ### Changed
+
+- **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
+  `MUL` and comparison was a call into a runtime helper that dispatched on the
+  operand tags, and every global read was a call too, so a `while` loop spent
+  six calls per iteration on work that is one instruction each. The emitter now
+  tests both tags inline and emits the wrapping `add`/`sub`/`imul` (or the
+  signed `cmp` plus `setcc`) directly, falling back to the helper only for a
+  pair that is not `int`/`int` -- floats, string and array concatenation, the
+  mixed-type promotion and the operand-type message all still live there.
+  `GETGLOBAL`/`SETGLOBAL` load and store the 16-byte slot off the global base
+  instead of calling `oskel_global_get`/`_set` (a read that can observe an
+  unset slot keeps the checked helper), and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline
+  the three-case truthiness rule. `benchmarks/fib.oskl` drops from 48.7 ms to
+  27.8 ms and `arrays.oskl` from 12.1 ms to 9.0 ms against the same C baseline;
+  `tests/native_build_int_fast_path.oskl` pins both halves against the VM,
+  including the wrapping arithmetic and the pairs the helper still owns.
 
 - **A bound method call allocates nothing in the WebAssembly backend.** The
   module bound a cell and a closure for `xs.push(i)` on every iteration, the

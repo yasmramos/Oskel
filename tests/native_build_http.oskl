@@ -1,0 +1,110 @@
+// `std.http` on the VM, under `oskel build` and on WebAssembly: the same
+// assertions as `85_std_http.oskl`, minus the `pcall` block (the raising
+// builders), so the three engines can be compared byte for byte.
+import std.http.*;
+import std.http.status as httpStatus;
+print("text =", statusText(200), statusText(404), statusText(511));
+print("unknown =", repr(statusText(599)), httpStatus.isValid(599), httpStatus.isValid(600), httpStatus.isValid(99));
+print("classes =", isSuccess(201), isRedirect(304), isClientError(418), isServerError(503), httpStatus.isInformational(100));
+print("mixed =", isSuccess(404), isRedirect(200), isClientError(500), isServerError(400));
+
+let r = Request("GET", "https://api.example.com/v1/items?limit=2");
+print("target =", r.target, "host =", r.host, "port =", r.port, "scheme =", r.scheme);
+print("authority =", r.authority(), r.hasAuthority(), r.version, r.method, repr(r.body));
+r.setHeader("Accept", "application/json");
+print("get =", repr(r.text()));
+
+let port = Request("GET", "http://example.com:8080/a");
+print("port =", repr(port.text()), port.authority());
+
+let v6 = Request("GET", "http://[::1]/x");
+print("v6 =", repr(v6.text()), v6.authority());
+let v6port = parseRequest("GET /x HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n");
+print("v6parse =", v6port.host, v6port.port, v6port.authority());
+
+let connect = Request("CONNECT", "example.com:443");
+print("connect =", repr(connect.text()), connect.host, connect.port);
+
+let star = Request("OPTIONS", "*");
+print("star =", repr(star.text()), star.hasAuthority(), star.authority());
+
+let origin = Request("GET", "/submit?x=1");
+print("origin =", repr(origin.text()), origin.target, origin.host);
+
+let post = Request("POST", "https://h/p");
+post.setHeader("Content-Type", "text/plain");
+post.body = "hi";
+print("post =", repr(post.text()));
+
+let explicitLength = Request("POST", "https://h/p");
+explicitLength.setHeader("Content-Length", "99");
+explicitLength.body = "abc";
+print("explicitLength =", repr(explicitLength.text()));
+
+let explicitHost = Request("GET", "https://h/p");
+explicitHost.setHeader("Host", "other.example");
+print("explicitHost =", repr(explicitHost.text()));
+
+let chunked = Request("POST", "https://h/p");
+chunked.setHeader("Transfer-Encoding", "chunked");
+chunked.body = "abc";
+print("chunked =", repr(chunked.text()));
+
+let headers = Request("GET", "https://h/a");
+headers.setHeader("X-A", "1");
+headers.setHeader("X-B", "2");
+headers.setHeader("x-a", "9");
+print("replace =", repr(headers.text()), headers.headerNames());
+headers.addHeader("X-A", "7");
+print("dups =", repr(headers.getHeader("X-A")), headers.getAllHeaders("x-a"));
+print("remove =", headers.removeHeader("x-b"), headers.hasHeader("X-B"), headers.getAllHeaders("X-B"));
+headers.setMethod("HEAD");
+print("method =", headers.method);
+
+let parsed = parseRequest("GET /a?b=1 HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n\r\nbody!");
+print("parsed =", parsed.method, parsed.target, parsed.version, parsed.host, parsed.port, repr(parsed.body));
+print("parsedText =", repr(parsed.text()));
+
+let lf = parseRequest("GET /a HTTP/1.0\nHost: example.com:8080\n\n");
+print("lf =", lf.version, lf.target, lf.host, lf.port, repr(lf.text()));
+
+let around = Request("PUT", "https://h/a/b");
+around.setHeader("X-Trace", "1");
+around.body = "payload";
+print("roundTrip =", repr(parseRequest(around.text()).text()) == repr(around.text()));
+
+let status = Response(404, "not here");
+status.setHeader("Content-Type", "text/plain");
+print("response =", repr(status.text()));
+print("predicates =", status.isClientError(), status.isSuccess(), status.reason);
+
+let empty = Response(204, nil);
+print("empty =", repr(empty.text()), repr(empty.body), empty.reason);
+
+let moved = Response(500, "");
+moved.setStatus(302);
+print("setStatus =", moved.status, moved.reason, moved.isRedirect());
+
+let back = parseResponse("HTTP/1.1 302 Found\r\nLocation: /x\r\n\r\n");
+print("resp =", back.status, back.reason, back.isRedirect(), back.getHeader("location"), repr(back.body));
+
+let bare = parseResponse("HTTP/1.1 200\r\n\r\n");
+print("noreason =", bare.status, repr(bare.reason));
+
+let reason = parseResponse("HTTP/1.1 404 Not Found Today\r\n\r\n");
+print("reason =", repr(reason.reason));
+
+print("bad1 =", tryParseRequest("GET / HTTP/1.1\r\nHost: a").error);
+print("bad2 =", tryParseRequest("GET  / HTTP/1.1\r\n\r\n").error);
+print("bad3 =", tryParseRequest("GET / HTTP/9.9\r\n\r\n").error);
+print("bad4 =", tryParseRequest("GET / HTTP/1.1\r\nBadHeader\r\n\r\n").error);
+print("bad5 =", tryParseRequest("GET / HTTP/1.1\r\nHost: a\r\n folded: 1\r\n\r\n").error);
+print("bad6 =", tryParseRequest("GET / HTTP/1.1\r\nBad Name: 1\r\n\r\n").error);
+print("bad7 =", tryParseRequest("GET / HTTP/1.1\r\nHost: a:b:c\r\n\r\n").error);
+print("bad8 =", tryParseRequest(42).error);
+print("bad9 =", tryParseResponse("nonsense\r\n\r\n").error);
+print("bad10 =", tryParseResponse("HTTP/2 200 OK\r\n\r\n").error);
+print("bad11 =", tryParseResponse("HTTP/1.1 20 OK\r\n\r\n").error);
+print("bad12 =", tryParseResponse("HTTP/1.1 600 Oops\r\n\r\n").error);
+
+print("http ok");

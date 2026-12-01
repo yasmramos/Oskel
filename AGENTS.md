@@ -440,6 +440,24 @@ it as a caveat:
   plus the shapes around the fusion (a receiver that is an expression, a call in
   a branch or a loop condition, a nested call in the argument list, a class
   method reached through a map) and compares all three engines byte for byte.
+- The emitted code is a **threaded interpreter unless a fast path is inlined**:
+  `ADD`, the comparisons, `GETGLOBAL` and the branch condition were each a
+  `call` into a helper that re-dispatched on the operand tags, so a `while` loop
+  spent six calls per iteration. They are now inline for the common case
+  (`emitIntArith`/`emitIntCompare` in `src/frontend/native/lower.cpp`, the
+  global slot read as two loads off `r15`, the truthiness rule in three
+  compares) with the helper kept as the slow path. Two rules keep it correct:
+  **the tag checks run before anything is written**, so a pair that is not
+  `int`/`int` reaches the helper with its operands untouched (floats, string
+  and array concatenation, the mixed promotion and the operand-type message
+  all live there), and **the inline body must be the helper's own arithmetic**
+  -- the int path wraps, so `add`/`sub`/`imul` are exact, and the compare is
+  signed. `tests/native_build_int_fast_path.oskl` pins both halves against the
+  VM; a new inline path gets a line there rather than a green `fib` only.
+  Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
+  The remaining gap is the call itself (`oskel_call` plus the argument window
+  copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -1600,6 +1618,24 @@ and a feature that works only in AOT is a bug. Concretely:
   so the two compose instead of one growing the other's tables. The fixture
   (`tests/native_build_net.oskl`) rides the `std_module` foreach in
   `CMakeLists.txt`, which registers it for AOT and WebAssembly in one place.
+- `std.http` is the HTTP/1.1 *message* surface: `Request`/`Response` classes
+  (`std/http/Request.oskl`, `std/http/Response.oskl`), `message` (parsing),
+  `status` (reason phrases and the class predicates), `headers` (the
+  case-insensitive `{name, value}` list the classes store) and `target` (the
+  four request-target forms of RFC 9112 §3.2), with `std/http.oskl` the facade.
+  The target classification lives in `target.oskl` because both the builder and
+  the parser need it: the builder panics with the message the parser returns as
+  `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
+  never leak a panic out of a `try` call. `text()` frames the body it carries --
+  it adds `Content-Length` when the block declares neither it nor
+  `Transfer-Encoding` -- so a message that arrived without framing gains one
+  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  authority is bracketed even without a port (`Host: [::1]`), which is why
+  `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
+  brackets only the form carrying a port). Like `std.net` it opens no socket,
+  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  (`tests/native_build_http.oskl`) is registered through the same `std_module`
+  foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

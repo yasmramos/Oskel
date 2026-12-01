@@ -406,16 +406,20 @@ a section is a closed item.
     `std.net` is the *text* half of networking on purpose: IPv4/IPv6 parsing
     and formatting, CIDR arithmetic and `host:port` text, all pure Oskel over
     the portable primitive surface, so the VM, `oskel build` and WebAssembly
-    agree byte for byte. The first socket slice is now `std.internal.net`: a
-    hosted POSIX IPv4 TCP binding over `extern "C"` (`socket`/`bind`/`listen`/
-    `accept`/`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close`), with a
-    loopback server and client in `tests/71_net_sockets.oskl` on the VM and the
-    hosted AOT binary. Still open: Winsock initialisation and `closesocket` on
-    Windows, DNS (`getaddrinfo` and a resolver), non-blocking/async sockets, the
-    HTTP request/response layer, TLS (a crypto library the project does not
-    vendor), and the dedicated freestanding/WebAssembly rejection. arm64 macOS
-    is a separate ABI case for the hosted image. `std.net` keeps the address
-    half, so the text module never gains a host dependency.
+    agree byte for byte. The HTTP *message* half landed as `std.http`
+    (request/response classes, the wire form and a parser), which is pure Oskel
+    and runs on all three engines. The first socket slice is now
+    `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
+    (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+    `shutdown`/`close`), with a loopback server and client in
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
+    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
+    a resolver), non-blocking/async sockets, TLS (a crypto library the project
+    does not vendor), and the dedicated freestanding/WebAssembly rejection.
+    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    test is still out of scope; the loopback fixture is the deterministic
+    harness. `std.net` keeps the address half, so the text module never gains a
+    host dependency.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

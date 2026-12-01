@@ -1856,6 +1856,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_operators.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The inline integer fast path of the AOT backend: `ADD`/`SUB`/`MUL` and
+    # the six comparisons are emitted inline for two ints and fall back to the
+    # helper otherwise, and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline the truthiness
+    # rule. Both halves must agree with the VM, including the wrapping
+    # arithmetic and the mixed/string/bool operand pairs the helper still owns.
+    add_test(NAME oskel.build_binary_int_fast_path
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_int_fast_path"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
@@ -1880,7 +1892,7 @@ if(BUILD_TESTING)
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must
     # build to a native binary and agree with the VM byte for byte.
-    foreach(std_module hash uuid url net cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2596,6 +2608,31 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # An `enum` (PHASE 6.9) is compile-time metadata: a member folds to
+    # `LOADK`, so the WASM module must agree with the VM byte for byte on
+    # auto-numbering, explicit values, `switch` and a shadowed bare member.
+    add_test(NAME oskel.build_wasm_enum
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_enum"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/62_enum.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # An imported enum keeps its type across a module boundary, so the WASM
+    # resolver must load the module and fold its members exactly like the VM.
+    add_test(NAME oskel.build_wasm_enum_import
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_enum_import"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/63_enum_import.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `async fn` / `await` (PHASE 11.1) lower to the same map operations the
     # backend already binds, so the WASM module must agree with the VM byte for
     # byte on the payload, recursion, methods and error values.
@@ -2877,7 +2914,7 @@ if(BUILD_TESTING)
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module hash uuid url net cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
