@@ -1023,6 +1023,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.test` is ordinary Oskel, so the framework itself must compile and
+    # agree with the VM. The fixture covers suites, hooks, `pcall`-based
+    # failures and the assertions, without comparing an error string whose
+    # AOT form is deliberately bare.
+    add_test(NAME oskel.build_binary_std_test
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_std_test"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_test.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `oskelc` and `oskel build` are one compiler behind two entry points: the
     # same fixture is compiled by each, the images must be byte for byte
     # identical, and the compiler's image must agree with the VM. This is the
