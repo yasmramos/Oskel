@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.15)
 
 project(oskel VERSION 0.4.0 LANGUAGES CXX)
 
+# `std.thread` uses std::thread in the development VM. CMake adds -pthread where
+# the platform needs it; the AOT images do not link this target.
+find_package(Threads REQUIRED)
+
 # `include/version.h` is the version the binary prints; CMake's project version
 # names the packages and the release tag. They must agree, so the configure step
 # fails loudly when they drift instead of shipping a binary whose `--version`
@@ -149,7 +153,7 @@ target_compile_definitions(oskel_frontend PRIVATE
 target_link_libraries(oskel_frontend PUBLIC ${CMAKE_DL_LIBS})
 
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
-target_link_libraries(oskel_lib PUBLIC oskel_frontend)
+target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
 target_compile_options(oskel_lib PRIVATE ${OSKEL_WARNINGS})
 
 # Struct-by-value FFI is lowered for both x86-64 ABIs: System V passes up to two
@@ -1020,6 +1024,20 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sqlite_freestanding.oskl"
         "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # `std.thread` is backed by the development VM's OS-thread runtime; the AOT
+  # backend has no thread entry yet, so a used thread builtin must fail with a
+  # dedicated message and exit 65, never emit a half-working image (PHASE 15.2).
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_thread_requires_vm
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_thread_requires_vm"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
+        "-DEXPECTED_MESSAGE=std[.]thread requires the development VM"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 

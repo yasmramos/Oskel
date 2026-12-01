@@ -29,6 +29,11 @@ for language in languages {
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
 - `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. Async lambdas, `then`/`catch` chaining, cancellation and the `joinAll`/`allFutures`/`race` combinators are implemented; the synchronous hosted POSIX TCP foundation is `std.internal.net`, while asynchronous I/O (a real event loop) is still open. The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
 - String interpolation with `"${expression}"` and UTF-8 support.
+- **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
+  OS thread that shares the program's heap and global table, with `Mutex` and
+  `Channel` for synchronization. The VM has no global interpreter lock, so
+  workers execute in parallel; the AOT backend rejects the module until
+  PHASE 15.2 grows a thread entry.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
@@ -590,8 +595,8 @@ array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
 `std/terminal`, `std/mem` and the bound half of `std.math` build and agree with
-the VM byte for byte, and `double` printing is the same shortest round-trip
-form. A builtin with no WASM body is seeded as a closure that raises a clear
+the VM byte for byte (`std/thread` is VM-only until PHASE 15.2), and
+`double` printing is the same shortest round-trip form. A builtin with no WASM body is seeded as a closure that raises a clear
 runtime error when called. The remaining gaps are listed in
 [DEVELOPMENT.md](DEVELOPMENT.md) PHASE 9 and `docs/BACKLOG.md` §6.
 

@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **`std.thread`: real OS threads (PHASE 15.1).** `thread.start` runs a
+  closure on a new OS thread that shares the program's heap and global table;
+  there is no global interpreter lock, so two workers execute in parallel.
+  `Thread.join` returns the worker's value (or an `error` value when it raised),
+  `Mutex` serializes a critical section, and `Channel` passes values between
+  workers. The VM forks itself per worker so registers and frames are private,
+  reference counts are atomic, deferred destruction is thread-local, and the
+  cycle collector stays quiescent while workers run, reclaiming worker-created
+  cycles after the last join. `tests/87_std_thread.oskl` covers captured
+  locals, shared globals, nested workers, errors, bounded and unbounded
+  channels. The AOT backend rejects the module with a dedicated message and
+  exit 65 until PHASE 15.2 grows a thread entry.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
@@ -24,7 +36,6 @@ may change between minor versions.
   is not switched automatically, and the `.oskc` path applies the same gate.
   Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
   `oskelc.oskc_net_requirement`.
-
 - **`std.mem`: safe memory buffers (PHASE 14.1).** `Buffer(n)` owns a
   fixed-size byte allocation, `Span` is a non-owning view returned by
   `Buffer.slice`, and `CString` wraps a NUL-terminated value with a known

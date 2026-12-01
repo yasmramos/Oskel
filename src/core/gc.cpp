@@ -1,22 +1,40 @@
 #include "core/gc.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
+#include <mutex>
 #include <vector>
+
+#include "runtime/threading.h"
 
 namespace {
 
-// Every live tracked object, as an intrusive doubly linked list.
+// Every live tracked object, as an intrusive doubly linked list. Worker
+// threads can track cells and collections while the collector is idle, so the
+// list and its counters are guarded. A collection itself only runs when no
+// worker is alive (see gcCollect), which keeps the per-node scratch fields
+// single-threaded.
+std::recursive_mutex registryMutex;
 GcNode* registryHead = nullptr;
-std::size_t trackedCount = 0;
+std::atomic<std::size_t> workerThreads{0};
+std::atomic<std::size_t> trackedCount{0};
 
 // Tracked objects created since the last collection, and how many it takes to
 // trigger the next one.
-std::size_t createdSinceCollect = 0;
+std::atomic<std::size_t> createdSinceCollect{0};
 std::size_t threshold = 10000;
 constexpr std::size_t kMinThreshold = 10000;
 
 bool collecting = false;
+
+}  // namespace
+
+std::size_t runtimeThreadCount() { return workerThreads.load(); }
+void runtimeThreadStarted() { ++workerThreads; }
+void runtimeThreadFinished() { --workerThreads; }
+
+namespace {
 
 void subtractReference(GcNode& child, void*) { --child.trial; }
 
@@ -45,6 +63,7 @@ void GcNode::track() {
 }
 
 void GcNode::link() {
+  std::lock_guard<std::recursive_mutex> lock(registryMutex);
   next = registryHead;
   if (registryHead) registryHead->prev = this;
   registryHead = this;
@@ -54,6 +73,7 @@ void GcNode::link() {
 }
 
 void GcNode::unlink() {
+  std::lock_guard<std::recursive_mutex> lock(registryMutex);
   if (prev) {
     prev->next = next;
   } else {
@@ -67,6 +87,13 @@ void GcNode::unlink() {
 }
 
 void gcCollect() {
+  // Cycles are only collected while the program is single-threaded. A worker
+  // may hold a cycle that is unreachable from the main root set, and the
+  // collector has no stop-the-world protocol yet; skipping the collection is
+  // safe (it only delays freeing) and lets a worker allocate freely. The next
+  // safe point after the last join reclaims those cycles.
+  if (runtimeThreadCount() > 0) return;
+  std::lock_guard<std::recursive_mutex> registryLock(registryMutex);
   // A collection may release an object whose destructor reaches back into the
   // collector; that nested call has nothing safe to do, so it is ignored in
   // release builds and asserted in debug builds.
@@ -119,17 +146,18 @@ void gcCollect() {
   pins.clear();
 
   createdSinceCollect = 0;
-  threshold = std::max(kMinThreshold, trackedCount);
+  threshold = std::max(kMinThreshold, trackedCount.load());
 }
 
 void gcCollectIfNeeded() {
+  if (runtimeThreadCount() > 0) return;
 #ifdef OSKEL_GC_STRESS
   // Test builds collect at every safe point to flush out objects the collector
   // would free while they are still in use.
   gcCollect();
 #else
-  if (createdSinceCollect >= threshold) gcCollect();
+  if (createdSinceCollect.load() >= threshold) gcCollect();
 #endif
 }
 
-std::size_t gcTrackedCount() { return trackedCount; }
+std::size_t gcTrackedCount() { return trackedCount.load(); }

@@ -1,13 +1,57 @@
 #include "vm.h"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 
 #include "ffi_marshal.h"
 #include "runtime/ops.h"
+#include "runtime/threading.h"
+
+// Globals are shared by every worker VM; the execution state (registers,
+// frames, locals) is not. The lock only covers the table lookup and the Value
+// copy, never a call or an opcode, so two workers can run in parallel.
+struct VMShared {
+  mutable std::recursive_mutex mutex;
+  std::unordered_map<std::string, Value> globals;
+  std::unordered_set<std::string> immutableGlobals;
+};
+
+VM::VM()
+    : Runtime(),
+      shared_(std::make_shared<VMShared>()),
+      threads_(std::make_shared<ThreadManager>()) {
+  registerBuiltins(*this);
+}
+
+VM::VM(Platform& platform)
+    : Runtime(platform),
+      shared_(std::make_shared<VMShared>()),
+      threads_(std::make_shared<ThreadManager>()) {
+  registerBuiltins(*this);
+}
+
+VM::VM(Platform& platform, std::shared_ptr<VMShared> shared, std::shared_ptr<ThreadManager> threads)
+    : Runtime(platform), shared_(std::move(shared)), threads_(std::move(threads)) {}
+
+VM::~VM() = default;
+
+std::shared_ptr<VM> VM::fork() {
+  auto child = std::shared_ptr<VM>(new VM(platform(), shared_, threads_));
+  child->sourceName = sourceName;
+  child->scriptArgs = scriptArgs;
+  child->maxDepth = maxDepth;
+  // The JIT cache and its executable mappings are not shared with workers;
+  // the interpreter path is the reference and needs no per-thread state.
+  child->jitEnabled_ = false;
+  return child;
+}
 
 // ---------------------------------------------------------------- diagnostics
 
@@ -63,12 +107,21 @@ void VM::defineGlobal(const std::string& name, Value value, bool isImmutable) {
   // A host binding (a builtin, a native fn, an extern symbol) is declared here.
   // The compiler's own declarations arrive as `SETGLOBAL` in a `Declare*` mode
   // and go through the same table, so both paths agree on immutability.
-  globals_[name] = std::move(value);
+  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+  shared_->globals[name] = std::move(value);
   if (isImmutable) {
-    immutableGlobals_.insert(name);
+    shared_->immutableGlobals.insert(name);
   } else {
-    immutableGlobals_.erase(name);
+    shared_->immutableGlobals.erase(name);
   }
+}
+
+const std::unordered_map<std::string, Value>& VM::globals() const { return shared_->globals; }
+
+void VM::clearGlobals() {
+  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+  shared_->globals.clear();
+  shared_->immutableGlobals.clear();
 }
 
 JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto,
@@ -598,22 +651,25 @@ Value VM::runFrames(std::size_t stopDepth) {
       case OpCode::SETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
         const auto mode = static_cast<GlobalWrite>(instruction.c);
-        if (mode == GlobalWrite::Assign && immutableGlobals_.find(name) != immutableGlobals_.end()) {
+        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        if (mode == GlobalWrite::Assign &&
+            shared_->immutableGlobals.find(name) != shared_->immutableGlobals.end()) {
           fail("cannot assign to immutable variable '" + name + "'", line, col);
         }
-        globals_[name] = getReg(instruction.a);
+        shared_->globals[name] = getReg(instruction.a);
         if (mode == GlobalWrite::DeclareImmutable) {
-          immutableGlobals_.insert(name);
+          shared_->immutableGlobals.insert(name);
         } else if (mode == GlobalWrite::DeclareMutable) {
-          immutableGlobals_.erase(name);
+          shared_->immutableGlobals.erase(name);
         }
         break;
       }
 
       case OpCode::GETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
-        auto it = globals_.find(name);
-        if (it == globals_.end()) {
+        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        auto it = shared_->globals.find(name);
+        if (it == shared_->globals.end()) {
           std::string hint = namespaceHint(name);
           if (!hint.empty()) {
             fail("undefined variable '" + name + "' (did you mean '" + hint + "'?)", line, col);
@@ -935,8 +991,9 @@ Value VM::runFrames(std::size_t stopDepth) {
 }
 
 const Value* VM::findGlobal(const std::string& name) const {
-  auto it = globals_.find(name);
-  return it == globals_.end() ? nullptr : &it->second;
+  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+  auto it = shared_->globals.find(name);
+  return it == shared_->globals.end() ? nullptr : &it->second;
 }
 
 std::string VM::namespaceHint(const std::string& name) const {
@@ -956,8 +1013,9 @@ std::string VM::namespaceHint(const std::string& name) const {
   // Seeds are visited in sorted order so the suggestion is deterministic: the
   // globals table is an unordered_map, and two tables holding the same member
   // must not make the message depend on hash order.
+  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
   std::vector<std::string> roots;
-  for (const auto& entry : globals_) {
+  for (const auto& entry : shared_->globals) {
     // Hidden globals (`$module$...`, `$imp$...` and the `$`-helpers) are not
     // reachable from source, so they are never a useful suggestion.
     if (!entry.first.empty() && entry.first[0] == '$') continue;
@@ -965,7 +1023,7 @@ std::string VM::namespaceHint(const std::string& name) const {
   }
   std::sort(roots.begin(), roots.end());
   for (const std::string& root : roots) {
-    const Map* map = &globals_.at(root).map();
+    const Map* map = &shared_->globals.at(root).map();
     if (visited.insert(map).second) queue.push_back({map, root, 1});
   }
   for (std::size_t i = 0; i < queue.size(); ++i) {
@@ -982,3 +1040,47 @@ std::string VM::namespaceHint(const std::string& name) const {
   }
   return "";
 }
+
+// ------------------------------------------------------------------- threads
+
+std::int64_t VM::threadStart(const Value& callee, std::vector<Value> args) {
+  if (!callee.isFunc()) {
+    fail(std::string("threadStart() expects a function, got '") + callee.typeName() + "'");
+  }
+  std::shared_ptr<VM> child = fork();
+  return threads_->start([child, callee, args = std::move(args)]() mutable {
+    return child->call(callee, std::move(args), 0, 0);
+  });
+}
+
+Value VM::threadJoin(std::int64_t id) { return threads_->join(id); }
+
+bool VM::threadIsAlive(std::int64_t id) { return threads_->isAlive(id); }
+
+void VM::threadYield() { std::this_thread::yield(); }
+
+void VM::threadSleep(std::int64_t ms) {
+  if (ms <= 0) {
+    std::this_thread::yield();
+    return;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+std::int64_t VM::threadCurrentId() {
+  return static_cast<std::int64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+}
+
+std::int64_t VM::mutexCreate() { return threads_->createMutex(); }
+
+void VM::mutexLock(std::int64_t id) { threads_->lockMutex(id); }
+
+void VM::mutexUnlock(std::int64_t id) { threads_->unlockMutex(id); }
+
+std::int64_t VM::channelCreate(std::int64_t capacity) { return threads_->createChannel(capacity); }
+
+void VM::channelSend(std::int64_t id, Value value) { threads_->sendChannel(id, std::move(value)); }
+
+Value VM::channelReceive(std::int64_t id) { return threads_->receiveChannel(id); }
+
+void VM::channelClose(std::int64_t id) { threads_->closeChannel(id); }

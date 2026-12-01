@@ -343,8 +343,8 @@ namespace {
 // Objects whose last strong reference just dropped and that are waiting to be
 // destroyed. The list is intrusive (through `RefCounted::destroyNext`), so
 // deferring a destruction costs no allocation and cannot throw.
-RefCounted* pendingDestruction = nullptr;
-bool destroying = false;
+thread_local RefCounted* pendingDestruction = nullptr;
+thread_local bool destroying = false;
 
 }  // namespace
 
@@ -495,7 +495,9 @@ std::shared_ptr<void> pinObject(GcNode& node) {
                                [](void* p) { delete static_cast<Ref<T>*>(p); });
 }
 
-std::size_t arrayRefCount(const GcNode& node) { return static_cast<const Array&>(node).refs; }
+std::size_t arrayRefCount(const GcNode& node) {
+  return static_cast<const Array&>(node).refs.load(std::memory_order_relaxed);
+}
 
 void arrayVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   for (const Value& item : static_cast<const Array&>(node).items) gcVisit(item, visitor, context);
@@ -503,7 +505,9 @@ void arrayVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
 
 void arrayClear(GcNode& node) { std::vector<Value>().swap(static_cast<Array&>(node).items); }
 
-std::size_t mapRefCount(const GcNode& node) { return static_cast<const Map&>(node).refs; }
+std::size_t mapRefCount(const GcNode& node) {
+  return static_cast<const Map&>(node).refs.load(std::memory_order_relaxed);
+}
 
 void mapVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   const Map& map = static_cast<const Map&>(node);
@@ -519,7 +523,9 @@ void mapClear(GcNode& node) {
   map.methods = MapPtr();
 }
 
-std::size_t functionRefCount(const GcNode& node) { return static_cast<const Function&>(node).refs; }
+std::size_t functionRefCount(const GcNode& node) {
+  return static_cast<const Function&>(node).refs.load(std::memory_order_relaxed);
+}
 
 // A function owns the cells it captured and the objects its native captured
 // state keeps alive. Anything it owns that this does not report looks like a
@@ -543,7 +549,9 @@ void functionClear(GcNode& node) {
   function.capturedGcNodes.clear();
 }
 
-std::size_t cellRefCount(const GcNode& node) { return static_cast<const Cell&>(node).refs; }
+std::size_t cellRefCount(const GcNode& node) {
+  return static_cast<const Cell&>(node).refs.load(std::memory_order_relaxed);
+}
 
 void cellVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   gcVisit(static_cast<const Cell&>(node).value, visitor, context);
