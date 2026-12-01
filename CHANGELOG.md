@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
+  with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
+  client connects without repeating the table. Both take URL text or a map
+  `parse` returned, the explicit port wins over the default, an IPv6 host is
+  bracketed only when a port follows (so the text feeds
+  `std.net.splitHostPort`) and a URL with no host yields `nil`. The table
+  itself lives in `std.net.defaultPort`, so `std.url` imports `std.net` one way;
+  `std.net` imports nothing, so the pair cannot cycle. Covered by
+  `tests/75_std_url.oskl` and the VM/AOT/WASM fixture
+  `tests/native_build_url.oskl`.
 - **`std.net`, the network address module.** IPv4 as an `int` in
   `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
   IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,

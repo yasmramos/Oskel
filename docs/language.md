@@ -3669,6 +3669,7 @@ input again. An IPv6 host keeps its brackets (`"[::1]"`).
 | `parseQuery` / `parseQueryMap` / `parseQueryAll` | The decoded `{name, value}` pairs, a last-value map, or a map of arrays. |
 | `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction. |
 | `origin(url)` / `isAbsolute(text)` | The scheme/authority part, and the scheme test. |
+| `defaultPort(url)` / `hostPort(url)` | The explicit port or the scheme's default, and the `host:port` text. |
 
 ```oskl
 import std.url.*;
@@ -3677,11 +3678,18 @@ let base = "http://a/b/c/d;p?q";
 print(resolve(base, "../g"));       // http://a/b/g
 print(parseQueryMap("a=1&b=hello+world")); // {"a": "1", "b": "hello world"}
 print(encodeComponent("a b/é"));    // a%20b%2F%C3%A9
+print(hostPort("https://example.com/a")); // example.com:443
 ```
+
+`defaultPort`/`hostPort` take URL text or a map `parse` returned, and the
+explicit port wins over the scheme's default. An IPv6 host is bracketed only
+when a port follows, so `hostPort` feeds `std.net.splitHostPort` directly; a URL
+with no host (a `mailto:` or a relative reference) yields `nil`.
 
 A malformed authority (a non-numeric port, a port above 65535, an unterminated
 IPv6 address) is reported by `tryParse` and raises in `parse`. The module is
-plain Oskel over indexing, slicing, `split`/`join` and `std.bytes`.
+plain Oskel over indexing, slicing, `split`/`join`, `std.bytes` and `std.net`
+(which owns the address text and the default-port table).
 
 ### 12.23 Command-line arguments
 
@@ -3932,10 +3940,10 @@ names the same address; `parseIPv6` accepts both spellings. `hostCount` treats
 `/31` and `/32` as having no usable host, which is the classic definition and
 not RFC 3021's point-to-point special case.
 
-`std.url` (§12.22) keeps a URL as a map and owns the RFC 3986 half;
-`defaultPort` is the bridge, so a URL with no explicit port can be completed
-with the scheme's default. The module is pure Oskel over arrays, strings,
-loops, closures and the arithmetic/bitwise operators, so the VM,
+`std.url` (§12.22) keeps a URL as a map and owns the RFC 3986 half; its
+`defaultPort`/`hostPort` are the bridge, so a URL with no explicit port is
+completed with the scheme's default here. The module is pure Oskel over arrays,
+strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
 ---

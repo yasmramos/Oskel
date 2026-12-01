@@ -27,6 +27,7 @@
 // development VM, under `oskel build` and on WebAssembly.
 
 import std.bytes as _bytes;
+import std.net as _net;
 
 // --- character helpers ------------------------------------------------------
 
@@ -657,4 +658,62 @@ fn origin(url) {
 @MustUse
 fn isAbsolute(text) {
   return parse(text).scheme != nil;
+}
+
+// --- host and port ----------------------------------------------------------
+
+// The parsed form of `url`, which may be URL text or a map `parse` returned.
+@MustUse
+fn _asMap(url) {
+  if (type(url) == "map") {
+    return url;
+  }
+  return parse(url);
+}
+
+// The port a URL connects to: the explicit one, or the scheme's default.
+@MustUse
+fn _effectivePort(u) {
+  if (u.port != nil) {
+    return u.port;
+  }
+  return _net.defaultPort(u.scheme);
+}
+
+// The port the URL connects to, with the scheme's default applied, or nil when
+// the URL carries neither. `url` is URL text or a parsed map; the default table
+// lives in `std.net.defaultPort`.
+//
+//   defaultPort("https://example.com/a")     -> 443
+//   defaultPort("http://example.com:8080/a") -> 8080
+//   defaultPort(parse("ftp://x/"))           -> 21
+//   defaultPort("/relative")                 -> nil
+@MustUse
+fn defaultPort(url) {
+  return _effectivePort(_asMap(url));
+}
+
+// The `host:port` text of the URL, with the scheme's default port applied, or
+// nil when it has no host. An IPv6 host is bracketed only when a port follows,
+// so the result feeds `std.net.splitHostPort`. `url` is URL text or a parsed
+// map.
+//
+//   hostPort("https://example.com/a")     -> "example.com:443"
+//   hostPort("http://example.com:8080/a") -> "example.com:8080"
+//   hostPort("http://[::1]/x")            -> "[::1]:80"
+//   hostPort("mailto:a@b")                -> nil
+@MustUse
+fn hostPort(url) {
+  let u = _asMap(url);
+  if (u.host == nil) {
+    return nil;
+  }
+  var host = str(u.host);
+  if (host == "") {
+    return nil;
+  }
+  if (host[0] == "[" && host[len(host) - 1] == "]") {
+    host = host[1:len(host) - 1];
+  }
+  return _net.joinHostPort(host, _effectivePort(u));
 }

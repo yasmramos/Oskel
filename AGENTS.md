@@ -1525,8 +1525,9 @@ and a feature that works only in AOT is a bug. Concretely:
   groups, CIDR, `host:port`, RFC 1918 classification and `defaultPort` -- and
   deliberately carries no socket, DNS or HTTP/TLS (BACKLOG §6 item 40): a socket
   is `extern "C"`, hosted only, and could not be tested against the real
-  network in CI. `std.url` owns the RFC 3986 half and stays separate, so the two
-  compose instead of one growing the other's tables. The fixture
+  network in CI. `std.url` owns the RFC 3986 half and imports `std.net` one way
+  for its `hostPort`/`defaultPort` bridge (a reverse import would be a cycle),
+  so the two compose instead of one growing the other's tables. The fixture
   (`tests/native_build_net.oskl`) rides the `std_module` foreach in
   `CMakeLists.txt`, which registers it for AOT and WebAssembly in one place.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
