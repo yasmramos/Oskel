@@ -596,11 +596,12 @@ int runHostedLinkCommand(const std::string &command) {
 #endif
 }
 
-struct UiRequirements {
+struct HostRequirements {
   bool sdl = false;
   bool skia = false;
+  bool sockets = false;
 
-  bool any() const { return sdl || skia; }
+  bool anyUi() const { return sdl || skia; }
 
   // The requirement bitset a `.oskc` header records. The mapping lives here so
   // the writer and the reader cannot disagree about which bit means what.
@@ -608,13 +609,15 @@ struct UiRequirements {
     std::uint32_t value = 0;
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
+    if (sockets) value |= kOskcNeedsSockets;
     return value;
   }
 
-  static UiRequirements fromBits(std::uint32_t value) {
-    UiRequirements needs;
+  static HostRequirements fromBits(std::uint32_t value) {
+    HostRequirements needs;
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
+    needs.sockets = (value & kOskcNeedsSockets) != 0;
     return needs;
   }
 };
@@ -625,10 +628,10 @@ struct UiRequirements {
 // every module it loaded, including the nested ones, so that is the signal.
 // `std.internal.sdl` needs only SDL3; the Skia modules need the shim, and the
 // window one needs both.
-UiRequirements uiRequirements(const std::vector<std::string> &modulePaths,
-                             const Bytecode &root) {
-  UiRequirements needs;
-  for (const std::string &path : modulePaths) {
+HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
+                                  const Bytecode& root) {
+  HostRequirements needs;
+  for (const std::string& path : modulePaths) {
     const std::string generic = std::filesystem::path(path).generic_string();
     auto isModule = [&generic](const char *name) {
       const std::string dotted = name;
@@ -638,6 +641,7 @@ UiRequirements uiRequirements(const std::vector<std::string> &modulePaths,
              generic.compare(generic.size() - suffix.size(), suffix.size(),
                              suffix) == 0;
     };
+    if (isModule("std.internal.net")) needs.sockets = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
     if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
       needs.skia = true;
@@ -665,7 +669,25 @@ UiRequirements uiRequirements(const std::vector<std::string> &modulePaths,
   return needs;
 }
 
-void appendUnique(std::vector<std::string> &values, const std::string &value) {
+// Empty when `target`/`mode` can host `std.internal.net`, otherwise the
+// diagnostic. The module binds the POSIX socket surface, so the hosted Linux
+// and macOS images are the only destinations: Windows needs Winsock
+// (`WSAStartup`, `closesocket`, a 64-bit `SOCKET`), which is BACKLOG §6 item
+// 40, and WebAssembly has no socket import at all.
+std::string socketSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.internal.net is unavailable on WebAssembly; sockets need a host";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.internal.net requires a hosted binary; add '--mode hosted'";
+  }
+  if (target.os == Os::Windows) {
+    return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
+  }
+  return {};
+}
+
+void appendUnique(std::vector<std::string>& values, const std::string& value) {
   for (const std::string &existing : values) {
     if (existing == value) return;
   }
@@ -827,17 +849,27 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
 int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
                     LinkMode mode, Linker linker, bool emitObject, bool autoHostedForUi,
-                    bool sourcePositions, const UiRequirements& ui,
+                    bool sourcePositions, const HostRequirements& host,
                     const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
                     const std::vector<std::string>& linkObjects, const std::string& tool,
                     const std::string& sourceName) {
   std::vector<std::uint8_t> image;
-  const bool usesUi = ui.any() && !isWasmTarget(target);
+  const bool usesUi = host.anyUi() && !isWasmTarget(target);
   std::vector<std::string> effectiveLinkLibs = linkLibs;
   std::vector<std::string> effectiveLibraryPaths = libraryPaths;
   std::vector<std::string> runPaths;
   try {
+    // `std.internal.net` is `extern "C"` over the host C library, so a
+    // destination that cannot host it says so once, by name, instead of
+    // failing on whichever libc symbol the lowerer reaches first ("symbol
+    // 'close' cannot be resolved"), which reads like a typo. The mode is not
+    // switched automatically: a socket program is a host program, and the
+    // caller says so with `--mode hosted`.
+    if (host.sockets) {
+      const std::string reason = socketSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
     if (usesUi) {
       if (autoHostedForUi && mode == LinkMode::Freestanding) mode = LinkMode::Hosted;
       if (mode != LinkMode::Hosted) {
@@ -850,13 +882,13 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
             "std.ui requires the host C linker; remove '--linker own'");
       }
       const std::string sdl =
-          ui.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
+          host.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
       const std::string shim =
-          ui.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
-      if ((ui.sdl && sdl.empty()) || (ui.skia && shim.empty())) {
+          host.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
+      if ((host.sdl && sdl.empty()) || (host.skia && shim.empty())) {
         const std::string required =
-            ui.sdl && ui.skia ? "SDL3 and skia_shim"
-                              : (ui.sdl ? "SDL3" : "skia_shim");
+            host.sdl && host.skia ? "SDL3 and skia_shim"
+                                  : (host.sdl ? "SDL3" : "skia_shim");
         throw LoweringError(
             "std.ui is installed without its native runtime; reinstall Oskel "
             "with UI support or set OSKEL_UI_LIBDIR to the directory that "
@@ -1047,7 +1079,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   }
 
   return emitNativeImage(bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
-                         sourcePositions, uiRequirements(compiler.loadedModulePaths(), bytecode),
+                         sourcePositions, hostRequirements(compiler.loadedModulePaths(), bytecode),
                          linkLibs, libraryPaths, linkObjects, tool, name);
 }
 
@@ -1128,7 +1160,7 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool))
     return 66;
   return emitNativeImage(chunk, output, target, mode, linker, emitObject,
-                         /*autoHostedForUi=*/true, sourcePositions, UiRequirements::fromBits(needs),
+                         /*autoHostedForUi=*/true, sourcePositions, HostRequirements::fromBits(needs),
                          linkLibs, libraryPaths, linkObjects, tool, path);
 }
 
@@ -1197,7 +1229,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   std::vector<std::uint8_t> image;
   try {
     image = writeBytecodeImage(
-        bytecode, uiRequirements(compiler.loadedModulePaths(), bytecode).bits());
+        bytecode, hostRequirements(compiler.loadedModulePaths(), bytecode).bits());
   } catch (const BytecodeIoError &error) {
     std::string message = tool + ": " + error.what() + "\n";
     platformPosix().writeErr(message.data(), message.size());

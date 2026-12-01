@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **Dedicated refusals for `std.internal.net`.** The socket binding is
+  `extern "C"` over the host C library, so the compiler now records it as a
+  *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
+  `.oskc` header) and a destination that cannot carry it says so by module
+  name: `--mode freestanding` reports "std.internal.net requires a hosted
+  binary; add '--mode hosted'", WebAssembly reports "is unavailable on
+  WebAssembly; sockets need a host", and Windows reports "has no Windows binding
+  yet (Winsock is BACKLOG 6 item 40)". All three exit 65 and write no binary,
+  where the build used to fail on whichever libc symbol the lowerer reached
+  first ("symbol 'close' cannot be resolved"), which read like a typo. The mode
+  is not switched automatically, and the `.oskc` path applies the same gate.
+  Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
+  `oskelc.oskc_net_requirement`.
 - **`std.ui.Slider`.** A horizontal integer slider built on the shared
   `Component` base. `Slider(min, max, value, onChange)` clamps the initial value
   to the range, a click or drag maps the pointer to a value and calls
