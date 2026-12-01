@@ -1307,6 +1307,65 @@ class List extends Component implements Interactive {
   }
 }
 
+// A vertical action menu. Hovering or moving with the arrow keys highlights a
+// row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
+// `List`, the highlight is not a persistent selection: it follows the pointer
+// and the keyboard, and only activation calls back.
+class Menu extends List {
+  fn init(items: array, onSelect: function) {
+    super(items, -1, onSelect);
+  }
+
+  fn withMenuStyle(background: int, activeBackground: int, color: int,
+                   activeColor: int) {
+    self.background = background;
+    self.selectedBackground = activeBackground;
+    self.hoverBackground = activeBackground;
+    self.color = color;
+    self.selectedColor = activeColor;
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let index = self._rowAt(x, y);
+    if (self.selected != index) {
+      self.selected = index;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The highlight is the menu's active row; changing it never runs the action.
+  fn select(index: int): bool {
+    if (len(self.items) == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= len(self.items)) {
+      next = len(self.items) - 1;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    self.selected = next;
+    return true;
+  }
+
+  fn activate(): bool {
+    if (self.selected < 0 || self.selected >= len(self.items)) {
+      return false;
+    }
+    if (self.onSelect != nil) {
+      self.onSelect(self.selected);
+    }
+    return true;
+  }
+}
+
 // A single-line text input. The value is edited at `caret`; `onChange` sees the
 // new value after every edit and `onSubmit` runs on Return. A TextField takes
 // focus from Tab or a click, and the window loop feeds it SDL text input.
@@ -1529,7 +1588,7 @@ fn _contains(node, x, y) {
 fn _collectFocusable(node, out) {
   let kind = type(node);
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Slider" || kind == "List") {
+      kind == "Slider" || kind == "List" || kind == "Menu") {
     out[len(out)] = node;
     return;
   }
@@ -1576,7 +1635,7 @@ fn _focusHit(root, x, y): bool {
     return false;
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Slider" && kind != "List") {
+      kind != "Slider" && kind != "List" && kind != "Menu") {
     return clearFocus(root);
   }
   var list = [];
@@ -1694,17 +1753,17 @@ fn commands(root) {
   return out;
 }
 
-// The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`
-// or `List`) under `(x, y)`, or nil.
+// The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`,
+// `List` or `Menu`) under `(x, y)`, or nil.
 @MustUse
 fn hitTest(root, x, y) {
   return root.hitTest(x, y);
 }
 
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
-// through `Button`, `Checkbox`, `TextField`, `Slider` and `List` in tree order;
-// `activateFocused` runs the focused widget's action. The window loop maps Tab,
-// Return and Space to these, and a headless caller can drive the same state
+// through `Button`, `Checkbox`, `TextField`, `Slider`, `List` and `Menu` in tree
+// order; `activateFocused` runs the focused widget's action. The window loop maps
+// Tab, Return and Space to these, and a headless caller can drive the same state
 // directly.
 @MustUse
 fn focusNext(root) {
@@ -1829,7 +1888,7 @@ fn adjustFocused(root, delta): bool {
     return false;
   }
   let kind = type(node);
-  if (kind != "Slider" && kind != "List") {
+  if (kind != "Slider" && kind != "List" && kind != "Menu") {
     return false;
   }
   return node.adjust(delta);

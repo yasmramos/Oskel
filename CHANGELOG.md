@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
+  base. `Menu(items, onSelect)` highlights the hovered row and moves the
+  highlight with the arrow keys while focused; a click, Return or Space runs
+  `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection
+  and only activation calls back. `withRowHeight`, `withSize` and
+  `withMenuStyle` adjust the geometry and colours. It reuses `List`'s layout and
+  hit testing, so it works inside a `Scroll` and runs unchanged on the VM,
+  `oskel build` and WebAssembly; the window loop now maps Up/Down to
+  `adjustFocused`, which also wires the keyboard path for `List`. Covered by
+  `tests/native_build_ui.oskl` and `tests/cxxbind/skia_ui_test.oskl`.
 - **`std.http.client`, the transport half of HTTP.** `std.http` builds and
   parses messages; this module moves them over a TCP connection:
   `open(host, port)` (a refused connection is a `{fd, error}` value, not a
