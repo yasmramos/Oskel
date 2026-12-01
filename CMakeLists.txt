@@ -967,6 +967,21 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  # --- Hosted POSIX TCP sockets (`std/internal/net.oskl`) ---
+  # The binding is `extern "C"` over libc, so the hosted AOT image needs a C
+  # toolchain. The loopback fixture needs no external network and no thread.
+  # Windows has no binding yet; the VM fixture skips there.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_net_sockets
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_net_sockets"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_net_sockets.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
+  endif()
+
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
   # The generated module and the public wrapper compile on every platform; the
   # runtime tests need the development engine linked against SQLite3.
@@ -3071,6 +3086,12 @@ if(BUILD_TESTING)
     if(name STREQUAL "native_build_extern_variadic_mixed")
       continue()
     endif()
+    # `std.internal.net` is a hosted POSIX binding. The Windows VM resolves
+    # every `extern "C"` symbol when the module loads, so the fixture cannot
+    # even reach its platform guard; the hosted parity test is POSIX-only too.
+    if(name STREQUAL "71_net_sockets" AND WIN32)
+      continue()
+    endif()
     # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it
     # seeds a trap); `asm_bad_mnemonic` and `asm_frame` are `oskel build`
     # rejection fixtures. All three are driven by their own runners.
@@ -3163,6 +3184,13 @@ if(BUILD_TESTING)
     endif()
     oskel_add_script_test("oskel.${name}" "${script}")
   endforeach()
+
+  # A blocking loopback test must fail, not hang, when a platform refuses a
+  # socket call. The hosted parity test has the same cap. Windows does not
+  # register the fixture at all (the POSIX binding is not available there).
+  if(NOT WIN32)
+    set_tests_properties(oskel.71_net_sockets PROPERTIES TIMEOUT 60)
+  endif()
 
   # --- Script arguments (`args()`) ---
   # `args()` is the arguments that follow the script name, not the script name
