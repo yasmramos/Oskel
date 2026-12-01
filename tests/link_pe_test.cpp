@@ -77,21 +77,6 @@ std::size_t findSection(const std::vector<std::uint8_t>& pe, const char* name) {
 }
 
 
-std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
-  std::vector<std::uint8_t> object(20 + 40 + 4, 0);
-  object[0] = 0x64;  // AMD64
-  object[1] = 0x86;
-  object[2] = 1;     // one section
-  std::memcpy(object.data() + 20, sectionName,
-              std::min<std::size_t>(std::strlen(sectionName), 8));
-  object[20 + 16] = 4;   // raw size
-  object[20 + 20] = 60;  // raw offset
-  object[20 + 36] = 0x40;  // read/write initialized data
-  object[20 + 38] = 0x00;
-  object[20 + 39] = 0xC0;
-  return object;
-}
-
 std::vector<std::uint8_t> buildCoffWithPdata() {
   std::vector<std::uint8_t> object(20 + 80 + 4 + 12 + 18 + 4, 0);
   object[0] = 0x64;  // AMD64
