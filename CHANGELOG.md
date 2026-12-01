@@ -81,6 +81,14 @@ may change between minor versions.
   covered by `tests/native_build_ui.oskl` on the VM and AOT and by
   `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
   colours.
+- **UI `Component` base class.** Every `std.ui` widget now extends
+  `Component`, which owns the frame, the `hover`/`pressed`/`focus` state and
+  the no-op layout, hit-test and pointer defaults. A subclass overrides only
+  its measurement, drawing and child traversal, so a new widget no longer
+  repeats the same fields and helpers. The base stays display-list only: it
+  never paints, listens for events or knows a backend. `Widget` remains the
+  compile-time contract and `Interactive` is unchanged. Covered by
+  `tests/native_build_ui.oskl` on the VM and AOT.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line

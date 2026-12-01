@@ -21,6 +21,37 @@ assertEq(type(root.child), "Column");
 assertEq(type(root.child.children[0]), "Text");
 assertEq(type(root.child.children[1]), "Button");
 
+// A non-interactive widget overrides hitTest to nil, so the inherited pointer
+// helpers stay inert.
+let label = root.child.children[0];
+assert(label.hitTest(10, 10) == nil);
+assert(!label.setHover(10, 10));
+assert(!label.setPressed(10, 10));
+
+// Every widget extends the shared Component base, which owns bounds and
+// pointer state. A bare Component is a valid, invisible widget.
+let component: ui.Component = root.child.children[1];
+assertEq(type(component), "Button");
+let base = ui.Component();
+assertEq(type(base), "Component");
+assertEq(base.measure(10, (text, size) => len(text) * size)[0], 0);
+base.place(1, 2, 10, 20, (text, size) => len(text) * size);
+assertEq(base.x, 1);
+assertEq(base.y, 2);
+assertEq(base.w, 10);
+assertEq(base.h, 20);
+assertEq(type(base.hitTest(2, 3)), "Component");
+assert(base.hitTest(20, 30) == nil);
+assert(base.setHover(2, 3));
+assertEq(base.hover, true);
+assert(base.setHover(20, 30));
+assertEq(base.hover, false);
+assert(base.setPressed(2, 3));
+assertEq(base.pressed, true);
+assert(base.clearPressed());
+assertEq(base.pressed, false);
+assertEq(len(ui.commands(base)), 0);
+
 let commands = ui.commands(root);
 assertEq(len(commands), 4);
 assertEq(commands[0].kind, "rect");
