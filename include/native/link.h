@@ -32,7 +32,9 @@
 // (PHASE 10.3a); relocatable COFF links are PHASE 10.3b.1; MSVC `.lib`
 // archives are handled by expandCoffArchives (PHASE 10.3b.2); short import
 // objects are rejected. A `.pdata`/`.xdata` input is loaded into the PE
-// exception directory (PHASE 10.3b.4b); a `.tls` input is still rejected.
+// exception directory and a `.tls` input's initial data drives the PE TLS
+// directory when the input defines `_tls_used` (PHASE 10.3b.4b). TLS callbacks
+// (`__xl_a`) are not built yet.
 // The macOS Mach-O container is PHASE 10.3d: it links a hosted `MH_EXECUTE`
 // from one `MH_OBJECT`, and `-r` combines several `MH_OBJECT` inputs into a new
 // `MH_OBJECT`. The executable carries its own ad-hoc code signature

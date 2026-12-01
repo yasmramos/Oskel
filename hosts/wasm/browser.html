@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Oskel WebAssembly</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; }
+  pre { background: #111; color: #eee; padding: 1rem; overflow: auto; }
+</style>
+<h1>Oskel WebAssembly</h1>
+<p>Serve this directory over HTTP, put a compiled module beside it, and open
+   <code>browser.html?module=program.wasm</code>.</p>
+<pre id="output"></pre>
+<script type="module">
+  import { runOskel } from './oskel_host.mjs';
+
+  const output = document.getElementById('output');
+  const decoder = new TextDecoder();
+  const moduleUrl = new URLSearchParams(location.search).get('module') ?? 'program.wasm';
+  const write = (fd, bytes) => {
+    output.textContent += decoder.decode(bytes);
+  };
+
+  try {
+    const response = await fetch(moduleUrl);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    const bytes = await response.arrayBuffer();
+    const code = await runOskel(bytes, { write });
+    output.textContent += `\n[exit ${code}]\n`;
+  } catch (error) {
+    output.textContent += `\n${error.stack ?? error}\n`;
+  }
+</script>

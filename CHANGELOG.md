@@ -21,6 +21,65 @@ may change between minor versions.
   `oskel build` and WebAssembly; the window loop now maps Up/Down to
   `adjustFocused`, which also wires the keyboard path for `List`. Covered by
   `tests/native_build_ui.oskl` and `tests/cxxbind/skia_ui_test.oskl`.
+- **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
+  by MSVC carries its thread-local initial data in `.tls`; it now travels in the
+  PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
+  directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
+  and the raw block come from the ordinary `ADDR64` relocations, so
+  `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
+  array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
+  `_tls_used` fields and the `.tls` bytes.
+- **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
+  `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
+  `std.math` runs on WebAssembly instead of failing when the host has no
+  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  throws the runtime error to the host, which invokes the exported
+  `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
+  tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`
+  runs in any JavaScript runtime, `hosts/wasm/browser.html` is a browser demo
+  and `hosts/wasm/wasi.mjs` maps the streams and clocks onto
+  `wasi_snapshot_preview1`. New fixtures: `build_wasm_math_builtins`,
+  `build_wasm_pcall`, `build_wasm_pcall_fatal`, `build_wasm_wasi_host` and
+  `build_wasm_pcall_wasi`.
+- **`std.thread`: real OS threads (PHASE 15.1).** `thread.start` runs a
+  closure on a new OS thread that shares the program's heap and global table;
+  there is no global interpreter lock, so two workers execute in parallel.
+  `Thread.join` returns the worker's value (or an `error` value when it raised),
+  `Mutex` serializes a critical section, and `Channel` passes values between
+  workers. The VM forks itself per worker so registers and frames are private,
+  reference counts are atomic, deferred destruction is thread-local, and the
+  cycle collector stays quiescent while workers run, reclaiming worker-created
+  cycles after the last join. `tests/87_std_thread.oskl` covers captured
+  locals, shared globals, nested workers, errors, bounded and unbounded
+  channels. The AOT backend rejects the module with a dedicated message and
+  exit 65 until PHASE 15.2 grows a thread entry.
+- **Dedicated refusals for `std.internal.net`.** The socket binding is
+  `extern "C"` over the host C library, so the compiler now records it as a
+  *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
+  `.oskc` header) and a destination that cannot carry it says so by module
+  name: `--mode freestanding` reports "std.internal.net requires a hosted
+  binary; add '--mode hosted'", WebAssembly reports "is unavailable on
+  WebAssembly; sockets need a host", and Windows reports "has no Windows binding
+  yet (Winsock is BACKLOG 6 item 40)". All three exit 65 and write no binary,
+  where the build used to fail on whichever libc symbol the lowerer reached
+  first ("symbol 'close' cannot be resolved"), which read like a typo. The mode
+  is not switched automatically, and the `.oskc` path applies the same gate.
+  Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
+  `oskelc.oskc_net_requirement`.
+- **`std.mem`: safe memory buffers (PHASE 14.1).** `Buffer(n)` owns a
+  fixed-size byte allocation, `Span` is a non-owning view returned by
+  `Buffer.slice`, and `CString` wraps a NUL-terminated value with a known
+  length. A `ByteView` trait gives both `Buffer` and `Span` the typed
+  `u8`/`i8`/`u16LE`/`u16BE`/.../`i64BE` accessors, `bytes`, `toString`, `copy`
+  and `fill`; `Buffer` adds `copyFrom`. Every accessor names its endianness and
+  every index is bounds-checked. `close` is idempotent and a byte access after
+  close is a runtime error. There is no pointer arithmetic and no
+  `Buffer.wrap(rawPtr)`: the opaque FFI handle stays the only way to reach C
+  memory, so the VM, the AOT backend and WebAssembly keep the same semantics.
+  The module is pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`,
+  `cstr`, `byteLen` and `free`; `tests/85_std_mem.oskl` covers the VM
+  (including the error paths through `pcall`), and `tests/native_build_mem.oskl`
+  is shared by the AOT and WASM parity tests.
 - **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
   object compiled by MSVC carries its unwind tables as `.pdata`/`.xdata`; they
   now travel in the PE `.rdata` and the optional header's exception directory
@@ -316,6 +375,22 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **The async drain ran the head of the queue instead of the due task.** The
+  loop asked whether *any* ready task had come due and then ran the first one,
+  so with deadlines spawned in descending order every wake-up burned a step on
+  a task that was still sleeping: four sleepers cost 39 steps against 19 in
+  spawn order. The drain now picks the first task whose deadline has passed,
+  and the running task's own deadline and descriptors reach the park window,
+  so a `sleep` inside the running task parks instead of spinning.
+  `tests/73_async_event_loop.oskl` and
+  `tests/native_build_async_event_loop.oskl` assert both orders cost the same.
+
+- **A C callback's returned pointer stays valid after the callback returns.** A
+  `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored
+  a pointer into the temporary `Value` the callback produced. The development
+  engine now retains that value in the `CallbackObj`, matching the AOT backend's
+  arena copy, so C may keep the pointer.
 
 - **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
   `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at

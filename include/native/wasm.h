@@ -16,13 +16,15 @@
 // `.wasm` container. What is reused is the value model and the contract, not the
 // encoder.
 //
-// The emitted module is self-contained except for two imports:
+// The emitted module imports the `oskel` namespace: `write`, `exit`, `fail`,
+// `time`, `clock`, `pcall` and the transcendental `pow`, `sin`, `cos`, `tan`,
+// `log` and `exp`. A browser, an edge runtime, a WASI adapter or a test harness
+// supplies them. `_start`, `memory`, `__oskel_invoke` (the `pcall` trampoline)
+// and `__oskel_alloc` (a host scratch allocator) are exported.
 //
-//   (import "oskel" "write" (func (param i32 i32 i32) (result i32)))
-//   (import "oskel" "exit"  (func (param i32)))
-//
-// A browser, an edge runtime or a test harness supplies them; that is the only
-// host surface. `memory` and `_start` are exported.
+// `hosts/wasm/oskel_host.mjs` is the portable JavaScript host;
+// `hosts/wasm/browser.html` and `hosts/wasm/wasi.mjs` are the browser and WASI
+// entry points, and `tests/run_wasm.cjs` is the Node CLI.
 //
 // The value model mirrors `native/value.h`: a value is a (tag, payload) pair of
 // i64, exactly the `AotValue` the x86-64 runtime uses, so the two backends agree
@@ -30,10 +32,10 @@
 // A value is passed and returned as two WASM values (multi-value), not boxed in
 // linear memory, so arithmetic does not allocate.
 //
-// PHASE 9.1 supports the scalar core: nil/bool/int/float/double/string, ranges,
-// every operator, control flow, globals, locals, functions, closures and the
-// portable builtins (see `wasm.cpp`). Arrays and maps are rejected at build time
-// with a dedicated message, and a builtin the runtime does not bind is a clean
-// run-time error rather than a mis-compiled program. The gap is tracked in
-// `docs/BACKLOG.md` §6.
+// The backend covers the scalar core, arrays, maps, slicing, closures,
+// variadic functions, the collection methods, `random`/`seed` and most of the
+// standard library (see `wasm.cpp` and PHASE 9 in `DEVELOPMENT.md`). A builtin
+// the runtime does not bind is a clean run-time error rather than a
+// mis-compiled program; the remaining gaps are tracked in `docs/BACKLOG.md`
+// §6 item 26.
 std::vector<std::uint8_t> lowerToWasm(const Target& target, const Bytecode& proto);

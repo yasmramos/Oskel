@@ -312,6 +312,8 @@ class ModuleBuilder {
   std::vector<std::pair<std::uint32_t, Bytes>> data;
   std::uint32_t arenaStart = 0;
   std::uint32_t memoryPages = 1;
+  std::uint32_t invokeExport = 0;
+  std::uint32_t allocExport = 0;
 
   static bool sameTypes(const std::vector<std::uint8_t>& left,
                         const std::vector<std::uint8_t>& right) {
@@ -661,13 +663,23 @@ Bytes ModuleBuilder::build() const {
 
   const std::uint32_t startIndex = importCount() + static_cast<std::uint32_t>(funcs.size() - 1);
   Bytes exportSec;
-  uleb(exportSec, 2);
+  uleb(exportSec, 2 + (invokeExport ? 1 : 0) + (allocExport ? 1 : 0));
   writeName(exportSec, "_start");
   exportSec.push_back(0x00);
   uleb(exportSec, startIndex);
   writeName(exportSec, "memory");
   exportSec.push_back(0x02);
   uleb(exportSec, 0);
+  if (invokeExport) {
+    writeName(exportSec, "__oskel_invoke");
+    exportSec.push_back(0x00);
+    uleb(exportSec, invokeExport);
+  }
+  if (allocExport) {
+    writeName(exportSec, "__oskel_alloc");
+    exportSec.push_back(0x00);
+    uleb(exportSec, allocExport);
+  }
   section(7, exportSec);
 
   Bytes elemSec;
@@ -809,10 +821,11 @@ struct Runtime {
   ModuleBuilder& m;
   StaticPool& pool;
 
-  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tValue = 0, tMethod = 0, tMember = 0,
-                tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0,
-                tFmtInt = 0, tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
-                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
+  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0, tMathUnary = 0,
+                tMathBinary = 0, tValue = 0, tMethod = 0, tMember = 0, tStart = 0, tBin = 0,
+                tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0,
+                tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0, tArraySet = 0,
+                tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
                 tToStrDepth = 0, tInvoke = 0, tBindMethod = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
@@ -820,14 +833,13 @@ struct Runtime {
   std::uint32_t methodDispatch = 0;
   std::vector<std::uint32_t> methodHelpers;
 
-  std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0,
-                clockImport = 0;
+  std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
+                pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
+                logImport = 0, expImport = 0;
 
   // Static strings the helpers and the builtins share.
-  std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0,
-                sInfinity = 0,
-                sZero = 0, sNegZero = 0, pow10Table = 0,
-                sDotDot = 0, sDotDotEq = 0, sPrefix = 0, sNewline = 0,
+  std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
+                sZero = 0, sNegZero = 0, pow10Table = 0, sDotDot = 0, sDotDotEq = 0, sNewline = 0,
                 sSpace = 0, sSpaceCloseBrace = 0, sQuote = 0, sErrorPrefix = 0;
   std::uint32_t sTypeNil = 0, sTypeBool = 0, sTypeInt = 0, sTypeFloat = 0,
                 sTypeDouble = 0, sTypeString = 0, sTypeFunction = 0,
@@ -838,6 +850,7 @@ struct Runtime {
                 sUnsupportedUnary = 0, sBadPower = 0, sNotCallable = 0;
   std::uint32_t sFnOpen = 0, sNativeOpen = 0, sAngleClose = 0, sComma = 0,
                 sCloseParen = 0;
+  std::uint32_t sKeyOk = 0, sFieldValue = 0, sKeyError = 0, sPcallFirst = 0, sLogNonPositive = 0;
   std::uint32_t sBadArity = 0, sRangeBounds = 0, sChrRange = 0, sChrSurrogate = 0, sOrdSingle = 0,
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
@@ -927,6 +940,10 @@ struct Runtime {
     tExit = m.typeFor({kI32}, {});
     tTime = m.typeFor({}, {kI64});
     tClock = m.typeFor({}, {kF64});
+    tFail = m.typeFor({kI32, kI32}, {});
+    tPcall = m.typeFor({kI32, kI32, kI32, kI32, kI32, kI32}, {kI32});
+    tMathUnary = m.typeFor({kF64}, {kF64});
+    tMathBinary = m.typeFor({kF64, kF64}, {kF64});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -967,6 +984,14 @@ struct Runtime {
     exitImport = m.addImport("oskel", "exit", tExit);
     timeImport = m.addImport("oskel", "time", tTime);
     clockImport = m.addImport("oskel", "clock", tClock);
+    failImport = m.addImport("oskel", "fail", tFail);
+    pcallImport = m.addImport("oskel", "pcall", tPcall);
+    powImport = m.addImport("oskel", "pow", tMathBinary);
+    sinImport = m.addImport("oskel", "sin", tMathUnary);
+    cosImport = m.addImport("oskel", "cos", tMathUnary);
+    tanImport = m.addImport("oskel", "tan", tMathUnary);
+    logImport = m.addImport("oskel", "log", tMathUnary);
+    expImport = m.addImport("oskel", "exp", tMathUnary);
   }
 
   void addStaticStrings() {
@@ -989,7 +1014,11 @@ struct Runtime {
     pow10Table = pool.addDoubles(powers);
     sDotDot = pool.addString("..");
     sDotDotEq = pool.addString("..=");
-    sPrefix = pool.addString("runtime error: ");
+    sKeyOk = pool.addString("ok");
+    sFieldValue = pool.addString("value");
+    sKeyError = pool.addString("error");
+    sPcallFirst = pool.addString("pcall() expects a function as its first argument");
+    sLogNonPositive = pool.addString("log() of a non-positive number");
     sNewline = pool.addString("\n");
     sSpace = pool.addString(" ");
     sSpaceCloseBrace = pool.addString(" }");
@@ -1372,19 +1401,9 @@ std::uint32_t Runtime::emitFail() {
   std::uint32_t type = m.typeFor({kI32, kI32}, {});
   std::uint32_t index = m.reserveFunction(type);
   Func f(m, index, {kI32, kI32});
-  f.i32c(2);
-  f.i32c(static_cast<std::int32_t>(sPrefix));
-  f.call(writeStr);
-  f.i32c(2);
   f.lget(0);
   f.lget(1);
-  f.call(writeImport);
-  f.drop();
-  f.i32c(2);
-  f.i32c(static_cast<std::int32_t>(sNewline));
-  f.call(writeStr);
-  f.i32c(70);
-  f.call(exitImport);
+  f.call(failImport);
   f.unreachable();
   return index;
 }
@@ -14039,6 +14058,220 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "pow" || name == "sin" || name == "cos" || name == "tan" || name == "log" ||
+      name == "exp") {
+    if (name == "pow") {
+      arity(2);
+    } else {
+      arity(1);
+    }
+    auto requireNumber = [&](int i) {
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.i64Eq();
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kFloat));
+      f.i64Eq();
+      f.i32Or();
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kDouble));
+      f.i64Eq();
+      f.i32Or();
+      f.i32Eqz();
+      f.if_();
+      emitFailStatic(f, sUnsupportedOperands);
+      f.end();
+    };
+    requireNumber(0);
+    if (name == "pow") {
+      requireNumber(1);
+      f.i64c(static_cast<std::int64_t>(kDouble));
+      toF64Arg(0);
+      toF64Arg(1);
+      f.call(powImport);
+      f.i64ReinterpretF64();
+      return index;
+    }
+    std::uint32_t value = f.addLocal(kF64);
+    toF64Arg(0);
+    f.lset(value);
+    if (name == "log") {
+      f.lget(value);
+      f.f64c(0.0);
+      f.f64Le();
+      f.if_();
+      emitFailStatic(f, sLogNonPositive);
+      f.end();
+    }
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    f.lget(value);
+    if (name == "sin") {
+      f.call(sinImport);
+    } else if (name == "cos") {
+      f.call(cosImport);
+    } else if (name == "tan") {
+      f.call(tanImport);
+    } else if (name == "log") {
+      f.call(logImport);
+    } else {
+      f.call(expImport);
+    }
+    f.i64ReinterpretF64();
+    return index;
+  }
+
+  if (name == "pcall") {
+    std::uint32_t window = f.addLocal(kI32), count = f.addLocal(kI32), i = f.addLocal(kI32),
+                  result = f.addLocal(kI32), message = f.addLocal(kI32), status = f.addLocal(kI32),
+                  map = f.addLocal(kI32), mapValue = f.addLocal(kI64), error = f.addLocal(kI32),
+                  src = f.addLocal(kI32), dst = f.addLocal(kI32), valueTag = f.addLocal(kI64),
+                  valuePayload = f.addLocal(kI64);
+    f.lget(1);
+    f.i32c(1);
+    f.i32LtS();
+    f.if_();
+    emitFailStatic(f, sPcallFirst);
+    f.end();
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kFunc));
+    f.i64Eq();
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sPcallFirst);
+    f.end();
+
+    f.lget(1);
+    f.i32c(1);
+    f.i32Sub();
+    f.lset(count);
+    f.lget(count);
+    f.i32c(16);
+    f.i32Mul();
+    f.call(alloc);
+    f.lset(window);
+    f.i32c(0);
+    f.lset(i);
+    f.block();
+    f.loop();
+    f.lget(i);
+    f.lget(count);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(0);
+    f.lget(i);
+    f.i32c(1);
+    f.i32Add();
+    f.i32c(16);
+    f.i32Mul();
+    f.i32Add();
+    f.lset(src);
+    f.lget(window);
+    f.lget(i);
+    f.i32c(16);
+    f.i32Mul();
+    f.i32Add();
+    f.lset(dst);
+    f.lget(dst);
+    f.lget(src);
+    f.i64Load(0);
+    f.i64Store(0);
+    f.lget(dst);
+    f.lget(src);
+    f.i64Load(8);
+    f.i64Store(8);
+    f.lget(i);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(i);
+    f.br(0);
+    f.end();
+    f.end();
+
+    f.i32c(24);
+    f.call(alloc);
+    f.lset(result);
+    f.i32c(1024);
+    f.call(alloc);
+    f.lset(message);
+    f.lget(window);
+    f.lget(count);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lget(result);
+    f.lget(message);
+    f.i32c(1024);
+    f.call(pcallImport);
+    f.lset(status);
+
+    f.lget(status);
+    f.i32Eqz();
+    f.if_();
+    f.lget(result);
+    f.i64Load(0);
+    f.lset(valueTag);
+    f.lget(result);
+    f.i64Load(8);
+    f.lset(valuePayload);
+    f.call(newMap);
+    f.lset(mapValue);
+    f.drop();
+    f.lget(mapValue);
+    f.i32WrapI64();
+    f.lset(map);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sKeyOk));
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(1);
+    f.call(mapSet);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sFieldValue));
+    f.lget(valueTag);
+    f.lget(valuePayload);
+    f.call(mapSet);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sKeyError));
+    f.i64c(static_cast<std::int64_t>(kNil));
+    f.i64c(0);
+    f.call(mapSet);
+    f.else_();
+    f.i32c(16);
+    f.call(alloc);
+    f.lset(error);
+    f.lget(error);
+    f.lget(message);
+    f.i64ExtendI32U();
+    f.i64Store(0);
+    f.lget(error);
+    f.i64c(0);
+    f.i64Store(8);
+    f.call(newMap);
+    f.lset(mapValue);
+    f.drop();
+    f.lget(mapValue);
+    f.i32WrapI64();
+    f.lset(map);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sKeyOk));
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(0);
+    f.call(mapSet);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sFieldValue));
+    f.i64c(static_cast<std::int64_t>(kNil));
+    f.i64c(0);
+    f.call(mapSet);
+    f.lget(map);
+    f.i32c(static_cast<std::int32_t>(sKeyError));
+    f.i64c(static_cast<std::int64_t>(kError));
+    f.lget(error);
+    f.i64ExtendI32U();
+    f.call(mapSet);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kMap));
+    f.lget(mapValue);
+    return index;
+  }
+
   if (name == "assert") {
     arityBetween(1, 2);
     argTag(0);
@@ -14942,7 +15175,8 @@ const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
       "print",     "write",     "eprint",   "len",      "type",   "str",      "$str",
       "repr",      "int",       "float",    "double",   "bool",   "chr",      "ord",
-      "floor",     "ceil",      "round",    "sqrt",     "assert", "assertEq", "panic",
+      "floor",     "ceil",      "round",    "sqrt",     "pow",    "sin",      "cos",
+      "tan",       "log",       "exp",      "pcall",    "assert", "assertEq", "panic",
       "error",     "isError",   "$isError", "$nonNull", "$range", "range",    "exit",
       "$slice",    "$setClass", "$wait",    "time",     "clock",  "platform", "arch",
       "random",    "seed",      "cstring",  "buffer",   "cstr",   "byteLen",  "loadByte",
@@ -15906,6 +16140,18 @@ std::vector<std::uint8_t> Lowering::run() {
   m.tableFuncs.push_back(rt.methodDispatch);
   for (const std::string& name : builtinOrder) m.tableFuncs.push_back(builtinFunc[name]);
   for (const Bytecode* proto : protos) m.tableFuncs.push_back(protoFunc[proto]);
+
+  // The host's `pcall` trampoline calls this wrapper, which takes the closure
+  // payload and dispatches through the table exactly like an ordinary call.
+  m.allocExport = rt.alloc;
+  m.invokeExport = m.reserveFunction(rt.tValue);
+  Func invoke(m, m.invokeExport, {kI32, kI32, kI32});
+  invoke.lget(0);
+  invoke.lget(1);
+  invoke.lget(2);
+  invoke.lget(2);
+  invoke.i32Load(0);
+  invoke.callIndirect(rt.tValue);
 
   // `_start` is reserved last, because `build()` exports the last function.
   const std::uint32_t startIndex = m.reserveFunction(rt.tStart);

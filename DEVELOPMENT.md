@@ -2299,8 +2299,13 @@ backend but none of its emission code:
   `(i32 args, i32 argc, i32 self) -> (i64, i64)`; the callee's table slot is
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
-  `oskel.time() -> i64` and `oskel.clock() -> f64`, and exports `_start`.
-  `tests/run_wasm.cjs` is the Node host that supplies them.
+  `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.pcall(...) -> i32` and the six transcendental functions (`pow`, `sin`,
+  `cos`, `tan`, `log`, `exp`). It exports `_start`, `memory`,
+  `__oskel_invoke` (the host trampoline entry) and `__oskel_alloc` (a scratch
+  allocator for a host that needs an iovec). `hosts/wasm/oskel_host.mjs` is the
+  portable host; `tests/run_wasm.cjs` is the Node CLI and `hosts/wasm/wasi.mjs`
+  maps the same surface onto `wasi_snapshot_preview1`.
 
 Supported today (PHASE 9.1): `nil`/`bool`/`int`/`float`/`double`/`string`,
 ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, prefix and
@@ -2348,21 +2353,23 @@ the host clock is what lets `std/datetime` read `time()`/`clock()`.
 
 Still open, and each reported rather than mis-compiled:
 
-- **Transcendental builtins** (`sin`, `cos`, `tan`, `log`, `exp`, ...) are not
-  bound yet; `std.math` builds and its `abs`/`min`/`max`/`clamp`/`sqrt`/`PI`/`E`
-  subset agrees with the VM, but a call to an unbound name reports the gap.
-- **`pcall`** is still VM-only, which is why `native_build_sort_methods.oskl`
-  keeps its strong-guarantee case in the AOT suite and
-  `native_build_wasm_sort_methods.oskl` covers the rest. The range method
-  error cases (`toArray(1)`, `contains()`, a non-integer `contains` operand and
-  a range too large to materialise) stay in `native_build_range_methods.oskl`
-  for the same reason; `native_build_wasm_range_methods.oskl` covers the
-  successful paths and `oskel.build_wasm_range_methods` runs it.
+- The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`) are
+  host imports, because WebAssembly has no transcendental instructions. The
+  host's `Math` must agree with the VM's libm for the values a program prints;
+  `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
+- `pcall` is a host trampoline: the builtin builds the argument window and calls
+  `oskel.pcall`, whose host invokes the exported `__oskel_invoke` inside a
+  `try`. A runtime error reaches the host through `oskel.fail`, so only the
+  tried call is unwound and the module continues. `exit()` is not caught,
+  exactly like the VM. `tests/native_build_wasm_pcall.oskl` covers the success
+  path, nested calls, the strong sort guarantee and a deep unwind;
+  `tests/native_build_wasm_pcall_fatal.oskl` pins the non-function error.
+- `input`, `args`, `memSize` and the file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
-  *declares* `native fn sin` (through `import std.math`) still builds, while a
-  call to `sin` reports the gap. The list of unbound names is
-  `supportedBuiltins()` in `src/frontend/native/wasm.cpp`.
+  *declares* `native fn input` still builds, while a call to it reports the gap.
+  The list of unbound names is the complement of `supportedBuiltins()` in
+  `src/frontend/native/wasm.cpp`.
 - A used `extern "C"` or `native fn` symbol with no builtin stub is a build
   error, the WASM counterpart of the AOT backend's message.
 - `double` printing is the shortest round-trip form the VM emits. The WASM
@@ -2383,8 +2390,11 @@ output with the VM's byte for byte. The fixture covers the scalar core, arrays,
 maps, slicing and variadics; `oskel.build_wasm_datetime`,
 `oskel.build_wasm_collections`, `oskel.build_wasm_math` and
 `oskel.build_wasm_double_format` add `std/datetime`, `std/collections`,
-`std/math` and the full-range double formatter. The tests need Node and are
-skipped where it is absent.
+`std/math` and the full-range double formatter. `oskel.build_wasm_math_builtins`,
+`oskel.build_wasm_pcall` and `oskel.build_wasm_pcall_fatal` pin the host math
+imports and the `pcall` trampoline, and `oskel.build_wasm_wasi_host` /
+`oskel.build_wasm_pcall_wasi` run the same modules through the WASI adapter.
+The tests need Node and are skipped where it is absent.
 
 ### PHASE 10 — The project's own linker 🔶 in progress
 
@@ -2479,9 +2489,11 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   read-only data (PHASE 10.3b.4b): the RUNTIME_FUNCTION array and the
   UNWIND_INFO travel in the PE `.rdata` and the exception directory (index 3)
   points at the `.pdata` RVA and size, so an MSVC-compiled C object links with
-  `oskelld`/`--link-object`. A `.tls` input is still rejected; the image defines
-  no TLS variables, so the PE TLS directory stays zero. Emitting the AOT's own
-  unwind data and TLS is a future container feature.
+  `oskelld`/`--link-object`. A `.tls` input's initial data is loaded and, when
+  the input defines `_tls_used`, the PE TLS directory (index 9) points at that
+  `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block come from the ordinary
+  `ADDR64` relocations. The TLS callback array (`__xl_a`) is not built yet.
+  Emitting the AOT's own unwind data is still a future container feature.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
@@ -2852,6 +2864,8 @@ Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
+Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; AOT rejects the module until 15.2)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3021,6 +3035,63 @@ forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 and `tests/asm_wasm_reject.cmake` pin the two engine rejections.
 `tests/asm_parse.oskl` and `tests/check/asm_*.oskl` cover the front end on
 every platform, including the ones where the x86-64 backend does not execute.
+
+### PHASE 14 — Safe memory (`std.mem`) 🔶 in progress
+
+The FFI handle is intentionally opaque: `ptr`/`cstring` cross the C boundary but
+a program never dereferences one. PHASE 14 adds the ergonomic layer without a
+new runtime type, opcode or backend path.
+
+- **14.1 (done) — `Buffer`, `Span` and `CString`.** `std/mem.oskl` is pure
+  Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
+  and `free`. `Buffer(n)` owns a fixed-size allocation, `Span` is a non-owning
+  view returned by `Buffer.slice`, and `CString` wraps a NUL-terminated value
+  with a known length. A `ByteView` trait supplies the typed 8/16/32/64-bit
+  accessors, `bytes`, `toString`, `copy` and `fill`, so `Buffer` and `Span`
+  share one surface. Every accessor names its endianness; every index is
+  bounds-checked; `close` is idempotent and a byte access after close is a
+  runtime error.
+  There is deliberately no `Buffer.wrap(rawPtr)`: the VM cannot dereference an
+  opaque token while the AOT backend can, so accepting one would diverge. A C
+  call writes into a `Buffer` the program owns (`b.ptr()`), and a C string is
+  read through `CString`/`fromCString`. The module captures its builtins at load
+  time, because a program-level global named `buffer`/`free`/`loadByte` would
+  otherwise shadow them inside the module.
+  Tests: `tests/85_std_mem.oskl` (VM, including the error paths through
+  `pcall`), `tests/native_build_mem.oskl` (the same happy-path surface on the
+  AOT and WASM backends, compared byte for byte with the VM).
+- **14.2 (future)** — `Reader`/`Writer` cursors and `f32`/`f64` accessors (the
+  latter need `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble` builtins with
+  their AOT/WASM lowering).
+- **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
+  a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
+
+### PHASE 15 — Real threads (`std.thread`) 🔶 in progress
+
+`async fn` stays the cooperative layer: one interpreter thread, tasks that
+suspend at `await`. PHASE 15 adds the Java-style layer: OS threads that share
+the heap and the global table, with no GIL.
+
+- **15.1 (done) — OS threads, shared heap, `Mutex` and `Channel`.** The VM
+  forks itself per worker (`VM::fork`): the child owns its registers, frames,
+  locals and debug stack, while the globals, values and thread manager are
+  shared. Reference counts are atomic and deferred destruction is thread-local.
+  The cycle collector stays quiescent while `runtimeThreadCount() > 0`; it
+  reclaims worker-created cycles at the first safe point after the last join.
+  `src/runtime/threading.{h,cpp}` owns the thread records, the mutex registry and
+  the channel queues. `std/thread.oskl` is a thin Oskel layer over the
+  `threadStart`/`threadJoin`/`mutex*`/`channel*` builtins. Data races on a
+  shared array/map/global remain the programmer's responsibility, as in Java;
+  the runtime guarantees ownership transfer and a safe collector, not
+  synchronization. Tests: `tests/87_std_thread.oskl` (VM).
+- **15.2 (future) — AOT thread entry.** `oskel build` rejects the thread
+  builtins with a dedicated message and exit 65 (`tests/aot/thread_requires_vm.oskl`
+  via `tests/build_error.cmake`). A hosted thread entry needs a per-thread
+  arena/global-table setup, a `pthread_create`/`CreateThread` thunk and a
+  synchronization surface in the emitted runtime; freestanding and WASM will
+  keep rejecting the module.
+- **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
+  `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 
 ## 8. File extensions and packaging
 

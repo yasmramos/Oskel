@@ -19,12 +19,33 @@ async fn sleeper(id: int, ms: int): void {
   log.push("done " + str(id));
 }
 
+// Deadline order (PHASE 11.2.6c): the drain runs the task whose deadline has
+// passed, not the head of the queue. The descending order is the one that
+// exposes the difference -- the head sleeps longest, so a head-of-queue run
+// spends a step on a task that cannot make progress -- which is why the two
+// orders must cost the same number of steps.
+async fn burst(descending: bool): int {
+  log.clear();
+  let before = __oskel_async_steps;
+  let offsets = descending ? [60, 45, 30, 15] : [15, 30, 45, 60];
+  var i = 0;
+  for ms in offsets {
+    spawn sleeper(i, ms);
+    i = i + 1;
+  }
+  await sleep(90);
+  return __oskel_async_steps - before;
+}
+
 async fn main(): void {
   let start = clock();
   let before = __oskel_async_steps;
 
   // Two sleepers plus the owner: the earliest deadline runs first, and the
-  // later one still finishes before the process does.
+  // later one still finishes before the process does. Which one finishes first
+  // is deliberately not asserted: a park that overshoots by more than the gap
+  // between the two deadlines leaves both due in one wake-up, and they then run
+  // in queue order (AGENTS.md records the same trap for the Windows tick).
   spawn sleeper(1, 40);
   spawn sleeper(2, 20);
   await sleep(80);
@@ -32,7 +53,9 @@ async fn main(): void {
   let ms = int((clock() - start) * 1000);
   assert(ms >= 70, "sleep(80) returned after " + str(ms) + "ms");
   assert(ms < 2000, "sleep(80) took " + str(ms) + "ms");
-  assertEq(log.join(","), "done 2,done 1");
+  let both = log.clone();
+  both.sort();
+  assertEq(both.join(","), "done 1,done 2");
 
   // Four wake-ups for three tasks, so a handful of steps. A spinning drain
   // loop runs tens of thousands here.
@@ -57,6 +80,14 @@ async fn main(): void {
   fsRemove("async_event_loop.tmp");
   assertEq(ready, true);
   assertEq(text, "ready");
+
+  let descendingSteps = await burst(true);
+  assertEq(log.join(","), "done 3,done 2,done 1,done 0");
+  let ascendingSteps = await burst(false);
+  assertEq(log.join(","), "done 0,done 1,done 2,done 3");
+  assert(descendingSteps <= ascendingSteps + 4,
+         "descending deadlines took " + str(descendingSteps) + " steps, ascending " +
+           str(ascendingSteps));
 
   print("async event loop ok");
 }

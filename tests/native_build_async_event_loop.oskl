@@ -3,9 +3,11 @@
 // The scheduler is the compiler's own prelude, so `sleep` and the drain loop
 // are identical in the VM and in a compiled image; what differs is the host
 // hook underneath. A freestanding or hosted Linux image parks in `poll(2)`, the
-// same call the VM's platform makes, so the step count, the wake order and the
-// wall clock agree. The fixture prints booleans rather than timings so a slow
-// machine cannot fail it, and the step bound is generous for the same reason.
+// same call the VM's platform makes, so the step count and the wall clock agree.
+// The fixture prints booleans rather than timings, and the sleeper log sorted
+// rather than in wake order, so a slow machine cannot fail it: an overshooting
+// park leaves both sleepers due in one wake-up and they then run in queue order.
+// The step bound is generous for the same reason.
 //
 // `awaitReady` is the I/O half of the same hook: a regular file is always
 // readable, so it exercises the descriptor marshalling without needing a
@@ -28,6 +30,24 @@ async fn reader(): string {
   return str(ready) + "/" + text;
 }
 
+// Deadline order (PHASE 11.2.6c): the drain runs the task whose deadline has
+// passed, not the head of the queue. The descending order is the one that
+// exposes the difference -- the head sleeps longest, so a head-of-queue run
+// spends a step on a task that cannot make progress -- which is why the two
+// orders must cost the same number of steps.
+async fn burst(descending: bool): int {
+  log.clear();
+  let before = __oskel_async_steps;
+  let offsets = descending ? [60, 45, 30, 15] : [15, 30, 45, 60];
+  var i = 0;
+  for ms in offsets {
+    spawn sleeper(i, ms);
+    i = i + 1;
+  }
+  await sleep(90);
+  return __oskel_async_steps - before;
+}
+
 async fn main(): void {
   let start = clock();
   let before = __oskel_async_steps;
@@ -36,7 +56,9 @@ async fn main(): void {
   await sleep(60);
   let ms = int((clock() - start) * 1000);
 
-  print(log.join(","));
+  let both = log.clone();
+  both.sort();
+  print(both.join(","));
   print("waited " + str(ms >= 50));
   print("parked " + str(__oskel_async_steps - before < 40));
   // The image parks in `poll(2)` on Linux, so the descriptor half is identical
@@ -46,6 +68,13 @@ async fn main(): void {
   if (platform() != "windows") {
     print("ready " + await reader());
   }
+  let descendingSteps = await burst(true);
+  let descendingOrder = log.join(",") == "done 3,done 2,done 1,done 0";
+  let ascendingSteps = await burst(false);
+  let ascendingOrder = log.join(",") == "done 0,done 1,done 2,done 3";
+  print("deadline order " + str(descendingOrder && ascendingOrder));
+  print("deadline steps " + str(descendingSteps <= ascendingSteps + 4));
+
   print("done");
 }
 

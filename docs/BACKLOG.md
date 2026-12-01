@@ -197,9 +197,29 @@ a section is a closed item.
     `std::to_chars`. What is still open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
-      complement of `supportedBuiltins()`; the transcendental `pow`, `sin`,
-      `cos`, `tan`, `log` and `exp`, plus `input`, `pcall`, `args`, `memSize`
-      and the file builtins are in that set today.
+      complement of `supportedBuiltins()`; `input`, `args`, `memSize` and the
+      file builtins are in that set today.
+    - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
+      are host imports, because WebAssembly has no such instructions. The host
+      supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
+      pins the common values where the host and the VM agree exactly.
+    - `pcall` is a host trampoline. The builtin calls `oskel.pcall`, whose host
+      invokes the exported `__oskel_invoke` inside a `try`; `oskel.fail` throws
+      the runtime error to that host, which rebuilds it as an error value. The
+      tried call unwinds, the module continues, and `exit()` still leaves the
+      process, as in the VM. `tests/native_build_wasm_pcall.oskl` covers the
+      success path, nesting, the strong sort guarantee and a deep unwind.
+    - The host surface is reusable: `hosts/wasm/oskel_host.mjs` works in any
+      JavaScript runtime, `hosts/wasm/browser.html` is a browser demo and
+      `hosts/wasm/wasi.mjs` maps the streams and clocks onto
+      `wasi_snapshot_preview1`. `oskel.build_wasm_wasi_host` and
+      `oskel.build_wasm_pcall_wasi` run the same fixtures through the adapter.
+    - `pcall` makes the shorter WASM runtime messages observable. A math
+      argument of the wrong type reports `unsupported operand types for`
+      instead of the VM's `sin() expects a number argument, got 'string'`, and
+      an out-of-range array index omits the index and length. The fixtures
+      assert `.ok` or the messages that already match; per-message parity is
+      open.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -207,8 +227,8 @@ a section is a closed item.
       CString handle, `str`/`repr` render a `cstring` as its text (quoted for
       `repr`) and every other handle as `<ptr>`, and `free` marks the handle
       released without reclaiming the arena. `tests/native_build_wasm_pointers.oskl`
-      covers the happy paths; the error paths stay in the AOT fixture because
-      `pcall` has no WASM body. A `buffer` size is bounded by the 32-bit address
+      covers the happy paths; the error paths stay in the AOT fixture until
+      their per-message parity is pinned. A `buffer` size is bounded by the 32-bit address
       space: a larger request fails with `buffer() size is too large`, and
       `alloc` reports `out of memory` on a wrapped cursor or a failed
       `memory.grow`. The VM has no such cap, so it is a WASM-only bound.
@@ -221,7 +241,9 @@ a section is a closed item.
     `tests/native_build_datetime.oskl`, `tests/native_build_collections.oskl`,
     `tests/native_build_math.oskl`,
     `tests/native_build_wasm_range_methods.oskl`,
-    `tests/native_build_wasm_pointers.oskl` and
+    `tests/native_build_wasm_pointers.oskl`,
+    `tests/native_build_wasm_math_builtins.oskl`,
+    `tests/native_build_wasm_pcall.oskl` and
     `tests/native_build_double_format.oskl` pin the supported surface against
     the VM byte for byte.
 
@@ -255,9 +277,11 @@ a section is a closed item.
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
     archives (PHASE 10.3b.2) and `args()` (PHASE 10.3b.3, `__getmainargs`) are
     done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
-    the exception directory (index 3) points at the `.pdata` RVA and size, so an
-    MSVC C object links. A `.tls` input is still rejected, and emitting the
-    AOT's own unwind data and TLS is future container work. The macOS own linker
+    the exception directory (index 3) points at the `.pdata` RVA and size, and a
+    `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
+    9), so an MSVC C object links. The TLS callback array (`__xl_a`) and
+    emitting the AOT's own unwind data remain future container work. The macOS
+    own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
@@ -428,11 +452,15 @@ a section is a closed item.
     `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
-    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
-    a resolver), non-blocking/async sockets, TLS (a crypto library the project
-    does not vendor), and the dedicated freestanding/WebAssembly rejection.
-    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    dedicated refusal landed too: the module is a recorded host requirement, so
+    `--mode freestanding`, WebAssembly and a Windows destination each report
+    their own message (exit 65, no binary) instead of an unresolved libc symbol
+    (`oskel.build_net_{freestanding,wasm,windows}_error`,
+    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
+    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
+    non-blocking/async sockets, and TLS (a crypto library the project does not
+    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
     test is still out of scope; the loopback fixture is the deterministic
     harness. `std.net` keeps the address half, so the text module never gains a
     host dependency.
@@ -739,6 +767,12 @@ git history. Item numbers are stable and never reused.
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
 - #36 — `join` is linear in AOT and WASM. (closed).
 - #37 — The WASM host harness truncated a linear-memory address above 2 GiB: the JS API passes an `i32` parameter as a *signed* number, so the `ptr` the... (closed).
+- #41 — `std.thread` (PHASE 15.1) is VM-only: the AOT backend has no thread
+  entry, shared arena/global-table setup or synchronization surface, so the
+  lowerer rejects the thread builtins with a dedicated message and exit 65.
+  PHASE 15.2 adds the hosted thread entry; freestanding and WASM keep rejecting
+  the module. The VM-side GC is quiescent while workers run, so worker-created
+  cycles are reclaimed after the last join. (open).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -765,6 +799,10 @@ git history. Item numbers are stable and never reused.
   arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
+- #21 — A callback returning a `cstring`/`ptr` stored a pointer into the
+  temporary `Value` the callback returned; C could keep it after the callback
+  returned. The development engine now retains the value in the `CallbackObj`,
+  matching the AOT arena. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 
