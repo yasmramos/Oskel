@@ -288,6 +288,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **The async drain ran the head of the queue instead of the due task.** The
+  loop asked whether *any* ready task had come due and then ran the first one,
+  so with deadlines spawned in descending order every wake-up burned a step on
+  a task that was still sleeping: four sleepers cost 39 steps against 19 in
+  spawn order. The drain now picks the first task whose deadline has passed,
+  and the running task's own deadline and descriptors reach the park window,
+  so a `sleep` inside the running task parks instead of spinning.
+  `tests/73_async_event_loop.oskl` and
+  `tests/native_build_async_event_loop.oskl` assert both orders cost the same.
+
 - **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
   `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at
   byte 0; the binding always wrote the Linux layout, so `bind` and `connect`

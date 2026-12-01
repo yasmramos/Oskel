@@ -1287,6 +1287,23 @@ it as a caveat:
   `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
   `tests/asm_frame32.oskl` pin the rejection paths.
 
+### The async drain runs by deadline, not by queue position
+
+- `__oskel_async_drain` asks `__oskel_async_due_index` which task to run: the
+  first ready task whose deadline has passed, or else the first task with
+  neither a deadline nor a descriptor (a fairness yield). It used to ask "did
+  *any* task come due" and then run the **head** of the queue, so with
+  deadlines spawned in descending order every wake-up spent a step on a task
+  that was still sleeping: 39 steps for four sleepers against 19. The two
+  spawn orders now cost the same, and
+  `tests/73_async_event_loop.oskl` / `tests/native_build_async_event_loop.oskl`
+  assert the difference (`descending <= ascending + 4`).
+- The task that called into the drain through `yield` is **not** in the ready
+  queue, so `due_index` folds its own deadline and descriptors into the park
+  window. Without that a `sleep` inside the running task spins on `clock()`
+  instead of parking: the drain would return on an empty queue and the `while`
+  in `sleep` would re-check immediately.
+
 ## The VS Code extension
 
 - `editors/vscode` holds a dependency-free extension (language id, TextMate
