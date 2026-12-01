@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelp test <filter>`.** A positional, case-sensitive substring selects
+  tests by file path or `@Test` name; a filter that matches a file path selects
+  every `@Test` in it, and a file without `@Test` is one whole-program test
+  selected by its path. The summary reports `N filtered out`, a filter that
+  matches nothing exits `0`, and `--native` filters the same way. Covered by
+  `tests/run_oskelp_case.cmake`.
 - **The benchmark suite compares against Rust, Go and Java.** The four
   programs of `benchmarks/` existed for C, CPython, Node, Lua and LuaJIT; they
   now also exist as `*.rs` (`rustc -O`), `*.go` (`go build`) and `*.java`

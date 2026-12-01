@@ -35,8 +35,8 @@ const char* kUsage =
     "  oskelp run [--native] [--target <name>] [--mode <name>] [--locked]\n"
     "             [--package <name>] [--manifest-path <file>] [-- <args>...]\n"
     "  oskelp check [--locked] [--package <name>] [--manifest-path <file>]\n"
-    "  oskelp test [--native] [--target <name>] [--mode <name>] [--locked]\n"
-    "              [--package <name>] [--manifest-path <file>]\n"
+    "  oskelp test [<filter>] [--native] [--target <name>] [--mode <name>]\n"
+    "              [--locked] [--package <name>] [--manifest-path <file>]\n"
     "  oskelp clean [--manifest-path <file>]\n"
     "  oskelp tree [--package <name>] [--manifest-path <file>]\n"
     "\n"
@@ -374,12 +374,11 @@ int commandOutdated(const std::vector<std::string>& arguments) {
 }
 
 // Parses the options shared by build/run/check/test. `allowArguments` lets
-// `run` collect the program's own arguments; every other command rejects a
-// positional argument.
-int parseProjectOptions(const std::vector<std::string>& arguments,
-                        bool allowArguments, oskelp::BuildOptions& options,
-                        std::string& manifestPath, bool& native,
-                        std::vector<std::string>& programArguments,
+// `run` collect the program's own arguments; `test` accepts one positional
+// filter, and every other command rejects a positional argument.
+int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArguments,
+                        oskelp::BuildOptions& options, std::string& manifestPath, bool& native,
+                        std::vector<std::string>& programArguments, std::string& testFilter,
                         const std::string& command) {
   native = false;
   bool afterSeparator = false;
@@ -438,6 +437,14 @@ int parseProjectOptions(const std::vector<std::string>& arguments,
       programArguments.push_back(arg);
       continue;
     }
+    if (command == "test") {
+      if (!testFilter.empty()) {
+        std::cerr << "oskelp test: a single filter is expected\n";
+        return oskelp::kUsage;
+      }
+      testFilter = arg;
+      continue;
+    }
     std::cerr << "oskelp " << command << ": unexpected argument '" << arg
               << "'\n";
     return oskelp::kUsage;
@@ -475,12 +482,12 @@ int main(int argc, char** argv) {
 
   oskelp::BuildOptions options;
   std::string manifestPath;
+  std::string testFilter;
   bool native = false;
   std::vector<std::string> programArguments;
   const bool allowArguments = command == "run";
-  int status = parseProjectOptions(arguments, allowArguments, options,
-                                   manifestPath, native, programArguments,
-                                   command);
+  int status = parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
+                                   programArguments, testFilter, command);
   if (status != oskelp::kOk) return status;
 
   if (command != "build" && command != "run" && command != "check" &&
@@ -503,7 +510,7 @@ int main(int argc, char** argv) {
     return oskelp::commandCheck(path, options, argv[0]);
   }
   if (command == "test") {
-    return oskelp::commandTest(path, options, native, argv[0]);
+    return oskelp::commandTest(path, options, native, testFilter, argv[0]);
   }
   if (command == "clean") {
     return oskelp::commandClean(path, argv[0]);

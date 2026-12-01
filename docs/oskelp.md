@@ -18,7 +18,7 @@ oskelp outdated         show the registry updates that are available
 oskelp build            compile the entry point to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
-oskelp test             run the tests under tests/
+oskelp test [<filter>]  run the tests under tests/
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
 ```
@@ -399,7 +399,7 @@ Runs `oskel -c` on the entry point, so syntax, type and import errors are
 reported without executing anything. At a virtual workspace root it checks
 every member.
 
-### `oskelp test [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
 Runs every `.oskl` file under `tests/`, recursively, in sorted order. A file
 that declares `@Test` functions is a **test module**: each function is one test,
@@ -433,6 +433,18 @@ identify a failure:
 test tests/smoke.oskl::greets ... ok
 test tests/attributes.oskl::fails ... FAILED (exit 70)
 test result: FAILED. 3 passed; 1 failed
+```
+
+`oskelp test <filter>` runs only the tests whose file path or `@Test` name
+contains `<filter>` (a case-sensitive substring), like `cargo test <filter>`. A
+filter that matches a file path selects every `@Test` in that file; a file
+without `@Test` is one whole-program test selected by its path. The summary
+reports how many tests were left out, and a filter that matches nothing exits
+`0`:
+
+```text
+test tests/smoke.oskl::greets ... ok
+test result: ok. 1 passed; 0 failed; 3 filtered out
 ```
 
 `--native` compiles each generated runner with `oskelc` and runs the binary,
@@ -527,7 +539,7 @@ identically.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
 - No build profiles. `target/<name>` is the only output.
-- No test filters, expected-failure tests or parallel test execution; a test is
-  a `@Test` function or a whole file that exits `0`.
+- No expected-failure tests or parallel test execution; a test is a `@Test`
+  function or a whole file that exits `0`.
 
 These are tracked in `docs/BACKLOG.md` §20.

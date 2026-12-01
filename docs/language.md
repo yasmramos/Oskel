@@ -2470,7 +2470,8 @@ reserved. It marks a top-level function with no parameters and a
 `void` (or omitted) return type as a test entry point for `oskelp test`. The
 function itself is ordinary code: the attribute only tells the test harness to
 call it, so it adds no opcode and works identically in the VM and in a compiled
-binary.
+binary. `oskelp test <filter>` selects a subset by file path or function name;
+a file without `@Test` is one whole-program test selected by its path.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is

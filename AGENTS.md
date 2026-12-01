@@ -84,8 +84,13 @@ it as a caveat:
   that appends `name();` to the test source, and runs one process per function
   so a panic does not hide its siblings; a file without `@Test` keeps the
   whole-program exit-0 contract. The runner is deleted after each run, the
-  native binary stays in `target/tests`. `tests/run_oskelp_case.cmake` covers
-  discovery, isolation and both engines.
+  native binary stays in `target/tests`. `oskelp test <filter>` selects a
+  subset after discovery: the filter is a case-sensitive substring of the file
+  path or the `@Test` name, a file-path match selects every function in it, and
+  a whole-program file is one test selected by its path. The summary reports
+  `N filtered out`; a filter that matches nothing exits `0`.
+  `tests/run_oskelp_case.cmake` covers discovery, isolation, filtering and both
+  engines.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -1466,8 +1471,9 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test` runs every `tests/**/*.oskl` and exits
-  101 when one fails. `tests/run_oskelp_case.cmake` drives the real binary
+  `--native` is given, and `oskelp test [<filter>]` runs
+  `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
+  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real binary
   through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
