@@ -398,6 +398,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **The Windows clock had the system timer's resolution.** `clock()` and the
+  async park read `GetTickCount64`, whose tick is 10..16 ms, so a park that was
+  meant to wake at the nearest deadline woke late, several deadlines came due at
+  once and the drain ran them in queue order: `oskel.build_binary_async_event_loop`
+  printed `deadline order false` on Windows while the VM, parked in `poll(2)`,
+  was exact. Both now read `QueryPerformanceCounter`, so the park and the
+  deadline comparison share one high-resolution tick.
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,
   so with deadlines spawned in descending order every wake-up burned a step on
