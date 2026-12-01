@@ -48,6 +48,25 @@ may change between minor versions.
   external network or thread.
 
 
+- **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
+  `clock()`: a task publishes its deadline (`sleep`) or the descriptor it is
+  waiting on before it yields, the drain loop parks the whole process in a host
+  wait hook until the earliest deadline or the first readable descriptor, and
+  then re-checks. A sleeping task therefore costs no CPU -- the step count
+  `__oskel_async_steps` shows a handful of steps where a spinning loop ran tens
+  of thousands. The hook is one compiler-private builtin, `$wait(fds,
+  timeoutMs)`, so the timer and I/O readiness are the same call, and
+  `awaitReady(f, timeoutMs)` exposes the I/O half: it waits until the descriptor
+  behind a handle is readable and reports whether it became ready. The VM parks
+  with `poll` on POSIX and `WaitForMultipleObjects` on Windows; a generated
+  image parks with `poll(2)` on Linux in both the freestanding and the hosted
+  mode, spins on its monotonic clock for the timer on Windows and bare metal
+  (where a descriptor set is a dedicated runtime error), and a WebAssembly
+  module keeps the previous `clock()` loop. Covered by
+  `tests/73_async_event_loop.oskl` on the VM and
+  `tests/native_build_async_event_loop.oskl` on the compiled binary, which also
+  drives `awaitReady` through a real file handle.
+
 - **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
   before a lambda (`async (x: int) => ...`) makes the body its own async
   context, so `await`, `spawn` and `yield` work inside it while a non-async

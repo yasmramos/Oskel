@@ -1630,6 +1630,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       // so those constructs lower to ordinary calls. `$str`, `$range` and
       // `$slice` are seeded too.
       {"$isError", rt.isErrorBuiltin},
+      {"$wait", rt.waitBuiltin},
       {"$nonNull", rt.nonNullBuiltin},
       {"$str", rt.strBuiltin},
       {"$range", rt.rangeBuiltin},

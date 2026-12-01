@@ -2608,6 +2608,25 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `std.path.join` or `std.collections.all` import already owns them.
   `tests/71_async_surface.oskl` pins the surface on the VM, the AOT binary and
   the WASM module.
+- **11.2.6c (done) — the event loop.** The drain loop no longer runs a task
+  that is not due. A step clears the running task's `deadline`/`waitFds` at
+  entry; `sleep` publishes its deadline and `awaitReady` its descriptor
+  immediately before each `yield`; `__oskel_async_ready_due` walks the *ready*
+  queue (a `yield`ed task is re-enqueued by the splitter, so the task table is
+  the wrong place to look) and answers whether anything is due; and when
+  nothing is, `drain` parks the process in `$wait(fds, timeoutMs)` with the
+  union of the descriptors and the earliest deadline, then re-checks. `$wait`
+  is one compiler-private builtin for both halves of the wait -- an empty
+  descriptor set is the timer -- and answers a bool, so the AOT backend never
+  allocates a result array inside a park. The host hook is
+  `Platform::waitReadable` in the VM and `entry.wait` in the generated image:
+  `poll(2)` on Linux in both modes, a monotonic spin for the timer on Windows
+  and bare metal (a descriptor set is a dedicated runtime error there), and
+  `false` on WASM, where the prelude's `clock()` loop keeps its old shape. The
+  step count (`__oskel_async_steps`) is the observable proof that the loop
+  parked: `tests/73_async_event_loop.oskl` bounds it, and
+  `tests/native_build_async_event_loop.oskl` runs the same scheduler under
+  `oskel build` and drives `awaitReady` through a real file handle.
 - **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
   rejects indexing, slicing, iteration and member access (read or write) on a
   `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not

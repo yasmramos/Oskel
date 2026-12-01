@@ -90,6 +90,22 @@ class Platform {
   // The current offset, or -1 when the descriptor cannot report one.
   virtual std::int64_t tell(int /*fd*/) { return -1; }
 
+  // Blocks until at least one descriptor in `fds` is readable, or `timeoutMs`
+  // elapses (-1 waits without a bound, 0 only polls). Writes the ready
+  // descriptors into `ready` and returns how many. With `count == 0` it is a
+  // plain sleep, which is the timer half of the async scheduler: nothing else
+  // can make a task ready while the scheduler is parked, so the wait and the
+  // sleep are the same call.
+  //
+  // A platform with no descriptor set returns -1 for `count > 0`, and the
+  // caller turns that into a runtime error instead of pretending every
+  // descriptor is ready. The base implementation is that "no descriptor set"
+  // case; the dev engine's platform overrides it with a real poll.
+  virtual int waitReadable(const int* /*fds*/, std::size_t count, int /*timeoutMs*/,
+                           int* /*ready*/) {
+    return count == 0 ? 0 : -1;
+  }
+
   // Filesystem operations behind `std.fs`. They are byte-oriented like the rest
   // of the contract and return false instead of throwing, so the caller can
   // turn a host failure into a runtime error that names the path. A platform

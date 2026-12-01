@@ -2215,6 +2215,19 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_surface.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 11.2.6c: the drain loop parks in the `entry.wait` handle instead of
+    # spinning on `clock()`. The fixture asserts the wake order, that the sleep
+    # really waited and that the loop ran a handful of steps rather than
+    # thousands, and it drives `awaitReady` through a real file handle -- the
+    # descriptor half of the same hook, which the binary marshals itself.
+    add_test(NAME oskel.build_binary_async_event_loop
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_async_event_loop"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_async_event_loop.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+
     # The pointer builtins (BACKLOG §6 item 25): `cstring`/`cstr`/`buffer`/
     # `byteLen`/`loadByte`/`storeByte`/`intToPtr`/`ptrToInt`/`free` are opaque
     # handles an `AotPtr` in the arena backs, so every target emits them. The

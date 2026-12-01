@@ -12,7 +12,7 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6c) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer and descriptor readiness | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
@@ -1598,13 +1598,32 @@ the future map. That closure is created once with the future, so
 `f.cancel == f.cancel` is `true` (a bound array method binds a fresh closure on
 every read instead).
 
-`sleep(ms)` is an `async fn`, not a blocking call: it yields in a loop until
-`clock()` reaches the deadline, so the other ready tasks keep running. There is
-no event loop yet, so the wait itself burns CPU; a timer that does not spin
-needs a host hook, which is a later slice. The wait is bounded by the resolution
-of `clock()`, which is the platform's: Windows counts milliseconds with a tick
+`sleep(ms)` is an `async fn`, not a blocking call: it publishes a deadline and
+yields, so the other ready tasks keep running. The scheduler's drain loop then
+parks the whole process in the host's wait hook until the earliest deadline, so
+a sleeping task costs no CPU: the wait itself is the kernel's, not a spin on
+`clock()`. One hook serves both halves of the wait -- an empty descriptor set is
+the timer, a non-empty one is I/O readiness -- which is what `awaitReady` uses:
+
+```oskel
+let f = fsOpen("data.txt", "r");
+if await awaitReady(f, 1000) {   // false when the timeout elapses first
+  let line = fsRead(f, 4096);
+}
+```
+
+`awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
+reports whether it became ready; `-1` waits without a bound. A regular file is
+always readable, so it returns at once. The wait is bounded by the resolution of
+`clock()`, which is the platform's: Windows counts milliseconds with a tick
 coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
 two short deadlines inside one tick may wake in either order.
+
+A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
+spin on their monotonic clock for the timer and report a descriptor set as a
+runtime error, and a WebAssembly module has neither a host sleep nor
+descriptors, so it keeps the prelude's `clock()` loop -- `docs/BACKLOG.md` §6
+item 32 tracks the per-target bindings.
 
 ```oskel
 async fn ticker(): void {
