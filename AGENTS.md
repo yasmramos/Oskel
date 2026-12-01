@@ -908,10 +908,11 @@ it as a caveat:
   input's initial data is loaded as read-only data and, when the input defines
   `_tls_used`, the PE TLS directory (index 9) points at that 40-byte
   `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
-  ordinary `ADDR64` relocations. The TLS callback array (`__xl_a`, the
-  `.CRT$XL*` sections) is not built yet, so a `_tls_used` that references it
-  fails as an undefined symbol; emitting the AOT's own `.pdata`/`.xdata` is
-  still future container work.
+  ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
+  concatenated in name order into the `.rdata` and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
+  resolves; emitting the AOT's own `.pdata`/`.xdata` is still future container
+  work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

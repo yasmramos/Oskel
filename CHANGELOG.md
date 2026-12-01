@@ -16,9 +16,11 @@ may change between minor versions.
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
   directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
   and the raw block come from the ordinary `ADDR64` relocations, so
-  `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
-  array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
-  `_tls_used` fields and the `.tls` bytes.
+  `oskelld`/`--link-object` accepts a thread-local C object. The `.CRT$XL*`
+  callback sections are concatenated in name order and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so `_tls_used`'s callbacks resolve.
+  `link_pe_test` pins the directory, the `_tls_used` fields, the `.tls` bytes
+  and the callback array.
 - **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
   `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
   `std.math` runs on WebAssembly instead of failing when the host has no

@@ -59,7 +59,7 @@ constexpr std::uint16_t kDllCharacteristicsNxCompat = 0x0100;
 
 constexpr std::uint32_t kStartSize = 88;
 
-enum class SectionKind { Text, Rodata, Data, Bss, Ignored };
+enum class SectionKind { Text, Rodata, Data, Bss, CrtsXl, Ignored };
 
 // A bounds-checked little-endian reader. A COFF object is untrusted input; a
 // short or lying header must be a diagnostic, not an out-of-bounds read.
@@ -216,6 +216,9 @@ SectionKind classifySection(const std::string& name) {
   // PHASE 10.3b.4b: the `.tls` initial data is copied into every thread's
   // block by the loader; it is read-only in the image.
   if (nameHasPrefix(name, ".tls")) return SectionKind::Rodata;
+  // PHASE 10.3b.4b: `.CRT$XL*` holds the TLS callback array, concatenated in
+  // name order and bounded by the linker-defined `__xl_a`/`__xl_z`.
+  if (name.compare(0, 7, ".CRT$XL") == 0) return SectionKind::CrtsXl;
   return SectionKind::Ignored;
 }
 
@@ -273,6 +276,8 @@ std::uint64_t sectionOffsetOf(const CoffObject& object, SectionKind kind) {
     case SectionKind::Rodata: return object.rodataOffset;
     case SectionKind::Data: return object.dataOffset;
     case SectionKind::Bss: return object.bssOffset;
+    case SectionKind::CrtsXl:
+      return 0;
     default: return 0;
   }
 }
@@ -324,6 +329,8 @@ void layoutObject(CoffObject& object) {
         object.bssSize = bssSize;
         break;
       }
+      case SectionKind::CrtsXl:
+        break;  // placed as one sorted block by linkHostedExecutable
       case SectionKind::Ignored:
         break;
     }
@@ -894,8 +901,27 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     bssSize = object.bssOffset + object.bssSize;
   }
 
-  const std::unordered_map<std::string, Definition> definitions =
-      buildDefinitions(objects);
+  std::vector<CoffSection*> crtsXl;
+  for (CoffObject& object : objects) {
+    for (CoffSection& section : object.sections) {
+      if (section.kind == SectionKind::CrtsXl) crtsXl.push_back(&section);
+    }
+  }
+  std::stable_sort(crtsXl.begin(), crtsXl.end(),
+                   [](const CoffSection* a, const CoffSection* b) { return a->name < b->name; });
+  const std::uint64_t crtsXlOffset = alignUp(rodataSize, 16);
+  std::uint64_t crtsXlSize = 0;
+  for (CoffSection* section : crtsXl) {
+    section->outputOffset = crtsXlOffset + crtsXlSize;
+    crtsXlSize += section->bytes.size();
+  }
+  if (!crtsXl.empty()) rodataSize = crtsXlOffset + crtsXlSize;
+
+  std::unordered_map<std::string, Definition> definitions = buildDefinitions(objects);
+  if (!crtsXl.empty()) {
+    definitions.emplace("__xl_a", Definition{crtsXlOffset, SectionKind::Rodata});
+    definitions.emplace("__xl_z", Definition{crtsXlOffset + crtsXlSize, SectionKind::Rodata});
+  }
   const auto mainDefinition = definitions.find("main");
   if (mainDefinition == definitions.end()) {
     throw LinkError("the inputs do not export 'main'");
@@ -919,6 +945,12 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     if (!object.data.empty()) {
       std::memcpy(data.data() + object.dataOffset, object.data.data(),
                   object.data.size());
+    }
+  }
+  for (const CoffSection* section : crtsXl) {
+    if (!section->bytes.empty()) {
+      std::memcpy(rodata.data() + section->outputOffset, section->bytes.data(),
+                  section->bytes.size());
     }
   }
 
@@ -1007,6 +1039,8 @@ std::vector<std::uint8_t> linkWindowsExecutable(
       case SectionKind::Rodata: return rdataRva;
       case SectionKind::Data: return dataRva;
       case SectionKind::Bss: return bssRva;
+      case SectionKind::CrtsXl:
+        return rdataRva;
       default: return 0;
     }
   };
@@ -1015,6 +1049,8 @@ std::vector<std::uint8_t> linkWindowsExecutable(
       case SectionKind::Text: return text;
       case SectionKind::Rodata: return rodata;
       case SectionKind::Data: return data;
+      case SectionKind::CrtsXl:
+        return rodata;
       default: throw LinkError("internal: relocation in an unsupported section");
     }
   };
