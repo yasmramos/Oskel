@@ -469,6 +469,21 @@ it as a caveat:
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
 
+- The AOT arena is a bump allocator with no reclamation; PHASE 14.1 hands it
+  back per frame. A proto rewinds the cursor to its entry mark on return when
+  nothing it allocates can outlive the frame: it has no
+  `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, and every `CALL` targets a
+  builtin that does not retain its arguments (`kPureBuiltins` in
+  `protoReleasesArena`). The returned value is not part of the static
+  decision -- the epilogue compares its tag against `AotTag::Double` and skips
+  the rewind for a string, array, map, closure, range, error or pointer, so a
+  `return` of a frame-built value is never freed. A new pure builtin belongs in
+  that list; a builtin that stores its argument must never be added to it, or
+  the caller frees memory the callee still holds. A proto that does not qualify
+  emits byte-for-byte the same code as before (no frame slot, no mark). What
+  the marks cannot reclaim is a value that reaches a global, a later frame or a
+  caller's array -- that needs a collector, and `tests/native_build_arena_scope.oskl`
+  pins both halves.
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -605,7 +620,12 @@ it as a caveat:
   process-lifetime: C may store the pointer (a stored callback, including an
   `atexit` handler), so freeing it when the extern call returns would break
   that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
-  contract. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
+  contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr` field of a
+  returned struct) is retained by the `CallbackObj` in `returnedValues`, because
+  C may keep the pointer after the callback returns; the AOT backend returns a
+  pointer into its arena. `tests/native_build_extern_callback_returns.oskl`
+  exercises a stored callback and a returned pointer that outlives the
+  invocation. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
   parity), `tests/native_build_extern_callback_struct.oskl` (register and
   MEMORY returns, VM parity through the preloaded helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
@@ -728,10 +748,10 @@ it as a caveat:
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
-- `tests/run_wasm.cjs` masks the three `oskel.write` parameters with `>>> 0`.
-  The JS API passes an `i32` as a *signed* number, so an address above 2 GiB
-  arrives negative and `new Uint8Array` rejects it with a `RangeError` that
-  looks like a broken module (item 37). Do not "simplify" the mask away.
+- `hosts/wasm/oskel_host.mjs` masks the three `oskel.write` parameters with
+  `>>> 0`. The JS API passes an `i32` as a *signed* number, so an address above
+  2 GiB arrives negative and `new Uint8Array` rejects it with a `RangeError`
+  that looks like a broken module (item 37). Do not "simplify" the mask away.
 - The WASM method helpers take the receiver as a parameter, not out of a bound
   closure's captured cell: `(window, argc, recvTag, recvPayload)` under its own
   type (`tMethod`), while `tValue` stays the `(window, argc, self)` shape the
@@ -880,11 +900,14 @@ it as a caveat:
   reads the same vector under `--linker cl` and the own linker.
   `oskel.build_hosted_own_windows_args` runs `args()` with an argument
   containing a space.
-- A `.pdata`/`.xdata` input is rejected in `parseCoffObject` with a dedicated
-  message: the AOT object emits no unwind data, so the PE exception directory
-  stays zero and a C++ exception must not cross an Oskel frame. A `.tls` input
-  is rejected too; the image defines no TLS variables, so the PE TLS directory
-  stays zero. Emitting `.pdata`/`.xdata` is future container work.
+- A `.pdata`/`.xdata` input is loaded by `parseCoffObject` as read-only data
+  (PHASE 10.3b.4b): the `.pdata` RUNTIME_FUNCTION array and the `.xdata`
+  UNWIND_INFO travel in the PE `.rdata`, and the optional header's exception
+  directory (index 3) points at the `.pdata` RVA and size. This is what lets a
+  C object compiled by MSVC be linked with `oskelld`/`--link-object`. A `.tls`
+  input is still rejected: the image defines no TLS variables, so the PE TLS
+  directory (index 9) stays zero. Emitting the AOT's own `.pdata`/`.xdata` and
+  TLS is future container work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
@@ -917,9 +940,21 @@ it as a caveat:
   deliberately stays x86-64-only, because `requireSupportedTarget` guards the
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
-  `oskel.time() -> i64` and `oskel.clock() -> f64`, and exports `_start`.
-  `tests/run_wasm.cjs` is the Node host that supplies all four; the tests are
-  skipped where Node is absent.
+  `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.pcall(...) -> i32` and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports
+  `_start`, `memory`, `__oskel_invoke` and `__oskel_alloc`.
+  `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
+  Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
+  `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
+- `pcall` is a host trampoline, not a WASM exception. The builtin builds the
+  argument window and calls `oskel.pcall`; the host calls `__oskel_invoke`
+  inside a `try`. A runtime error reaches it through `oskel.fail`, so only the
+  tried call unwinds; `exit()` still leaves the process. The error message is
+  written by the host into a string header in the message buffer, not as raw
+  bytes: the error value stores the header address.
+- The transcendentals are host imports because WASM has no such instructions.
+  The host's `Math` must agree with the VM's libm for values a fixture prints;
+  `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
 - The runtime helpers (`print`, `toStr`, `repr`, the operators, iteration,
   member access, the builtins) are ordinary WASM functions emitted by
   `Runtime` in the same file, not a hand-written blob. Registers are `(i64 tag,
@@ -1026,6 +1061,71 @@ it as a caveat:
   the savings are the helper bodies and the case tables, not the dispatch
   table. Removing the comparisons needs a second analysis, not a bigger
   `kEntries`.
+
+## Safe memory (`std/mem.oskl`, PHASE 14)
+
+- `std.mem` is a **library layer**, not a language type: `Buffer` owns a
+  `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
+  and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
+  token or runtime type, and no backend change; the module is pure Oskel over
+  `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen` and `free`.
+- Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
+  `ptr` token and the AOT backend can, so accepting one would make the same
+  program work under `oskel build` and fail on the VM (or diverge). FFI input
+  is an owned `Buffer` passed as an out-parameter (`b.ptr()`); FFI text is
+  copied through `CString`/`fromCString`.
+- The `ByteView` trait supplies the typed accessors to both `Buffer` and
+  `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
+  host-endian default. A 64-bit value above `2^63-1` is the corresponding
+  negative `int`; `i64LE`/`i64BE` are the same read.
+- `Buffer` owns its storage and `Span` borrows it. `close` is idempotent; a
+  byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
+  must not outlive its owner; it has no `close`.
+- The module captures the pointer builtins into `_buffer`, `_free`,
+  `_loadByte`, `_storeByte`, `_cstring`, `_cstr` and `_byteLen` at load time.
+  Builtins and program globals share one namespace, so without the capture a
+  program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
+  in the first test run). A new builtin the module uses needs the same
+  treatment.
+- Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
+  through `pcall`); `tests/native_build_mem.oskl` is shared by
+  `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
+  VM byte for byte. A new accessor needs a value in both fixtures.
+
+## Real threads (`std/thread.oskl`, PHASE 15)
+
+- `std.thread` is the **Java-style** layer: real OS threads, a shared heap and
+  a shared global table, no GIL. `async fn` remains the cooperative layer; do
+  not describe the two as the same feature.
+- `VM::fork()` creates a worker VM: registers, frames, locals and the debug
+  stack are private, while `VMShared` (globals, immutable set) and the
+  `ThreadManager` are shared. A new piece of per-execution state belongs on the
+  VM, not on `VMShared`; a new piece of program-wide state belongs on
+  `VMShared` under its recursive mutex.
+- `RefCounted::refs` is atomic and `destroyRefCounted` uses a thread-local
+  pending list. Do not turn either back into a single-threaded global: a value
+  can be released on the worker that last held it.
+- The cycle collector is **quiescent while `runtimeThreadCount() > 0`**. It has
+  no stop-the-world protocol; collecting while a worker can mutate the heap
+  would be unsafe. Worker-created cycles are reclaimed after the last join, and
+  `gcCollect`/`gcCollectIfNeeded` return early while a worker is alive. The
+  counter lives in `src/core/gc.cpp` so `oskelc` links it without the runtime.
+- Shared mutable arrays, maps and globals are the programmer's responsibility,
+  exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
+  runtime guarantees atomic ownership transfer and a safe collector, not
+  synchronization of arbitrary writes.
+- `ThreadManager` owns the thread records, the mutex registry and the channel
+  queues. `threadStart` forks the VM before starting the thread; `join` waits on
+  the record and erases it after `std::thread::join`, so a second join returns
+  an error value. A worker must not join itself, and a `Mutex` is not recursive.
+- The thread builtins are registered in `src/runtime/builtins.cpp` and listed as
+  VM-only in `tests/check_builtin_parity.cmake`; the lowerer rejects them by
+  name with a dedicated message and exit 65. Adding an AOT thread entry (PHASE
+  15.2) means seeding them in the lowerer, not just deleting the exception.
+- Tests: `tests/87_std_thread.oskl` (VM) and
+  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake` (AOT
+  rejection). The grammar check requires every new builtin in
+  `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)
 
@@ -1439,11 +1539,12 @@ it as a caveat:
   engine is self-consistent, so a builtin only the VM has is invisible to every
   other test: it runs in `oskel` and fails `oskel build` with "global 'X' is
   read but never assigned". The names that are VM-only on purpose live in a list
-  in that script and in BACKLOG §6 item 25; the check also fails when a listed
+  in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list is **empty** today: BACKLOG §6 item 25 landed the pointer, file,
-  `clock`, `args` and `std.fs.dir` builtins, so every name `addNative`
-  registers is seeded by the AOT backend on at least one target. Several names
+  The list holds the thread builtins until PHASE 15.2; every other name
+  `addNative` registers is seeded by the AOT backend on at least one target
+  (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
+  `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
   its own message: the streaming file builtins and `input` on anything but bare metal,
   `args` where the entry receives an argument vector (Linux freestanding and
@@ -1702,6 +1803,24 @@ and a feature that works only in AOT is a bug. Concretely:
   and the transport/TLS half stays BACKLOG §6 item 40; the fixture
   (`tests/native_build_http.oskl`) is registered through the same `std_module`
   foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
+- `std.internal.net` is the socket binding: `extern "C"` over the POSIX surface
+  (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+  `shutdown`/`close`) with a `sockaddr_in` assembled through the pointer
+  builtins, so no struct crosses the FFI boundary. It is hosted Linux and macOS
+  only, and the compiler says so *by module*, not by symbol: `std.internal.net`
+  is recorded as a host requirement in `cli.cpp` (and as
+  `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or WebAssembly
+  destination reports "requires a hosted binary" / "is unavailable on
+  WebAssembly" instead of whichever libc symbol the lowerer reaches first
+  ("symbol 'close' cannot be resolved"), which reads like a typo. Windows has
+  no binding yet and is rejected with its own message; `WSAStartup`,
+  `closesocket` and the 64-bit `SOCKET` are BACKLOG §6 item 40. The gate lives
+  in `emitNativeImage`, the mode is **not** switched automatically (unlike
+  `std.ui`), and the refusals are
+  `oskel.build_net_{freestanding,wasm,windows}_error`, with
+  `oskelc.oskc_net_requirement` proving the image records and applies the bit.
+  `tests/native_build_net_freestanding.oskl` is the shared input and stays out
+  of the script glob.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

@@ -26,10 +26,19 @@
 // The standard library is not registered automatically: the CLI calls
 // `registerBuiltins(vm)` explicitly, which keeps the VM linkable without the
 // AST interpreter (the bytecode test suites need only the compiler and VM).
+struct VMShared;
+class ThreadManager;
+
 class VM : public Runtime {
  public:
-  VM() { registerBuiltins(*this); }
-  explicit VM(Platform& platform) : Runtime(platform) { registerBuiltins(*this); }
+  VM();
+  explicit VM(Platform& platform);
+  ~VM() override;
+
+  // A worker VM shares this VM's globals and heap but owns its registers,
+  // frames and debug stack. The thread manager is shared too, so a worker can
+  // start another worker.
+  std::shared_ptr<VM> fork();
 
   // Runs the bytecode from the first instruction until HALT or the end.
   // Returns the value produced by a root-level RETURN (used by the REPL for
@@ -41,15 +50,13 @@ class VM : public Runtime {
   const Value* findGlobal(const std::string& name) const;
 
   // All globals, used by the REPL's `:vars` command. The map is owned by the
-  // VM and must not outlive it.
-  const std::unordered_map<std::string, Value>& globals() const { return globals_; }
+  // shared runtime and must not outlive it. The REPL is single-threaded; a
+  // worker that mutates a global while this reference is held is a data race.
+  const std::unordered_map<std::string, Value>& globals() const;
 
   // Forgets every global. The caller re-registers the standard library when
   // it wants to keep it (the REPL's `:clear`).
-  void clearGlobals() {
-    globals_.clear();
-    immutableGlobals_.clear();
-  }
+  void clearGlobals();
 
   // Number of registers reserved by the last execution.
   int registerCount() const { return static_cast<int>(registers_.size()); }
@@ -70,6 +77,20 @@ class VM : public Runtime {
   Value call(const Value& callee, std::vector<Value> args, int line, int col) override;
   void defineGlobal(const std::string& name, Value value, bool isImmutable = false) override;
 
+  std::int64_t threadStart(const Value& callee, std::vector<Value> args) override;
+  Value threadJoin(std::int64_t id) override;
+  bool threadIsAlive(std::int64_t id) override;
+  void threadYield() override;
+  void threadSleep(std::int64_t ms) override;
+  std::int64_t threadCurrentId() override;
+  std::int64_t mutexCreate() override;
+  void mutexLock(std::int64_t id) override;
+  void mutexUnlock(std::int64_t id) override;
+  std::int64_t channelCreate(std::int64_t capacity) override;
+  void channelSend(std::int64_t id, Value value) override;
+  Value channelReceive(std::int64_t id) override;
+  void channelClose(std::int64_t id) override;
+
   [[noreturn]] void raise(const std::string& message, int line, int col) const override;
 
   Value indexGet(const Value& object, const Value& index, int line, int col) override;
@@ -80,6 +101,8 @@ class VM : public Runtime {
   bool lessThan(const Value& left, const Value& right, int line, int col) override;
 
  private:
+  VM(Platform& platform, std::shared_ptr<VMShared> shared, std::shared_ptr<ThreadManager> threads);
+
   static constexpr std::size_t kNoResult = static_cast<std::size_t>(-1);
 
   // One activation record. Registers and local cells live in two stacks shared
@@ -112,13 +135,8 @@ class VM : public Runtime {
   // collision entirely: the cell cannot be clobbered and survives the shrinking
   // of the shared local windows.
   std::vector<CellPtr> scratchCells_;
-  std::unordered_map<std::string, Value> globals_;
-  // Names bound by a `let`/`const` (or a native that declared itself
-  // immutable). A `SETGLOBAL` in `GlobalWrite::Assign` mode against one of
-  // these is a runtime error, so immutability is enforced by the engine and not
-  // only by the compiler (a hand-built bytecode or a persistent REPL state
-  // cannot bypass it).
-  std::unordered_set<std::string> immutableGlobals_;
+  std::shared_ptr<VMShared> shared_;
+  std::shared_ptr<ThreadManager> threads_;
 
   // Development-engine JIT (slice 1). Disabled unless the CLI turns it on, so
   // the interpreter path is unchanged when it is off.

@@ -1,0 +1,270 @@
+// std.mem: safe Buffer/Span/CString over the opaque pointer handle.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build`
+// (tests/native_build_mem.oskl) and on WebAssembly.
+
+import std.mem;
+
+// --- allocation and byte access --------------------------------------------
+
+let b = mem.Buffer(32);
+assertEq(b.length(), 32);
+assertEq(b.isClosed(), false);
+assertEq(len(b.bytes()), 32);
+assertEq(b.u8(0), 0);
+assertEq(type(b.ptr()), "ptr");
+
+b.setU8(0, 255);
+assertEq(b.u8(0), 255);
+b.setAt(1, 7);
+assertEq(b.at(1), 7);
+
+// --- unsigned integers ------------------------------------------------------
+
+b.setU16LE(2, 0x1234);
+assertEq(b.u16LE(2), 0x1234);
+b.setU16BE(4, 0x1234);
+assertEq(b.u16BE(4), 0x1234);
+
+b.setU32LE(8, 0x89ABCDEF);
+assertEq(b.u32LE(8), 0x89ABCDEF);
+b.setU32BE(12, 0x89ABCDEF);
+assertEq(b.u32BE(12), 0x89ABCDEF);
+
+b.setU64LE(16, 0x0102030405060708);
+assertEq(b.u64LE(16), 0x0102030405060708);
+assertEq(b.u64BE(16), 0x0807060504030201);
+b.setU64BE(24, 0x0102030405060708);
+assertEq(b.u64BE(24), 0x0102030405060708);
+assertEq(b.u64LE(24), 0x0807060504030201);
+
+b.setU64LE(16, -1);
+assertEq(b.u64LE(16), -1);
+b.setU64BE(24, -1);
+assertEq(b.u64BE(24), -1);
+
+// --- signed integers --------------------------------------------------------
+
+b.setI8(0, -128);
+assertEq(b.i8(0), -128);
+b.setI8(1, 127);
+assertEq(b.i8(1), 127);
+
+b.setI16LE(2, -2);
+assertEq(b.i16LE(2), -2);
+b.setI16BE(4, -2);
+assertEq(b.i16BE(4), -2);
+
+b.setI32LE(8, -2);
+assertEq(b.i32LE(8), -2);
+b.setI32BE(12, -2);
+assertEq(b.i32BE(12), -2);
+
+b.setI64LE(16, -2);
+assertEq(b.i64LE(16), -2);
+b.setI64BE(24, -2);
+assertEq(b.i64BE(24), -2);
+
+// --- bounds and value checks ------------------------------------------------
+
+let outOfRange = pcall(() => b.at(32));
+assertEq(outOfRange.ok, false);
+assertEq(outOfRange.error.message,
+  "mem.Buffer: byte range 32..33 is outside a 32-byte buffer");
+
+let wide = pcall(() => b.u32LE(30));
+assertEq(wide.ok, false);
+assertEq(wide.error.message,
+  "mem.Buffer: byte range 30..34 is outside a 32-byte buffer");
+
+let badByte = pcall(() => b.setAt(0, 256));
+assertEq(badByte.ok, false);
+assertEq(badByte.error.message, "mem: byte must be in 0..255, got 256");
+
+let badU16 = pcall(() => b.setU16LE(0, 0x10000));
+assertEq(badU16.ok, false);
+assertEq(badU16.error.message, "mem: value 65536 is out of range for u16");
+
+let badI32 = pcall(() => b.setI32LE(0, 0x80000000));
+assertEq(badI32.ok, false);
+assertEq(badI32.error.message, "mem: value 2147483648 is out of range for i32");
+
+let badSlice = pcall(() => b.slice(5, 4));
+assertEq(badSlice.ok, false);
+assertEq(badSlice.error.message,
+  "mem.Buffer: slice 5..4 is outside a 32-byte buffer");
+
+let badSliceEnd = pcall(() => b.slice(0, 33));
+assertEq(badSliceEnd.ok, false);
+assertEq(badSliceEnd.error.message,
+  "mem.Buffer: slice 0..33 is outside a 32-byte buffer");
+
+// --- views ------------------------------------------------------------------
+
+let s = b.slice(4, 12);
+assertEq(s.length(), 8);
+assertEq(s.u32LE(0), b.u32LE(4));
+s.setU32BE(0, 0xAABBCCDD);
+assertEq(b.u32BE(4), 0xAABBCCDD);
+
+let inner = s.slice(2, 6);
+assertEq(inner.length(), 4);
+inner.fill(9);
+assertEq(b.u8(6), 9);
+
+let spanRange = pcall(() => s.at(8));
+assertEq(spanRange.ok, false);
+assertEq(spanRange.error.message,
+  "mem.Span: byte range 8..9 is outside a 8-byte span");
+
+let spanSlice = pcall(() => s.slice(4, 3));
+assertEq(spanSlice.ok, false);
+assertEq(spanSlice.error.message,
+  "mem.Span: slice 4..3 is outside a 8-byte span");
+
+// --- copies, fill and overlap ----------------------------------------------
+
+let copied = s.copy();
+assertEq(copied.bytes(), s.bytes());
+copied.setU8(0, 0);
+assertEq(copied.u8(0), 0);
+assertEq(s.u8(0), 0xAA);
+copied.close();
+
+let overlap = mem.Buffer(8);
+var i = 0;
+while (i < 8) {
+  overlap.setU8(i, i);
+  i = i + 1;
+}
+overlap.copyFrom(overlap.slice(0, 4), 2);
+assertEq([0, 1, 0, 1, 2, 3, 6, 7], overlap.bytes());
+overlap.fill(7);
+assertEq(overlap.bytes(), [7, 7, 7, 7, 7, 7, 7, 7]);
+
+let copyRange = pcall(() => overlap.copyFrom(overlap.slice(0, 4), 5));
+assertEq(copyRange.ok, false);
+assertEq(copyRange.error.message,
+  "mem.Buffer: byte range 5..9 is outside a 8-byte buffer");
+overlap.close();
+
+// --- factories --------------------------------------------------------------
+
+let text = mem.fromString("hé");
+assertEq(text.length(), 3);
+assertEq(text.bytes(), [104, 195, 169]);
+assertEq(text.toString(), "hé");
+text.close();
+
+let raw = mem.fromBytes([0, 1, 255]);
+assertEq(raw.bytes(), [0, 1, 255]);
+raw.close();
+
+let fromC = mem.fromCString(cstring("hé"));
+assertEq(fromC.bytes(), [104, 195, 169]);
+assertEq(fromC.toString(), "hé");
+fromC.close();
+
+let invalid = mem.fromBytes([255]);
+let invalidText = pcall(() => invalid.toString());
+assertEq(invalidText.ok, false);
+assertEq(invalidText.error.message,
+  "std.bytes.toString: invalid UTF-8 byte at offset 0");
+invalid.close();
+
+let negative = pcall(() => mem.Buffer(-1));
+assertEq(negative.ok, false);
+assertEq(negative.error.message, "mem.Buffer: size must not be negative");
+
+let badBytes = pcall(() => mem.fromBytes([1, 256]));
+assertEq(badBytes.ok, false);
+assertEq(badBytes.error.message,
+  "mem.fromBytes: expected an array of bytes (integers in 0..255)");
+
+// --- C strings --------------------------------------------------------------
+
+let cs = mem.CString("hé");
+assertEq(cs.length(), 3);
+assertEq(cs.bytes(), [104, 195, 169]);
+assertEq(cs.at(0), 104);
+assertEq(cs.toString(), "hé");
+assertEq(type(cs.ptr()), "cstring");
+
+let csRange = pcall(() => cs.at(3));
+assertEq(csRange.ok, false);
+assertEq(csRange.error.message,
+  "mem.CString: index 3 is outside a 3-byte string");
+
+cs.close();
+assertEq(cs.isClosed(), true);
+cs.close();
+let csClosed = pcall(() => cs.at(0));
+assertEq(csClosed.ok, false);
+assertEq(csClosed.error.message, "mem.CString: the string was closed");
+
+let owned = mem.cstringOwn(cstring("owned"));
+assertEq(owned.toString(), "owned");
+owned.close();
+
+let rawView = cstring("view");
+let view = mem.cstringView(rawView);
+assertEq(view.toString(), "view");
+view.close();
+assertEq(cstr(rawView), "view");
+
+let empty = mem.CString("");
+assertEq(empty.length(), 0);
+assertEq(empty.bytes(), []);
+assertEq(empty.toString(), "");
+empty.close();
+
+let badCString = pcall(() => mem.CString(42));
+assertEq(badCString.ok, false);
+assertEq(badCString.error.message,
+  "mem.CString: expected a string or cstring, got 'int'");
+
+let closedBuf = mem.Buffer(1);
+closedBuf.close();
+let fromClosed = pcall(() => mem.cstringFromBuffer(closedBuf));
+assertEq(fromClosed.ok, false);
+assertEq(fromClosed.error.message, "mem.Buffer: the buffer was closed");
+
+let bufText = mem.fromString("buffer");
+let fromBuffer = mem.cstringFromBuffer(bufText);
+assertEq(fromBuffer.toString(), "buffer");
+fromBuffer.close();
+bufText.close();
+
+// --- zero size and close ----------------------------------------------------
+
+let zero = mem.Buffer(0);
+assertEq(zero.length(), 0);
+assertEq(zero.bytes(), []);
+let zeroView = zero.slice(0, 0);
+assertEq(zeroView.length(), 0);
+zero.close();
+let closedZero = pcall(() => zeroView.bytes());
+assertEq(closedZero.ok, false);
+assertEq(closedZero.error.message, "mem.Buffer: the buffer was closed");
+
+assertEq(b.isClosed(), false);
+assertEq(s.isClosed(), false);
+b.close();
+assertEq(b.isClosed(), true);
+assertEq(s.isClosed(), true);
+b.close();
+
+let closed = pcall(() => b.at(0));
+assertEq(closed.ok, false);
+assertEq(closed.error.message, "mem.Buffer: the buffer was closed");
+
+let closedSpan = pcall(() => s.at(0));
+assertEq(closedSpan.ok, false);
+assertEq(closedSpan.error.message, "mem.Buffer: the buffer was closed");
+
+let closedPtr = pcall(() => b.ptr());
+assertEq(closedPtr.ok, false);
+assertEq(closedPtr.error.message, "mem.Buffer: the buffer was closed");
+
+print("std.mem ok");

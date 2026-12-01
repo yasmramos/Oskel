@@ -3,9 +3,11 @@
 // The scheduler is the compiler's own prelude, so `sleep` and the drain loop
 // are identical in the VM and in a compiled image; what differs is the host
 // hook underneath. A freestanding or hosted Linux image parks in `poll(2)`, the
-// same call the VM's platform makes, so the step count, the wake order and the
-// wall clock agree. The fixture prints booleans rather than timings so a slow
-// machine cannot fail it, and the step bound is generous for the same reason.
+// same call the VM's platform makes, so the step count and the wall clock agree.
+// The fixture prints booleans rather than timings, and the sleeper log sorted
+// rather than in wake order, so a slow machine cannot fail it: an overshooting
+// park leaves both sleepers due in one wake-up and they then run in queue order.
+// The step bound is generous for the same reason.
 //
 // `awaitReady` is the I/O half of the same hook: a regular file is always
 // readable, so it exercises the descriptor marshalling without needing a
@@ -54,7 +56,9 @@ async fn main(): void {
   await sleep(60);
   let ms = int((clock() - start) * 1000);
 
-  print(log.join(","));
+  let both = log.clone();
+  both.sort();
+  print(both.join(","));
   print("waited " + str(ms >= 50));
   print("parked " + str(__oskel_async_steps - before < 40));
   // The image parks in `poll(2)` on Linux, so the descriptor half is identical

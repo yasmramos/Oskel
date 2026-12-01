@@ -29,6 +29,11 @@ for language in languages {
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
 - `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. Async lambdas, `then`/`catch` chaining, cancellation and the `joinAll`/`allFutures`/`race` combinators are implemented; the synchronous hosted POSIX TCP foundation is `std.internal.net`, while asynchronous I/O (a real event loop) is still open. The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
 - String interpolation with `"${expression}"` and UTF-8 support.
+- **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
+  OS thread that shares the program's heap and global table, with `Mutex` and
+  `Channel` for synchronization. The VM has no global interpreter lock, so
+  workers execute in parallel; the AOT backend rejects the module until
+  PHASE 15.2 grows a thread entry.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
@@ -57,9 +62,9 @@ for language in languages {
   [Bare metal](#bare-metal-experimental).
 - **WebAssembly target (experimental)**: `oskel build --target
   wasm32-freestanding-wasm` emits a `.wasm` module that runs in a browser, an
-  edge runtime or Node. The module imports `oskel.write`, `oskel.exit`,
-  `oskel.time` and `oskel.clock`; see
-  [WebAssembly](#webassembly-experimental).
+  edge runtime or Node. The module imports the `oskel` host namespace
+  (`write`, `exit`, `fail`, `time`, `clock`, `pcall` and the transcendentals);
+  see [WebAssembly](#webassembly-experimental).
 - Diagnostics with file, line, column, code snippet and stack trace.
 
 ## Status
@@ -498,8 +503,9 @@ needs the bundled SDL3 and Skia libraries.
   CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`, and
   a freestanding image rejects the used symbols with exit 65. WASM has no
   binding.
-- WASM imports `oskel.write`, `oskel.exit`, `oskel.time` and `oskel.clock`;
-  a WASM host supplies them.
+- WASM imports the `oskel` host namespace (`write`, `exit`, `fail`, `time`,
+  `clock`, `pcall`, `pow`, `sin`, `cos`, `tan`, `log`, `exp`); a WASM host
+  supplies them. `hosts/wasm/oskel_host.mjs` is the portable host.
 
 **Parity:**
 
@@ -560,26 +566,33 @@ consume. It is a new backend behind the `Target` descriptor
 (`Target::wasm32()`), not a different compiler: the language, the type checker
 and the lowering pipeline are shared, and only the emitter differs.
 
-The module is self-contained except for four imports and one export:
+The module imports one host namespace, `oskel`:
 
 ```wat
 (import "oskel" "write" (func (param i32 i32 i32) (result i32)))  ;; fd, ptr, len
 (import "oskel" "exit"  (func (param i32)))                       ;; exit code
+(import "oskel" "fail"  (func (param i32 i32)))                   ;; runtime error
 (import "oskel" "time"  (func (result i64)))                      ;; epoch second
 (import "oskel" "clock" (func (result f64)))                      ;; monotonic second
+(import "oskel" "pcall" (func (param i32 i32 i32 i32 i32 i32) (result i32)))
+(import "oskel" "pow"   (func (param f64 f64) (result f64)))
+;; sin, cos, tan, log and exp have the same (f64) -> f64 shape.
 (export "_start" (func))
 ```
 
-A host supplies them. `tests/run_wasm.cjs` is the reference Node host:
+A host supplies them. `hosts/wasm/oskel_host.mjs` is the portable reference
+host; `tests/run_wasm.cjs` is its Node CLI:
 
 ```sh
 oskel build --target wasm32-freestanding-wasm hello.oskl -o hello.wasm
 node tests/run_wasm.cjs hello.wasm
 ```
 
-In a browser, `WebAssembly.instantiate` with an `oskel` import object whose
-`write` copies `memory.buffer[ptr .. ptr + len]` into a `Uint8Array` (or a
-`TextDecoder`) is enough; `_start` runs the program.
+`hosts/wasm/browser.html` runs the same module in a browser, and
+`hosts/wasm/wasi.mjs` implements the streams and clocks through
+`wasi_snapshot_preview1`. `pcall` is a host trampoline: the host calls the
+exported `__oskel_invoke` inside a `try`, and `fail` throws the runtime error
+back to it, so only the tried call unwinds.
 
 The value model is the AOT one — a `(tag, payload)` pair of `i64` per register —
 so tags, string layout, closure layout and the semantics of every operator
@@ -589,10 +602,11 @@ slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
-`std/terminal` and the bound half of `std.math` build and agree with the VM
-byte for byte, and `double` printing is the same shortest round-trip form. A
-builtin with no WASM body is seeded as a closure that raises a clear runtime
-error when called. The remaining gaps are listed in
+`std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
+byte (`std/thread` is VM-only until PHASE 15.2), and `double` printing is the
+same shortest round-trip form. A builtin with no WASM body is seeded as a
+closure that raises a clear runtime error when called. The remaining gaps are
+listed in
 [DEVELOPMENT.md](DEVELOPMENT.md) PHASE 9 and `docs/BACKLOG.md` §6.
 
 ## Tests
