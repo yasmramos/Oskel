@@ -1,0 +1,81 @@
+// Fixture for the `asm fn` backend (PHASE 13). It is built and run by
+// `tests/asm_case.cmake`; it is not a VM test because the VM cannot execute
+// x86-64 assembly (it seeds a trap and reports the limitation).
+//
+// The bodies are straight-line and GPR-only, the surface this slice supports.
+// `getpid`, `cpuid` and `rdtsc` are nondeterministic, so the fixture asserts
+// only that they return a positive value; every other line is deterministic
+// and the golden file pins it byte for byte.
+
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}
+
+asm fn calc(a: int64): int64 {
+    mov rax, rdi;
+    add rax, 10;
+    sub rax, 3;
+    shl rax, 2;
+    shr rax, 1;
+    push rax;
+    pop rax;
+    nop;
+}
+
+asm fn memRoundTrip(a: int64): int64 {
+    mov rax, rdi;
+    mov [rsp-8], rax;
+    mov rax, [rsp-8];
+    xor rax, 1;
+    or rax, 2;
+    and rax, 255;
+}
+
+asm fn leaValue(a: int64): int64 {
+    lea rax, [rdi+16];
+}
+
+asm fn touch(): void {
+    mov rax, 0;
+}
+
+asm fn identity(p: ptr): ptr {
+    mov rax, rdi;
+}
+
+asm fn loadFirst(p: ptr): int64 {
+    mov rax, [rdi];
+}
+
+asm fn getpid(): int64 {
+    mov rax, 39;
+    syscall;
+}
+
+asm fn cpuidMax(): int64 {
+    mov rax, 0;
+    cpuid;
+    mov rax, rbx;
+}
+
+asm fn rdtscValue(): int64 {
+    rdtsc;
+    shl rdx, 32;
+    or rax, rdx;
+}
+
+touch();
+print(add(2, 3));
+print(add(-5, 2));
+print(calc(4));
+print(memRoundTrip(40));
+print(leaValue(26));
+var scratch = buffer(8);
+storeByte(scratch, 0, 65);
+storeByte(scratch, 1, 66);
+print(loadFirst(scratch));
+print(type(identity(scratch)));
+print(getpid() > 0);
+print(cpuidMax() > 0);
+print(rdtscValue() > 0);

@@ -869,6 +869,11 @@ class Compiler {
   // Compiles an `extern "C" { ... }` block (PHASE 6.6): each declaration
   // follows the `native fn` path, so the block emits no bytecode of its own.
   void compileExternBlock(const ExternBlockStmt& block, int line, int col);
+  // Validates an `asm fn` signature (PHASE 13) and records the body on the
+  // proto. The binding itself follows the `native fn` path; this only rejects
+  // shapes the x86-64 thunk cannot marshal yet (structs, callbacks, variadics
+  // and floating point) and records the declaration for the AOT backend.
+  void compileAsmSignature(const FnDeclStmt& fn, int line, int col);
   // Resolves an `extern "C"` type name to a scalar or struct spec (PHASE 6.6).
   ffi::TypeSpec resolveTypeSpec(const TypeRef& type);
   // Rejects a union where a type must cross the FFI boundary (PHASE 6.7.4).

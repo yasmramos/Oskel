@@ -405,6 +405,22 @@ void CodeGen::andImm32(X64Reg dst, std::int32_t value) {
   emit32(value);
 }
 
+void CodeGen::orImm32(X64Reg dst, std::int32_t value) {
+  std::uint8_t d = enc(dst);
+  rex(true, 1, false, 0, d);
+  emitByte(0x81);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (1 << 3) | (d & 0x07)));
+  emit32(value);
+}
+
+void CodeGen::xorImm32(X64Reg dst, std::int32_t value) {
+  std::uint8_t d = enc(dst);
+  rex(true, 6, false, 0, d);
+  emitByte(0x81);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (6 << 3) | (d & 0x07)));
+  emit32(value);
+}
+
 void CodeGen::orReg(X64Reg dst, X64Reg src) { aluRegOp(0x09, dst, src); }
 void CodeGen::xorReg(X64Reg dst, X64Reg src) { aluRegOp(0x31, dst, src); }
 void CodeGen::cmpReg(X64Reg lhs, X64Reg rhs) { aluRegOp(0x39, lhs, rhs); }
@@ -883,6 +899,23 @@ void CodeGen::pushImm8(std::int32_t value) {
 }
 
 void CodeGen::hlt() { emitByte(0xF4); }
+
+void CodeGen::nop() { emitByte(0x90); }
+
+void CodeGen::intImm8(std::uint8_t vector) {
+  emitByte(0xCD);
+  emitByte(vector);
+}
+
+void CodeGen::cpuid() {
+  emitByte(0x0F);
+  emitByte(0xA2);
+}
+
+void CodeGen::rdtsc() {
+  emitByte(0x0F);
+  emitByte(0x31);
+}
 
 void CodeGen::outDxAl() { emitByte(0xEE); }
 

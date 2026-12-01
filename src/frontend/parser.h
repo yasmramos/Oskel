@@ -453,6 +453,14 @@ class Parser {
   StmtPtr parseAnnotationDecl();
   // `extern "C" { fn ...; }` or `extern fn ...;` (PHASE 6.6): C declarations.
   StmtPtr parseExternDecl();
+  // `asm fn name(params): ret { mnemonic operands; ... }` (PHASE 13). The
+  // declaration is a native binding whose body is x86-64 assembly. It is
+  // module-level metadata like `native fn` and `extern "C"`: the parser keeps
+  // the instructions target-neutral, the AOT backend assembles them and the VM
+  // reports that they need a native build.
+  StmtPtr parseAsmDecl();
+  AsmInstruction parseAsmInstruction();
+  AsmOperand parseAsmOperand();
   // One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
   // has already consumed the `fn`.
   FnDeclStmt parseExternFnDecl();

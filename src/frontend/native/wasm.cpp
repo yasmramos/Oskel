@@ -15089,7 +15089,20 @@ void Lowering::planGlobals() {
   for (const Bytecode* proto : protos) {
     for (const std::string& name : proto->nativeUses) usedNatives.insert(name);
   }
+  // `asm fn` (PHASE 13) is x86-64 machine code; WebAssembly has no inline
+  // assembly, so a used one is a clean build failure. An unused declaration is
+  // harmless (it binds nil), matching the AOT rule for a declared-but-unused
+  // host binding.
+  std::unordered_set<std::string> asmNames;
+  for (const Bytecode* proto : protos) {
+    for (const AsmFunction& fn : proto->asmFns) asmNames.insert(fn.name);
+  }
   for (const std::string& name : usedNatives) {
+    if (asmNames.find(name) != asmNames.end()) {
+      throw LoweringError("lowering: asm function '" + name +
+                          "' is only available for x86-64 native targets; WebAssembly has no "
+                          "inline assembly");
+    }
     if (builtins.find(name) != builtins.end()) continue;
     if (externNames.find(name) != externNames.end()) {
       throw LoweringError("lowering: extern \"C\" symbol '" + name +

@@ -17,6 +17,24 @@ may change between minor versions.
   selected by its path. The summary reports `N filtered out`, a filter that
   matches nothing exits `0`, and `--native` filters the same way. Covered by
   `tests/run_oskelp_case.cmake`.
+- **`asm fn` inline assembly (PHASE 13).** A module-level declaration
+  `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
+  whose body is a target-neutral list of x86-64 instructions, parsed by the
+  front end and assembled by the AOT backend through the existing `CodeGen`
+  primitives. The first slice is straight-line, GPR-only and supports `mov`,
+  `add`/`sub`/`and`/`or`/`xor`/`cmp`, `shl`/`shr`, `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int`, `in`/`out`,
+  `cpuid` and `rdtsc`; the compiler rejects a floating-point/struct/callback
+  parameter or return, and the assembler rejects an unknown mnemonic,
+  register, operand shape or a displacement/immediate that does not fit its
+  field with exit 65. The VM seeds a trap that reports the native-only
+  limitation, and the WebAssembly backend rejects a used declaration; an unused
+  one is harmless on both. `.oskc` is now version 3 and round-trips the bodies.
+  `tests/native_build_asm.oskl`, `tests/asm_privileged.oskl`,
+  `tests/asm_bad_mnemonic.oskl`, `tests/asm_vm_trap.cmake`,
+  `tests/asm_wasm_reject.cmake` and the cross-platform
+  `tests/check/asm_*.oskl` cover it.
+
 - **`std.test`, an explicit test framework.** `run` registers a root suite,
   `suite` nests one, `test` declares a case, and
   `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the lifecycle hooks.
@@ -37,6 +55,7 @@ may change between minor versions.
   VM before it times anything. A column whose toolchain is missing is absent
   from the table, like a missing `lua`, so the suite still runs with `cc` alone.
   `docs/benchmarks.md` is regenerated with the three columns.
+
 - **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
   with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
   client connects without repeating the table. Both take URL text or a map
@@ -685,6 +704,7 @@ may change between minor versions.
   to its destination instead of truncating it, and `dir.walk` returns every
   entry below a path, sorted, built in Oskel over `listDir`/`isDir` so it runs
   unchanged under `oskel build`.
+
 - **`bindgen --abi` selects the destination ABI.** A generated module must not
   emit a shape the destination cannot marshal: `--abi system-v` emits
   struct-by-value, callbacks and variadics; `--abi win64` emits only the
