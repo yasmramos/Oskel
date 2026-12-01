@@ -163,6 +163,11 @@ class CodeGen {
   // `and dst, imm32` (81 /4 id). The float/double unpack masks the exponent
   // and fraction fields out of the raw bit pattern.
   void andImm32(X64Reg dst, std::int32_t value);
+  // `or`/`xor dst, imm32` (81 /1 and 81 /6). The inline-assembly backend
+  // supports the immediate forms of the logical operators, so a body can build
+  // a flag or a bit mask without a scratch register.
+  void orImm32(X64Reg dst, std::int32_t value);
+  void xorImm32(X64Reg dst, std::int32_t value);
   void orReg(X64Reg dst, X64Reg src);
   void xorReg(X64Reg dst, X64Reg src);
   void shlCl(X64Reg dst);   // dst <<= cl
@@ -317,6 +322,14 @@ class CodeGen {
   void cli();       // FA: clear interrupt flag
   void sti();       // FB: set interrupt flag
   void hlt();       // F4: halt until the next interrupt
+  // Instructions the inline-assembly backend exposes directly. `nop` is a
+  // no-op placeholder, `int` raises a software interrupt and `iretq` returns
+  // from one; `cpuid` and `rdtsc` are the two leaves a program can read
+  // without a host. Each is one instruction, so it keeps the 1:1 budget.
+  void nop();                         // 90
+  void intImm8(std::uint8_t vector);  // CD ib
+  void cpuid();                       // 0F A2
+  void rdtsc();                       // 0F 31
   void cld();       // FC: clear direction flag (rep movsb runs upward)
   // `iretq` (REX.W + CF): pop RIP, CS and RFLAGS (and RSP, SS when returning
   // to a different ring) off the interrupt frame and resume. Only a handler

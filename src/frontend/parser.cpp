@@ -1,5 +1,8 @@
 #include "frontend/parser.h"
 
+#include <cctype>
+#include <limits>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -721,6 +724,7 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Fn)) return parseFnDecl();
   if (match(Tok::Native)) return parseNativeDecl();
   if (match(Tok::Extern)) return parseExternDecl();
+  if (match(Tok::Asm)) return parseAsmDecl();
   if (match(Tok::Struct)) return parseStructDecl();
   if (match(Tok::Interface) || match(Tok::Trait)) return parseInterfaceDecl();
   if (match(Tok::Class)) return parseClassDecl();
@@ -1493,6 +1497,98 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.mustUse = attributes.mustUse;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
+}
+
+// `asm fn name(params): ret { ... }` (PHASE 13): a function whose body is
+// x86-64 assembly. The declaration follows the `native fn` path (no bytecode
+// body), so it is module-level metadata; the instructions are parsed with the
+// ordinary tokens (a mnemonic is an identifier, a register is an identifier, an
+// immediate is an integer, a memory operand is `[base+disp]`), which keeps the
+// parser free of any target dependency. The AOT backend resolves the names.
+StmtPtr Parser::parseAsmDecl() {
+  const Token& keyword = previous();
+  if (nestingDepth_ > 0) {
+    throw CompileError{"'asm fn' is only allowed at the top level of a module", keyword.line,
+                       keyword.col};
+  }
+  consume(Tok::Fn, "expected 'fn' after 'asm'");
+  const Token& name = consume(Tok::Ident, "expected a function name");
+  auto params = parseParams();
+  TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
+  consume(Tok::LBrace, "expected '{' to open the 'asm fn' body");
+  std::vector<AsmInstruction> body;
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'asm fn' body");
+    if (match(Tok::Semicolon)) continue;
+    body.push_back(parseAsmInstruction());
+  }
+  consume(Tok::RBrace, "expected '}' to close the 'asm fn' body");
+  match(Tok::Semicolon);
+  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
+  decl.isNative = true;
+  decl.isAsm = true;
+  decl.asmBody = std::move(body);
+  return makeStmt(std::move(decl), keyword.line, keyword.col);
+}
+
+AsmInstruction Parser::parseAsmInstruction() {
+  // A mnemonic is a word, not necessarily an identifier token: `in` and `int`
+  // are keywords of the language, and an assembly body must still be able to
+  // spell them. Anything that is not a word (punctuation, a literal) is
+  // rejected here; the assembler decides whether the mnemonic is known.
+  const Token& mnemonic = advance();
+  if (mnemonic.lexeme.empty() || !std::isalpha(static_cast<unsigned char>(mnemonic.lexeme[0]))) {
+    error(mnemonic, "expected an assembly mnemonic");
+  }
+  AsmInstruction instruction;
+  instruction.mnemonic = mnemonic.lexeme;
+  instruction.line = mnemonic.line;
+  instruction.col = mnemonic.col;
+  if (!check(Tok::Semicolon)) {
+    do {
+      instruction.operands.push_back(parseAsmOperand());
+    } while (match(Tok::Comma));
+  }
+  consume(Tok::Semicolon, "expected ';' after an assembly instruction");
+  return instruction;
+}
+
+AsmOperand Parser::parseAsmOperand() {
+  AsmOperand operand;
+  if (match(Tok::LBracket)) {
+    operand.kind = AsmOperand::Kind::Memory;
+    const Token& base = consume(Tok::Ident, "expected a base register in a memory operand");
+    operand.base = base.lexeme;
+    if (match(Tok::Plus) || match(Tok::Minus)) {
+      const bool negative = previous().type == Tok::Minus;
+      const Token& value = consume(Tok::Int, "expected a displacement after the sign");
+      if (value.intNeedsNegation) error(value, "integer literal is out of range");
+      operand.disp = negative ? -value.intValue : value.intValue;
+    }
+    consume(Tok::RBracket, "expected ']' to close a memory operand");
+    return operand;
+  }
+  if (match(Tok::Minus)) {
+    const Token& value = consume(Tok::Int, "expected an integer after '-'");
+    operand.kind = AsmOperand::Kind::Immediate;
+    operand.imm =
+        value.intNeedsNegation ? std::numeric_limits<std::int64_t>::min() : -value.intValue;
+    return operand;
+  }
+  if (check(Tok::Int)) {
+    const Token& value = advance();
+    if (value.intNeedsNegation) error(value, "integer literal is out of range");
+    operand.kind = AsmOperand::Kind::Immediate;
+    operand.imm = value.intValue;
+    return operand;
+  }
+  if (check(Tok::Ident)) {
+    const Token& name = advance();
+    operand.kind = AsmOperand::Kind::Register;
+    operand.name = name.lexeme;
+    return operand;
+  }
+  error(peek(), "expected a register, an immediate or a memory operand");
 }
 
 // `extern "C" { fn name(params): ret; ... }` or `extern fn name(params): ret;`

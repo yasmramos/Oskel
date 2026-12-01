@@ -15,6 +15,9 @@ The language surface this reference documents is implemented on the development 
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
+| `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
+
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
 
@@ -35,6 +38,7 @@ The language surface this reference documents is implemented on the development 
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
    - [7.6 `native fn`](#76-native-fn)
+   - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
@@ -2366,6 +2370,50 @@ runtime error rather than a silent failure. Builtins such as `print`, `len` and
 expose one to the checker.
 
 ---
+
+### 7.6.1 `asm fn`
+
+`asm fn` declares a native binding whose body is **x86-64 assembly** written in
+Oskel source, without a macro layer (there is no `asm!`). The declaration is
+module-level metadata, like `native fn` and `extern "C"`; the body is a
+target-neutral list of instructions that the AOT backend assembles. The
+development VM cannot execute the body and the WebAssembly backend has no
+inline assembly, so a call is a trap on the VM and a build error on WASM.
+
+```oskel
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}
+
+print(add(2, 3));   // 5
+```
+
+The signature is the same as `fn`: typed parameters, an optional return type,
+and a body in braces. Each instruction is `mnemonic operands;` with operands
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
+literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
+Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
+prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+
+The first slice is straight-line and general-purpose-register only. It supports
+`mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
+(register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
+`push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
+(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
+branch is a compile error with the instruction's source position, not a
+mis-encoded instruction. A floating-point, struct or callback parameter/return
+and a C variadic are rejected at compile time, because the body's ABI is the
+scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+
+The body is assembled for the x86-64 target only. `oskel build` (either link
+mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
+trap, so calling one reports `asm function '<name>' requires a native build`
+(exit 70); `oskel build --target wasm32-freestanding-wasm` rejects a **used**
+declaration (exit 65), while an unused one is harmless. A declaration that is
+never called therefore builds everywhere.
 
 ### 7.7 `@MustUse`
 

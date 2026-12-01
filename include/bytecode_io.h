@@ -53,6 +53,8 @@
 //            nativeFns     u32 count, then count * string
 //            nativeUses    u32 count, then count * string
 //            usedMethods   u32 count, then count * string
+//            sourcePath    string
+//            asmFns        u32 count, then count * <asmFunction>
 //
 //   string        u32 length, then length bytes (no terminator)
 //   instruction   op u8, a/b/c/jump/d/e i32, line/col i32
@@ -66,6 +68,12 @@
 //   upvalue       inParentLocal u8, index i32
 //   extern        name string, variadic u8, returnType <typespec>,
 //                 paramTypes u32 count then count * <typespec>
+//   asmFunction   signature <extern> (variadic always 0), body u32 count then
+//                 count * <asmInstruction>
+//   asmInstruction mnemonic string, operands u32 count then count * <asmOperand>,
+//                 line i32, col i32
+//   asmOperand    kind u8 (0 register, 1 immediate, 2 memory), name string,
+//                 imm i64, base string, disp i64
 //   typespec      scalarType string, isStruct u8, fields <ffiField list>,
 //                 isCallback u8, callbackParams <string list>,
 //                 callbackReturn string, callbackReturnsStruct u8,
@@ -75,11 +83,12 @@
 // The constant pool only ever holds nil/bool/int/float/double/string: those are
 // the values `LOADK` can load, and the serializer rejects anything else instead
 // of writing a file the loader could not rebuild.
-
-// Version 2 adds the chunk's `sourcePath`, so a binary built from an image
-// reports the same source position as one built from the source (PHASE 7g.3).
-// The header stays fixed width: the path is a chunk field, not a header one.
-constexpr std::uint32_t kOskcVersion = 2;
+//
+// Version 2 added the chunk's `sourcePath` (PHASE 7g.3), so a binary built
+// from an image reports the same source position as one built from the source.
+// Version 3 adds `asmFns` (PHASE 13). A reader rejects any other version, so an
+// older image does not silently decode with a trailing section missing.
+constexpr std::uint32_t kOskcVersion = 3;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a
