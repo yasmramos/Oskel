@@ -4021,6 +4021,77 @@ completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
+### 12.29 HTTP messages
+
+`std.http` is the **message** half of HTTP/1.1: building, parsing and
+serializing the text a request or a response is made of. Like `std.net` it opens
+no socket and does no DNS lookup, so it runs on the VM, under `oskel build` and
+on WebAssembly alike; a transport and TLS remain BACKLOG §6 item 40.
+
+| Import | Binds |
+| --- | --- |
+| `import std.http;` | The namespace (`std.http.Request`). |
+| `import std.http.*;` | `Request`, `Response`, the four parsers and the status helpers. |
+| `import std.http.Request;` | The class itself (§18.6). |
+| `import std.http.status;` | The status table on its own. |
+
+`Request(method, url)` classifies the URL once and keeps `scheme`, `host`,
+`port` and `target` ready for the request line. The accepted forms are the four
+of RFC 9112 §3.2: an absolute URL (`https://h/a?b=1`), an origin-form target
+(`/a?b=1`), `*`, and an authority (`h:443`, the form `CONNECT` sends). A URL
+with a fragment, an absolute URL with no host, or text that is none of the four
+is rejected.
+
+| Member | Description |
+| --- | --- |
+| `text()` | The wire form: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. |
+| `setHeader(name, value)` | Replaces the first entry named `name` in place (order kept, original spelling kept) or appends it. |
+| `addHeader(name, value)` | Always appends, for a repeatable field such as `Set-Cookie`. |
+| `getHeader` / `getAllHeaders` / `hasHeader` / `removeHeader` / `headerNames` | Case-insensitive reads and removal; names compare through ASCII lowercase. |
+| `authority()` | `host:port` with the port only when the URL carried one; an IPv6 address is always bracketed (`[::1]`), because a `Host` field has to be. `nil` when the target carries no authority. |
+| `setMethod(name)`, `body`, `version` | The method is a token (checked), the body is plain text and the version defaults to `HTTP/1.1`. |
+
+`Response(status, body)` takes a code in `100..599` and fills `reason` from the
+table; `setStatus(code)` refreshes both. It carries the same header members,
+`text()`, and `isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
+
+`parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
+`tryParseResponse` return `{ok, value, error}` so a server can answer 400
+instead of aborting. A message is split at the first blank line -- CRLF and a
+bare LF both end a line -- and the body is never rewritten. A parsed request
+takes `host`/`port` from the `Host` field when the target has no authority, and
+a `Host` field whose shape is not an authority (a space, or more than one colon
+without being IPv6) is an error.
+
+| Function | Description |
+| --- | --- |
+| `statusText(code)` | The registered reason phrase, or `""` for a code the table does not know. |
+| `isSuccess`, `isRedirect`, `isClientError`, `isServerError` | The class of a code by its hundred. |
+| `std.http.status.isValid` / `isInformational` | The full range and the 1xx class. |
+| `std.http.headers.get` / `set` / `add` / `remove` / `parseLines` / `text` | The header-list layer the two classes are built on, usable on its own. |
+| `std.http.target.classify(text)` | `{ok, scheme, host, port, target, error}`, the classification the builder and the parser share. |
+
+```oskl
+import std.http.*;
+
+let r = Request("GET", "https://api.example.com/v1/items?limit=2");
+r.setHeader("Accept", "application/json");
+print(repr(r.text()));
+// "GET /v1/items?limit=2 HTTP/1.1\r\nHost: api.example.com\r\nAccept: application/json\r\n\r\n"
+
+let back = parseRequest(r.text());
+print(back.host, back.target, back.getHeader("accept")); // api.example.com /v1/items?limit=2 application/json
+
+let res = Response(404, "not here");
+res.setHeader("Content-Type", "text/plain");
+print(res.isClientError(), res.reason);                  // true Not Found
+```
+
+A message that arrived without `Content-Length` gains one when it is written
+back with a body, because `text()` frames the body it carries; `parseRequest`
+alone never adds a field. Chunked decoding, multipart and cookies are not part
+of this module (BACKLOG §6 item 40).
+
 ---
 
 ## 13. Errors and diagnostics

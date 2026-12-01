@@ -1,0 +1,240 @@
+// Standard library: HTTP/1.1 message parsing.
+//
+// Imported as `import std.http.message;`, `import std.http.message.*;` or with
+// an alias. Most callers reach it through the `std.http` facade, which aliases
+// the four functions below.
+//
+//   let r = parseRequest("GET /a?b=1 HTTP/1.1\r\nHost: example.com\r\n\r\n");
+//   r.target    // "/a?b=1"
+//   r.host      // "example.com"
+//
+// A message is read as a head and a body, split at the first blank line: CRLF
+// and a bare LF both end a line, and the body is never rewritten. `parseRequest`
+// and `parseResponse` raise on a malformed message; the `try` forms return
+// `{ok, value, error}` so a server can answer 400 instead of aborting.
+//
+// This is plain Oskel over strings, arrays and `std.url`, so the VM,
+// `oskel build` and WebAssembly agree.
+import std.http.Request as Request;
+import std.http.Response as Response;
+import std.http.headers as _headers;
+import std.http.target as _target;
+import std.http.status as _status;
+import std.net as _net;
+import std.url as _url;
+
+// Parses a request message without raising. The value is a `Request`.
+fn tryParseRequest(text) {
+  let split = _splitMessage(text, "std.http.parseRequest");
+  if (!split.ok) {
+    return {ok: false, value: nil, error: split.error};
+  }
+  let lines = _splitHead(split.head);
+  let line = lines[0];
+  let fields = line.split(" ");
+  if (len(fields) != 3) {
+    return {ok: false, value: nil,
+      error: "std.http.parseRequest: expected 'METHOD target HTTP/1.1', got '" + line + "'"};
+  }
+  if (!_headers.isValidName(fields[0])) {
+    return {ok: false, value: nil,
+      error: "std.http.parseRequest: '" + fields[0] + "' is not a valid method"};
+  }
+  let version = _parseVersion(fields[2], "std.http.parseRequest");
+  if (!version.ok) {
+    return {ok: false, value: nil, error: version.error};
+  }
+  let classified = _target.classify(fields[1]);
+  if (!classified.ok) {
+    return {ok: false, value: nil, error: classified.error};
+  }
+  let headers = _headers.tryParseLines(lines[1:len(lines)], "std.http.parseRequest");
+  if (!headers.ok) {
+    return {ok: false, value: nil, error: headers.error};
+  }
+  let r = Request(fields[0], fields[1]);
+  r.version = version.value;
+  r.headers = headers.value;
+  r.body = split.body;
+  if (r.host == nil) {
+    let hostField = _headers.get(r.headers, "Host");
+    if (hostField != nil) {
+      let derived = _hostFromField(hostField, "std.http.parseRequest");
+      if (!derived.ok) {
+        return {ok: false, value: nil, error: derived.error};
+      }
+      r.host = derived.host;
+      r.port = derived.port;
+    }
+  }
+  return {ok: true, value: r, error: nil};
+}
+
+// Parses a request message, raising on a malformed one.
+fn parseRequest(text) {
+  let result = tryParseRequest(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// Parses a response message without raising. The value is a `Response`.
+fn tryParseResponse(text) {
+  let split = _splitMessage(text, "std.http.parseResponse");
+  if (!split.ok) {
+    return {ok: false, value: nil, error: split.error};
+  }
+  let lines = _splitHead(split.head);
+  let line = lines[0];
+  let firstSpace = line.indexOf(" ");
+  if (firstSpace < 0) {
+    return {ok: false, value: nil,
+      error: "std.http.parseResponse: expected 'HTTP/1.1 200 OK', got '" + line + "'"};
+  }
+  let version = _parseVersion(line[0:firstSpace], "std.http.parseResponse");
+  if (!version.ok) {
+    return {ok: false, value: nil, error: version.error};
+  }
+  let rest = line[firstSpace + 1:len(line)];
+  let secondSpace = rest.indexOf(" ");
+  var codeText = rest;
+  var reason = "";
+  if (secondSpace >= 0) {
+    codeText = rest[0:secondSpace];
+    reason = rest[secondSpace + 1:len(rest)];
+  }
+  if (!_allDigits(codeText) || len(codeText) != 3) {
+    return {ok: false, value: nil,
+      error: "std.http.parseResponse: expected a three-digit status, got '" + codeText + "'"};
+  }
+  let code = int(codeText);
+  if (!_status.isValid(code)) {
+    return {ok: false, value: nil,
+      error: "std.http.parseResponse: expected a status in 100..599, got '" + codeText + "'"};
+  }
+  let headers = _headers.tryParseLines(lines[1:len(lines)], "std.http.parseResponse");
+  if (!headers.ok) {
+    return {ok: false, value: nil, error: headers.error};
+  }
+  let r = Response(code, split.body);
+  r.version = version.value;
+  r.headers = headers.value;
+  if (reason != "") {
+    r.reason = reason;
+  }
+  return {ok: true, value: r, error: nil};
+}
+
+// Parses a response message, raising on a malformed one.
+fn parseResponse(text) {
+  let result = tryParseResponse(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// The head and the body of a message, split at the first blank line. A body is
+// left exactly as it arrived, so a binary payload keeps its line endings.
+fn _splitMessage(text, who) {
+  if (type(text) != "string") {
+    return {ok: false, head: nil, body: nil, error: who + ": expected a string"};
+  }
+  let crlf = text.indexOf("\r\n\r\n");
+  let lf = text.indexOf("\n\n");
+  var at = crlf;
+  var skip = 4;
+  if (at < 0 || (lf >= 0 && lf < at)) {
+    at = lf;
+    skip = 2;
+  }
+  if (at < 0) {
+    return {ok: false, head: nil, body: nil,
+      error: who + ": the message has no blank line after the header block"};
+  }
+  return {ok: true, head: text[0:at], body: text[at + skip:len(text)], error: nil};
+}
+
+// The lines of a head, one trailing `\r` removed from each. A bare LF and CRLF
+// both end a line, so a message written by hand parses too.
+fn _splitHead(head) {
+  var lines = [];
+  var start = 0;
+  var i = 0;
+  while (i <= len(head)) {
+    if (i == len(head) || head[i] == "\n") {
+      var line = head[start:i];
+      if (len(line) > 0 && line[len(line) - 1] == "\r") {
+        line = line[0:len(line) - 1];
+      }
+      lines.push(line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return lines;
+}
+
+// An HTTP/1.x version token, or the error that rejects it.
+fn _parseVersion(text, who) {
+  if (!text.startsWith("HTTP/1.") || len(text) < 8) {
+    return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
+  }
+  if (!_allDigits(text[7:len(text)])) {
+    return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
+  }
+  return {ok: true, value: text, error: nil};
+}
+
+// True when every character is an ASCII digit (and the string is not empty).
+fn _allDigits(text) {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The index of the first `ch` in `text`, or -1.
+fn _indexOfChar(text, ch) {
+  var i = 0;
+  while (i < len(text)) {
+    if (text[i] == ch) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The host and port a `Host` field names, or the error for a malformed one.
+fn _hostFromField(value, who) {
+  let parsed = _url.tryParse("//" + value);
+  if (!parsed.ok) {
+    return {ok: false, host: nil, port: nil, error: parsed.error};
+  }
+  let u = parsed.value;
+  if (u.host == nil || str(u.host) == "" || u.user != nil || u.query != nil ||
+      u.fragment != nil || str(u.path) != "") {
+    return {ok: false, host: nil, port: nil,
+      error: who + ": the Host field '" + value + "' is not a valid authority"};
+  }
+  // `std.url` keeps an address verbatim, so the address shape is checked here:
+  // more than one colon is only legal for an IPv6 address, and a space is
+  // never part of a host.
+  var host = str(u.host);
+  if (host[0] == "[" && host[len(host) - 1] == "]") {
+    host = host[1:len(host) - 1];
+  }
+  if (_indexOfChar(host, " ") >= 0 || _indexOfChar(host, "\t") >= 0 ||
+      (_indexOfChar(host, ":") >= 0 && !_net.isIPv6(host))) {
+    return {ok: false, host: nil, port: nil,
+      error: who + ": the Host field '" + value + "' is not a valid authority"};
+  }
+  return {ok: true, host: u.host, port: u.port, error: nil};
+}

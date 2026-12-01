@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **`std.http`, the HTTP/1.1 message module.** Building, parsing and
+  serializing the text a request or a response is made of: `Request(method, url)`
+  classifies an absolute URL, an origin-form target, `*` or an authority
+  (`CONNECT`), keeps `scheme`/`host`/`port`/`target` and emits the wire form with
+  `Host` and `Content-Length` added only when the message has no explicit one;
+  `Response(status, body)` fills the reason phrase from
+  `std.http.status.statusText`; `parseRequest`/`parseResponse` read a message
+  split at the first blank line (CRLF or a bare LF) and keep the body verbatim,
+  with `tryParse*` returning `{ok, value, error}`. Header lists are arrays of
+  `{name, value}` compared case-insensitively, so `Set-Cookie` repeats survive
+  and `setHeader` replaces in place. It is the message half of HTTP and opens no
+  socket, so it runs identically on the VM, under `oskel build` and on
+  WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
+  transport and TLS stay in BACKLOG §6 item 40.
 - **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
   with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
   client connects without repeating the table. Both take URL text or a map
