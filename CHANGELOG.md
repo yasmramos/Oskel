@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.List`.** A vertical string list built on the shared `Component`
+  base. `List(items, selected, onSelect)` keeps a single selected index (`-1`
+  for none), selects the row under a click and moves the selection with the
+  arrow keys while focused, reporting every change through `onSelect(index)`.
+  Selected and hovered rows paint a background rectangle, and `withRowHeight`,
+  `withSize` and `withStyle` adjust the geometry and colours. It is pure Oskel
+  over the portable surface, so it works inside a `Scroll` and runs unchanged on
+  the VM, `oskel build` and WebAssembly; covered by `tests/native_build_ui.oskl`
+  and `tests/cxxbind/skia_ui_test.oskl`.
+
 - **`std.ui.Slider`.** A horizontal integer slider built on the shared
   `Component` base. `Slider(min, max, value, onChange)` clamps the initial value
   to the range, a click or drag maps the pointer to a value and calls
