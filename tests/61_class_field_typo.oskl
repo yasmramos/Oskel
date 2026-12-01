@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.8.1: a mistyped field assignment on a class instance is a runtime
 // error.
 //

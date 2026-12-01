@@ -36,7 +36,7 @@ StmtPtr parseSource(const std::string& source, const std::string& name = "<test>
 
 // A loader backed by `resolver`, identical in behaviour to the CLI's loader.
 Compiler::ImportLoader loaderFor(const ModuleResolver& resolver) {
-  return [&resolver](const std::string& path, int line, int col) -> StmtPtr {
+  return [&resolver](const std::string& path, int line, int col) -> Compiler::ImportedSource {
     std::string file;
     std::string message;
     if (!resolver.resolve(path, file, message)) throw CompileError{message, line, col};
@@ -44,7 +44,8 @@ Compiler::ImportLoader loaderFor(const ModuleResolver& resolver) {
     if (!readSourceFile(file, text)) {
       throw CompileError{"cannot read module '" + path + "'", line, col};
     }
-    return parseSource(text, file);
+    return Compiler::ImportedSource{parseSource(text, file),
+                                    Compiler::sourceRequestsLooseTypes(text)};
   };
 }
 
@@ -52,6 +53,9 @@ Compiler::ImportLoader loaderFor(const ModuleResolver& resolver) {
 // expression under test to a global and read it back with `findGlobal`.
 void compileAndRun(const std::string& source, const ModuleResolver& resolver, VM& vm) {
   Compiler compiler;
+  // The inline snippets predate the strict rule; the modules they import carry
+  // their own answer, so the escape stays per file.
+  compiler.setStrictTypes(false);
   compiler.setImportLoader(loaderFor(resolver));
   Bytecode bytecode = compiler.compile(parseSource(source));
   vm.run(bytecode);

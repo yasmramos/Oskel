@@ -2,8 +2,10 @@
 #
 # The language is migrating to a strongly typed Oskel where `any` is the only
 # dynamic type, so a missing annotation must not be read as "dynamic by
-# default". The rule is opt-in: this fixture is written the old way, so the flag
-# must reject it and the default must accept it.
+# default". Strict is the default and this fixture is written the old way, so it
+# carries the file-level marker: the default must accept it *because it opted
+# out*, and `--strict-types` must ignore the marker and reject it. The default
+# rejecting an unmarked file is pinned by `oskel.errors.fn_missing_param_type`.
 #
 # Registered by CMakeLists.txt. Expects:
 #   -DOSKELC_EXE=<path to the oskelc executable>
@@ -13,7 +15,8 @@
 # It asserts:
 #   1. `oskelc --strict-types` exits 65 and names the missing annotation,
 #   2. it writes no image,
-#   3. `oskelc` without the flag exits 0 and writes the image.
+#   3. `oskelc` without the flag exits 0 and writes the image, because the file
+#      asked to be compiled loose.
 
 if(NOT DEFINED OSKELC_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME)
   message(FATAL_ERROR "strict_types.cmake requires OSKELC_EXE, OSKEL_SCRIPT and OSKEL_TEST_NAME")

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: hashes and message authentication.
 //
 // Imported as `import std.hash;` (qualified: `std.hash.sha256`),

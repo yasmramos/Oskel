@@ -2436,21 +2436,30 @@ The tests need Node and are skipped where it is absent.
   types, so they need scope-aware slots rather than a `slot -> type` map
   (BACKLOG item 42).
 
-  The same phase adds the on-ramp to the model the language is heading to
-  (strong typing, `any` as the only dynamic type): `--strict-types` on `oskelc`
-  and `oskel build` requires every parameter and return type of a user-written
-  `fn` and lambda to be spelled out, and the error names `any` as the escape.
+  The same phase adds the first step of the model the language is heading to
+  (strong typing, `any` as the only dynamic type): the signature rule, on by
+  default. A user-written `fn` and lambda must spell out every parameter and
+  return type, and the error names `any` as the escape.
   `Compiler::requireAnnotations` runs at the two AST sites rather than inside
   `compileFunctionProto`, because that function also builds the synthesized
-  `$step`/factory protos of `async` and the parser-synthesized lambda behind a
-  class method, and neither has a signature the author wrote. The rule is opt-in
-  (`setStrictTypes`) so `std` and the 242-file corpus migrate module by module;
-  `compiler_test.testStrictTypesRequiresAnnotations` and
-  `oskelc.strict_types` pin the rejection and that the default still accepts the
-  old form. Checklist (AGENTS.md): no new lexer token, AST node, parser rule or
-  opcode -- the change is a `Compiler` setting, a CLI flag on two commands and
-  two calls at the AST sites, so the opcode/ASM 1:1 rule and the VM are
-  untouched.
+  `$step`/factory protos of `async`, the `$class$*` builders and the lambda
+  behind a class method, and none has a signature the author wrote; a lambda
+  also has no `: ret` position in the grammar, so only its parameters are
+  checked. Three things keep an old file compiling: the `// oskel: loose-types`
+  marker in its leading comment block, `--loose-types` for one run, and
+  `Compiler::setStrictTypes(false)` for a test. The marker is per file and the
+  import path restores the importing file's answer around each module
+  (the `StrictGuard` in `compileImport`), which is how `std` migrates one file
+  at a time. A module's marker is read by
+  `Compiler::sourceRequestsLooseTypes` from the first few lines only, and it
+  must start the comment, so a fixture that merely mentions the marker cannot
+  opt out by accident. `--strict-types` ignores the
+  marker so CI can count what is left. `compiler_test.testStrictTypes*`,
+  `oskel.errors.fn_missing_param_type`, `oskelc.strict_types` and
+  `oskel.type_rule` pin the rejection, the escape and the precedence.
+  Checklist (AGENTS.md): no new lexer token, AST node, parser rule or opcode --
+  the change is a `Compiler` setting, the flags and two calls at the AST sites,
+  so the opcode/ASM 1:1 rule and the VM are untouched.
 
 ### PHASE 10 — The project's own linker 🔶 in progress
 

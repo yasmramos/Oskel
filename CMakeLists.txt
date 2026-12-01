@@ -1154,15 +1154,23 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
     # `--strict-types` (BACKLOG item 43): the signature rule the language is
-    # migrating to. The fixture is written without annotations, so the flag must
-    # reject it and the default must accept it -- the rule is opt-in while `std`
-    # and the test corpus are migrated.
+    # migrating to. Strict is the default and the fixture carries the
+    # `loose-types` marker, so the flag must ignore the marker and reject it
+    # while a plain run accepts it.
     add_test(NAME oskelc.strict_types
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskelc.strict_types"
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.cmake")
+
+    # The same rule on the development engine, plus the two flags: the marker
+    # opts a file out, `--strict-types` ignores it and `--loose-types` accepts
+    # an unmarked file (BACKLOG item 43).
+    add_test(NAME oskel.type_rule
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_type_rule_case.cmake")
 
     # The flagship example must also build and agree with the VM, so the AOT
     # backend is exercised by a real program (a lexer, a parser and an
@@ -3662,11 +3670,17 @@ if(BUILD_TESTING)
       continue()
     endif()
     set(expected 0)
-    file(STRINGS "${script}" first_line LIMIT_COUNT 1)
-    string(REGEX MATCH "expect-exit:[ \t]*([0-9]+)" declared_exit "${first_line}")
-    if(declared_exit)
-      set(expected "${CMAKE_MATCH_1}")
-    endif()
+    # The whole leading comment block, like `oskel_add_script_test`: a
+    # `oskel: loose-types` marker may sit above the `expect-*` lines.
+    file(STRINGS "${script}" header_lines LIMIT_COUNT 4)
+    foreach(line IN LISTS header_lines)
+      if(line MATCHES "^[ \t]*//")
+        string(REGEX MATCH "expect-exit:[ \t]*([0-9]+)" declared_exit "${line}")
+        if(declared_exit)
+          set(expected "${CMAKE_MATCH_1}")
+        endif()
+      endif()
+    endforeach()
     add_test(NAME "oskel.check.${name}"
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"

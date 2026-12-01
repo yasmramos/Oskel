@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Operator precedence, bitwise operators and assignments.
 
 assertEq(2 + 3 * 4, 14);

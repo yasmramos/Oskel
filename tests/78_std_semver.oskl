@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.semver`: the precedence chain, parsing, ranges (caret, tilde,
 // wildcards, hyphen, conjunctions, disjunctions) and the error paths.
 import std.semver.*;

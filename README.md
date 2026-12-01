@@ -333,7 +333,8 @@ Options:
 | `--linker <name>` | Closes a hosted build with `host` (default, `$CC`) or `own`. |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable. |
 | `--no-jit` | Disables the JIT (development engine only). |
-| `--strict-types` | Requires a type on every parameter and return of a `fn`/lambda; `any` is the escape (opt-in; see `docs/language.md` §4.6). |
+| `--strict-types` | Ignores a `// oskel: loose-types` marker, so CI fails on a file that still skips the signature rule (see `docs/language.md` §4.6). |
+| `--loose-types` | Accepts unannotated signatures for this run, the same as the marker. |
 | `--` | Marks the end of the options; the next argument is the file. |
 
 Arguments that follow the file (or the `-e` code) are passed to the script and can be read with `args()`:

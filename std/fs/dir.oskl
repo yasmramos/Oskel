@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: directories and file metadata.
 //
 // This is the half of `std.fs` that needs a host directory API. The AOT

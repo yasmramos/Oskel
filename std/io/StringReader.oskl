@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.io.StringReader` is a class module: one file, one public class. The
 // PascalCase file name is what makes `import std.io.StringReader;` bind the
 // class itself instead of the module table (docs/language.md §18.6).

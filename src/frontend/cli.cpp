@@ -378,7 +378,8 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
-  return [resolver, scanners](const std::string& path, int line, int col) -> StmtPtr {
+  return [resolver, scanners](const std::string& path, int line, int col)
+             -> Compiler::ImportedSource {
     std::string file;
     std::string message;
     if (!resolver.resolve(path, file, message)) {
@@ -396,7 +397,10 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
       StmtPtr program = parser.parseProgram();
       for (const Warning &warning : parser.warnings())
         printCompileWarning(file, moduleSource, warning, platformPosix());
-      return program;
+      // The module decides its own strictness: a migrated file in `std` must
+      // not be dragged into the loose mode of the program that imports it.
+      return Compiler::ImportedSource{std::move(program),
+                                      Compiler::sourceRequestsLooseTypes(moduleSource)};
     } catch (const CompileError &error) {
       throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
     }
@@ -1041,6 +1045,18 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
   return 0;
 }
 
+bool strictForSource(const std::string& source, TypeRule rule) {
+  switch (rule) {
+    case TypeRule::Strict:
+      return true;
+    case TypeRule::Loose:
+      return false;
+    case TypeRule::Auto:
+      break;
+  }
+  return !Compiler::sourceRequestsLooseTypes(source);
+}
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -1057,7 +1073,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
-                bool strictTypes) {
+                TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1092,7 +1108,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictTypes);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1211,7 +1227,7 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
 int emitBytecodeFile(const std::string &source, const std::string &name,
                      const std::string &output, const std::string &argv0,
-                     const std::string &tool, bool strictTypes) {
+                     const std::string &tool, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1242,7 +1258,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictTypes);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1286,11 +1302,15 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
                        const std::string &usage) {
   std::string file;
   std::string output;
-  bool strictTypes = false;
+  TypeRule typeRule = TypeRule::Auto;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
     if (arg == "--strict-types") {
-      strictTypes = true;
+      typeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      typeRule = TypeRule::Loose;
       continue;
     }
     if (arg == "-o" || arg == "--output") {
@@ -1324,7 +1344,7 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool, strictTypes);
+  return emitBytecodeFile(source, file, output, argv0, tool, typeRule);
 }
 
 // Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
@@ -1428,7 +1448,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
   bool buildSourcePositions = true;
-  bool buildStrictTypes = false;
+  TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   std::vector<std::string> buildLinkLibs;
@@ -1466,7 +1486,11 @@ int runBuildCommand(const std::vector<std::string> &arguments,
       continue;
     }
     if (arg == "--strict-types") {
-      buildStrictTypes = true;
+      buildTypeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      buildTypeRule = TypeRule::Loose;
       continue;
     }
     if (arg == "--mode") {
@@ -1636,5 +1660,5 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                      buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
                      buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool,
-                     buildStrictTypes);
+                     buildTypeRule);
 }

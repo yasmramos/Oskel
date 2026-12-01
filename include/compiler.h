@@ -181,7 +181,17 @@ class Compiler {
   // the toolchain boundary (DEVELOPMENT.md §2) intact; the CLI injects the loader,
   // and tests inject their own. Without a loader, `import` reports that the
   // module cannot be resolved.
-  using ImportLoader = std::function<StmtPtr(const std::string& path, int line, int col)>;
+  //
+  // The loader also reports whether the module's own source asked to be
+  // compiled loose (`oskel: loose-types`), because a module's strictness must
+  // not depend on the strictness of the file that imports it: `std` is migrated
+  // module by module, so a strict program still imports a loose `std` module.
+  struct ImportedSource {
+    StmtPtr program;
+    bool looseTypes = false;
+  };
+  using ImportLoader =
+      std::function<ImportedSource(const std::string& path, int line, int col)>;
   void setImportLoader(ImportLoader loader) { importLoader_ = std::move(loader); }
 
   // Makes a module's compile-time interfaces visible to `compileImport`
@@ -204,9 +214,16 @@ class Compiler {
   // Strict mode (BACKLOG item 43): every parameter and every return type must
   // be written out, and `any` is the only way to say "dynamic". The language is
   // heading there (a strongly typed Oskel with `any` as its single dynamic
-  // type), so this is the switch that lets `std` and the fixtures be migrated
-  // one module at a time instead of in one breaking change. Off by default.
+  // type), and strict is the default; `false` is the escape the migration uses.
   void setStrictTypes(bool value) { strictTypes_ = value; }
+
+  // Whether a source asks to be compiled loose: it carries the marker
+  // `oskel: loose-types` in a leading comment. A file being migrated says so
+  // once, the debt is greppable and countable, and `--strict-types` ignores the
+  // marker so CI can measure the migration instead of trusting it. Only a
+  // leading comment counts -- a mention deeper in the file is documentation,
+  // not an opt-out.
+  static bool sourceRequestsLooseTypes(const std::string& source);
 
   // Compiles a program that runs *in the current session* instead of starting
   // a clean one. `:load` uses this so a loaded file sees the session's structs,
@@ -888,8 +905,11 @@ class Compiler {
 
   // Enforces the strict-mode signature rule on one user-written declaration.
   // A no-op unless `setStrictTypes(true)`.
+  // `requireReturnType` is false for a lambda: the grammar has no `: ret`
+  // position, so its return type comes from the body.
   void requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
-                          const std::string& what, int line, int col);
+                          const std::string& what, int line, int col,
+                          bool requireReturnType = true);
   void compileReturn(const ReturnStmt& stmt);
   void compileIf(const IfStmt& stmt);
   void compileWhile(const WhileStmt& stmt);
@@ -1072,8 +1092,9 @@ class Compiler {
   // interpreter marshals.
   ffi::AbiCapabilities abiCapabilities_{};
   // Whether a user-written signature must spell out every type; see
-  // `setStrictTypes`.
-  bool strictTypes_ = false;
+  // `setStrictTypes`. Strict is the default: the language is a strongly typed
+  // one, and the migration is expressed by the files that opt out.
+  bool strictTypes_ = true;
   std::map<std::string, ImportedModule> loadedModules_;
   // Module paths currently being loaded, outermost first. A path that is
   // already on the stack when it is requested again closes a cycle

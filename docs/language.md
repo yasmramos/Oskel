@@ -388,10 +388,28 @@ is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
 specializes. Nothing about the program's behaviour changes.
 
 Oskel is migrating to a strongly typed model where `any` is the only dynamic
-type. `oskelc --strict-types` and `oskel build --strict-types` are the on-ramp:
-they reject a `fn` or lambda whose parameters or return type are not written out,
-and the error names `any` as the escape for a value that must stay dynamic. The
-check is opt-in, so a program written before the rule keeps compiling.
+type, and the first step is the signature rule: a `fn` or lambda whose parameter
+or return type is not written out is an error, and the message names `any` as
+the escape for a value that must stay dynamic. The rule is on by default.
+
+```oskel
+fn add(a, b) { return a + b; }            // error: 'a' needs a type
+fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
+fn greet(): void { ... }                 // ok: nothing to return
+```
+
+A file that predates the rule says so once, in its leading comment block:
+
+```oskel
+// oskel: loose-types -- migrated file by file (BACKLOG item 43)
+fn add(a, b) { return a + b; }
+```
+
+The marker travels with the file, so the debt is greppable and a module keeps
+its own answer: `std` is migrated file by file, and a strict program imports a
+loose module as happily as the reverse. `--loose-types` compiles one run without
+the rule, and `--strict-types` ignores the marker so CI can measure how much of
+the corpus is still loose.
 
 ```oskel
 let count: int = 5;

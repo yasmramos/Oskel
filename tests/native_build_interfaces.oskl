@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1/12.2: interfaces and traits on the VM, the AOT backend and WASM,
 // including an interface implemented inside an imported module.
 import { NestedSquare } from modules.interface_nested;

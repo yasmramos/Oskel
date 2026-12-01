@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: text helpers.
 //
 // Imported as `import std.strings;` (qualified: `std.strings.truncate`),

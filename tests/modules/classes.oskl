@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for tests/58_classes.oskl: a class declared in a module (PHASE 6.8).
 //
 // A class desugars to a top-level constructor `fn`, so its name is an ordinary

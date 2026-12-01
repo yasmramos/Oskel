@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The ledger core: a chart of accounts plus the posted journal entries.
 //
 // A ledger is an ordinary map `{chart, byCode, entries}`. `post` validates an

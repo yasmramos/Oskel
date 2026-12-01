@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: SQLite3.
 //
 // Imported as `import std.sqlite;` (qualified: `sqlite.Database`),

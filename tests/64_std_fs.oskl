@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.fs`: streaming files and the VM directory/metadata surface.
 //
 // The streaming half is covered against the AOT backend by

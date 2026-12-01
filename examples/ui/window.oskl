@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A public UI window: widgets from `std.ui`, presentation from
 // `std.ui.window`. Neither SDL3 nor Skia is named here.
 //

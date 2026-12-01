@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: network addresses and host/port text.
 //
 // Imported as `import std.net;` (qualified: `std.net.parseIPv4`),

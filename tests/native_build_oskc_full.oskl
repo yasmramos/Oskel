@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for the `.oskc` round trip (tests/oskc_parity.cmake).
 //
 // Exercises the fields the image carries that a trivial program does not: a

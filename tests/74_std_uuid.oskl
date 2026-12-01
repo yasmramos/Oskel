@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.uuid`: v5 against the Python reference vectors, the accepted
 // input forms, v4 under a fixed seed, and the error paths.
 import std.uuid.*;

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal standard library: TCP sockets.
 //
 // This module is the hosted POSIX socket binding. It is deliberately internal:

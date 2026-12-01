@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The `std.json` standard library: parsing, serializing and the JSON/Oskel
 // value mapping, through every import form.
 //

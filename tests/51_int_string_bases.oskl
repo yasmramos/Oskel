@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `int(string)` used `strtoll` with base 0, so a bare leading zero was read as
 // octal (`int("010")` returned 8) and the `0o` prefix the language uses for
 // octal literals was rejected. The bases now match the literal forms of

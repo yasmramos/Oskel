@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: command-line argument parsing.
 //
 // Imported as `import std.cli;` (qualified: `std.cli.parse`),

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The `std.math` standard library, reached through every import form.
 //
 // `std.math` mixes two kinds of binding: the primitives that need C++

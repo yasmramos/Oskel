@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Slicing syntax `obj[start:end]` for arrays and strings.
 //
 // A slice is a half-open copy `[start, end)`. Either bound may be omitted

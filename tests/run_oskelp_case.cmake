@@ -178,7 +178,7 @@ file(REMOVE "${WORK_DIR}/demo/tests/plain.oskl")
 # --- 5b. One `@Test` per function, isolated from a failing sibling ---------
 file(WRITE "${WORK_DIR}/demo/tests/attributes.oskl" [=[
 @Test
-fn passes() {
+fn passes(): void {
   let value = 1 + 1;
   if (value != 2) {
     panic("arithmetic");
@@ -186,12 +186,12 @@ fn passes() {
 }
 
 @Test
-fn fails() {
+fn fails(): void {
   panic("expected failure");
 }
 
 @Test
-fn still_runs() {
+fn still_runs(): void {
   let value = 2 + 2;
   if (value != 4) {
     panic("arithmetic");
@@ -376,7 +376,7 @@ run_oskelp("${WORK_DIR}" new utils)
 require_success("oskelp new utils")
 
 file(WRITE "${WORK_DIR}/utils/src/utils/text.oskl" [=[
-fn shout(text) {
+fn shout(text: string): string {
   return text + "!";
 }
 ]=])

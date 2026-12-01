@@ -503,20 +503,24 @@ a section is a closed item.
     an `any` invalidates falls back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
-43. **[P1] `--strict-types` is opt-in and `std` is not migrated (partial).**
+43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
-    type, so a signature must eventually spell out every type. `oskelc
-    --strict-types` and `oskel build --strict-types` enforce that on a
-    user-written `fn` and lambda (a parameter or return type left out is an
-    error naming `any` as the escape) and are off by default. Still open:
-    (a) migrate `std` (49 files, 1 138 `fn` declarations, 386 annotated
-    parameters today) and then the 242-file corpus, module by module, so the
-    flag can become the default; (b) the same rule for *locals*, which needs the
-    scope-aware slot table of item 42 first; (c) a mode that also rejects an
-    implicit `any` where the checker can prove a narrower type (the "no silent
-    dynamic" half); (d) decide whether `any` keeps its current unchecked
-    behaviour or gains a checked downcast at the boundary. Flipping the default
-    is a breaking change for every unannotated program, so it waits for (a).
+    type, so a signature must spell out every type. Every compile now rejects a
+    user-written `fn` and lambda that leaves a parameter or return type out, and
+    the error names `any` as the escape. The escape from the rule is a
+    `// oskel: loose-types` line in the file's leading comment block (per file,
+    honored by the import path, so `std` migrates one module at a time) and
+    `--loose-types` for one run; `--strict-types` ignores the marker so CI can
+    count what is left. Still open: (a) remove the last markers -- 42 of the 49
+    `std` modules carry one, and 267 of the 583 `.oskl` files in the repo (the
+    legacy corpus, whose suites also compile loose through
+    `compileLoose`/`setStrictTypes(false)`); (b) the same rule for
+    *locals*, which needs the scope-aware slot table of item 42 first; (c) a
+    mode that also rejects an implicit `any` where the checker can prove a
+    narrower type (the "no silent dynamic" half); (d) decide whether `any`
+    keeps its current unchecked behaviour or gains a checked downcast at the
+    boundary; (e) drop the marker and the two flags once (a) is empty, which is
+    the release that makes the rule unconditional.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

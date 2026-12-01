@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A method call allocates nothing (BACKLOG §6 item 35).
 //
 // `xs.push(i)` compiles to `GETTABLE` (the bound method) plus `CALL`, and the

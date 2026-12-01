@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The command-line front end.
 //
 // `run` parses the global options with `std.cli`, dispatches the command and

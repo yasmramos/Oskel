@@ -48,6 +48,9 @@ const char* kUsage =
     "  -e, --eval <code>         evaluate code from the command line\n"
     "  -c, --check               only check the script for errors\n"
     "  --no-jit                  disable the JIT (development engine only)\n"
+    "  --strict-types            reject a signature without a type annotation,\n"
+    "                            ignoring a '// oskel: loose-types' marker\n"
+    "  --loose-types             accept unannotated signatures for this run\n"
     "  -o, --output <file>       output path for `build` (default: the script's base name)\n"
     "  --target <name>           build target for `build` (default: the host);\n"
     "                            x86_64-linux-sysv, x86_64-windows-win64,\n"
@@ -83,7 +86,7 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
 int runSource(const std::string &source, const std::string &name,
               const std::vector<std::string> &scriptArgs, bool checkOnly,
-              const std::string &argv0, bool useJit) {
+              const std::string &argv0, bool useJit, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -114,6 +117,9 @@ int runSource(const std::string &source, const std::string &name,
   // Imports are resolved during compilation, so `--check` validates them too.
   Bytecode bytecode;
   Compiler compiler;
+  // Strict by default; a file that is still being migrated says so once, in a
+  // leading comment (see `Compiler::sourceRequestsLooseTypes`).
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -229,7 +235,8 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
                    const std::string &argv0,
                    const Parser::EnumScanner &replScanner,
                    const Parser::InterfaceScanner &replInterfaceScanner,
-                   std::unordered_map<std::string, Parser::InterfaceInfo> &replInterfaces) {
+                   std::unordered_map<std::string, Parser::InterfaceInfo> &replInterfaces,
+                   TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
 
@@ -302,6 +309,7 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
         ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
       } guard{compiler, replScanner};
       compiler.setEnumScanner(fileScanners.enums);
+      compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       parser.setEnumScanner(fileScanners.enums);
       parser.setInterfaceScanner(fileScanners.interfaces);
@@ -343,7 +351,8 @@ void publishReplValue(VM &vm, const Value &value) {
     std::cout << value.repr() << '\n';
 }
 
-void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, bool useJit) {
+void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, bool useJit,
+          TypeRule typeRule) {
   // Same process-lifetime reason as the script engine: a stored callback may
   // run from an `atexit` handler after the REPL exits.
   static VM *const processVm = new VM();
@@ -388,7 +397,7 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        replInterfaces))
+                        replInterfaces, typeRule))
         break;
       continue;
     }
@@ -564,6 +573,7 @@ int main(int argc, char **argv) {
   bool checkOnly = false;
   bool useJit = true;
   std::vector<std::string> scriptArgs;
+  TypeRule typeRule = TypeRule::Auto;
 
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
@@ -594,6 +604,14 @@ int main(int argc, char **argv) {
       useJit = false;
       continue;
     }
+    if (arg == "--strict-types") {
+      typeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      typeRule = TypeRule::Loose;
+      continue;
+    }
     if (arg == "--") {
       if (i + 1 < arguments.size()) {
         file = arguments[i + 1];
@@ -614,7 +632,7 @@ int main(int argc, char **argv) {
   }
 
   if (hasEval)
-    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit);
+    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule);
 
   if (!file.empty()) {
     // A `.oskc` argument is the compiled form of a program: the VM runs the
@@ -629,7 +647,7 @@ int main(int argc, char **argv) {
       std::cerr << "oskel: cannot read file '" << file << "'\n";
       return 66;
     }
-    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit);
+    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule);
   }
 
   if (checkOnly) {
@@ -637,6 +655,6 @@ int main(int argc, char **argv) {
     return 64;
   }
 
-  repl(scriptArgs, argv[0], useJit);
+  repl(scriptArgs, argv[0], useJit, typeRule);
   return 0;
 }

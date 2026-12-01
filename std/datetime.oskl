@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: dates and time.
 //
 // Imported as `import std.datetime;` (qualified: `std.datetime.now`),

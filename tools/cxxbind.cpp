@@ -994,14 +994,14 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
       *out += "  owned: bool = true;\n\n";
       for (const Method& m : cls.methods) {
         if (!m.isCtor) continue;
-        *out += "  fn init(" + paramsText(m.params, oskelType) + ") {\n";
+        *out += "  fn init(" + paramsText(m.params, oskelType) + "): void {\n";
         *out += "    self.handle = " + newSymbol(b, cls) + "(" + oskelArgsText(m.params) +
                 ");\n";
         *out += "  }\n\n";
       }
     } else {
       *out += "  owned: bool;\n\n";
-      *out += "  fn init(handle: ptr, owned: bool) {\n";
+      *out += "  fn init(handle: ptr, owned: bool): void {\n";
       *out += "    self.handle = handle;\n";
       *out += "    self.owned = owned;\n";
       *out += "  }\n\n";
@@ -1009,7 +1009,7 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
     *out += "  fn valid(): bool {\n";
     *out += "    return self.handle != nil;\n";
     *out += "  }\n\n";
-    *out += "  fn close() {\n";
+    *out += "  fn close(): void {\n";
     *out += "    if (self.handle != nil) {\n";
     if (cls.release != ReleasePolicy::None) {
       *out += "      if (self.owned) {\n";
@@ -1021,8 +1021,8 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
     *out += "  }\n\n";
     for (const Method& m : cls.methods) {
       if (m.isCtor || m.isDtor) continue;
-      *out += "  fn " + m.name + "(" + paramsText(m.params, oskelType) + ")";
-      if (m.ret.kind != Type::Kind::Void) *out += ": " + oskelType(m.ret);
+      *out += "  fn " + m.name + "(" + paramsText(m.params, oskelType) + "): " +
+              oskelType(m.ret);
       *out += " {\n";
       *out += "    ";
       const std::string call = methodSymbol(b, cls, m.name) + "(self.handle";
@@ -1056,8 +1056,8 @@ void emitModule(const Bridge& b, const std::string& sourceName, std::string* out
   }
 
   for (const Function& fn : b.functions) {
-    *out += "fn " + fn.name + "(" + paramsText(fn.params, oskelType) + ")";
-    if (fn.ret.kind != Type::Kind::Void) *out += ": " + oskelType(fn.ret);
+    *out += "fn " + fn.name + "(" + paramsText(fn.params, oskelType) + "): " +
+            oskelType(fn.ret);
     *out += " {\n";
     *out += "  ";
     const std::string call = functionSymbol(b, fn) + "(" + oskelArgsText(fn.params) + ")";

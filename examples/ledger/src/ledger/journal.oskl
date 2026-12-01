@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Journal entries: the unit the ledger posts.
 //
 // An entry is an ordinary map `{id, date, memo, lines}`. A line is

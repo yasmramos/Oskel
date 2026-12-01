@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.thread (PHASE 15.1): OS threads over a shared heap.
 //
 // The VM is the reference engine for the Java-style model: workers share the

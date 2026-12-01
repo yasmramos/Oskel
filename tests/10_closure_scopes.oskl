@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A closure created in a nested block must keep the variables of every
 // enclosing scope alive after the function that created it has returned.
 

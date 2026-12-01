@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: JSON.
 //
 // Imported as `import std.json;` (qualified: `std.json.parse`),

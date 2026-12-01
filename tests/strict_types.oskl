@@ -1,6 +1,9 @@
-// `--strict-types` fixture (BACKLOG item 43). Every signature here is written
-// the pre-strict way -- no parameter type, no return type -- so the flag must
-// reject the file and the default mode must accept it.
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
+// `--strict-types` fixture (BACKLOG item 43). Strict typing is the default, so
+// this file carries the migration marker: the default mode must accept it
+// *because it opted out*, and `--strict-types` must ignore the marker and
+// reject the file. That is the pair the test pins -- an escape that worked by
+// accident, or a flag that stopped overriding it, would fail here.
 //
 // The program is the smallest one that still exercises a call: if the flag ever
 // starts rejecting a *body* instead of a signature, this file would fail with

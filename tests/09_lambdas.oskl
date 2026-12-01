@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Lambda syntax: `x => expr`, `(a, b) => expr` and block bodies.
 
 // One parameter needs no parentheses; zero or several do.

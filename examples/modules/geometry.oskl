@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A user module. Its public names are the top-level declarations that do not
 // start with `_`; `_diagonal` is private.
 

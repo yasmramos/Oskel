@@ -49,6 +49,9 @@ Bytecode compileToChunk(const std::string& source, const std::string& name) {
   StmtPtr program = parser.parseProgram();
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  // The snippets predate the strict signature rule (BACKLOG item 43); the rule
+  // itself is covered by `compiler_test` and `oskelc.strict_types`.
+  compiler.setStrictTypes(false);
   return compiler.compile(program);
 }
 

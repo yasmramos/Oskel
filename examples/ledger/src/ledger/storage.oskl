@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Persistence: JSON for the whole ledger, CSV for the journal.
 //
 // The JSON form is the durable one: the chart and the entries, with every

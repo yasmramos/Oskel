@@ -754,17 +754,21 @@ annotation at a point the checker does not see, so a backend that specializes on
 it must first prove the value holds the type (the JIT's dataflow analysis is the
 reference). A mis-compiled binary is worse than a slow one.
 
-`--strict-types` (`oskelc`, `oskel build`) is the on-ramp: it requires every
-parameter and return type on a user-written `fn`/lambda to be spelled out, and
-its error message names `any` as the escape. It is off by default so `std` and
-the 242-file corpus can be migrated module by module instead of in one breaking
-change. Do not make it the default until `std` is clean; then flip it and keep
-the flag as a no-op for one release.
+**The signature rule is the default (BACKLOG item 43).** Every compile rejects
+a user-written `fn` or lambda whose parameter or return type is not spelled out,
+and the error names `any` as the escape. Two things keep a file that predates
+the rule compiling, and both are greppable: a `// oskel: loose-types` line in
+the leading comment block, which the file carries itself, and `--loose-types`
+on any driver for one run. `--strict-types` ignores the marker, so CI can
+measure the migration while the marker still exists. A module's own marker
+applies to its own file only: `std` is migrated file by file, so a strict
+program imports a loose module and vice versa.
 
 Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
 (scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
 is wrong), then the first consumer (an unboxed prologue and a direct call for an
-all-scalar signature), then mandatory annotations everywhere.
+all-scalar signature), then dropping the `loose-types` escape once `std` and the
+corpus are clean.
 
 ## Benchmarks
 

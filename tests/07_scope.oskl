@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Scoping, shadowing, closures and hoisting.
 
 var global = "g";
