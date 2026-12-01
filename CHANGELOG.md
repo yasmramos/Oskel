@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
+  with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
+  client connects without repeating the table. Both take URL text or a map
+  `parse` returned, the explicit port wins over the default, an IPv6 host is
+  bracketed only when a port follows (so the text feeds
+  `std.net.splitHostPort`) and a URL with no host yields `nil`. The table
+  itself lives in `std.net.defaultPort`, so `std.url` imports `std.net` one way;
+  `std.net` imports nothing, so the pair cannot cycle. Covered by
+  `tests/75_std_url.oskl` and the VM/AOT/WASM fixture
+  `tests/native_build_url.oskl`.
 - **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
   `f.cancel()` retire a task and report whether it was still pending. A task can
   be cancelled while it has not started or while it is suspended on another
