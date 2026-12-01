@@ -205,9 +205,7 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
       break;
   }
 
-  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
-  cg.pop(X64Reg::Rsi);
-  cg.pop(X64Reg::Rdi);
+  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
   cg.pop(X64Reg::R12);
   cg.pop(X64Reg::Rbx);
   cg.pop(X64Reg::Rbp);
