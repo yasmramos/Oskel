@@ -611,17 +611,24 @@ fn __oskel_async_due_index() {
     __oskel_async_collect_park(__oskel_async_current);
   }
   var runnable = -1;
+  var due = -1;
+  var dueDeadline = 0.0;
+  let now = clock();
   var i = 0;
   while (i < __oskel_async_ready.length) {
     let task = __oskel_async_ready[i];
     let deadline = task["deadline"];
-    if (deadline != nil && deadline <= clock()) {
-      return i;
+    if (deadline != nil && deadline <= now && (due < 0 || deadline < dueDeadline)) {
+      due = i;
+      dueDeadline = deadline;
     }
     if (!__oskel_async_collect_park(task) && runnable < 0) {
       runnable = i;
     }
     i = i + 1;
+  }
+  if (due >= 0) {
+    return due;
   }
   return runnable;
 }
