@@ -23,6 +23,19 @@ may change between minor versions.
   locals, shared globals, nested workers, errors, bounded and unbounded
   channels. The AOT backend rejects the module with a dedicated message and
   exit 65 until PHASE 15.2 grows a thread entry.
+- **Dedicated refusals for `std.internal.net`.** The socket binding is
+  `extern "C"` over the host C library, so the compiler now records it as a
+  *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
+  `.oskc` header) and a destination that cannot carry it says so by module
+  name: `--mode freestanding` reports "std.internal.net requires a hosted
+  binary; add '--mode hosted'", WebAssembly reports "is unavailable on
+  WebAssembly; sockets need a host", and Windows reports "has no Windows binding
+  yet (Winsock is BACKLOG 6 item 40)". All three exit 65 and write no binary,
+  where the build used to fail on whichever libc symbol the lowerer reached
+  first ("symbol 'close' cannot be resolved"), which read like a typo. The mode
+  is not switched automatically, and the `.oskc` path applies the same gate.
+  Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
+  `oskelc.oskc_net_requirement`.
 - **`std.mem`: safe memory buffers (PHASE 14.1).** `Buffer(n)` owns a
   fixed-size byte allocation, `Span` is a non-owning view returned by
   `Buffer.slice`, and `CString` wraps a NUL-terminated value with a known
@@ -332,6 +345,12 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **A C callback's returned pointer stays valid after the callback returns.** A
+  `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored
+  a pointer into the temporary `Value` the callback produced. The development
+  engine now retains that value in the `CallbackObj`, matching the AOT backend's
+  arena copy, so C may keep the pointer.
 
 - **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
   `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at

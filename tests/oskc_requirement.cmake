@@ -1,29 +1,32 @@
-# Proves the `.oskc` path honours the UI requirement the image records.
+# Proves the `.oskc` path honours the host requirement the image records.
 #
-# The UI backend is selected by the modules a program imported, which is the
+# A requirement is selected by the modules a program imported, which is the
 # compiler's knowledge, not the chunk's: the Skia bindings use the ambiguous
-# `oskel_` prefix, so the chunk alone cannot say whether it needs the shim. The
-# writer therefore records the requirement bits in the header, and this test is
-# what keeps the two paths honest.
+# `oskel_` prefix, and the socket binding uses the plain libc names (`socket`,
+# `send`, ...), so the chunk alone cannot say whether it needs the shim or a
+# host. The writer therefore records the requirement bits in the header, and
+# this test is what keeps the two paths honest.
 #
-# It compares the source path and the image path for a program that imports
-# `std.ui.window`. Both must agree on the exit code and on the diagnostic:
+# It compares the source path and the image path for the same program. Both
+# must agree on the exit code and on the diagnostic:
 #
-#   - with the native runtime installed, both build and both binaries match;
-#   - without it, both fail with exit 65 and the same message.
+#   - when the destination can host it, both build and both binaries match;
+#   - when it cannot, both fail with exit 65 and the same message.
 #
-# A regression that dropped the bits would let the image path emit a
-# freestanding binary that cannot open a window, while the source path refused
-# it -- a divergence this test turns into a failure.
+# A regression that dropped the bits would let the image path emit a binary the
+# source path refused -- a divergence this test turns into a failure.
 #
 # Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>
 #   -DOSKELC_EXE=<path to the oskelc executable>
 #   -DOSKEL_SCRIPT=<the .oskl file to build>
+#   -DOSKEL_BUILD_MODE=<optional `--mode`; both invocations use it, so the
+#                       verdict does not depend on the host platform's default>
+#   -DEXPECTED_MESSAGE=<optional regex the refusal must match, on both paths>
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKELC_EXE OR NOT DEFINED OSKEL_SCRIPT)
   message(FATAL_ERROR
-    "oskc_ui_requirement.cmake requires OSKEL_EXE, OSKELC_EXE and OSKEL_SCRIPT")
+    "oskc_requirement.cmake requires OSKEL_EXE, OSKELC_EXE and OSKEL_SCRIPT")
 endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
@@ -32,10 +35,16 @@ else()
   set(exe_suffix "")
 endif()
 
-set(image "${CMAKE_CURRENT_BINARY_DIR}/oskc_ui_requirement.oskc")
-set(from_source "${CMAKE_CURRENT_BINARY_DIR}/oskc_ui_requirement-src${exe_suffix}")
-set(from_image "${CMAKE_CURRENT_BINARY_DIR}/oskc_ui_requirement-img${exe_suffix}")
+get_filename_component(name "${OSKEL_SCRIPT}" NAME_WE)
+set(image "${CMAKE_CURRENT_BINARY_DIR}/${name}.oskc")
+set(from_source "${CMAKE_CURRENT_BINARY_DIR}/${name}-src${exe_suffix}")
+set(from_image "${CMAKE_CURRENT_BINARY_DIR}/${name}-img${exe_suffix}")
 file(REMOVE "${image}" "${from_source}" "${from_image}")
+
+set(mode_args "")
+if(DEFINED OSKEL_BUILD_MODE AND NOT OSKEL_BUILD_MODE STREQUAL "")
+  set(mode_args "--mode" "${OSKEL_BUILD_MODE}")
+endif()
 
 execute_process(
   COMMAND "${OSKELC_EXE}" -c "${OSKEL_SCRIPT}" -o "${image}"
@@ -51,26 +60,26 @@ if(NOT EXISTS "${image}")
 endif()
 
 execute_process(
-  COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" -o "${from_source}"
+  COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" ${mode_args} -o "${from_source}"
   RESULT_VARIABLE source_exit
   ERROR_VARIABLE source_stderr
 )
 execute_process(
-  COMMAND "${OSKELC_EXE}" "${image}" -o "${from_image}"
+  COMMAND "${OSKELC_EXE}" "${image}" ${mode_args} -o "${from_image}"
   RESULT_VARIABLE image_exit
   ERROR_VARIABLE image_stderr
 )
 
 if(NOT source_exit EQUAL image_exit)
   message(FATAL_ERROR
-    "the source and .oskc paths disagree on the UI requirement\n"
+    "the source and .oskc paths disagree on the host requirement\n"
     "  source exit: ${source_exit}\n  image exit:  ${image_exit}\n"
     "--- source stderr ---\n${source_stderr}\n"
     "--- image stderr ---\n${image_stderr}")
 endif()
 if(NOT source_stderr STREQUAL image_stderr)
   message(FATAL_ERROR
-    "the source and .oskc paths print different UI diagnostics\n"
+    "the source and .oskc paths print different diagnostics\n"
     "--- source stderr ---\n${source_stderr}\n"
     "--- image stderr ---\n${image_stderr}")
 endif()
@@ -92,5 +101,12 @@ if(source_exit EQUAL 0)
 elseif(NOT source_exit EQUAL 65)
   message(FATAL_ERROR
     "expected a clean refusal (exit 65), got ${source_exit}\n"
+    "--- stderr ---\n${source_stderr}")
+endif()
+
+if(DEFINED EXPECTED_MESSAGE AND NOT EXPECTED_MESSAGE STREQUAL "" AND
+   NOT source_stderr MATCHES "${EXPECTED_MESSAGE}")
+  message(FATAL_ERROR
+    "the refusal does not match '${EXPECTED_MESSAGE}'\n"
     "--- stderr ---\n${source_stderr}")
 endif()

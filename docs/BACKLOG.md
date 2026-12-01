@@ -428,11 +428,15 @@ a section is a closed item.
     `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
-    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
-    a resolver), non-blocking/async sockets, TLS (a crypto library the project
-    does not vendor), and the dedicated freestanding/WebAssembly rejection.
-    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    dedicated refusal landed too: the module is a recorded host requirement, so
+    `--mode freestanding`, WebAssembly and a Windows destination each report
+    their own message (exit 65, no binary) instead of an unresolved libc symbol
+    (`oskel.build_net_{freestanding,wasm,windows}_error`,
+    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
+    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
+    non-blocking/async sockets, and TLS (a crypto library the project does not
+    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
     test is still out of scope; the loopback fixture is the deterministic
     harness. `std.net` keeps the address half, so the text module never gains a
     host dependency.
@@ -771,6 +775,10 @@ git history. Item numbers are stable and never reused.
   arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
+- #21 — A callback returning a `cstring`/`ptr` stored a pointer into the
+  temporary `Value` the callback returned; C could keep it after the callback
+  returned. The development engine now retains the value in the `CallbackObj`,
+  matching the AOT arena. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 
