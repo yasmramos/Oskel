@@ -469,6 +469,21 @@ it as a caveat:
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
 
+- The AOT arena is a bump allocator with no reclamation; PHASE 14.1 hands it
+  back per frame. A proto rewinds the cursor to its entry mark on return when
+  nothing it allocates can outlive the frame: it has no
+  `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, and every `CALL` targets a
+  builtin that does not retain its arguments (`kPureBuiltins` in
+  `protoReleasesArena`). The returned value is not part of the static
+  decision -- the epilogue compares its tag against `AotTag::Double` and skips
+  the rewind for a string, array, map, closure, range, error or pointer, so a
+  `return` of a frame-built value is never freed. A new pure builtin belongs in
+  that list; a builtin that stores its argument must never be added to it, or
+  the caller frees memory the callee still holds. A proto that does not qualify
+  emits byte-for-byte the same code as before (no frame slot, no mark). What
+  the marks cannot reclaim is a value that reaches a global, a later frame or a
+  caller's array -- that needs a collector, and `tests/native_build_arena_scope.oskl`
+  pins both halves.
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A

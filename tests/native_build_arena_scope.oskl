@@ -1,0 +1,92 @@
+// Fixture for `oskel build` (tests/build_binary.cmake): the arena mark of
+// PHASE 14.1. A proto that cannot publish anything hands the arena cursor back
+// on return, so a handler that builds and discards temporaries keeps the arena
+// flat instead of growing it for the whole program's lifetime.
+//
+// The decision is static (`SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE` and any
+// `CALL` to user code block it) and the epilogue still inspects the result's
+// tag, so these cases must all agree with the VM:
+//
+//   1. `handle` only calls pure builtins and returns an int -> it rewinds;
+//   2. `describe` returns a string built in the frame -> it must NOT rewind,
+//      or the returned value would be freed;
+//   3. `remember` stores into a global -> it must NOT rewind;
+//   4. `collect` returns an array of strings built in the frame -> the array
+//      and its elements must survive;
+//   5. a closure that captures a local is still reachable after the call.
+
+fn handle(n: int): int {
+  var i = 0;
+  var total = 0;
+  while (i < n) {
+    var s = "row-" + str(i) + "-" + str(i * 2);
+    total = total + len(s);
+    i = i + 1;
+  }
+  return total;
+}
+
+fn describe(n: int): string {
+  var s = "n=" + str(n);
+  return s;
+}
+
+var kept = "";
+fn remember(s: string): int {
+  kept = s;
+  return len(s);
+}
+
+fn collect(n: int) {
+  var out = [];
+  var i = 0;
+  while (i < n) {
+    out.push("item-" + str(i));
+    i = i + 1;
+  }
+  return out;
+}
+
+// `relay` has no `SETGLOBAL` of its own: it publishes through a call to user
+// code, which is exactly what the whitelist must refuse.
+fn store(s: string) {
+  kept = s;
+}
+
+fn relay(s: string): int {
+  store(s);
+  return len(s);
+}
+
+fn makeCounter() {
+  var n = 0;
+  return () => {
+    n = n + 1;
+    return n;
+  };
+}
+
+var total = 0;
+var k = 0;
+while (k < 50) {
+  total = total + handle(100);
+  k = k + 1;
+}
+print("handle", total);
+
+print("describe", describe(7), len(describe(7)));
+print("remember", remember("kept-value"), kept);
+
+var items = collect(5);
+print("collect", len(items), items.join(","));
+
+print("relay", relay("through-a-call"), kept);
+
+var counter = makeCounter();
+counter();
+counter();
+print("counter", counter());
+
+// The rewound frames must not have disturbed the values the program still
+// holds: a string built in a rewound frame and returned through a global.
+print("kept", kept, len(kept));

@@ -219,6 +219,20 @@ may change between minor versions.
 
 ### Changed
 
+- **The AOT arena is handed back when a frame cannot leak it.** The arena the
+  native backend allocates from is a bump allocator that never reclaimed, so a
+  long-running binary grew without bound: three million temporaries in a loop
+  peaked at 114 MB against the VM's 10 MB. A proto now saves the arena cursor
+  in a frame slot and rewinds it on return when nothing it allocates can
+  outlive the frame -- it does not publish (`SETGLOBAL`, `SETUPVAL`, `CLOSURE`,
+  `SETTABLE`) and every call targets a builtin that does not retain its
+  arguments. The returned value is checked by tag at run time, so a string,
+  array or map built in the frame is never freed. A handler that builds and
+  discards temporaries drops from 35 MB to 10.6 MB for 400k strings; a proto
+  that does not qualify emits the same code as before. A value that reaches a
+  global or a caller still grows the arena, which is what a collector would
+  reclaim and what BACKLOG §6 tracks.
+
 - **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
   `MUL` and comparison was a call into a runtime helper that dispatched on the
   operand tags, and every global read was a call too, so a `while` loop spent
