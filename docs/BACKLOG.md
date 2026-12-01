@@ -202,7 +202,9 @@ a section is a closed item.
     - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
       are host imports, because WebAssembly has no such instructions. The host
       supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
-      pins the common values where the host and the VM agree exactly.
+      pins the values that are exactly representable and bounds the rest, because
+      neither libm nor `Math` is correctly rounded and the two may differ in the
+      last bit (the same "agrees to 1 ulp" contract as the AOT musl ports).
     - `pcall` is a host trampoline. The builtin calls `oskel.pcall`, whose host
       invokes the exported `__oskel_invoke` inside a `try`; `oskel.fail` throws
       the runtime error to that host, which rebuilds it as an error value. The

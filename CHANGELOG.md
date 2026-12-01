@@ -52,7 +52,9 @@ may change between minor versions.
 - **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
   `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
   `std.math` runs on WebAssembly instead of failing when the host has no
-  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  transcendental instruction; the host's `Math` and the VM's libm agree to
+  one ulp, so the fixture pins exact values and bounds the rest. `pcall` is a
+  host trampoline: `oskel.fail`
   throws the runtime error to the host, which invokes the exported
   `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
   tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`

@@ -76,8 +76,7 @@ std::size_t findSection(const std::vector<std::uint8_t>& pe, const char* name) {
   return 0;
 }
 
-
-std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
+[[maybe_unused]] std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
   std::vector<std::uint8_t> object(20 + 40 + 4, 0);
   object[0] = 0x64;  // AMD64
   object[1] = 0x86;
