@@ -1,0 +1,61 @@
+// Fixture for `oskel build` (tests/build_binary.cmake): the inline integer
+// fast path of the AOT backend. `ADD`/`SUB`/`MUL` and the six comparisons are
+// emitted inline when both operands are ints and fall back to the runtime
+// helper otherwise, so this file pins both halves against the VM:
+//
+//   * the int path keeps the wrapping arithmetic and the signed compare the
+//     helper implements (`INT64_MAX + 1` wraps, `-1 < 0` is true);
+//   * every other operand pair still reaches the helper -- mixed numbers
+//     promote, strings concatenate and order lexicographically, bools order by
+//     value, and an unordered pair reports the two-operand message;
+//   * `JMP_IF_FALSE`/`JMP_IF_TRUE` inline the truthiness rule (`0` and `""` are
+//     truthy, only `false` and `nil` are not).
+
+fn add(a: int, b: int): int { return a + b; }
+fn sub(a: int, b: int): int { return a - b; }
+fn mul(a: int, b: int): int { return a * b; }
+
+// Reached through a value, so the operands are not constants the compiler can
+// fold: the runtime rule is what runs.
+let addValue = add;
+let subValue = sub;
+let mulValue = mul;
+
+let maxInt = 9223372036854775807;
+let minInt = 0 - 9223372036854775807 - 1;
+
+print("add wrap", addValue(maxInt, 1));
+print("add min", addValue(minInt, minInt));
+print("sub wrap", subValue(minInt, 1));
+print("mul wrap", mulValue(maxInt, 2));
+print("mul neg", mulValue(minInt, -1));
+print("add neg", addValue(-7, 3));
+
+print("lt", -1 < 0);
+print("le", 0 <= 0);
+print("gt", 1 > 0);
+print("ge", -5 >= -5);
+print("eq", 4 == 4);
+print("ne", 4 != 5);
+print("lt big", maxInt < minInt);
+
+print("mixed lt", 1 < 1.5);
+print("mixed eq", 1 == 1.0);
+print("mixed ne", 2.5 != 2);
+print("str lt", "abc" < "abd");
+print("str eq", "a" + "b" == "ab");
+print("bool lt", false < true);
+
+print("bad cmp", pcall((a, b) => a < b, "a", 1));
+
+fn truthy(v): string {
+  if (v) { return "yes"; }
+  return "no";
+}
+
+print("truthy zero", truthy(0));
+print("truthy empty", truthy(""));
+print("truthy nil", truthy(nil));
+print("truthy false", truthy(false));
+print("truthy true", truthy(true));
+print("truthy array", truthy([]));

@@ -1841,6 +1841,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_operators.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The inline integer fast path of the AOT backend: `ADD`/`SUB`/`MUL` and
+    # the six comparisons are emitted inline for two ints and fall back to the
+    # helper otherwise, and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline the truthiness
+    # rule. Both halves must agree with the VM, including the wrapping
+    # arithmetic and the mixed/string/bool operand pairs the helper still owns.
+    add_test(NAME oskel.build_binary_int_fast_path
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_int_fast_path"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
