@@ -520,8 +520,8 @@ class Parser {
   // the field names and types against the declaration is the compiler's job.
   ExprPtr parseStructLiteralBody(const std::string& typeName, int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
-  bool atLambda() const;
-  ExprPtr parseLambda();
+  bool atLambda(std::size_t offset = 0) const;
+  ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);
   std::vector<Param> parseParams(bool allowBareEllipsis = false, bool* outCVariadic = nullptr);

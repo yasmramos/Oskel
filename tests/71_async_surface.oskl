@@ -1,0 +1,30 @@
+// PHASE 11.2.6: async lambdas, Future chaining and combinators.
+
+async fn inc(x: int): int {
+  return x + 1;
+}
+
+async fn boom(): int {
+  return error("boom");
+}
+
+let triple = async (x: int) => x * 3;
+print(await triple(7));
+
+let chained = inc(1).then((v) => v * 2).then((v) => v + 1);
+let stable = inc(1);
+print(stable.then == stable.then);
+print(stable.catch == stable.catch);
+print(await chained);
+
+let nested = async (x: int) => {
+  return await inc(x);
+};
+print(await nested(10));
+
+print(isError(await boom().then((v) => v)));
+print(await boom().catch((e) => 99));
+
+print(await joinAll([inc(1), inc(2)]));
+print(await allFutures([inc(3), inc(4)]));
+print(await race([inc(5), inc(6)]));
