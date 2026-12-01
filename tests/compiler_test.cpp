@@ -1269,8 +1269,8 @@ void testAnnotations() {
   // A `@interface` declaration and its uses are compile-time metadata: they
   // emit no bytecode, so the annotated program is byte for byte the plain one.
   Bytecode annotated = compileSource(
-      "@interface Test {}\n"
-      "@Test\n"
+      "@interface Marker {}\n"
+      "@Marker\n"
       "fn f(): int { return 1; }\n"
       "print(f());\n");
   Bytecode plain = compileSource("fn f(): int { return 1; }\nprint(f());\n");
@@ -1315,8 +1315,8 @@ void testAnnotations() {
       "fn g() {}\n");
 
   expectCompileError("@unknown fn f() {}\n", "unknown attribute");
-  expectCompileError("@interface Test {}\n@interface Test {}\n", "already declared");
-  expectCompileError("@interface Test {}\n@Test @Test fn f() {}\n", "applied twice");
+  expectCompileError("@interface Marker {}\n@interface Marker {}\n", "already declared");
+  expectCompileError("@interface Marker {}\n@Marker @Marker fn f() {}\n", "applied twice");
   expectCompileError("@interface R { p: string; }\n@R fn f() {}\n", "requires a value");
   expectCompileError("@interface R { p: string = \"/\"; }\n@R(q = 1) fn f() {}\n", "has no field");
   expectCompileError("@interface R { p: string = \"/\"; }\n@R(p = 1) fn f() {}\n", "cannot use");
@@ -1329,8 +1329,56 @@ void testAnnotations() {
   expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n", "annotation must precede");
   expectCompileError("@interface interface {}\n", "expected an annotation name");
   expectCompileError("@interface MustUse {}\n", "reserved annotation name");
+  expectCompileError("@interface Test {}\n", "reserved annotation name");
   expectCompileError("@interface R {}\ninterface R {}\n", "already declared as an annotation");
   expectCompileError("interface R {}\n@interface R {}\n", "already declared as a type");
+}
+
+void testTestAttribute() {
+  // `@Test` is metadata on a top-level function. The parser records it so the
+  // front end can list it, and the compiler emits the same bytecode as an
+  // ordinary function: there is no test opcode and no runtime dependency.
+  auto program = Parser(lex("@Test\nfn first() {}\nfn helper() {}\n@Test\nfn second(): void {}\n"),
+                        "<compiler-test>")
+                     .parseProgram();
+  const auto* block = std::get_if<BlockStmt>(&program->node);
+  assert(block != nullptr);
+  std::vector<std::string> tests;
+  for (const StmtPtr& child : block->stmts) {
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node); fn != nullptr && fn->isTest) {
+      tests.push_back(fn->name);
+    }
+  }
+  assert(tests.size() == 2);
+  assert(tests[0] == "first" && tests[1] == "second");
+
+  Bytecode annotated = compileSource("@Test\nfn f() {}\n");
+  Bytecode plain = compileSource("fn f() {}\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // A test is a callable with no inputs and no result: the harness calls it as
+  // `f();`, so parameters or a return value would make the generated runner
+  // invalid.
+  expectCompileErrorContaining("@Test\nfn f(x: int) {}\n", "takes no parameters",
+                               "test with a parameter");
+  expectCompileErrorContaining("@Test\nfn f(): int { return 1; }\n", "must return 'void'",
+                               "test returning a value");
+  expectCompiles("@Test\nfn f(): void {}\n");
+
+  // Placement is checked at parse time, so a misplaced attribute is a normal
+  // diagnostic instead of a silently ignored annotation.
+  expectCompileErrorContaining("@Test\nstruct S { x: int; }\n", "applies only to a function",
+                               "test on a struct");
+  expectCompileErrorContaining("@Test\nasync fn f() {}\n", "cannot be combined with 'async'",
+                               "async test");
+  expectCompileErrorContaining("@Test\nnative fn f();\n", "with a body",
+                               "test on a native declaration");
+  expectCompileErrorContaining("@Test\n@Test\nfn f() {}\n", "applied twice",
+                               "duplicate test attribute");
+  expectCompileErrorContaining("fn g() { @Test fn f() {} }\n", "top-level function",
+                               "nested test attribute");
+  expectCompileErrorContaining("@Test(x = 1)\nfn f() {}\n", "does not take arguments",
+                               "test with arguments");
 }
 
 void testTypeMismatchErrors() {
@@ -2055,6 +2103,7 @@ int main() {
   testRuntimeTraceElision();
   testMustUse();
   testAnnotations();
+  testTestAttribute();
   testClassSugar();
   testTypeMismatchErrors();
   testFloatLiteralRange();

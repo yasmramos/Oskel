@@ -226,10 +226,15 @@ fn run(title, root, width, height, maxFrames): int {
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
         _ = ui.pointerMove(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
+        if (ui.pointerDrag(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
       }
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_DOWN &&
           sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
-        _ = ui.pointerDown(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
+        if (ui.pointerDown(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
       }
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_UP &&
           sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {

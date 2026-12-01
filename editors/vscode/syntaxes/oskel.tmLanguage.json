@@ -42,7 +42,7 @@
     "attributes": {
       "patterns": [
         {
-          "comment": "`@MustUse` (PHASE 6.7.5). It is the only attribute, but an unknown one is highlighted too so the compiler's error reads naturally.",
+          "comment": "`@MustUse` and `@Test` (PHASE 6.7.5). User annotations (`@interface`) and an unknown attribute are highlighted too, so the compiler's error reads naturally.",
           "name": "meta.attribute.oskl",
           "match": "(@)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {

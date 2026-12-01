@@ -143,13 +143,61 @@ require_contains("oskelp run" "${run_out}" "Hello, world!")
 # --- 5. `test` runs the tests on both engines ------------------------------
 run_oskelp("${WORK_DIR}/demo" test)
 require_success("oskelp test")
+require_contains("oskelp test" "${run_out}" "test tests/smoke.oskl::greets ... ok")
 require_contains("oskelp test" "${run_out}" "test result: ok")
 
 if(OSKEL_AOT_RUNNABLE)
   run_oskelp("${WORK_DIR}/demo" test --native)
   require_success("oskelp test --native")
+  require_contains("oskelp test --native" "${run_out}" "test tests/smoke.oskl::greets ... ok")
   require_contains("oskelp test --native" "${run_out}" "test result: ok")
 endif()
+
+# --- 5b. One `@Test` per function, isolated from a failing sibling ---------
+file(WRITE "${WORK_DIR}/demo/tests/attributes.oskl" [=[
+@Test
+fn passes() {
+  let value = 1 + 1;
+  if (value != 2) {
+    panic("arithmetic");
+  }
+}
+
+@Test
+fn fails() {
+  panic("expected failure");
+}
+
+@Test
+fn still_runs() {
+  let value = 2 + 2;
+  if (value != 4) {
+    panic("arithmetic");
+  }
+}
+]=])
+
+run_oskelp("${WORK_DIR}/demo" test)
+require_failure("oskelp test with a failing @Test" "101")
+require_contains("oskelp test with a failing @Test" "${run_out}"
+                 "test tests/attributes.oskl::passes ... ok")
+require_contains("oskelp test with a failing @Test" "${run_out}"
+                 "test tests/attributes.oskl::fails ... FAILED")
+require_contains("oskelp test with a failing @Test" "${run_out}"
+                 "test tests/attributes.oskl::still_runs ... ok")
+require_contains("oskelp test with a failing @Test" "${run_out}" "3 passed; 1 failed")
+
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" test --native)
+  require_failure("oskelp test --native with a failing @Test" "101")
+  require_contains("oskelp test --native with a failing @Test" "${run_out}"
+                   "test tests/attributes.oskl::passes ... ok")
+  require_contains("oskelp test --native with a failing @Test" "${run_out}"
+                   "test tests/attributes.oskl::fails ... FAILED")
+  require_contains("oskelp test --native with a failing @Test" "${run_out}"
+                   "test tests/attributes.oskl::still_runs ... ok")
+endif()
+file(REMOVE "${WORK_DIR}/demo/tests/attributes.oskl")
 
 # --- 6. `tree` shows the root package --------------------------------------
 run_oskelp("${WORK_DIR}/demo" tree)

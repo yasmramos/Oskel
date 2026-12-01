@@ -2412,12 +2412,12 @@ fn use() {
 }
 ```
 
-`@MustUse` is built in. Other attributes are user-defined annotations (§7.8),
-and an attribute must precede a `fn`, `async fn`, `native fn`, `struct`, `class`
-or `enum` declaration. An unknown attribute is a compile error rather than
-being silently ignored, so a typo cannot drop a check. Attribute names are
-`PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
-ordinary identifiers.
+`@MustUse` and `@Test` are built in. Other attributes are user-defined
+annotations (§7.8), and an attribute must precede a `fn`, `async fn`,
+`native fn`, `struct`, `class` or `enum` declaration. An unknown attribute is a
+compile error rather than being silently ignored, so a typo cannot drop a
+check. Attribute names are `PascalCase` (`@MustUse`), so they are never confused
+with the `camelCase` of ordinary identifiers.
 
 ---
 
@@ -2443,9 +2443,9 @@ fn handler() {}
 @Route(level = 2)       // path defaults to "/"
 struct User { name: string; }
 
-@interface Test {}      // a marker annotation: no fields
+@interface Tag {}       // a marker annotation: no fields
 
-@Test
+@Tag
 fn smoke() {}
 ```
 
@@ -2464,6 +2464,13 @@ bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
 values and cannot be read at run time; they are the input a tool such as
 `oskelp` reads from the AST.
+
+`@Test` is a built-in annotation, like `@MustUse`, and the name `Test` is
+reserved. It marks a top-level function with no parameters and a
+`void` (or omitted) return type as a test entry point for `oskelp test`. The
+function itself is ordinary code: the attribute only tells the test harness to
+call it, so it adds no opcode and works identically in the VM and in a compiled
+binary.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
@@ -3737,6 +3744,7 @@ input again. An IPv6 host keeps its brackets (`"[::1]"`).
 | `parseQuery` / `parseQueryMap` / `parseQueryAll` | The decoded `{name, value}` pairs, a last-value map, or a map of arrays. |
 | `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction. |
 | `origin(url)` / `isAbsolute(text)` | The scheme/authority part, and the scheme test. |
+| `defaultPort(url)` / `hostPort(url)` | The explicit port or the scheme's default, and the `host:port` text. |
 
 ```oskl
 import std.url.*;
@@ -3745,11 +3753,18 @@ let base = "http://a/b/c/d;p?q";
 print(resolve(base, "../g"));       // http://a/b/g
 print(parseQueryMap("a=1&b=hello+world")); // {"a": "1", "b": "hello world"}
 print(encodeComponent("a b/é"));    // a%20b%2F%C3%A9
+print(hostPort("https://example.com/a")); // example.com:443
 ```
+
+`defaultPort`/`hostPort` take URL text or a map `parse` returned, and the
+explicit port wins over the scheme's default. An IPv6 host is bracketed only
+when a port follows, so `hostPort` feeds `std.net.splitHostPort` directly; a URL
+with no host (a `mailto:` or a relative reference) yields `nil`.
 
 A malformed authority (a non-numeric port, a port above 65535, an unterminated
 IPv6 address) is reported by `tryParse` and raises in `parse`. The module is
-plain Oskel over indexing, slicing, `split`/`join` and `std.bytes`.
+plain Oskel over indexing, slicing, `split`/`join`, `std.bytes` and `std.net`
+(which owns the address text and the default-port table).
 
 ### 12.23 Command-line arguments
 
@@ -4000,10 +4015,10 @@ names the same address; `parseIPv6` accepts both spellings. `hostCount` treats
 `/31` and `/32` as having no usable host, which is the classic definition and
 not RFC 3021's point-to-point special case.
 
-`std.url` (§12.22) keeps a URL as a map and owns the RFC 3986 half;
-`defaultPort` is the bridge, so a URL with no explicit port can be completed
-with the scheme's default. The module is pure Oskel over arrays, strings,
-loops, closures and the arithmetic/bitwise operators, so the VM,
+`std.url` (§12.22) keeps a URL as a map and owns the RFC 3986 half; its
+`defaultPort`/`hostPort` are the bridge, so a URL with no explicit port is
+completed with the scheme's default here. The module is pure Oskel over arrays,
+strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
 ---
@@ -4261,6 +4276,7 @@ oskel -e "<code>"          runs code from the command line
 oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
+oskelc --list-tests <f>    lists the file's top-level @Test functions
 ```
 
 | Option | Description |
@@ -4269,7 +4285,8 @@ oskelc <file.oskl>         the same compiler without the interpreter
 | `-v`, `--version` | Version. |
 | `-e`, `--eval <code>` | Code to run. The remaining arguments go to the script. |
 | `-c`, `--check` | Compiles without running; reports syntax, type and import errors. |
-| `-o`, `--output <file>` | Output path for `build`/`oskelc` (default: the script's base name). |
+| `--list-tests` | Prints the top-level `@Test` function names, one per line. |
+| `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
 | `--no-source-positions` | Omits `FILE:LINE` from a runtime error so the binary reproduces the frozen freestanding image byte for byte. |

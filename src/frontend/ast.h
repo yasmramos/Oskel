@@ -501,6 +501,10 @@ struct FnDeclStmt {
   // error, so inference never rejects a program that would have run. `_ = f();`
   // acknowledges the discard.
   bool mustUse = false;
+  // `@Test fn name() ...`: a test entry point for `oskelp test`. The function
+  // is ordinary code; the flag only lets the compiler list it for the test
+  // harness. Compile-time metadata, never emitted.
+  bool isTest = false;
   // `extern "C" { fn printf(fmt: cstring, ...): int; }` (PHASE 6.6): a C
   // variadic declaration. `params` holds the named parameters; the trailing
   // `...` is this flag, so a variadic declaration is told apart from a fixed

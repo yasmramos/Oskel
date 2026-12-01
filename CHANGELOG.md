@@ -18,6 +18,16 @@ may change between minor versions.
   VM before it times anything. A column whose toolchain is missing is absent
   from the table, like a missing `lua`, so the suite still runs with `cc` alone.
   `docs/benchmarks.md` is regenerated with the three columns.
+- **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
+  with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
+  client connects without repeating the table. Both take URL text or a map
+  `parse` returned, the explicit port wins over the default, an IPv6 host is
+  bracketed only when a port follows (so the text feeds
+  `std.net.splitHostPort`) and a URL with no host yields `nil`. The table
+  itself lives in `std.net.defaultPort`, so `std.url` imports `std.net` one way;
+  `std.net` imports nothing, so the pair cannot cycle. Covered by
+  `tests/75_std_url.oskl` and the VM/AOT/WASM fixture
+  `tests/native_build_url.oskl`.
 - **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
   `f.cancel()` retire a task and report whether it was still pending. A task can
   be cancelled while it has not started or while it is suspended on another
@@ -49,7 +59,15 @@ may change between minor versions.
   `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
   interface declaration. Covered by
   `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
-  This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **`@Test` and a Cargo-style test harness.** `@Test` marks a top-level function
+  with no parameters and a `void` (or omitted) return type as a test entry
+  point; `Test` is reserved like `MustUse`. `oskelc --list-tests` (and
+  `oskel --list-tests`) exposes the names to tooling, and `oskelp test` runs
+  each function in its own process, reports `file::test ... ok/FAILED`, and
+  keeps the whole-file contract for files without `@Test`. The generated runner
+  is ordinary Oskel, so the VM and `--native` compile the same call. Covered by
+  `tests/compiler_test.cpp` (`testTestAttribute`) and the `oskelp.end_to_end`
+  CTest.
 - **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
   clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
   configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
@@ -60,6 +78,16 @@ may change between minor versions.
   VM/AOT fixture covers scrolling, clipping and the image command, and
   `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
   `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
+- **UI scrollbars.** A `Scroll` whose content overflows now paints a vertical
+  track and a proportional thumb as ordinary `rect` commands inside its clip.
+  The thumb darkens on hover and while pressed, a track click pages towards the
+  pointer, and dragging the thumb maps its travel onto the offset range; the
+  drag continues after the pointer leaves the viewport. `withScrollbar(false)`
+  hides the bar, and the new `pointerDrag(root, x, y)` helper lets the window
+  loop lay the tree out while dragging. Pure Oskel over the portable surface,
+  covered by `tests/native_build_ui.oskl` on the VM and AOT and by
+  `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
+  colours.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
