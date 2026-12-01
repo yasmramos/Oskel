@@ -457,13 +457,19 @@ a section is a closed item.
     `--mode freestanding`, WebAssembly and a Windows destination each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm,windows}_error`,
-    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
-    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
-    non-blocking/async sockets, and TLS (a crypto library the project does not
-    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
-    test is still out of scope; the loopback fixture is the deterministic
-    harness. `std.net` keeps the address half, so the text module never gains a
-    host dependency.
+    `oskelc.oskc_net_requirement`). The transport half landed as
+    `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
+    the binding, plus the composed `request`/`get`, framed by `Connection:
+    close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
+    `std.http` still opens no socket, and importing it inherits the refusal
+    above (`oskel.build_http_client_{freestanding,wasm,windows}_error`).
+    Still open: Winsock initialisation and `closesocket` on Windows, DNS
+    (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
+    non-blocking/async sockets, chunked decoding and TLS (a crypto library the
+    project does not vendor). arm64 macOS is a separate ABI case for the hosted
+    image. A real-network test is still out of scope; the loopback fixture is
+    the deterministic harness. `std.net` keeps the address half, so the text
+    module never gains a host dependency.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

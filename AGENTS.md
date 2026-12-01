@@ -1839,6 +1839,25 @@ and a feature that works only in AOT is a bug. Concretely:
   `oskelc.oskc_net_requirement` proving the image records and applies the bit.
   `tests/native_build_net_freestanding.oskl` is the shared input and stays out
   of the script glob.
+- `std.http.client` is the *transport* half and lives in its own module
+  (`std/http/client.oskl`) so `std.http` never opens a socket: importing
+  `std.http.client` loads `std.internal.net`, which is what makes the program a
+  host program, and the refusal above is inherited without a second gate
+  (`oskel.build_http_client_{freestanding,wasm,windows}_error` and
+  `oskelc.oskc_http_client_requirement` pin that the public module propagates
+  it, on the source and the `.oskc` path). Framing is `Connection: close` -- the reply is
+  read until the peer closes -- which is what makes `recvUntilClose(fd, limit,
+  who)` in the binding take the caller's name: its diagnostics say
+  `std.http.client.receive: the reply exceeds N bytes`, not the binding's. A
+  failed `recv` is a panic there rather than a short read, because a caller that
+  framed the message by EOF cannot tell a truncated body from a complete one.
+  The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
+  exist because `request`/`get` block until the peer answers: one thread cannot
+  play both ends, so `tests/72_http_client.oskl` interleaves the server side
+  (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
+  the server in a `std.thread` worker and covers the composed path (VM only,
+  because `std.thread` is). No DNS and no TLS: `host` is dotted-quad text and
+  the scheme is `http`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

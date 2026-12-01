@@ -11,9 +11,9 @@
 //
 // This is the *message* half of HTTP: building, parsing and serializing the
 // text a request or a response is made of. It opens no socket and does no DNS
-// lookup -- the standard library carries no transport or TLS (BACKLOG §6
-// item 40), and a module that needed the host would not run on WebAssembly or
-// on a bare-metal image.
+// lookup, so it runs on WebAssembly and on a bare-metal image alike. The
+// transport is a separate module, `std.http.client` (hosted only); importing it
+// is what makes a program need a host. TLS remains BACKLOG §6 item 40.
 //
 // Everything here is plain Oskel over strings, arrays, `std.url` and `std.net`,
 // so it runs identically on the VM, under `oskel build` and on WebAssembly.
