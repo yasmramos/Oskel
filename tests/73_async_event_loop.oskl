@@ -24,20 +24,22 @@ async fn main(): void {
   let before = __oskel_async_steps;
 
   // Two sleepers plus the owner: the earliest deadline runs first, and the
-  // later one still finishes before the process does. Which one finishes first
-  // is deliberately not asserted: a park that overshoots by more than the gap
-  // between the two deadlines leaves both due in one wake-up, and they then run
-  // in queue order (AGENTS.md records the same trap for the Windows tick).
-  spawn sleeper(1, 40);
-  spawn sleeper(2, 20);
+  // later one still finishes before the process does. Awaiting them afterwards
+  // keeps the loop turning even on a machine that stalls, and which one wakes
+  // first is deliberately not asserted: a park that overshoots by more than the
+  // gap between the two deadlines leaves both due in one wake-up, and they then
+  // run in queue order (AGENTS.md records the same trap for the Windows tick).
+  let first = spawn sleeper(1, 40);
+  let second = spawn sleeper(2, 20);
   await sleep(80);
+  await first;
+  await second;
 
   let ms = int((clock() - start) * 1000);
   assert(ms >= 70, "sleep(80) returned after " + str(ms) + "ms");
   assert(ms < 2000, "sleep(80) took " + str(ms) + "ms");
-  let both = log.clone();
-  both.sort();
-  assertEq(both.join(","), "done 1,done 2");
+  assertEq(log.length, 2);
+  assert(log.contains("done 1") && log.contains("done 2"), "both sleepers ran: " + log.join(","));
 
   // Four wake-ups for three tasks, so a handful of steps. A spinning drain
   // loop runs tens of thousands here.
@@ -54,12 +56,15 @@ async fn main(): void {
   // what makes the descriptor path testable without a device that is not ready
   // yet; `platform()` is not consulted here, so the check also runs where the
   // host maps a disk handle (Windows answers it without waiting).
-  writeFile("async_event_loop.tmp", "ready");
-  let f = fsOpen("async_event_loop.tmp", "r");
+  // The name carries the fixture's own tag: CTest runs the VM and the parity
+  // fixture in parallel, and two processes must not share one scratch file.
+  let path = "async_event_loop_vm_" + str(int(clock() * 1000000)) + ".tmp";
+  writeFile(path, "ready");
+  let f = fsOpen(path, "r");
   let ready = await awaitReady(f, 0);
-  let text = readFile("async_event_loop.tmp");
+  let text = readFile(path);
   fsClose(f);
-  fsRemove("async_event_loop.tmp");
+  fsRemove(path);
   assertEq(ready, true);
   assertEq(text, "ready");
 
