@@ -1,0 +1,15 @@
+// expect-exit: 70
+// A reply larger than the limit is refused, not truncated: a caller that framed
+// the message by "read until the peer closes" cannot tell a cut-off body from a
+// complete one, so returning the bytes read so far would hand it a half-parsed
+// response that looks valid.
+import std.internal.net as net;
+import std.http.client as client;
+
+let server = net.listenIPv4("127.0.0.1", 0, 8);
+let opened = client.open("127.0.0.1", server.port);
+let peer = net.accept(server.fd, nil, nil);
+let body = "HTTP/1.1 200 OK\r\n\r\n0123456789";
+net.sendAll(peer, body);
+net.closeSocket(peer);
+client.receive(opened.fd, 8);

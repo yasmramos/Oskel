@@ -21,6 +21,24 @@ may change between minor versions.
   `oskel build` and WebAssembly; the window loop now maps Up/Down to
   `adjustFocused`, which also wires the keyboard path for `List`. Covered by
   `tests/native_build_ui.oskl` and `tests/cxxbind/skia_ui_test.oskl`.
+- **`std.http.client`, the transport half of HTTP.** `std.http` builds and
+  parses messages; this module moves them over a TCP connection:
+  `open(host, port)` (a refused connection is a `{fd, error}` value, not a
+  panic), `sendRequest`, `receive` (capped at a limit, so a peer that never
+  closes cannot grow the arena), `readResponse` (`receive` plus
+  `tryParseResponse`), `close`, and the composed `request`/`get` that fill in
+  `Host` from the destination and `Connection: close`. Framing is
+  `Connection: close` -- the reply is read until the peer closes -- so a body
+  needs no length the client has to guess; a `Transfer-Encoding: chunked` body
+  arrives undecoded, and there is still no DNS and no TLS (`host` is
+  dotted-quad text). It is a separate module so `std.http` keeps opening no
+  socket, and importing it loads `std.internal.net`, which means a freestanding,
+  WebAssembly or Windows destination refuses the build by module name with exit
+  65. The pieces exist because `request` blocks until the peer answers:
+  `tests/72_http_client.oskl` interleaves both ends on the VM and the hosted
+  AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
+  with the server in a `std.thread` worker.
+
 - **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
   by MSVC carries its thread-local initial data in `.tls`; it now travels in the
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
