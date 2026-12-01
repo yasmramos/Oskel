@@ -3213,6 +3213,51 @@ The AOT backend has no thread runtime yet: `oskel build` rejects a program that
 uses `std.thread` with a dedicated message and exit 65 (PHASE 15.2). The VM is
 the reference engine for this module.
 
+### 12.8.3 `std.clib` — the C error surface
+
+C reports failure out of band: a call returns `-1` or `NULL` and the reason
+lands in `errno`, a per-thread integer the C library owns. `std.clib` is the
+bridge to it, and it exists because `errno` is not a symbol: `errno.h` defines
+`#define errno (*__errno_location ())`, so there is nothing to declare and
+nothing to link. Every binding generator stops there, and so does the compiler.
+
+```oskel
+import std.clib;
+
+extern "C" {
+  fn open(path: cstring, flags: int32, mode: int32): int32;
+}
+
+let fd = open(cstring("/nope"), 0, 0);
+if fd < 0 {
+  print(clib.errorText(clib.errno()));   // No such file or directory
+}
+```
+
+`errno()` reads the calling thread's slot and `setErrno(code)` writes it: the
+first is what a failed C call leaves behind, the second is what an Oskel
+callback must do to give C a reason for its error return. `errorText(code)`
+copies the host's message into a string, so it stays valid after the next
+`strerror` call overwrites the C library's static buffer.
+
+Read the slot **immediately after** the call that failed. C sets `errno` only on
+failure and never clears it, so a successful call leaves the previous value in
+place; the number means nothing on its own. The module also exports the Linux
+`E*` constants (`ENOENT`, `EACCES`, `EINVAL`, ...), so a comparison names the
+reason instead of the number.
+
+The accessor is the Linux one (glibc and musl), and the module is hosted-only:
+`oskel build` needs `--mode hosted` and refuses freestanding, WebAssembly,
+macOS and Windows by name. A portable version needs one module per C library,
+because macOS spells the accessor `__error` and Windows `_errno`, and a
+declaration of the wrong one fails to link even when the program never calls it
+(BACKLOG §6 item 41).
+
+Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
+`buffer`), so the four bytes of the slot move through a `buffer(4)` with
+`memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
+pins that the VM and the hosted image read and write the same slot.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON

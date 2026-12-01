@@ -600,6 +600,7 @@ struct HostRequirements {
   bool sdl = false;
   bool skia = false;
   bool sockets = false;
+  bool clib = false;
 
   bool anyUi() const { return sdl || skia; }
 
@@ -610,6 +611,7 @@ struct HostRequirements {
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
+    if (clib) value |= kOskcNeedsClib;
     return value;
   }
 
@@ -618,6 +620,7 @@ struct HostRequirements {
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
+    needs.clib = (value & kOskcNeedsClib) != 0;
     return needs;
   }
 };
@@ -642,6 +645,7 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
                              suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
+    if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
     if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
       needs.skia = true;
@@ -683,6 +687,32 @@ std::string socketSupportError(const Target& target, LinkMode mode) {
   }
   if (target.os == Os::Windows) {
     return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
+  }
+  return {};
+}
+
+// Empty when `target`/`mode` can host `std.clib`, otherwise the diagnostic. The
+// module reads the C error slot through `__errno_location`, the glibc and musl
+// accessor. macOS spells it `__error` and Windows `_errno`, and a declaration of
+// the wrong accessor fails to link even when the program never calls it, so a
+// portable version needs one module per C library rather than three
+// declarations in one (BACKLOG 6 item 41). The module's other symbols are the
+// plain libc names `memcpy` and `strerror`, which a user binding may also
+// declare, so the requirement is recorded from the import.
+std::string clibSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.clib is unavailable on WebAssembly; it reads the host C library";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.clib requires a hosted binary; add '--mode hosted'";
+  }
+  if (target.os == Os::MacOs) {
+    return "std.clib is a Linux binding; macOS spells the errno accessor "
+           "'__error' (BACKLOG 6 item 41)";
+  }
+  if (target.os == Os::Windows) {
+    return "std.clib is a Linux binding; Windows spells the errno accessor "
+           "'_errno' (BACKLOG 6 item 41)";
   }
   return {};
 }
@@ -868,6 +898,10 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     // caller says so with `--mode hosted`.
     if (host.sockets) {
       const std::string reason = socketSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
+    if (host.clib) {
+      const std::string reason = clibSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
     if (usesUi) {

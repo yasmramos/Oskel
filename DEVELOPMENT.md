@@ -2035,6 +2035,26 @@ binary prints byte for byte what the VM prints).
       and a missing field fail with the VM's wording. Covered by
       `tests/native_build_extern_callback_struct.oskl` (8-byte INTEGER,
       INTEGER+SSE and 24-byte MEMORY, VM and hosted compared).
+    - **7f.12** (done) — `std.clib`, the C error surface, and the first host
+      requirement recorded from a *plain* libc binding. `errno` is
+      `#define errno (*__errno_location ())`, so it is not a symbol: no
+      `extern "C"` declaration can reach it and `bindgen` (which reads
+      declarations and macros, not the `(*f ())` idiom) has nothing to emit.
+      The module declares `__errno_location`, `strerror` and `memcpy` and moves
+      the four bytes of the slot through a `buffer(4)`, because `loadByte` and
+      `storeByte` take a `cstring` or a `buffer` and never an opaque `ptr`.
+      `errno()`, `setErrno()` (the direction a callback needs), `errorText()`
+      (copies the static `strerror` buffer into an Oskel string) and the Linux
+      `E*` constants. The accessor is per C library (`__error` on macOS,
+      `_errno` on Windows) and an unused declaration is still a relocation, so
+      the module is a recorded host requirement (`kOskcNeedsClib`, read from
+      the import like `std.internal.net`): `--mode freestanding`, WebAssembly,
+      macOS and Windows each refuse by name with exit 65 instead of whichever
+      libc symbol the lowerer reaches first
+      (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`).
+      `tests/native_build_clib.oskl` runs on the VM and as a hosted Linux
+      image and compares the two byte for byte (`oskel.build_clib_hosted`).
+      BACKLOG §6 item 41 keeps the macOS/Windows modules open.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader

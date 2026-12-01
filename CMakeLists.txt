@@ -1806,6 +1806,20 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
     endif()
 
+    # `std.clib` is `extern "C"` over the host C library, and its accessor
+    # (`__errno_location`) is the glibc and musl one, so this is the Linux
+    # block. The fixture compares the VM and the hosted image byte for byte:
+    # both read the same slot after the same failed call, and `setErrno` writes
+    # the slot the accessor reads.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_test(NAME oskel.build_clib_hosted
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_clib_hosted"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_clib.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    endif()
+
     # macOS uses the same System V thunks as Linux but a Mach-O object and
     # libSystem. The image is x86-64, so an arm64 host builds it but does not
     # run it (that would need Rosetta); the link and `otool -L` still prove the
@@ -2488,6 +2502,43 @@ if(BUILD_TESTING)
           "-DEXPECTED_MESSAGE=std\\.internal\\.net has no Windows binding yet"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     endif()
+    # `std.clib` is `extern "C"` over the host C library and its accessor is
+    # the Linux one, so each destination that cannot carry it refuses by name.
+    # The target is explicit, so these four run on any host.
+    add_test(NAME oskel.build_clib_freestanding_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_clib_freestanding_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_clib_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.clib requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_clib_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_clib_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_clib_freestanding.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=std\\.clib is unavailable on WebAssembly"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_clib_macos_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_clib_macos_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_clib_freestanding.oskl"
+        "-DOSKEL_TARGET=x86_64-macos-sysv"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DEXPECTED_MESSAGE=std\\.clib is a Linux binding; macOS spells the errno accessor"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_clib_windows_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_clib_windows_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_clib_freestanding.oskl"
+        "-DOSKEL_TARGET=x86_64-windows-win64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DEXPECTED_MESSAGE=std\\.clib is a Linux binding; Windows spells the errno accessor"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     # `std.http.client` is the public module over the same binding, and it must
     # inherit the refusal: importing the client has to load `std.internal.net`
@@ -3353,6 +3404,17 @@ if(BUILD_TESTING)
     # socket binding needs a host, so the VM would have to open a listener (and
     # on Windows it could not resolve the POSIX symbols at all).
     if(name STREQUAL "native_build_net_freestanding")
+      continue()
+    endif()
+    # `std.clib` is the same shape: its fixture is the input of the four
+    # refusals, and the VM would resolve `__errno_location` when the module
+    # loads even though the file is never meant to run there.
+    if(name STREQUAL "native_build_clib_freestanding")
+      continue()
+    endif()
+    # The `std.clib` parity fixture is a Linux binding: on macOS the VM cannot
+    # resolve `__errno_location`, and on Windows neither engine can.
+    if(name STREQUAL "native_build_clib" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
       continue()
     endif()
     # FFI callbacks need the x86-64 closure stub; skip the callback test when

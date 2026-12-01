@@ -39,6 +39,21 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **`std.clib`: the C error surface (PHASE 7f.12).** `errno` is
+  `#define errno (*__errno_location ())`, not a symbol, so no `extern "C"`
+  declaration can reach it and a binding generator has nothing to emit.
+  `std.clib` bridges it: `errno()` reads the calling thread's slot,
+  `setErrno(code)` writes it (the direction an Oskel callback needs to report a
+  failure to C), `errorText(code)` copies the host's `strerror` message into a
+  string, and the Linux `E*` constants name the reason. The four bytes move
+  through a `buffer(4)` with `memcpy`, because `loadByte`/`storeByte` never take
+  an opaque `ptr`. The accessor is the Linux one (glibc and musl), so the module
+  is a recorded host requirement: `oskel build` refuses freestanding,
+  WebAssembly, macOS and Windows by name with exit 65 instead of an unresolved
+  libc symbol, and `--mode hosted` links it. `tests/native_build_clib.oskl` runs
+  on the VM and as a hosted binary and compares the two byte for byte; the four
+  refusals are `build_clib_{freestanding,wasm,macos,windows}_error`. The
+  macOS/Windows modules stay open (BACKLOG §6 item 41).
 - **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
   by MSVC carries its thread-local initial data in `.tls`; it now travels in the
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS

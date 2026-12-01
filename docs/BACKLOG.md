@@ -473,6 +473,22 @@ a section is a closed item.
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
 
+41. **[P2] `std.clib` is a Linux binding (partial).** The C error surface
+    (`errno()`, `setErrno()`, `errorText()` and the `E*` constants) landed as
+    `std/clib.oskl`, a hosted module over `__errno_location`, `strerror` and
+    `memcpy`. It is Linux-only because the accessor is a per-C-library spelling:
+    macOS exports `__error`, Windows `_errno`, and a declaration of the wrong one
+    fails to link even when the program never calls it (an unused declaration is
+    still a relocation). So a
+    portable surface needs one module per C library rather than three
+    declarations in one, plus a scanner rule that picks the module for the
+    destination. The AOT refusals are already by name
+    (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`). Also open: the
+    constants are the Linux numbering, so a macOS module needs its own table
+    (`ENOTEMPTY` and friends differ), and a `loadInt32`/`storeInt32` builtin
+    would let the module read the slot in place instead of copying four bytes
+    through a `buffer(4)` with `memcpy`.
+
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
