@@ -933,6 +933,190 @@ class Checkbox extends Component implements Interactive {
   }
 }
 
+// A horizontal integer slider. `onChange` sees the new value after a pointer
+// press or drag, or after an arrow key when the slider has focus. The track,
+// filled range and thumb are rect commands; a focused slider appends a focus
+// ring. The widget is display-list only, so it never calls a backend.
+class Slider extends Component implements Interactive {
+  min: int;
+  max: int;
+  value: int;
+  onChange: function;
+  step: int = 1;
+  preferredWidth: int = 160;
+  preferredHeight: int = 24;
+  trackHeight: int = 6;
+  thumbSize: int = 16;
+  trackColor: int = 0xFFE5E7EB;
+  fillColor: int = 0xFF2563EB;
+  thumbColor: int = 0xFFFFFFFF;
+  thumbHoverColor: int = 0xFFF3F4F6;
+  thumbPressedColor: int = 0xFFD1D5DB;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  dragging: bool = false;
+
+  fn init(min: int, max: int, value: int, onChange: function) {
+    self.min = min;
+    self.max = max;
+    self.value = value;
+    self.onChange = onChange;
+    if (self.max < self.min) {
+      self.max = self.min;
+    }
+    if (self.value < self.min) {
+      self.value = self.min;
+    }
+    if (self.value > self.max) {
+      self.value = self.max;
+    }
+  }
+
+  fn withStep(step: int) {
+    self.step = step;
+    if (self.step < 1) {
+      self.step = 1;
+    }
+    self.value = self._snap(self.value);
+    return self;
+  }
+
+  fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
+    self.trackColor = trackColor;
+    self.fillColor = fillColor;
+    self.thumbColor = thumbColor;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth, self.preferredHeight];
+  }
+
+  fn collect(out: array) {
+    var trackWidth = self.w - self.thumbSize;
+    if (trackWidth < 0) {
+      trackWidth = 0;
+    }
+    let trackX = self.x + int(self.thumbSize / 2);
+    let trackY = self.y + int((self.h - self.trackHeight) / 2);
+    let filled = int(double(trackWidth) * self._fraction());
+    let thumbX = trackX + filled - int(self.thumbSize / 2);
+    let thumbY = self.y + int((self.h - self.thumbSize) / 2);
+    var thumb = self.thumbColor;
+    if (self.pressed) {
+      thumb = self.thumbPressedColor;
+    } else if (self.hover) {
+      thumb = self.thumbHoverColor;
+    }
+    _push(out, "rect", trackX, trackY, trackWidth, self.trackHeight,
+          self.trackColor, "", 0);
+    _push(out, "rect", trackX, trackY, filled, self.trackHeight, self.fillColor,
+          "", 0);
+    _push(out, "rect", thumbX, thumbY, self.thumbSize, self.thumbSize, thumb,
+          "", 0);
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!self.contains(x, y)) {
+      return false;
+    }
+    self.pressed = true;
+    self.dragging = true;
+    _ = self._setFromX(x);
+    return true;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
+      return false;
+    }
+    return self._setFromX(x);
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // Moves the value by `delta` steps; the window loop maps the arrow keys to
+  // this when the focused widget is a Slider.
+  fn adjust(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    let next = self._snap(self.value + delta * self.step);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+
+  fn _fraction(): double {
+    if (self.max <= self.min) {
+      return 0.0;
+    }
+    return double(self.value - self.min) / double(self.max - self.min);
+  }
+
+  fn _snap(value: int): int {
+    var next = value;
+    if (next < self.min) {
+      next = self.min;
+    }
+    if (next > self.max) {
+      next = self.max;
+    }
+    if (self.step > 1) {
+      let steps = int(double(next - self.min) / double(self.step) + 0.5);
+      next = self.min + steps * self.step;
+      if (next > self.max) {
+        next = self.max;
+      }
+    }
+    return next;
+  }
+
+  fn _setFromX(x: int): bool {
+    var next = self.value;
+    let span = self.w - self.thumbSize;
+    if (span > 0 && self.max > self.min) {
+      var ratio = double(x - (self.x + int(self.thumbSize / 2))) / double(span);
+      if (ratio < 0.0) {
+        ratio = 0.0;
+      }
+      if (ratio > 1.0) {
+        ratio = 1.0;
+      }
+      next = self.min + int(ratio * double(self.max - self.min) + 0.5);
+    }
+    next = self._snap(next);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+}
+
 // A single-line text input. The value is edited at `caret`; `onChange` sees the
 // new value after every edit and `onSubmit` runs on Return. A TextField takes
 // focus from Tab or a click, and the window loop feeds it SDL text input.
@@ -1154,7 +1338,8 @@ fn _contains(node, x, y) {
 // a method every container has to forward.
 fn _collectFocusable(node, out) {
   let kind = type(node);
-  if (kind == "Button" || kind == "Checkbox" || kind == "TextField") {
+  if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
+      kind == "Slider") {
     out[len(out)] = node;
     return;
   }
@@ -1200,7 +1385,8 @@ fn _focusHit(root, x, y): bool {
   if (kind == "Scroll") {
     return false;
   }
-  if (kind != "Button" && kind != "Checkbox" && kind != "TextField") {
+  if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
+      kind != "Slider") {
     return clearFocus(root);
   }
   var list = [];
@@ -1249,23 +1435,29 @@ fn _scrollHit(node, x, y) {
   return nil;
 }
 
-// The `Scroll` whose thumb is being dragged, or nil. A drag continues after
-// the pointer leaves the viewport, so this walks the whole tree instead of
+// The `Scroll` or `Slider` whose drag is active, or nil. A drag continues
+// after the pointer leaves the widget, so this walks the whole tree instead of
 // asking the hit test.
-fn _draggingScroll(node) {
+fn _draggingControl(node) {
   let kind = type(node);
   if (kind == "Scroll") {
     if (node.dragging) {
       return node;
     }
-    return _draggingScroll(node.child);
+    return _draggingControl(node.child);
+  }
+  if (kind == "Slider") {
+    if (node.dragging) {
+      return node;
+    }
+    return nil;
   }
   if (kind == "Window" || kind == "Padding") {
-    return _draggingScroll(node.child);
+    return _draggingControl(node.child);
   }
   if (kind == "Column" || kind == "Row") {
     for child in node.children {
-      let hit = _draggingScroll(child);
+      let hit = _draggingControl(child);
       if (hit != nil) {
         return hit;
       }
@@ -1312,17 +1504,18 @@ fn commands(root) {
   return out;
 }
 
-// The deepest interactive widget (`Button` or `Checkbox`) under `(x, y)`, or
-// nil.
+// The deepest interactive widget (`Button`, `Checkbox`, `TextField` or
+// `Slider`) under `(x, y)`, or nil.
 @MustUse
 fn hitTest(root, x, y) {
   return root.hitTest(x, y);
 }
 
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
-// through `Button`, `Checkbox` and `TextField` in tree order; `activateFocused`
-// runs the focused widget's action. The window loop maps Tab, Return and Space
-// to these, and a headless caller can drive the same state directly.
+// through `Button`, `Checkbox`, `TextField` and `Slider` in tree order;
+// `activateFocused` runs the focused widget's action. The window loop maps Tab,
+// Return and Space to these, and a headless caller can drive the same state
+// directly.
 @MustUse
 fn focusNext(root) {
   var list = [];
@@ -1439,6 +1632,15 @@ fn moveCaretFocused(root, delta): bool {
   return node.moveCaret(delta);
 }
 
+@MustUse
+fn adjustFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "Slider") {
+    return false;
+  }
+  return node.adjust(delta);
+}
+
 // The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
 // widget's `step` before calling `scrollBy`.
 @MustUse
@@ -1465,15 +1667,15 @@ fn pointerMove(root, x, y): bool {
   return root.setHover(x, y);
 }
 
-// Continues a scrollbar drag under `(x, y)`. Returns whether the offset
-// changed, so the caller can lay the tree out again.
+// Continues a scrollbar or slider drag under `(x, y)`. Returns whether the
+// value changed, so the caller can lay the tree out again.
 @MustUse
 fn pointerDrag(root, x, y): bool {
-  let scroll = _draggingScroll(root);
-  if (scroll == nil) {
+  let control = _draggingControl(root);
+  if (control == nil) {
     return false;
   }
-  return scroll.dragTo(x, y);
+  return control.dragTo(x, y);
 }
 
 // Marks the interactive widget under `(x, y)` as pressed and clears every

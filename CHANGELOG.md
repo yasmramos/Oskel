@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.Slider`.** A horizontal integer slider built on the shared
+  `Component` base. `Slider(min, max, value, onChange)` clamps the initial value
+  to the range, a click or drag maps the pointer to a value and calls
+  `onChange(value)`, and the arrow keys adjust the focused slider through
+  `adjustFocused`. `withStep(step)` snaps pointer positions and key adjustments
+  to a grid while keeping both range ends reachable, and `withStyle` sets the
+  track, filled-range and thumb colours. It emits track, fill and thumb `rect`
+  commands plus the usual focus ring, so the VM, `oskel build` and the Skia
+  backend run the same widget; covered by `tests/native_build_ui.oskl` and
+  `tests/cxxbind/skia_ui_test.oskl`.
+
 - **`std.http`, the HTTP/1.1 message module.** Building, parsing and
   serializing the text a request or a response is made of: `Request(method, url)`
   classifies an absolute URL, an origin-form target, `*` or an authority

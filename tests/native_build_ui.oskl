@@ -369,6 +369,105 @@ assert(placeholderField.focus);
 assertEq(ui.commands(placeholderForm)[3].kind, "rect");
 assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 
+// A Slider maps pointer x and the arrow keys to an integer value and reports
+// changes through onChange. The track spans the frame minus one thumb at each
+// end, so the thumb is fully inside the widget at both limits.
+var slideCount = 0;
+var lastSlide = 0;
+fn onSlide(value) {
+  slideCount = slideCount + 1;
+  lastSlide = value;
+}
+let slider = ui.Slider(0, 100, 50, onSlide);
+let sliderRoot = ui.Window("Slider", 200, 24, slider);
+ui.layout(sliderRoot, 200, 24);
+assertEq(type(slider), "Slider");
+assertEq(slider.value, 50);
+assertEq(slider.measure(200, (text, size) => len(text) * size)[0], 160);
+assertEq(slider.measure(200, (text, size) => len(text) * size)[1], 24);
+let sliderCommands = ui.commands(slider);
+assertEq(len(sliderCommands), 3);
+assertEq(sliderCommands[0].kind, "rect");
+assertEq(sliderCommands[0].x, 8);
+assertEq(sliderCommands[0].y, 9);
+assertEq(sliderCommands[0].w, 184);
+assertEq(sliderCommands[0].h, 6);
+assertEq(sliderCommands[0].color, 0xFFE5E7EB);
+assertEq(sliderCommands[1].color, 0xFF2563EB);
+assertEq(sliderCommands[1].w, 92);
+assertEq(sliderCommands[2].x, 92);
+assertEq(sliderCommands[2].y, 4);
+assertEq(sliderCommands[2].w, 16);
+assertEq(sliderCommands[2].h, 16);
+assertEq(sliderCommands[2].color, 0xFFFFFFFF);
+assertEq(type(ui.hitTest(sliderRoot, 100, 12)), "Slider");
+
+assertEq(type(ui.focusNext(sliderRoot)), "Slider");
+assert(slider.focus);
+assertEq(len(ui.commands(slider)), 4);
+assertEq(ui.commands(slider)[3].kind, "focus");
+assertEq(ui.commands(slider)[3].color, 0xFF111827);
+assertEq(ui.commands(slider)[3].size, 2);
+
+assert(ui.pointerMove(sliderRoot, 100, 12));
+assertEq(ui.commands(slider)[2].color, 0xFFF3F4F6);
+assert(ui.pointerDown(sliderRoot, 100, 12));
+assertEq(slider.value, 50);
+assertEq(slideCount, 0);
+assertEq(ui.commands(slider)[2].color, 0xFFD1D5DB);
+assert(ui.pointerDrag(sliderRoot, 146, 12));
+assertEq(slider.value, 75);
+assertEq(slideCount, 1);
+assertEq(lastSlide, 75);
+assertEq(ui.commands(slider)[1].w, 138);
+assertEq(ui.commands(slider)[2].x, 138);
+assert(ui.pointerDrag(sliderRoot, 300, 12));
+assertEq(slider.value, 100);
+assertEq(slideCount, 2);
+assertEq(ui.commands(slider)[1].w, 184);
+assertEq(ui.commands(slider)[2].x, 184);
+assertEq(ui.pointerUp(sliderRoot, 300, 12), false);
+assert(!slider.pressed);
+assert(!slider.dragging);
+assert(!ui.pointerDrag(sliderRoot, 50, 12));
+
+assert(ui.pointerDown(sliderRoot, 0, 12));
+assertEq(slider.value, 0);
+assertEq(slideCount, 3);
+assertEq(ui.pointerUp(sliderRoot, 0, 12), false);
+assertEq(ui.adjustFocused(sliderRoot, 1), true);
+assertEq(slider.value, 1);
+assertEq(ui.adjustFocused(sliderRoot, 5), true);
+assertEq(slider.value, 6);
+assertEq(ui.adjustFocused(sliderRoot, -10), true);
+assertEq(slider.value, 0);
+assertEq(ui.adjustFocused(sliderRoot, -1), false);
+assertEq(ui.activateFocused(sliderRoot), false);
+
+// A step snaps pointer positions and arrow-key adjustments to its grid; the
+// range ends stay reachable even when the maximum is not a multiple of it.
+let stepped = ui.Slider(0, 100, 53, onSlide).withStep(10);
+assertEq(stepped.value, 50);
+let steppedRoot = ui.Window("Step", 200, 24, stepped);
+ui.layout(steppedRoot, 200, 24);
+assertEq(type(ui.focusNext(steppedRoot)), "Slider");
+assertEq(ui.adjustFocused(steppedRoot, 1), true);
+assertEq(stepped.value, 60);
+assertEq(ui.adjustFocused(steppedRoot, 10), true);
+assertEq(stepped.value, 100);
+assertEq(ui.adjustFocused(steppedRoot, 1), false);
+assert(ui.pointerDown(steppedRoot, 146, 12));
+assertEq(stepped.value, 80);
+assertEq(ui.pointerUp(steppedRoot, 146, 12), false);
+
+let styledSlider = ui.Slider(0, 10, 5, (value) => nil)
+  .withStyle(0xFF111111, 0xFF222222, 0xFF333333);
+let styledSliderRoot = ui.Window("Styled slider", 200, 24, styledSlider);
+ui.layout(styledSliderRoot, 200, 24);
+assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
+assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
+assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
+
 // A Scroll clips its viewport and translates hit testing by the offset. The
 // content is taller than the viewport, so the offset is clamped at both ends.
 let scrollButton = ui.Button("B", () => nil);
