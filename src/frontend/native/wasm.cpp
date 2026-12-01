@@ -821,11 +821,11 @@ struct Runtime {
   ModuleBuilder& m;
   StaticPool& pool;
 
-  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0,
-                tMathUnary = 0, tMathBinary = 0, tValue = 0, tMethod = 0, tMember = 0,
-                tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0,
-                tFmtInt = 0, tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
-                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
+  std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0, tMathUnary = 0,
+                tMathBinary = 0, tValue = 0, tMethod = 0, tMember = 0, tStart = 0, tBin = 0,
+                tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0,
+                tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0, tArraySet = 0,
+                tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
                 tToStrDepth = 0, tInvoke = 0, tBindMethod = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
@@ -833,16 +833,13 @@ struct Runtime {
   std::uint32_t methodDispatch = 0;
   std::vector<std::uint32_t> methodHelpers;
 
-  std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0,
-                clockImport = 0, failImport = 0, pcallImport = 0, powImport = 0,
-                sinImport = 0, cosImport = 0, tanImport = 0, logImport = 0,
-                expImport = 0;
+  std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
+                pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
+                logImport = 0, expImport = 0;
 
   // Static strings the helpers and the builtins share.
-  std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0,
-                sInfinity = 0,
-                sZero = 0, sNegZero = 0, pow10Table = 0,
-                sDotDot = 0, sDotDotEq = 0, sNewline = 0,
+  std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
+                sZero = 0, sNegZero = 0, pow10Table = 0, sDotDot = 0, sDotDotEq = 0, sNewline = 0,
                 sSpace = 0, sSpaceCloseBrace = 0, sQuote = 0, sErrorPrefix = 0;
   std::uint32_t sTypeNil = 0, sTypeBool = 0, sTypeInt = 0, sTypeFloat = 0,
                 sTypeDouble = 0, sTypeString = 0, sTypeFunction = 0,
@@ -14061,8 +14058,8 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
-  if (name == "pow" || name == "sin" || name == "cos" || name == "tan" ||
-      name == "log" || name == "exp") {
+  if (name == "pow" || name == "sin" || name == "cos" || name == "tan" || name == "log" ||
+      name == "exp") {
     if (name == "pow") {
       arity(2);
     } else {
