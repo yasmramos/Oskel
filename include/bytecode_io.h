@@ -103,6 +103,11 @@ constexpr std::size_t kOskcHeaderSize = 20;
 // derives the bits from the modules the compiler loaded.
 constexpr std::uint32_t kOskcNeedsSdl = 1u << 0;
 constexpr std::uint32_t kOskcNeedsSkia = 1u << 1;
+// A program that imports `std.internal.net`. The binding is `extern "C"` over
+// the host C library, so the image can only be a hosted one; the module name
+// cannot be recovered later (its symbols are the plain libc names `socket`,
+// `send`, ... which a user binding may also declare), so it is recorded here.
+constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
 
 // The ABI capability bits, so the file states what it needs without depending
 // on how the writing engine was built or which host wrote it.

@@ -428,11 +428,15 @@ a section is a closed item.
     `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
-    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
-    a resolver), non-blocking/async sockets, TLS (a crypto library the project
-    does not vendor), and the dedicated freestanding/WebAssembly rejection.
-    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    dedicated refusal landed too: the module is a recorded host requirement, so
+    `--mode freestanding`, WebAssembly and a Windows destination each report
+    their own message (exit 65, no binary) instead of an unresolved libc symbol
+    (`oskel.build_net_{freestanding,wasm,windows}_error`,
+    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
+    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
+    non-blocking/async sockets, and TLS (a crypto library the project does not
+    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
     test is still out of scope; the loopback fixture is the deterministic
     harness. `std.net` keeps the address half, so the text module never gains a
     host dependency.

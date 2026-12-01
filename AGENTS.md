@@ -1738,6 +1738,24 @@ and a feature that works only in AOT is a bug. Concretely:
   and the transport/TLS half stays BACKLOG §6 item 40; the fixture
   (`tests/native_build_http.oskl`) is registered through the same `std_module`
   foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
+- `std.internal.net` is the socket binding: `extern "C"` over the POSIX surface
+  (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+  `shutdown`/`close`) with a `sockaddr_in` assembled through the pointer
+  builtins, so no struct crosses the FFI boundary. It is hosted Linux and macOS
+  only, and the compiler says so *by module*, not by symbol: `std.internal.net`
+  is recorded as a host requirement in `cli.cpp` (and as
+  `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or WebAssembly
+  destination reports "requires a hosted binary" / "is unavailable on
+  WebAssembly" instead of whichever libc symbol the lowerer reaches first
+  ("symbol 'close' cannot be resolved"), which reads like a typo. Windows has
+  no binding yet and is rejected with its own message; `WSAStartup`,
+  `closesocket` and the 64-bit `SOCKET` are BACKLOG §6 item 40. The gate lives
+  in `emitNativeImage`, the mode is **not** switched automatically (unlike
+  `std.ui`), and the refusals are
+  `oskel.build_net_{freestanding,wasm,windows}_error`, with
+  `oskelc.oskc_net_requirement` proving the image records and applies the bit.
+  `tests/native_build_net_freestanding.oskl` is the shared input and stays out
+  of the script glob.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes
