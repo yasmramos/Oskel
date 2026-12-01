@@ -78,8 +78,8 @@ std::string normalizeNewlines(const std::string& source) {
 
 class Lexer {
  public:
-  Lexer(const std::string& source, int startLine, int startCol)
-      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol) {}
+  Lexer(const std::string& source, int startLine, int startCol, bool internal = false)
+      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {}
 
   std::vector<Token> run() {
     std::vector<Token> tokens;
@@ -102,6 +102,7 @@ class Lexer {
   size_t pos_ = 0;
   int line_;
   int col_;
+  bool internal_ = false;
 
   [[noreturn]] void error(const std::string& message, int line, int col) const {
     throw CompileError{message, line, col};
@@ -201,6 +202,22 @@ class Lexer {
     int startLine = line_;
     int startCol = col_;
     char c = peek();
+
+    // A `$name` token exists only for the sources the compiler generates. The
+    // async prelude is parsed by this same lexer and its drain loop is the one
+    // caller of `$wait`, so the internal mode is how a prelude function reaches
+    // a compiler-private builtin without exposing it to programs.
+    if (c == '$' && internal_ && isIdentStart(peek(1))) {
+      size_t start = pos_;
+      advance();  // '$'
+      while (!atEnd() && isIdentPart(peek())) advance();
+      Token token;
+      token.type = Tok::Ident;
+      token.lexeme = src_.substr(start, pos_ - start);
+      token.line = startLine;
+      token.col = startCol;
+      return token;
+    }
 
     if (isIdentStart(c)) {
       size_t start = pos_;
@@ -622,6 +639,6 @@ class Lexer {
 
 }  // namespace
 
-std::vector<Token> lex(const std::string& source, int startLine, int startCol) {
-  return Lexer(source, startLine, startCol).run();
+std::vector<Token> lex(const std::string& source, int startLine, int startCol, bool internal) {
+  return Lexer(source, startLine, startCol, internal).run();
 }

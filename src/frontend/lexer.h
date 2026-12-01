@@ -142,4 +142,8 @@ struct Token {
   bool is(Tok t) const { return type == t; }
 };
 
-std::vector<Token> lex(const std::string& source, int startLine = 1, int startCol = 1);
+// `internal` lets a source the compiler generates spell the `$`-prefixed
+// compiler-private builtins (`$wait`, ...). User code never sets it, so
+// `$slice` in a program is still "unexpected character '$'".
+std::vector<Token> lex(const std::string& source, int startLine = 1, int startCol = 1,
+                       bool internal = false);

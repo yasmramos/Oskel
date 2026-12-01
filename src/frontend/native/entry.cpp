@@ -42,6 +42,95 @@ constexpr long kOpenAppend = 1 | 64 | 1024;  // O_WRONLY | O_CREAT | O_APPEND
 
 }  // namespace
 
+// `long oskel_wait(const long* fds, long count, long timeoutMs)` for a target
+// with `poll`: build the `pollfd` array in the frame and park there. `count` is
+// already bounded by the `$wait` builtin, so the 64 slots are enough, and a
+// count of zero still calls `poll(NULL, 0, ms)` -- exactly the timer the
+// scheduler asks for. `poll` reports the descriptors that became ready, which
+// the builtin turns into a bool.
+void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
+  constexpr long kSysPoll = 7;
+  constexpr std::int32_t kPollIn = 1;
+  constexpr std::int32_t kFrameBytes = 776;  // 64 pollfds (12 bytes each) + alignment
+  constexpr std::int32_t kBufferOffset = 8;
+  CodeGen::Label build = code.newLabel();
+  CodeGen::Label call = code.newLabel();
+
+  code.bind(label);
+  code.push(X64Reg::Rbx);
+  code.push(X64Reg::R12);
+  code.subRegImm32(X64Reg::Rsp, kFrameBytes);
+  code.movReg(X64Reg::Rbx, X64Reg::Rdi);  // fds
+  code.movReg(X64Reg::R12, X64Reg::Rsi);  // count
+  code.movReg(X64Reg::Rcx, X64Reg::R12);
+  code.leaMem(X64Reg::R9, X64Reg::Rsp, kBufferOffset);
+  code.testReg(X64Reg::Rcx);
+  code.jcc(Jcc::Eq, call);
+  code.bind(build);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbx, 0);  // the descriptor
+  code.movToMem32(X64Reg::R9, 0, X64Reg::Rax);   // pollfd.fd
+  code.movImmToMem(X64Reg::R9, 4, kPollIn);      // pollfd.events
+  code.movImmToMem(X64Reg::R9, 8, 0);            // pollfd.revents
+  code.addImm32(X64Reg::Rbx, 8);
+  code.addImm32(X64Reg::R9, 12);
+  code.subRegImm32(X64Reg::Rcx, 1);
+  code.jcc(Jcc::Ne, build);
+  code.bind(call);
+  code.leaMem(X64Reg::Rdi, X64Reg::Rsp, kBufferOffset);
+  code.movReg(X64Reg::Rsi, X64Reg::R12);
+  code.movReg32(X64Reg::Rdx, X64Reg::Rdx);  // poll's timeout is an int
+  if (viaSyscall) {
+    code.movImm(X64Reg::Rax, kSysPoll);
+    code.syscallInsn();
+  } else {
+    code.callExternal("poll");
+  }
+  code.addImm32(X64Reg::Rsp, kFrameBytes);
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.retInsn();
+}
+
+// `long oskel_wait(fds, count, timeoutMs)` for a target with no `poll`: a
+// descriptor set is reported as unsupported (-1), and a timer spins on the
+// monotonic handle. Windows and bare metal take this path until a real wait
+// primitive is bound there (BACKLOG §6), which is no worse than the busy loop
+// the async prelude ran before the event loop existed.
+void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic) {
+  CodeGen::Label timer = code.newLabel();
+  CodeGen::Label loop = code.newLabel();
+  CodeGen::Label done = code.newLabel();
+
+  code.bind(label);
+  code.push(X64Reg::Rbx);
+  code.push(X64Reg::R12);
+  code.testReg(X64Reg::Rsi);  // count
+  code.jcc(Jcc::Eq, timer);
+  code.movImm(X64Reg::Rax, -1);
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.retInsn();
+
+  code.bind(timer);
+  code.testReg(X64Reg::Rdx);  // timeoutMs: 0 or less has nothing to wait for
+  code.jcc(Jcc::Le, done);
+  code.movReg(X64Reg::R12, X64Reg::Rdx);
+  code.movImm(X64Reg::R8, 1000000);  // milliseconds -> nanoseconds
+  code.imulReg(X64Reg::R12, X64Reg::R8);
+  code.callLabel(monotonic);
+  code.movReg(X64Reg::Rbx, X64Reg::Rax);
+  code.bind(loop);
+  code.callLabel(monotonic);
+  code.subReg(X64Reg::Rax, X64Reg::Rbx);
+  code.cmpReg(X64Reg::Rax, X64Reg::R12);
+  code.jcc(Jcc::Lt, loop);
+  code.bind(done);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.retInsn();
+}
+
 std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handles,
                                       CodeGen::Label programEntry) {
   // --- long oskel_write(long fd, const char* buf, long len) ---
@@ -158,6 +247,10 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   // `timespec` is two 64-bit fields on x86-64, so the 16-byte frame below `rsp`
   // is enough and no alignment fix-up is needed (the syscall does not require
   // one). `clock()` subtracts the origin, so only the differences matter.
+  // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
+  // `poll(2)` through the syscall gate: the scheduler's single park primitive,
+  // for both the timer (`count == 0`) and a descriptor set (PHASE 11.2.6c).
+  emitPollWaitHelper(code, handles.wait, /*viaSyscall=*/true);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
@@ -750,6 +843,10 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   // unaffected by a wall-clock change. The value is scaled to nanoseconds so
   // every target hands `clock()` the same unit; the multiplication cannot
   // overflow a 64-bit register for any uptime below 584 years.
+  // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
+  // No `poll` on this target yet: the timer spins on the monotonic handle and a
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
+  emitSpinWaitHelper(code, handles.wait, handles.monotonic);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
@@ -1392,6 +1489,9 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   // libc `clock_gettime(CLOCK_MONOTONIC, &ts)` in nanoseconds, the same source
   // the freestanding syscall reads. `timespec` is two 64-bit fields, so a
   // 16-byte frame serves it; the second argument is the frame's address.
+  // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
+  // libc `poll`, the same call the freestanding syscall makes (PHASE 11.2.6c).
+  emitPollWaitHelper(code, handles.wait, /*viaSyscall=*/false);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
@@ -1886,6 +1986,10 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   // --- long oskel_monotonic(void) ---
   // `GetTickCount64` is milliseconds; multiply to the nanosecond unit the
   // `clock()` builtin subtracts, so only differences matter.
+  // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
+  // No `poll` on this target yet: the timer spins on the monotonic handle and a
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
+  emitSpinWaitHelper(code, handles.wait, handles.monotonic);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
