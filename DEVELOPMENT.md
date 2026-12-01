@@ -2850,7 +2850,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers, so 16/8-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -2975,18 +2975,25 @@ WebAssembly never execute a body.
   `rcx`, `r8`, `r9`), returns in `rax`, and reads the seventh argument onward at
   `[rbp+16]`, `[rbp+24]`, ... The compiler emits the epilogue, so `ret`/`leave`
   in a body is rejected, and so is a write to `rbp`/`rsp`.
+- **13.2 and 13.3 (done) — 32-bit, 16-bit and low-byte sub-registers.** The
+  operand surface covers `eax`..`r15d`, `ax`..`r15w` and `al`..`r15b`
+  (`spl`/`bpl`/`sil`/`dil` included). A 32-bit write zero-extends into the
+  64-bit register; a 16-bit or 8-bit write leaves the upper bits alone, which
+  is what the ISA does. The two register operands of one instruction must have
+  the same width, and `push`/`pop` accept 64-bit and 16-bit registers only.
+  The 16-bit forms carry the `0x66` operand prefix; the byte forms force a REX
+  prefix so `spl`/`bpl`/`sil`/`dil` are reachable. The high-byte registers
+  (`ah`, `ch`, `dh`, `bh`) are rejected by name because a REX prefix would
+  turn them into the low-byte REX forms; they are not silently encoded.
 - The supported surface is straight-line and GPR-only: `mov` (register,
   immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
-  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
-  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
-  (`eax`..`r15d`) are accepted by those forms and zero-extend their result into
-  the 64-bit register; the two register operands of one instruction must have
-  the same width. A mnemonic may be a keyword (`in`, `int`), because the parser
-  accepts any word in that position. An unknown mnemonic, a 16-bit or 8-bit
-  sub-register, a malformed operand, an immediate or displacement wider than
-  its field, or a `ret` is a `LoweringError` with the instruction's line and
-  column and exit 65.
+  immediate), `shl`/`shr` (imm8 or `cl`), `lea` (64/32/16-bit destinations),
+  `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A mnemonic may be a keyword
+  (`in`, `int`), because the parser accepts any word in that position. An
+  unknown mnemonic, a high-byte register, an indexed memory operand, an
+  immediate or displacement wider than its field, or a `ret` is a
+  `LoweringError` with the instruction's line and column and exit 65.
 - The VM seeds a native trap for every declaration in the proto tree, so a
   call reports `asm function '<name>' requires a native build` and exit 70
   instead of "undefined variable"; an unused declaration is harmless. The
@@ -3001,12 +3008,15 @@ Testing: `tests/native_build_asm.oskl` is built and run by
 output (the nondeterministic `getpid`/`cpuid`/`rdtsc` calls are reduced to a
 boolean) and asserts the ELF is static; it covers the 32-bit sub-registers
 through `add32`, `add32Ext`, `mask32`, `imm32`, `mem32`, `shl32`,
-`add32ImmExt`, `shl32Ext`, `mem32Ext` and `lea32`.
-`tests/asm_privileged.oskl` exercises the privileged emitters and the 32-bit
+`add32ImmExt`, `shl32Ext`, `mem32Ext` and `lea32`, and the 16/8-bit forms
+through `add16`, `add8`, `imm16`, `imm8`, `mem16`, `mem8`, `shl16`, `shl8`,
+`push16`, `lea16` and their extended-register variants.
+`tests/asm_privileged.oskl` exercises the privileged emitters and the 32/16/8-bit
 forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 `tests/asm_frame.oskl` and `tests/asm_frame32.oskl` pin the rejection paths
-(`asm_frame32` proves a 32-bit `esp` write is still a frame write), and
-`tests/asm_16bit.oskl` pins the 16/8-bit limitation. `tests/asm_vm_trap.cmake`
+(`asm_frame32` proves a 32-bit `esp` write is still a frame write);
+`tests/asm_high_byte.oskl` pins the `ah`/`ch`/`dh`/`bh` rejection and
+`tests/asm_mem_base32.oskl` the `[eax]` rejection. `tests/asm_vm_trap.cmake`
 and `tests/asm_wasm_reject.cmake` pin the two engine rejections.
 `tests/asm_parse.oskl` and `tests/check/asm_*.oskl` cover the front end on
 every platform, including the ones where the x86-64 backend does not execute.
