@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
+  `f.cancel()` retire a task and report whether it was still pending. A task can
+  be cancelled while it has not started or while it is suspended on another
+  future; the future then settles with `error("async task cancelled")`, so
+  `await` observes the value and the cancellation is not reported as an
+  unhandled rejection. `sleep(ms)` is an `async fn` that yields until `clock()`
+  reaches its deadline, so it keeps the other ready tasks running (it burns CPU
+  because there is no event loop yet). Both are ordinary Oskel in the generated
+  scheduler prelude, so the VM, the AOT binary and the WASM module agree by
+  construction. Covered by `tests/71_async_cancel.oskl`,
+  `tests/71_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
 - **`std.net`, the network address module.** IPv4 as an `int` in
   `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
   IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,

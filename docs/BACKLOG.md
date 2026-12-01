@@ -340,9 +340,15 @@ a section is a closed item.
     path spills the live registers and the boxed locals into the task frame and
     the dispatch restores them. Loops, `switch`, `defer`, `try` and a ternary
     branch may all contain an `await`. There is no separate `join`, no
-    `then`/`catch` chaining, no async lambda, no cancellation and no async I/O
-    driver; a pending future that can never run reports a deadlock error rather
-    than spinning. PHASE 11.2.1 makes the type checker enforce opacity
+    `then`/`catch` chaining, no async lambda and no async I/O driver; a pending
+    future that can never run reports a deadlock error rather than spinning.
+    Cancellation (PHASE 11.2.5b) retires a task that has not started or is
+    suspended: `cancel(f)` and `f.cancel()` settle the future with
+    `error("async task cancelled")` and mark it handled, so an `await` observes
+    the value and the cancellation is not reported as an unhandled rejection.
+    `sleep(ms)` is the cooperative timer: it yields until `clock()` reaches the
+    deadline, so it keeps the queue turning but burns CPU -- a timer that does
+    not spin needs the event loop that asynchronous I/O still lacks. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future

@@ -38,6 +38,12 @@ bool isFutureType(const TypeRef& type) {
   return false;
 }
 
+// Cancellation (PHASE 11.2.5b). `cancel(f)` and `f.cancel()` both reach the
+// scheduler helper, and mentioning either one is a use of the scheduler, so the
+// prelude is emitted even when no `await`/`spawn`/`yield` appears. The name is
+// also the one member a `Future` exposes, so the opacity check skips it.
+constexpr const char* kAsyncCancelName = "cancel";
+
 bool stmtContainsAsync(const Stmt& stmt);
 
 bool exprContainsAsync(const Expr& expr) {
@@ -84,6 +90,13 @@ bool exprContainsAsync(const Expr& expr) {
                  (node.elseExpr && exprContainsAsync(*node.elseExpr));
         } else if constexpr (std::is_same_v<T, CallExpr>) {
           if (node.callee && exprContainsAsync(*node.callee)) return true;
+          if (node.callee) {
+            if (const auto* callee = std::get_if<VariableExpr>(&node.callee->node)) {
+              if (callee->name == kAsyncCancelName) return true;
+            } else if (const auto* member = std::get_if<MemberExpr>(&node.callee->node)) {
+              if (member->name == kAsyncCancelName) return true;
+            }
+          }
           for (const ExprPtr& arg : node.args) {
             if (arg && exprContainsAsync(*arg)) return true;
           }
@@ -400,6 +413,11 @@ fn __oskel_async_step(task) {
   let step = task["step"];
   let status = step(task);
   task["running"] = false;
+  // A task may cancel itself (or be cancelled) while its step runs; the
+  // settlement already happened, so the status it returned is discarded.
+  if (__oskel_async_get(future, "state") != "pending") {
+    return;
+  }
   let kind = status["kind"];
   if (kind == "done") {
     __oskel_async_settle(future, status["value"]);
@@ -504,6 +522,87 @@ fn __oskel_async_await(future) {
 fn __oskel_async_yield() {
   __oskel_async_drain();
   return nil;
+}
+
+// Cancellation (PHASE 11.2.5b). The scheduler is cooperative and single
+// threaded, so a task can only be retired while it is not running: never
+// started, or suspended on a future. Cancelling settles the future with an
+// error value and marks it handled first, so an `await` observes the value and
+// the end-of-script scan does not report the cancellation as a rejection
+// nobody handled -- cancelling is deliberate.
+fn __oskel_async_untrack_ready(task) {
+  var i = 0;
+  while (i < __oskel_async_ready.length) {
+    if (__oskel_async_ready[i]["id"] == task["id"]) {
+      __oskel_async_ready.removeAt(i);
+    } else {
+      i = i + 1;
+    }
+  }
+}
+
+fn __oskel_async_untrack_waiter(task) {
+  let awaiting = task["awaiting"];
+  if (awaiting == nil) {
+    return;
+  }
+  let waiters = __oskel_async_get(awaiting, "waiters");
+  if (waiters == nil) {
+    return;
+  }
+  var i = 0;
+  while (i < waiters.length) {
+    if (waiters[i]["id"] == task["id"]) {
+      waiters.removeAt(i);
+    } else {
+      i = i + 1;
+    }
+  }
+}
+
+fn __oskel_async_cancel(future): bool {
+  if (type(future) != "Future") {
+    panic(error("cancel expects a Future"));
+  }
+  if (__oskel_async_get(future, "state") != "pending") {
+    return false;
+  }
+  let task = __oskel_async_get(future, "task");
+  if (task != nil) {
+    __oskel_async_untrack_ready(task);
+    if (task["waiting"] == true) {
+      __oskel_async_untrack_waiter(task);
+      task["waiting"] = false;
+    }
+    task["enqueued"] = false;
+  }
+  __oskel_async_set(future, "handled", true);
+  __oskel_async_settle(future, error("async task cancelled"));
+  return true;
+}
+
+// The public spelling: user code may still declare its own `cancel`, which
+// shadows this binding; the scheduler never calls it by this name.
+fn cancel(future): bool {
+  return __oskel_async_cancel(future);
+}
+
+// `future.cancel()`: the factory stores this closure in the future map, so the
+// method form reaches the same helper and works whatever the static type of
+// the receiver is.
+fn __oskel_async_future_cancel(future) {
+  return () => __oskel_async_cancel(future);
+}
+
+// A cooperative timer (PHASE 11.2.5b). There is no event loop, so `sleep`
+// yields in a loop until `clock()` reaches the deadline: the other ready tasks
+// run, and the wait itself burns CPU. A timer that does not spin needs a host
+// hook (a real event loop), which is a later slice.
+async fn sleep(ms: int): void {
+  let until = clock() + ms / 1000.0;
+  while (clock() < until) {
+    yield();
+  }
 }
 )OSKEL";
 
@@ -1554,6 +1653,16 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
       }
     }
     return TypeRef{};
+  }
+  // `future.cancel()` (PHASE 11.2.5b) is the method form of `cancel(future)`,
+  // which reports whether the future was still pending.
+  if (const auto* call = std::get_if<CallExpr>(&expr.node)) {
+    if (const auto* member = std::get_if<MemberExpr>(&call->callee->node)) {
+      if (member->name == kAsyncCancelName && member->object &&
+          isFutureType(inferExprType(*member->object))) {
+        return TypeRef{"bool", false};
+      }
+    }
   }
   // `a ?? b`: when `a` is a nullable `T?`, the result is `b`'s type (or a
   // non-null `T`); otherwise it is `a`'s type unchanged.
@@ -3970,6 +4079,17 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
       ExprStmt{makeExpr(AssignExpr{std::move(target), Tok::Eq, variable("$task"), line, col}, line,
                         col)},
       line, col));
+  // `future.cancel()` (PHASE 11.2.5b): the bound closure lives in the map, so
+  // the method form needs no static type and no backend support.
+  ExprPtr cancelSlot = makeExpr(
+      IndexExpr{variable("$future"), literal(Value(std::string(kAsyncCancelName)))}, line, col);
+  ExprPtr cancelClosure =
+      makeExpr(CallExpr{variable("__oskel_async_future_cancel"), {variable("$future")}}, line, col);
+  factoryStatements.push_back(
+      makeStmt(ExprStmt{makeExpr(
+                   AssignExpr{std::move(cancelSlot), Tok::Eq, std::move(cancelClosure), line, col},
+                   line, col)},
+               line, col));
   ExprPtr setClass = makeExpr(CallExpr{variable("$setClass"),
                                        {variable("$future"), literal(Value(std::string("Future"))),
                                         makeExpr(MapExpr{}, line, col)}},
@@ -5452,7 +5572,12 @@ int Compiler::compileExpr(const Expr& expr) {
             return compileSlice(slice, expr.line, expr.col);
           },
           [&](const MemberExpr& member) -> int {
-            if (member.object) checkFutureAccess(*member.object, expr.line, expr.col);
+            // `future.cancel` is the one member a Future exposes (PHASE
+            // 11.2.5b): the factory stores a bound closure under that name, so
+            // the method form works whatever the receiver's static type is.
+            if (member.object && member.name != kAsyncCancelName) {
+              checkFutureAccess(*member.object, expr.line, expr.col);
+            }
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are
             // compile-time constants, not table reads: emit a `LOADK` of the
             // folded integer. The parser rejects a binding with an enum name,
