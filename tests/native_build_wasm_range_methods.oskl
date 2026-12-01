@@ -2,9 +2,9 @@
 //
 // The bound range methods (`toArray`, `contains`) and the saturated `.length`
 // of a span wider than INT64_MAX. The error cases stay in the AOT fixture
-// (`native_build_range_methods.oskl`) because they use `pcall`, which is still
-// VM-only; this fixture covers every successful path so the module must agree
-// with the VM byte for byte.
+// (`native_build_range_methods.oskl`) until their exact messages are pinned;
+// this fixture covers every successful path so the module must agree with the
+// VM byte for byte.
 
 // `toArray` materialises the range: exclusive of the end bound, or inclusive
 // with `..=`, and it counts down for a descending range.

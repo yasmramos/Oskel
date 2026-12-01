@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
+  `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
+  `std.math` runs on WebAssembly instead of failing when the host has no
+  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  throws the runtime error to the host, which invokes the exported
+  `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
+  tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`
+  runs in any JavaScript runtime, `hosts/wasm/browser.html` is a browser demo
+  and `hosts/wasm/wasi.mjs` maps the streams and clocks onto
+  `wasi_snapshot_preview1`. New fixtures: `build_wasm_math_builtins`,
+  `build_wasm_pcall`, `build_wasm_pcall_fatal`, `build_wasm_wasi_host` and
+  `build_wasm_pcall_wasi`.
 - **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
   object compiled by MSVC carries its unwind tables as `.pdata`/`.xdata`; they
   now travel in the PE `.rdata` and the optional header's exception directory

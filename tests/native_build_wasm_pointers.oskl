@@ -4,8 +4,9 @@
 // reference-counted `PtrObj`; a WASM module keeps an `AotPtr` in linear memory.
 // The two must agree on everything a program can observe: the byte count, the
 // text `cstr` reads back, a single byte loaded and stored, and the integer
-// token `intToPtr`/`ptrToInt` round-trip. The error paths need `pcall`, which
-// the WASM backend does not bind yet, so this fixture covers the happy paths.
+// token `intToPtr`/`ptrToInt` round-trip. The error paths stay in the AOT
+// fixture until their exact messages are pinned, so this fixture covers the
+// happy paths.
 
 var s = cstring("hello");
 print("len", byteLen(s));
