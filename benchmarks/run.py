@@ -161,6 +161,59 @@ def cc_impls():
                            [cc, "--version"])]
 
 
+def toolchain_impls():
+    """Rust, Go and Java: one compiled column each, absent without its toolchain."""
+    impls = []
+
+    rustc = which("rustc")
+    if rustc:
+        def prepare_rust(stem, workdir):
+            proc = subprocess.run([rustc, "-O", "-o", str(workdir / f"{stem}_rs"),
+                                   str(HERE / f"{stem}.rs")],
+                                  capture_output=True, text=True, timeout=TIMEOUT)
+            if proc.returncode != 0:
+                detail = proc.stderr.strip().splitlines()
+                raise Broken(detail[-1] if detail else "rustc failed")
+
+        impls.append(Implementation("rust", prepare_rust,
+                                    lambda stem, workdir: [str(workdir / f"{stem}_rs")],
+                                    [rustc, "--version"]))
+
+    go = which("go")
+    if go:
+        def prepare_go(stem, workdir):
+            # One file outside a module: `go build` needs module mode off.
+            proc = subprocess.run([go, "build", "-o", str(workdir / f"{stem}_go"),
+                                   str(HERE / f"{stem}.go")],
+                                  capture_output=True, text=True, timeout=TIMEOUT,
+                                  env=dict(os.environ, GO111MODULE="off"))
+            if proc.returncode != 0:
+                detail = proc.stderr.strip().splitlines()
+                raise Broken(detail[-1] if detail else "go build failed")
+
+        impls.append(Implementation("go", prepare_go,
+                                    lambda stem, workdir: [str(workdir / f"{stem}_go")],
+                                    [go, "version"]))
+
+    javac, java = which("javac"), which("java")
+    if javac and java:
+        def prepare_java(stem, workdir):
+            classes = workdir / f"{stem}_java"
+            classes.mkdir(exist_ok=True)
+            proc = subprocess.run([javac, "-d", str(classes), str(HERE / f"{stem}.java")],
+                                  capture_output=True, text=True, timeout=TIMEOUT)
+            if proc.returncode != 0:
+                detail = proc.stderr.strip().splitlines()
+                raise Broken(detail[-1] if detail else "javac failed")
+
+        impls.append(Implementation("java", prepare_java,
+                                    lambda stem, workdir: [java, "-cp",
+                                                           str(workdir / f"{stem}_java"), stem],
+                                    [java, "-version"]))
+
+    return impls
+
+
 def interpreter_impls():
     impls = [Implementation("python", lambda stem, workdir: None,
                             lambda stem, workdir: [sys.executable, str(HERE / f"{stem}.py")],
@@ -313,7 +366,7 @@ def main():
     args.oskel = find_oskel()
 
     impls = (oskel_impls(args.oskel, bool(which("node")), not args.no_wasm)
-             + cc_impls() + interpreter_impls())
+             + cc_impls() + toolchain_impls() + interpreter_impls())
     if args.list:
         for impl in impls:
             print(impl.name)

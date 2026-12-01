@@ -1,0 +1,9 @@
+// Rejection fixture for the inline-assembly backend: `foo` is not a mnemonic.
+// `tests/asm_bad_mnemonic.cmake` expects exit 65 and the diagnostic; the VM
+// glob skips this file because it is a build fixture, not a script.
+
+asm fn broken(): int64 {
+    foo;
+}
+
+print(broken());

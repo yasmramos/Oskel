@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -482,6 +483,30 @@ struct ClassInfo {
   int col = 1;
 };
 
+// One operand of an `asm fn` instruction (PHASE 13). The parser keeps the
+// surface syntax target-neutral: a register or label is a name, an immediate is
+// an integer and a memory operand is a base register plus a displacement. The
+// x86-64 assembler resolves the names and rejects a form it does not support;
+// the VM and the WebAssembly backend never look at the body.
+struct AsmOperand {
+  enum class Kind { Register, Immediate, Memory };
+
+  Kind kind = Kind::Register;
+  std::string name;       // Register: the register spelling
+  std::int64_t imm = 0;   // Immediate: the value
+  std::string base;       // Memory: the base register
+  std::int64_t disp = 0;  // Memory: the displacement
+};
+
+// One instruction of an `asm fn` body: a mnemonic plus its operands, each with
+// the source position of the instruction for diagnostics.
+struct AsmInstruction {
+  std::string mnemonic;
+  std::vector<AsmOperand> operands;
+  int line = 1;
+  int col = 1;
+};
+
 struct FnDeclStmt {
   // `body` follows the same convention as LambdaExpr::body: always a
   // BlockStmt. A function whose body has no ReturnStmt (or a bare `return;`)
@@ -547,6 +572,14 @@ struct FnDeclStmt {
   // `@Route(...) fn f() ...`: user annotations attached to the declaration.
   // Compile-time metadata only; they never reach the bytecode.
   std::vector<AnnotationUse> annotations{};
+  // `asm fn name(params): ret { ... }` (PHASE 13): a function whose body is
+  // x86-64 assembly instead of Oskel. The declaration is a native binding at
+  // run time (the compiler emits the same `GETGLOBAL`/`SETGLOBAL` shape as a
+  // `native fn`), so `isNative` is set too; `body` stays null. The VM cannot
+  // execute it and seeds a trap; the AOT backend emits it; WebAssembly rejects
+  // a used one. The body is module-level metadata, like `extern "C"`.
+  bool isAsm = false;
+  std::vector<AsmInstruction> asmBody{};
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no

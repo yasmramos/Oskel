@@ -240,7 +240,8 @@ cd hello
 ../build/oskelp add json --version "^1.0.0"  # an explicit requirement
 ../build/oskelp run          # the VM, for the fast development loop
 ../build/oskelp build        # target/hello, the native binary
-../build/oskelp test         # the @Test functions under tests/
+../build/oskelp test         # @Test functions or std.test suites under tests/
+../build/oskelp test greets  # only tests whose file or @Test name matches
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
@@ -256,6 +257,12 @@ one `oskel.lock`, one `.oskel/deps` and one `target/` across its members;
 `--package`/`-p <name>` selects one. See
 [docs/oskelp.md](docs/oskelp.md) for the project layout, the manifest, the
 dependency model, workspaces, the registry layout and every command.
+
+Tests can use the built-in `@Test` attribute, which `oskelp test` runs one
+function per process, or the `std.test` explicit runner (`run`, nested
+`suite`, `beforeAll`/`afterAll`, `beforeEach`/`afterEach` and assertions). The
+runner is pure Oskel, so it needs no annotation processor; a file that uses it
+is an ordinary program and `oskelp test` uses its exit code.
 
 ### oskelint (the linter)
 
@@ -296,7 +303,7 @@ oskelp build               builds the project to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
-oskelp test                runs the tests under tests/
+oskelp test [<filter>]     runs the tests under tests/
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```

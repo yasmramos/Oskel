@@ -1,0 +1,6 @@
+// expect-exit: 65
+// This slice's body is GPR-only, so a floating-point parameter is rejected at
+// compile time rather than marshalled into the wrong register.
+asm fn bad(x: double): int64 {
+    mov rax, 1;
+}

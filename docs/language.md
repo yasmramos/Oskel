@@ -15,6 +15,9 @@ The language surface this reference documents is implemented on the development 
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
+| `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
+
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
 
@@ -35,6 +38,7 @@ The language surface this reference documents is implemented on the development 
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
    - [7.6 `native fn`](#76-native-fn)
+   - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
@@ -2367,6 +2371,50 @@ expose one to the checker.
 
 ---
 
+### 7.6.1 `asm fn`
+
+`asm fn` declares a native binding whose body is **x86-64 assembly** written in
+Oskel source, without a macro layer (there is no `asm!`). The declaration is
+module-level metadata, like `native fn` and `extern "C"`; the body is a
+target-neutral list of instructions that the AOT backend assembles. The
+development VM cannot execute the body and the WebAssembly backend has no
+inline assembly, so a call is a trap on the VM and a build error on WASM.
+
+```oskel
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}
+
+print(add(2, 3));   // 5
+```
+
+The signature is the same as `fn`: typed parameters, an optional return type,
+and a body in braces. Each instruction is `mnemonic operands;` with operands
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
+literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
+Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
+prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+
+The first slice is straight-line and general-purpose-register only. It supports
+`mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
+(register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
+`push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
+(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
+branch is a compile error with the instruction's source position, not a
+mis-encoded instruction. A floating-point, struct or callback parameter/return
+and a C variadic are rejected at compile time, because the body's ABI is the
+scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+
+The body is assembled for the x86-64 target only. `oskel build` (either link
+mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
+trap, so calling one reports `asm function '<name>' requires a native build`
+(exit 70); `oskel build --target wasm32-freestanding-wasm` rejects a **used**
+declaration (exit 65), while an unused one is harmless. A declaration that is
+never called therefore builds everywhere.
+
 ### 7.7 `@MustUse`
 
 A function may be declared `@MustUse`: the caller must do something with the
@@ -2470,7 +2518,8 @@ reserved. It marks a top-level function with no parameters and a
 `void` (or omitted) return type as a test entry point for `oskelp test`. The
 function itself is ordinary code: the attribute only tells the test harness to
 call it, so it adds no opcode and works identically in the VM and in a compiled
-binary.
+binary. `oskelp test <filter>` selects a subset by file path or function name;
+a file without `@Test` is one whole-program test selected by its path.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
@@ -4021,6 +4070,78 @@ completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
+### 12.29 Testing
+
+`std.test` is an explicit test runner written in Oskel. It needs no annotation
+processor: a file registers its cases with `test`, wraps them in `run`, and the
+framework executes them, catches each failure with `pcall`, prints
+`suite::case ... ok/FAILED`, and exits `1` when something failed. A file that
+uses `run` is an ordinary program, so `oskelp test` executes it as a whole.
+
+```oskel
+import {
+  run,
+  suite,
+  test,
+  beforeEach,
+  afterEach,
+  assertEqual,
+  assertPanics,
+} from std.test;
+
+run("arithmetic", () => {
+  var value = 0;
+
+  beforeEach(() => {
+    value = 1;
+  });
+
+  afterEach(() => {
+    value = 0;
+  });
+
+  test("adds", () => {
+    assertEqual(2, value + 1);
+  });
+
+  test("division by zero", () => {
+    assertPanics(() => 1 / 0);
+  });
+
+  suite("nested", () => {
+    test("inherits the parent hooks", () => {
+      assertEqual(1, value);
+    });
+  });
+});
+```
+
+| Function | Description |
+| --- | --- |
+| `run(name, body)` | Registers the root suite, executes it and reports the result. Call it once per file. |
+| `suite(name, body)` | A nested suite inside `run`; it inherits the parent `beforeEach`/`afterEach`. |
+| `test(name, body)` | A case in the current suite. |
+| `beforeAll`, `afterAll` | Run once around the current suite, including its child suites. |
+| `beforeEach`, `afterEach` | Run around every case in the current suite and its descendants. |
+| `assertTrue`, `assertFalse` | Truthiness checks (remember that `0` is truthy in Oskel). |
+| `assertEqual(expected, actual)`, `assertNotEqual(unexpected, actual)` | Structural equality, with both values in the failure message. |
+| `assertNil(value)`, `assertNotNil(value)` | `nil` checks. |
+| `assertContains(haystack, needle)`, `assertNotContains(...)` | Array or string membership. |
+| `assertPanics(body)` | Fails when `body` returns instead of raising. |
+| `fail(message)` | Fails with a custom message. |
+
+The order is deterministic: `beforeAll` of a suite runs before its own cases,
+the parent `beforeEach` runs before the child one, the child `afterEach` runs
+before the parent one, and child suites run after the parent's own cases. A
+failing hook fails its case; a failing `beforeAll` marks the whole suite as
+failed and skips its cases.
+
+The module is pure Oskel over closures, arrays, maps, `pcall`, `panic`, `type`,
+`str`, `write`, `print` and `exit`, so it behaves identically on the VM and
+under `oskel build`. A file may instead use the built-in `@Test` attribute
+(§7.8), which `oskelp test` runs one function per process; do not mix the two
+styles in one file.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -4639,12 +4760,13 @@ print(sqrt(25));            // 5
 
 The standard library ships `std.math` (§12.3), `std.json` (§12.9),
 `std.datetime` (§12.10), `std.path` (§12.11), `std.collections` (§12.12),
-`std.strings` (§12.13), `std.io` (§12.14) and `std.fs` (§12.15). `std.io` is
-split into class modules (`std.io.StringReader`, `std.io.StringWriter`) and
-namespace modules (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the
-`std.io` facade; `std.fs` is split the same way, with `std.fs.File` as its class
-module and `std.fs.dir` as its directory namespace. The four import forms above
-apply to the facades, and the class modules add the direct form of §18.6.
+`std.strings` (§12.13), `std.io` (§12.14), `std.fs` (§12.15) and `std.test`
+(§12.29). `std.io` is split into class modules (`std.io.StringReader`,
+`std.io.StringWriter`) and namespace modules (`std.io.reader`, `std.io.writer`,
+`std.io.text`) behind the `std.io` facade; `std.fs` is split the same way,
+with `std.fs.File` as its class module and `std.fs.dir` as its directory
+namespace. The four import forms above apply to the facades, and the class
+modules add the direct form of §18.6.
 `std.ui` (widgets) and `std.ui.window` (SDL3 window and event loop) are the UI
 layer (`docs/ui.md`).
 
