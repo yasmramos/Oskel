@@ -189,11 +189,11 @@ fn run(title, root, width, height, maxFrames): int {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_LEFT) {
-          if (ui.moveCaretFocused(root, -1)) {
+          if (ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_RIGHT) {
-          if (ui.moveCaretFocused(root, 1)) {
+          if (ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         }

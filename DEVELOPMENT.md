@@ -2710,8 +2710,8 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   SDL3 events and dispatches a left click through `hitTest`.
   `tests/native_build_ui.oskl` proves the tree on the VM and under `oskel build`;
   `tests/cxxbind/skia_window_test.oskl` proves the window path on both engines.
-  Input widgets (`Input`, `Checkbox`, `Slider`), real font metrics and text
-  wrapping are still pending.
+  A horizontal `Slider` is implemented; a general `Input` widget, real font
+  metrics and selection/clipboard/IME editing are still pending.
 
 ### PHASE 12.1/12.2 — Interfaces and traits ✅
 
