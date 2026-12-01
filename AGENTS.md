@@ -905,9 +905,13 @@ it as a caveat:
   UNWIND_INFO travel in the PE `.rdata`, and the optional header's exception
   directory (index 3) points at the `.pdata` RVA and size. This is what lets a
   C object compiled by MSVC be linked with `oskelld`/`--link-object`. A `.tls`
-  input is still rejected: the image defines no TLS variables, so the PE TLS
-  directory (index 9) stays zero. Emitting the AOT's own `.pdata`/`.xdata` and
-  TLS is future container work.
+  input's initial data is loaded as read-only data and, when the input defines
+  `_tls_used`, the PE TLS directory (index 9) points at that 40-byte
+  `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
+  ordinary `ADDR64` relocations. The TLS callback array (`__xl_a`, the
+  `.CRT$XL*` sections) is not built yet, so a `_tls_used` that references it
+  fails as an undefined symbol; emitting the AOT's own `.pdata`/`.xdata` is
+  still future container work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
@@ -1386,6 +1390,23 @@ it as a caveat:
   builds the same 32/16/8-bit forms on every host without calling them.
   `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
   `tests/asm_frame32.oskl` pin the rejection paths.
+
+### The async drain runs by deadline, not by queue position
+
+- `__oskel_async_drain` asks `__oskel_async_due_index` which task to run: the
+  first ready task whose deadline has passed, or else the first task with
+  neither a deadline nor a descriptor (a fairness yield). It used to ask "did
+  *any* task come due" and then run the **head** of the queue, so with
+  deadlines spawned in descending order every wake-up spent a step on a task
+  that was still sleeping: 39 steps for four sleepers against 19. The two
+  spawn orders now cost the same, and
+  `tests/73_async_event_loop.oskl` / `tests/native_build_async_event_loop.oskl`
+  assert the difference (`descending <= ascending + 4`).
+- The task that called into the drain through `yield` is **not** in the ready
+  queue, so `due_index` folds its own deadline and descriptors into the park
+  window. Without that a `sleep` inside the running task spins on `clock()`
+  instead of parking: the drain would return on an empty queue and the `while`
+  in `sleep` would re-check immediately.
 
 ## The VS Code extension
 

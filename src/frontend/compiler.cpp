@@ -487,27 +487,23 @@ fn __oskel_async_spawn(future) {
   return future;
 }
 
-// Runs every ready task, and parks on the host when none is ready but some
-// task is waiting on a deadline or a descriptor. The waiting task is the one
-// that called in here (through `yield`), so it resumes as soon as `$wait`
-// returns and re-checks its own condition; nothing has to be re-enqueued.
+// Runs every ready task, and parks on the host when none may run yet but some
+// task is waiting on a deadline or a descriptor.
 fn __oskel_async_drain() {
   while (true) {
-    if (__oskel_async_ready.length > 0) {
-      if (!__oskel_async_ready_due()) {
-        $wait(__oskel_async_park_fds, __oskel_async_park_ms);
-        continue;
-      }
-      let task = __oskel_async_ready.shift();
+    let index = __oskel_async_due_index();
+    if (index >= 0) {
+      let task = __oskel_async_ready.removeAt(index);
       task["enqueued"] = false;
       __oskel_async_step(task);
       continue;
     }
-    // Nothing is ready: a task suspended on `yield` is always back in the queue
-    // (the splitter re-enqueues it), so an empty queue means every remaining
-    // task is waiting on a future that cannot settle. `await` and `finish`
-    // report that as a deadlock.
-    return;
+    if (__oskel_async_park_ms < 0 && __oskel_async_park_fds.length == 0) {
+      // Nothing can wake the loop: every remaining task waits on a future that
+      // cannot settle. `await` and `finish` report it as a deadlock.
+      return;
+    }
+    $wait(__oskel_async_park_fds, __oskel_async_park_ms);
   }
 }
 
@@ -568,56 +564,66 @@ fn __oskel_async_await(future) {
   return future;
 }
 
-// Decides whether a ready task has to run now, and otherwise how long the
-// scheduler may park: `__oskel_async_park_ms` is the earliest deadline (-1 when
-// no task declared one) and `__oskel_async_park_fds` the union of the
-// descriptors the ready tasks are waiting on.
-//
-// A task that suspended on `yield` goes straight back into the ready queue (the
-// splitter re-enqueues it), so "is anything ready" is not the right question:
-// running a task whose deadline is still in the future is exactly the spin the
-// event loop removes.
+// The scheduler's park window: `__oskel_async_park_ms` is the earliest deadline
+// (-1 when no task declared one) and `__oskel_async_park_fds` the union of the
+// descriptors the waiting tasks are waiting on.
 var __oskel_async_park_ms = -1;
 var __oskel_async_park_fds = [];
 
-fn __oskel_async_ready_due() {
-  __oskel_async_park_fds.clear();
-  __oskel_async_park_ms = -1;
-  var hintless = false;
-  for task in __oskel_async_ready {
-    var waitMs = -1;
-    let deadline = task["deadline"];
-    if (deadline != nil) {
-      let left = deadline - clock();
-      if (left <= 0) {
-        return true;
-      }
-      waitMs = int(left * 1000.0) + 1;
+// Adds a task's deadline and descriptors to the park window and reports
+// whether it is waiting on something at all.
+fn __oskel_async_collect_park(task) {
+  var parked = false;
+  let deadline = task["deadline"];
+  if (deadline != nil) {
+    let left = deadline - clock();
+    if (left > 0) {
+      parked = true;
+      let waitMs = int(left * 1000.0) + 1;
       if (__oskel_async_park_ms < 0 || waitMs < __oskel_async_park_ms) {
         __oskel_async_park_ms = waitMs;
       }
     }
-    let fds = task["waitFds"];
-    if (fds != nil) {
-      for fd in fds {
-        __oskel_async_park_fds.push(fd);
-      }
-    } else if (waitMs < 0) {
-      // No deadline and no descriptor: the task is runnable, so it is a plain
-      // fairness yield and has to run.
-      hintless = true;
+  }
+  let fds = task["waitFds"];
+  if (fds != nil) {
+    parked = true;
+    for fd in fds {
+      __oskel_async_park_fds.push(fd);
     }
   }
-  if (hintless) {
-    return true;
+  return parked;
+}
+
+// The index of the ready task to run now, or -1 when every ready task is
+// parked. The deadline decides, not the queue position: a task whose deadline
+// has not passed is still sleeping, and running it because a *later* task came
+// due burns a step on work that cannot make progress. A task with neither a
+// deadline nor a descriptor is a fairness yield and runs once no deadline has
+// passed.
+fn __oskel_async_due_index() {
+  __oskel_async_park_fds.clear();
+  __oskel_async_park_ms = -1;
+  // The task that called in here through `yield` is not in the queue, so its
+  // own deadline has to reach the park window: without it a `sleep` inside the
+  // running task spins on `clock()` instead of parking.
+  if (__oskel_async_current != nil) {
+    __oskel_async_collect_park(__oskel_async_current);
   }
-  if (__oskel_async_park_fds.length > 0 && $wait(__oskel_async_park_fds, 0)) {
-    return true;
+  var runnable = -1;
+  var i = 0;
+  while (i < __oskel_async_ready.length) {
+    let task = __oskel_async_ready[i];
+    let deadline = task["deadline"];
+    if (deadline != nil && deadline <= clock()) {
+      return i;
+    }
+    if (!__oskel_async_collect_park(task) && runnable < 0) {
+      runnable = i;
+    }
+    i = i + 1;
   }
-  if (__oskel_async_park_ms < 0 && __oskel_async_park_fds.length == 0) {
-    return true;
-  }
-  return false;
+  return runnable;
 }
 
 fn __oskel_async_yield() {

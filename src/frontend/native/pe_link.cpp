@@ -213,6 +213,9 @@ SectionKind classifySection(const std::string& name) {
   if (nameHasPrefix(name, ".pdata") || nameHasPrefix(name, ".xdata")) {
     return SectionKind::Rodata;
   }
+  // PHASE 10.3b.4b: the `.tls` initial data is copied into every thread's
+  // block by the loader; it is read-only in the image.
+  if (nameHasPrefix(name, ".tls")) return SectionKind::Rodata;
   return SectionKind::Ignored;
 }
 
@@ -375,10 +378,6 @@ CoffObject parseCoffObject(const std::vector<std::uint8_t>& bytes,
     section.relocCount = reader.u16(base + 32);
     section.characteristics = reader.u32(base + 36);
     section.kind = classifySection(section.name);
-    if (nameHasPrefix(section.name, ".tls")) {
-      throw LinkError("'" + name +
-                      "' has a .tls section; the own linker does not support TLS");
-    }
     if (section.kind == SectionKind::Ignored) continue;
     if (section.kind == SectionKind::Bss) {
       const std::uint32_t size =
@@ -1205,6 +1204,13 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   if (!objects.empty() && objects[0].pdataSize != 0) {
     put32(out, oh + 112 + 3 * 8, static_cast<std::uint32_t>(rdataRva + objects[0].pdataOffset));
     put32(out, oh + 112 + 3 * 8 + 4, static_cast<std::uint32_t>(objects[0].pdataSize));
+  }
+  const auto tlsUsed = definitions.find("_tls_used");
+  if (tlsUsed != definitions.end()) {
+    put32(
+        out, oh + 112 + 9 * 8,
+        static_cast<std::uint32_t>(sectionBase(tlsUsed->second.section) + tlsUsed->second.offset));
+    put32(out, oh + 112 + 9 * 8 + 4, 40);
   }
   put32(out, oh + 112 + 8, idataLayout.descriptors);
   put32(out, oh + 112 + 12,

@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
+  by MSVC carries its thread-local initial data in `.tls`; it now travels in the
+  PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
+  directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
+  and the raw block come from the ordinary `ADDR64` relocations, so
+  `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
+  array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
+  `_tls_used` fields and the `.tls` bytes.
 - **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
   `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
   `std.math` runs on WebAssembly instead of failing when the host has no
@@ -357,6 +365,16 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **The async drain ran the head of the queue instead of the due task.** The
+  loop asked whether *any* ready task had come due and then ran the first one,
+  so with deadlines spawned in descending order every wake-up burned a step on
+  a task that was still sleeping: four sleepers cost 39 steps against 19 in
+  spawn order. The drain now picks the first task whose deadline has passed,
+  and the running task's own deadline and descriptors reach the park window,
+  so a `sleep` inside the running task parks instead of spinning.
+  `tests/73_async_event_loop.oskl` and
+  `tests/native_build_async_event_loop.oskl` assert both orders cost the same.
 
 - **A C callback's returned pointer stays valid after the callback returns.** A
   `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored
