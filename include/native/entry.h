@@ -94,6 +94,14 @@ struct RuntimeHandles {
   CodeGen::Label listEntry;
   CodeGen::Label statPath;
   CodeGen::Label cwd;
+  // `long oskel_wait(const long* fds, long count, long timeoutMs)`: how many of
+  // the `count` 8-byte descriptors in `fds` are readable, or -1 when the target
+  // cannot wait on descriptors at all. A timeout of -1 waits without a bound and
+  // 0 only polls, so one call is both the scheduler's timer (`count == 0`) and
+  // its I/O park. The async prelude's drain loop is the only caller (PHASE
+  // 11.2.6c); the descriptors are file handles the program opened, so the same
+  // handle later grows to sockets.
+  CodeGen::Label wait;
 };
 
 template <std::size_t... I>
@@ -110,6 +118,13 @@ inline RuntimeHandles newRuntimeHandles(CodeGen& code) {
   constexpr std::size_t kHandles = sizeof(RuntimeHandles) / sizeof(CodeGen::Label);
   return makeRuntimeHandles(code, std::make_index_sequence<kHandles>{});
 }
+
+// The two shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with
+// `poll` builds the `pollfd` array in the frame and parks there; a target
+// without one reports a descriptor set as unsupported (-1) and spins on the
+// monotonic handle for the timer.
+void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall);
+void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic);
 
 // The generated binary's bump arena (PHASE 7c.1c). `_start` maps a region and
 // keeps the allocator state in two registers the runtime owns:

@@ -43,8 +43,12 @@ enum class X64Reg {
 // appear in the X64Reg enum itself.
 constexpr int kGprCount = 16;
 
-// Arithmetic/logical operation selector for the 32-bit operand helpers.
+// Arithmetic/logical operation selector for the sized operand helpers.
 enum class AluOp { Add, Sub, And, Or, Xor, Cmp };
+
+// Operand width for the sized helpers. A write to a narrower width leaves the
+// upper bits alone, except for 32-bit writes, which zero-extend by ISA rule.
+enum class OperandSize { Byte, Word, Dword, Qword };
 
 // A reference to an undefined external symbol (PHASE 7f.4): a C function or
 // object the hosted link resolves. `patchAt` is the offset of the four-byte
@@ -133,6 +137,15 @@ class CodeGen {
   void movFromMem32(X64Reg dst, X64Reg base, std::int64_t disp);
   // `mov r/m32, imm32` (C7 /0 id): stores the low 32 bits.
   void movImmToMem32(X64Reg base, std::int64_t disp, std::int64_t value);
+  // Width-selecting forms used by the inline assembler. The 64-bit and 32-bit
+  // cases route to the emitters above; Word adds the 0x66 operand prefix and
+  // Byte uses the byte opcodes, with REX forced so spl/bpl/sil/dil are
+  // reachable. A high-byte register (ah/ch/dh/bh) is not representable here.
+  void movRegSized(X64Reg dst, X64Reg src, OperandSize size);
+  void movImmSized(X64Reg dst, std::int64_t value, OperandSize size);
+  void movToMemSized(X64Reg base, std::int64_t disp, X64Reg src, OperandSize size);
+  void movFromMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size);
+  void leaMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size);
   void movImmToMem(X64Reg base, std::int64_t disp, std::int64_t value);
   void movImmByteToMem(X64Reg base, std::int64_t disp, std::uint8_t value);  // mov byte [m], imm8
   void movByteToMem(X64Reg base, std::int64_t disp, X64Reg src);             // mov [m], r8
@@ -197,6 +210,15 @@ class CodeGen {
   void aluImm32(AluOp op, X64Reg dst, std::int32_t value);
   // `shl`/`shr r/m32, imm8|cl`: the 32-bit counterpart of `shlImm8`/`shlCl`.
   void shift32(X64Reg dst, bool left, bool byCl, std::uint8_t count);
+  // Width-selecting forms. `aluImmSized` takes the immediate as a bit pattern
+  // in `int64_t`; the caller has already range-checked it for the width.
+  void aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size);
+  void aluImmSized(AluOp op, X64Reg dst, std::int64_t value, OperandSize size);
+  void shiftSized(X64Reg dst, bool left, bool byCl, std::uint8_t count, OperandSize size);
+  // `push`/`pop` accept Qword and Word only; long mode has no 32-bit push/pop
+  // and no byte form.
+  void pushSized(X64Reg reg, OperandSize size);
+  void popSized(X64Reg reg, OperandSize size);
   // `bsr dst, src`: index of the most significant set bit of `src` (0 for bit
   // 0). Undefined for src == 0, so the caller must test first. The dtoa
   // generator uses it to measure the mantissa's bit length for the decimal
@@ -409,6 +431,7 @@ class CodeGen {
   // Appends bytes to the buffer. All emitter helpers funnel through these
   // so every byte takes part in exactly one instruction boundary.
   void emitByte(std::uint8_t value);
+  void emit16(std::uint16_t value);
   void emit32(std::int32_t value);
   void emit64(std::int64_t value);
 
@@ -422,7 +445,8 @@ class CodeGen {
 
   static std::uint8_t enc(X64Reg reg) { return static_cast<std::uint8_t>(reg); }
 
-  void rex(bool w, std::uint8_t regField, bool hasIndex, std::uint8_t index, std::uint8_t rm);
+  void rex(bool w, std::uint8_t regField, bool hasIndex, std::uint8_t index, std::uint8_t rm,
+           bool force = false);
   // ModRM (+ SIB + disp8/disp32) for [base+disp] memory operands. Never
   // emits the RIP form; `leaRip()` handles that addressing explicitly.
   void modRmDisp(std::uint8_t regField, std::uint8_t rm, std::int64_t disp);

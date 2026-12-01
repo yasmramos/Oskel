@@ -36,4 +36,53 @@ asm fn subregisters(a: int64): void {
     cmp eax, edi;
 }
 
+// The 16-bit and 8-bit forms are likewise built on every host, never called.
+asm fn wordByteSubregisters(a: int64, b: int64): void {
+    mov ax, di;
+    add ax, 1;
+    sub ax, 2;
+    and ax, 255;
+    or ax, 1;
+    xor ax, 2;
+    shl ax, 3;
+    shr ax, 1;
+    lea ax, [rdi+16];
+    mov [rsp-8], ax;
+    mov ax, [rsp-8];
+    push ax;
+    pop ax;
+    cmp ax, di;
+    mov cl, sil;
+    shl ax, cl;
+    mov r8w, di;
+    add r8w, 1;
+    mov [rsp-8], r8w;
+    mov r8w, [rsp-8];
+    push r8w;
+    pop r8w;
+    lea r8w, [rdi+16];
+    mov ax, r8w;
+    mov al, dil;
+    add al, 1;
+    sub al, 2;
+    and al, 255;
+    or al, 1;
+    xor al, 2;
+    shl al, 3;
+    shr al, 1;
+    mov [rsp-8], al;
+    mov al, [rsp-8];
+    mov cl, sil;
+    shl al, cl;
+    mov al, spl;
+    mov [rsp-8], spl;
+    mov al, bpl;
+    mov r8b, dil;
+    add r8b, 1;
+    mov [rsp-8], r8b;
+    mov r8b, [rsp-8];
+    mov al, r8b;
+    cmp al, dil;
+}
+
 print("ok");

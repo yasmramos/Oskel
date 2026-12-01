@@ -1288,11 +1288,22 @@ it as a caveat:
 
 ## Inline assembly (`asm fn`, PHASE 13)
 
-- The x86-64 assembler accepts the 64-bit GPRs and the 32-bit sub-registers
-  (`eax`..`r15d`); a 16-bit or 8-bit spelling (`ax`, `al`, `dx`) is rejected by
-  name, not silently encoded at a different width. A 32-bit write zero-extends
-  into its 64-bit register, and the two register operands of one instruction
-  must have the same width. `push`/`pop` stay 64-bit in long mode.
+- The x86-64 assembler accepts the 64-bit GPRs, the 32-bit sub-registers
+  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the low-byte
+  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`). A 32-bit
+  write zero-extends into its 64-bit register; a 16/8-bit write leaves the
+  upper bits alone, which is the ISA rule. The two register operands of one
+  instruction must have the same width. `push`/`pop` accept 64-bit and 16-bit
+  registers; long mode has no 32-bit or byte form.
+- The high-byte registers (`ah`, `ch`, `dh`, `bh`) are rejected by name: a REX
+  prefix turns register numbers 4-7 into `spl`/`bpl`/`sil`/`dil`, so encoding
+  them through the byte path would silently select a different register. The
+  byte forms always force a REX prefix for exactly that reason, and the 16-bit
+  forms put `0x66` before the REX prefix.
+- `mov r/m8, r8` is `88 /r`, `mov r8, r/m8` is `8A /r`; the ALU byte opcodes
+  are `00`/`28`/`20`/`08`/`30`/`38` and the immediate form is `80 /digit ib`.
+  The 16-bit forms use the same opcodes as 32/64-bit with the `0x66` prefix.
+  `lea` has no byte form; a byte `lea` is rejected.
 - In `89 /r` the **reg field is the source** and **rm is the destination**, so
   REX.R extends the source and REX.B the destination. `movReg32` had them
   swapped (`REX.R` for the destination), which only surfaced with `r8d`-`r15d`;
@@ -1302,8 +1313,9 @@ it as a caveat:
 - A memory operand's base must be a 64-bit register: 32-bit addressing does not
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
-  builds the same 32-bit forms on every host without calling them, and
-  `tests/asm_16bit.oskl` / `tests/asm_frame32.oskl` pin the rejection paths.
+  builds the same 32/16/8-bit forms on every host without calling them.
+  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
+  `tests/asm_frame32.oskl` pin the rejection paths.
 
 ## The VS Code extension
 
