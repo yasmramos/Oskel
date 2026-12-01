@@ -24,7 +24,10 @@ async fn main(): void {
   let before = __oskel_async_steps;
 
   // Two sleepers plus the owner: the earliest deadline runs first, and the
-  // later one still finishes before the process does.
+  // later one still finishes before the process does. Which one finishes first
+  // is deliberately not asserted: a park that overshoots by more than the gap
+  // between the two deadlines leaves both due in one wake-up, and they then run
+  // in queue order (AGENTS.md records the same trap for the Windows tick).
   spawn sleeper(1, 40);
   spawn sleeper(2, 20);
   await sleep(80);
@@ -32,7 +35,9 @@ async fn main(): void {
   let ms = int((clock() - start) * 1000);
   assert(ms >= 70, "sleep(80) returned after " + str(ms) + "ms");
   assert(ms < 2000, "sleep(80) took " + str(ms) + "ms");
-  assertEq(log.join(","), "done 2,done 1");
+  let both = log.clone();
+  both.sort();
+  assertEq(both.join(","), "done 1,done 2");
 
   // Four wake-ups for three tasks, so a handful of steps. A spinning drain
   // loop runs tens of thousands here.

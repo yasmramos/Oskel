@@ -1,0 +1,11 @@
+// `std.internal.net` binds the POSIX socket surface over `extern "C"`, so a
+// hosted Linux or macOS image is the only destination that can carry it. This
+// fixture is the input of every refusal: `--mode freestanding`, WebAssembly,
+// and Windows (which needs Winsock). It never runs on the VM -- the import is
+// enough for the compiler to decide -- so `CMakeLists.txt` keeps it out of the
+// script glob.
+import std.internal.net as net;
+
+let listening = net.listenIPv4("127.0.0.1", 0, 4);
+print("listening =", listening.port);
+net.closeSocket(listening.fd);
