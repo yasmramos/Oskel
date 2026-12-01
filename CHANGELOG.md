@@ -24,6 +24,17 @@ may change between minor versions.
   is not switched automatically, and the `.oskc` path applies the same gate.
   Covered by `oskel.build_net_{freestanding,wasm,windows}_error` and
   `oskelc.oskc_net_requirement`.
+
+- **`std.ui.List`.** A vertical string list built on the shared `Component`
+  base. `List(items, selected, onSelect)` keeps a single selected index (`-1`
+  for none), selects the row under a click and moves the selection with the
+  arrow keys while focused, reporting every change through `onSelect(index)`.
+  Selected and hovered rows paint a background rectangle, and `withRowHeight`,
+  `withSize` and `withStyle` adjust the geometry and colours. It is pure Oskel
+  over the portable surface, so it works inside a `Scroll` and runs unchanged on
+  the VM, `oskel build` and WebAssembly; covered by `tests/native_build_ui.oskl`
+  and `tests/cxxbind/skia_ui_test.oskl`.
+
 - **`std.ui.Slider`.** A horizontal integer slider built on the shared
   `Component` base. `Slider(min, max, value, onChange)` clamps the initial value
   to the range, a click or drag maps the pointer to a value and calls
@@ -60,6 +71,25 @@ may change between minor versions.
   `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
   external network or thread.
 
+
+- **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
+  `clock()`: a task publishes its deadline (`sleep`) or the descriptor it is
+  waiting on before it yields, the drain loop parks the whole process in a host
+  wait hook until the earliest deadline or the first readable descriptor, and
+  then re-checks. A sleeping task therefore costs no CPU -- the step count
+  `__oskel_async_steps` shows a handful of steps where a spinning loop ran tens
+  of thousands. The hook is one compiler-private builtin, `$wait(fds,
+  timeoutMs)`, so the timer and I/O readiness are the same call, and
+  `awaitReady(f, timeoutMs)` exposes the I/O half: it waits until the descriptor
+  behind a handle is readable and reports whether it became ready. The VM parks
+  with `poll` on POSIX and `WaitForMultipleObjects` on Windows; a generated
+  image parks with `poll(2)` on Linux in both the freestanding and the hosted
+  mode, spins on its monotonic clock for the timer on Windows and bare metal
+  (where a descriptor set is a dedicated runtime error), and a WebAssembly
+  module keeps the previous `clock()` loop. Covered by
+  `tests/73_async_event_loop.oskl` on the VM and
+  `tests/native_build_async_event_loop.oskl` on the compiled binary, which also
+  drives `awaitReady` through a real file handle.
 
 - **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
   before a lambda (`async (x: int) => ...`) makes the body its own async
@@ -271,6 +301,12 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
+  `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at
+  byte 0; the binding always wrote the Linux layout, so `bind` and `connect`
+  failed on macOS. `ipv4Address` now selects the layout from `platform()`, and
+  `tests/71_net_sockets.oskl` asserts the platform-specific family bytes.
 
 - **A C function can no longer mutate an Oskel string through a `cstring`
   argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote

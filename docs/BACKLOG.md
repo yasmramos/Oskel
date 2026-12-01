@@ -348,9 +348,25 @@ a section is a closed item.
     suspended: `cancel(f)` and `f.cancel()` settle the future with
     `error("async task cancelled")` and mark it handled, so an `await` observes
     the value and the cancellation is not reported as an unhandled rejection.
-    `sleep(ms)` is the cooperative timer: it yields until `clock()` reaches the
-    deadline, so it keeps the queue turning but burns CPU -- a timer that does
-    not spin needs the event loop that asynchronous I/O still lacks. PHASE 11.2.1 makes the type checker enforce opacity
+    `sleep(ms)` is the cooperative timer and the drain loop parks in the host's
+    `$wait` hook (PHASE 11.2.6c), so a sleeping task costs no CPU and the wait
+    itself is the kernel's. The hook is one call for both halves of the wait:
+    an empty descriptor set is the timer and a non-empty one is I/O readiness,
+    which is why `awaitReady(f, timeoutMs)` (a descriptor becomes readable)
+    shares it. `$wait` is compiler-private and the prelude is its only caller;
+    it answers a bool ("something became ready"), so the AOT backend does not
+    have to allocate a result array in the middle of a park. Remaining gaps,
+    all recorded here rather than hidden: a freestanding or hosted **Linux**
+    image parks in `poll(2)`, while Windows and bare metal spin on their
+    monotonic clock for the timer and report a descriptor set as unsupported
+    (exit 70, `waiting on file descriptors is not supported on this target`),
+    and a **wasm** module has neither a host sleep nor descriptors, so its
+    `$wait` answers false and the prelude's own `clock()` loop spins -- the
+    behaviour every engine had before the hook existed. A real `epoll`/
+    `WaitForMultipleObjects`/`oskel.sleep` binding per target is the next
+    slice; `std.internal.net` (11.2.6b) already gives the hosted POSIX host a
+    socket descriptor, so the remaining work is registering it with the loop
+    rather than opening one. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -358,9 +374,9 @@ a section is a closed item.
     `tests/65_async.oskl`, `tests/65_async_modules.oskl`,
     `tests/71_async_scheduler.oskl`, `tests/71_async_suspend.oskl`,
     `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
-    `tests/72_async_top_level.oskl`,
+    `tests/72_async_top_level.oskl`, `tests/73_async_event_loop.oskl`,
     `tests/native_build_async_scheduler.oskl`,
-    `tests/71_async_surface.oskl`,
+    `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
@@ -430,13 +446,16 @@ a section is a closed item.
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
     sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
-    (`eax`..`r15d`) are supported and zero-extend into the 64-bit register; the
-    two register operands of one instruction must have the same width. What is
-    still open:
-    - 16-bit/8-bit sub-registers (`ax`, `al`, `dx`), the SSE/XMM registers and
-      the other operand widths. A 16-bit or 8-bit spelling is a clear build
-      error, not a silent truncation.
+    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The sub-register surface
+    covers the 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte
+    (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) names; a 32-bit write
+    zero-extends into the 64-bit register, a 16/8-bit write leaves the upper
+    bits alone, and the two register operands of one instruction must have the
+    same width. What is still open:
+    - The high-byte registers (`ah`, `ch`, `dh`, `bh`): a REX prefix would
+      turn them into the low-byte REX forms, so they are rejected by name.
+    - The SSE/XMM registers and the other operand widths (for example an
+      explicit size on a memory-immediate form).
     - Labels, branches, loops, `call` to a symbol and the `ret`/`leave`
       epilogue. A body is straight-line and the compiler emits the epilogue.
     - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
@@ -454,6 +473,7 @@ a section is a closed item.
     Each unsupported shape fails with the instruction's source position and
     exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
     `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
+    `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
     `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
     `tests/check/asm_*.oskl` pin the slice.
 

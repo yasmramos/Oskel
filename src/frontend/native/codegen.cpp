@@ -21,6 +21,42 @@ bool highReg(std::uint8_t reg) { return reg >= 8; }
 // `recordFixup()`, which belong to an already-reserved slot).
 void put8(std::vector<std::uint8_t>& out, std::uint8_t value) { out.push_back(value); }
 
+std::uint8_t aluOpcode(AluOp op, bool byteForm) {
+  switch (op) {
+    case AluOp::Add:
+      return byteForm ? 0x00 : 0x01;
+    case AluOp::Sub:
+      return byteForm ? 0x28 : 0x29;
+    case AluOp::And:
+      return byteForm ? 0x20 : 0x21;
+    case AluOp::Or:
+      return byteForm ? 0x08 : 0x09;
+    case AluOp::Xor:
+      return byteForm ? 0x30 : 0x31;
+    case AluOp::Cmp:
+      return byteForm ? 0x38 : 0x39;
+  }
+  return 0;
+}
+
+std::uint8_t aluDigit(AluOp op) {
+  switch (op) {
+    case AluOp::Add:
+      return 0;
+    case AluOp::Or:
+      return 1;
+    case AluOp::And:
+      return 4;
+    case AluOp::Sub:
+      return 5;
+    case AluOp::Xor:
+      return 6;
+    case AluOp::Cmp:
+      return 7;
+  }
+  return 0;
+}
+
 }  // namespace
 
 CodeGen::CodeGen(Target target) : target_(target) { requireSupportedTarget(target_); }
@@ -127,14 +163,19 @@ void CodeGen::emit64(std::int64_t value) {
   for (int i = 0; i < 8; ++i) put8(code_, static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF));
 }
 
-void CodeGen::rex(bool w, std::uint8_t regField, bool hasIndex, std::uint8_t index,
-                  std::uint8_t rm) {
+void CodeGen::rex(bool w, std::uint8_t regField, bool hasIndex, std::uint8_t index, std::uint8_t rm,
+                  bool force) {
   std::uint8_t byte = 0x40;
   if (w) byte |= 0x08;
   if (regField >= 8) byte |= 0x04;
   if (hasIndex && index >= 8) byte |= 0x02;
   if (rm >= 8) byte |= 0x01;
-  if (byte != 0x40) emitByte(byte);
+  if (byte != 0x40 || force) emitByte(byte);
+}
+
+void CodeGen::emit16(std::uint16_t value) {
+  emitByte(static_cast<std::uint8_t>(value & 0xFF));
+  emitByte(static_cast<std::uint8_t>((value >> 8) & 0xFF));
 }
 
 // Encodes ModRM (+ SIB and displacement) for memory operands with a base
@@ -587,6 +628,227 @@ void CodeGen::shift32(X64Reg dst, bool left, bool byCl, std::uint8_t count) {
   emitByte(byCl ? 0xD3 : 0xC1);
   emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (d & 0x07)));
   if (!byCl) emitByte(count);
+}
+
+void CodeGen::movRegSized(X64Reg dst, X64Reg src, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movReg(dst, src);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movReg32(dst, src);
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, s, false, 0, d, byteForm);
+  emitByte(byteForm ? 0x88 : 0x89);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
+}
+
+void CodeGen::movImmSized(X64Reg dst, std::int64_t value, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImm(dst, value);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movImm32(dst, value);
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, d, byteForm);
+  emitByte(static_cast<std::uint8_t>((byteForm ? 0xB0 : 0xB8) + (d & 0x07)));
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else {
+    emit16(static_cast<std::uint16_t>(value));
+  }
+}
+
+void CodeGen::movToMemSized(X64Reg base, std::int64_t disp, X64Reg src, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movToMem(base, disp, src);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movToMem32(base, disp, src);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  std::uint8_t s = enc(src);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, s, false, 0, b, byteForm);
+  emitByte(byteForm ? 0x88 : 0x89);
+  modRmDisp(s, b, disp);
+}
+
+void CodeGen::movFromMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movFromMem(dst, base, disp);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movFromMem32(dst, base, disp);
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, d, false, 0, b, byteForm);
+  emitByte(byteForm ? 0x8A : 0x8B);
+  modRmDisp(d, b, disp);
+}
+
+void CodeGen::leaMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    leaMem(dst, base, disp);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    leaMem32(dst, base, disp);
+    return;
+  }
+  if (size == OperandSize::Byte) {
+    throw std::logic_error("codegen: lea has no byte form");
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  emitByte(0x66);
+  rex(false, d, false, 0, b);
+  emitByte(0x8D);
+  modRmDisp(d, b, disp);
+}
+
+void CodeGen::aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    switch (op) {
+      case AluOp::Add:
+        addReg(dst, src);
+        return;
+      case AluOp::Sub:
+        subReg(dst, src);
+        return;
+      case AluOp::And:
+        andReg(dst, src);
+        return;
+      case AluOp::Or:
+        orReg(dst, src);
+        return;
+      case AluOp::Xor:
+        xorReg(dst, src);
+        return;
+      case AluOp::Cmp:
+        cmpReg(dst, src);
+        return;
+    }
+  }
+  if (size == OperandSize::Dword) {
+    aluReg32(op, dst, src);
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, s, false, 0, d, byteForm);
+  emitByte(aluOpcode(op, byteForm));
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
+}
+
+void CodeGen::aluImmSized(AluOp op, X64Reg dst, std::int64_t value, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    switch (op) {
+      case AluOp::Add:
+        addImm32(dst, static_cast<std::int32_t>(value));
+        return;
+      case AluOp::Sub:
+        subRegImm32(dst, static_cast<std::int32_t>(value));
+        return;
+      case AluOp::And:
+        andImm32(dst, static_cast<std::int32_t>(value));
+        return;
+      case AluOp::Or:
+        orImm32(dst, static_cast<std::int32_t>(value));
+        return;
+      case AluOp::Xor:
+        xorImm32(dst, static_cast<std::int32_t>(value));
+        return;
+      case AluOp::Cmp:
+        cmpImm32(dst, static_cast<std::int32_t>(value));
+        return;
+    }
+  }
+  if (size == OperandSize::Dword) {
+    aluImm32(op, dst, static_cast<std::int32_t>(value));
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, d, byteForm);
+  emitByte(byteForm ? 0x80 : 0x81);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (aluDigit(op) << 3) | (d & 0x07)));
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else {
+    emit16(static_cast<std::uint16_t>(value));
+  }
+}
+
+void CodeGen::shiftSized(X64Reg dst, bool left, bool byCl, std::uint8_t count, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    if (byCl) {
+      left ? shlCl(dst) : shrCl(dst);
+    } else {
+      left ? shlImm8(dst, count) : shrImm8(dst, count);
+    }
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    shift32(dst, left, byCl, count);
+    return;
+  }
+  std::uint8_t d = enc(dst);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, d, byteForm);
+  emitByte(byCl ? (byteForm ? 0xD2 : 0xD3) : (byteForm ? 0xC0 : 0xC1));
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (d & 0x07)));
+  if (!byCl) emitByte(count);
+}
+
+void CodeGen::pushSized(X64Reg reg, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    push(reg);
+    return;
+  }
+  if (size != OperandSize::Word) {
+    throw std::logic_error("codegen: push has no 32-bit or byte form");
+  }
+  std::uint8_t r = enc(reg);
+  emitByte(0x66);
+  rex(false, 0, false, 0, r);
+  emitByte(static_cast<std::uint8_t>(0x50 + (r & 0x07)));
+}
+
+void CodeGen::popSized(X64Reg reg, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    pop(reg);
+    return;
+  }
+  if (size != OperandSize::Word) {
+    throw std::logic_error("codegen: pop has no 32-bit or byte form");
+  }
+  std::uint8_t r = enc(reg);
+  emitByte(0x66);
+  rex(false, 0, false, 0, r);
+  emitByte(static_cast<std::uint8_t>(0x58 + (r & 0x07)));
 }
 
 // bsr r64, r/m64: 0F BD /r with REX.W. The destination is the reg field.

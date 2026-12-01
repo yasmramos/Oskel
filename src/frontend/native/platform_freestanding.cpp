@@ -29,6 +29,8 @@ long rawSyscall(long number, long a1, long a2, long a3, long a4, long a5,
 // Syscall numbers (asm/unistd_64.h).
 constexpr long kSysRead = 0;
 constexpr long kSysWrite = 1;
+constexpr long kSysPoll = 7;
+constexpr long kSysNanosleep = 35;
 constexpr long kSysClose = 3;
 constexpr long kSysLseek = 8;
 constexpr long kSysMmap = 9;
@@ -138,6 +140,46 @@ std::int64_t PlatformFreestanding::tell(int fd) {
     result = rawSyscall(kSysLseek, fd, 0, 1, 0, 0, 0);
   } while (isInterrupted(result));
   return isError(result) ? -1 : static_cast<std::int64_t>(result);
+}
+
+// `poll(2)` and `nanosleep(2)` through the same gate. The structures are the
+// Linux x86-64 ones: a pollfd is {int fd, short events, short revents} (8
+// bytes) and a timespec is {long sec, long nsec}. The kernel does not write
+// past `count` entries, so the caller's `ready` array only needs room for the
+// descriptors it asked about.
+int PlatformFreestanding::waitReadable(const int* fds, std::size_t count, int timeoutMs,
+                                       int* ready) {
+  struct PollFd {
+    int fd;
+    short events;
+    short revents;
+  };
+  struct TimeSpec {
+    long seconds;
+    long nanoseconds;
+  };
+
+  if (count == 0) {
+    if (timeoutMs > 0) {
+      TimeSpec pause{timeoutMs / 1000, static_cast<long>(timeoutMs % 1000) * 1000000L};
+      rawSyscall(kSysNanosleep, reinterpret_cast<long>(&pause), 0, 0, 0, 0, 0);
+    }
+    return 0;
+  }
+
+  PollFd set[64];
+  if (count > sizeof set / sizeof set[0]) return -1;
+  for (std::size_t i = 0; i < count; ++i) {
+    set[i] = PollFd{fds[i], static_cast<short>(1), 0};  // POLLIN
+  }
+  const long result = rawSyscall(kSysPoll, reinterpret_cast<long>(set), static_cast<long>(count),
+                                 timeoutMs, 0, 0, 0);
+  if (isError(result) || result <= 0) return 0;
+  int readyCount = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (set[i].revents != 0) ready[readyCount++] = fds[i];
+  }
+  return readyCount;
 }
 
 namespace {
@@ -294,6 +336,7 @@ int PlatformFreestanding::open(const char*, OpenMode) { unsupported(); }
 void PlatformFreestanding::close(int) { unsupported(); }
 bool PlatformFreestanding::seek(int, std::int64_t, SeekOrigin) { unsupported(); }
 std::int64_t PlatformFreestanding::tell(int) { unsupported(); }
+int PlatformFreestanding::waitReadable(const int*, std::size_t, int, int*) { unsupported(); }
 bool PlatformFreestanding::remove(const char*) { unsupported(); }
 bool PlatformFreestanding::rename(const char*, const char*) { unsupported(); }
 bool PlatformFreestanding::makeDirectory(const char*) { unsupported(); }

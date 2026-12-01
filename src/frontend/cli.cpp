@@ -878,17 +878,13 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
             "(the default is chosen automatically)");
       }
       if (linker == Linker::Own) {
-        throw LoweringError(
-            "std.ui requires the host C linker; remove '--linker own'");
+        throw LoweringError("std.ui requires the host C linker; remove '--linker own'");
       }
-      const std::string sdl =
-          host.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
-      const std::string shim =
-          host.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
+      const std::string sdl = host.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
+      const std::string shim = host.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
       if ((host.sdl && sdl.empty()) || (host.skia && shim.empty())) {
         const std::string required =
-            host.sdl && host.skia ? "SDL3 and skia_shim"
-                                  : (host.sdl ? "SDL3" : "skia_shim");
+            host.sdl && host.skia ? "SDL3 and skia_shim" : (host.sdl ? "SDL3" : "skia_shim");
         throw LoweringError(
             "std.ui is installed without its native runtime; reinstall Oskel "
             "with UI support or set OSKEL_UI_LIBDIR to the directory that "
@@ -1160,8 +1156,9 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool))
     return 66;
   return emitNativeImage(chunk, output, target, mode, linker, emitObject,
-                         /*autoHostedForUi=*/true, sourcePositions, HostRequirements::fromBits(needs),
-                         linkLibs, libraryPaths, linkObjects, tool, path);
+                         /*autoHostedForUi=*/true, sourcePositions,
+                         HostRequirements::fromBits(needs), linkLibs, libraryPaths, linkObjects,
+                         tool, path);
 }
 
 // Compiles `source` to a `.oskc` image and writes it to `output`.
@@ -1218,19 +1215,19 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
     // binary names this path, and the `.oskc` image carries it so building from
     // the image reproduces the same binary (PHASE 7g.3).
     bytecode.sourcePath = name;
-  } catch (const CompileError &error) {
+  } catch (const CompileError& error) {
     printCompileError(name, source, error, platformPosix());
     return 65;
   }
-  for (const Warning &warning : compiler.warnings()) {
+  for (const Warning& warning : compiler.warnings()) {
     printCompileWarning(name, source, warning, platformPosix());
   }
 
   std::vector<std::uint8_t> image;
   try {
-    image = writeBytecodeImage(
-        bytecode, hostRequirements(compiler.loadedModulePaths(), bytecode).bits());
-  } catch (const BytecodeIoError &error) {
+    image = writeBytecodeImage(bytecode,
+                               hostRequirements(compiler.loadedModulePaths(), bytecode).bits());
+  } catch (const BytecodeIoError& error) {
     std::string message = tool + ": " + error.what() + "\n";
     platformPosix().writeErr(message.data(), message.size());
     return 65;

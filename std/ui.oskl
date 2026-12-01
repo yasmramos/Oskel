@@ -625,7 +625,7 @@ class Scroll extends Component {
     if (self._overTrack(x, y)) {
       return self;
     }
-    return self.child.hitTest(x, y + self.offset);
+    return self.child.hitTest(x, y);
   }
 
   fn setHover(x: int, y: int): bool {
@@ -647,7 +647,7 @@ class Scroll extends Component {
       }
       return changed;
     }
-    if (self.child.setHover(x, y + self.offset)) {
+    if (self.child.setHover(x, y)) {
       changed = true;
     }
     return changed;
@@ -677,7 +677,7 @@ class Scroll extends Component {
     }
     self.pressed = false;
     self.dragging = false;
-    return self.child.setPressed(x, y + self.offset);
+    return self.child.setPressed(x, y);
   }
 
   // Moves the thumb with the pointer while a drag is active. The thumb top is
@@ -1117,6 +1117,196 @@ class Slider extends Component implements Interactive {
   }
 }
 
+// A vertical list of strings. A click selects a row, and the arrow keys move
+// the selection while the list has focus; `onSelect` sees the new index.
+// Selected and hovered rows paint a background rectangle, and the rows are text
+// commands, so a list works inside a `Scroll` without a backend change.
+class List extends Component implements Interactive {
+  items: array;
+  selected: int;
+  onSelect: function;
+  rowHeight: int = 24;
+  padding: int = 8;
+  size: int = 14;
+  preferredWidth: int = 160;
+  background: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF111827;
+  selectedColor: int = 0xFF1D4ED8;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+
+  fn init(items: array, selected: int, onSelect: function) {
+    self.items = items;
+    self.selected = selected;
+    self.onSelect = onSelect;
+    if (len(self.items) == 0) {
+      self.selected = -1;
+    } else if (self.selected >= len(self.items)) {
+      self.selected = len(self.items) - 1;
+    }
+  }
+
+  fn withRowHeight(rowHeight: int) {
+    self.rowHeight = rowHeight;
+    if (self.rowHeight < 1) {
+      self.rowHeight = 1;
+    }
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size;
+    return self;
+  }
+
+  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
+               color: int, selectedColor: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.selectedBackground = selectedBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            len(self.items) * self.rowHeight + self.padding * 2];
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    var textWidth = self.w - self.padding * 2;
+    if (textWidth < 0) {
+      textWidth = 0;
+    }
+    var rowY = self.y + self.padding;
+    var index = 0;
+    for item in self.items {
+      if (index == self.selected) {
+        _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+              self.selectedBackground, "", 0);
+      } else if (index == self.hoverIndex) {
+        _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+              self.hoverBackground, "", 0);
+      }
+      var textColor = self.color;
+      if (index == self.selected) {
+        textColor = self.selectedColor;
+      }
+      _push(out, "text", self.x + self.padding,
+            rowY + int((self.rowHeight + self.size) / 2),
+            textWidth, self.size, textColor, item, self.size);
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn setHover(x: int, y: int): bool {
+    let index = self._rowAt(x, y);
+    var changed = false;
+    if (self.hoverIndex != index) {
+      self.hoverIndex = index;
+      changed = true;
+    }
+    let over = self.contains(x, y);
+    if (self.hover != over) {
+      self.hover = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    let row = self._rowAt(x, y);
+    if (row < 0) {
+      if (self.pressed) {
+        self.pressed = false;
+        changed = true;
+      }
+      return changed;
+    }
+    if (!self.pressed) {
+      self.pressed = true;
+      changed = true;
+    }
+    if (self.select(row)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  // Moves the selection by `delta` rows; the window loop maps the arrow keys to
+  // this through `adjustFocused`.
+  fn adjust(delta: int): bool {
+    if (len(self.items) == 0 || delta == 0) {
+      return false;
+    }
+    var index = self.selected;
+    if (index < 0) {
+      if (delta < 0) {
+        index = len(self.items) - 1;
+      } else {
+        index = 0;
+      }
+    } else {
+      index = index + delta;
+    }
+    return self.select(index);
+  }
+
+  fn select(index: int): bool {
+    if (len(self.items) == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= len(self.items)) {
+      next = len(self.items) - 1;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    self.selected = next;
+    if (self.onSelect != nil) {
+      self.onSelect(next);
+    }
+    return true;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= len(self.items)) {
+      return -1;
+    }
+    return row;
+  }
+}
+
 // A single-line text input. The value is edited at `caret`; `onChange` sees the
 // new value after every edit and `onSubmit` runs on Return. A TextField takes
 // focus from Tab or a click, and the window loop feeds it SDL text input.
@@ -1339,7 +1529,7 @@ fn _contains(node, x, y) {
 fn _collectFocusable(node, out) {
   let kind = type(node);
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Slider") {
+      kind == "Slider" || kind == "List") {
     out[len(out)] = node;
     return;
   }
@@ -1386,7 +1576,7 @@ fn _focusHit(root, x, y): bool {
     return false;
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Slider") {
+      kind != "Slider" && kind != "List") {
     return clearFocus(root);
   }
   var list = [];
@@ -1504,15 +1694,15 @@ fn commands(root) {
   return out;
 }
 
-// The deepest interactive widget (`Button`, `Checkbox`, `TextField` or
-// `Slider`) under `(x, y)`, or nil.
+// The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`
+// or `List`) under `(x, y)`, or nil.
 @MustUse
 fn hitTest(root, x, y) {
   return root.hitTest(x, y);
 }
 
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
-// through `Button`, `Checkbox`, `TextField` and `Slider` in tree order;
+// through `Button`, `Checkbox`, `TextField`, `Slider` and `List` in tree order;
 // `activateFocused` runs the focused widget's action. The window loop maps Tab,
 // Return and Space to these, and a headless caller can drive the same state
 // directly.
@@ -1635,7 +1825,11 @@ fn moveCaretFocused(root, delta): bool {
 @MustUse
 fn adjustFocused(root, delta): bool {
   let node = _focusedNode(root);
-  if (node == nil || type(node) != "Slider") {
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "Slider" && kind != "List") {
     return false;
   }
   return node.adjust(delta);
