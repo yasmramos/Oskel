@@ -101,6 +101,17 @@ it as a caveat:
   but cannot select its internal cases, which exist only at run time. Do not mix
   `run` with `@Test` in one file; `tests/run_oskelp_case.cmake` covers both
   engines.
+- `oskelp bench [<filter>]` runs every `benches/**/*.oskl` as an ordinary whole
+  program and reports the best wall-clock time of `--iterations` runs (default
+  one). There is deliberately no `@Bench` annotation and no harness API: the
+  compiler stays minimal, the harness times the process, and a benchmark that
+  needs a tighter measurement uses `clock()` itself. `--native` compiles once
+  into `target/benches/` and times the binary; the filter is the same
+  case-sensitive path substring as `test`; a non-zero benchmark exits `101`
+  after the remaining files run. At a virtual workspace root it covers every
+  member, and `--package` narrows it. `tests/run_oskelp_case.cmake` covers the
+  filter, the iteration count, the failure path, the native path and the
+  workspace.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -1543,9 +1554,10 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test [<filter>]` runs
+  `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
-  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real
+  and exits 101 when one fails, and `oskelp bench [<filter>]` times
+  `benches/**/*.oskl` the same way. `tests/run_oskelp_case.cmake` drives the real
   binary through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must

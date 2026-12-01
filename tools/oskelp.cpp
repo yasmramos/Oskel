@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -3525,7 +3526,7 @@ bool discoverTests(const std::string& lister, const std::string& file,
 
 namespace {
 
-bool testFilterMatches(const std::string& filter, const std::string& text) {
+bool nameFilterMatches(const std::string& filter, const std::string& text) {
   return filter.empty() || text.find(filter) != std::string::npos;
 }
 
@@ -3647,7 +3648,7 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options, bo
       // A file without `@Test` is a whole-program test: preserve the original
       // contract (exit 0 means it passed) so existing suites keep working.
       if (names.empty()) {
-        if (!testFilterMatches(filter, display)) {
+        if (!nameFilterMatches(filter, display)) {
           ++filtered;
           continue;
         }
@@ -3663,10 +3664,10 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options, bo
         continue;
       }
 
-      const bool fileMatches = testFilterMatches(filter, display);
+      const bool fileMatches = nameFilterMatches(filter, display);
       std::vector<std::string> selected;
       for (const std::string& name : names) {
-        if (fileMatches || testFilterMatches(filter, name)) {
+        if (fileMatches || nameFilterMatches(filter, name)) {
           selected.push_back(name);
         }
       }
@@ -3712,6 +3713,141 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options, bo
   if (!anyTests) return kOk;
   std::cout << "\ntest result: " << (failed == 0 ? "ok" : "FAILED") << ". " << passed << " passed; "
             << failed << " failed";
+  if (filtered > 0) std::cout << "; " << filtered << " filtered out";
+  std::cout << "\n";
+  return failed == 0 ? kOk : kTestsFailed;
+}
+
+int commandBench(const std::string& manifestPath, const BuildOptions& options, bool native,
+                 const std::string& filter, int iterations, const std::string& argv0) {
+  Workspace workspace;
+  Resolution resolution;
+  std::string error;
+  int status = prepareProject(manifestPath, options, workspace, resolution, error);
+  if (status != kOk) {
+    reportError(error);
+    return status;
+  }
+  std::vector<const Manifest*> members = selectMembers(workspace, options.package, error);
+  if (members.empty()) {
+    reportError(error);
+    return kFailure;
+  }
+
+  std::string oskel;
+  std::string compiler;
+  std::vector<std::string> prefix;
+  if (native) {
+    if (!compilerInvocation(argv0, compiler, prefix, error)) {
+      reportError(error);
+      return kFailure;
+    }
+  } else if (!findTool(argv0, "oskel", oskel)) {
+    reportError("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+
+  if (iterations < 1) iterations = 1;
+  const std::string depsDir = (fs::path(workspace.rootDir) / ".oskel" / "deps").string();
+  int passed = 0;
+  int failed = 0;
+  int filtered = 0;
+  bool anyBench = false;
+  for (const Manifest* member : members) {
+    fs::path benchDir = fs::path(member->dir) / "benches";
+    std::vector<std::string> files = listSourceFiles(benchDir.string());
+    if (files.empty()) {
+      if (!workspace.isWorkspace) {
+        std::cout << "no benchmarks found under " << relativeDisplay(member->dir, benchDir) << "\n";
+        return kOk;
+      }
+      std::cout << "no benchmarks found under " << member->package.name << "/benches\n";
+      continue;
+    }
+    anyBench = true;
+
+    fs::path binaryDir = workspace.isWorkspace ? fs::path(workspace.rootDir) / "target" /
+                                                     "benches" / member->package.name
+                                               : fs::path(member->dir) / "target" / "benches";
+    std::error_code ec;
+    fs::create_directories(binaryDir, ec);
+    if (ec) {
+      reportError("cannot create '" + binaryDir.string() + "'");
+      return kIoError;
+    }
+
+    const auto env = projectEnvironment(*member, depsDir);
+    const std::string exeSuffix = executableIsWindows(options.target) ? ".exe" : "";
+    for (const std::string& file : files) {
+      std::string display = relativeDisplay(member->dir, file);
+      if (workspace.isWorkspace) display = member->package.name + "/" + display;
+      if (!nameFilterMatches(filter, display)) {
+        ++filtered;
+        continue;
+      }
+
+      std::string binaryName;
+      for (char c : relativeDisplay(benchDir, file)) {
+        binaryName += (c == '/' || c == '\\' || c == '.') ? '_' : c;
+      }
+      fs::path binary = binaryDir / (binaryName + exeSuffix);
+
+      if (native) {
+        std::vector<std::string> argv = {compiler};
+        argv.insert(argv.end(), prefix.begin(), prefix.end());
+        argv.push_back(file);
+        argv.push_back("-o");
+        argv.push_back(binary.string());
+        if (!options.target.empty()) {
+          argv.push_back("--target");
+          argv.push_back(options.target);
+        }
+        if (!options.mode.empty()) {
+          argv.push_back("--mode");
+          argv.push_back(options.mode);
+        }
+        int child = runProcess(argv, env, member->dir);
+        if (child != 0) {
+          std::cout << "bench " << display << " ... FAILED (compile exit " << child << ")\n";
+          ++failed;
+          continue;
+        }
+      }
+
+      int child = 0;
+      double best = 0.0;
+      bool first = true;
+      for (int iteration = 0; iteration < iterations; ++iteration) {
+        const auto start = std::chrono::steady_clock::now();
+        child = native ? runProcess({binary.string()}, env, member->dir)
+                       : runProcess({oskel, file}, env, member->dir);
+        const double elapsed =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                .count();
+        if (child != 0) break;
+        if (first || elapsed < best) {
+          best = elapsed;
+          first = false;
+        }
+      }
+      if (child != 0) {
+        std::cout << "bench " << display << " ... FAILED (exit " << child << ")\n";
+        ++failed;
+        continue;
+      }
+
+      std::ostringstream timing;
+      timing << std::fixed << std::setprecision(2) << best;
+      std::cout << "bench " << display << " ... ok (" << timing.str() << " ms";
+      if (iterations > 1) std::cout << ", best of " << iterations;
+      std::cout << ")\n";
+      ++passed;
+    }
+  }
+
+  if (!anyBench) return kOk;
+  std::cout << "\nbench result: " << (failed == 0 ? "ok" : "FAILED") << ". " << passed
+            << (passed == 1 ? " benchmark; " : " benchmarks; ") << failed << " failed";
   if (filtered > 0) std::cout << "; " << filtered << " filtered out";
   std::cout << "\n";
   return failed == 0 ? kOk : kTestsFailed;
