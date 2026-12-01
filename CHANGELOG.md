@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **The benchmark suite compares against Rust, Go and Java.** The four
+  programs of `benchmarks/` existed for C, CPython, Node, Lua and LuaJIT; they
+  now also exist as `*.rs` (`rustc -O`), `*.go` (`go build`) and `*.java`
+  (`javac` + `java`), each printing the checksum the runner verifies against the
+  VM before it times anything. A column whose toolchain is missing is absent
+  from the table, like a missing `lua`, so the suite still runs with `cc` alone.
+  `docs/benchmarks.md` is regenerated with the three columns.
 - **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
   `f.cancel()` retire a task and report whether it was still pending. A task can
   be cancelled while it has not started or while it is suspended on another
