@@ -2489,9 +2489,11 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   read-only data (PHASE 10.3b.4b): the RUNTIME_FUNCTION array and the
   UNWIND_INFO travel in the PE `.rdata` and the exception directory (index 3)
   points at the `.pdata` RVA and size, so an MSVC-compiled C object links with
-  `oskelld`/`--link-object`. A `.tls` input is still rejected; the image defines
-  no TLS variables, so the PE TLS directory stays zero. Emitting the AOT's own
-  unwind data and TLS is a future container feature.
+  `oskelld`/`--link-object`. A `.tls` input's initial data is loaded and, when
+  the input defines `_tls_used`, the PE TLS directory (index 9) points at that
+  `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block come from the ordinary
+  `ADDR64` relocations. The TLS callback array (`__xl_a`) is not built yet.
+  Emitting the AOT's own unwind data is still a future container feature.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
