@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: streaming files.
 //
 // Imported as `import std.fs;` (qualified: `std.fs.readText`),

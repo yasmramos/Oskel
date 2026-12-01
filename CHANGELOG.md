@@ -11,18 +11,88 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
+  base. `Menu(items, onSelect)` highlights the hovered row and moves the
+  highlight with the arrow keys while focused; a click, Return or Space runs
+  `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection
+  and only activation calls back. `withRowHeight`, `withSize` and
+  `withMenuStyle` adjust the geometry and colours. It reuses `List`'s layout and
+  hit testing, so it works inside a `Scroll` and runs unchanged on the VM,
+  `oskel build` and WebAssembly; the window loop now maps Up/Down to
+  `adjustFocused`, which also wires the keyboard path for `List`. Covered by
+  `tests/native_build_ui.oskl` and `tests/cxxbind/skia_ui_test.oskl`.
+- **`std.http.client`, the transport half of HTTP.** `std.http` builds and
+  parses messages; this module moves them over a TCP connection:
+  `open(host, port)` (a refused connection is a `{fd, error}` value, not a
+  panic), `sendRequest`, `receive` (capped at a limit, so a peer that never
+  closes cannot grow the arena), `readResponse` (`receive` plus
+  `tryParseResponse`), `close`, and the composed `request`/`get` that fill in
+  `Host` from the destination and `Connection: close`. Framing is
+  `Connection: close` -- the reply is read until the peer closes -- so a body
+  needs no length the client has to guess; a `Transfer-Encoding: chunked` body
+  arrives undecoded, and there is still no DNS and no TLS (`host` is
+  dotted-quad text). It is a separate module so `std.http` keeps opening no
+  socket, and importing it loads `std.internal.net`, which means a freestanding,
+  WebAssembly or Windows destination refuses the build by module name with exit
+  65. The pieces exist because `request` blocks until the peer answers:
+  `tests/72_http_client.oskl` interleaves both ends on the VM and the hosted
+  AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
+  with the server in a `std.thread` worker.
+
+- **The signature rule is now the default (PHASE 7h).** The language is
+  migrating to a strongly typed model where `any` is the only dynamic type, and
+  the first step is a signature rule: a `fn` or lambda whose parameter or return
+  type is not written out is now an error on every compile, and the message
+  names `any` as the escape for a value that must stay dynamic. A file that
+  predates the rule opts out once, in its leading comment block, with
+  `// oskel: loose-types`; the marker is per file and the import path honors the
+  module's own answer, so `std` and the test corpus migrate one file at a time
+  (BACKLOG item 43). `--loose-types` compiles one run without the rule, and
+  `--strict-types` (now accepted by `oskel` as well as `oskelc`/`oskel build`)
+  ignores the marker so CI can count what is left.
+- **The declared types travel with the proto (PHASE 7h).** The AOT backend and
+  the JIT consume a `Bytecode`, never the AST, so an annotation the compiler
+  erased was invisible to both: the JIT re-derives types with a dataflow pass
+  and only reaches the leaf `nil`/`bool`/`int` subset, and the AOT backend had
+  no type at all. A proto now carries `paramTypes`/`returnType` as `TypeDesc`
+  (name, nullability, union alternatives) and `.oskc` v4 writes the table, so a
+  backend can specialize on the contract the source declared. The code is
+  unchanged -- the VM ignores the table, so VM/AOT/WASM parity is by
+  construction -- an empty name means "unknown" rather than `any`, and the table
+  is a hint a backend must still prove before specializing. Annotated locals and
+  the first fast paths that consume the table are the next slice (BACKLOG item
+  42).
+- **`std.clib`: the C error surface (PHASE 7f.12).** `errno` is
+  `#define errno (*__errno_location ())`, not a symbol, so no `extern "C"`
+  declaration can reach it and a binding generator has nothing to emit.
+  `std.clib` bridges it: `errno()` reads the calling thread's slot,
+  `setErrno(code)` writes it (the direction an Oskel callback needs to report a
+  failure to C), `errorText(code)` copies the host's `strerror` message into a
+  string, and the Linux `E*` constants name the reason. The four bytes move
+  through a `buffer(4)` with `memcpy`, because `loadByte`/`storeByte` never take
+  an opaque `ptr`. The accessor is the Linux one (glibc and musl), so the module
+  is a recorded host requirement: `oskel build` refuses freestanding,
+  WebAssembly, macOS and Windows by name with exit 65 instead of an unresolved
+  libc symbol, and `--mode hosted` links it. `tests/native_build_clib.oskl` runs
+  on the VM and as a hosted binary and compares the two byte for byte; the four
+  refusals are `build_clib_{freestanding,wasm,macos,windows}_error`. The
+  macOS/Windows modules stay open (BACKLOG item 41).
 - **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
   by MSVC carries its thread-local initial data in `.tls`; it now travels in the
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
   directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
   and the raw block come from the ordinary `ADDR64` relocations, so
-  `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
-  array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
-  `_tls_used` fields and the `.tls` bytes.
+  `oskelld`/`--link-object` accepts a thread-local C object. The `.CRT$XL*`
+  callback sections are concatenated in name order and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so `_tls_used`'s callbacks resolve.
+  `link_pe_test` pins the directory, the `_tls_used` fields, the `.tls` bytes
+  and the callback array.
 - **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
   `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
   `std.math` runs on WebAssembly instead of failing when the host has no
-  transcendental instruction. `pcall` is a host trampoline: `oskel.fail`
+  transcendental instruction; the host's `Math` and the VM's libm agree to
+  one ulp, so the fixture pins exact values and bounds the rest. `pcall` is a
+  host trampoline: `oskel.fail`
   throws the runtime error to the host, which invokes the exported
   `__oskel_invoke` inside a `try` and rebuilds the error value, so only the
   tried call unwinds. The host surface is reusable: `hosts/wasm/oskel_host.mjs`
@@ -366,6 +436,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **The Windows clock had the system timer's resolution.** `clock()` and the
+  async park read `GetTickCount64`, whose tick is 10..16 ms, so a park that was
+  meant to wake at the nearest deadline woke late, several deadlines came due at
+  once and the drain ran them in queue order: `oskel.build_binary_async_event_loop`
+  printed `deadline order false` on Windows while the VM, parked in `poll(2)`,
+  was exact. Both now read `QueryPerformanceCounter`, so the park and the
+  deadline comparison share one high-resolution tick.
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,
   so with deadlines spawned in descending order every wake-up burned a step on

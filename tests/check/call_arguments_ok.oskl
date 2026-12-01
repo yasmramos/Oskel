@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A direct call to a user function is checked at compile time against the
 // parameter list: arity, plus each argument against its annotation. This
 // fixture is the permissive side — every one of these calls must compile — so

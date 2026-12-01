@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: bytes and binary codecs.
 //
 // Imported as `import std.bytes;` (qualified: `std.bytes.hexEncode`),

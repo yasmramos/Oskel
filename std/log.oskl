@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: leveled logging.
 //
 // Imported as `import std.log;` (qualified: `std.log.create`),

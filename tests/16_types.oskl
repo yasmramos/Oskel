@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: optional type annotations and local type inference.
 //
 // Types are compile-time metadata only: the compiler checks them and then

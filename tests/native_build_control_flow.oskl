@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the control-flow and
 // data-shape constructs the AOT backend lowers but no earlier fixture
 // exercised -- `switch` (int, string and range cases), `defer` (LIFO order

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A Future is opaque: its state is not a map the program may index.
 async fn value(): int {

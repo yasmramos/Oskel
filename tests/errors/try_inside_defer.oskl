@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A `try` inside a `defer` block is rejected: the block is inlined at the scope
 // exit, so returning from it would re-enter the teardown. This is the same rule

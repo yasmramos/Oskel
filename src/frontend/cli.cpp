@@ -378,7 +378,8 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
-  return [resolver, scanners](const std::string& path, int line, int col) -> StmtPtr {
+  return [resolver, scanners](const std::string& path, int line, int col)
+             -> Compiler::ImportedSource {
     std::string file;
     std::string message;
     if (!resolver.resolve(path, file, message)) {
@@ -396,7 +397,10 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
       StmtPtr program = parser.parseProgram();
       for (const Warning &warning : parser.warnings())
         printCompileWarning(file, moduleSource, warning, platformPosix());
-      return program;
+      // The module decides its own strictness: a migrated file in `std` must
+      // not be dragged into the loose mode of the program that imports it.
+      return Compiler::ImportedSource{std::move(program),
+                                      Compiler::sourceRequestsLooseTypes(moduleSource)};
     } catch (const CompileError &error) {
       throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
     }
@@ -600,6 +604,7 @@ struct HostRequirements {
   bool sdl = false;
   bool skia = false;
   bool sockets = false;
+  bool clib = false;
 
   bool anyUi() const { return sdl || skia; }
 
@@ -610,6 +615,7 @@ struct HostRequirements {
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
+    if (clib) value |= kOskcNeedsClib;
     return value;
   }
 
@@ -618,6 +624,7 @@ struct HostRequirements {
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
+    needs.clib = (value & kOskcNeedsClib) != 0;
     return needs;
   }
 };
@@ -642,6 +649,7 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
                              suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
+    if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
     if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
       needs.skia = true;
@@ -683,6 +691,32 @@ std::string socketSupportError(const Target& target, LinkMode mode) {
   }
   if (target.os == Os::Windows) {
     return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
+  }
+  return {};
+}
+
+// Empty when `target`/`mode` can host `std.clib`, otherwise the diagnostic. The
+// module reads the C error slot through `__errno_location`, the glibc and musl
+// accessor. macOS spells it `__error` and Windows `_errno`, and a declaration of
+// the wrong accessor fails to link even when the program never calls it, so a
+// portable version needs one module per C library rather than three
+// declarations in one (BACKLOG item 41). The module's other symbols are the
+// plain libc names `memcpy` and `strerror`, which a user binding may also
+// declare, so the requirement is recorded from the import.
+std::string clibSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.clib is unavailable on WebAssembly; it reads the host C library";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.clib requires a hosted binary; add '--mode hosted'";
+  }
+  if (target.os == Os::MacOs) {
+    return "std.clib is a Linux binding; macOS spells the errno accessor "
+           "'__error' (BACKLOG item 41)";
+  }
+  if (target.os == Os::Windows) {
+    return "std.clib is a Linux binding; Windows spells the errno accessor "
+           "'_errno' (BACKLOG item 41)";
   }
   return {};
 }
@@ -870,6 +904,10 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
       const std::string reason = socketSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
+    if (host.clib) {
+      const std::string reason = clibSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
     if (usesUi) {
       if (autoHostedForUi && mode == LinkMode::Freestanding) mode = LinkMode::Hosted;
       if (mode != LinkMode::Hosted) {
@@ -1007,6 +1045,18 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
   return 0;
 }
 
+bool strictForSource(const std::string& source, TypeRule rule) {
+  switch (rule) {
+    case TypeRule::Strict:
+      return true;
+    case TypeRule::Loose:
+      return false;
+    case TypeRule::Auto:
+      break;
+  }
+  return !Compiler::sourceRequestsLooseTypes(source);
+}
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -1022,7 +1072,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool emitObject, bool autoHostedForUi, bool sourcePositions,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool) {
+                const std::vector<std::string>& linkObjects, const std::string& tool,
+                TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1057,6 +1108,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1175,7 +1227,7 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
 int emitBytecodeFile(const std::string &source, const std::string &name,
                      const std::string &output, const std::string &argv0,
-                     const std::string &tool) {
+                     const std::string &tool, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1206,6 +1258,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1249,8 +1302,17 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
                        const std::string &usage) {
   std::string file;
   std::string output;
+  TypeRule typeRule = TypeRule::Auto;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
+    if (arg == "--strict-types") {
+      typeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      typeRule = TypeRule::Loose;
+      continue;
+    }
     if (arg == "-o" || arg == "--output") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1282,7 +1344,7 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool);
+  return emitBytecodeFile(source, file, output, argv0, tool, typeRule);
 }
 
 // Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
@@ -1386,6 +1448,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
   bool buildSourcePositions = true;
+  TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   std::vector<std::string> buildLinkLibs;
@@ -1420,6 +1483,14 @@ int runBuildCommand(const std::vector<std::string> &arguments,
     }
     if (arg == "--no-source-positions") {
       buildSourcePositions = false;
+      continue;
+    }
+    if (arg == "--strict-types") {
+      buildTypeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      buildTypeRule = TypeRule::Loose;
       continue;
     }
     if (arg == "--mode") {
@@ -1588,5 +1659,6 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   }
   return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                      buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
+                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool,
+                     buildTypeRule);
 }

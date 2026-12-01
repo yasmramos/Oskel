@@ -202,7 +202,9 @@ a section is a closed item.
     - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
       are host imports, because WebAssembly has no such instructions. The host
       supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
-      pins the common values where the host and the VM agree exactly.
+      pins the values that are exactly representable and bounds the rest, because
+      neither libm nor `Math` is correctly rounded and the two may differ in the
+      last bit (the same "agrees to 1 ulp" contract as the AOT musl ports).
     - `pcall` is a host trampoline. The builtin calls `oskel.pcall`, whose host
       invokes the exported `__oskel_invoke` inside a `try`; `oskel.fail` throws
       the runtime error to that host, which rebuilds it as an error value. The
@@ -279,9 +281,9 @@ a section is a closed item.
     done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
     the exception directory (index 3) points at the `.pdata` RVA and size, and a
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
-    9), so an MSVC C object links. The TLS callback array (`__xl_a`) and
-    emitting the AOT's own unwind data remain future container work. The macOS
-    own linker
+    9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
+    concatenated in name order between `__xl_a` and `__xl_z`. Emitting the
+    AOT's own unwind data remains future container work. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
@@ -457,13 +459,68 @@ a section is a closed item.
     `--mode freestanding`, WebAssembly and a Windows destination each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm,windows}_error`,
-    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
-    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
-    non-blocking/async sockets, and TLS (a crypto library the project does not
-    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
-    test is still out of scope; the loopback fixture is the deterministic
-    harness. `std.net` keeps the address half, so the text module never gains a
-    host dependency.
+    `oskelc.oskc_net_requirement`). The transport half landed as
+    `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
+    the binding, plus the composed `request`/`get`, framed by `Connection:
+    close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
+    `std.http` still opens no socket, and importing it inherits the refusal
+    above (`oskel.build_http_client_{freestanding,wasm,windows}_error`).
+    Still open: Winsock initialisation and `closesocket` on Windows, DNS
+    (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
+    non-blocking/async sockets, chunked decoding and TLS (a crypto library the
+    project does not vendor). arm64 macOS is a separate ABI case for the hosted
+    image. A real-network test is still out of scope; the loopback fixture is
+    the deterministic harness. `std.net` keeps the address half, so the text
+    module never gains a host dependency.
+
+41. **[P2] `std.clib` is a Linux binding (partial).** The C error surface
+    (`errno()`, `setErrno()`, `errorText()` and the `E*` constants) landed as
+    `std/clib.oskl`, a hosted module over `__errno_location`, `strerror` and
+    `memcpy`. It is Linux-only because the accessor is a per-C-library spelling:
+    macOS exports `__error`, Windows `_errno`, and a declaration of the wrong one
+    fails to link even when the program never calls it (an unused declaration is
+    still a relocation). So a
+    portable surface needs one module per C library rather than three
+    declarations in one, plus a scanner rule that picks the module for the
+    destination. The AOT refusals are already by name
+    (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`). Also open: the
+    constants are the Linux numbering, so a macOS module needs its own table
+    (`ENOTEMPTY` and friends differ), and a `loadInt32`/`storeInt32` builtin
+    would let the module read the slot in place instead of copying four bytes
+    through a `buffer(4)` with `memcpy`.
+
+42. **[P1] The declared types travel with the proto; no backend consumes them
+    yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
+    `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
+    the contract the source declared instead of re-deriving it (the JIT's
+    dataflow pass only reaches the leaf `nil`/`bool`/`int` subset, and the AOT
+    backend had no type at all). Still open: (a) annotated *locals* -- a slot is
+    reused by sibling scopes with different types, so the table needs
+    scope-aware slots, not a `slot -> type` map; (b) the first consumer -- an
+    unboxed prologue for `int`/`double` parameters and a direct call for a proto
+    whose whole signature is scalar; (c) the verification the hint requires (the
+    JIT's dataflow analysis is the reference), so a hint that a reassignment or
+    an `any` invalidates falls back to the generic path instead of mis-compiling.
+    Measured target: `fib` below 15 ms from today's 27.8 ms.
+
+43. **[P1] The signature rule is the default; the escape is the debt.**
+    The language is heading to strong typing with `any` as the only dynamic
+    type, so a signature must spell out every type. Every compile now rejects a
+    user-written `fn` and lambda that leaves a parameter or return type out, and
+    the error names `any` as the escape. The escape from the rule is a
+    `// oskel: loose-types` line in the file's leading comment block (per file,
+    honored by the import path, so `std` migrates one module at a time) and
+    `--loose-types` for one run; `--strict-types` ignores the marker so CI can
+    count what is left. Still open: (a) remove the last markers -- 42 of the 49
+    `std` modules carry one, and 267 of the 583 `.oskl` files in the repo (the
+    legacy corpus, whose suites also compile loose through
+    `compileLoose`/`setStrictTypes(false)`); (b) the same rule for
+    *locals*, which needs the scope-aware slot table of item 42 first; (c) a
+    mode that also rejects an implicit `any` where the checker can prove a
+    narrower type (the "no silent dynamic" half); (d) decide whether `any`
+    keeps its current unchecked behaviour or gains a checked downcast at the
+    boundary; (e) drop the marker and the two flags once (a) is empty, which is
+    the release that makes the rule unconditional.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

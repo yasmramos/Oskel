@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `for k, v in map`: key/value iteration over a map (PHASE 6.5).
 //
 // A second loop variable after a comma binds the value paired with each key,

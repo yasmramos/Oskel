@@ -25,11 +25,19 @@ static StmtPtr parseSource(const std::string& source) {
 }
 
 static Bytecode compileSource(const std::string& source) {
-  return Compiler{}.compile(parseSource(source));
+  // The entries in this suite predate the strict signature rule (BACKLOG item
+  // 43); the default itself is covered by `compiler_test`.
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(parseSource(source));
 }
 
 static Bytecode compileReplSource(const std::string& source) {
-  return Compiler{}.compileRepl(parseSource(source));
+  // The entries in this suite predate the strict signature rule (BACKLOG item
+  // 43); the default itself is covered by `compiler_test`.
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compileRepl(parseSource(source));
 }
 
 // Simulates a REPL session: one compiler and one VM, several entries. Each
@@ -40,6 +48,10 @@ static Bytecode compileReplSource(const std::string& source) {
 struct ReplSession {
   Compiler compiler;
   VM vm;
+
+  // The entries in this suite predate the strict signature rule (BACKLOG item
+  // 43); the default itself is covered by `compiler_test`.
+  ReplSession() { compiler.setStrictTypes(false); }
 
   // Parses and compiles one entry, then runs it. A compile error propagates.
   Value entry(const std::string& source) {
@@ -213,12 +225,13 @@ static void testFailedEntryDoesNotPoisonSession() {
   // imports a module and then fails must not leave that import marked as bound,
   // or the next entry would reference a module whose body never ran.
   ReplSession session;
-  session.compiler.setImportLoader([](const std::string& path, int line, int col) -> StmtPtr {
-    if (path == "sess.mod") {
-      return Parser(lex("fn answer() { return 42; }\n"), "<mod>").parseProgram();
-    }
-    throw CompileError{"module '" + path + "' not found", line, col};
-  });
+  session.compiler.setImportLoader(
+      [](const std::string& path, int line, int col) -> Compiler::ImportedSource {
+        if (path == "sess.mod") {
+          return {Parser(lex("fn answer() { return 42; }\n"), "<mod>").parseProgram(), true};
+        }
+        throw CompileError{"module '" + path + "' not found", line, col};
+      });
   bool threw = false;
   try {
     session.entry("import sess.mod; let bad: int = \"hola\";");
@@ -325,9 +338,11 @@ static void testLoadSharesModuleCache() {
   // A module imported by a loaded file is compiled once; a later entry that
   // imports it reuses the same body instead of running it again.
   ReplSession session;
-  auto loader = [](const std::string& path, int line, int col) -> StmtPtr {
+  auto loader = [](const std::string& path, int line, int col) -> Compiler::ImportedSource {
     if (path == "load.mod") {
-      return Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>").parseProgram();
+      return {Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>")
+                  .parseProgram(),
+              true};
     }
     throw CompileError{"module '" + path + "' not found", line, col};
   };

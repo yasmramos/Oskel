@@ -1,5 +1,10 @@
 // PHASE 9: the transcendental builtins are host imports in the WebAssembly
-// backend. The host's Math must agree with the VM's libm for these values.
+// backend. WebAssembly has no transcendental instruction, so the module calls
+// the host's `Math`; the VM calls the host C library. Neither is required to be
+// correctly rounded, and the two may differ in the last bit, so this fixture
+// pins exact results only where the value is exactly representable and checks
+// the rest with a bound (the same "agrees to 1 ulp" contract the AOT backend
+// documents for its musl ports).
 print(pow(2, 10));
 print(pow(2.0, 0.5));
 print(pow(9, 0.5));
@@ -8,9 +13,13 @@ print(cos(0));
 print(tan(0));
 print(log(1));
 print(exp(0));
-print(exp(1));
-print(sin(1));
-print(cos(1));
-print(tan(1));
-print(log(2));
 print(pow(2.5, 3.0));
+
+// `tan(1)` is `1.5574077246549023` correctly rounded; glibc and macOS libm
+// return `1.557407724654902`, while the host's `Math.tan` returns the
+// correctly rounded value. A bound keeps the fixture portable.
+print(sin(1) > 0.8414709848078964 && sin(1) < 0.8414709848078966);
+print(cos(1) > 0.5403023058681397 && cos(1) < 0.5403023058681399);
+print(tan(1) > 1.557407724654901 && tan(1) < 1.557407724654904);
+print(log(2) > 0.6931471805599452 && log(2) < 0.6931471805599454);
+print(exp(1) > 2.718281828459044 && exp(1) < 2.718281828459046);

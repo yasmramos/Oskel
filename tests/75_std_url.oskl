@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.url`: the RFC 3986 parsing and resolution examples, the query
 // form and the percent codecs, plus the rejected authorities.
 import std.url.*;

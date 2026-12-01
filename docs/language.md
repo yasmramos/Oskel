@@ -379,6 +379,38 @@ carry an optional type annotation. Annotations are **compile-time metadata**:
 the compiler checks them and then erases them, so the bytecode is identical
 with or without them and the VM never sees a type.
 
+The declared types do not disappear completely, though: the parameter and return
+types of every function travel in a side table of the compiled image
+(`.oskc`) and of the in-memory proto, so the AOT backend and the JIT can
+specialize on the contract the source wrote instead of re-deriving it. That table
+is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
+`any`, and a backend must still prove the value holds the type before it
+specializes. Nothing about the program's behaviour changes.
+
+Oskel is migrating to a strongly typed model where `any` is the only dynamic
+type, and the first step is the signature rule: a `fn` or lambda whose parameter
+or return type is not written out is an error, and the message names `any` as
+the escape for a value that must stay dynamic. The rule is on by default.
+
+```oskel
+fn add(a, b) { return a + b; }            // error: 'a' needs a type
+fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
+fn greet(): void { ... }                 // ok: nothing to return
+```
+
+A file that predates the rule says so once, in its leading comment block:
+
+```oskel
+// oskel: loose-types -- migrated file by file (BACKLOG item 43)
+fn add(a, b) { return a + b; }
+```
+
+The marker travels with the file, so the debt is greppable and a module keeps
+its own answer: `std` is migrated file by file, and a strict program imports a
+loose module as happily as the reverse. `--loose-types` compiles one run without
+the rule, and `--strict-types` ignores the marker so CI can measure how much of
+the corpus is still loose.
+
 ```oskel
 let count: int = 5;
 let ratio: float = 0.5f;
@@ -3213,6 +3245,51 @@ The AOT backend has no thread runtime yet: `oskel build` rejects a program that
 uses `std.thread` with a dedicated message and exit 65 (PHASE 15.2). The VM is
 the reference engine for this module.
 
+### 12.8.3 `std.clib` — the C error surface
+
+C reports failure out of band: a call returns `-1` or `NULL` and the reason
+lands in `errno`, a per-thread integer the C library owns. `std.clib` is the
+bridge to it, and it exists because `errno` is not a symbol: `errno.h` defines
+`#define errno (*__errno_location ())`, so there is nothing to declare and
+nothing to link. Every binding generator stops there, and so does the compiler.
+
+```oskel
+import std.clib;
+
+extern "C" {
+  fn open(path: cstring, flags: int32, mode: int32): int32;
+}
+
+let fd = open(cstring("/nope"), 0, 0);
+if fd < 0 {
+  print(clib.errorText(clib.errno()));   // No such file or directory
+}
+```
+
+`errno()` reads the calling thread's slot and `setErrno(code)` writes it: the
+first is what a failed C call leaves behind, the second is what an Oskel
+callback must do to give C a reason for its error return. `errorText(code)`
+copies the host's message into a string, so it stays valid after the next
+`strerror` call overwrites the C library's static buffer.
+
+Read the slot **immediately after** the call that failed. C sets `errno` only on
+failure and never clears it, so a successful call leaves the previous value in
+place; the number means nothing on its own. The module also exports the Linux
+`E*` constants (`ENOENT`, `EACCES`, `EINVAL`, ...), so a comparison names the
+reason instead of the number.
+
+The accessor is the Linux one (glibc and musl), and the module is hosted-only:
+`oskel build` needs `--mode hosted` and refuses freestanding, WebAssembly,
+macOS and Windows by name. A portable version needs one module per C library,
+because macOS spells the accessor `__error` and Windows `_errno`, and a
+declaration of the wrong one fails to link even when the program never calls it
+(BACKLOG item 41).
+
+Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
+`buffer`), so the four bytes of the slot move through a `buffer(4)` with
+`memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
+pins that the VM and the hosted image read and write the same slot.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON
@@ -4451,6 +4528,53 @@ back with a body, because `text()` frames the body it carries; `parseRequest`
 alone never adds a field. Chunked decoding, multipart and cookies are not part
 of this module (BACKLOG §6 item 40).
 
+### 12.31 HTTP client
+
+`std.http.client` is the **transport** half: it moves the messages above over a
+TCP connection. It is a separate module on purpose -- importing `std.http`
+never opens a socket, so building or parsing a message still works on the VM,
+under `oskel build` and on WebAssembly.
+
+```oskl
+import std.http.client as client;
+
+let response = client.get("127.0.0.1", 8080, "/items?limit=2");
+if (response.isSuccess()) {
+  print(response.getHeader("Content-Type"), response.body);
+}
+```
+
+The module is IPv4 TCP over `std.internal.net`, so it is a **hosted** module:
+`--mode hosted` on Linux and macOS. Importing it loads the socket binding, and
+the compiler records that as a host requirement, so a freestanding,
+WebAssembly or Windows destination refuses the build by module name (exit 65,
+no binary) instead of failing on an unresolved libc symbol. Windows needs the
+Winsock binding first (BACKLOG §6 item 40).
+
+| Function | Description |
+| --- | --- |
+| `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
+| `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
+| `receive(fd, limit)` | Read the raw reply until the peer closes, at most `limit` bytes. More than `limit` is a panic, never a truncated body. |
+| `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
+| `close(fd)` | Half-close and release the descriptor. |
+| `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
+| `requestLimited(host, port, request, limit)` | The same with an explicit cap; `DEFAULT_LIMIT` is 8 MiB. |
+| `get(host, port, path)` | `request` with `GET path`. |
+
+Framing is `Connection: close`: the reply is read until the peer closes, so a
+body needs no length the client has to guess. A `Transfer-Encoding: chunked`
+body arrives as it came and is not decoded. `host` is the dotted-quad text
+`std.net.parseIPv4` accepts -- there is no DNS resolver yet -- and TLS is not
+implemented, so this speaks `http://`, not `https://`.
+
+The building blocks exist because `request` and `get` block until the peer
+answers: a single-threaded program that plays both ends of a loopback connection
+uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
+side, which is what `tests/72_http_client.oskl` does. The composed path is
+covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
+`std.thread` worker.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -4915,7 +5039,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a clipped vertical `Scroll` and an `Image` widget, all
+  a selectable `List`, a vertical action `Menu`, a clipped vertical `Scroll` and
+  an `Image` widget, all
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse

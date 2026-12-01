@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.bytes: UTF-8, hexadecimal, Base64 and fixed-width binary codecs.
 //
 // The module is pure Oskel over the portable primitive surface, so every

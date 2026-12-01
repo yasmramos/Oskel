@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal standard library: TCP sockets.
 //
 // This module is the hosted POSIX socket binding. It is deliberately internal:
@@ -158,6 +159,43 @@ fn recvExact(fd: int, count: int): string {
     total = total + n;
   }
   return chars.join("");
+}
+
+// Read until the peer closes, accumulating at most `limit` bytes. `who` is the
+// caller's name and prefixes every diagnostic, so a failure names the module
+// that asked rather than this binding.
+//
+// A failed `recv` is a panic, not a short read: a caller that framed the reply
+// by "read until EOF" cannot tell a truncated message from a complete one, and
+// returning the bytes so far would hand it a half-parsed response.
+fn recvUntilClose(fd: int, limit: int, who: string): string {
+  if (limit <= 0) {
+    return "";
+  }
+  let bytes = buffer(4096);
+  let chunks = [];
+  var total = 0;
+  while (true) {
+    let n = recv(fd, bytes, 4096, 0);
+    if (n < 0) {
+      panic(who + ": the connection failed while reading");
+    }
+    if (n == 0) {
+      break;
+    }
+    if (total + n > limit) {
+      panic(who + ": the reply exceeds " + str(limit) + " bytes");
+    }
+    let part = [];
+    var i = 0;
+    while (i < n) {
+      part.push(chr(loadByte(bytes, i)));
+      i = i + 1;
+    }
+    chunks.push(part.join(""));
+    total = total + n;
+  }
+  return chunks.join("");
 }
 
 // Half-close both directions, then release the descriptor.

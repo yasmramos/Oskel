@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The chart of accounts.
 //
 // An account is an ordinary map: `{id, code, name, type, normal}`. `type` is

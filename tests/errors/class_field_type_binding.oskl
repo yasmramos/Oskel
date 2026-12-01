@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // The same check applies through a typed binding: `p` is a `Point`, so a value
 // of the wrong type cannot be stored in its `x` field. `let p = Point();` is

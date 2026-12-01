@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 3: `try` (propagation) and `catch` (local recovery).
 //
 // Errors are values, not exceptions. `try e` returns the error from the

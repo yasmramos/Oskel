@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The cycle collector runs on its own during a long program. These tests build
 // plenty of garbage cycles and check that everything still reachable keeps
 // working across the collections that happen in between.

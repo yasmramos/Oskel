@@ -205,6 +205,17 @@ struct AsmFunction {
   std::vector<AsmInstruction> body;
 };
 
+// A declared type, as the proto carries it to the backends (PHASE 7h). The
+// frontend's `TypeRef` cannot be used here: `include/` must not depend on
+// `src/frontend/`, and the VM, the JIT and the AOT backend all read this struct.
+// An empty `name` means "no annotation", which every consumer must treat as the
+// generic path rather than as `any`.
+struct TypeDesc {
+  std::string name;
+  bool nullable = false;
+  std::vector<std::string> alternatives;
+};
+
 // A function prototype. The root chunk is the `<main>` proto and nested
 // functions are its `children`, instantiated by `CLOSURE` at runtime. Protos
 // are shared pointers so a closure keeps its code alive after the chunk that
@@ -271,6 +282,24 @@ struct Bytecode {
   // for a chunk built by hand (the compiler tests), which keeps those images
   // unchanged.
   std::string sourcePath;
+
+  // The types the source declared for the parameters and the return value
+  // (PHASE 7h). The annotations are still erased from the code -- the bytecode
+  // is identical with or without them, and the VM ignores this table -- but the
+  // backends only ever see a proto, never the AST, so inference cannot recover a
+  // contract declared at a boundary: `fn add(a: int, b: int): int` is a promise
+  // the callee's prologue and a caller's direct call can both rely on.
+  //
+  // It is a *hint*, never an assumption: a backend must still prove the value
+  // really holds that type (the JIT's dataflow pass is the reference) before it
+  // specializes, because `any`, a union and a reassignment can all break the
+  // annotation at a point the checker does not see.
+  //
+  // A variadic's last parameter is left empty: the slot holds the packed
+  // `array`, not the declared element type, so claiming the element type would
+  // be a lie the prologue could act on.
+  std::vector<TypeDesc> paramTypes;
+  TypeDesc returnType;
 };
 
 // Resets the bytecode while keeping the capacity of its containers.

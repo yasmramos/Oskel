@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A field's annotation is enforced on assignment, not only in `init`: an
 // assignment to `self.field` is checked against the declared type.

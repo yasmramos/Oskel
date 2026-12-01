@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `repr`/`str` of a function value (BACKLOG §6.22). The VM renders
 // `<fn name>` for a user function and `<native fn name>` for a native one,
 // bound methods included (`<native fn array.map>`). The AOT backend used to

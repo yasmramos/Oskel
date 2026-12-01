@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1: inheritance across modules.
 //
 // A parent class, its interface and a class module are imported, then extended

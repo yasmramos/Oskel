@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A Future is opaque: assigning a member would let the program forge a state.
 async fn value(): int {

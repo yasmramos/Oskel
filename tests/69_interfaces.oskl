@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1: `interface` and its `trait` alias.
 //
 // An interface is a compile-time contract: a class that says `implements`

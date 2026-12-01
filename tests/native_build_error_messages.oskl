@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The exact wording of the guards that build their message at run time, checked
 // against the VM by `tests/build_binary.cmake`. `print` writes the text and the
 // harness compares the whole output, so a divergence in a word, a space or a

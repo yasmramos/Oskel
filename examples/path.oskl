@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The `std.path` standard library: joining, splitting and normalising
 // filesystem paths, through every import form.
 //

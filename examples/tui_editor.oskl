@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // tui_editor.oskl — a minimal text editor for the terminal.
 //
 // This is the "showcase" example: a real, interactive application that uses

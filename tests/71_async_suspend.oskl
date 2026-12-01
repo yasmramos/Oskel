@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.3: a body that awaits suspends at the `await` and resumes from a
 // continuation closure. Locals declared before the suspension are the same
 // cells after it, and a closure created before it keeps sharing them. The

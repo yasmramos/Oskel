@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // Inference keeps the Future type, so an alias cannot expose the map either.
 async fn value(): int {

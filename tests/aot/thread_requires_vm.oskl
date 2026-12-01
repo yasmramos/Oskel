@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Input for tests/build_error.cmake: `std.thread` has no AOT runtime yet.
 import std.thread;
 

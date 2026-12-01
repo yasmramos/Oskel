@@ -27,7 +27,12 @@ Bytecode compileSource(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<compiler-test>");
   auto program = parser.parseProgram();
-  return compileProgram(program);
+  // Most snippets in this file predate the strict rule and test something else,
+  // so the shared helper compiles them the old way; `compileSourceStrict` and
+  // `testStrictIsTheDefault` cover the rule itself.
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
 }
 
 // Finds a proto by name anywhere in the tree (children are nested), so a test
@@ -42,6 +47,31 @@ const Bytecode* findProto(const Bytecode& root, const std::string& name) {
     }
   }
   return nullptr;
+}
+
+// Strict mode is opt-in (`setStrictTypes`), so a helper of its own keeps the
+// default-mode tests untouched.
+Bytecode compileSourceStrict(const std::string& source) {
+  auto tokens = lex(source);
+  Parser parser(std::move(tokens), "<compiler-test>");
+  auto program = parser.parseProgram();
+  Compiler compiler;
+  compiler.setStrictTypes(true);
+  return compiler.compile(program);
+}
+
+void expectStrictErrorContaining(const std::string& source, const char* needle,
+                                 const char* what) {
+  try {
+    compileSourceStrict(source);
+  } catch (const CompileError& error) {
+    if (error.message.find(needle) != std::string::npos) return;
+    std::fprintf(stderr, "expected %s in the strict-mode error for %s, got: %s\n", needle, what,
+                 error.message.c_str());
+    std::exit(1);
+  }
+  std::fprintf(stderr, "expected a strict-mode CompileError for %s\n", what);
+  std::exit(1);
 }
 
 void expectCompileError(const std::string& source, const char* what) {
@@ -69,6 +99,16 @@ void expectCompileErrorContaining(const std::string& source, const char* needle,
   std::exit(1);
 }
 
+void expectCompilesStrict(const std::string& source) {
+  try {
+    compileSourceStrict(source);
+  } catch (const CompileError& error) {
+    std::fprintf(stderr, "expected strict mode to accept %s, got: %s\n", source.c_str(),
+                 error.message.c_str());
+    std::exit(1);
+  }
+}
+
 void expectCompiles(const std::string& source) {
   try {
     compileSource(source);
@@ -86,6 +126,8 @@ std::vector<Warning> compileWarnings(const std::string& source) {
   Parser parser(std::move(tokens), "<compiler-test>");
   auto program = parser.parseProgram();
   Compiler compiler;
+  // The snippets predate the strict rule; the rule itself has its own tests.
+  compiler.setStrictTypes(false);
   compiler.compile(program);
   return compiler.warnings();
 }
@@ -1998,6 +2040,74 @@ void testExternCallbackSignatureIsRecordedOnTheProto() {
                      "non-scalar callback parameter");
 }
 
+void testStrictTypesRequiresAnnotations() {
+  // The language is heading to strong typing with `any` as the only dynamic
+  // type (BACKLOG item 43), so a missing annotation must never be read as
+  // "dynamic by default": strict mode makes the author say `any`.
+  expectStrictErrorContaining("fn f(a) { return a; }", "needs a type annotation in strict mode",
+                              "an untyped parameter");
+  expectStrictErrorContaining("fn f(a: int) { return a; }",
+                              "needs a return type annotation in strict mode",
+                              "an untyped return");
+  expectStrictErrorContaining("let f = (x) => x;",
+                              "needs a type annotation in strict mode", "an untyped lambda");
+  expectStrictErrorContaining("fn f(a: int): int { let g = (x) => x; return a; }",
+                              "needs a type annotation in strict mode",
+                              "a lambda nested in a typed function");
+
+  // `any` is the one spelling that keeps a value dynamic, and a fully written
+  // signature compiles -- including the FFI types and a struct by name.
+  expectCompilesStrict("fn f(a: any): any { return a; }");
+  expectCompilesStrict("fn f(a: int, b: string?): void { }");
+  expectCompilesStrict("fn f(a: cstring, b: ptr): int { return 0; }");
+  expectCompilesStrict("struct P { x: int }\nfn f(p: P): int { return p.x; }");
+  expectCompilesStrict("fn f(a: int...): int { return 0; }");
+
+  // The escape a migrating file uses: a loose compile keeps it building.
+  expectCompiles("fn f(a) { return a; }");
+
+  // The rule is about the signature, not the body: an annotated signature with
+  // an untyped local is still accepted.
+  expectCompilesStrict("fn f(a: int): int { let x = a; return x; }");
+}
+
+void testStrictIsTheDefault() {
+  // The rule is the default, not a flag: a fresh Compiler rejects an
+  // unannotated signature. The escapes are `setStrictTypes(false)` (a whole
+  // run) and the file-level marker (one file), never an implicit default.
+  auto tokens = lex("fn f(a) { return a; }");
+  Parser parser(std::move(tokens), "<compiler-test>");
+  auto program = parser.parseProgram();
+  Compiler compiler;
+  bool threw = false;
+  try {
+    compiler.compile(program);
+  } catch (const CompileError& error) {
+    threw = error.message.find("needs a type annotation in strict mode") != std::string::npos;
+  }
+  assert(threw && "a fresh Compiler must enforce the strict signature rule");
+}
+
+void testLooseTypesMarker() {
+  // A leading comment opts the file out; nothing else does.
+  assert(Compiler::sourceRequestsLooseTypes("// oskel: loose-types\nfn f(a) { return a; }") &&
+         "a leading comment must opt out");
+  assert(Compiler::sourceRequestsLooseTypes("\n// header\n  // oskel: loose-types\nfn f() {}") &&
+         "the marker may sit in a header block");
+  assert(!Compiler::sourceRequestsLooseTypes("fn f(a) { return a; }") &&
+         "code without the marker stays strict");
+  assert(!Compiler::sourceRequestsLooseTypes("fn f(a) { return a; } // oskel: loose-types") &&
+         "a trailing comment is not a header");
+  assert(!Compiler::sourceRequestsLooseTypes("let s = \"oskel: loose-types\";") &&
+         "a string literal is not a comment");
+  assert(!Compiler::sourceRequestsLooseTypes(
+             "// Strict is the default; see oskel: loose-types for the escape.\nfn f(a) { return a; }") &&
+         "a comment that mentions the marker must not opt out");
+  assert(!Compiler::sourceRequestsLooseTypes(
+             "\n\n\n\n\n\n\n\n\n\n\n// oskel: loose-types\nfn f(a) { return a; }") &&
+         "the marker must be near the top");
+}
+
 void testCyclicImportIsRejected() {
   // A cycle (a -> b -> a) must be reported as a compile error instead of
   // recursing until the compiler overflows the stack. The loader maps dotted
@@ -2005,11 +2115,16 @@ void testCyclicImportIsRejected() {
   auto parseModule = [](const std::string& source) {
     return Parser(lex(source), "<module>").parseProgram();
   };
+  // The module fixtures are unannotated and the strict rule is the default, so
+  // this loader reports them as loose -- the same escape a migrating file uses.
+  auto loose = [&](const std::string& source) {
+    return Compiler::ImportedSource{parseModule(source), true};
+  };
 
   Compiler compiler;
-  compiler.setImportLoader([&](const std::string& path, int, int) -> StmtPtr {
-    if (path == "cyclic.a") return parseModule("import cyclic.b;\nfn a() { return 1; }\n");
-    if (path == "cyclic.b") return parseModule("import cyclic.a;\nfn b() { return 2; }\n");
+  compiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
+    if (path == "cyclic.a") return loose("import cyclic.b;\nfn a() { return 1; }\n");
+    if (path == "cyclic.b") return loose("import cyclic.a;\nfn b() { return 2; }\n");
     throw CompileError{"module '" + path + "' not found", 1, 1};
   });
 
@@ -2025,10 +2140,11 @@ void testCyclicImportIsRejected() {
 
   // A self-import is the shortest cycle and must be caught too.
   Compiler selfCompiler;
-  selfCompiler.setImportLoader([&](const std::string& path, int, int) -> StmtPtr {
-    if (path == "cyclic.self") return parseModule("import cyclic.self;\n");
-    throw CompileError{"module '" + path + "' not found", 1, 1};
-  });
+  selfCompiler.setImportLoader(
+      [&](const std::string& path, int, int) -> Compiler::ImportedSource {
+        if (path == "cyclic.self") return loose("import cyclic.self;\n");
+        throw CompileError{"module '" + path + "' not found", 1, 1};
+      });
   bool selfThrew = false;
   try {
     selfCompiler.compile(parseModule("import cyclic.self;\n"));
@@ -2128,6 +2244,9 @@ int main() {
   testExternStructByValueIsAbiGated();
   testExternCallbackSignatureIsRecordedOnTheProto();
   testCyclicImportIsRejected();
+  testStrictTypesRequiresAnnotations();
+  testStrictIsTheDefault();
+  testLooseTypesMarker();
 
   std::puts("compiler tests passed");
   return 0;

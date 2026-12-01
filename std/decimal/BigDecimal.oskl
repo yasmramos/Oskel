@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: arbitrary-precision decimal arithmetic.
 //
 // `std.decimal.BigDecimal` is a class module: its PascalCase file name is the

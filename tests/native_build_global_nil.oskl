@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The other side of the unset check: a global assigned `nil` must read as `nil`,
 // and a global read after its assignment must read its value. Both go through
 // the *unchecked* `globalGet`, because the analysis proves the read cannot

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.5b: cancelling a task.
 //
 // Cancellation is cooperative: a task can be retired while it has not started

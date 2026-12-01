@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Money: exact decimal amounts with two fractional digits.
 //
 // The ledger never uses a `double` for an amount. Every value is a

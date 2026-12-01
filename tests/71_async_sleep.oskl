@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.5b: the cooperative timer.
 //
 // `sleep(ms)` is an async function, not a blocking call: it publishes a

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.http.Response` is a class module: one file, one public class. The
 // PascalCase file name is what makes `import std.http.Response;` bind the class
 // itself instead of the module table (docs/language.md §18.6).

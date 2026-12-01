@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // WebAssembly backend parity fixture (PHASE 9).
 //
 // `oskel build --target wasm32-freestanding-wasm` compiles this file to a

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 1
 // A failing assertion must fail its case, keep the other cases running and
 // make the process exit non-zero so `oskelp test` reports the file as failed.

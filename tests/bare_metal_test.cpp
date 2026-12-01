@@ -32,6 +32,15 @@
 #include "native/lower.h"
 #include "native/target.h"
 
+// The snippets in this suite predate the strict signature rule (BACKLOG item
+// 43), so they compile loose; the rule itself is covered by `compiler_test`
+// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+Bytecode compileLoose(const StmtPtr& program) {
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
+}
+
 static int g_failures = 0;
 
 static void check(bool condition, const char* what) {
@@ -59,7 +68,7 @@ static Bytecode compileSource(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<bare-metal-test>");
   auto program = parser.parseProgram();
-  return compileProgram(program);
+  return compileLoose(program);
 }
 
 // Builds the bare-metal image for `source`. Returns the ELF bytes and the
@@ -306,6 +315,7 @@ static bool qemuRequired() {
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
 #endif
 
 #ifdef BARE_METAL_QEMU_TESTS

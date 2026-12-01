@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.mem: safe Buffer/Span/CString over the opaque pointer handle.
 //
 // The module is pure Oskel over the portable primitive surface, so every

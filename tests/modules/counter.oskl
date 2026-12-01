@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: proves a module body runs exactly once even when it is
 // imported several times. The main program declares `runs` as a global and
 // this module increments it at load time.

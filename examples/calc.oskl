@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // calc.oskl — an arithmetic expression evaluator, written in Oskel.
 //
 // A complete lexer, recursive-descent parser and tree-walking evaluator: a
