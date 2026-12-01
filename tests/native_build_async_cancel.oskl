@@ -1,0 +1,103 @@
+// PHASE 11.2.5b: cancellation and the cooperative timer, VM/AOT/WASM parity.
+//
+// Everything here is ordinary Oskel over the scheduler prelude, so the three
+// engines must print the same lines. Nothing prints a clock reading: `sleep`
+// is asserted through the order it produces, which is deterministic because
+// the ready queue is FIFO.
+
+var log = [];
+
+async fn work(tag: string): int {
+  log.push("start " + tag);
+  yield();
+  log.push("end " + tag);
+  return 1;
+}
+
+async fn waitOn(tag: string, f: Future): int {
+  let value = await f;
+  log.push("wait " + tag + " " + str(value));
+  return 0;
+}
+
+var selfRef: Future? = nil;
+
+async fn selfCancel(): int {
+  selfRef.cancel();
+  yield();
+  return 99;
+}
+
+async fn napper(): void {
+  await sleep(5);
+  log.push("napper done");
+}
+
+async fn quick(): void {
+  log.push("quick ran");
+}
+
+async fn main(): void {
+  // A future whose task never started.
+  let a = work("a");
+  print(cancel(a));
+  print(cancel(a));
+  print(isError(await a));
+  print((await a).message);
+  print(type(a));
+
+  // An enqueued task, through the method form.
+  let b = spawn work("b");
+  print(b.cancel());
+  await b;
+
+  // A suspended task and the waiter that observes the cancellation.
+  let slow = work("slow");
+  let waiter = spawn waitOn("w", slow);
+  yield();
+  print(log);
+  print(slow.cancel());
+  await waiter;
+
+  // A settled future is not cancellable.
+  let done = work("done");
+  await done;
+  print(done.cancel());
+
+  // The member as a value, through an `any` erasure.
+  let erased = work("erased");
+  let anyFuture: any = erased;
+  let bound = anyFuture.cancel;
+  print(bound());
+  print(isError(await erased));
+
+  // Cancelling in a loop.
+  var i = 0;
+  var cancelled = 0;
+  while (i < 3) {
+    let looped = work("loop" + str(i));
+    if (looped.cancel()) {
+      cancelled = cancelled + 1;
+    }
+    i = i + 1;
+  }
+  print(cancelled);
+
+  // A self-cancelling task discards the status its step returns.
+  let self = selfCancel();
+  selfRef = self;
+  await self;
+  print(isError(await self));
+
+  // `sleep` yields, so a spawned task runs before the sleeper wakes.
+  let n = spawn napper();
+  let q = spawn quick();
+  await n;
+  await q;
+  await sleep(0);
+
+  print(log);
+  print("async cancel ok");
+}
+
+main();

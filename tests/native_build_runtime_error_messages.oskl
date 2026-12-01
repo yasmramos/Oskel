@@ -154,4 +154,11 @@ expectExact(() => panic(42), "42");
 expectExact(() => panic(nil), "nil");
 expectExact(() => panic(), "panic");
 
+// Cancelling something that is not a Future is a scheduler error (PHASE
+// 11.2.5b). The check lives in the generated prelude, so the wording comes from
+// `panic` on both engines and must agree byte for byte.
+expectExact(() => cancel(5), "cancel expects a Future");
+expectExact(() => cancel(nil), "cancel expects a Future");
+expectExact(() => cancel("f"), "cancel expects a Future");
+
 print("runtime error messages ok");
