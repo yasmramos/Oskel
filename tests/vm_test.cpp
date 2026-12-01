@@ -105,7 +105,11 @@ const char* g_currentTest = "<unknown>";
 
 // RAII helper that records the active test name for diagnostics below.
 struct TestScope {
-  explicit TestScope(const char* name) { g_currentTest = name; }
+  explicit TestScope(const char* name) {
+    g_currentTest = name;
+    std::fprintf(stderr, "TEST %s\n", name);
+    std::fflush(stderr);
+  }
 };
 
 void runOrFail(VM& vm, const Bytecode& bytecode) {
