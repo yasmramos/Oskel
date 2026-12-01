@@ -597,10 +597,12 @@ socket is what makes it useful, and that is 11.2.6d.
   sleepers keeping their own deadlines, and a spawned sleep.
 - `tests/native_build_async_cancel.oskl` — the same surface without a clock
   reading, so the VM, the binary and the module must print identical lines.
-- `tests/73_async_event_loop.oskl` — the 11.2.6c proof: the wake order of two
-  sleepers, the wall clock the sleep really waited, a step count below 40 for
-  80ms of sleeping (a spinning loop runs tens of thousands), and a zero-length
-  sleep that does not park.
+- `tests/73_async_event_loop.oskl` — the 11.2.6c proof: two sleepers both run
+  (the fixture awaits their futures and never asserts which wakes first, because
+  an overshooting park leaves both due in one wake-up), the wall clock the sleep
+  really waited, a step count below 40 for 80ms of sleeping (a spinning loop
+  runs tens of thousands), a zero-length sleep that does not park, and the
+  descriptor half through a real file handle.
 - `tests/native_build_async_event_loop.oskl` — the same scheduler under
   `oskel build`, plus `awaitReady` on a real file handle: a regular file is
   always readable, so the descriptor marshalling is exercised without a device
