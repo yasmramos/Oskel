@@ -211,6 +211,29 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   writeStringList(out, chunk.nativeFns);
   writeStringList(out, chunk.nativeUses);
   writeStringList(out, chunk.usedMethods);
+
+  // `asm fn` bodies (PHASE 11). The signature is written as an `ExternSymbol`
+  // (variadic is always false) and the body follows as a target-neutral
+  // instruction list, so the AOT backend can assemble it after a `.oskc` round
+  // trip.
+  appendU32(out, static_cast<std::uint32_t>(chunk.asmFns.size()));
+  for (const AsmFunction& fn : chunk.asmFns) {
+    writeExtern(out, ExternSymbol{fn.name, fn.paramTypes, fn.returnType});
+    appendU32(out, static_cast<std::uint32_t>(fn.body.size()));
+    for (const AsmInstruction& instruction : fn.body) {
+      appendString(out, instruction.mnemonic);
+      appendU32(out, static_cast<std::uint32_t>(instruction.operands.size()));
+      for (const AsmOperand& operand : instruction.operands) {
+        appendU8(out, static_cast<std::uint8_t>(operand.kind));
+        appendString(out, operand.name);
+        appendU64(out, static_cast<std::uint64_t>(operand.imm));
+        appendString(out, operand.base);
+        appendU64(out, static_cast<std::uint64_t>(operand.disp));
+      }
+      appendI32(out, instruction.line);
+      appendI32(out, instruction.col);
+    }
+  }
 }
 
 ffi::FfiField readFfiField(Reader& reader) {
@@ -551,6 +574,39 @@ Bytecode readChunk(Reader& reader, int depth) {
   chunk.nativeFns = readStringList(reader, "native fn name");
   chunk.nativeUses = readStringList(reader, "native use name");
   chunk.usedMethods = readStringList(reader, "used method name");
+
+  const std::uint32_t asmCount = reader.u32("asm fn count");
+  chunk.asmFns.reserve(asmCount);
+  for (std::uint32_t i = 0; i < asmCount; ++i) {
+    ExternSymbol symbol = readExtern(reader);
+    AsmFunction fn;
+    fn.name = std::move(symbol.name);
+    fn.paramTypes = std::move(symbol.paramTypes);
+    fn.returnType = std::move(symbol.returnType);
+    const std::uint32_t instructionCount = reader.u32("asm instruction count");
+    fn.body.reserve(instructionCount);
+    for (std::uint32_t j = 0; j < instructionCount; ++j) {
+      AsmInstruction instruction;
+      instruction.mnemonic = reader.str("asm mnemonic");
+      const std::uint32_t operandCount = reader.u32("asm operand count");
+      instruction.operands.reserve(operandCount);
+      for (std::uint32_t k = 0; k < operandCount; ++k) {
+        AsmOperand operand;
+        const std::uint8_t kind = reader.u8("asm operand kind");
+        if (kind > 2) throw BytecodeIoError("invalid asm operand kind " + std::to_string(kind));
+        operand.kind = static_cast<AsmOperand::Kind>(kind);
+        operand.name = reader.str("asm operand name");
+        operand.imm = static_cast<std::int64_t>(reader.u64("asm immediate"));
+        operand.base = reader.str("asm memory base");
+        operand.disp = static_cast<std::int64_t>(reader.u64("asm displacement"));
+        instruction.operands.push_back(std::move(operand));
+      }
+      instruction.line = reader.i32("asm instruction line");
+      instruction.col = reader.i32("asm instruction column");
+      fn.body.push_back(std::move(instruction));
+    }
+    chunk.asmFns.push_back(std::move(fn));
+  }
 
   for (const Instruction& instruction : chunk.code) {
     validateInstruction(instruction, chunk);

@@ -11,6 +11,24 @@ may change between minor versions.
 
 ### Added
 
+- **`asm fn` inline assembly (PHASE 11).** A module-level declaration
+  `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
+  whose body is a target-neutral list of x86-64 instructions, parsed by the
+  front end and assembled by the AOT backend through the existing `CodeGen`
+  primitives. The first slice is straight-line, GPR-only and supports `mov`,
+  `add`/`sub`/`and`/`or`/`xor`/`cmp`, `shl`/`shr`, `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int`, `in`/`out`,
+  `cpuid` and `rdtsc`; the compiler rejects a floating-point/struct/callback
+  parameter or return, and the assembler rejects an unknown mnemonic,
+  register, operand shape or a displacement/immediate that does not fit its
+  field with exit 65. The VM seeds a trap that reports the native-only
+  limitation, and the WebAssembly backend rejects a used declaration; an unused
+  one is harmless on both. `.oskc` is now version 2 and round-trips the bodies.
+  `tests/native_build_asm.oskl`, `tests/asm_privileged.oskl`,
+  `tests/asm_bad_mnemonic.oskl`, `tests/asm_vm_trap.cmake`,
+  `tests/asm_wasm_reject.cmake` and the cross-platform
+  `tests/check/asm_*.oskl` cover it.
+
 - **`bindgen --abi` selects the destination ABI.** A generated module must not
   emit a shape the destination cannot marshal: `--abi system-v` emits
   struct-by-value, callbacks and variadics; `--abi win64` emits only the

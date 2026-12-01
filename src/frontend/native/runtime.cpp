@@ -14666,7 +14666,11 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     cg.bind(noState);
   }
 
-  cg.callExternal(thunk.symbol);
+  if (thunk.target.id >= 0) {
+    cg.callLabel(thunk.target);
+  } else {
+    cg.callExternal(thunk.symbol);
+  }
 
   // A callback the C function invoked may have allocated (the `ptr` argument
   // boxes and a string return do), so the arena cursor/end the C caller

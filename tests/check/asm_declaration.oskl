@@ -1,0 +1,8 @@
+// expect-exit: 0
+// The front end accepts an `asm fn` declaration and compiles it to the native
+// binding shape without lowering the body. This runs on every platform,
+// including the ones the x86-64 backend does not execute on.
+asm fn add(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+}

@@ -2301,6 +2301,7 @@ void Compiler::compileNameImport(const ImportedModule& module,
 void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
+  if (fn.isAsm) compileAsmSignature(fn, line, col);
   int reg = allocReg();
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
@@ -2506,6 +2507,82 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
       if (!fn->isNative && fn->mustUse) mustUseGlobals_.insert(fn->name);
     }
   }
+}
+
+// `asm fn` (PHASE 11) is a native binding whose implementation is machine
+// code. The compiler validates the C-ABI signature with the same rules as
+// `extern "C"` and records the body on the proto for the AOT backend; the
+// `native fn` path that follows emits the `GETGLOBAL`/`SETGLOBAL` binding and
+// registers the signature for call-site checking. The VM and WebAssembly never
+// execute the body: the VM seeds a trap and WebAssembly rejects a used one.
+//
+// This slice keeps the body straight-line and GPR-only, so a struct, a
+// callback, a variadic parameter or a floating-point parameter/return is
+// rejected here instead of being silently marshalled into the wrong register.
+void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
+  std::vector<ffi::TypeSpec> paramTypes;
+  paramTypes.reserve(fn.params.size());
+  for (const Param& param : fn.params) {
+    if (param.variadic) {
+      fail("asm function '" + fn.name + "' cannot be variadic", line, col);
+    }
+    rejectUnionForFfi(param.type, "parameter of asm function '" + fn.name + "'", line, col);
+    ffi::TypeSpec spec = resolveTypeSpec(param.type);
+    if (spec.isStruct || spec.isCallback) {
+      fail("asm function '" + fn.name +
+               "': only scalar integer and pointer parameters are supported by the x86-64 "
+               "backend",
+           line, col);
+    }
+    ffi::ParamClass cls = ffi::ParamClass::Int;
+    if (!ffi::classifyParam(spec.scalarType, cls)) {
+      fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
+           line, col);
+    }
+    if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
+      fail("asm function '" + fn.name +
+               "': floating-point parameters are not supported yet (the body is GPR-only)",
+           line, col);
+    }
+    paramTypes.push_back(std::move(spec));
+  }
+  rejectUnionForFfi(fn.returnType, "return type of asm function '" + fn.name + "'", line, col);
+  ffi::TypeSpec returnType = resolveTypeSpec(fn.returnType);
+  if (returnType.isStruct || returnType.isCallback) {
+    fail("asm function '" + fn.name +
+             "': only scalar integer and pointer returns are supported by the x86-64 backend",
+         line, col);
+  }
+  ffi::ReturnClass ret = ffi::ReturnClass::Int;
+  if (!returnType.scalarType.empty() && returnType.scalarType != "void") {
+    if (!ffi::classifyReturn(returnType.scalarType, ret)) {
+      fail("asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType +
+               "'",
+           line, col);
+    }
+    if (ret == ffi::ReturnClass::Float || ret == ffi::ReturnClass::Double) {
+      fail("asm function '" + fn.name +
+               "': floating-point returns are not supported yet (the body is GPR-only)",
+           line, col);
+    }
+  }
+  const std::string problem =
+      ffi::validateSignature(paramTypes, returnType, /*cVariadic=*/false, abiCapabilities_);
+  if (!problem.empty()) fail("asm function '" + fn.name + "': " + problem, line, col);
+  // An `asm fn` and an `extern "C"` symbol share one name space: the engine and
+  // the AOT backend bind a name once, so two declarations with different
+  // signatures would silently use the wrong one.
+  const std::string signature = ffi::canonicalSignature(paramTypes, returnType, false);
+  auto previous = externSignatures_.find(fn.name);
+  if (previous != externSignatures_.end() && previous->second != signature) {
+    fail("asm function '" + fn.name +
+             "' conflicts with another declaration of the same name (" + previous->second +
+             " and " + signature + ")",
+         line, col);
+  }
+  externSignatures_[fn.name] = signature;
+  bc_.asmFns.push_back(AsmFunction{fn.name, std::move(paramTypes), std::move(returnType),
+                                   fn.asmBody});
 }
 
 // An `extern "C" { ... }` block emits no bytecode of its own: each declaration

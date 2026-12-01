@@ -37,6 +37,7 @@ enum class Tok {
   Class,
   Native,
   Extern,
+  Asm,
   Try,
   Catch,
   True,

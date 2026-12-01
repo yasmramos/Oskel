@@ -185,6 +185,19 @@ struct ExternSymbol {
   bool variadic = false;
 };
 
+// One `asm fn` declaration (PHASE 11): a function whose body is x86-64
+// assembly instead of bytecode. The compiler records it on the proto that
+// declares it; the VM seeds a trap for the name, the AOT backend emits the
+// body, and the WebAssembly backend rejects a used one. The signature uses the
+// same `ffi::TypeSpec` vocabulary as `extern "C"`, so the C-ABI thunk can be
+// shared.
+struct AsmFunction {
+  std::string name;
+  std::vector<ffi::TypeSpec> paramTypes;
+  ffi::TypeSpec returnType;
+  std::vector<AsmInstruction> body;
+};
+
 // A function prototype. The root chunk is the `<main>` proto and nested
 // functions are its `children`, instantiated by `CLOSURE` at runtime. Protos
 // are shared pointers so a closure keeps its code alive after the chunk that
@@ -206,6 +219,10 @@ struct Bytecode {
   // development engine resolves each one before the proto runs; the AOT backend
   // reads them to emit the binary's relocations.
   std::vector<ExternSymbol> externs;
+  // `asm fn` declarations in this proto (PHASE 11). The VM seeds a trap for
+  // each name; the AOT backend emits the bodies and their C-ABI thunks; the
+  // WebAssembly backend rejects a used one.
+  std::vector<AsmFunction> asmFns;
   // Names declared `native fn` in this proto (PHASE 6.5), in declaration order.
   // A `native fn` and an `extern "C"` entry both compile to a host binding: a
   // read of the name (the read resolves the function the host registered),

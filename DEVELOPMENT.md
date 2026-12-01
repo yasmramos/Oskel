@@ -2371,6 +2371,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr` surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF and `.lib` done, `args` pending, and 10.3d Mach-O pending)
+Phase 11: 🔶 in progress (11.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v2 round trip; 32-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Post-1.0: 🔶 package manager MVP (`oskelp`) landed; UI, Cosmopolitan, registry, VM embedded pending
 2.0: ⬜ future (static with `@Dynamic`)
 
@@ -2458,6 +2459,63 @@ none of them.**
   native backend).
 
 ---
+
+### PHASE 11 — Inline assembly (`asm fn`) 🔶 in progress
+
+Oskel has no `asm` statement and no macros. PHASE 11 adds the Rust-style
+declaration without the macro layer: `asm fn name(params): ret { ... }` at
+module level, beside `native fn` and `extern "C"`. It is a native binding whose
+body is a list of target-neutral instructions; the parser keeps them as
+mnemonics, registers, immediates and `[base+disp]` operands, and the x86-64 AOT
+backend is the only consumer that turns them into machine code. The VM and
+WebAssembly never execute a body.
+
+- **11.1 (done) — the declaration and the x86-64 assembler.** The lexer has an
+  `asm` keyword, `AsmStmt` carries the signature and the instruction list, and
+  the parser accepts the same `(name: type, ...): ret` signature as `fn`.
+  `Compiler::compileAsmSignature` records the function in `nativeSigs_` and in
+  the proto's `asmFns`, so a call type-checks like a `native fn` call; the
+  compiler rejects a `float`/`double`/`struct` parameter or return, a callback
+  parameter and a C variadic, because the body's ABI is the scalar GPR path;
+  `ptr`/`cstring` travel as the raw address, and a `void` return is allowed. `.oskc` is version 2 and
+  serializes the bodies; `oskelc` and `oskel build` reach the same assembler
+  from either a source file or an image.
+- The AOT backend builds the ordinary scalar `extern "C"` thunk for each
+  declaration and points it at a local label instead of a symbol
+  (`AotExternThunk::target`), so both link modes work and no external reference
+  is emitted. `native_asm::emitAsmFunction` writes the prologue
+  (`push rbp; mov rbp, rsp; push rbx/rdi/rsi/r11/r12/r13/r14/r15`), the body and the
+  epilogue; the body sees the System V argument registers (`rdi`, `rsi`, `rdx`,
+  `rcx`, `r8`, `r9`), returns in `rax`, and reads the seventh argument onward at
+  `[rbp+16]`, `[rbp+24]`, ... The compiler emits the epilogue, so `ret`/`leave`
+  in a body is rejected, and so is a write to `rbp`/`rsp`.
+- The supported surface is straight-line and GPR-only: `mov` (register,
+  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A mnemonic may be a keyword
+  (`in`, `int`), because the parser accepts any word in that position. An
+  unknown mnemonic, an unknown register (the 64-bit names only), a malformed
+  operand, an immediate or displacement wider than its field, or a `ret` is a
+  `LoweringError` with the instruction's line and column and exit 65.
+- The VM seeds a native trap for every declaration in the proto tree, so a
+  call reports `asm function '<name>' requires a native build` and exit 70
+  instead of "undefined variable"; an unused declaration is harmless. The
+  WebAssembly backend rejects a *used* one with
+  `asm function '<name>' is only available for x86-64 native targets` and exit
+  65; an unused one binds `nil` and builds. Both match the rule that a
+  target-specific feature must fail cleanly rather than emit a binary that
+  diverges.
+
+Testing: `tests/native_build_asm.oskl` is built and run by
+`tests/asm_case.cmake` (CTest `oskel.build_asm`), which compares a golden
+output (the nondeterministic `getpid`/`cpuid`/`rdtsc` calls are reduced to a
+boolean) and asserts the ELF is static. `tests/asm_privileged.oskl` exercises
+the privileged emitters without calling them. `tests/asm_bad_mnemonic.oskl`
+and `tests/asm_vm_trap.cmake` pin the two failure paths, and
+`tests/asm_wasm_reject.cmake` the WebAssembly rejection. `tests/asm_parse.oskl`
+and `tests/check/asm_*.oskl` cover the front end on every platform, including
+the ones where the x86-64 backend does not execute.
 
 ## 8. File extensions and packaging
 

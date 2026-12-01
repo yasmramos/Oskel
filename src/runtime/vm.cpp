@@ -319,6 +319,30 @@ void VM::installExtern(const ExternSymbol& symbol) {
                                                   symbol.returnType, symbol.variadic));
 }
 
+void VM::installAsmTraps(const Bytecode& proto) {
+  // Iterative for the same reason as `installExterns`: a deep module tree must
+  // not overflow the C++ stack. A trap is a native function, so the declaration
+  // path (`GETGLOBAL name; SETGLOBAL name`) finds a value and a call reaches the
+  // message below instead of "undefined variable".
+  std::vector<const Bytecode*> pending{&proto};
+  while (!pending.empty()) {
+    const Bytecode* current = pending.back();
+    pending.pop_back();
+    for (const AsmFunction& fn : current->asmFns) {
+      const std::string name = fn.name;
+      defineGlobal(name, makeNative(name, [name](Runtime& rt, std::vector<Value>&) -> Value {
+                     rt.fail("asm function '" + name +
+                                 "' requires a native build (`oskel build`); the VM cannot "
+                                 "execute x86-64 assembly",
+                             0, 0);
+                   }));
+    }
+    for (const std::shared_ptr<Bytecode>& child : current->children) {
+      if (child) pending.push_back(child.get());
+    }
+  }
+}
+
 void VM::installExterns(const Bytecode& proto) {
   // Iterative so a deep module tree cannot overflow the C++ stack. A proto's
   // externs are installed before its children's, matching the recursive order;
@@ -339,6 +363,7 @@ Value VM::run(const Bytecode& bytecode) {
   // (children) that declare them run as part of this chunk, so their bindings
   // must exist first.
   installExterns(bytecode);
+  installAsmTraps(bytecode);
   const int registerCount = bytecode.numRegisters > 0 ? bytecode.numRegisters : 0;
   const int localCount = bytecode.numLocals > 0 ? bytecode.numLocals : 0;
   registers_.assign(static_cast<size_t>(registerCount), Value{});

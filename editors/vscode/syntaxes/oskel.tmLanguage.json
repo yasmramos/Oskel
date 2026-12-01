@@ -112,9 +112,9 @@
           }
         },
         {
-          "comment": "`native fn` / `extern fn` / `extern \"C\" { fn ... }` declarations",
+          "comment": "`native fn` / `extern fn` / `extern \"C\" { fn ... }` / `asm fn` declarations",
           "name": "meta.function.extern.oskl",
-          "match": "\\b(native|extern)\\b(?:\\s+(\"(?:[^\"\\\\]|\\\\.)*\"))?\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(native|extern|asm)\\b(?:\\s+(\"(?:[^\"\\\\]|\\\\.)*\"))?\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.oskl" },
             "2": { "name": "string.quoted.double.abi.oskl" },
@@ -133,7 +133,7 @@
         },
         {
           "name": "storage.type.oskl",
-          "match": "\\b(?:let|var|const|fn|struct|class|native|extern|import)\\b"
+          "match": "\\b(?:let|var|const|fn|struct|class|native|extern|asm|import)\\b"
         }
       ]
     },

@@ -575,6 +575,11 @@ struct AotExternThunk {
   // into the symbol's global slot before the body is emitted (a forward
   // reference, exactly like a builtin's code label).
   CodeGen::Label label;
+  // When bound, the thunk calls this local label instead of `symbol` (PHASE
+  // 11): an `asm fn` body lives in the same image, so there is no external
+  // reference and the freestanding mode can emit it. Unset (-1) keeps the
+  // `extern "C"` behavior.
+  CodeGen::Label target;
   std::string symbol;                  // the C symbol, e.g. "abs"
   // The declared parameters, one per argument (a struct is one entry here, not
   // one per eightbyte): the thunk's arity check counts these. For a C variadic

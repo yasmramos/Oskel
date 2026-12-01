@@ -29,6 +29,7 @@ const Keyword kKeywords[] = {
     {"class", Tok::Class},
     {"native", Tok::Native},
     {"extern", Tok::Extern},
+    {"asm", Tok::Asm},
     {"try", Tok::Try},       {"catch", Tok::Catch},
     {"true", Tok::True},
     {"false", Tok::False},   {"nil", Tok::Nil},
