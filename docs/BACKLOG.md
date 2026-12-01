@@ -606,12 +606,6 @@ a section is a closed item.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-15. **[P2]** `oskelp`: add a `@Test` attribute, so a test file is not limited
-    to a whole program that exits `0`. The language now supports user-defined
-    annotations (`@interface`, docs/language.md §7.8), so this item is unblocked;
-    `oskelp` still has to read the annotations from the AST and run each marked
-    function.
-
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.
@@ -778,3 +772,4 @@ git history. Item numbers are stable and never reused.
 - #11 — `oskelp`: the local registry (`$OSKEL_REGISTRY`) landed with semver requirements (exact, `^`, `~`, comparators, wildcards and a conjunction), so a... (closed).
 - #12 — `oskelp`: `add`, `remove`, `publish`, `update` and `outdated` landed. (closed).
 - #14 — `oskelp`: multi-member workspaces landed. (closed).
+- #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).

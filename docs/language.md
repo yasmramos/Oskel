@@ -2344,12 +2344,12 @@ fn use() {
 }
 ```
 
-`@MustUse` is built in. Other attributes are user-defined annotations (§7.8),
-and an attribute must precede a `fn`, `async fn`, `native fn`, `struct`, `class`
-or `enum` declaration. An unknown attribute is a compile error rather than
-being silently ignored, so a typo cannot drop a check. Attribute names are
-`PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
-ordinary identifiers.
+`@MustUse` and `@Test` are built in. Other attributes are user-defined
+annotations (§7.8), and an attribute must precede a `fn`, `async fn`,
+`native fn`, `struct`, `class` or `enum` declaration. An unknown attribute is a
+compile error rather than being silently ignored, so a typo cannot drop a
+check. Attribute names are `PascalCase` (`@MustUse`), so they are never confused
+with the `camelCase` of ordinary identifiers.
 
 ---
 
@@ -2375,9 +2375,9 @@ fn handler() {}
 @Route(level = 2)       // path defaults to "/"
 struct User { name: string; }
 
-@interface Test {}      // a marker annotation: no fields
+@interface Tag {}       // a marker annotation: no fields
 
-@Test
+@Tag
 fn smoke() {}
 ```
 
@@ -2396,6 +2396,13 @@ bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
 values and cannot be read at run time; they are the input a tool such as
 `oskelp` reads from the AST.
+
+`@Test` is a built-in annotation, like `@MustUse`, and the name `Test` is
+reserved. It marks a top-level function with no parameters and a
+`void` (or omitted) return type as a test entry point for `oskelp test`. The
+function itself is ordinary code: the attribute only tells the test harness to
+call it, so it adds no opcode and works identically in the VM and in a compiled
+binary.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
@@ -4193,6 +4200,7 @@ oskel -e "<code>"          runs code from the command line
 oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
+oskelc --list-tests <f>    lists the file's top-level @Test functions
 ```
 
 | Option | Description |
@@ -4201,7 +4209,8 @@ oskelc <file.oskl>         the same compiler without the interpreter
 | `-v`, `--version` | Version. |
 | `-e`, `--eval <code>` | Code to run. The remaining arguments go to the script. |
 | `-c`, `--check` | Compiles without running; reports syntax, type and import errors. |
-| `-o`, `--output <file>` | Output path for `build`/`oskelc` (default: the script's base name). |
+| `--list-tests` | Prints the top-level `@Test` function names, one per line. |
+| `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
 | `--no-source-positions` | Omits `FILE:LINE` from a runtime error so the binary reproduces the frozen freestanding image byte for byte. |

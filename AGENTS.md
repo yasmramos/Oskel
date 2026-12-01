@@ -76,6 +76,16 @@ it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
+  return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
+  error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
+  a front-end-only query that prints the names, one per line. `oskelp test`
+  calls it through the compiler instead of re-parsing Oskel, writes a runner
+  that appends `name();` to the test source, and runs one process per function
+  so a panic does not hide its siblings; a file without `@Test` keeps the
+  whole-program exit-0 contract. The runner is deleted after each run, the
+  native binary stays in `target/tests`. `tests/run_oskelp_case.cmake` covers
+  discovery, isolation and both engines.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the

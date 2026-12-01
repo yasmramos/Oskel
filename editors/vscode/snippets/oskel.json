@@ -126,6 +126,11 @@
     "body": ["@MustUse", "fn ${1:name}(${2})${3: : ${4:int}} {", "\t$0", "}"],
     "description": "The caller must use the result; discarding it warns."
   },
+  "Test function": {
+    "prefix": ["test"],
+    "body": ["@Test", "fn ${1:name}() {", "\t$0", "}"],
+    "description": "A test entry point for `oskelp test`; no parameters, no result."
+  },
   "Error and catch": {
     "prefix": ["catch"],
     "body": ["${1:expr} catch ${0:fallback}"],

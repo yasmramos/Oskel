@@ -137,6 +137,13 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
                        const std::string& argv0, const std::string& tool,
                        const std::string& usage);
 
+// Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
+// `@Test` functions, one per line, to stdout or to `output`. Used by `oskelp`
+// to discover tests without linking the engine; a file with no `@Test`
+// functions writes nothing and succeeds.
+int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                        const std::string& tool, const std::string& usage);
+
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
 // the binary. Shared by `oskel build` and by `oskelc`, so the two cannot drift:

@@ -240,7 +240,7 @@ cd hello
 ../build/oskelp add json --version "^1.0.0"  # an explicit requirement
 ../build/oskelp run          # the VM, for the fast development loop
 ../build/oskelp build        # target/hello, the native binary
-../build/oskelp test         # every tests/**/*.oskl
+../build/oskelp test         # the @Test functions under tests/
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
@@ -281,6 +281,7 @@ oskel -e "<code>"          runs code from the command line
 oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
+oskelc --list-tests <f>    lists the file's top-level @Test functions
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
@@ -295,7 +296,7 @@ oskelp build               builds the project to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
-oskelp test                runs every tests/**/*.oskl
+oskelp test                runs the tests under tests/
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```
@@ -308,7 +309,8 @@ Options:
 | `-v`, `--version` | Shows the version. |
 | `-e`, `--eval <code>` | Runs the given code. |
 | `-c`, `--check` | Compiles without running; reports syntax, type and import errors. |
-| `-o`, `--output <file>` | Output path for `build`/`oskelc` (default: the script's base name). |
+| `--list-tests` | Prints the top-level `@Test` function names, one per line. |
+| `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
 | `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
