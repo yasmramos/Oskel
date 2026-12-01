@@ -392,6 +392,11 @@ struct CallbackObj : RefCounted {
   StructLayout returnLayout;
   StructShape returnShape = StructShape::None;
   std::vector<CallbackArgSlot> argSlots;
+  // Values whose bytes a callback returned to C through a `cstring`/`ptr`
+  // return or a struct field. C may keep the pointer after the callback
+  // returns, so the backing storage must outlive the invocation; the AOT
+  // backend allocates the same bytes in its arena.
+  std::deque<Value> returnedValues;
   std::uint32_t gprCount = 0;
   std::uint32_t sseCount = 0;
   std::uint32_t stackBytes = 0;
@@ -438,13 +443,15 @@ Value readCallbackArg(Runtime& rt, const std::string& typeName, const std::uint8
 // class-MEMORY struct return writes through. `void` writes nothing; the error
 // path writes zero of the declared width so C never observes an uninitialised
 // return.
-void writeCallbackResult(const CallbackObj& callback, const Value& value, std::uint8_t* ret,
+void writeCallbackResult(CallbackObj& callback, const Value& value, std::uint8_t* ret,
                          std::uint8_t* sret) {
   const std::string& typeName = callback.returnType;
   if (callback.returnsStruct) {
     if (!value.isMap()) {
       callback.runtime->fail("a callback returning a struct must return a struct value");
     }
+    // Keep the map alive: a `cstring`/`ptr` field stores a pointer into it.
+    callback.returnedValues.push_back(value);
     std::vector<char> bytes(callback.returnLayout.size, 0);
     for (std::size_t k = 0; k < callback.returnLayout.fields.size(); ++k) {
       const Value* field = value.map().get(callback.returnLayout.fields[k].name);
@@ -472,13 +479,19 @@ void writeCallbackResult(const CallbackObj& callback, const Value& value, std::u
   }
   if (typeName == "ptr" || isFfiCStringTypeName(typeName)) {
     std::int64_t raw = 0;
-    if (value.isStr()) {
-      raw = reinterpret_cast<std::int64_t>(value.asStr().c_str());
-    } else if (value.isPtr()) {
-      const PtrObj& pointer = value.ptr();
-      raw = pointer.kind == PtrKind::Void
-                ? pointer.address
-                : reinterpret_cast<std::int64_t>(pointer.bytes.data());
+    if (value.isStr() || value.isPtr()) {
+      // C may retain the pointer after the callback returns. The AOT backend
+      // returns a pointer into its arena; the VM keeps the backing value here
+      // for the callback's lifetime.
+      callback.returnedValues.push_back(value);
+      const Value& retained = callback.returnedValues.back();
+      if (retained.isStr()) {
+        raw = reinterpret_cast<std::int64_t>(retained.asStr().c_str());
+      } else {
+        const PtrObj& pointer = retained.ptr();
+        raw = pointer.kind == PtrKind::Void ? pointer.address
+                                            : reinterpret_cast<std::int64_t>(pointer.bytes.data());
+      }
     }
     std::memcpy(ret, &raw, sizeof(raw));
     return;

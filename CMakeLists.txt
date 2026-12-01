@@ -1095,7 +1095,19 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_oskc_ui.oskl"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_ui_requirement.cmake")
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+
+    # The same round trip for the socket requirement: the image records that a
+    # host is needed, so the image path must refuse a freestanding build with
+    # the same message the source path prints.
+    add_test(NAME oskelc.oskc_net_requirement
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
 
     # The flagship example must also build and agree with the VM, so the AOT
     # backend is exercised by a real program (a lexer, a parser and an
@@ -1868,6 +1880,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.1: a proto that cannot publish anything hands the arena cursor
+    # back on return. The static half blocks on `SETGLOBAL`/`SETUPVAL`/
+    # `CLOSURE`/`SETTABLE` and on a `CALL` to user code; the epilogue still
+    # checks the result's tag, so a returned string or array keeps the arena.
+    # The fixture covers both halves against the VM.
+    add_test(NAME oskel.build_binary_arena_scope
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_scope"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_scope.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
@@ -2032,6 +2056,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_bytes"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_bytes.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # `std.mem` is plain Oskel over the portable pointer handles (`buffer`,
+    # `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`), so the
+    # owned Buffer, borrowed Span and CString layer must build to a native
+    # binary and agree with the VM.
+    add_test(NAME oskel.build_binary_mem
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_mem"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_mem.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # `std.decimal` is a pure-Oskel BigDecimal over arrays and strings, so its
@@ -2378,6 +2413,37 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.ui requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # `std.internal.net` is `extern "C"` over the host C library, so each
+    # destination that cannot carry it refuses by name, with exit 65 and no
+    # binary: freestanding has no C library, WebAssembly has no socket import,
+    # and Windows still needs the Winsock binding (BACKLOG §6 item 40).
+    add_test(NAME oskel.build_net_freestanding_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_net_freestanding_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_net_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_net_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    if(WIN32)
+      add_test(NAME oskel.build_net_windows_error
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_net_windows_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
+          "-DOSKEL_BUILD_MODE=hosted"
+          "-DEXPECTED_MESSAGE=std\\.internal\\.net has no Windows binding yet"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    endif()
+
     # `--link-lib` without `--mode hosted`, and a name that is not a library
     # name, are usage errors (exit 64), not silently accepted flags.
     add_test(NAME oskel.build_link_lib_usage_error
@@ -2937,6 +3003,18 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # `std.mem` is pure Oskel over the pointer builtins, so its Buffer, Span
+    # and CString surface must also match the VM in a WebAssembly module.
+    add_test(NAME oskel.build_wasm_mem
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_mem"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_mem.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `std.decimal` is pure Oskel over arrays and strings, so its
     # arbitrary-precision arithmetic must also match the VM in WebAssembly.
     add_test(NAME oskel.build_wasm_decimal
@@ -3124,9 +3202,15 @@ if(BUILD_TESTING)
     endif()
     # `native_build_oskc_ui` imports `std.ui.window` only to make the compiler
     # load the UI modules, so the `.oskc` header records their requirement. It
-    # is driven by `tests/oskc_ui_requirement.cmake`, which compares the source
+    # is driven by `tests/oskc_requirement.cmake`, which compares the source
     # and image paths; running it on the VM would need SDL3 and a video driver.
     if(name STREQUAL "native_build_oskc_ui")
+      continue()
+    endif()
+    # `native_build_net_freestanding` is a `oskel build` rejection fixture: the
+    # socket binding needs a host, so the VM would have to open a listener (and
+    # on Windows it could not resolve the POSIX symbols at all).
+    if(name STREQUAL "native_build_net_freestanding")
       continue()
     endif()
     # FFI callbacks need the x86-64 closure stub; skip the callback test when

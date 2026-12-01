@@ -254,10 +254,10 @@ a section is a closed item.
     image with a dynamic import table (`kernel32.dll`/`ucrtbase.dll`) and a
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
     archives (PHASE 10.3b.2) and `args()` (PHASE 10.3b.3, `__getmainargs`) are
-    done; a `.pdata`/`.xdata` or `.tls` input is rejected with a dedicated
-    message (PHASE 10.3b.4): the AOT object emits no unwind data and the image
-    defines no TLS variables, so the PE exception and TLS directories stay
-    zero. Emitting unwind data is future container work. The macOS own linker
+    done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
+    the exception directory (index 3) points at the `.pdata` RVA and size, so an
+    MSVC C object links. A `.tls` input is still rejected, and emitting the
+    AOT's own unwind data and TLS is future container work. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
@@ -428,11 +428,15 @@ a section is a closed item.
     `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
-    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
-    a resolver), non-blocking/async sockets, TLS (a crypto library the project
-    does not vendor), and the dedicated freestanding/WebAssembly rejection.
-    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    dedicated refusal landed too: the module is a recorded host requirement, so
+    `--mode freestanding`, WebAssembly and a Windows destination each report
+    their own message (exit 65, no binary) instead of an unresolved libc symbol
+    (`oskel.build_net_{freestanding,wasm,windows}_error`,
+    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
+    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
+    non-blocking/async sockets, and TLS (a crypto library the project does not
+    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
     test is still out of scope; the loopback fixture is the deterministic
     harness. `std.net` keeps the address half, so the text module never gains a
     host dependency.
@@ -765,6 +769,10 @@ git history. Item numbers are stable and never reused.
   arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
+- #21 — A callback returning a `cstring`/`ptr` stored a pointer into the
+  temporary `Value` the callback returned; C could keep it after the callback
+  returned. The development engine now retains the value in the `CallbackObj`,
+  matching the AOT arena. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 
