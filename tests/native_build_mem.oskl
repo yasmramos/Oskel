@@ -1,0 +1,93 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.mem` on a compiled target.
+//
+// `std.mem` is pure Oskel over the portable pointer builtins (`buffer`,
+// `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`), so the
+// native binary and the WebAssembly module must agree with the development VM
+// byte for byte. Every line is deterministic and prints a value.
+
+import std.mem;
+
+fn main() {
+  let b = mem.Buffer(32);
+  b.setU16LE(0, 0x1234);
+  b.setU16BE(2, 0x1234);
+  b.setI16LE(4, -2);
+  b.setI16BE(6, -2);
+  b.setU32LE(8, 0x89ABCDEF);
+  b.setU32BE(12, 0x89ABCDEF);
+  b.setI32LE(16, -2);
+  b.setI32BE(20, -2);
+  b.setU64LE(24, -1);
+
+  print("integers =", b.u16LE(0), b.u16BE(2), b.i16LE(4), b.i16BE(6));
+  print("wide =", b.u32LE(8), b.u32BE(12), b.i32LE(16), b.i32BE(20));
+  print("u64 =", b.u64LE(24));
+
+  b.setU64BE(24, 0x0102030405060708);
+  print("u64be =", b.u64BE(24), b.u64LE(24));
+
+  let s = b.slice(4, 12);
+  s.setU32BE(0, 0xAABBCCDD);
+  print("span =", s.length(), s.u32BE(0), b.u32BE(4));
+
+  let sub = s.slice(0, 4);
+  print("sub =", sub.length(), sub.u32BE(0));
+
+  let copied = s.copy();
+  copied.fill(7);
+  print("copy =", copied.bytes(), s.u8(0));
+  copied.close();
+
+  let overlap = mem.Buffer(8);
+  var i = 0;
+  while (i < 8) {
+    overlap.setU8(i, i);
+    i = i + 1;
+  }
+  overlap.copyFrom(overlap.slice(0, 4), 2);
+  print("overlap =", overlap.bytes());
+  overlap.close();
+
+  let text = mem.fromString("hé");
+  print("text =", text.length(), text.bytes(), text.toString());
+  text.close();
+
+  let raw = mem.fromBytes([0, 1, 255]);
+  print("raw =", raw.bytes());
+  raw.close();
+
+  let fromC = mem.fromCString(cstring("hé"));
+  print("fromC =", fromC.bytes(), fromC.toString());
+  fromC.close();
+
+  let cs = mem.CString("hé");
+  print("cstring =", cs.length(), cs.bytes(), cs.at(0), cs.toString(), type(cs.ptr()));
+  cs.close();
+
+  let owned = mem.cstringOwn(cstring("owned"));
+  print("owned =", owned.toString());
+  owned.close();
+
+  let view = mem.cstringView(cstring("view"));
+  print("view =", view.toString());
+  view.close();
+
+  let bufText = mem.fromString("buffer");
+  let fromBuf = mem.cstringFromBuffer(bufText);
+  print("fromBuf =", fromBuf.toString());
+  fromBuf.close();
+  bufText.close();
+
+  print("closed =", b.isClosed(), s.isClosed());
+  b.close();
+  print("closed2 =", b.isClosed(), s.isClosed());
+
+  let zero = mem.Buffer(0);
+  print("zero =", zero.length(), zero.bytes());
+  zero.close();
+
+  print("mem ok");
+}
+
+main();
