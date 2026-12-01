@@ -22,9 +22,12 @@
 // module covers the generic syntax, relative resolution (RFC 3986 §5.2) and
 // the `application/x-www-form-urlencoded` query form (`+` is a space).
 //
+// `hostPort`/`defaultPort` complete the authority with the scheme's default
+// port, taking the default table and the IPv6 bracketing from `std.net`.
+//
 // It is plain Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`, `type`,
-// `panic`, `split`/`join` and closures, so it behaves identically on the
-// development VM, under `oskel build` and on WebAssembly.
+// `panic`, `split`/`join`, closures and `std.net`, so it behaves identically on
+// the development VM, under `oskel build` and on WebAssembly.
 
 import std.bytes as _bytes;
 import std.net as _net;
