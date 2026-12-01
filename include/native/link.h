@@ -31,7 +31,8 @@
 // `.data`/`.bss` are loaded and the undefined runtime symbols become imports
 // (PHASE 10.3a); relocatable COFF links are PHASE 10.3b.1; MSVC `.lib`
 // archives are handled by expandCoffArchives (PHASE 10.3b.2); short import
-// objects, `.pdata`/`.xdata` and `.tls` sections are rejected (PHASE 10.3b.4).
+// objects are rejected. A `.pdata`/`.xdata` input is loaded into the PE
+// exception directory (PHASE 10.3b.4b); a `.tls` input is still rejected.
 // The macOS Mach-O container is PHASE 10.3d: it links a hosted `MH_EXECUTE`
 // from one `MH_OBJECT`, and `-r` combines several `MH_OBJECT` inputs into a new
 // `MH_OBJECT`. The executable carries its own ad-hoc code signature

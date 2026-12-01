@@ -469,6 +469,21 @@ it as a caveat:
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
 
+- The AOT arena is a bump allocator with no reclamation; PHASE 14.1 hands it
+  back per frame. A proto rewinds the cursor to its entry mark on return when
+  nothing it allocates can outlive the frame: it has no
+  `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, and every `CALL` targets a
+  builtin that does not retain its arguments (`kPureBuiltins` in
+  `protoReleasesArena`). The returned value is not part of the static
+  decision -- the epilogue compares its tag against `AotTag::Double` and skips
+  the rewind for a string, array, map, closure, range, error or pointer, so a
+  `return` of a frame-built value is never freed. A new pure builtin belongs in
+  that list; a builtin that stores its argument must never be added to it, or
+  the caller frees memory the callee still holds. A proto that does not qualify
+  emits byte-for-byte the same code as before (no frame slot, no mark). What
+  the marks cannot reclaim is a value that reaches a global, a later frame or a
+  caller's array -- that needs a collector, and `tests/native_build_arena_scope.oskl`
+  pins both halves.
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -880,11 +895,14 @@ it as a caveat:
   reads the same vector under `--linker cl` and the own linker.
   `oskel.build_hosted_own_windows_args` runs `args()` with an argument
   containing a space.
-- A `.pdata`/`.xdata` input is rejected in `parseCoffObject` with a dedicated
-  message: the AOT object emits no unwind data, so the PE exception directory
-  stays zero and a C++ exception must not cross an Oskel frame. A `.tls` input
-  is rejected too; the image defines no TLS variables, so the PE TLS directory
-  stays zero. Emitting `.pdata`/`.xdata` is future container work.
+- A `.pdata`/`.xdata` input is loaded by `parseCoffObject` as read-only data
+  (PHASE 10.3b.4b): the `.pdata` RUNTIME_FUNCTION array and the `.xdata`
+  UNWIND_INFO travel in the PE `.rdata`, and the optional header's exception
+  directory (index 3) points at the `.pdata` RVA and size. This is what lets a
+  C object compiled by MSVC be linked with `oskelld`/`--link-object`. A `.tls`
+  input is still rejected: the image defines no TLS variables, so the PE TLS
+  directory (index 9) stays zero. Emitting the AOT's own `.pdata`/`.xdata` and
+  TLS is future container work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

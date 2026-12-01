@@ -192,6 +192,8 @@ struct CoffObject {
   std::uint64_t rodataOffset = 0;
   std::uint64_t dataOffset = 0;
   std::uint64_t bssOffset = 0;
+  std::uint64_t pdataOffset = 0;
+  std::uint64_t pdataSize = 0;
   std::unordered_map<std::string, Definition> definitions;
 };
 
@@ -206,6 +208,11 @@ SectionKind classifySection(const std::string& name) {
   if (nameHasPrefix(name, ".rdata")) return SectionKind::Rodata;
   if (nameHasPrefix(name, ".data")) return SectionKind::Data;
   if (nameHasPrefix(name, ".bss")) return SectionKind::Bss;
+  // PHASE 10.3b.4b: a C object's unwind tables travel as read-only data.
+  // `.pdata` holds the RUNTIME_FUNCTION array, `.xdata` the UNWIND_INFO.
+  if (nameHasPrefix(name, ".pdata") || nameHasPrefix(name, ".xdata")) {
+    return SectionKind::Rodata;
+  }
   return SectionKind::Ignored;
 }
 
@@ -292,6 +299,10 @@ void layoutObject(CoffObject& object) {
           std::memcpy(object.rodata.data() + section.outputOffset,
                       section.bytes.data(), section.bytes.size());
         }
+        if (nameHasPrefix(section.name, ".pdata")) {
+          object.pdataOffset = section.outputOffset;
+          object.pdataSize = section.bytes.size();
+        }
         break;
       }
       case SectionKind::Data: {
@@ -364,11 +375,6 @@ CoffObject parseCoffObject(const std::vector<std::uint8_t>& bytes,
     section.relocCount = reader.u16(base + 32);
     section.characteristics = reader.u32(base + 36);
     section.kind = classifySection(section.name);
-    if (nameHasPrefix(section.name, ".pdata") ||
-        nameHasPrefix(section.name, ".xdata")) {
-      throw LinkError("'" + name + "' has a " + section.name +
-                      " section; the own linker does not emit PE exception data");
-    }
     if (nameHasPrefix(section.name, ".tls")) {
       throw LinkError("'" + name +
                       "' has a .tls section; the own linker does not support TLS");
@@ -1196,6 +1202,10 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   put64(out, oh + 96, 0x1000);
   put32(out, oh + 104, 0);
   put32(out, oh + 108, 16);
+  if (!objects.empty() && objects[0].pdataSize != 0) {
+    put32(out, oh + 112 + 3 * 8, static_cast<std::uint32_t>(rdataRva + objects[0].pdataOffset));
+    put32(out, oh + 112 + 3 * 8 + 4, static_cast<std::uint32_t>(objects[0].pdataSize));
+  }
   put32(out, oh + 112 + 8, idataLayout.descriptors);
   put32(out, oh + 112 + 12,
         static_cast<std::uint32_t>((dlls.size() + 1) * 20));

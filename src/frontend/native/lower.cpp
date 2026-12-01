@@ -45,6 +45,49 @@ static bool writesRegister(const Instruction& ins, int reg) {
   }
 }
 
+// PHASE 14.1: whether a proto can hand the arena back to its entry mark when
+// it returns. Nothing it allocates may outlive the frame, so the answer is yes
+// only when the proto never publishes a value and never passes one to code
+// that could keep it:
+//   * `SETGLOBAL`, `SETUPVAL`, `CLOSURE` and `SETTABLE` all store into a place
+//     that can outlive the frame (a global, a captured cell, a closure's
+//     upvalue table, or a container that may belong to the caller);
+//   * every `CALL` must target a builtin that does not retain its arguments --
+//     a call to user code could store them anywhere.
+// The returned value is not part of this decision: the epilogue inspects its
+// tag at run time and skips the rewind when it is a string, array, map,
+// closure, range, error or pointer. A proto that only builds and discards
+// temporaries (a request handler, a formatter that returns a code) therefore
+// keeps its arena flat without a static type.
+static bool protoReleasesArena(const Bytecode& fn) {
+  static const std::unordered_set<std::string> kPureBuiltins = {
+      "print",  "len",  "type",    "str",    "repr", "ord",   "chr",   "int",
+      "double", "bool", "isError", "abs",    "min",  "max",   "floor", "ceil",
+      "round",  "sqrt", "seed",    "random", "exit", "error", "assert"};
+  for (std::size_t i = 0; i < fn.code.size(); ++i) {
+    const Instruction& ins = fn.code[i];
+    if (ins.op == OpCode::SETGLOBAL || ins.op == OpCode::SETUPVAL || ins.op == OpCode::CLOSURE ||
+        ins.op == OpCode::SETTABLE) {
+      return false;
+    }
+    if (ins.op != OpCode::CALL) continue;
+    // The callee is R[a]; walk back to the instruction that last wrote it.
+    bool pure = false;
+    for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+      const Instruction& writer = fn.code[j];
+      if (!writesRegister(writer, ins.a)) continue;
+      if (writer.op == OpCode::GETGLOBAL && writer.b >= 0 &&
+          static_cast<std::size_t>(writer.b) < fn.constants.size()) {
+        const Value& name = fn.constants[static_cast<std::size_t>(writer.b)];
+        pure = name.isStr() && kPureBuiltins.count(name.asStr()) != 0;
+      }
+      break;
+    }
+    if (!pure) return false;
+  }
+  return true;
+}
+
 // The shared bound-method fusion analysis; `include/native/lower.h` documents
 // the contract. `lowerInstruction` parks the receiver in R[a] instead of
 // building a closure and hands it to `oskel_bound_call`.
@@ -182,14 +225,37 @@ void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1) {
 // 16-byte aligned at the body's first `call` (entry rsp % 16 == 8). The frame
 // reserves one extra slot past the locals for the saved `AotClosure*` (the
 // `self` the call passed in rdx), which a captured local is reached through.
-void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals) {
-  cg.push(X64Reg::Rbp);
-  cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  cg.subRegImm32(X64Reg::Rsp,
-                 static_cast<std::int32_t>(frameBytes(fileRegisters, fileLocals + 1)));
+// The frame slot that holds the arena cursor on entry (PHASE 14.1): one
+// 16-byte slot below the closure slot, so the frame grows by 16 bytes only for
+// a proto that can hand the arena back.
+constexpr std::int64_t arenaMarkOffset(int numRegisters, int numLocals) {
+  return -16LL * (numRegisters + numLocals + 2);
 }
 
-void emitFunctionEpilogue(CodeGen& cg) {
+// `markOffset` is the arena-mark slot of the frame, or 0 when the proto cannot
+// hand the arena back.
+void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
+                          std::int64_t markOffset = 0) {
+  cg.push(X64Reg::Rbp);
+  cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(
+                                  fileRegisters, fileLocals + (markOffset != 0 ? 2 : 1))));
+  if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);
+}
+
+// Restores the arena cursor to the mark when the frame's result is not an
+// arena value. The primitive tags are the low ones (nil, bool, int, float,
+// double), so one unsigned compare covers them; a string, array, map, closure,
+// range, error or pointer result leaves the arena alone, because rewinding
+// would free the value being returned.
+void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0) {
+  if (markOffset != 0) {
+    CodeGen::Label keep = cg.newLabel();
+    cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Double));
+    cg.jcc(Jcc::A, keep);
+    cg.movFromMem(X64Reg::R13, kFileBase, markOffset);
+    cg.bind(keep);
+  }
   cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
@@ -990,6 +1056,9 @@ struct FrameInfo {
   // The root chunk's shared callback arena-state slot, or -1. A child proto
   // never runs the root epilogue, so it stays -1 there.
   int callbackStateSlot = -1;
+  // The frame slot holding the arena cursor on entry, or 0 when this proto
+  // cannot hand the arena back (PHASE 14.1). The epilogue rewinds to it.
+  std::int64_t arenaMark = 0;
   // PHASE 7g.3: the hidden global the current source line is published in, or
   // -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
@@ -1427,7 +1496,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // one. The process entry discards the chunk result and exits 0.
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       if (frame.hasSelf) {
-        emitFunctionEpilogue(cg);
+        emitFunctionEpilogue(cg, frame.arenaMark);
       } else {
         emitRootEpilogue(cg, frame.callbackStateSlot);
       }
@@ -2115,7 +2184,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.bind(protoEntry[p]);
     const int fnRegisters = fn.numRegisters > 0 ? fn.numRegisters : 1;
     const int fnLocals = fn.numLocals > 0 ? fn.numLocals : 0;
-    emitFunctionPrologue(cg, fnRegisters, fnLocals);
+    const std::int64_t arenaMark =
+        protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
+    emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark);
 
     // Save the closure this frame was entered with (`self`, in rdx) just below
     // the locals. `GETUPVAL`/`SETUPVAL` and a nested `CLOSURE` read the captured
@@ -2160,6 +2231,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.fileRegisters = fnRegisters;
     frame.fileLocals = fnLocals;
     frame.hasSelf = true;
+    frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
     frame.capturedSlots = capturedLocalSlots(fn);
 
@@ -2205,7 +2277,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
-    emitFunctionEpilogue(cg);
+    emitFunctionEpilogue(cg, arenaMark);
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean

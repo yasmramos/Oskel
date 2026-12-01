@@ -25,6 +25,13 @@ may change between minor versions.
   `cstr`, `byteLen` and `free`; `tests/85_std_mem.oskl` covers the VM
   (including the error paths through `pcall`), and `tests/native_build_mem.oskl`
   is shared by the AOT and WASM parity tests.
+- **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
+  object compiled by MSVC carries its unwind tables as `.pdata`/`.xdata`; they
+  now travel in the PE `.rdata` and the optional header's exception directory
+  (index 3) points at the `.pdata` RVA and size, so `oskelld`/`--link-object`
+  accepts such an object instead of rejecting it. A `.tls` input is still
+  rejected; emitting the AOT's own unwind data and TLS is future work.
+  `link_pe_test` pins the directory and the `.pdata` bytes.
 - **`std.ui.List`.** A vertical string list built on the shared `Component`
   base. `List(items, selected, onSelect)` keeps a single selected index (`-1`
   for none), selects the row under a click and moves the selection with the
@@ -34,7 +41,6 @@ may change between minor versions.
   over the portable surface, so it works inside a `Scroll` and runs unchanged on
   the VM, `oskel build` and WebAssembly; covered by `tests/native_build_ui.oskl`
   and `tests/cxxbind/skia_ui_test.oskl`.
-
 - **`std.ui.Slider`.** A horizontal integer slider built on the shared
   `Component` base. `Slider(min, max, value, onChange)` clamps the initial value
   to the range, a click or drag maps the pointer to a value and calls
@@ -45,7 +51,6 @@ may change between minor versions.
   commands plus the usual focus ring, so the VM, `oskel build` and the Skia
   backend run the same widget; covered by `tests/native_build_ui.oskl` and
   `tests/cxxbind/skia_ui_test.oskl`.
-
 - **`std.http`, the HTTP/1.1 message module.** Building, parsing and
   serializing the text a request or a response is made of: `Request(method, url)`
   classifies an absolute URL, an origin-form target, `*` or an authority
@@ -261,6 +266,20 @@ may change between minor versions.
   `tests/native_build_wasm.oskl`.
 
 ### Changed
+
+- **The AOT arena is handed back when a frame cannot leak it.** The arena the
+  native backend allocates from is a bump allocator that never reclaimed, so a
+  long-running binary grew without bound: three million temporaries in a loop
+  peaked at 114 MB against the VM's 10 MB. A proto now saves the arena cursor
+  in a frame slot and rewinds it on return when nothing it allocates can
+  outlive the frame -- it does not publish (`SETGLOBAL`, `SETUPVAL`, `CLOSURE`,
+  `SETTABLE`) and every call targets a builtin that does not retain its
+  arguments. The returned value is checked by tag at run time, so a string,
+  array or map built in the frame is never freed. A handler that builds and
+  discards temporaries drops from 35 MB to 10.6 MB for 400k strings; a proto
+  that does not qualify emits the same code as before. A value that reaches a
+  global or a caller still grows the arena, which is what a collector would
+  reclaim and what BACKLOG §6 tracks.
 
 - **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
   `MUL` and comparison was a call into a runtime helper that dispatched on the
