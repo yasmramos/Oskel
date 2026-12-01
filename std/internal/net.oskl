@@ -1,0 +1,159 @@
+// Internal standard library: TCP sockets.
+//
+// This module is the hosted POSIX socket binding. It is deliberately internal:
+// user code imports `std.net` for address text and will get the public socket
+// facade when that layer lands. Import it as `import std.internal.net as net;`
+// (qualified: `net.socket(...)`).
+//
+// Scope and limits:
+//   - IPv4 TCP only. `std.net.parseIPv4` supplies the address text, so the two
+//     modules share one parser.
+//   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
+//     through libc; `oskel build --mode hosted` links them through the host C
+//     library. Freestanding, WebAssembly and Windows have no binding yet, so a
+//     program that imports this module there is a hosted-only program.
+//   - The functions are the thin C surface, not a connection object. A caller
+//     owns the descriptor and closes it with `close`.
+//
+// A `sockaddr_in` is built and read with the pointer builtins, so no struct
+// crosses the FFI boundary and the layout is the one every POSIX target uses:
+//
+//   family  @ 0   (2 bytes, host order)
+//   port    @ 2   (2 bytes, network order)
+//   address @ 4   (4 bytes, network order)
+//   zero    @ 8   (8 bytes)
+
+import std.net as address;
+
+const AF_INET = 2;
+const SOCK_STREAM = 1;
+const IPPROTO_TCP = 6;
+const SHUT_RDWR = 2;
+const SOCKADDR_IN_BYTES = 16;
+const SOCKLEN_BYTES = 4;
+const SOCKET_ERROR = -1;
+
+extern "C" {
+  fn socket(domain: int32, kind: int32, protocol: int32): int32;
+  fn bind(fd: int32, addr: ptr, len: uint32): int32;
+  fn listen(fd: int32, backlog: int32): int32;
+  fn accept(fd: int32, addr: ptr, len: ptr): int32;
+  fn connect(fd: int32, addr: ptr, len: uint32): int32;
+  fn send(fd: int32, data: cstring, len: uint64, flags: int32): int64;
+  fn recv(fd: int32, data: ptr, len: uint64, flags: int32): int64;
+  fn getsockname(fd: int32, addr: ptr, len: ptr): int32;
+  fn shutdown(fd: int32, how: int32): int32;
+  fn close(fd: int32): int32;
+}
+
+// A new IPv4 TCP socket, or `SOCKET_ERROR`.
+fn tcpSocket(): int {
+  return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+}
+
+// The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
+// `bind` or `connect` and does not need to keep it afterwards.
+fn ipv4Address(host: string, port: int): ptr {
+  if (port < 0 || port > 65535) {
+    panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
+  }
+  let value = address.parseIPv4(host);
+  let bytes = buffer(SOCKADDR_IN_BYTES);
+  storeByte(bytes, 0, AF_INET & 255);
+  storeByte(bytes, 1, (AF_INET >> 8) & 255);
+  storeByte(bytes, 2, (port >> 8) & 255);
+  storeByte(bytes, 3, port & 255);
+  storeByte(bytes, 4, (value >> 24) & 255);
+  storeByte(bytes, 5, (value >> 16) & 255);
+  storeByte(bytes, 6, (value >> 8) & 255);
+  storeByte(bytes, 7, value & 255);
+  return bytes;
+}
+
+// The port in a `sockaddr_in`, in host order.
+fn addressPort(addr: ptr): int {
+  return loadByte(addr, 2) * 256 + loadByte(addr, 3);
+}
+
+// The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
+fn localPort(fd: int): int {
+  let addr = buffer(SOCKADDR_IN_BYTES);
+  let length = buffer(SOCKLEN_BYTES);
+  storeByte(length, 0, SOCKADDR_IN_BYTES);
+  if (getsockname(fd, addr, length) != 0) {
+    return SOCKET_ERROR;
+  }
+  return addressPort(addr);
+}
+
+// Bind `fd` to `host:port` (port 0 asks the kernel for an ephemeral port).
+fn bindIPv4(fd: int, host: string, port: int): int {
+  return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+}
+
+// Connect `fd` to `host:port`.
+fn connectIPv4(fd: int, host: string, port: int): int {
+  return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+}
+
+// A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
+// fields are `SOCKET_ERROR` and the descriptor is already closed.
+fn listenIPv4(host: string, port: int, backlog: int): map {
+  let fd = tcpSocket();
+  if (fd == SOCKET_ERROR) {
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  if (bindIPv4(fd, host, port) != 0) {
+    close(fd);
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  if (listen(fd, backlog) != 0) {
+    close(fd);
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  return {fd: fd, port: localPort(fd)};
+}
+
+// Send all of `text`, or `SOCKET_ERROR` when the peer closes or a call fails.
+fn sendAll(fd: int, text: string): int {
+  var sent = 0;
+  while (sent < len(text)) {
+    let chunk = text[sent:len(text)];
+    let n = send(fd, chunk, len(chunk), 0);
+    if (n <= 0) {
+      return SOCKET_ERROR;
+    }
+    sent = sent + n;
+  }
+  return sent;
+}
+
+// Read exactly `count` bytes. A peer that closes early returns the bytes read
+// so far, so the caller can compare `len(result)` with `count`.
+fn recvExact(fd: int, count: int): string {
+  if (count <= 0) {
+    return "";
+  }
+  let bytes = buffer(count);
+  let chars = [];
+  var total = 0;
+  while (total < count) {
+    let n = recv(fd, bytes, count - total, 0);
+    if (n <= 0) {
+      return chars.join("");
+    }
+    var i = 0;
+    while (i < n) {
+      chars.push(chr(loadByte(bytes, i)));
+      i = i + 1;
+    }
+    total = total + n;
+  }
+  return chars.join("");
+}
+
+// Half-close both directions, then release the descriptor.
+fn closeSocket(fd: int): int {
+  shutdown(fd, SHUT_RDWR);
+  return close(fd);
+}

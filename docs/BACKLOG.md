@@ -402,22 +402,24 @@ a section is a closed item.
     walked every selector on all three engines; `oskel.build_wasm_bound_call`
     is the module half.
 
-40. **[P2] Sockets, DNS and HTTP/TLS are not in the standard library.** `std.net`
-    is the *text* half of networking on purpose: IPv4/IPv6 parsing and
-    formatting, CIDR arithmetic and `host:port` text, all pure Oskel over the
-    portable primitive surface, so the VM, `oskel build` and WebAssembly agree
-    byte for byte. A socket needs `extern "C"` (`socket`/`connect`/`send`/
-    `recv`/`close`, plus Winsock initialisation on Windows), which is hosted
-    only: freestanding and WebAssembly would have to reject it with a dedicated
-    message, and arm64 macOS is a separate ABI case. DNS adds `getaddrinfo` and
-    a resolver; TLS adds a crypto library the project does not vendor. The HTTP
-    *message* half landed as `std.http` (request/response classes, the wire form
-    and a parser), which is pure Oskel and runs on all three engines; what is
-    left here is the transport that carries a message. None of it can be tested deterministically
-    against the real network in CI either -- the fixture would have to spin up a
-    loopback server, which is a harness of its own. When this lands it should be
-    a `std.internal.net` binding (like `std.internal.sdl`) with the platform
-    differences in the prelude, and `std.net` keeps the address half.
+40. **[P2] Sockets, DNS and HTTP/TLS are not in the standard library (partial).**
+    `std.net` is the *text* half of networking on purpose: IPv4/IPv6 parsing
+    and formatting, CIDR arithmetic and `host:port` text, all pure Oskel over
+    the portable primitive surface, so the VM, `oskel build` and WebAssembly
+    agree byte for byte. The HTTP *message* half landed as `std.http`
+    (request/response classes, the wire form and a parser), which is pure Oskel
+    and runs on all three engines. The first socket slice is now
+    `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
+    (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+    `shutdown`/`close`), with a loopback server and client in
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
+    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
+    a resolver), non-blocking/async sockets, TLS (a crypto library the project
+    does not vendor), and the dedicated freestanding/WebAssembly rejection.
+    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    test is still out of scope; the loopback fixture is the deterministic
+    harness. `std.net` keeps the address half, so the text module never gains a
+    host dependency.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

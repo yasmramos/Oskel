@@ -2672,7 +2672,9 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
   `await` landed in 11.2.4a. 11.2.6a adds async lambdas, `then`/`catch`
   chaining and `joinAll`/`allFutures`/`race`; there is still no asynchronous
-  I/O driver. 11.2.4b reports a deadlock when the ready queue empties with a
+  I/O driver. The synchronous socket foundation landed as `std.internal.net`
+  (hosted POSIX TCP, `tests/71_net_sockets.oskl`), but it does not suspend a
+  task. 11.2.4b reports a deadlock when the ready queue empties with a
   task still waiting, and reports an unhandled rejection when a future settles
   with an error and is never awaited. 11.2.5 tags the future map as class
   `Future`: `type(future)` is `"Future"`, indexing it is rejected on all three

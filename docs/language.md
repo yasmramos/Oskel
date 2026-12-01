@@ -4059,9 +4059,9 @@ See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
-does no DNS lookup -- the standard library carries no socket, HTTP or TLS layer
-(BACKLOG §6 item 40), and a module that needed the host could not run on
-WebAssembly or on a bare-metal image.
+does no DNS lookup. The socket binding is the internal `std.internal.net`
+module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
 | --- | --- |
@@ -4116,6 +4116,48 @@ not RFC 3021's point-to-point special case.
 completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
+
+### 12.28.1 Hosted POSIX TCP sockets
+
+`std.internal.net` is the first socket slice. It is internal, hosted and
+POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
+`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close` through libc, and
+`oskel build --mode hosted` links them through the host C library. Freestanding,
+WebAssembly and Windows are not supported yet; importing the module there is a
+hosted-only program. The text parser stays in `std.net`, so the two modules do
+not duplicate the IPv4 grammar.
+
+| Function | Description |
+| --- | --- |
+| `tcpSocket()` | A new IPv4 TCP descriptor, or `SOCKET_ERROR`. |
+| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for `host:port`. |
+| `addressPort(addr)` / `localPort(fd)` | Port in host order, from an address or a bound descriptor. |
+| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
+| `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
+| `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `closeSocket(fd)` | Half-close both directions and release the descriptor. |
+
+```oskl
+import std.internal.net as net;
+
+let server = net.listenIPv4("127.0.0.1", 0, 8);
+let client = net.tcpSocket();
+net.connectIPv4(client, "127.0.0.1", server.port);
+let peer = net.accept(server.fd, nil, nil);
+
+net.sendAll(client, "hello");
+print(net.recvExact(peer, 5));   // "hello"
+
+net.closeSocket(peer);
+net.closeSocket(client);
+net.closeSocket(server.fd);
+```
+
+`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+on the VM and as a hosted AOT binary; no external network or thread is needed.
+`connect` completes against the listen backlog before `accept`, so the fixture
+is deterministic.
+
 
 ### 12.29 Testing
 

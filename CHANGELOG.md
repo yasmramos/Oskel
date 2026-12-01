@@ -25,6 +25,18 @@ may change between minor versions.
   socket, so it runs identically on the VM, under `oskel build` and on
   WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
   transport and TLS stay in BACKLOG §6 item 40.
+
+- **Hosted POSIX TCP sockets (`std.internal.net`).** The first socket slice is a
+  thin `extern "C"` binding for IPv4 TCP: `tcpSocket`, `ipv4Address`,
+  `addressPort`, `localPort`, `bindIPv4`, `connectIPv4`, `listenIPv4`,
+  `sendAll`, `recvExact`, `shutdown` and `closeSocket`. The development VM
+  resolves the symbols through libc and `oskel build --mode hosted` links them
+  through the host C library; freestanding, WebAssembly and Windows remain
+  unsupported and are documented as such. The loopback fixture
+  `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
+  external network or thread.
+
+
 - **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
   before a lambda (`async (x: int) => ...`) makes the body its own async
   context, so `await`, `spawn` and `yield` work inside it while a non-async
