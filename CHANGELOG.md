@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
+  object compiled by MSVC carries its unwind tables as `.pdata`/`.xdata`; they
+  now travel in the PE `.rdata` and the optional header's exception directory
+  (index 3) points at the `.pdata` RVA and size, so `oskelld`/`--link-object`
+  accepts such an object instead of rejecting it. A `.tls` input is still
+  rejected; emitting the AOT's own unwind data and TLS is future work.
+  `link_pe_test` pins the directory and the `.pdata` bytes.
 - **`std.http`, the HTTP/1.1 message module.** Building, parsing and
   serializing the text a request or a response is made of: `Request(method, url)`
   classifies an absolute URL, an origin-form target, `*` or an authority

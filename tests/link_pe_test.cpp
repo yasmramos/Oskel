@@ -91,18 +91,57 @@ std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
   return object;
 }
 
-void testUnwindAndTlsRejected() {
+std::vector<std::uint8_t> buildCoffWithPdata() {
+  std::vector<std::uint8_t> object(20 + 80 + 4 + 12 + 18 + 4, 0);
+  object[0] = 0x64;  // AMD64
+  object[1] = 0x86;
+  object[2] = 2;  // .text and .pdata
+  object[8] = 116;  // symtab
+  object[12] = 1;   // one symbol
+  std::memcpy(object.data() + 20, ".text", 5);
+  object[20 + 16] = 4;
+  object[20 + 20] = 100;
+  object[20 + 36] = 0x20;
+  object[20 + 38] = 0x60;  // 0x60000020
+  std::memcpy(object.data() + 60, ".pdata", 6);
+  object[60 + 16] = 12;
+  object[60 + 20] = 104;
+  object[60 + 36] = 0x40;
+  object[60 + 38] = 0x40;  // 0x40000040
+  object[100] = 0xC3;      // ret
+  std::memcpy(object.data() + 116, "main", 4);
+  object[116 + 12] = 1;    // section 1
+  object[116 + 14] = 0x20; // function
+  object[116 + 16] = 2;    // external
+  object[134] = 4;         // string table size
+  return object;
+}
+
+void testUnwindLoadedAndTlsRejected() {
   LinkOptions options;
   options.target = Target::winX64();
-  bool pdata = false;
-  try {
-    linkHostedExecutable(
-        std::vector<LinkInput>{{"pdata.obj", buildMinimalCoff(".pdata")}},
-        options);
-  } catch (const LinkError& error) {
-    pdata = std::string(error.what()).find("exception data") != std::string::npos;
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"pdata.obj", buildCoffWithPdata()}}, options);
+  const std::size_t oh = 0x44 + 20;
+  const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
+  const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
+  check(exceptionRva != 0, "the PE exception directory points at .pdata");
+  check(exceptionSize == 12, "the exception directory covers .pdata");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  check(rdata != 0, "the .pdata lives in a PE section");
+  if (rdata != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t rdataSize = read32(pe, rdata + 8);
+    const bool inside = exceptionRva >= rdataRva &&
+                        exceptionRva + exceptionSize <= rdataRva + rdataSize;
+    check(inside, "the exception directory lies inside .rdata");
+    if (inside) {
+      const std::size_t pdataAt = rdataRaw + (exceptionRva - rdataRva);
+      check(read32(pe, pdataAt) == 0,
+            "the .pdata RUNTIME_FUNCTION starts at the directory");
+    }
   }
-  check(pdata, ".pdata input is rejected with a dedicated message");
   bool tls = false;
   try {
     linkHostedExecutable(
@@ -111,7 +150,7 @@ void testUnwindAndTlsRejected() {
   } catch (const LinkError& error) {
     tls = std::string(error.what()).find("TLS") != std::string::npos;
   }
-  check(tls, ".tls input is rejected with a dedicated message");
+  check(tls, ".tls input is still rejected with a dedicated message");
 }
 
 void testRelocatable() {
@@ -457,7 +496,7 @@ int main() {
             read32(pe, 0x58 + 112 + 12 * 9 + 4) == 0,
         "the AOT image has no TLS directory");
 
-  testUnwindAndTlsRejected();
+  testUnwindLoadedAndTlsRejected();
   testRelocatable();
   testArchive();
   testContainerStructure();
