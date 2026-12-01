@@ -435,6 +435,32 @@ test tests/attributes.oskl::fails ... FAILED (exit 70)
 test result: FAILED. 3 passed; 1 failed
 ```
 
+A file can also use the `std.test` framework instead of `@Test`. It is an
+explicit runner written in Oskel, so it needs no annotation processor: `run`
+registers the suites and cases, `std.test` catches each failure with `pcall`,
+prints the per-case report and exits `1` when something failed.
+
+```oskel
+// tests/arithmetic.oskl
+import { run, test, beforeEach, assertEqual } from std.test;
+
+run("arithmetic", () => {
+  var value = 0;
+  beforeEach(() => { value = 1; });
+
+  test("adds", () => {
+    assertEqual(2, value + 1);
+  });
+});
+```
+
+A file that uses `run` has no `@Test` functions, so `oskelp test` runs it as a
+whole program; its exit code is the result. `std.test` also provides nested
+`suite`, `beforeAll`/`afterAll`, `beforeEach`/`afterEach`, `assertTrue`,
+`assertFalse`, `assertNotEqual`, `assertNil`, `assertNotNil`,
+`assertContains`, `assertNotContains`, `assertPanics` and `fail` (see
+`docs/language.md` §12.29). Do not mix `@Test` and `run` in one file.
+
 `--native` compiles each generated runner with `oskelc` and runs the binary,
 which is the AOT parity check. At a virtual workspace root it tests every
 member; `--package` narrows it.

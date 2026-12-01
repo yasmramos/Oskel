@@ -199,6 +199,32 @@ if(OSKEL_AOT_RUNNABLE)
 endif()
 file(REMOVE "${WORK_DIR}/demo/tests/attributes.oskl")
 
+# --- 5c. `std.test` is an ordinary program, so `test` runs it whole ---------
+file(WRITE "${WORK_DIR}/demo/tests/framework.oskl" [=[
+import { run, test, assertEqual } from std.test;
+
+run("framework", () => {
+  test("works", () => {
+    assertEqual(2, 1 + 1);
+  });
+});
+]=])
+
+run_oskelp("${WORK_DIR}/demo" test)
+require_success("oskelp test with std.test")
+require_contains("oskelp test with std.test" "${run_out}"
+                 "test framework::works ... ok")
+require_contains("oskelp test with std.test" "${run_out}" "test result: ok")
+
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" test --native)
+  require_success("oskelp test --native with std.test")
+  require_contains("oskelp test --native with std.test" "${run_out}"
+                   "test framework::works ... ok")
+  require_contains("oskelp test --native with std.test" "${run_out}" "test result: ok")
+endif()
+file(REMOVE "${WORK_DIR}/demo/tests/framework.oskl")
+
 # --- 6. `tree` shows the root package --------------------------------------
 run_oskelp("${WORK_DIR}/demo" tree)
 require_success("oskelp tree")
