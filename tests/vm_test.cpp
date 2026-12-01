@@ -105,7 +105,11 @@ const char* g_currentTest = "<unknown>";
 
 // RAII helper that records the active test name for diagnostics below.
 struct TestScope {
-  explicit TestScope(const char* name) { g_currentTest = name; }
+  explicit TestScope(const char* name) {
+    g_currentTest = name;
+    std::fprintf(stderr, "TEST %s\n", name);
+    std::fflush(stderr);
+  }
 };
 
 void runOrFail(VM& vm, const Bytecode& bytecode) {
@@ -2013,6 +2017,8 @@ std::string runWithSymbols(const std::string& source) {
     std::fprintf(stderr, "runtime failure in %s: %s\n", g_currentTest, error.what());
     std::exit(1);
   }
+  std::fprintf(stderr, "before VM destruction in %s\n", g_currentTest);
+  std::fflush(stderr);
   return platform.out;
 }
 
@@ -2209,6 +2215,8 @@ void testExternMarshalsMemoryStructReturn() {
       "print(r.b);\n"
       "print(r.c);\n"
       "print(r.d);\n");
+  std::fprintf(stderr, "after memory struct return run\n");
+  std::fflush(stderr);
   assert(out == "7\n2.5\n9\n1000000000000\n");
 }
 
