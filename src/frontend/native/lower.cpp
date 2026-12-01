@@ -2079,6 +2079,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // Two scratch slots at the end of the local region hold them across that call;
   // a program that does not call `args` reserves neither.
   const int argSlots = argsSlot >= 0 ? 2 : 0;
+  std::vector<FunctionUnwind> unwind;
+  const std::size_t rootStart = cg.code().size();
   emitRootPrologue(cg, rootRegisters, rootLocals + argSlots);
   if (argsSlot >= 0) {
     cg.movToMem(kFileBase, localSlotOffset(rootRegisters, rootLocals), X64Reg::Rdi);
@@ -2187,6 +2189,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
     emitRootEpilogue(cg, frame.callbackStateSlot);
+    unwind.push_back(
+        {rootStart, cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8), 16,
+         true});
   }
 
   // Every child proto: a function with the lowering's own convention
@@ -2202,6 +2208,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const int fnLocals = fn.numLocals > 0 ? fn.numLocals : 0;
     const std::int64_t arenaMark =
         protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
+    const std::size_t fnStart = cg.code().size();
     emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark);
 
     // Save the closure this frame was entered with (`self`, in rdx) just below
@@ -2294,6 +2301,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
     emitFunctionEpilogue(cg, arenaMark);
+    unwind.push_back(
+        {fnStart, cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1))),
+         11, false});
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -2385,5 +2396,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // image is closed without a linker.
   result.externals = cg.externalRefs();
   result.exports = cg.exportedSymbols();
+  result.functions = std::move(unwind);
   return result;
 }

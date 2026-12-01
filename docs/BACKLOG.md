@@ -279,8 +279,10 @@ a section is a closed item.
     done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
     the exception directory (index 3) points at the `.pdata` RVA and size, and a
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
-    9), so an MSVC C object links. The TLS callback array (`__xl_a`) and
-    emitting the AOT's own unwind data remain future container work. The macOS
+    9), so an MSVC C object links. The TLS callback array (`__xl_a`) is not
+    built yet. The AOT image emits a `.pdata`/`.xdata` for the lowered chunk
+    functions; the runtime helpers and the `main` wrapper are a follow-up. The
+    macOS
     own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;

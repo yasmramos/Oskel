@@ -910,8 +910,12 @@ it as a caveat:
   `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
   ordinary `ADDR64` relocations. The TLS callback array (`__xl_a`, the
   `.CRT$XL*` sections) is not built yet, so a `_tls_used` that references it
-  fails as an undefined symbol; emitting the AOT's own `.pdata`/`.xdata` is
-  still future container work.
+  fails as an undefined symbol. The AOT image itself now carries a
+  `.pdata`/`.xdata`: `LoweredChunk::functions` records each lowered function's
+  `.text` range, frame size and prologue size, and `buildStaticPe` writes the
+  `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
+  the optional header's exception directory (index 3) at it. The runtime
+  helpers and the `main` wrapper are not recorded yet.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

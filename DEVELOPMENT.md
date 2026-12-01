@@ -2492,8 +2492,10 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `oskelld`/`--link-object`. A `.tls` input's initial data is loaded and, when
   the input defines `_tls_used`, the PE TLS directory (index 9) points at that
   `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block come from the ordinary
-  `ADDR64` relocations. The TLS callback array (`__xl_a`) is not built yet.
-  Emitting the AOT's own unwind data is still a future container feature.
+  `ADDR64` relocations. The TLS callback array (`__xl_a`) is not built yet. The
+  AOT image emits its own `.pdata`/`.xdata` for the lowered chunk functions
+  (`LoweredChunk::functions` -> `buildStaticPe`); the runtime helpers and the
+  `main` wrapper are not recorded yet.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`

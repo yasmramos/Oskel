@@ -475,6 +475,45 @@ void testContainerStructure() {
 
 }  // namespace
 
+void testAotUnwind() {
+  const std::vector<std::uint8_t> text(32, 0x90);
+  const std::vector<FunctionUnwind> functions = {
+      {0, 16, 8, 16, true},     // the root: six pushes + mov + sub rsp, 8
+      {16, 32, 16, 11, false},  // a function: push + mov + sub rsp, 16
+  };
+  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
+  const std::size_t oh = 0x44 + 20;
+  const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
+  const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
+  check(exceptionRva != 0, "the AOT image has an exception directory");
+  check(exceptionSize == 24, "the exception directory covers two functions");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  const std::size_t textSection = findSection(pe, ".text");
+  check(rdata != 0 && textSection != 0, "the AOT image has .rdata and .text");
+  if (rdata != 0 && textSection != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t textRva = read32(pe, textSection + 12);
+    check(exceptionRva == rdataRva, "the exception directory is .pdata");
+    check(read32(pe, rdataRaw) == textRva, "the root begins at the .text base");
+    check(read32(pe, rdataRaw + 4) == textRva + 16, "the root ends at +16");
+    const std::uint32_t unwindRva = read32(pe, rdataRaw + 8);
+    check(unwindRva == rdataRva + 24, "the root unwind info follows .pdata");
+    const std::uint32_t unwindAt = rdataRaw + (unwindRva - rdataRva);
+    check((pe[unwindAt] & 0x07) == 1, "UNWIND_INFO version 1");
+    check(pe[unwindAt + 1] == 16, "the root prologue is 16 bytes");
+    check((pe[unwindAt + 2] & 0x0F) == 8, "the root has eight unwind codes");
+    check((pe[unwindAt + 3] & 0x0F) == 5, "the frame register is RBP");
+    check((pe[unwindAt + 5] & 0x0F) == 2, "the first code allocates the frame");
+    // The second function's UNWIND_INFO follows the root's (20 bytes, padded).
+    const std::uint32_t secondRva = read32(pe, rdataRaw + 12 + 8);
+    check(secondRva == unwindRva + 20, "the second unwind info follows the first");
+    const std::uint32_t secondAt = rdataRaw + (secondRva - rdataRva);
+    check(pe[secondAt + 1] == 11, "the function prologue is 11 bytes");
+    check((pe[secondAt + 2] & 0x0F) == 3, "the function has three unwind codes");
+  }
+}
+
 int main() {
   // A minimal `main`: sub rsp, 0x28; call _write; add rsp, 0x28; ret.
   const std::vector<std::uint8_t> text = {
@@ -585,6 +624,7 @@ int main() {
 
   testUnwindLoaded();
   testTlsLoaded();
+  testAotUnwind();
   testRelocatable();
   testArchive();
   testContainerStructure();
