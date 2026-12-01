@@ -188,6 +188,22 @@ may change between minor versions.
 
 ### Changed
 
+- **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
+  `MUL` and comparison was a call into a runtime helper that dispatched on the
+  operand tags, and every global read was a call too, so a `while` loop spent
+  six calls per iteration on work that is one instruction each. The emitter now
+  tests both tags inline and emits the wrapping `add`/`sub`/`imul` (or the
+  signed `cmp` plus `setcc`) directly, falling back to the helper only for a
+  pair that is not `int`/`int` -- floats, string and array concatenation, the
+  mixed-type promotion and the operand-type message all still live there.
+  `GETGLOBAL`/`SETGLOBAL` load and store the 16-byte slot off the global base
+  instead of calling `oskel_global_get`/`_set` (a read that can observe an
+  unset slot keeps the checked helper), and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline
+  the three-case truthiness rule. `benchmarks/fib.oskl` drops from 48.7 ms to
+  27.8 ms and `arrays.oskl` from 12.1 ms to 9.0 ms against the same C baseline;
+  `tests/native_build_int_fast_path.oskl` pins both halves against the VM,
+  including the wrapping arithmetic and the pairs the helper still owns.
+
 - **A bound method call allocates nothing in the WebAssembly backend.** The
   module bound a cell and a closure for `xs.push(i)` on every iteration, the
   shape the native binary stopped doing, so `benchmarks/arrays.oskl` spent about
