@@ -21,6 +21,10 @@ let root = ui.Window("Demo", 120, 80,
   ]));
 ui.layout(root, 120, 80);
 
+let button: ui.Component = root.child.children[1];
+assertEqStr(type(root), "Window");
+assertEqStr(type(button), "Button");
+
 let commands = ui.commands(root);
 assertEq(len(commands), 4);
 assertEqStr(commands[0].kind, "rect");
