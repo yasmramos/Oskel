@@ -1868,6 +1868,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.1: a proto that cannot publish anything hands the arena cursor
+    # back on return. The static half blocks on `SETGLOBAL`/`SETUPVAL`/
+    # `CLOSURE`/`SETTABLE` and on a `CALL` to user code; the epilogue still
+    # checks the result's tag, so a returned string or array keeps the arena.
+    # The fixture covers both halves against the VM.
+    add_test(NAME oskel.build_binary_arena_scope
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_scope"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_scope.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
