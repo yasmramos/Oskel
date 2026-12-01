@@ -402,11 +402,25 @@ class Spacer implements Widget {
 // A fixed-size viewport over one child. `viewport` is the visible height;
 // the child keeps its measured height and is translated by `offset`. Drawing
 // is clipped to the viewport, and `scrollBy` clamps the offset to the content.
+// When the content overflows, a vertical scrollbar is drawn over the right
+// edge; `withScrollbar(false)` hides it.
 class Scroll implements Widget {
   viewport: int;
   step: int = 40;
   offset: int = 0;
   contentHeight: int = 0;
+  scrollbar: bool = true;
+  barWidth: int = 6;
+  barMargin: int = 2;
+  minThumbHeight: int = 16;
+  barColor: int = 0xFFE5E7EB;
+  thumbColor: int = 0xFF9CA3AF;
+  thumbHoverColor: int = 0xFF6B7280;
+  thumbPressedColor: int = 0xFF4B5563;
+  hover: bool = false;
+  pressed: bool = false;
+  dragging: bool = false;
+  dragOffset: int = 0;
   child;
   x: int = 0;
   y: int = 0;
@@ -420,6 +434,11 @@ class Scroll implements Widget {
 
   fn withStep(step: int) {
     self.step = step;
+    return self;
+  }
+
+  fn withScrollbar(enabled: bool) {
+    self.scrollbar = enabled;
     return self;
   }
 
@@ -446,6 +465,13 @@ class Scroll implements Widget {
       return 0;
     }
     return limit;
+  }
+
+  fn hasScrollbar(): bool {
+    if (!self.scrollbar) {
+      return false;
+    }
+    return self.maxOffset() > 0 && self._trackHeight() > 0;
   }
 
   fn _clamp() {
@@ -491,9 +517,97 @@ class Scroll implements Widget {
     return true;
   }
 
+  fn _trackX(): int {
+    return self.x + self.w - self.barWidth - self.barMargin;
+  }
+
+  fn _trackY(): int {
+    return self.y + self.barMargin;
+  }
+
+  fn _trackHeight(): int {
+    let height = self.h - self.barMargin * 2;
+    if (height < 0) {
+      return 0;
+    }
+    return height;
+  }
+
+  fn _thumbHeight(): int {
+    let track = self._trackHeight();
+    if (track <= 0) {
+      return 0;
+    }
+    if (self.contentHeight <= 0) {
+      return track;
+    }
+    var thumb = int(float(track) * float(self.h) / float(self.contentHeight));
+    var minimum = self.minThumbHeight;
+    if (minimum > track) {
+      minimum = track;
+    }
+    if (thumb < minimum) {
+      thumb = minimum;
+    }
+    if (thumb > track) {
+      thumb = track;
+    }
+    return thumb;
+  }
+
+  fn _thumbY(): int {
+    let limit = self.maxOffset();
+    if (limit <= 0) {
+      return self._trackY();
+    }
+    let span = self._trackHeight() - self._thumbHeight();
+    if (span <= 0) {
+      return self._trackY();
+    }
+    return self._trackY() + int(float(span) * float(self.offset) / float(limit));
+  }
+
+  fn trackRect(): array {
+    return [self._trackX(), self._trackY(), self.barWidth, self._trackHeight()];
+  }
+
+  fn thumbRect(): array {
+    return [self._trackX(), self._thumbY(), self.barWidth, self._thumbHeight()];
+  }
+
+  fn _overTrack(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let track = self.trackRect();
+    return x >= track[0] && x < track[0] + track[2] &&
+           y >= track[1] && y < track[1] + track[3];
+  }
+
+  fn _overThumb(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let thumb = self.thumbRect();
+    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
+           y >= thumb[1] && y < thumb[1] + thumb[3];
+  }
+
   fn collect(out: array) {
     _push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
     self.child.collect(out);
+    if (self.hasScrollbar()) {
+      _push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
+            self._trackHeight(), self.barColor, "", 0);
+      var fill = self.thumbColor;
+      if (self.dragging || self.pressed) {
+        fill = self.thumbPressedColor;
+      } else if (self.hover) {
+        fill = self.thumbHoverColor;
+      }
+      _push(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
+            self._thumbHeight(), fill, "", 0);
+    }
     _push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
   }
 
@@ -501,25 +615,103 @@ class Scroll implements Widget {
     if (!_contains(self, x, y)) {
       return nil;
     }
+    if (self._overTrack(x, y)) {
+      return self;
+    }
     return self.child.hitTest(x, y + self.offset);
   }
 
   fn setHover(x: int, y: int): bool {
-    if (!_contains(self, x, y)) {
-      return self.child.setHover(-1, -1);
+    var changed = false;
+    let overThumb = self._overThumb(x, y);
+    if (self.hover != overThumb) {
+      self.hover = overThumb;
+      changed = true;
     }
-    return self.child.setHover(x, y + self.offset);
+    if (self.dragging) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self._overTrack(x, y)) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.child.setHover(x, y + self.offset)) {
+      changed = true;
+    }
+    return changed;
   }
 
   fn setPressed(x: int, y: int): bool {
     if (!_contains(self, x, y)) {
       return self.child.setPressed(-1, -1);
     }
+    if (self._overThumb(x, y)) {
+      self.dragging = true;
+      self.dragOffset = y - self._thumbY();
+      self.pressed = true;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    if (self._overTrack(x, y)) {
+      var delta = self.h;
+      if (y < self._thumbY()) {
+        delta = -self.h;
+      }
+      _ = self.scrollBy(delta);
+      self.pressed = true;
+      self.dragging = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    self.pressed = false;
+    self.dragging = false;
     return self.child.setPressed(x, y + self.offset);
   }
 
+  // Moves the thumb with the pointer while a drag is active. The thumb top is
+  // clamped to the track, so dragging past either end lands on the limit.
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
+      return false;
+    }
+    let span = self._trackHeight() - self._thumbHeight();
+    if (span <= 0) {
+      return false;
+    }
+    var thumbY = y - self.dragOffset - self._trackY();
+    if (thumbY < 0) {
+      thumbY = 0;
+    }
+    if (thumbY > span) {
+      thumbY = span;
+    }
+    let target = int(float(thumbY) * float(self.maxOffset()) / float(span) + 0.5);
+    return self.scrollTo(target);
+  }
+
   fn clearPressed(): bool {
-    return self.child.clearPressed();
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    return false;
   }
 }
 
@@ -1159,6 +1351,9 @@ fn _focusHit(root, x, y): bool {
     return clearFocus(root);
   }
   let kind = type(hit);
+  if (kind == "Scroll") {
+    return false;
+  }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField") {
     return clearFocus(root);
   }
@@ -1200,6 +1395,31 @@ fn _scrollHit(node, x, y) {
   if (kind == "Column" || kind == "Row") {
     for child in node.children {
       let hit = _scrollHit(child, x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+// The `Scroll` whose thumb is being dragged, or nil. A drag continues after
+// the pointer leaves the viewport, so this walks the whole tree instead of
+// asking the hit test.
+fn _draggingScroll(node) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (node.dragging) {
+      return node;
+    }
+    return _draggingScroll(node.child);
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _draggingScroll(node.child);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _draggingScroll(child);
       if (hit != nil) {
         return hit;
       }
@@ -1397,6 +1617,17 @@ fn wheel(root, x, y, delta): bool {
 @MustUse
 fn pointerMove(root, x, y): bool {
   return root.setHover(x, y);
+}
+
+// Continues a scrollbar drag under `(x, y)`. Returns whether the offset
+// changed, so the caller can lay the tree out again.
+@MustUse
+fn pointerDrag(root, x, y): bool {
+  let scroll = _draggingScroll(root);
+  if (scroll == nil) {
+    return false;
+  }
+  return scroll.dragTo(x, y);
 }
 
 // Marks the interactive widget under `(x, y)` as pressed and clears every

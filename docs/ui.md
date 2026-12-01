@@ -90,6 +90,7 @@ a headless test can drive the same state:
 | Function | Meaning |
 | --- | --- |
 | `pointerMove(root, x, y)` | mark the interactive widget under `(x, y)` hovered; returns whether the state changed |
+| `pointerDrag(root, x, y)` | continue a scrollbar drag at `(x, y)`; returns whether the offset changed |
 | `pointerDown(root, x, y)` | mark the interactive widget under `(x, y)` pressed; returns whether the state changed |
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
@@ -123,7 +124,7 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
-| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default) |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
 A widget is an instance of a class implementing `Widget`. Each class owns its
@@ -157,7 +158,12 @@ keys to these helpers.
 - Padding insets its child by `all` on every side.
 - A `Scroll` gives its child the full width and the child's measured height,
   places it at `y - offset`, and reports its `viewport` as its own height.
-  `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`.
+  `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`. The scrollbar
+  overlays the right edge and does not reduce the child's width; its track is
+  inset by `barMargin`, its thumb is at least `minThumbHeight` pixels tall and
+  proportional to the visible fraction, and it is only drawn when the content
+  overflows. `barWidth`, `barMargin`, `minThumbHeight`, `barColor`,
+  `thumbColor`, `thumbHoverColor` and `thumbPressedColor` are public fields.
 - `layout` measures text as `0.6 * size` per character and `1.4 * size` per
   line, so a headless layout stays deterministic. Wrapped text breaks at word
   boundaries, keeps explicit `\n` as a hard break and splits a word wider than
@@ -188,9 +194,11 @@ emits its background rectangle followed by its label, a checkbox emits its box
 background, text or placeholder, caret and focus ring, and containers emit their
 children. A focused button, checkbox or text field appends one `focus` command, which
 the Skia backend draws as four border rectangles. A `Scroll` wraps its child in
-one `clip`/`clipEnd` pair. A renderer must save the clip state at `clip` and
-restore it at `clipEnd`; commands between them, including nested clips, stay
-inside the rectangle.
+one `clip`/`clipEnd` pair. When the content overflows it also emits the
+scrollbar track and thumb as two `rect` commands inside that pair, after the
+child so the bar paints on top. A renderer must save the clip state at `clip`
+and restore it at `clipEnd`; commands between them, including nested clips,
+stay inside the rectangle.
 
 ## Skia backend
 
@@ -222,12 +230,12 @@ build.
   edge when the text is wider than the field. Text input arrives through SDL3's
   `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8.
 - There is no alignment, border or animation beyond the window's per-frame
-  redraw. `Scroll` has no scrollbar and only moves vertically; a horizontal
-  scroller and a draggable thumb are still missing. `Image` loads from a file
-  path, always scales into its box (no aspect-ratio fit) and silently draws
-  nothing when the renderer cannot decode the file. `std.ui.window` uses
-  Skia's real advance width through `layoutWith`; headless `layout` keeps the
-  deterministic fixed advance.
+  redraw. `Image` loads from a file path, always scales into its box (no
+  aspect-ratio fit) and silently draws nothing when the renderer cannot decode
+  the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
+  keyboard paging are still missing. `std.ui.window` uses Skia's real advance
+  width through `layoutWith`; headless `layout` keeps the deterministic fixed
+  advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
   `onClick`, `hover`, `pressed` and `focus`; a `Checkbox` stores `checked`,
   `onChange`, `hover`, `pressed` and `focus`; a `TextField` stores `value`,

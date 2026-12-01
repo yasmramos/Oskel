@@ -63,6 +63,16 @@ may change between minor versions.
   VM/AOT fixture covers scrolling, clipping and the image command, and
   `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
   `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
+- **UI scrollbars.** A `Scroll` whose content overflows now paints a vertical
+  track and a proportional thumb as ordinary `rect` commands inside its clip.
+  The thumb darkens on hover and while pressed, a track click pages towards the
+  pointer, and dragging the thumb maps its travel onto the offset range; the
+  drag continues after the pointer leaves the viewport. `withScrollbar(false)`
+  hides the bar, and the new `pointerDrag(root, x, y)` helper lets the window
+  loop lay the tree out while dragging. Pure Oskel over the portable surface,
+  covered by `tests/native_build_ui.oskl` on the VM and AOT and by
+  `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
+  colours.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line

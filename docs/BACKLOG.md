@@ -601,9 +601,10 @@ a section is a closed item.
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
    focus, a single-line `TextField` with SDL text input, window-resize
-   handling, a clipped vertical `Scroll` and an `Image` widget; still pending
-   are selection/clipboard/IME editing, further input widgets (slider, list,
-   menu), scrollbars, aspect-ratio image fitting and a dirty-region redraw.
+   handling, a clipped vertical `Scroll` with a draggable scrollbar and an
+   `Image` widget; still pending are selection/clipboard/IME editing, further
+   input widgets (slider, list, menu), aspect-ratio image fitting and a
+   dirty-region redraw.
    See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
