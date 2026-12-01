@@ -90,18 +90,19 @@ a headless test can drive the same state:
 | Function | Meaning |
 | --- | --- |
 | `pointerMove(root, x, y)` | mark the interactive widget under `(x, y)` hovered; returns whether the state changed |
-| `pointerDrag(root, x, y)` | continue a scrollbar drag at `(x, y)`; returns whether the offset changed |
+| `pointerDrag(root, x, y)` | continue a scrollbar or slider drag at `(x, y)`; returns whether the value changed |
 | `pointerDown(root, x, y)` | mark the interactive widget under `(x, y)` pressed; returns whether the state changed |
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
-| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox` and `TextField` in tree order |
+| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `TextField`, `Slider` and `List` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
-| `activateFocused(root)` | run the focused button, toggle the focused checkbox, or no-op on a text field |
+| `activateFocused(root)` | run the focused button, toggle the focused checkbox, or no-op on a text field, slider or list |
 | `submitFocused(root)` | run a text field's `onSubmit`; buttons and checkboxes behave like `activateFocused` |
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list by `delta` rows |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
 
@@ -124,6 +125,8 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
+| `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
+| `List(items, selected, onSelect)` | vertical string list; a click selects a row and the arrow keys move the selection while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
@@ -141,10 +144,10 @@ the VM and `oskel build` run the same code.
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
 tree. Every `Component` carries `hover`, `pressed` and `focus`, which the
-pointer and keyboard primitives mutate; only `Button`, `Checkbox` and
-`TextField` use them for colour and focus. A widget that is not interactive
-overrides `hitTest` to return `nil`, which also keeps the inherited pointer
-helpers inert. A button or checkbox fill comes from `background`,
+pointer and keyboard primitives mutate; only `Button`, `Checkbox`, `TextField`,
+`Slider` and `List` use them for colour and focus. A widget that is not
+interactive overrides `hitTest` to return `nil`, which also keeps the inherited
+pointer helpers inert. A button or checkbox fill comes from `background`,
 `hoverBackground` or `pressedBackground` in that precedence, and a focused
 widget emits a `focus` command. A checked checkbox paints a filled square
 inside the box. A wrapped `Text` caches the lines its last measure or place
@@ -157,7 +160,8 @@ checkbox, `submitFocused(root)` submits a text field, and `insertText`,
 field. A pointer press focuses the widget under the cursor and clears focus when
 it lands on a non-interactive widget. The window loop maps
 Tab (Shift+Tab goes backwards), Return, Space, Backspace, Delete and the arrow
-keys to these helpers.
+keys to these helpers; the arrow keys move a text field's caret, adjust a
+focused slider or move a focused list's selection.
 
 ## Layout
 
@@ -198,15 +202,17 @@ keys to these helpers.
 
 `y` is the text baseline. The window emits its background rectangle, a button
 emits its background rectangle followed by its label, a checkbox emits its box
-(and an inner square when checked) followed by its label, a text field emits its
+(and an inner square when checked) followed by its label, a slider emits its
+track, filled range and thumb, a list emits its background, the selected or
+hovered row background and one text command per row, a text field emits its
 background, text or placeholder, caret and focus ring, and containers emit their
-children. A focused button, checkbox or text field appends one `focus` command, which
-the Skia backend draws as four border rectangles. A `Scroll` wraps its child in
-one `clip`/`clipEnd` pair. When the content overflows it also emits the
-scrollbar track and thumb as two `rect` commands inside that pair, after the
-child so the bar paints on top. A renderer must save the clip state at `clip`
-and restore it at `clipEnd`; commands between them, including nested clips,
-stay inside the rectangle.
+children. A focused button, checkbox, slider, list or text field appends one
+`focus` command, which the Skia backend draws as four border rectangles. A
+`Scroll` wraps its child in one `clip`/`clipEnd` pair. When the content
+overflows it also emits the scrollbar track and thumb as two `rect` commands
+inside that pair, after the child so the bar paints on top. A renderer must
+save the clip state at `clip` and restore it at `clipEnd`; commands between
+them, including nested clips, stay inside the rectangle.
 
 ## Skia backend
 
@@ -241,16 +247,23 @@ build.
   redraw. `Image` loads from a file path, always scales into its box (no
   aspect-ratio fit) and silently draws nothing when the renderer cannot decode
   the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
-  keyboard paging are still missing. `std.ui.window` uses Skia's real advance
-  width through `layoutWith`; headless `layout` keeps the deterministic fixed
-  advance.
+  keyboard paging are still missing. `Slider` is horizontal and integer-only;
+  a vertical slider, floating-point values and tick marks are not implemented.
+  `List` holds strings, selects one row at a time and does not scroll by itself;
+  wrap it in a `Scroll`, and use a custom widget for rows with more than text.
+  `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
+  `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
   `onClick`, `hover`, `pressed` and `focus`; a `Checkbox` stores `checked`,
-  `onChange`, `hover`, `pressed` and `focus`; a `TextField` stores `value`,
+  `onChange`, `hover`, `pressed` and `focus`; a `Slider` stores `min`, `max`,
+  `value`, `step`, `onChange`, `dragging`, `hover`, `pressed` and `focus`; a
+  `List` stores `items`, `selected`, `onSelect`, `rowHeight`, `padding`,
+  `hoverIndex`, `hover`, `pressed` and `focus`; a `TextField` stores `value`,
   `caret`, `onChange`, `onSubmit`, `hover`, `pressed` and `focus`. The window
   loop updates the state from mouse and keyboard events, runs the button
-  handler or toggles the checkbox on release or Space, and edits the focused
-  field.
+  handler, toggles the checkbox on release or Space, changes the slider on
+  press, drag or arrow key, selects a list row on click or arrow key, and edits
+  the focused field.
 - The window loop redraws on every frame and sleeps 16 ms; it has no
   dirty-region optimisation yet. A `SDL_EVENT_WINDOW_RESIZED` recreates the
   raster surface, texture and pixel buffer together and re-runs layout, so a
@@ -265,7 +278,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, slider dragging, list selection, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
-| `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button and checkbox pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
+| `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider and list pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

@@ -369,8 +369,214 @@ assert(placeholderField.focus);
 assertEq(ui.commands(placeholderForm)[3].kind, "rect");
 assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 
-// A Scroll clips its viewport and translates hit testing by the offset. The
-// content is taller than the viewport, so the offset is clamped at both ends.
+// A Slider maps pointer x and the arrow keys to an integer value and reports
+// changes through onChange. The track spans the frame minus one thumb at each
+// end, so the thumb is fully inside the widget at both limits.
+var slideCount = 0;
+var lastSlide = 0;
+fn onSlide(value) {
+  slideCount = slideCount + 1;
+  lastSlide = value;
+}
+let slider = ui.Slider(0, 100, 50, onSlide);
+let sliderRoot = ui.Window("Slider", 200, 24, slider);
+ui.layout(sliderRoot, 200, 24);
+assertEq(type(slider), "Slider");
+assertEq(slider.value, 50);
+assertEq(slider.measure(200, (text, size) => len(text) * size)[0], 160);
+assertEq(slider.measure(200, (text, size) => len(text) * size)[1], 24);
+let sliderCommands = ui.commands(slider);
+assertEq(len(sliderCommands), 3);
+assertEq(sliderCommands[0].kind, "rect");
+assertEq(sliderCommands[0].x, 8);
+assertEq(sliderCommands[0].y, 9);
+assertEq(sliderCommands[0].w, 184);
+assertEq(sliderCommands[0].h, 6);
+assertEq(sliderCommands[0].color, 0xFFE5E7EB);
+assertEq(sliderCommands[1].color, 0xFF2563EB);
+assertEq(sliderCommands[1].w, 92);
+assertEq(sliderCommands[2].x, 92);
+assertEq(sliderCommands[2].y, 4);
+assertEq(sliderCommands[2].w, 16);
+assertEq(sliderCommands[2].h, 16);
+assertEq(sliderCommands[2].color, 0xFFFFFFFF);
+assertEq(type(ui.hitTest(sliderRoot, 100, 12)), "Slider");
+
+assertEq(type(ui.focusNext(sliderRoot)), "Slider");
+assert(slider.focus);
+assertEq(len(ui.commands(slider)), 4);
+assertEq(ui.commands(slider)[3].kind, "focus");
+assertEq(ui.commands(slider)[3].color, 0xFF111827);
+assertEq(ui.commands(slider)[3].size, 2);
+
+assert(ui.pointerMove(sliderRoot, 100, 12));
+assertEq(ui.commands(slider)[2].color, 0xFFF3F4F6);
+assert(ui.pointerDown(sliderRoot, 100, 12));
+assertEq(slider.value, 50);
+assertEq(slideCount, 0);
+assertEq(ui.commands(slider)[2].color, 0xFFD1D5DB);
+assert(ui.pointerDrag(sliderRoot, 146, 12));
+assertEq(slider.value, 75);
+assertEq(slideCount, 1);
+assertEq(lastSlide, 75);
+assertEq(ui.commands(slider)[1].w, 138);
+assertEq(ui.commands(slider)[2].x, 138);
+assert(ui.pointerDrag(sliderRoot, 300, 12));
+assertEq(slider.value, 100);
+assertEq(slideCount, 2);
+assertEq(ui.commands(slider)[1].w, 184);
+assertEq(ui.commands(slider)[2].x, 184);
+assertEq(ui.pointerUp(sliderRoot, 300, 12), false);
+assert(!slider.pressed);
+assert(!slider.dragging);
+assert(!ui.pointerDrag(sliderRoot, 50, 12));
+
+assert(ui.pointerDown(sliderRoot, 0, 12));
+assertEq(slider.value, 0);
+assertEq(slideCount, 3);
+assertEq(ui.pointerUp(sliderRoot, 0, 12), false);
+assertEq(ui.adjustFocused(sliderRoot, 1), true);
+assertEq(slider.value, 1);
+assertEq(ui.adjustFocused(sliderRoot, 5), true);
+assertEq(slider.value, 6);
+assertEq(ui.adjustFocused(sliderRoot, -10), true);
+assertEq(slider.value, 0);
+assertEq(ui.adjustFocused(sliderRoot, -1), false);
+assertEq(ui.activateFocused(sliderRoot), false);
+
+// A step snaps pointer positions and arrow-key adjustments to its grid; the
+// range ends stay reachable even when the maximum is not a multiple of it.
+let stepped = ui.Slider(0, 100, 53, onSlide).withStep(10);
+assertEq(stepped.value, 50);
+let steppedRoot = ui.Window("Step", 200, 24, stepped);
+ui.layout(steppedRoot, 200, 24);
+assertEq(type(ui.focusNext(steppedRoot)), "Slider");
+assertEq(ui.adjustFocused(steppedRoot, 1), true);
+assertEq(stepped.value, 60);
+assertEq(ui.adjustFocused(steppedRoot, 10), true);
+assertEq(stepped.value, 100);
+assertEq(ui.adjustFocused(steppedRoot, 1), false);
+assert(ui.pointerDown(steppedRoot, 146, 12));
+assertEq(stepped.value, 80);
+assertEq(ui.pointerUp(steppedRoot, 146, 12), false);
+
+let styledSlider = ui.Slider(0, 10, 5, (value) => nil)
+  .withStyle(0xFF111111, 0xFF222222, 0xFF333333);
+let styledSliderRoot = ui.Window("Styled slider", 200, 24, styledSlider);
+ui.layout(styledSliderRoot, 200, 24);
+assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
+assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
+assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
+
+// A List selects a row with a click or the arrow keys and reports the index.
+var pickCount = 0;
+var lastPick = -1;
+fn onPick(index) {
+  pickCount = pickCount + 1;
+  lastPick = index;
+}
+let list = ui.List(["Alpha", "Beta", "Gamma"], 1, onPick);
+let listRoot = ui.Window("List", 160, 120, list);
+ui.layout(listRoot, 160, 120);
+assertEq(type(list), "List");
+assertEq(list.selected, 1);
+assertEq(list.measure(160, (text, size) => len(text) * size)[0], 160);
+assertEq(list.measure(160, (text, size) => len(text) * size)[1], 88);
+let listCommands = ui.commands(list);
+assertEq(len(listCommands), 5);
+assertEq(listCommands[0].kind, "rect");
+assertEq(listCommands[0].w, 160);
+assertEq(listCommands[0].h, 120);
+assertEq(listCommands[0].color, 0xFFFFFFFF);
+assertEq(listCommands[1].kind, "text");
+assertEq(listCommands[1].text, "Alpha");
+assertEq(listCommands[1].x, 8);
+assertEq(listCommands[1].y, 27);
+assertEq(listCommands[1].color, 0xFF111827);
+assertEq(listCommands[2].kind, "rect");
+assertEq(listCommands[2].y, 32);
+assertEq(listCommands[2].w, 160);
+assertEq(listCommands[2].h, 24);
+assertEq(listCommands[2].color, 0xFFDBEAFE);
+assertEq(listCommands[3].text, "Beta");
+assertEq(listCommands[3].color, 0xFF1D4ED8);
+assertEq(listCommands[4].text, "Gamma");
+
+assertEq(type(ui.focusNext(listRoot)), "List");
+assert(list.focus);
+assertEq(len(ui.commands(list)), 6);
+assertEq(ui.commands(list)[5].kind, "focus");
+assertEq(ui.commands(list)[5].size, 2);
+
+assert(ui.pointerMove(listRoot, 20, 68));
+assertEq(list.hoverIndex, 2);
+assert(ui.commands(list)[4].kind, "rect");
+assertEq(ui.commands(list)[4].y, 56);
+assertEq(ui.commands(list)[4].color, 0xFFF3F4F6);
+assertEq(ui.commands(list)[5].text, "Gamma");
+
+assert(ui.pointerDown(listRoot, 20, 20));
+assertEq(list.selected, 0);
+assertEq(list.pressed, true);
+assertEq(pickCount, 1);
+assertEq(lastPick, 0);
+assertEq(ui.pointerUp(listRoot, 20, 20), false);
+assert(!list.pressed);
+assertEq(ui.commands(list)[1].color, 0xFFDBEAFE);
+assertEq(ui.commands(list)[2].text, "Alpha");
+assertEq(ui.commands(list)[2].color, 0xFF1D4ED8);
+
+assert(ui.pointerDown(listRoot, 20, 20));
+assertEq(pickCount, 1);
+assertEq(ui.pointerUp(listRoot, 20, 20), false);
+
+assert(ui.pointerDown(listRoot, 20, 68));
+assertEq(list.selected, 2);
+assertEq(pickCount, 2);
+assertEq(lastPick, 2);
+assertEq(ui.pointerUp(listRoot, 20, 68), false);
+assertEq(ui.adjustFocused(listRoot, -1), true);
+assertEq(list.selected, 1);
+assertEq(pickCount, 3);
+assertEq(ui.adjustFocused(listRoot, 1), true);
+assertEq(list.selected, 2);
+assertEq(pickCount, 4);
+assertEq(ui.adjustFocused(listRoot, 1), false);
+assertEq(ui.adjustFocused(listRoot, -5), true);
+assertEq(list.selected, 0);
+assertEq(pickCount, 5);
+assertEq(ui.adjustFocused(listRoot, -1), false);
+assertEq(ui.activateFocused(listRoot), false);
+
+assert(ui.pointerDown(listRoot, 20, 2));
+assertEq(list.selected, 0);
+assertEq(pickCount, 5);
+assertEq(ui.pointerUp(listRoot, 20, 2), false);
+
+let emptyList = ui.List([], -1, onPick);
+assertEq(emptyList.selected, -1);
+let emptyListRoot = ui.Window("Empty list", 160, 60, emptyList);
+ui.layout(emptyListRoot, 160, 60);
+assertEq(emptyList.measure(160, (text, size) => len(text) * size)[1], 16);
+assertEq(type(ui.focusNext(emptyListRoot)), "List");
+assertEq(ui.adjustFocused(emptyListRoot, 1), false);
+assert(ui.pointerDown(emptyListRoot, 20, 20));
+assertEq(emptyList.selected, -1);
+assertEq(ui.pointerUp(emptyListRoot, 20, 20), false);
+
+let styledList = ui.List(["A", "B"], 0, (index) => nil).withRowHeight(32)
+  .withSize(16)
+  .withStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404, 0xFF050505);
+let styledListRoot = ui.Window("Styled list", 160, 100, styledList);
+ui.layout(styledListRoot, 160, 100);
+assertEq(styledList.measure(160, (text, size) => len(text) * size)[1], 80);
+assertEq(ui.commands(styledList)[0].color, 0xFF010101);
+assertEq(ui.commands(styledList)[1].color, 0xFF030303);
+assertEq(ui.commands(styledList)[2].color, 0xFF050505);
+
+// A Scroll clips its viewport and shifts the child by the offset, so hit
+// testing uses the shifted frame. The content is taller than the viewport, so
+// the offset is clamped at both ends.
 let scrollButton = ui.Button("B", () => nil);
 let scroll = ui.Scroll(10,
   ui.Column(0, [
@@ -475,6 +681,25 @@ let noBarRoot = ui.Window("No bar", 80, 40, noBar);
 ui.layout(noBarRoot, 80, 40);
 assert(!noBar.hasScrollbar());
 assertEq(len(ui.commands(noBarRoot)), 4);
+
+// A List inside a Scroll uses content coordinates for hit testing, so a click
+// after a wheel scroll lands on the row under the pointer.
+let longList = ui.List(
+  ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0, onPick);
+let listScroll = ui.Scroll(48, longList);
+let listScrollRoot = ui.Window("List scroll", 160, 48, listScroll);
+ui.layout(listScrollRoot, 160, 48);
+assertEq(listScroll.contentHeight, 256);
+assertEq(listScroll.maxOffset(), 208);
+assertEq(ui.wheel(listScrollRoot, 20, 20, 100), true);
+ui.layout(listScrollRoot, 160, 48);
+assertEq(listScroll.offset, 100);
+assertEq(type(ui.hitTest(listScrollRoot, 20, 20)), "List");
+assert(ui.pointerDown(listScrollRoot, 20, 20));
+assertEq(longList.selected, 4);
+assertEq(lastPick, 4);
+assertEq(pickCount, 6);
+assertEq(ui.pointerUp(listScrollRoot, 20, 20), false);
 
 // An Image is a portable display-list command; the renderer resolves the path.
 let image = ui.Image("logo.png", 20, 10);

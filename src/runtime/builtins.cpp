@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1723,6 +1724,42 @@ void registerBuiltins(Runtime& in) {
     need(in, "$nonNull", args, 1);
     if (args[0].isNil()) in.fail("unexpected nil (non-null assertion '!!' failed)");
     return args[0];
+  });
+  // The async scheduler's idle wait (PHASE 11.2.6c). `$wait(fds, timeoutMs)`
+  // blocks until one of the descriptors is readable or the timeout elapses
+  // (-1 waits without a bound, 0 only polls) and reports whether one became
+  // ready. An empty set makes it a sleep, which is the timer half of the same
+  // call: while the scheduler is parked nothing else can become ready, so
+  // "wait for I/O" and "wait for the clock" are one primitive. The answer is a
+  // bool rather than the ready handles because the drain loop only asks "may I
+  // run again", and a bool keeps the AOT backend from allocating a result
+  // array in the middle of a park. The name is compiler-private -- no program
+  // can spell it -- and the prelude's drain loop is its only caller.
+  in.addNative("$wait", [](Runtime& in, Args args) -> Value {
+    need(in, "$wait", args, 2);
+    if (!args[0].isArray()) {
+      in.fail("$wait() expects an array of file handles");
+    }
+    constexpr std::size_t kMaxWaitDescriptors = 64;
+    const int64_t timeout = wantInt(in, "$wait", args[1], "timeout");
+    const auto& items = args[0].arr().items;
+    if (items.size() > kMaxWaitDescriptors) {
+      in.fail("wait() cannot wait on more than 64 descriptors");
+    }
+    std::vector<int> fds;
+    fds.reserve(items.size());
+    for (const auto& item : items) {
+      fds.push_back(wantFileHandle(in, "$wait", item).address);
+    }
+    // The platform writes one entry per ready descriptor, so the buffer is
+    // sized for the whole set even though the answer only reports whether any
+    // of them became ready.
+    std::vector<int> ready(fds.size() + 1);
+    const int clamped = timeout < 0 ? -1 : static_cast<int>(std::min<int64_t>(timeout, INT_MAX));
+    const int count = in.platform().waitReadable(fds.empty() ? nullptr : fds.data(), fds.size(),
+                                                 clamped, ready.data());
+    if (count < 0) in.fail("wait() needs a file system");
+    return Value(count > 0);
   });
   // Private helper the class desugaring calls to attach a class identity and
   // its method table to the instance map (PHASE 12). Methods live outside
