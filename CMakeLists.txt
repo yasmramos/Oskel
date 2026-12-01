@@ -986,6 +986,20 @@ if(BUILD_TESTING)
     set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
   endif()
 
+  # --- `std.http.client`: the transport half over `std.internal.net` ---
+  # Same hosted requirement and the same C toolchain; the fixture plays both
+  # ends of a loopback connection, so it needs no external server.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_http_client
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_http_client"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_http_client PROPERTIES TIMEOUT 60)
+  endif()
+
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
   # The generated module and the public wrapper compile on every platform; the
   # runtime tests need the development engine linked against SQLite3.
@@ -2462,6 +2476,38 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     endif()
 
+    # `std.http.client` is the public module over the same binding, and it must
+    # inherit the refusal: importing the client has to load `std.internal.net`
+    # and record the requirement, or a destination without a host would emit a
+    # binary the lowerer cannot fill. These three pin that inheritance through
+    # the client module rather than the binding.
+    add_test(NAME oskel.build_http_client_freestanding_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_http_client_freestanding_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_http_client_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_http_client_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    if(WIN32)
+      add_test(NAME oskel.build_http_client_windows_error
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_http_client_windows_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+          "-DOSKEL_BUILD_MODE=hosted"
+          "-DEXPECTED_MESSAGE=std\\.internal\\.net has no Windows binding yet"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    endif()
+
     # `--link-lib` without `--mode hosted`, and a name that is not a library
     # name, are usage errors (exit 64), not silently accepted flags.
     add_test(NAME oskel.build_link_lib_usage_error
@@ -3330,7 +3376,8 @@ if(BUILD_TESTING)
     # `std.internal.net` is a hosted POSIX binding. The Windows VM resolves
     # every `extern "C"` symbol when the module loads, so the fixture cannot
     # even reach its platform guard; the hosted parity test is POSIX-only too.
-    if(name STREQUAL "71_net_sockets" AND WIN32)
+    if((name STREQUAL "71_net_sockets" OR name STREQUAL "72_http_client"
+        OR name STREQUAL "72_http_client_roundtrip") AND WIN32)
       continue()
     endif()
     # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it
@@ -3432,6 +3479,9 @@ if(BUILD_TESTING)
   # register the fixture at all (the POSIX binding is not available there).
   if(NOT WIN32)
     set_tests_properties(oskel.71_net_sockets PROPERTIES TIMEOUT 60)
+    # The round-trip fixture blocks a worker and the main thread on each other
+    # by design; a hang must fail the suite, not stall it.
+    set_tests_properties(oskel.72_http_client_roundtrip PROPERTIES TIMEOUT 60)
   endif()
 
   # --- Script arguments (`args()`) ---
@@ -3497,6 +3547,11 @@ if(BUILD_TESTING)
     # script: the struct-param declaration does not compile. Its coverage is
     # `oskel.build_hosted_callback_struct_param_error`.
     if(name STREQUAL "callback_struct_param")
+      continue()
+    endif()
+    # The limit fixture opens a real loopback socket through `std.internal.net`,
+    # which a Windows VM cannot resolve at all.
+    if(name STREQUAL "http_client_limit" AND WIN32)
       continue()
     endif()
     oskel_add_script_test("oskel.errors.${name}" "${script}")

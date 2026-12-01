@@ -1,0 +1,97 @@
+// std.http.client: the transport half of HTTP over a loopback listener.
+//
+// One process plays both ends, so the fixture needs no thread and no external
+// server. `connect` completes against the listen backlog, and each `recv` finds
+// its bytes already in the kernel buffer: the request is small enough that
+// `send` completes, and the reply is written before the client reads it. The
+// output is only the final line, because descriptors and ephemeral ports differ
+// per run and per engine.
+
+import std.internal.net as net;
+import std.http.client as client;
+import std.http.Request as Request;
+import std.http.Response as Response;
+
+fn checkExchange(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+
+  let request = Request("GET", "/items?limit=2");
+  request.setHeader("Accept", "text/plain");
+  let wire = request.text();
+  assertEq(wire, "GET /items?limit=2 HTTP/1.1\r\nAccept: text/plain\r\n\r\n");
+
+  let opened = client.open("127.0.0.1", server.port);
+  assertEq(opened.error, nil);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd;
+
+  assertEq(client.sendRequest(fd, request), len(wire));
+
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+  assertEq(net.recvExact(peer, len(wire)), wire);
+
+  let reply = Response(200, "{\"ok\":true}");
+  reply.setHeader("Content-Type", "application/json");
+  let replyWire = reply.text();
+  assertEq(net.sendAll(peer, replyWire), len(replyWire));
+  assertEq(net.closeSocket(peer), 0);
+
+  let result = client.readResponse(fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.status, 200);
+  assertEq(result.value.reason, "OK");
+  assertEq(result.value.getHeader("Content-Type"), "application/json");
+  assertEq(result.value.body, "{\"ok\":true}");
+  assertEq(result.value.isSuccess(), true);
+  assertEq(client.close(fd), 0);
+
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+// A reply split across two writes is framed by the close, not by a length the
+// client guessed: the head arrives first and the body after it.
+fn checkSplitReply(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened = client.open("127.0.0.1", server.port);
+  assertEq(opened.fd >= 0, true);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\n";
+  assertEq(net.sendAll(peer, head), len(head));
+  assertEq(net.sendAll(peer, "gone"), 4);
+  assertEq(net.closeSocket(peer), 0);
+
+  let result = client.readResponse(opened.fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.status, 404);
+  assertEq(result.value.reason, "Not Found");
+  assertEq(result.value.body, "gone");
+  assertEq(result.value.isClientError(), true);
+
+  assertEq(client.close(opened.fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+// "The server is not up" is a value, not a panic, and the descriptor it would
+// have used is not leaked. The port is free because its listener was closed.
+fn checkOpenFailure(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let port = server.port;
+  assertEq(net.closeSocket(server.fd), 0);
+
+  let opened = client.open("127.0.0.1", port);
+  assertEq(opened.fd, -1);
+  assertEq(opened.error, "std.http.client.open: cannot connect to 127.0.0.1:" + str(port));
+}
+
+fn main(): void {
+  checkExchange();
+  checkSplitReply();
+  checkOpenFailure();
+  print("http client ok");
+}
+
+main();
