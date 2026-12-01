@@ -1455,7 +1455,13 @@ it as a caveat:
   a diagnostic of its own; and an error inside an imported module is reported
   under the *root* file's name with the module's line and column, so the parser
   clamps a position that falls past the end of the open document instead of
-  dropping it. A third trap is the **unit**: the compiler counts its column in
+  dropping it. The clamp only helps when the module's line is past the root's
+  last one: a *compile* error inside a module carries no marker, so when that
+  line also exists in the root the squiggle lands on an unrelated line and
+  nothing in the extension can tell (a *parse* error does say `in module 'x'`,
+  but in the message, not in the position). Fixing that needs the compiler to
+  emit the module's file name in the header, which is a compiler change, not an
+  extension one. A third trap is the **unit**: the compiler counts its column in
   UTF-8 bytes and a VS Code `Range` counts UTF-16 code units, so the two agree
   only on ASCII — an accent or an emoji earlier in the line moves the squiggle
   off the token by two positions either way. `byteColumnToUtf16` converts
@@ -1472,6 +1478,14 @@ it as a caveat:
 - `check` is async and its callers are event handlers VS Code does not await, so
   every entry point goes through `checkSafely`; otherwise a rejection is visible
   only as an unhandled promise in the extension host log.
+- The wiring is tested, not just the parser. `test/extension.test.js` loads
+  `extension.js` with `test/support/vscode-stub.js` in place of the `vscode`
+  module and drives it against the real compiler (`OSKEL_BINARY`, set by
+  `tests/check_vscode_diagnostics.cmake` from `build/oskel`; those cases skip
+  when it is absent). The stub implements only the surface the extension uses,
+  so a new `vscode` call fails the test instead of passing against an
+  over-general fake. `node --check` alone only ever proved the file parsed —
+  the save race and the swallowed rejection both lived past that point.
 - Keep `package.json` free of a `dependencies` block: the extension ships as
   plain CommonJS.
 
