@@ -39,6 +39,18 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **The declared types travel with the proto (PHASE 7h).** The AOT backend and
+  the JIT consume a `Bytecode`, never the AST, so an annotation the compiler
+  erased was invisible to both: the JIT re-derives types with a dataflow pass
+  and only reaches the leaf `nil`/`bool`/`int` subset, and the AOT backend had
+  no type at all. A proto now carries `paramTypes`/`returnType` as `TypeDesc`
+  (name, nullability, union alternatives) and `.oskc` v4 writes the table, so a
+  backend can specialize on the contract the source declared. The code is
+  unchanged -- the VM ignores the table, so VM/AOT/WASM parity is by
+  construction -- an empty name means "unknown" rather than `any`, and the table
+  is a hint a backend must still prove before specializing. Annotated locals and
+  the first fast paths that consume the table are the next slice (BACKLOG item
+  42).
 - **`std.clib`: the C error surface (PHASE 7f.12).** `errno` is
   `#define errno (*__errno_location ())`, not a symbol, so no `extern "C"`
   declaration can reach it and a binding generator has nothing to emit.
@@ -53,7 +65,7 @@ may change between minor versions.
   libc symbol, and `--mode hosted` links it. `tests/native_build_clib.oskl` runs
   on the VM and as a hosted binary and compares the two byte for byte; the four
   refusals are `build_clib_{freestanding,wasm,macos,windows}_error`. The
-  macOS/Windows modules stay open (BACKLOG §6 item 41).
+  macOS/Windows modules stay open (BACKLOG item 41).
 - **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
   by MSVC carries its thread-local initial data in `.tls`; it now travels in the
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS

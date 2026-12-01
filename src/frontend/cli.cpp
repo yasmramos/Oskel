@@ -696,7 +696,7 @@ std::string socketSupportError(const Target& target, LinkMode mode) {
 // accessor. macOS spells it `__error` and Windows `_errno`, and a declaration of
 // the wrong accessor fails to link even when the program never calls it, so a
 // portable version needs one module per C library rather than three
-// declarations in one (BACKLOG 6 item 41). The module's other symbols are the
+// declarations in one (BACKLOG item 41). The module's other symbols are the
 // plain libc names `memcpy` and `strerror`, which a user binding may also
 // declare, so the requirement is recorded from the import.
 std::string clibSupportError(const Target& target, LinkMode mode) {
@@ -708,11 +708,11 @@ std::string clibSupportError(const Target& target, LinkMode mode) {
   }
   if (target.os == Os::MacOs) {
     return "std.clib is a Linux binding; macOS spells the errno accessor "
-           "'__error' (BACKLOG 6 item 41)";
+           "'__error' (BACKLOG item 41)";
   }
   if (target.os == Os::Windows) {
     return "std.clib is a Linux binding; Windows spells the errno accessor "
-           "'_errno' (BACKLOG 6 item 41)";
+           "'_errno' (BACKLOG item 41)";
   }
   return {};
 }

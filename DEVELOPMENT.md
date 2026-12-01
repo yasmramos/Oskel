@@ -2054,7 +2054,7 @@ binary prints byte for byte what the VM prints).
       (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`).
       `tests/native_build_clib.oskl` runs on the VM and as a hosted Linux
       image and compares the two byte for byte (`oskel.build_clib_hosted`).
-      BACKLOG §6 item 41 keeps the macOS/Windows modules open.
+      BACKLOG item 41 keeps the macOS/Windows modules open.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2416,6 +2416,25 @@ maps, slicing and variadics; `oskel.build_wasm_datetime`,
 imports and the `pcall` trampoline, and `oskel.build_wasm_wasi_host` /
 `oskel.build_wasm_pcall_wasi` run the same modules through the WASI adapter.
 The tests need Node and are skipped where it is absent.
+
+- **7h** (done) — the declared types stop dying in the frontend. AOT and the JIT
+  consume a `Bytecode`, never the AST, so an annotation erased at compile time
+  was invisible to both: the JIT re-derives types with a dataflow pass and only
+  reaches the leaf `nil`/`bool`/`int` subset, and the AOT backend had no type at
+  all. `TypeDesc` (name, nullability, union alternatives) now rides on the proto
+  as `paramTypes`/`returnType` and `.oskc` v4 writes it, so a backend can
+  specialize on the contract the source declared. Three rules make it safe: the
+  code is unchanged (the VM ignores the table, so parity is by construction), an
+  empty name means *unknown*, never `any`, and the table is a **hint** a backend
+  must still prove before specializing — a reassignment or an `any` can break an
+  annotation at a point the checker does not see, and a mis-compiled binary is
+  worse than a slow one. A variadic's last slot is left empty because it holds
+  the packed `array`, not the declared element type.
+  `bytecode_io_test.testDeclaredTypesRoundTrip` pins the four cases (plain,
+  nullable, union, unannotated) and that a round trip preserves them. Annotated
+  *locals* are the next slice: a slot is reused by sibling scopes with different
+  types, so they need scope-aware slots rather than a `slot -> type` map
+  (BACKLOG item 42).
 
 ### PHASE 10 — The project's own linker 🔶 in progress
 

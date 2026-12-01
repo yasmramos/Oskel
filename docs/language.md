@@ -379,6 +379,14 @@ carry an optional type annotation. Annotations are **compile-time metadata**:
 the compiler checks them and then erases them, so the bytecode is identical
 with or without them and the VM never sees a type.
 
+The declared types do not disappear completely, though: the parameter and return
+types of every function travel in a side table of the compiled image
+(`.oskc`) and of the in-memory proto, so the AOT backend and the JIT can
+specialize on the contract the source wrote instead of re-deriving it. That table
+is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
+`any`, and a backend must still prove the value holds the type before it
+specializes. Nothing about the program's behaviour changes.
+
 ```oskel
 let count: int = 5;
 let ratio: float = 0.5f;
@@ -3251,7 +3259,7 @@ The accessor is the Linux one (glibc and musl), and the module is hosted-only:
 macOS and Windows by name. A portable version needs one module per C library,
 because macOS spells the accessor `__error` and Windows `_errno`, and a
 declaration of the wrong one fails to link even when the program never calls it
-(BACKLOG §6 item 41).
+(BACKLOG item 41).
 
 Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
 `buffer`), so the four bytes of the slot move through a `buffer(4)` with

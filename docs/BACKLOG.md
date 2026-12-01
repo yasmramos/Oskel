@@ -489,6 +489,20 @@ a section is a closed item.
     would let the module read the slot in place instead of copying four bytes
     through a `buffer(4)` with `memcpy`.
 
+42. **[P1] The declared types travel with the proto; no backend consumes them
+    yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
+    `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
+    the contract the source declared instead of re-deriving it (the JIT's
+    dataflow pass only reaches the leaf `nil`/`bool`/`int` subset, and the AOT
+    backend had no type at all). Still open: (a) annotated *locals* -- a slot is
+    reused by sibling scopes with different types, so the table needs
+    scope-aware slots, not a `slot -> type` map; (b) the first consumer -- an
+    unboxed prologue for `int`/`double` parameters and a direct call for a proto
+    whose whole signature is scalar; (c) the verification the hint requires (the
+    JIT's dataflow analysis is the reference), so a hint that a reassignment or
+    an `any` invalidates falls back to the generic path instead of mis-compiling.
+    Measured target: `fib` below 15 ms from today's 27.8 ms.
+
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or

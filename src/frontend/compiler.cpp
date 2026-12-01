@@ -4090,6 +4090,18 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
   freeReg();
 }
 
+// The declared type as the proto carries it (PHASE 7h). The annotation is
+// checked and then erased from the code, but the backends only see the proto, so
+// the declared contract travels in the side table instead of dying here.
+static TypeDesc toTypeDesc(const TypeRef& type) {
+  TypeDesc desc;
+  if (!type.isPresent()) return desc;
+  desc.name = type.name;
+  desc.nullable = type.nullable;
+  desc.alternatives = type.alternatives;
+  return desc;
+}
+
 int Compiler::compileFunctionProto(const std::string& name, const std::vector<Param>& params,
                                    const StmtPtr& body, int line, int col,
                                    const TypeRef& returnType, const std::string& ownerClass,
@@ -4124,6 +4136,11 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   // `numParams - 1` or more arguments and the VM binds the last slot to an
   // array of the extras (PHASE 6.5). The parser guarantees it is the last one.
   bc_.variadic = !params.empty() && params.back().variadic;
+  // The declared types travel with the proto (PHASE 7h); see `TypeDesc`.
+  bc_.paramTypes.reserve(params.size());
+  for (const Param& param : params) bc_.paramTypes.push_back(toTypeDesc(param.type));
+  if (bc_.variadic) bc_.paramTypes.back() = TypeDesc{};
+  bc_.returnType = toTypeDesc(returnType);
   currentUpvalueNames_.clear();
   nextReg_ = 0;
   maxReg_ = 0;

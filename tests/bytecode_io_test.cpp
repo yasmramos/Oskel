@@ -88,6 +88,20 @@ bool sameTypeSpec(const ffi::TypeSpec& left, const ffi::TypeSpec& right) {
   return ffi::canonicalTypeSpec(left) == ffi::canonicalTypeSpec(right);
 }
 
+bool sameTypeDesc(const TypeDesc& left, const TypeDesc& right) {
+  return left.name == right.name && left.nullable == right.nullable &&
+         left.alternatives == right.alternatives;
+}
+
+const Bytecode* findProto(const Bytecode& root, const std::string& name) {
+  if (root.name == name) return &root;
+  for (const std::shared_ptr<Bytecode>& child : root.children) {
+    if (!child) continue;
+    if (const Bytecode* found = findProto(*child, name)) return found;
+  }
+  return nullptr;
+}
+
 // A structural comparison. `children` and `externs` recurse, so a difference
 // anywhere in the tree fails the round trip.
 void checkSameChunk(const Bytecode& left, const Bytecode& right,
@@ -138,6 +152,15 @@ void checkSameChunk(const Bytecode& left, const Bytecode& right,
   check(left.nativeFns == right.nativeFns, where + ": nativeFns");
   check(left.nativeUses == right.nativeUses, where + ": nativeUses");
   check(left.usedMethods == right.usedMethods, where + ": usedMethods");
+
+  // The declared types (PHASE 7h) are what a backend specializes on, so a
+  // round trip that dropped them would silently disable every optimization.
+  check(left.paramTypes.size() == right.paramTypes.size(), where + ": param type count");
+  for (std::size_t i = 0; i < left.paramTypes.size(); ++i) {
+    check(sameTypeDesc(left.paramTypes[i], right.paramTypes[i]),
+          where + ": param type " + std::to_string(i));
+  }
+  check(sameTypeDesc(left.returnType, right.returnType), where + ": return type");
 }
 
 Bytecode roundTrip(const Bytecode& chunk) {
@@ -474,10 +497,57 @@ void testNeedsBitsRoundTrip() {
         "a UI program and a plain one must be distinguishable");
 }
 
+void testDeclaredTypesRoundTrip() {
+  // PHASE 7h: the declared parameter and return types travel with the proto so a
+  // backend can specialize on the contract the source wrote. The code is still
+  // identical -- the table is metadata the VM ignores -- but an image that
+  // dropped it would silently disable every optimization that reads it, which is
+  // what this test exists to prevent.
+  const Bytecode chunk = compileToChunk(
+      "fn add(a: int, b: int): int { return a + b; }\n"
+      "fn maybe(s: string?): void { }\n"
+      "fn either(v: int | string): int { return 1; }\n"
+      "fn plain(x) { return x; }\n",
+      "types.oskl");
+
+  const Bytecode* add = findProto(chunk, "add");
+  check(add != nullptr, "the `add` proto must exist");
+  check(add->paramTypes.size() == 2, "`add` must carry both parameter types");
+  check(add->paramTypes[0].name == "int" && !add->paramTypes[0].nullable,
+        "`a: int` must be recorded as a non-nullable int");
+  check(add->paramTypes[1].name == "int", "`b: int` must be recorded");
+  check(add->returnType.name == "int", "`add` must record its int return type");
+
+  const Bytecode* maybe = findProto(chunk, "maybe");
+  check(maybe != nullptr, "the `maybe` proto must exist");
+  check(maybe->paramTypes.size() == 1, "`maybe` must carry its parameter type");
+  check(maybe->paramTypes[0].name == "string" && maybe->paramTypes[0].nullable,
+        "`s: string?` must keep its nullability: a nullable int must not be unboxed");
+  check(maybe->returnType.name == "void", "`maybe` must record its void return type");
+
+  const Bytecode* either = findProto(chunk, "either");
+  check(either != nullptr, "the `either` proto must exist");
+  check(either->paramTypes.size() == 1, "`either` must carry its parameter type");
+  check(either->paramTypes[0].name == "int" &&
+            either->paramTypes[0].alternatives == std::vector<std::string>{"string"},
+        "`v: int | string` must keep its alternatives");
+
+  // No annotation is not `any`: it is "unknown", which a backend must treat as
+  // the generic path instead of assuming a type.
+  const Bytecode* plain = findProto(chunk, "plain");
+  check(plain != nullptr, "the `plain` proto must exist");
+  check(plain->paramTypes.size() == 1 && plain->paramTypes[0].name.empty(),
+        "an unannotated parameter must be recorded as unknown, not as `any`");
+  check(plain->returnType.name.empty(), "an unannotated return must be unknown");
+
+  checkSameChunk(chunk, roundTrip(chunk), "declared types");
+}
+
 } // namespace
 
 int main() {
   testRoundTripPreservesEverything();
+  testDeclaredTypesRoundTrip();
   testRoundTripIsDeterministic();
   testHeaderIsLittleEndianAndFixed();
   testNoFfiNeedsNoCapability();
