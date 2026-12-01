@@ -12,7 +12,7 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` (PHASE 11.2.5b) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation and a cooperative timer | 🔶 same surface (future and task frames are maps built with existing opcodes; no backend change) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6c) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer and descriptor readiness | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
@@ -1598,13 +1598,32 @@ the future map. That closure is created once with the future, so
 `f.cancel == f.cancel` is `true` (a bound array method binds a fresh closure on
 every read instead).
 
-`sleep(ms)` is an `async fn`, not a blocking call: it yields in a loop until
-`clock()` reaches the deadline, so the other ready tasks keep running. There is
-no event loop yet, so the wait itself burns CPU; a timer that does not spin
-needs a host hook, which is a later slice. The wait is bounded by the resolution
-of `clock()`, which is the platform's: Windows counts milliseconds with a tick
+`sleep(ms)` is an `async fn`, not a blocking call: it publishes a deadline and
+yields, so the other ready tasks keep running. The scheduler's drain loop then
+parks the whole process in the host's wait hook until the earliest deadline, so
+a sleeping task costs no CPU: the wait itself is the kernel's, not a spin on
+`clock()`. One hook serves both halves of the wait -- an empty descriptor set is
+the timer, a non-empty one is I/O readiness -- which is what `awaitReady` uses:
+
+```oskel
+let f = fsOpen("data.txt", "r");
+if await awaitReady(f, 1000) {   // false when the timeout elapses first
+  let line = fsRead(f, 4096);
+}
+```
+
+`awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
+reports whether it became ready; `-1` waits without a bound. A regular file is
+always readable, so it returns at once. The wait is bounded by the resolution of
+`clock()`, which is the platform's: Windows counts milliseconds with a tick
 coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
 two short deadlines inside one tick may wake in either order.
+
+A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
+spin on their monotonic clock for the timer and report a descriptor set as a
+runtime error, and a WebAssembly module has neither a host sleep nor
+descriptors, so it keeps the prelude's `clock()` loop -- `docs/BACKLOG.md` §6
+item 32 tracks the per-target bindings.
 
 ```oskel
 async fn ticker(): void {
@@ -2442,25 +2461,26 @@ print(add(2, 3));   // 5
 The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
-sub-register (`eax`..`r15d`), an integer literal, or a memory operand
-`[base+disp]` / `[base-disp]`. The body sees the
+sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
+sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
+literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
 target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slice is straight-line and general-purpose-register only. It supports
-`mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
-(register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
-`push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
-(`eax`..`r15d`) are accepted by those forms and zero-extend their result into
-the 64-bit register; the operands of one instruction must have the same width.
-A 16-bit or 8-bit sub-register (`ax`, `al`), an indexed memory operand
-(`[rax+rbx*8]`), a label or a branch is a compile error with the instruction's
-source position, not a mis-encoded instruction. A floating-point, struct or
-callback parameter/return and a C variadic are rejected at compile time,
-because the body's ABI is the scalar integer path; a `ptr` or `cstring`
-parameter travels as the raw address.
+The first slices are straight-line and general-purpose-register only. They
+support `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/
+`xor`/`cmp` (register or immediate), `shl`/`shr` (imm8 or `cl`), `lea`
+(64/32/16-bit destination), `push`/`pop` (64-bit or 16-bit register),
+`syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
+`out dx, al`, `cpuid` and `rdtsc`. A 32-bit write zero-extends into the 64-bit
+register; a 16-bit or 8-bit write leaves the upper bits alone. The operands of
+one instruction must have the same width. The high-byte registers (`ah`, `ch`,
+`dh`, `bh`), an indexed memory operand (`[rax+rbx*8]`), a label or a branch is
+a compile error with the instruction's source position, not a mis-encoded
+instruction. A floating-point, struct or callback parameter/return and a C
+variadic are rejected at compile time, because the body's ABI is the scalar
+integer path; a `ptr` or `cstring` parameter travels as the raw address.
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
@@ -4132,7 +4152,8 @@ POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
 `oskel build --mode hosted` links them through the host C library. Freestanding,
 WebAssembly and Windows are not supported yet; importing the module there is a
 hosted-only program. The text parser stays in `std.net`, so the two modules do
-not duplicate the IPv4 grammar.
+not duplicate the IPv4 grammar. `ipv4Address` emits the Linux layout, or the
+BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
 
 | Function | Description |
 | --- | --- |
@@ -4766,8 +4787,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a clipped vertical `Scroll` and an `Image` widget, all plain Oskel over the
-  portable primitive surface. Skia renders it through
+  a selectable `List`, a clipped vertical `Scroll` and an `Image` widget, all
+  plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, and recreates its frame target on resize. Selection/clipboard/IME

@@ -22,6 +22,20 @@ std::string at(const AsmFunction& fn, const AsmInstruction& instruction) {
 
 enum class RegWidth { Qword, Dword, Word, Byte };
 
+OperandSize operandSize(RegWidth width) {
+  switch (width) {
+    case RegWidth::Qword:
+      return OperandSize::Qword;
+    case RegWidth::Dword:
+      return OperandSize::Dword;
+    case RegWidth::Word:
+      return OperandSize::Word;
+    case RegWidth::Byte:
+      return OperandSize::Byte;
+  }
+  return OperandSize::Qword;
+}
+
 struct AsmRegister {
   X64Reg reg;
   RegWidth width;
@@ -65,16 +79,14 @@ AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instructi
   };
   auto found = kRegisters.find(name);
   if (found == kRegisters.end()) {
+    if (name == "ah" || name == "ch" || name == "dh" || name == "bh") {
+      reject(fn, instruction,
+             "high-byte register '" + name +
+                 "' is not supported; use al/cl/dl/bl or the REX forms spl/bpl/sil/dil");
+    }
     reject(fn, instruction,
            "unknown register '" + name +
-               "' (this slice accepts the 64-bit names rax..r15 and the 32-bit names "
-               "eax..r15d)");
-  }
-  if (found->second.width != RegWidth::Qword && found->second.width != RegWidth::Dword) {
-    reject(fn, instruction,
-           "register '" + name +
-               "' is a 16-bit or 8-bit sub-register; this slice supports 32-bit and "
-               "64-bit operands only");
+               "' (the assembler accepts rax..r15, eax..r15d, ax..r15w and al..r15b)");
   }
   return found->second;
 }
@@ -129,6 +141,28 @@ std::int32_t immediate32Bits(const AsmFunction& fn, const AsmInstruction& instru
   return static_cast<std::int32_t>(value);
 }
 
+std::int64_t immediate16Bits(const AsmFunction& fn, const AsmInstruction& instruction,
+                             std::size_t index) {
+  const std::int64_t value = immediateOperand(fn, instruction, index);
+  if (value < std::numeric_limits<std::int16_t>::min() ||
+      value > std::numeric_limits<std::uint16_t>::max()) {
+    reject(fn, instruction,
+           "immediate " + std::to_string(value) + " does not fit in a 16-bit field");
+  }
+  return value;
+}
+
+std::int64_t immediate8Bits(const AsmFunction& fn, const AsmInstruction& instruction,
+                            std::size_t index) {
+  const std::int64_t value = immediateOperand(fn, instruction, index);
+  if (value < std::numeric_limits<std::int8_t>::min() ||
+      value > std::numeric_limits<std::uint8_t>::max()) {
+    reject(fn, instruction,
+           "immediate " + std::to_string(value) + " does not fit in an 8-bit field");
+  }
+  return value;
+}
+
 bool isFrameRegister(X64Reg reg) { return reg == X64Reg::Rbp || reg == X64Reg::Rsp; }
 
 void rejectFrameWrite(const AsmFunction& fn, const AsmInstruction& instruction, AsmRegister dst) {
@@ -147,7 +181,7 @@ void memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction, std
   const AsmRegister baseReg = parseRegister(fn, instruction, operand.base);
   if (baseReg.width != RegWidth::Qword) {
     reject(fn, instruction,
-           "a memory operand's base must be a 64-bit register; 32-bit addressing is not "
+           "a memory operand's base must be a 64-bit register; narrower addressing is not "
            "encodable in 64-bit mode");
   }
   base = baseReg.reg;
@@ -172,40 +206,32 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     if (target.width != source.width) {
       reject(fn, instruction, "'mov' operands must have the same width");
     }
-    if (target.width == RegWidth::Qword) {
-      cg.movReg(target.reg, source.reg);
-    } else {
-      cg.movReg32(target.reg, source.reg);
-    }
+    cg.movRegSized(target.reg, source.reg, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Immediate) {
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
-    if (target.width == RegWidth::Qword) {
-      cg.movImm(target.reg, src.imm);
-    } else {
-      cg.movImm32(target.reg, immediate32Bits(fn, instruction, 1));
+    std::int64_t value = src.imm;
+    if (target.width == RegWidth::Dword) {
+      value = immediate32Bits(fn, instruction, 1);
+    } else if (target.width == RegWidth::Word) {
+      value = immediate16Bits(fn, instruction, 1);
+    } else if (target.width == RegWidth::Byte) {
+      value = immediate8Bits(fn, instruction, 1);
     }
+    cg.movImmSized(target.reg, value, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Memory) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 1, base, disp);
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
-    if (target.width == RegWidth::Qword) {
-      cg.movFromMem(target.reg, base, disp);
-    } else {
-      cg.movFromMem32(target.reg, base, disp);
-    }
+    cg.movFromMemSized(target.reg, base, disp, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 0, base, disp);
     const AsmRegister source = parseRegister(fn, instruction, src.name);
-    if (source.width == RegWidth::Qword) {
-      cg.movToMem(base, disp, source.reg);
-    } else {
-      cg.movToMem32(base, disp, source.reg);
-    }
+    cg.movToMemSized(base, disp, source.reg, operandSize(source.width));
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Immediate) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
@@ -236,40 +262,19 @@ void emitAlu(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     if (dst.width != rhs.width) {
       reject(fn, instruction, "'" + op + "' operands must have the same width");
     }
-    if (dst.width == RegWidth::Dword) {
-      cg.aluReg32(aluOp(op), dst.reg, rhs.reg);
-    } else if (op == "add") {
-      cg.addReg(dst.reg, rhs.reg);
-    } else if (op == "sub") {
-      cg.subReg(dst.reg, rhs.reg);
-    } else if (op == "and") {
-      cg.andReg(dst.reg, rhs.reg);
-    } else if (op == "or") {
-      cg.orReg(dst.reg, rhs.reg);
-    } else if (op == "xor") {
-      cg.xorReg(dst.reg, rhs.reg);
-    } else if (op == "cmp") {
-      cg.cmpReg(dst.reg, rhs.reg);
-    }
+    cg.aluRegSized(aluOp(op), dst.reg, rhs.reg, operandSize(dst.width));
   } else if (src.kind == AsmOperand::Kind::Immediate) {
-    if (dst.width == RegWidth::Dword) {
-      cg.aluImm32(aluOp(op), dst.reg, immediate32Bits(fn, instruction, 1));
-      return;
+    std::int64_t value = 0;
+    if (dst.width == RegWidth::Qword) {
+      value = immediate32(fn, instruction, 1);
+    } else if (dst.width == RegWidth::Dword) {
+      value = immediate32Bits(fn, instruction, 1);
+    } else if (dst.width == RegWidth::Word) {
+      value = immediate16Bits(fn, instruction, 1);
+    } else {
+      value = immediate8Bits(fn, instruction, 1);
     }
-    const std::int32_t value = immediate32(fn, instruction, 1);
-    if (op == "add") {
-      cg.addImm32(dst.reg, value);
-    } else if (op == "sub") {
-      cg.subRegImm32(dst.reg, value);
-    } else if (op == "and") {
-      cg.andImm32(dst.reg, value);
-    } else if (op == "or") {
-      cg.orImm32(dst.reg, value);
-    } else if (op == "xor") {
-      cg.xorImm32(dst.reg, value);
-    } else if (op == "cmp") {
-      cg.cmpImm32(dst.reg, value);
-    }
+    cg.aluImmSized(aluOp(op), dst.reg, value, operandSize(dst.width));
   } else {
     reject(fn, instruction,
            "the second operand of '" + op + "' must be a register or an immediate");
@@ -286,13 +291,7 @@ void emitShift(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruc
     if (src.name != "cl") {
       reject(fn, instruction, "a variable shift must use 'cl' as the count");
     }
-    if (dst.width == RegWidth::Dword) {
-      cg.shift32(dst.reg, left, true, 0);
-    } else if (left) {
-      cg.shlCl(dst.reg);
-    } else {
-      cg.shrCl(dst.reg);
-    }
+    cg.shiftSized(dst.reg, left, true, 0, operandSize(dst.width));
     return;
   }
   if (src.kind != AsmOperand::Kind::Immediate) {
@@ -301,13 +300,7 @@ void emitShift(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruc
   if (src.imm < 0 || src.imm > 255) {
     reject(fn, instruction, "the shift count must fit in an unsigned byte");
   }
-  if (dst.width == RegWidth::Dword) {
-    cg.shift32(dst.reg, left, false, static_cast<std::uint8_t>(src.imm));
-  } else if (left) {
-    cg.shlImm8(dst.reg, static_cast<std::uint8_t>(src.imm));
-  } else {
-    cg.shrImm8(dst.reg, static_cast<std::uint8_t>(src.imm));
-  }
+  cg.shiftSized(dst.reg, left, false, static_cast<std::uint8_t>(src.imm), operandSize(dst.width));
 }
 
 void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction) {
@@ -324,24 +317,26 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 1, base, disp);
-    if (dst.width == RegWidth::Qword) {
-      cg.leaMem(dst.reg, base, disp);
-    } else {
-      cg.leaMem32(dst.reg, base, disp);
+    if (dst.width == RegWidth::Byte) {
+      reject(fn, instruction, "'lea' has no 8-bit form");
     }
+    cg.leaMemSized(dst.reg, base, disp, operandSize(dst.width));
     return;
   }
   if (op == "push" || op == "pop") {
     requireOperands(fn, instruction, 1);
     const AsmRegister reg = registerOperand(fn, instruction, 0);
-    if (reg.width != RegWidth::Qword) {
-      reject(fn, instruction, "'" + op + "' requires a 64-bit register in long mode");
+    if (reg.width == RegWidth::Dword || reg.width == RegWidth::Byte) {
+      reject(fn, instruction,
+             "'" + op +
+                 "' accepts a 64-bit or a 16-bit register; long mode has no 32-bit "
+                 "or byte form");
     }
     if (op == "push") {
-      cg.push(reg.reg);
+      cg.pushSized(reg.reg, operandSize(reg.width));
     } else {
       rejectFrameWrite(fn, instruction, reg);
-      cg.pop(reg.reg);
+      cg.popSized(reg.reg, operandSize(reg.width));
     }
     return;
   }

@@ -13,11 +13,14 @@
 // the AOT backend uses, so the assembly shares the emitter's encoding rules and
 // label fixups.
 //
-// The first slice is deliberately straight-line and GPR-only: no labels,
-// branches, 16/8-bit sub-registers or SSE. A form outside that surface is a
+// The first slices are deliberately straight-line and GPR-only: no labels,
+// branches, high-byte registers or SSE. A form outside that surface is a
 // `LoweringError` with the instruction's source position, never a silently
-// mis-encoded instruction. The 32-bit sub-registers (`eax`..`r15d`) are
-// supported; a write to one zero-extends into the 64-bit register.
+// mis-encoded instruction. The 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`)
+// and low-byte (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) sub-registers are
+// supported; a 32-bit write zero-extends into the 64-bit register, a 16/8-bit
+// write leaves the upper bits alone. The high-byte forms cannot coexist with
+// a REX prefix, so `ah`/`ch`/`dh`/`bh` are rejected by name.
 
 namespace native_asm {
 

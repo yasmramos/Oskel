@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -21,6 +23,7 @@
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -340,5 +343,71 @@ std::uint64_t PlatformPosix::physicalMemory() const {
   long pageSize = ::sysconf(_SC_PAGE_SIZE);
   if (pages <= 0 || pageSize <= 0) return 0;
   return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageSize);
+#endif
+}
+
+// Blocks until one of `fds` is readable or `timeoutMs` elapses. POSIX uses
+// `poll`; Windows has no poll, so it maps each descriptor to its CRT handle and
+// waits on the set with `WaitForMultipleObjects`, which caps the set at
+// MAXIMUM_WAIT_OBJECTS. A regular file is always ready in both worlds, so the
+// interesting descriptors are the ones a pipe, a socket or a terminal backs.
+int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs, int* ready) {
+  if (count == 0) {
+    if (timeoutMs > 0) {
+#ifdef _WIN32
+      ::Sleep(static_cast<DWORD>(timeoutMs));
+#else
+      struct timespec pause;
+      pause.tv_sec = timeoutMs / 1000;
+      pause.tv_nsec = static_cast<long>(timeoutMs % 1000) * 1000000L;
+      ::nanosleep(&pause, nullptr);
+#endif
+    }
+    return 0;
+  }
+
+#ifdef _WIN32
+  // A disk handle is always readable and `WaitForMultipleObjects` refuses one,
+  // so the regular files are answered here and only the waitable handles (a
+  // pipe, a console, an event) reach the wait. A socket would need `WSAPoll`;
+  // the socket bindings are hosted POSIX only today (BACKLOG §6 item 40).
+  HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+  int handleFds[MAXIMUM_WAIT_OBJECTS];
+  std::size_t waiting = 0;
+  int readyCount = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const intptr_t raw = ::_get_osfhandle(fds[i]);
+    if (raw == -1) return -1;
+    HANDLE handle = reinterpret_cast<HANDLE>(raw);
+    if (::GetFileType(handle) == FILE_TYPE_DISK) {
+      ready[readyCount++] = fds[i];
+      continue;
+    }
+    if (waiting >= MAXIMUM_WAIT_OBJECTS) return -1;
+    handles[waiting] = handle;
+    handleFds[waiting] = fds[i];
+    ++waiting;
+  }
+  if (waiting == 0) return readyCount;
+  const DWORD wait = timeoutMs < 0 ? INFINITE : static_cast<DWORD>(timeoutMs);
+  const DWORD result = ::WaitForMultipleObjects(static_cast<DWORD>(waiting), handles, FALSE, wait);
+  if (result < WAIT_OBJECT_0 || result >= WAIT_OBJECT_0 + waiting) return readyCount;
+  ready[readyCount++] = handleFds[result - WAIT_OBJECT_0];
+  return readyCount;
+#else
+  std::vector<struct pollfd> set(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    set[i].fd = fds[i];
+    set[i].events = POLLIN;
+    set[i].revents = 0;
+  }
+  if (::poll(set.data(), static_cast<nfds_t>(count), timeoutMs) <= 0) return 0;
+  int readyCount = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    // POLLHUP/POLLERR report a closed peer, which a read observes as end of
+    // input rather than as an error, so both count as "readable".
+    if (set[i].revents & (POLLIN | POLLHUP | POLLERR)) ready[readyCount++] = fds[i];
+  }
+  return readyCount;
 #endif
 }

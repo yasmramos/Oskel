@@ -108,6 +108,37 @@ _ = ui.pointerUp(sliderRoot, 60, 12);
 sliderCanvas.close();
 sliderSurface.close();
 
+// A List paints each row and gives the selected row its own background; a
+// click moves the selection to the row under the pointer.
+let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index) => nil);
+let listRoot = ui.Window("List", 120, 100, list);
+ui.layout(listRoot, 120, 100);
+let listSurface = skia.Surfaces.raster(120, 100);
+let listCanvas = listSurface.getCanvas();
+skia_ui.render(ui.commands(listRoot), listCanvas);
+let listImage = listSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(listImage, 100, 20), 0xFFFFFFFF);
+assertEq(skia.imagePixel(listImage, 100, 40), 0xFFDBEAFE);
+assertEq(skia.imagePixel(listImage, 100, 68), 0xFFFFFFFF);
+listImage.close();
+
+_ = ui.pointerMove(listRoot, 100, 68);
+skia_ui.render(ui.commands(listRoot), listCanvas);
+let hoverListImage = listSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(hoverListImage, 100, 68), 0xFFF3F4F6);
+hoverListImage.close();
+
+_ = ui.pointerDown(listRoot, 100, 20);
+skia_ui.render(ui.commands(listRoot), listCanvas);
+let selectedListImage = listSurface.makeImageSnapshot();
+assertEq(list.selected, 0);
+assertEq(skia.imagePixel(selectedListImage, 100, 20), 0xFFDBEAFE);
+assertEq(skia.imagePixel(selectedListImage, 100, 40), 0xFFFFFFFF);
+selectedListImage.close();
+_ = ui.pointerUp(listRoot, 100, 20);
+listCanvas.close();
+listSurface.close();
+
 // An image command decodes the file once and scales it into its box.
 let directImage = skia.Images.load("pixel.png");
 assert(directImage.valid());
