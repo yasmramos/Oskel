@@ -1600,6 +1600,24 @@ and a feature that works only in AOT is a bug. Concretely:
   so the two compose instead of one growing the other's tables. The fixture
   (`tests/native_build_net.oskl`) rides the `std_module` foreach in
   `CMakeLists.txt`, which registers it for AOT and WebAssembly in one place.
+- `std.http` is the HTTP/1.1 *message* surface: `Request`/`Response` classes
+  (`std/http/Request.oskl`, `std/http/Response.oskl`), `message` (parsing),
+  `status` (reason phrases and the class predicates), `headers` (the
+  case-insensitive `{name, value}` list the classes store) and `target` (the
+  four request-target forms of RFC 9112 §3.2), with `std/http.oskl` the facade.
+  The target classification lives in `target.oskl` because both the builder and
+  the parser need it: the builder panics with the message the parser returns as
+  `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
+  never leak a panic out of a `try` call. `text()` frames the body it carries --
+  it adds `Content-Length` when the block declares neither it nor
+  `Transfer-Encoding` -- so a message that arrived without framing gains one
+  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  authority is bracketed even without a port (`Host: [::1]`), which is why
+  `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
+  brackets only the form carrying a port). Like `std.net` it opens no socket,
+  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  (`tests/native_build_http.oskl`) is registered through the same `std_module`
+  foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

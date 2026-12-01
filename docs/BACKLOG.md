@@ -410,8 +410,10 @@ a section is a closed item.
     `recv`/`close`, plus Winsock initialisation on Windows), which is hosted
     only: freestanding and WebAssembly would have to reject it with a dedicated
     message, and arm64 macOS is a separate ABI case. DNS adds `getaddrinfo` and
-    a resolver; HTTP adds a request/response parser; TLS adds a crypto library
-    the project does not vendor. None of it can be tested deterministically
+    a resolver; TLS adds a crypto library the project does not vendor. The HTTP
+    *message* half landed as `std.http` (request/response classes, the wire form
+    and a parser), which is pure Oskel and runs on all three engines; what is
+    left here is the transport that carries a message. None of it can be tested deterministically
     against the real network in CI either -- the fixture would have to spin up a
     loopback server, which is a harness of its own. When this lands it should be
     a `std.internal.net` binding (like `std.internal.sdl`) with the platform

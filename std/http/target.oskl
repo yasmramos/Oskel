@@ -1,0 +1,89 @@
+// Standard library: the request-target forms of RFC 9112 §3.2.
+//
+// `std.http.Request` and `std.http.message` both have to turn the text a caller
+// gives them into the target of a request line plus the authority the message
+// connects to. That decision lives here once, so the builder raises the same
+// error text the parser reports as a value.
+//
+// The four forms:
+//
+//   absolute-form   "https://example.com/a?b"  -> target "/a?b", host, port
+//   origin-form     "/a?b"                    -> target "/a?b"
+//   asterisk-form   "*"                       -> target "*"
+//   authority-form  "example.com:443"         -> target "example.com:443", host, port
+//
+// This is plain Oskel over strings, `std.url` and `std.net`, so the VM,
+// `oskel build` and WebAssembly agree.
+
+import std.url as _url;
+
+// Classifies `url` without raising. The result is
+// `{ok, scheme, host, port, target, error}`: `scheme`, `host` and `port` are
+// nil for the forms that carry no authority, and `target` is the request-target
+// text a request line needs.
+fn classify(url) {
+  if (type(url) != "string") {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+      error: "std.http: expected a URL or a request-target string, got '" + str(url) + "'"};
+  }
+  if (url == "") {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+      error: "std.http: expected a URL or a request-target string, got an empty string"};
+  }
+  if (url == "*") {
+    return {ok: true, scheme: nil, host: nil, port: nil, target: "*", error: nil};
+  }
+  if (url[0] == "/") {
+    return {ok: true, scheme: nil, host: nil, port: nil, target: url, error: nil};
+  }
+  let authority = _authority(url);
+  if (authority.ok) {
+    return authority;
+  }
+  return _absolute(url);
+}
+
+// The authority-form (`host:port`, which is what `CONNECT` sends), or
+// `{ok: false, ...}` when `url` is not one.
+fn _authority(url) {
+  let parsed = _url.tryParse("//" + url);
+  if (!parsed.ok) {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
+  }
+  let u = parsed.value;
+  if (u.host == nil || str(u.host) == "" || u.user != nil || u.port == nil ||
+      str(u.path) != "" || u.query != nil || u.fragment != nil) {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
+  }
+  return {ok: true, scheme: nil, host: u.host, port: u.port, target: url, error: nil};
+}
+
+// The absolute-form, or the error that names every form this module accepts.
+fn _absolute(url) {
+  let parsed = _url.tryParse(url);
+  if (!parsed.ok) {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: parsed.error};
+  }
+  let u = parsed.value;
+  if (u.scheme == nil) {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+      error: "std.http: expected an absolute URL, an origin-form target ('/path'), '*' " +
+        "or an authority ('host:port'), got '" + url + "'"};
+  }
+  if (u.fragment != nil) {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+      error: "std.http: a request-target cannot carry a fragment, got '" + url + "'"};
+  }
+  if (u.host == nil || str(u.host) == "") {
+    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+      error: "std.http: '" + url + "' has no host"};
+  }
+  var target = str(u.path);
+  if (u.query != nil) {
+    target = target + "?" + str(u.query);
+  }
+  if (target == "") {
+    target = "/";
+  }
+  return {ok: true, scheme: u.scheme, host: u.host, port: u.port, target: target, error: nil};
+}

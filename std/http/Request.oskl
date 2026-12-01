@@ -1,0 +1,129 @@
+// `std.http.Request` is a class module: one file, one public class. The
+// PascalCase file name is what makes `import std.http.Request;` bind the class
+// itself instead of the module table (docs/language.md §18.6).
+//
+// An HTTP/1.1 request message. The URL is classified once, so `host`, `port`
+// and `target` are ready for the request line and the `Host` field:
+//
+//   let r = Request("GET", "https://api.example.com/v1/items?limit=2");
+//   r.setHeader("Accept", "application/json");
+//   r.text()
+//
+// `text()` is the wire form: the request line, the header block with `Host` and
+// `Content-Length` added when the message has no explicit one, and the body. It
+// never rewrites a field the caller set -- an explicit `Host` or
+// `Content-Length` is left exactly as it is.
+import std.http.headers as _headers;
+import std.http.target as _target;
+import std.net as _net;
+
+class Request {
+  method: string;
+  scheme: string?;
+  host: string?;
+  port: int?;
+  target: string;
+  version: string;
+  headers: array;
+  body: string;
+
+  // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
+  // authority (`host:port`, the form `CONNECT` sends). A malformed one is
+  // rejected with the message `std.http.parseRequest` would report.
+  fn init(method, url) {
+    if (!_headers.isValidName(method)) {
+      panic("std.http.Request: '" + str(method) + "' is not a valid method");
+    }
+    let classified = _target.classify(url);
+    if (!classified.ok) {
+      panic(classified.error);
+    }
+    self.method = method;
+    self.scheme = classified.scheme;
+    self.host = classified.host;
+    self.port = classified.port;
+    self.target = classified.target;
+    self.version = "HTTP/1.1";
+    self.headers = [];
+    self.body = "";
+  }
+
+  fn setMethod(method) {
+    if (!_headers.isValidName(method)) {
+      panic("std.http.Request: '" + str(method) + "' is not a valid method");
+    }
+    self.method = method;
+  }
+
+  // True when the message carries an authority to send a `Host` field for.
+  fn hasAuthority() {
+    return self.host != nil && str(self.host) != "";
+  }
+
+  // `host:port` text of the authority, with the port only when the URL carried
+  // one. An IPv6 address is always bracketed, port or not: a `Host` field has
+  // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
+  // port.
+  fn authority() {
+    if (!self.hasAuthority()) {
+      return nil;
+    }
+    var host = str(self.host);
+    if (host[0] == "[" && host[len(host) - 1] == "]") {
+      host = host[1:len(host) - 1];
+    }
+    if (self.port == nil) {
+      if (_net.isIPv6(host)) {
+        return "[" + host + "]";
+      }
+      return host;
+    }
+    return _net.joinHostPort(host, self.port);
+  }
+
+  fn setHeader(name, value) {
+    _headers.set(self.headers, name, value);
+  }
+
+  // Appends `name: value` even when the name is already there, for a
+  // repeatable field.
+  fn addHeader(name, value) {
+    _headers.append(self.headers, name, value);
+  }
+
+  fn getHeader(name) {
+    return _headers.get(self.headers, name);
+  }
+
+  fn getAllHeaders(name) {
+    return _headers.getAll(self.headers, name);
+  }
+
+  fn hasHeader(name) {
+    return _headers.has(self.headers, name);
+  }
+
+  fn removeHeader(name) {
+    return _headers.remove(self.headers, name);
+  }
+
+  fn headerNames() {
+    return _headers.names(self.headers);
+  }
+
+  // The wire text of the message. `Host` is added from the URL when the header
+  // block has none, and `Content-Length` from the body's byte length when the
+  // message declares neither `Content-Length` nor `Transfer-Encoding`.
+  fn text() {
+    var out = self.method + " " + self.target + " " + self.version + "\r\n";
+    if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {
+      out = out + "Host: " + self.authority() + "\r\n";
+    }
+    out = out + _headers.text(self.headers);
+    if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
+        !_headers.has(self.headers, "Transfer-Encoding")) {
+      out = out + "Content-Length: " + str(len(self.body)) + "\r\n";
+    }
+    return out + "\r\n" + self.body;
+  }
+}
