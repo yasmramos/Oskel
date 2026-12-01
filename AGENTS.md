@@ -101,6 +101,17 @@ it as a caveat:
   but cannot select its internal cases, which exist only at run time. Do not mix
   `run` with `@Test` in one file; `tests/run_oskelp_case.cmake` covers both
   engines.
+- `oskelp bench [<filter>]` runs every `benches/**/*.oskl` as an ordinary whole
+  program and reports the best wall-clock time of `--iterations` runs (default
+  one). There is deliberately no `@Bench` annotation and no harness API: the
+  compiler stays minimal, the harness times the process, and a benchmark that
+  needs a tighter measurement uses `clock()` itself. `--native` compiles once
+  into `target/benches/` and times the binary; the filter is the same
+  case-sensitive path substring as `test`; a non-zero benchmark exits `101`
+  after the remaining files run. At a virtual workspace root it covers every
+  member, and `--package` narrows it. `tests/run_oskelp_case.cmake` covers the
+  filter, the iteration count, the failure path, the native path and the
+  workspace.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -440,6 +451,24 @@ it as a caveat:
   plus the shapes around the fusion (a receiver that is an expression, a call in
   a branch or a loop condition, a nested call in the argument list, a class
   method reached through a map) and compares all three engines byte for byte.
+- The emitted code is a **threaded interpreter unless a fast path is inlined**:
+  `ADD`, the comparisons, `GETGLOBAL` and the branch condition were each a
+  `call` into a helper that re-dispatched on the operand tags, so a `while` loop
+  spent six calls per iteration. They are now inline for the common case
+  (`emitIntArith`/`emitIntCompare` in `src/frontend/native/lower.cpp`, the
+  global slot read as two loads off `r15`, the truthiness rule in three
+  compares) with the helper kept as the slow path. Two rules keep it correct:
+  **the tag checks run before anything is written**, so a pair that is not
+  `int`/`int` reaches the helper with its operands untouched (floats, string
+  and array concatenation, the mixed promotion and the operand-type message
+  all live there), and **the inline body must be the helper's own arithmetic**
+  -- the int path wraps, so `add`/`sub`/`imul` are exact, and the compare is
+  signed. `tests/native_build_int_fast_path.oskl` pins both halves against the
+  VM; a new inline path gets a line there rather than a green `fib` only.
+  Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
+  The remaining gap is the call itself (`oskel_call` plus the argument window
+  copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -521,6 +550,12 @@ it as a caveat:
   matched to the VM's but cannot go in that fixture: a raised runtime error is
   not a value, so `try`/`catch` does not capture it and `build_binary.cmake`
   requires exit 0 from both engines.
+- A `str` passed as a `cstring`/`ptr` is copied into a per-call buffer, so a C
+  callee that writes through the pointer cannot mutate the Oskel string; the
+  AOT thunk already materialises the same copy in the arena. The copy also
+  covers a `cstring` field of a by-value struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the two engines.
 - The development engine's FFI no longer links a host FFI library. A fixed
   scalar signature (and a register struct on System V) is a compile-time thunk;
   a C variadic, a class-MEMORY struct and a callback use an x86-64 descriptor or
@@ -1251,6 +1286,25 @@ it as a caveat:
   `async_spawn_non_future`, `async_await_nested_fn`).
 
 
+## Inline assembly (`asm fn`, PHASE 13)
+
+- The x86-64 assembler accepts the 64-bit GPRs and the 32-bit sub-registers
+  (`eax`..`r15d`); a 16-bit or 8-bit spelling (`ax`, `al`, `dx`) is rejected by
+  name, not silently encoded at a different width. A 32-bit write zero-extends
+  into its 64-bit register, and the two register operands of one instruction
+  must have the same width. `push`/`pop` stay 64-bit in long mode.
+- In `89 /r` the **reg field is the source** and **rm is the destination**, so
+  REX.R extends the source and REX.B the destination. `movReg32` had them
+  swapped (`REX.R` for the destination), which only surfaced with `r8d`-`r15d`;
+  `add32Ext` in `tests/native_build_asm.oskl` is the regression. The other
+  hand-written 32-bit encoders (`movToMem32`, `movFromMem32`, `aluReg32`,
+  `aluImm32`, `shift32`) already had the fields right.
+- A memory operand's base must be a 64-bit register: 32-bit addressing does not
+  exist in 64-bit mode, so `[eax]` is a clear lowering error.
+- `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
+  builds the same 32-bit forms on every host without calling them, and
+  `tests/asm_16bit.oskl` / `tests/asm_frame32.oskl` pin the rejection paths.
+
 ## The VS Code extension
 
 - `editors/vscode` holds a dependency-free extension (language id, TextMate
@@ -1555,9 +1609,10 @@ it as a caveat:
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
-  `--native` is given, and `oskelp test [<filter>]` runs
+  `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
-  and exits 101 when one fails. `tests/run_oskelp_case.cmake` drives the real
+  and exits 101 when one fails, and `oskelp bench [<filter>]` times
+  `benches/**/*.oskl` the same way. `tests/run_oskelp_case.cmake` drives the real
   binary through the whole workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
@@ -1630,6 +1685,24 @@ and a feature that works only in AOT is a bug. Concretely:
   so the two compose instead of one growing the other's tables. The fixture
   (`tests/native_build_net.oskl`) rides the `std_module` foreach in
   `CMakeLists.txt`, which registers it for AOT and WebAssembly in one place.
+- `std.http` is the HTTP/1.1 *message* surface: `Request`/`Response` classes
+  (`std/http/Request.oskl`, `std/http/Response.oskl`), `message` (parsing),
+  `status` (reason phrases and the class predicates), `headers` (the
+  case-insensitive `{name, value}` list the classes store) and `target` (the
+  four request-target forms of RFC 9112 §3.2), with `std/http.oskl` the facade.
+  The target classification lives in `target.oskl` because both the builder and
+  the parser need it: the builder panics with the message the parser returns as
+  `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
+  never leak a panic out of a `try` call. `text()` frames the body it carries --
+  it adds `Content-Length` when the block declares neither it nor
+  `Transfer-Encoding` -- so a message that arrived without framing gains one
+  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  authority is bracketed even without a port (`Host: [::1]`), which is why
+  `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
+  brackets only the form carrying a port). Like `std.net` it opens no socket,
+  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  (`tests/native_build_http.oskl`) is registered through the same `std_module`
+  foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

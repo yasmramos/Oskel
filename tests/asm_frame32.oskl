@@ -1,0 +1,7 @@
+// A 32-bit write to `esp` zero-extends into `rsp`, so it is still a frame
+// write and must be rejected like the 64-bit spelling.
+asm fn bad(): int64 {
+    mov esp, eax;
+}
+
+print(bad());

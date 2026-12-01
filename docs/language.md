@@ -462,10 +462,12 @@ is not implicit. The integer family (`int`, the fixed-width types, `uint`,
 `size_t`) is mutually assignable at compile time and widens to `float`/`double`,
 following the same numeric rule as `int`.
 
-A C function's `const char *` **parameter** may also be spelled `string`: a Oskel
-string is NUL-terminated and stays alive for the whole call, so its bytes are a
-valid `const char *` (`extern fn strlen(s: string): int;`). A `string` is not a
-valid *return* type — a C function that returns text returns a `cstring`.
+A C function's `const char *` **parameter** may also be spelled `string`: the
+engine copies the Oskel string into a NUL-terminated buffer for the call, so its
+bytes are a valid `const char *` (`extern fn strlen(s: string): int;`) and a C
+function that writes through the pointer cannot mutate the Oskel string. A
+`string` is not a valid *return* type — a C function that returns text returns a
+`cstring`.
 
 **Pointer values.** A `ptr`/`cstring` is an **opaque handle**, never a machine
 address: the program can pass it to a native and read it back, but it can never
@@ -576,9 +578,10 @@ let n: size_t = strlen("hi");
 ```
 
 A Oskel `string` is a valid `cstring` argument (`strlen("hi")`), and a parameter
-may be spelled `string` directly: a Oskel string is NUL-terminated and stays alive
-for the whole call, so its bytes are a valid `const char *`. A `string` is not a
-valid *return* type; a C function returns a `cstring`. A `ptr` argument accepts
+may be spelled `string` directly: the engine copies it into a NUL-terminated
+buffer for the call, so its bytes are a valid `const char *` and C writing
+through the pointer cannot mutate the Oskel string. A `string` is not a valid
+*return* type; a C function returns a `cstring`. A `ptr` argument accepts
 `nil` (NULL) and an owned `cstring`/buffer, whose bytes are the address the C
 callee receives.
 
@@ -1466,8 +1469,9 @@ not as a runtime global.
 > the ready queue. Loops, `switch`, `defer` and `try` may all contain an
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
-> `Future` tag is 11.2.5, and cancellation plus the cooperative `sleep` are
-> 11.2.5b.
+> `Future` tag is 11.2.5, cancellation plus the cooperative `sleep` are
+> 11.2.5b, and async lambdas, `then`/`catch` chaining and the
+> `joinAll`/`allFutures`/`race` combinators are 11.2.6a.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -1524,9 +1528,11 @@ print(name);   // user-7
   nor unknown is a compile error.
 - `await` is allowed inside an `async fn` and at the **top level** of a program
   or module (PHASE 11.2.4a). It is rejected inside any other function body,
-  including a lambda and a non-async function nested in an async one: entering
-  a function body resets the async context. `spawn` and `yield` remain
-  async-function-only; at the top level use `await`, which drains the queue.
+  including a non-async lambda and a non-async function nested in an async one:
+  entering a function body resets the async context. A lambda declared with
+  `async` is its own async context, so `await`, `spawn` and `yield` work in its
+  body. `spawn` and `yield` remain async-function-only; at the top level use
+  `await`, which drains the queue.
 - An async method is declared with `async fn` inside a class and awaited like
   any other call: `await obj.m()`. A method replacement must match its
   asyncness.
@@ -1534,8 +1540,9 @@ print(name);   // user-7
 - The compiler treats `Future` as opaque (PHASE 11.2.1): indexing, slicing,
   iterating and reading or assigning a member on a `Future`-typed value are
   compile errors. A local alias, a parameter and a returned future keep the
-  type, so only `await` reads the payload. `cancel` is the one member a future
-  exposes (PHASE 11.2.5b).
+  type, so only `await` reads the payload. The scheduler methods `cancel`,
+  `then` and `catch` are the only members a future exposes (PHASE 11.2.5b and
+  11.2.6a).
 - At run time a future is a class-tagged map with the private fields `$state`
   (`"pending"`, `"fulfilled"` or `"rejected"`), `$value`, `$error`, `$task`,
   `$waiters` and `$handled`; `type(future)` is `"Future"`. The private names and
@@ -1614,13 +1621,56 @@ async fn main(): void {
 main();
 ```
 
-A future is not a promise with `then`/`catch`; an error value crosses the
-boundary as the payload and can be inspected with `isError`. `Future` is opaque
-to the type checker and carries a runtime tag: an `any`-erased value reports
-`type(f) == "Future"`, cannot be indexed, and has no ordinary `state`/`value`/
-`error` members. A spawned task that settles with an error and is never awaited
-reports an unhandled rejection at the end of the script; a task left waiting on
-a future that cannot run reports a deadlock instead of hanging.
+#### Async lambdas, chaining and combinators
+
+A lambda may be declared `async`, before either the parenthesized or the
+single-parameter form. Its body is its own async context, so `await`, `spawn`
+and `yield` work inside it; a non-async lambda still rejects `await`:
+
+```oskel
+let twice = async (x: int) => {
+  await sleep(1);
+  return x * 2;
+};
+print(await twice(21));   // 42
+```
+
+`future.then(cb)` returns a future for the callback's result. It awaits the
+receiver, propagates an error value without calling `cb`, and otherwise calls
+`cb` with the payload. If `cb` is an async function (or an async lambda), its
+future is flattened, so a chain stays one future per link. `future.catch(cb)`
+is the recovery path: it calls `cb` only when the payload is an error value, and
+also flattens a future the callback returns. Both methods are bound closures
+stored in the future map, so `f.then == f.then` is `true`:
+
+```oskel
+let value = inc(1).then((v) => v * 2).then((v) => v + 1);
+print(await value);       // 5
+
+let recovered = failing().catch((err) => 99);
+print(await recovered);   // 99
+```
+
+`joinAll(futures)` awaits every future in order and returns an array with each
+result; an error value stays in its slot. `allFutures(futures)` is the alias,
+and `race(futures)` starts every task, marks every input handled, and returns
+the first settled value (a loser is not cancelled). The short names `join` and
+`all` are not used because an unqualified `std.path.join` or
+`std.collections.all` import already owns them:
+
+```oskel
+let both = await joinAll([inc(1), inc(2)]);   // [2, 3]
+let first = await race([inc(5), inc(6)]);     // 6
+```
+
+An error value still crosses a future boundary as the payload and can be
+inspected with `isError`. `Future` is opaque to the type checker and carries a
+runtime tag: an `any`-erased value reports `type(f) == "Future"`, cannot be
+indexed, and has no ordinary `state`/`value`/`error` members. A spawned task
+that settles with an error and is never awaited reports an unhandled rejection
+at the end of the script; a task left waiting on a future that cannot run
+reports a deadlock instead of hanging. Asynchronous I/O (a real event loop) is
+still open; `sleep` remains the cooperative timer.
 
 ---
 
@@ -2392,8 +2442,9 @@ print(add(2, 3));   // 5
 
 The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
-separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
+sub-register (`eax`..`r15d`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]`. The body sees the
 target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
@@ -2402,12 +2453,15 @@ The first slice is straight-line and general-purpose-register only. It supports
 `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
 (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
 `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
-(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
-branch is a compile error with the instruction's source position, not a
-mis-encoded instruction. A floating-point, struct or callback parameter/return
-and a C variadic are rejected at compile time, because the body's ABI is the
-scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
+(`eax`..`r15d`) are accepted by those forms and zero-extend their result into
+the 64-bit register; the operands of one instruction must have the same width.
+A 16-bit or 8-bit sub-register (`ax`, `al`), an indexed memory operand
+(`[rax+rbx*8]`), a label or a branch is a compile error with the instruction's
+source position, not a mis-encoded instruction. A floating-point, struct or
+callback parameter/return and a C variadic are rejected at compile time,
+because the body's ABI is the scalar integer path; a `ptr` or `cstring`
+parameter travels as the raw address.
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
@@ -4066,9 +4120,9 @@ See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
-does no DNS lookup -- the standard library carries no socket, HTTP or TLS layer
-(BACKLOG §6 item 40), and a module that needed the host could not run on
-WebAssembly or on a bare-metal image.
+does no DNS lookup. The socket binding is the internal `std.internal.net`
+module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
 | --- | --- |
@@ -4123,6 +4177,48 @@ not RFC 3021's point-to-point special case.
 completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
+
+### 12.28.1 Hosted POSIX TCP sockets
+
+`std.internal.net` is the first socket slice. It is internal, hosted and
+POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
+`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close` through libc, and
+`oskel build --mode hosted` links them through the host C library. Freestanding,
+WebAssembly and Windows are not supported yet; importing the module there is a
+hosted-only program. The text parser stays in `std.net`, so the two modules do
+not duplicate the IPv4 grammar.
+
+| Function | Description |
+| --- | --- |
+| `tcpSocket()` | A new IPv4 TCP descriptor, or `SOCKET_ERROR`. |
+| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for `host:port`. |
+| `addressPort(addr)` / `localPort(fd)` | Port in host order, from an address or a bound descriptor. |
+| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
+| `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
+| `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `closeSocket(fd)` | Half-close both directions and release the descriptor. |
+
+```oskl
+import std.internal.net as net;
+
+let server = net.listenIPv4("127.0.0.1", 0, 8);
+let client = net.tcpSocket();
+net.connectIPv4(client, "127.0.0.1", server.port);
+let peer = net.accept(server.fd, nil, nil);
+
+net.sendAll(client, "hello");
+print(net.recvExact(peer, 5));   // "hello"
+
+net.closeSocket(peer);
+net.closeSocket(client);
+net.closeSocket(server.fd);
+```
+
+`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+on the VM and as a hosted AOT binary; no external network or thread is needed.
+`connect` completes against the listen backlog before `accept`, so the fixture
+is deterministic.
+
 
 ### 12.29 Testing
 
@@ -4195,6 +4291,77 @@ The module is pure Oskel over closures, arrays, maps, `pcall`, `panic`, `type`,
 under `oskel build`. A file may instead use the built-in `@Test` attribute
 (§7.8), which `oskelp test` runs one function per process; do not mix the two
 styles in one file.
+
+### 12.30 HTTP messages
+
+`std.http` is the **message** half of HTTP/1.1: building, parsing and
+serializing the text a request or a response is made of. Like `std.net` it opens
+no socket and does no DNS lookup, so it runs on the VM, under `oskel build` and
+on WebAssembly alike; a transport and TLS remain BACKLOG §6 item 40.
+
+| Import | Binds |
+| --- | --- |
+| `import std.http;` | The namespace (`std.http.Request`). |
+| `import std.http.*;` | `Request`, `Response`, the four parsers and the status helpers. |
+| `import std.http.Request;` | The class itself (§18.6). |
+| `import std.http.status;` | The status table on its own. |
+
+`Request(method, url)` classifies the URL once and keeps `scheme`, `host`,
+`port` and `target` ready for the request line. The accepted forms are the four
+of RFC 9112 §3.2: an absolute URL (`https://h/a?b=1`), an origin-form target
+(`/a?b=1`), `*`, and an authority (`h:443`, the form `CONNECT` sends). A URL
+with a fragment, an absolute URL with no host, or text that is none of the four
+is rejected.
+
+| Member | Description |
+| --- | --- |
+| `text()` | The wire form: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. |
+| `setHeader(name, value)` | Replaces the first entry named `name` in place (order kept, original spelling kept) or appends it. |
+| `addHeader(name, value)` | Always appends, for a repeatable field such as `Set-Cookie`. |
+| `getHeader` / `getAllHeaders` / `hasHeader` / `removeHeader` / `headerNames` | Case-insensitive reads and removal; names compare through ASCII lowercase. |
+| `authority()` | `host:port` with the port only when the URL carried one; an IPv6 address is always bracketed (`[::1]`), because a `Host` field has to be. `nil` when the target carries no authority. |
+| `setMethod(name)`, `body`, `version` | The method is a token (checked), the body is plain text and the version defaults to `HTTP/1.1`. |
+
+`Response(status, body)` takes a code in `100..599` and fills `reason` from the
+table; `setStatus(code)` refreshes both. It carries the same header members,
+`text()`, and `isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
+
+`parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
+`tryParseResponse` return `{ok, value, error}` so a server can answer 400
+instead of aborting. A message is split at the first blank line -- CRLF and a
+bare LF both end a line -- and the body is never rewritten. A parsed request
+takes `host`/`port` from the `Host` field when the target has no authority, and
+a `Host` field whose shape is not an authority (a space, or more than one colon
+without being IPv6) is an error.
+
+| Function | Description |
+| --- | --- |
+| `statusText(code)` | The registered reason phrase, or `""` for a code the table does not know. |
+| `isSuccess`, `isRedirect`, `isClientError`, `isServerError` | The class of a code by its hundred. |
+| `std.http.status.isValid` / `isInformational` | The full range and the 1xx class. |
+| `std.http.headers.get` / `set` / `add` / `remove` / `parseLines` / `text` | The header-list layer the two classes are built on, usable on its own. |
+| `std.http.target.classify(text)` | `{ok, scheme, host, port, target, error}`, the classification the builder and the parser share. |
+
+```oskl
+import std.http.*;
+
+let r = Request("GET", "https://api.example.com/v1/items?limit=2");
+r.setHeader("Accept", "application/json");
+print(repr(r.text()));
+// "GET /v1/items?limit=2 HTTP/1.1\r\nHost: api.example.com\r\nAccept: application/json\r\n\r\n"
+
+let back = parseRequest(r.text());
+print(back.host, back.target, back.getHeader("accept")); // api.example.com /v1/items?limit=2 application/json
+
+let res = Response(404, "not here");
+res.setHeader("Content-Type", "text/plain");
+print(res.isClientError(), res.reason);                  // true Not Found
+```
+
+A message that arrived without `Content-Length` gains one when it is written
+back with a body, because `text()` frames the body it carries; `parseRequest`
+alone never adds a field. Chunked decoding, multipart and cookies are not part
+of this module (BACKLOG §6 item 40).
 
 ---
 
@@ -4650,16 +4817,17 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
-  tree, deterministic layout, a `rect`/`text`/`focus`/`image`/`clip` display
-  list, text wrapping, keyboard focus, pointer hit testing, a single-line
-  `TextField`, a clipped vertical `Scroll` and an `Image` widget, all plain
-  Oskel over the portable primitive surface. Skia renders it through
+  tree built on a shared `Component` base, deterministic layout, a
+  `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
+  focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
+  a clipped vertical `Scroll` and an `Image` widget, all plain Oskel over the
+  portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, and recreates its frame target on resize. Selection/clipboard/IME
   editing, scrollbars, aspect-ratio image fitting and dirty-region redraw are
   post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and asynchronous I/O are not implemented.
+- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
@@ -4941,7 +5109,7 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 2) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |

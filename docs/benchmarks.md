@@ -8,21 +8,21 @@ the reason -- and `n/a` that its runtime is not installed here.
 - measured: 2026-12-01 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
 - engine: `/workspace/project/Oskel/build/oskel`
 
-| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | rust | go | java | python | node |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | 1.6 | 1.6 | 0.3 | 28.9 | 0.6 | 1.1 | 1.6 | 34.5 | 11.5 | 28.1 |
-| fib | 741.8 | 755.8 | 48.7 | 80.5 | 2.0 | 3.0 | 6.8 | 46.2 | 105.9 | 37.7 |
-| arrays | 120.9 | 120.2 | 12.1 | 49.0 | 1.6 | 1.9 | 8.4 | 52.2 | 32.6 | 41.1 |
-| strings | 22.4 | 23.0 | 4.8 | 42.1 | 2.5 | 2.9 | 4.3 | 62.6 | 18.0 | 33.9 |
+| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | rust | go | java | python | node | lua |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 1.6 | 1.6 | 0.2 | 29.0 | 0.8 | 1.0 | 1.5 | 32.4 | 11.7 | 26.8 | 1.2 |
+| fib | 744.1 | 740.8 | 27.8 | 80.0 | 2.0 | 2.9 | 6.6 | 46.1 | 106.6 | 38.7 | 46.2 |
+| arrays | 122.2 | 119.4 | 9.0 | 49.5 | 1.9 | 2.0 | 9.7 | 52.3 | 40.3 | 49.1 | 11.8 |
+| strings | 23.1 | 23.6 | 5.3 | 40.2 | 2.4 | 2.9 | 5.1 | 72.2 | 18.3 | 35.2 | 11.5 |
 
 Same numbers relative to `oskel-aot` (lower is better):
 
-| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | rust | go | java | python | node |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | x6.23 | x5.95 | x110.61 | x2.49 | x4.12 | x6.00 | x132.45 | x44.03 | x107.72 |
-| fib | x15.23 | x15.51 | x1.65 | x0.04 | x0.06 | x0.14 | x0.95 | x2.17 | x0.77 |
-| arrays | x10.00 | x9.94 | x4.05 | x0.13 | x0.16 | x0.69 | x4.31 | x2.69 | x3.40 |
-| strings | x4.70 | x4.81 | x8.81 | x0.52 | x0.62 | x0.90 | x13.11 | x3.78 | x7.09 |
+| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | rust | go | java | python | node | lua |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | x6.34 | x6.40 | x116.75 | x3.29 | x3.89 | x6.12 | x130.48 | x47.10 | x107.94 | x4.68 |
+| fib | x26.77 | x26.65 | x2.88 | x0.07 | x0.10 | x0.24 | x1.66 | x3.83 | x1.39 | x1.66 |
+| arrays | x13.63 | x13.32 | x5.52 | x0.21 | x0.22 | x1.09 | x5.83 | x4.50 | x5.48 | x1.32 |
+| strings | x4.32 | x4.43 | x7.55 | x0.46 | x0.55 | x0.96 | x13.54 | x3.43 | x6.60 | x2.15 |
 
 Commands:
 
@@ -36,6 +36,7 @@ Commands:
 - `java`: `/usr/bin/java -cp <build>/startup_java startup`
 - `python`: `/usr/local/bin/python3 /workspace/project/Oskel/benchmarks/startup.py`
 - `node`: `/usr/local/bin/node /workspace/project/Oskel/benchmarks/startup.js`
+- `lua`: `/usr/bin/lua5.4 /workspace/project/Oskel/benchmarks/startup.lua`
 
 Runtimes:
 
@@ -46,3 +47,4 @@ Runtimes:
 - `java`: openjdk version "21.0.13" 2026-10-20
 - `python`: Python 3.13.15
 - `node`: v24.22.2
+- `lua`: Lua 5.4.7  Copyright (C) 1994-2024 Lua.org, PUC-Rio

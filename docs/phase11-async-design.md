@@ -1,6 +1,6 @@
 # PHASE 11.2 design — scheduler and suspension
 
-Status: **11.2.1-11.2.5b implemented; asynchronous I/O remains.** PHASE 11.1 provides `async fn`, `await`
+Status: **11.2.1-11.2.6a implemented; the hosted POSIX TCP socket foundation has landed, but asynchronous I/O remains (11.2.6b).** PHASE 11.1 provides `async fn`, `await`
 and `Future`; 11.2.1 makes `Future` opaque to the compiler. 11.2.2 adds the
 pending-future producer, the cooperative ready queue, `spawn` and `yield`, and
 drains the queue before a script exits. 11.2.3 adds the state-machine splitter
@@ -8,7 +8,8 @@ and real suspension for straight-line bodies, `if`, loops, `switch`, `defer`,
 `try` and ternary branches (see §9.1). 11.2.4a adds top-level `await`; 11.2.4b
 adds the deadlock and unhandled-rejection diagnostics; 11.2.5 tags the future
 map as class `Future` (see §9.2); 11.2.5b adds cancellation and the
-cooperative timer (see §9.3).
+cooperative timer (see §9.3); 11.2.6a adds async lambdas, `then`/`catch`
+chaining and the `joinAll`/`allFutures`/`race` combinators (see §9.4).
 
 `DEVELOPMENT.md` §PHASE 11 is the current status; this page is the design
 record for the slices that follow.
@@ -354,7 +355,8 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.4b | ✅ Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests (`tests/errors/async_{unhandled_rejection,deadlock}.oskl`) |
 | 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
 | 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
-| 11.2.6 | Asynchronous I/O (a real event loop) | Not started: it needs a per-platform poller and a host hook for every engine |
+| 11.2.6a | ✅ Async lambdas, `then`/`catch` chaining, `joinAll`/`allFutures`/`race` | An async lambda may await; a chain flattens an async callback; join and race return the expected values on VM/AOT/WASM (`tests/71_async_surface.oskl`) |
+| 11.2.6b | Asynchronous I/O (a real event loop) | Foundation only: `std.internal.net` is the synchronous hosted POSIX TCP binding (`tests/71_net_sockets.oskl`); the per-platform poller and the host hook for every engine are still open |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow
@@ -480,6 +482,43 @@ millisecond, so a sub-tick sleep rounds up and two short deadlines inside one
 tick may wake in either order. `tests/71_async_sleep.oskl` therefore asserts
 that both sleepers wake, never which one wakes first.
 
+### 9.4 11.2.6a implementation: async lambdas, chaining and combinators
+
+The parser already had `LambdaExpr::isAsync`, and `compileLambda` already sent
+an async lambda through the same factory/step pair as an `async fn`; 11.2.6a
+connects the two. `parseUnary` recognises `async` when the following token
+starts a lambda (`atLambda(1)`), `parseLambda` records the flag and opens an
+async context for the body. A non-async lambda still resets the context, so
+`await` cannot cross its boundary.
+
+`then` and `catch` reuse the stored-closure shape of `cancel`: the factory
+writes `__oskel_async_future_then($future)` and
+`__oskel_async_future_catch($future)` into the future map before `$setClass`.
+The closures call the prelude functions:
+
+```oskel
+async fn __oskel_async_then(future, cb) {
+  let value = await future;
+  if (isError(value)) return value;
+  let result = cb(value);
+  if (type(result) == "Future") return await result;
+  return result;
+}
+```
+
+`catch` is the same with the error test inverted. Flattening a returned future
+keeps one future per link, so `f.then(g).then(h)` is a single chain. The
+compiler's opacity rule allows `then` and `catch` next to `cancel`; the parser
+accepts `catch` after a dot even though it is otherwise a keyword.
+
+`joinAll` awaits each future in order and pushes the result, including an error
+value. `allFutures` is the alias. `race` marks every input handled, calls
+`__oskel_async_spawn` (idempotent), then yields until one state leaves
+`pending`; it returns that payload and does not cancel the losers. The names
+`join` and `all` are intentionally avoided: `import std.path.*` and
+`import std.collections.*` already bind them, and a prelude global would shadow
+the imported function at the call site.
+
 ## 10. Tests
 
 - `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
@@ -515,9 +554,12 @@ that both sleepers wake, never which one wakes first.
 - `tests/errors/async_spawn_outside.oskl`, `async_yield_outside.oskl`,
   `async_spawn_non_future.oskl` — the 11.2.2 compile diagnostics;
   `async_await_nested_fn.oskl` pins the async-context reset in a non-async
-  function. `async_unhandled_rejection.oskl` and `async_deadlock.oskl` pin the
-  11.2.4b diagnostics; `async_future_any_index.oskl` pins the 11.2.5 tag
-  against indexing an `any`-erased future.
+  function; `async_await_in_lambda.oskl` keeps a non-async lambda from
+  accepting `await`. `async_unhandled_rejection.oskl` and
+  `async_deadlock.oskl` pin the 11.2.4b diagnostics;
+  `async_future_any_index.oskl` pins the 11.2.5 tag against indexing an
+  `any`-erased future. `tests/71_async_surface.oskl` covers the 11.2.6a async
+  lambda and combinators.
 
 Each parity fixture runs the same `-DOSKEL_ARGS` vector on the VM and the
 compiled binary, as `tests/build_binary.cmake` already does.

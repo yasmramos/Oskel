@@ -21,6 +21,10 @@ let root = ui.Window("Demo", 120, 80,
   ]));
 ui.layout(root, 120, 80);
 
+let button: ui.Component = root.child.children[1];
+assertEqStr(type(root), "Window");
+assertEqStr(type(button), "Button");
+
 let commands = ui.commands(root);
 assertEq(len(commands), 4);
 assertEqStr(commands[0].kind, "rect");
@@ -74,6 +78,36 @@ assertEq(skia.imagePixel(checkedImage, 8, 8), 0xFF2563EB);
 checkedImage.close();
 controlCanvas.close();
 controlSurface.close();
+
+// A Slider paints its track, the filled range and the thumb. The thumb
+// darkens on hover and while pressed.
+let slider = ui.Slider(0, 100, 50, (value) => nil);
+let sliderRoot = ui.Window("Slider", 120, 24, slider);
+ui.layout(sliderRoot, 120, 24);
+let sliderSurface = skia.Surfaces.raster(120, 24);
+let sliderCanvas = sliderSurface.getCanvas();
+skia_ui.render(ui.commands(sliderRoot), sliderCanvas);
+let sliderImage = sliderSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(sliderImage, 20, 12), 0xFF2563EB);
+assertEq(skia.imagePixel(sliderImage, 100, 12), 0xFFE5E7EB);
+assertEq(skia.imagePixel(sliderImage, 60, 12), 0xFFFFFFFF);
+sliderImage.close();
+
+_ = ui.pointerMove(sliderRoot, 60, 12);
+skia_ui.render(ui.commands(sliderRoot), sliderCanvas);
+let hoverSliderImage = sliderSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(hoverSliderImage, 60, 12), 0xFFF3F4F6);
+hoverSliderImage.close();
+
+_ = ui.pointerDown(sliderRoot, 60, 12);
+skia_ui.render(ui.commands(sliderRoot), sliderCanvas);
+let pressedSliderImage = sliderSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pressedSliderImage, 60, 12), 0xFFD1D5DB);
+pressedSliderImage.close();
+_ = ui.pointerUp(sliderRoot, 60, 12);
+sliderCanvas.close();
+sliderSurface.close();
+
 // An image command decodes the file once and scales it into its box.
 let directImage = skia.Images.load("pixel.png");
 assert(directImage.valid());

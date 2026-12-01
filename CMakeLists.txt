@@ -967,6 +967,21 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  # --- Hosted POSIX TCP sockets (`std/internal/net.oskl`) ---
+  # The binding is `extern "C"` over libc, so the hosted AOT image needs a C
+  # toolchain. The loopback fixture needs no external network and no thread.
+  # Windows has no binding yet; the VM fixture skips there.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_net_sockets
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_net_sockets"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_net_sockets.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
+  endif()
+
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
   # The generated module and the public wrapper compile on every platform; the
   # runtime tests need the development engine linked against SQLite3.
@@ -1841,6 +1856,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_operators.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The inline integer fast path of the AOT backend: `ADD`/`SUB`/`MUL` and
+    # the six comparisons are emitted inline for two ints and fall back to the
+    # helper otherwise, and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline the truthiness
+    # rule. Both halves must agree with the VM, including the wrapping
+    # arithmetic and the mixed/string/bool operand pairs the helper still owns.
+    add_test(NAME oskel.build_binary_int_fast_path
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_int_fast_path"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
@@ -1865,7 +1892,7 @@ if(BUILD_TESTING)
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must
     # build to a native binary and agree with the VM byte for byte.
-    foreach(std_module hash uuid url net cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2189,6 +2216,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_sleep.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 11.2.6: async lambdas, Future chaining and the join/all/race
+    # combinators are all ordinary closures over the same prelude, so the VM,
+    # the native binary and WASM must print the same lines.
+    add_test(NAME oskel.build_binary_async_surface
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_async_surface"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_surface.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The pointer builtins (BACKLOG §6 item 25): `cstring`/`cstr`/`buffer`/
     # `byteLen`/`loadByte`/`storeByte`/`intToPtr`/`ptrToInt`/`free` are opaque
     # handles an `AotPtr` in the arena backs, so every target emits them. The
@@ -2482,6 +2519,22 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=the body must not write rbp or rsp"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    add_test(NAME oskel.build_asm_frame32
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_frame32"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_frame32.oskl"
+        "-DEXPECTED_MESSAGE=the body must not write rbp or rsp"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_16bit
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_16bit"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_16bit.oskl"
+        "-DEXPECTED_MESSAGE=16-bit or 8-bit sub-register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
 # A builtin is a global, so a declaration with a builtin's name replaces it
     # (language.md §4.2). `collectGlobals` pre-assigns the builtin slots first,
     # so the user's assignment reuses that slot: the value read back is the
@@ -2582,6 +2635,31 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # An `enum` (PHASE 6.9) is compile-time metadata: a member folds to
+    # `LOADK`, so the WASM module must agree with the VM byte for byte on
+    # auto-numbering, explicit values, `switch` and a shadowed bare member.
+    add_test(NAME oskel.build_wasm_enum
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_enum"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/62_enum.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # An imported enum keeps its type across a module boundary, so the WASM
+    # resolver must load the module and fold its members exactly like the VM.
+    add_test(NAME oskel.build_wasm_enum_import
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_enum_import"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/63_enum_import.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `async fn` / `await` (PHASE 11.1) lower to the same map operations the
     # backend already binds, so the WASM module must agree with the VM byte for
     # byte on the payload, recursion, methods and error values.
@@ -2660,6 +2738,16 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_sleep"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_sleep.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_async_surface
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_async_surface"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_surface.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -2865,7 +2953,7 @@ if(BUILD_TESTING)
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module hash uuid url net cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -3001,7 +3089,7 @@ if(BUILD_TESTING)
       oskel.build_wasm_pointers oskel.build_wasm_async
       oskel.build_wasm_async_modules oskel.build_wasm_async_scheduler
       oskel.build_wasm_async_suspend oskel.build_wasm_async_suspend_b
-      oskel.build_wasm_io oskel.build_wasm_math
+      oskel.build_wasm_async_surface oskel.build_wasm_io oskel.build_wasm_math
       oskel.build_wasm_double_format oskel.build_wasm_tree_shake
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
       oskel.build_wasm_net
@@ -3074,6 +3162,12 @@ if(BUILD_TESTING)
     if(name STREQUAL "native_build_extern_variadic_mixed")
       continue()
     endif()
+    # `std.internal.net` is a hosted POSIX binding. The Windows VM resolves
+    # every `extern "C"` symbol when the module loads, so the fixture cannot
+    # even reach its platform guard; the hosted parity test is POSIX-only too.
+    if(name STREQUAL "71_net_sockets" AND WIN32)
+      continue()
+    endif()
     # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it
     # seeds a trap); `asm_bad_mnemonic` and `asm_frame` are `oskel build`
     # rejection fixtures. All three are driven by their own runners.
@@ -3081,7 +3175,8 @@ if(BUILD_TESTING)
     # stay in the glob: they only declare asm functions and never call one, so
     # the VM runs them and covers the parser on every platform.
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
-       OR name STREQUAL "asm_frame")
+       OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
+       OR name STREQUAL "asm_16bit")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library
@@ -3166,6 +3261,13 @@ if(BUILD_TESTING)
     endif()
     oskel_add_script_test("oskel.${name}" "${script}")
   endforeach()
+
+  # A blocking loopback test must fail, not hang, when a platform refuses a
+  # socket call. The hosted parity test has the same cap. Windows does not
+  # register the fixture at all (the POSIX binding is not available there).
+  if(NOT WIN32)
+    set_tests_properties(oskel.71_net_sockets PROPERTIES TIMEOUT 60)
+  endif()
 
   # --- Script arguments (`args()`) ---
   # `args()` is the arguments that follow the script name, not the script name

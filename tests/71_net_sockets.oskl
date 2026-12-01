@@ -1,0 +1,80 @@
+// PHASE 11.2.6b foundation: the hosted POSIX TCP binding.
+//
+// The fixture uses one loopback listener and one client in the same process,
+// so it needs no external server and no thread. `connect` completes against
+// the listen backlog before `accept` is called. The output is only the final
+// line; descriptors and ephemeral ports differ per run and per engine.
+
+import std.internal.net as net;
+
+fn checkAddressEncoding(): void {
+  let addr = net.ipv4Address("127.0.0.1", 8080);
+  assertEq(loadByte(addr, 0), 2);
+  assertEq(loadByte(addr, 1), 0);
+  assertEq(loadByte(addr, 2), 0x1F);
+  assertEq(loadByte(addr, 3), 0x90);
+  assertEq(loadByte(addr, 4), 127);
+  assertEq(loadByte(addr, 5), 0);
+  assertEq(loadByte(addr, 6), 0);
+  assertEq(loadByte(addr, 7), 1);
+  assertEq(net.addressPort(addr), 8080);
+}
+
+fn checkLoopback(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+  assertEq(server.port > 0, true);
+
+  let client = net.tcpSocket();
+  assertEq(client >= 0, true);
+  assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  assertEq(net.sendAll(client, "hello"), 5);
+  assertEq(net.recvExact(peer, 5), "hello");
+  assertEq(net.sendAll(peer, "world"), 5);
+  assertEq(net.recvExact(client, 5), "world");
+
+  // Empty transfers do not touch the socket.
+  assertEq(net.sendAll(client, ""), 0);
+  assertEq(net.recvExact(client, 0), "");
+
+  // A closed descriptor is an error, not a panic.
+  assertEq(net.sendAll(-1, "x"), -1);
+
+  assertEq(net.closeSocket(peer), 0);
+  assertEq(net.closeSocket(client), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+fn checkPartialRead(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+  let client = net.tcpSocket();
+  assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  assertEq(net.sendAll(client, "he"), 2);
+  assertEq(net.shutdown(client, 1), 0);  // SHUT_WR
+  assertEq(net.recvExact(peer, 5), "he");
+
+  net.closeSocket(peer);
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+}
+
+fn main(): void {
+  checkAddressEncoding();
+  checkLoopback();
+  checkPartialRead();
+  print("net sockets ok");
+}
+
+if (platform() == "windows") {
+  print("net sockets skipped: the POSIX binding is not available on Windows");
+} else {
+  main();
+}

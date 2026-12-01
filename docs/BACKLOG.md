@@ -339,9 +339,11 @@ a section is a closed item.
     closure created before the `await` keeps sharing the binding; the pending
     path spills the live registers and the boxed locals into the task frame and
     the dispatch restores them. Loops, `switch`, `defer`, `try` and a ternary
-    branch may all contain an `await`. There is no separate `join`, no
-    `then`/`catch` chaining, no async lambda and no async I/O driver; a pending
-    future that can never run reports a deadlock error rather than spinning.
+    branch may all contain an `await`. PHASE 11.2.6a adds async lambdas,
+    `then`/`catch` chaining and the `joinAll`/`allFutures`/`race` combinators
+    (the short names `join` and `all` stay free for `std.path` and
+    `std.collections`); there is still no async I/O driver. A pending future
+    that can never run reports a deadlock error rather than spinning.
     Cancellation (PHASE 11.2.5b) retires a task that has not started or is
     suspended: `cancel(f)` and `f.cancel()` settle the future with
     `error("async task cancelled")` and mark it handled, so an `await` observes
@@ -358,6 +360,7 @@ a section is a closed item.
     `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
     `tests/72_async_top_level.oskl`,
     `tests/native_build_async_scheduler.oskl`,
+    `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
@@ -399,31 +402,37 @@ a section is a closed item.
     walked every selector on all three engines; `oskel.build_wasm_bound_call`
     is the module half.
 
-40. **[P2] Sockets, DNS and HTTP/TLS are not in the standard library.** `std.net`
-    is the *text* half of networking on purpose: IPv4/IPv6 parsing and
-    formatting, CIDR arithmetic and `host:port` text, all pure Oskel over the
-    portable primitive surface, so the VM, `oskel build` and WebAssembly agree
-    byte for byte. A socket needs `extern "C"` (`socket`/`connect`/`send`/
-    `recv`/`close`, plus Winsock initialisation on Windows), which is hosted
-    only: freestanding and WebAssembly would have to reject it with a dedicated
-    message, and arm64 macOS is a separate ABI case. DNS adds `getaddrinfo` and
-    a resolver; HTTP adds a request/response parser; TLS adds a crypto library
-    the project does not vendor. None of it can be tested deterministically
-    against the real network in CI either -- the fixture would have to spin up a
-    loopback server, which is a harness of its own. When this lands it should be
-    a `std.internal.net` binding (like `std.internal.sdl`) with the platform
-    differences in the prelude, and `std.net` keeps the address half.
+40. **[P2] Sockets, DNS and HTTP/TLS are not in the standard library (partial).**
+    `std.net` is the *text* half of networking on purpose: IPv4/IPv6 parsing
+    and formatting, CIDR arithmetic and `host:port` text, all pure Oskel over
+    the portable primitive surface, so the VM, `oskel build` and WebAssembly
+    agree byte for byte. The HTTP *message* half landed as `std.http`
+    (request/response classes, the wire form and a parser), which is pure Oskel
+    and runs on all three engines. The first socket slice is now
+    `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
+    (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+    `shutdown`/`close`), with a loopback server and client in
+    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. Still open:
+    Winsock initialisation and `closesocket` on Windows, DNS (`getaddrinfo` and
+    a resolver), non-blocking/async sockets, TLS (a crypto library the project
+    does not vendor), and the dedicated freestanding/WebAssembly rejection.
+    arm64 macOS is a separate ABI case for the hosted image. A real-network
+    test is still out of scope; the loopback fixture is the deterministic
+    harness. `std.net` keeps the address half, so the text module never gains a
+    host dependency.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
     sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. What is still open:
-    - 32-bit/16-bit/8-bit sub-registers (`eax`, `edi`, `al`, `dx`), the SSE/XMM
-      registers and the other operand widths. The register map is the 64-bit
-      names only; a 32-bit spelling is a clear build error, not a silent
-      truncation.
+    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
+    (`eax`..`r15d`) are supported and zero-extend into the 64-bit register; the
+    two register operands of one instruction must have the same width. What is
+    still open:
+    - 16-bit/8-bit sub-registers (`ax`, `al`, `dx`), the SSE/XMM registers and
+      the other operand widths. A 16-bit or 8-bit spelling is a clear build
+      error, not a silent truncation.
     - Labels, branches, loops, `call` to a symbol and the `ret`/`leave`
       epilogue. A body is straight-line and the compiler emits the epilogue.
     - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
@@ -447,9 +456,6 @@ a section is a closed item.
 ---
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
-
-18. **[P2]** `pointerAddress` for a `str` uses `asStr().c_str()`; valid for the
-    call, but a footgun if the host mutates it.
 
 ---
 
@@ -733,6 +739,10 @@ git history. Item numbers are stable and never reused.
 - #15 — `makeExternNative` does not validate `address != nullptr` (the caller does). (closed).
 - #16 — `makeCallback` does not validate that the value is a `Func` before building the `CallbackObj` (the caller does). (closed).
 - #17 — `dispatch` for callbacks is limited to `kMaxExternArgs = 6`; the error message does not say so. (not a bug).
+- #18 — `pointerAddress` for a `str` used `asStr().c_str()`, so a C function that
+  wrote through a `cstring`/`ptr` argument could mutate the Oskel string. The
+  VM now copies each string into a per-call buffer, matching the AOT backend's
+  arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
 
@@ -811,3 +821,4 @@ git history. Item numbers are stable and never reused.
 - #14 — `oskelp`: multi-member workspaces landed. (closed).
 - #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).
 - #17 — `oskelp test <filter>` landed: a case-sensitive substring selects tests by file path or `@Test` name, the summary counts the filtered-out tests, a no-match filter succeeds, and `--native` follows the same selection. (closed).
+- #18 — `oskelp bench [<filter>]` landed: the ordinary programs under `benches/` are timed over `--iterations` runs, the filter selects by path, `--native` times the compiled binary, a failure exits `101`, and the workspace root covers every member. There is no `@Bench` annotation and no compiler change. (closed).
