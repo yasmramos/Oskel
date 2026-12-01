@@ -816,3 +816,4 @@ git history. Item numbers are stable and never reused.
 - #14 — `oskelp`: multi-member workspaces landed. (closed).
 - #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).
 - #17 — `oskelp test <filter>` landed: a case-sensitive substring selects tests by file path or `@Test` name, the summary counts the filtered-out tests, a no-match filter succeeds, and `--native` follows the same selection. (closed).
+- #18 — `oskelp bench [<filter>]` landed: the ordinary programs under `benches/` are timed over `--iterations` runs, the filter selects by path, `--native` times the compiled binary, a failure exits `101`, and the workspace root covers every member. There is no `@Bench` annotation and no compiler change. (closed).

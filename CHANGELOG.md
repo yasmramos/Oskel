@@ -42,6 +42,14 @@ may change between minor versions.
   selected by its path. The summary reports `N filtered out`, a filter that
   matches nothing exits `0`, and `--native` filters the same way. Covered by
   `tests/run_oskelp_case.cmake`.
+- **`oskelp bench [<filter>]`.** Runs the ordinary programs under `benches/`
+  and reports the best wall-clock time of `--iterations` runs (default one),
+  with the same case-sensitive path filter as `test`, `--native` timing the
+  compiled binary and a non-zero exit reporting `FAILED` before the command
+  exits `101`. There is no `@Bench` annotation and no compiler change; the
+  harness times the process and a benchmark can use `clock()` for a tighter
+  measurement. Covered by `tests/run_oskelp_case.cmake`, including the
+  workspace and native paths.
 - **`asm fn` inline assembly (PHASE 13).** A module-level declaration
   `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
   whose body is a target-neutral list of x86-64 instructions, parsed by the

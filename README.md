@@ -228,9 +228,9 @@ skipped.
 `oskelp` is the Cargo-style project layer: a manifest (`oskel.toml`), a
 lockfile, dependency resolution (path and local-registry) and the
 `new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
-`run`/`check`/`test` workflow. It is a standalone tool that drives `oskel` and
-`oskelc` as child processes, so the engine carries no project or dependency
-policy:
+`run`/`check`/`test`/`bench` workflow. It is a standalone tool that drives
+`oskel` and `oskelc` as child processes, so the engine carries no project or
+dependency policy:
 
 ```sh
 ./build/oskelp new hello
@@ -242,6 +242,8 @@ cd hello
 ../build/oskelp build        # target/hello, the native binary
 ../build/oskelp test         # @Test functions or std.test suites under tests/
 ../build/oskelp test greets  # only tests whose file or @Test name matches
+../build/oskelp bench        # time the programs under benches/
+../build/oskelp bench arrays --iterations 5  # best of five runs
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version

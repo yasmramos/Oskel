@@ -4,6 +4,7 @@
 // processes; it links no engine code. The project model and the manifest format
 // are documented in `docs/oskelp.md`.
 
+#include <climits>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -37,6 +38,9 @@ const char* kUsage =
     "  oskelp check [--locked] [--package <name>] [--manifest-path <file>]\n"
     "  oskelp test [<filter>] [--native] [--target <name>] [--mode <name>]\n"
     "              [--locked] [--package <name>] [--manifest-path <file>]\n"
+    "  oskelp bench [<filter>] [--native] [--target <name>] [--mode <name>]\n"
+    "               [--iterations <n>] [--locked] [--package <name>]\n"
+    "               [--manifest-path <file>]\n"
     "  oskelp clean [--manifest-path <file>]\n"
     "  oskelp tree [--package <name>] [--manifest-path <file>]\n"
     "\n"
@@ -57,6 +61,8 @@ const char* kUsage =
     "`oskelp build` compiles the project's entry point to a native binary;\n"
     "`oskelp run` runs it on the VM unless --native is given. Both resolve the\n"
     "dependencies in oskel.toml and materialise them under .oskel/deps.\n"
+    "`oskelp bench` runs the programs under benches/ and reports their best\n"
+    "wall-clock time; --iterations repeats each one before the best is kept.\n"
     "A [workspace] in oskel.toml shares one oskel.lock, one .oskel/deps and\n"
     "one target/ across its members; --package/-p selects one member when a\n"
     "command would otherwise be ambiguous.\n";
@@ -68,6 +74,19 @@ bool takeValue(const std::vector<std::string>& arguments, size_t& index,
     return false;
   }
   value = arguments[++index];
+  return true;
+}
+
+bool parsePositiveInt(const std::string& text, int& value) {
+  if (text.empty()) return false;
+  long parsed = 0;
+  for (char c : text) {
+    if (c < '0' || c > '9') return false;
+    parsed = parsed * 10 + (c - '0');
+    if (parsed > INT_MAX) return false;
+  }
+  if (parsed < 1) return false;
+  value = static_cast<int>(parsed);
   return true;
 }
 
@@ -373,14 +392,15 @@ int commandOutdated(const std::vector<std::string>& arguments) {
   return oskelp::commandOutdated(manifest);
 }
 
-// Parses the options shared by build/run/check/test. `allowArguments` lets
-// `run` collect the program's own arguments; `test` accepts one positional
-// filter, and every other command rejects a positional argument.
+// Parses the options shared by build/run/check/test/bench. `allowArguments`
+// lets `run` collect the program's own arguments; `test` and `bench` accept one
+// positional filter, and every other command rejects a positional argument.
 int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArguments,
                         oskelp::BuildOptions& options, std::string& manifestPath, bool& native,
-                        std::vector<std::string>& programArguments, std::string& testFilter,
-                        const std::string& command) {
+                        std::vector<std::string>& programArguments, std::string& filter,
+                        int& iterations, const std::string& command) {
   native = false;
+  iterations = 1;
   bool afterSeparator = false;
   for (size_t i = 1; i < arguments.size(); ++i) {
     const std::string& arg = arguments[i];
@@ -402,11 +422,24 @@ int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArg
       return oskelp::kOk;
     }
     if (arg == "--native") {
-      if (command != "run" && command != "test") {
+      if (command != "run" && command != "test" && command != "bench") {
         std::cerr << "oskelp " << command << ": unknown option '" << arg << "'\n";
         return oskelp::kUsage;
       }
       native = true;
+      continue;
+    }
+    if (arg == "--iterations") {
+      if (command != "bench") {
+        std::cerr << "oskelp " << command << ": unknown option '" << arg << "'\n";
+        return oskelp::kUsage;
+      }
+      std::string value;
+      if (!takeValue(arguments, i, arg, value)) return oskelp::kUsage;
+      if (!parsePositiveInt(value, iterations)) {
+        std::cerr << "oskelp bench: --iterations expects a positive integer\n";
+        return oskelp::kUsage;
+      }
       continue;
     }
     if (arg == "--locked") {
@@ -437,12 +470,12 @@ int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArg
       programArguments.push_back(arg);
       continue;
     }
-    if (command == "test") {
-      if (!testFilter.empty()) {
-        std::cerr << "oskelp test: a single filter is expected\n";
+    if (command == "test" || command == "bench") {
+      if (!filter.empty()) {
+        std::cerr << "oskelp " << command << ": a single filter is expected\n";
         return oskelp::kUsage;
       }
-      testFilter = arg;
+      filter = arg;
       continue;
     }
     std::cerr << "oskelp " << command << ": unexpected argument '" << arg
@@ -482,16 +515,17 @@ int main(int argc, char** argv) {
 
   oskelp::BuildOptions options;
   std::string manifestPath;
-  std::string testFilter;
+  std::string filter;
+  int iterations = 1;
   bool native = false;
   std::vector<std::string> programArguments;
   const bool allowArguments = command == "run";
   int status = parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
-                                   programArguments, testFilter, command);
+                                   programArguments, filter, iterations, command);
   if (status != oskelp::kOk) return status;
 
-  if (command != "build" && command != "run" && command != "check" &&
-      command != "test" && command != "clean" && command != "tree") {
+  if (command != "build" && command != "run" && command != "check" && command != "test" &&
+      command != "bench" && command != "clean" && command != "tree") {
     std::cerr << "oskelp: unknown command '" << command << "'\n\n" << kUsage;
     return oskelp::kUsage;
   }
@@ -510,7 +544,10 @@ int main(int argc, char** argv) {
     return oskelp::commandCheck(path, options, argv[0]);
   }
   if (command == "test") {
-    return oskelp::commandTest(path, options, native, testFilter, argv[0]);
+    return oskelp::commandTest(path, options, native, filter, argv[0]);
+  }
+  if (command == "bench") {
+    return oskelp::commandBench(path, options, native, filter, iterations, argv[0]);
   }
   if (command == "clean") {
     return oskelp::commandClean(path, argv[0]);
