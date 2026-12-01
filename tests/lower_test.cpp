@@ -30,6 +30,16 @@
 #define LOWER_EXEC_TESTS 1
 #include <sys/mman.h>
 #include <unistd.h>
+
+// The snippets in this suite predate the strict signature rule (BACKLOG item
+// 43), so they compile loose; the rule itself is covered by `compiler_test`
+// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+Bytecode compileLoose(const StmtPtr& program) {
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
+}
+
 #endif
 
 static int g_failures = 0;
@@ -479,7 +489,7 @@ static void checkBoolValue(const AotValue& value, bool expected, const char* wha
 static AotValue compileAndRun(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<lower-test>");
-  Bytecode proto = compileProgram(parser.parseProgram());
+  Bytecode proto = compileLoose(parser.parseProgram());
   return run(proto);
 }
 

@@ -1,18 +1,18 @@
 {
   "Function declaration": {
     "prefix": ["fn"],
-    "body": ["fn ${1:name}(${2})${3: : ${4:int}} {", "\t$0", "}"],
+    "body": ["fn ${1:name}(${2}): ${3:int} {", "\t$0", "}"],
     "description": "A named function. The return annotation is optional."
   },
   "Function with expression body": {
     "prefix": ["fnx"],
-    "body": ["fn ${1:name}(${2})${3: : ${4:int}} => ${0:0};"],
+    "body": ["fn ${1:name}(${2}): ${3:int} => ${0:0};"],
     "description": "A function whose body is a single expression."
   },
   "Lambda": {
     "prefix": ["lambda"],
-    "body": ["${1:x} => ${0:x}"],
-    "description": "An arrow lambda: `x => x * 2`."
+    "body": ["(${1:x}: ${2:any}) => ${0:x}"],
+    "description": "An arrow lambda: `(x: any) => x * 2`."
   },
   "Struct declaration": {
     "prefix": ["struct"],
@@ -25,7 +25,7 @@
       "class ${1:Name} {",
       "\t${2:field}: ${3:int};",
       "",
-      "\tfn init(${2:field}: ${3:int}) {",
+      "\tfn init(${2:field}: ${3:int}): void {",
       "\t\tself.${2:field} = ${2:field};",
       "\t}",
       "}"
@@ -34,7 +34,7 @@
   },
   "Method": {
     "prefix": ["method"],
-    "body": ["fn ${1:name}(${2})${3: : ${4:int}} {", "\t$0", "}"],
+    "body": ["fn ${1:name}(${2}): ${3:int} {", "\t$0", "}"],
     "description": "A method inside a class body."
   },
   "Async function": {
@@ -123,12 +123,12 @@
   },
   "Must-use function": {
     "prefix": ["mustuse"],
-    "body": ["@MustUse", "fn ${1:name}(${2})${3: : ${4:int}} {", "\t$0", "}"],
+    "body": ["@MustUse", "fn ${1:name}(${2}): ${3:int} {", "\t$0", "}"],
     "description": "The caller must use the result; discarding it warns."
   },
   "Test function": {
     "prefix": ["test"],
-    "body": ["@Test", "fn ${1:name}() {", "\t$0", "}"],
+    "body": ["@Test", "fn ${1:name}(): void {", "\t$0", "}"],
     "description": "A test entry point for `oskelp test`; no parameters, no result."
   },
   "Error and catch": {

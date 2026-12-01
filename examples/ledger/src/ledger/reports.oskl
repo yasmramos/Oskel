@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Text reports over a ledger.
 //
 // The builder is a small class over `std.io.StringWriter`: a report is a

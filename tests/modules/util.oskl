@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: a plain user module.
 // `answer` and the functions are public; `_hidden` is private (leading `_`).
 

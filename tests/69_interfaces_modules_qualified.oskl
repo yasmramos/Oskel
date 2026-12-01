@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.2: a plain qualified import binds the module namespace under its
 // full path and its short leaf, so either dotted spelling reaches an interface.
 

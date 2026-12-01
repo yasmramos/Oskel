@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // JSON is the durable form; CSV is the interchange form.
 
 import { exists } from std.fs;

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: URLs (RFC 3986).
 //
 // Imported as `import std.url;` (qualified: `std.url.parse`),

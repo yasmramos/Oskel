@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: HTTP field lines (RFC 9110 §5).
 //
 // Imported as `import std.http.headers;` (qualified: `std.http.headers.get`),

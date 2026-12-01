@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A method is a map field holding a closure, so assigning a non-function would
 // silently make it uncallable. The compiler rejects the assignment instead of

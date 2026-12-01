@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // File builtins in the AOT backend (BACKLOG §6 item 25).
 //
 // `readFile`/`writeFile`/`fileExists` are written against the prelude's

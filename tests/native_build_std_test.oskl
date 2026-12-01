@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.test` must behave the same on the VM and in a compiled binary. The
 // fixture stays on the portable surface and never compares an error string:
 // the AOT message is the bare text, while the VM's `pcall` value is the same

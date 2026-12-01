@@ -86,9 +86,12 @@
 //
 // Version 2 added the chunk's `sourcePath` (PHASE 7g.3), so a binary built
 // from an image reports the same source position as one built from the source.
-// Version 3 adds `asmFns` (PHASE 13). A reader rejects any other version, so an
-// older image does not silently decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 3;
+// Version 3 adds `asmFns` (PHASE 13). Version 4 adds the declared `paramTypes`
+// and `returnType` of each proto (PHASE 7h), so a backend can specialize on the
+// contract the source declared instead of re-deriving it. A reader rejects any
+// other version, so an older image does not silently decode with a trailing
+// section missing.
+constexpr std::uint32_t kOskcVersion = 4;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a
@@ -108,6 +111,12 @@ constexpr std::uint32_t kOskcNeedsSkia = 1u << 1;
 // cannot be recovered later (its symbols are the plain libc names `socket`,
 // `send`, ... which a user binding may also declare), so it is recorded here.
 constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
+// A program that imports `std.clib`. It reads the C error slot through
+// `__errno_location`, so like the socket binding it can only be a hosted image,
+// and its symbols (`memcpy`, `strerror`) are plain libc names a user binding may
+// also declare. The accessor is Linux-only, so a macOS or Windows image is
+// refused by name rather than by whichever symbol the lowerer reaches first.
+constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
 
 // The ABI capability bits, so the file states what it needs without depending
 // on how the writing engine was built or which host wrote it.

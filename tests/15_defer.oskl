@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: `defer { ... }` runs a block when its enclosing scope exits.
 //
 // The block does not run where it is written. The compiler queues it on the

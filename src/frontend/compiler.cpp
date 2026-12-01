@@ -2188,7 +2188,11 @@ void Compiler::compileAsyncPrelude() {
   Parser parser(lex(kAsyncPreludeSource, 1, 1, /*internal=*/true), "<async prelude>");
   StmtPtr program = parser.parseProgram();
   const bool savedModuleBody = moduleBody_;
+  const bool savedStrict = strictTypes_;
   moduleBody_ = false;
+  // The prelude is scaffolding the compiler injects, not a signature the author
+  // wrote, so the strict rule does not apply to it.
+  strictTypes_ = false;
   try {
     if (const auto* block = std::get_if<BlockStmt>(&program->node)) {
       compileBlockBody(*block);
@@ -2197,9 +2201,11 @@ void Compiler::compileAsyncPrelude() {
     }
   } catch (...) {
     moduleBody_ = savedModuleBody;
+    strictTypes_ = savedStrict;
     throw;
   }
   moduleBody_ = savedModuleBody;
+  strictTypes_ = savedStrict;
   asyncPreludeEmitted_ = true;
 }
 
@@ -2945,7 +2951,7 @@ const ImportedModule& Compiler::loadModule(const std::string& path, int line, in
   if (!importLoader_) {
     fail("module '" + path + "' not found", line, col);
   }
-  StmtPtr program = importLoader_(path, line, col);
+  ImportedSource imported = importLoader_(path, line, col);
   loadingStack_.push_back(path);
   ImportedModule module;
   {
@@ -2956,7 +2962,16 @@ const ImportedModule& Compiler::loadModule(const std::string& path, int line, in
       std::vector<std::string>& stack;
       ~PopGuard() { stack.pop_back(); }
     } guard{loadingStack_};
-    module = importModule(program, path);
+    // The module's own strictness, restored on the way out: `std` is migrated
+    // file by file, so a strict program still imports a module that opted out,
+    // and a loose program still imports a module that is already strict.
+    struct StrictGuard {
+      bool& flag;
+      bool saved;
+      ~StrictGuard() { flag = saved; }
+    } strictGuard{strictTypes_, strictTypes_};
+    if (imported.looseTypes) strictTypes_ = false;
+    module = importModule(imported.program, path);
   }
   // A PascalCase last segment marks a class module: one file, one public class,
   // imported by its own name. The rule is opt-in through the file name, so
@@ -3490,6 +3505,12 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   if (fn.isAsm) compileAsmSignature(fn, line, col);
+  // A constructor returns nothing by construction, and a `$`-prefixed name is a
+  // proto the parser synthesized (`$class$fields$Counter`): neither has a
+  // signature the author wrote. The lexer only accepts `$` identifiers in
+  // internal mode, so a user cannot reach that escape by naming a function.
+  const bool synthesized = fn.isClassConstructor || (!fn.name.empty() && fn.name[0] == '$');
+  if (!synthesized) requireAnnotations(fn.params, fn.returnType, "fn '" + fn.name + "'", line, col);
   int reg = allocReg();
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
@@ -3990,6 +4011,53 @@ void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int co
   }
 }
 
+bool Compiler::sourceRequestsLooseTypes(const std::string& source) {
+  // Only a comment line near the top counts, and the marker must *start* that
+  // comment: a header that merely mentions it (documentation, a backlog
+  // reference) must not opt the file out, and a trailing comment after code is
+  // not a header.
+  std::size_t offset = 0;
+  for (int line = 0; line < 10 && offset <= source.size(); ++line) {
+    const std::size_t end = source.find('\n', offset);
+    std::string text =
+        source.substr(offset, end == std::string::npos ? std::string::npos : end - offset);
+    offset = end == std::string::npos ? source.size() + 1 : end + 1;
+    const std::size_t first = text.find_first_not_of(" \t");
+    if (first == std::string::npos) continue;
+    text.erase(0, first);
+    if (text.rfind("//", 0) != 0) continue;
+    text.erase(0, 2);
+    const std::size_t body = text.find_first_not_of(" \t");
+    if (body != std::string::npos) text.erase(0, body);
+    if (text.rfind("oskel: loose-types", 0) == 0) return true;
+  }
+  return false;
+}
+
+// Strict mode: the signature rule the language is migrating to. `any` is the
+// one spelling that keeps a value dynamic, so a missing annotation is never a
+// synonym for it -- the error asks for the word, because the difference is what
+// a backend specializes on.
+void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
+                                  const std::string& what, int line, int col,
+                                  bool requireReturnType) {
+  if (!strictTypes_) return;
+  for (const Param& param : params) {
+    if (param.type.isPresent()) continue;
+    fail("parameter '" + param.name + "' of " + what +
+             " needs a type annotation in strict mode (write ': any' for a dynamic value)",
+         line, col);
+  }
+  // A lambda has no `: ret` position in the grammar, so its return type is
+  // inferred from the body; only a named signature can be asked for one.
+  if (requireReturnType && !returnType.isPresent()) {
+    fail(what +
+             " needs a return type annotation in strict mode (write ': void' when it "
+             "returns nothing, or ': any' for a dynamic value)",
+         line, col);
+  }
+}
+
 // A union type is a compile-time-only construct (PHASE 6.7.4). It has no C
 // representation, so it is rejected wherever a type must cross the FFI
 // boundary: `extern "C"` signatures and struct fields that an extern passes by
@@ -4097,6 +4165,18 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
   freeReg();
 }
 
+// The declared type as the proto carries it (PHASE 7h). The annotation is
+// checked and then erased from the code, but the backends only see the proto, so
+// the declared contract travels in the side table instead of dying here.
+static TypeDesc toTypeDesc(const TypeRef& type) {
+  TypeDesc desc;
+  if (!type.isPresent()) return desc;
+  desc.name = type.name;
+  desc.nullable = type.nullable;
+  desc.alternatives = type.alternatives;
+  return desc;
+}
+
 int Compiler::compileFunctionProto(const std::string& name, const std::vector<Param>& params,
                                    const StmtPtr& body, int line, int col,
                                    const TypeRef& returnType, const std::string& ownerClass,
@@ -4131,6 +4211,11 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   // `numParams - 1` or more arguments and the VM binds the last slot to an
   // array of the extras (PHASE 6.5). The parser guarantees it is the last one.
   bc_.variadic = !params.empty() && params.back().variadic;
+  // The declared types travel with the proto (PHASE 7h); see `TypeDesc`.
+  bc_.paramTypes.reserve(params.size());
+  for (const Param& param : params) bc_.paramTypes.push_back(toTypeDesc(param.type));
+  if (bc_.variadic) bc_.paramTypes.back() = TypeDesc{};
+  bc_.returnType = toTypeDesc(returnType);
   currentUpvalueNames_.clear();
   nextReg_ = 0;
   maxReg_ = 0;
@@ -4429,6 +4514,14 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // frame, which would dangle a reference into it.
   const std::string owner = lambda.ownerClass.empty() ? currentOwnerClass_ : lambda.ownerClass;
   const std::string name = lambda.name.empty() ? "<anonymous>" : lambda.name;
+  // Only a lambda the source actually wrote is checked, and only its
+  // parameters: the parser synthesizes one per class method (whose signature the
+  // class declaration already validates) and the grammar has no `: ret` position
+  // for a lambda, so its return type comes from the body.
+  if (lambda.name.empty() && lambda.ownerClass.empty()) {
+    requireAnnotations(lambda.params, lambda.returnType, "a lambda", line, col,
+                       /*requireReturnType=*/false);
+  }
   if (lambda.isAsync) {
     return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
                                      owner);

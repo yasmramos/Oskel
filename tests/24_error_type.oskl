@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 2: errors are a distinct runtime type.
 //
 // `error(message, code?)` builds an error value; `isError(value)` detects it;

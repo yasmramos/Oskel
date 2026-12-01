@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Headless end-to-end test for the public window backend: std.ui -> Skia ->
 // SDL3 streaming texture. `run_skia_case.cmake` sets SDL_VIDEODRIVER=dummy, so
 // no display is needed, and runs the same file on the VM and the hosted AOT

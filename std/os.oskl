@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: process and host operating system.
 //
 // Imported as `import std.os;` (qualified: `std.os.cwd`),

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.6c: the async event loop.
 //
 // `sleep` used to spin on `clock()`: the drain loop ran one step per clock

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: HTTP status codes (RFC 9110 §15).
 //
 // Imported as `import std.http.status;` (qualified: `std.http.status.isSuccess`),

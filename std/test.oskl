@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: a small test framework.
 //
 // Imported as `import std.test;` (qualified: `std.test.run`),

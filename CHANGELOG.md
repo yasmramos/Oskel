@@ -39,6 +39,44 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **The signature rule is now the default (PHASE 7h).** The language is
+  migrating to a strongly typed model where `any` is the only dynamic type, and
+  the first step is a signature rule: a `fn` or lambda whose parameter or return
+  type is not written out is now an error on every compile, and the message
+  names `any` as the escape for a value that must stay dynamic. A file that
+  predates the rule opts out once, in its leading comment block, with
+  `// oskel: loose-types`; the marker is per file and the import path honors the
+  module's own answer, so `std` and the test corpus migrate one file at a time
+  (BACKLOG item 43). `--loose-types` compiles one run without the rule, and
+  `--strict-types` (now accepted by `oskel` as well as `oskelc`/`oskel build`)
+  ignores the marker so CI can count what is left.
+- **The declared types travel with the proto (PHASE 7h).** The AOT backend and
+  the JIT consume a `Bytecode`, never the AST, so an annotation the compiler
+  erased was invisible to both: the JIT re-derives types with a dataflow pass
+  and only reaches the leaf `nil`/`bool`/`int` subset, and the AOT backend had
+  no type at all. A proto now carries `paramTypes`/`returnType` as `TypeDesc`
+  (name, nullability, union alternatives) and `.oskc` v4 writes the table, so a
+  backend can specialize on the contract the source declared. The code is
+  unchanged -- the VM ignores the table, so VM/AOT/WASM parity is by
+  construction -- an empty name means "unknown" rather than `any`, and the table
+  is a hint a backend must still prove before specializing. Annotated locals and
+  the first fast paths that consume the table are the next slice (BACKLOG item
+  42).
+- **`std.clib`: the C error surface (PHASE 7f.12).** `errno` is
+  `#define errno (*__errno_location ())`, not a symbol, so no `extern "C"`
+  declaration can reach it and a binding generator has nothing to emit.
+  `std.clib` bridges it: `errno()` reads the calling thread's slot,
+  `setErrno(code)` writes it (the direction an Oskel callback needs to report a
+  failure to C), `errorText(code)` copies the host's `strerror` message into a
+  string, and the Linux `E*` constants name the reason. The four bytes move
+  through a `buffer(4)` with `memcpy`, because `loadByte`/`storeByte` never take
+  an opaque `ptr`. The accessor is the Linux one (glibc and musl), so the module
+  is a recorded host requirement: `oskel build` refuses freestanding,
+  WebAssembly, macOS and Windows by name with exit 65 instead of an unresolved
+  libc symbol, and `--mode hosted` links it. `tests/native_build_clib.oskl` runs
+  on the VM and as a hosted binary and compares the two byte for byte; the four
+  refusals are `build_clib_{freestanding,wasm,macos,windows}_error`. The
+  macOS/Windows modules stay open (BACKLOG item 41).
 - **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
   by MSVC carries its thread-local initial data in `.tls`; it now travels in the
   PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS

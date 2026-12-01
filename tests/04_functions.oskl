@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Functions, recursion, closures and higher-order use.
 
 fn add(a, b) {

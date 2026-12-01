@@ -46,7 +46,11 @@ static void check(bool condition, const std::string& what) {
 
 static Bytecode compileSource(const std::string& source) {
   Parser parser(lex(source), "<jit-test>");
-  return Compiler{}.compile(parser.parseProgram());
+  // The snippets predate the strict signature rule (BACKLOG item 43); the rule
+  // itself is covered by `compiler_test` and `oskelc.strict_types`.
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(parser.parseProgram());
 }
 
 // Runs `source` on the VM and returns the value of the global `r`.

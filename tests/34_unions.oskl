@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 4: union types `T | E`.
 //
 // A union is a compile-time-only type: it names the set of values a slot may

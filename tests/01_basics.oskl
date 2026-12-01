@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Numbers, literals and conversions.
 //
 // `abs`, `min`, `max` and `clamp` live in the standard library, so they are

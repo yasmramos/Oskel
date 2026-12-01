@@ -28,6 +28,15 @@
 
 namespace {
 
+// The snippets in this suite predate the strict signature rule (BACKLOG item
+// 43), so they compile loose; the rule itself is covered by `compiler_test`
+// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+Bytecode compileLoose(const StmtPtr& program) {
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
+}
+
 Bytecode compileSource(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<vm-test>");
@@ -35,7 +44,7 @@ Bytecode compileSource(const std::string& source) {
   // Compile-time errors (e.g. reassigning a `let` binding) are reported as
   // failures, not crashes: abort with a clear message if one occurs here.
   try {
-    return compileProgram(program);
+    return compileLoose(program);
   } catch (const CompileError& error) {
     std::fprintf(stderr, "unexpected compile error: %s\n", error.message.c_str());
     std::exit(1);
@@ -49,7 +58,7 @@ std::string compileErrorMessage(const std::string& source) {
   Parser parser(std::move(tokens), "<vm-test>");
   auto program = parser.parseProgram();
   try {
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     return error.message;
   }
@@ -2421,7 +2430,7 @@ void testExternVariadicRejectsWrongFixedArity() {
                       "oskelTestVSumInts();\n");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("expects 1 argument or more") != std::string::npos);
@@ -2475,7 +2484,7 @@ void testExternVariadicAndFixedDeclarationsConflict() {
                       "}");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("two different signatures") != std::string::npos);
@@ -2498,7 +2507,7 @@ void testExternVariadicRejectsStructPrefix() {
                       "extern \"C\" { fn foo(p: P, ...): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("scalar parameters") != std::string::npos);
@@ -2518,7 +2527,7 @@ void testExternVariadicRejectedWithoutSupport() {
     auto tokens = lex("extern \"C\" { fn printf(fmt: cstring, ...): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("variadic") != std::string::npos);
@@ -2660,7 +2669,7 @@ void testExternRejectsUnsupportedSignatureAtCompileTime() {
     auto tokens = lex("extern \"C\" { fn bad(m: map): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("bad") != std::string::npos);
@@ -2677,7 +2686,7 @@ void testExternRejectsVariadicDeclarationAtCompileTime() {
     auto tokens = lex("extern \"C\" { fn bad(rest...): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
-    compileProgram(program);
+    compileLoose(program);
   } catch (const CompileError& error) {
     threw = true;
     assert(error.message.find("array") != std::string::npos);

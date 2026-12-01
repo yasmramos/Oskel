@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5 §18.2: `switch` on literals and ranges.
 //
 // A `switch` evaluates its subject once and runs the body of the first case

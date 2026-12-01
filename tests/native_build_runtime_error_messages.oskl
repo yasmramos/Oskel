@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A runtime error message is part of the observable behaviour: a program that
 // reports a failure through `pcall` reads `error.message`, so the VM and a
 // native binary must word it the same way. The type, member, index and

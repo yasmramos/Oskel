@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 interface Named {
   fn name(): string;
   fn greet(): string { return "Hello " + self.name(); }

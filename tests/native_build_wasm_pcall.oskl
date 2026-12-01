@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 9: `pcall` is a host trampoline in the WebAssembly backend. A runtime
 // error is thrown by the `oskel.fail` import, caught by the host and rebuilt as
 // an error value, so the module keeps running.

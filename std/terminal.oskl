@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: ANSI terminal styling.
 //
 // Imported as `import std.terminal;` (qualified: `std.terminal.style`),

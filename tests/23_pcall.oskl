@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 1: `pcall` turns a runtime error into a value.
 //
 // `pcall(fn, args...)` calls `fn` and returns a map `{ok, value, error}`:

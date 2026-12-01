@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: array and collection helpers.
 //
 // Imported as `import std.collections;` (qualified: `std.collections.map`),

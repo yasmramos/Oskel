@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A field of a statically known instance has the field's declared type, so a
 // chained write is checked exactly like a direct one: `outer.inner` is a `Box`,

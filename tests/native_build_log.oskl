@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // VM/AOT/WASM parity for `std.log` (fixed clock).
 import std.log.*;
 import std.io.StringWriter as SW;

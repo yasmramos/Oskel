@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the compound bitwise
 // assignments `&=`, `|=`, `^=`, `<<=` and `>>=`, plus prefix/postfix `++`/`--`.
 // They add no opcode -- the compiler lowers each one to `GET; op; SET` over

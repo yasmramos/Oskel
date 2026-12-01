@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // FFI type vocabulary (PHASE 6.6, compile-time only). Pointers and
 // fixed-width/unsigned integers let a `native fn` signature be spelled the way
 // C spells it, so the upcoming `extern "C"` blocks have a vocabulary to use.

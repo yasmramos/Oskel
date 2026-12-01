@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: semantic versions (SemVer 2.0.0) and ranges.
 //
 // Imported as `import std.semver;` (qualified: `std.semver.parse`),

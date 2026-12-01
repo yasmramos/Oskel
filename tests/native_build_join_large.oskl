@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `join` is linear (BACKLOG §6 item 36): the AOT and WebAssembly bodies
 // appended each part with a fresh concatenation, so the accumulator was
 // reallocated and copied once per item. A 20 000-part join allocated ~2 GB and

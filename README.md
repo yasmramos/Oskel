@@ -40,7 +40,7 @@ for language in languages {
 - Control flow: `if`/`else`, `while`, classic `for`, `for ... in`, `switch`, `break`/`continue` and `defer`.
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
-- Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and utilities.
+- Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`), the hosted C error surface (`std.clib`) and utilities.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -333,6 +333,8 @@ Options:
 | `--linker <name>` | Closes a hosted build with `host` (default, `$CC`) or `own`. |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable. |
 | `--no-jit` | Disables the JIT (development engine only). |
+| `--strict-types` | Ignores a `// oskel: loose-types` marker, so CI fails on a file that still skips the signature rule (see `docs/language.md` §4.6). |
+| `--loose-types` | Accepts unannotated signatures for this run, the same as the marker. |
 | `--` | Marks the end of the options; the next argument is the file. |
 
 Arguments that follow the file (or the `-e` code) are passed to the script and can be read with `args()`:

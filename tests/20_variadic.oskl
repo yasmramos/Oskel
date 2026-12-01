@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: variadic parameters (`rest...`).
 //
 // A trailing `rest...` parameter binds an array holding every extra argument.

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // In-memory text streams.
 //
 // `std.io` is the facade over the focused submodules: `reader`, `writer` and

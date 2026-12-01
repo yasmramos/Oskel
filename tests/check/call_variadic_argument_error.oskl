@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A variadic call still checks the fixed prefix: the extras are free, the
 // named parameter is not.

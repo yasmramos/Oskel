@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Arrays, maps and ranges.
 
 var arr = [1, 2, 3];

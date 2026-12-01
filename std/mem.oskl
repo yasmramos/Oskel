@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: safe memory buffers over the FFI handle.
 //
 // `ptr`/`cstring` stay opaque: a program passes them to a native and gets them

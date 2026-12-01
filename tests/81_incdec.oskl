@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Prefix and postfix `++`/`--`.
 //
 // Both forms work on every assignable target (variable, index and member) and

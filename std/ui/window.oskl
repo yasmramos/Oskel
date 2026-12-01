@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Public: run a `std.ui` tree in an SDL3 window, rendered by Skia.
 //
 // Import it with an alias so `ui.Window(...)` and the other widget classes

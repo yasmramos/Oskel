@@ -1,0 +1,48 @@
+// Fixture for `std.clib` across both engines (tests/build_hosted_extern.cmake).
+//
+// The module reads the C error slot through `__errno_location`, which is the
+// one thing an `extern "C"` binding cannot express: `errno` is a macro, not a
+// symbol. The harness runs this file on the development VM and as a hosted AOT
+// binary and requires the two to print the same bytes, so every assertion below
+// holds on both.
+//
+// The exact `strerror` text is printed but not asserted: the C library
+// translates it when a message locale is set, and the harness compares the two
+// engines against each other rather than against English.
+import std.clib;
+
+extern "C" {
+  fn open(path: cstring, flags: int32, mode: int32): int32;
+  fn close(fd: int32): int32;
+}
+
+// A failed call reports the reason out of band: `open` returns -1 and the slot
+// says why.
+let missing = open(cstring("/nonexistent/oskel-clib-fixture"), 0, 0);
+assertEq(missing, -1);
+assertEq(clib.errno(), clib.ENOENT);
+let message = clib.errorText(clib.errno());
+assert(message != "");
+print("missing:", message);
+
+// C sets the slot only on failure, so a successful call leaves the previous
+// value in place. The engine must not invent a zero.
+let devnull = open(cstring("/dev/null"), 0, 0);
+assert(devnull >= 0);
+assertEq(clib.errno(), clib.ENOENT);
+assertEq(close(devnull), 0);
+
+// `setErrno` writes the same slot the accessor reads: the direction a callback
+// needs to report a failure back to C.
+clib.setErrno(clib.EINVAL);
+assertEq(clib.errno(), clib.EINVAL);
+print("invalid:", clib.errorText(clib.errno()));
+
+// A zero code is not special-cased by the accessor.
+clib.setErrno(0);
+assertEq(clib.errno(), 0);
+
+// An unknown code answers the host's generic text rather than failing.
+print("unknown:", clib.errorText(4095));
+
+print("std.clib ok");
