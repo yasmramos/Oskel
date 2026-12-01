@@ -3699,9 +3699,9 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   ffi::ReturnClass ret = ffi::ReturnClass::Int;
   if (!returnType.scalarType.empty() && returnType.scalarType != "void") {
     if (!ffi::classifyReturn(returnType.scalarType, ret)) {
-      fail("asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType +
-               "'",
-           line, col);
+      fail(
+          "asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType + "'",
+          line, col);
     }
     if (ret == ffi::ReturnClass::Float || ret == ffi::ReturnClass::Double) {
       fail("asm function '" + fn.name +
@@ -3718,14 +3718,13 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   const std::string signature = ffi::canonicalSignature(paramTypes, returnType, false);
   auto previous = externSignatures_.find(fn.name);
   if (previous != externSignatures_.end() && previous->second != signature) {
-    fail("asm function '" + fn.name +
-             "' conflicts with another declaration of the same name (" + previous->second +
-             " and " + signature + ")",
+    fail("asm function '" + fn.name + "' conflicts with another declaration of the same name (" +
+             previous->second + " and " + signature + ")",
          line, col);
   }
   externSignatures_[fn.name] = signature;
-  bc_.asmFns.push_back(AsmFunction{fn.name, std::move(paramTypes), std::move(returnType),
-                                   fn.asmBody});
+  bc_.asmFns.push_back(
+      AsmFunction{fn.name, std::move(paramTypes), std::move(returnType), fn.asmBody});
 }
 
 // An `extern "C" { ... }` block emits no bytecode of its own: each declaration

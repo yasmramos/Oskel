@@ -326,10 +326,10 @@ class CodeGen {
   // no-op placeholder, `int` raises a software interrupt and `iretq` returns
   // from one; `cpuid` and `rdtsc` are the two leaves a program can read
   // without a host. Each is one instruction, so it keeps the 1:1 budget.
-  void nop();                              // 90
-  void intImm8(std::uint8_t vector);       // CD ib
-  void cpuid();                            // 0F A2
-  void rdtsc();                            // 0F 31
+  void nop();                         // 90
+  void intImm8(std::uint8_t vector);  // CD ib
+  void cpuid();                       // 0F A2
+  void rdtsc();                       // 0F 31
   void cld();       // FC: clear direction flag (rep movsb runs upward)
   // `iretq` (REX.W + CF): pop RIP, CS and RFLAGS (and RSP, SS when returning
   // to a different ring) off the interrupt frame and resume. Only a handler

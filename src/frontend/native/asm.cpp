@@ -23,12 +23,10 @@ std::string at(const AsmFunction& fn, const AsmInstruction& instruction) {
 X64Reg parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
                      const std::string& name) {
   static const std::unordered_map<std::string, X64Reg> kRegisters = {
-      {"rax", X64Reg::Rax}, {"rcx", X64Reg::Rcx}, {"rdx", X64Reg::Rdx},
-      {"rbx", X64Reg::Rbx}, {"rsp", X64Reg::Rsp}, {"rbp", X64Reg::Rbp},
-      {"rsi", X64Reg::Rsi}, {"rdi", X64Reg::Rdi}, {"r8", X64Reg::R8},
-      {"r9", X64Reg::R9},   {"r10", X64Reg::R10}, {"r11", X64Reg::R11},
-      {"r12", X64Reg::R12}, {"r13", X64Reg::R13}, {"r14", X64Reg::R14},
-      {"r15", X64Reg::R15},
+      {"rax", X64Reg::Rax}, {"rcx", X64Reg::Rcx}, {"rdx", X64Reg::Rdx}, {"rbx", X64Reg::Rbx},
+      {"rsp", X64Reg::Rsp}, {"rbp", X64Reg::Rbp}, {"rsi", X64Reg::Rsi}, {"rdi", X64Reg::Rdi},
+      {"r8", X64Reg::R8},   {"r9", X64Reg::R9},   {"r10", X64Reg::R10}, {"r11", X64Reg::R11},
+      {"r12", X64Reg::R12}, {"r13", X64Reg::R13}, {"r14", X64Reg::R14}, {"r15", X64Reg::R15},
   };
   auto found = kRegisters.find(name);
   if (found == kRegisters.end()) {
@@ -42,8 +40,8 @@ X64Reg parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
 void requireOperands(const AsmFunction& fn, const AsmInstruction& instruction, std::size_t count) {
   if (instruction.operands.size() != count) {
     reject(fn, instruction,
-           "'" + instruction.mnemonic + "' expects " + std::to_string(count) +
-               " operand(s), got " + std::to_string(instruction.operands.size()));
+           "'" + instruction.mnemonic + "' expects " + std::to_string(count) + " operand(s), got " +
+               std::to_string(instruction.operands.size()));
   }
 }
 
@@ -110,27 +108,23 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     const X64Reg target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
     cg.movReg(target, parseRegister(fn, instruction, src.name));
-  } else if (dst.kind == AsmOperand::Kind::Register &&
-             src.kind == AsmOperand::Kind::Immediate) {
+  } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Immediate) {
     const X64Reg target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
     cg.movImm(target, src.imm);
-  } else if (dst.kind == AsmOperand::Kind::Register &&
-             src.kind == AsmOperand::Kind::Memory) {
+  } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Memory) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 1, base, disp);
     const X64Reg target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
     cg.movFromMem(target, base, disp);
-  } else if (dst.kind == AsmOperand::Kind::Memory &&
-             src.kind == AsmOperand::Kind::Register) {
+  } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 0, base, disp);
     cg.movToMem(base, disp, parseRegister(fn, instruction, src.name));
-  } else if (dst.kind == AsmOperand::Kind::Memory &&
-             src.kind == AsmOperand::Kind::Immediate) {
+  } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Immediate) {
     X64Reg base = X64Reg::Rax;
     std::int64_t disp = 0;
     memoryOperand(fn, instruction, 0, base, disp);
@@ -177,7 +171,8 @@ void emitAlu(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
       cg.cmpImm32(dst, value);
     }
   } else {
-    reject(fn, instruction, "the second operand of '" + op + "' must be a register or an immediate");
+    reject(fn, instruction,
+           "the second operand of '" + op + "' must be a register or an immediate");
   }
 }
 

@@ -1537,8 +1537,7 @@ AsmInstruction Parser::parseAsmInstruction() {
   // spell them. Anything that is not a word (punctuation, a literal) is
   // rejected here; the assembler decides whether the mnemonic is known.
   const Token& mnemonic = advance();
-  if (mnemonic.lexeme.empty() ||
-      !std::isalpha(static_cast<unsigned char>(mnemonic.lexeme[0]))) {
+  if (mnemonic.lexeme.empty() || !std::isalpha(static_cast<unsigned char>(mnemonic.lexeme[0]))) {
     error(mnemonic, "expected an assembly mnemonic");
   }
   AsmInstruction instruction;
@@ -1572,8 +1571,8 @@ AsmOperand Parser::parseAsmOperand() {
   if (match(Tok::Minus)) {
     const Token& value = consume(Tok::Int, "expected an integer after '-'");
     operand.kind = AsmOperand::Kind::Immediate;
-    operand.imm = value.intNeedsNegation ? std::numeric_limits<std::int64_t>::min()
-                                         : -value.intValue;
+    operand.imm =
+        value.intNeedsNegation ? std::numeric_limits<std::int64_t>::min() : -value.intValue;
     return operand;
   }
   if (check(Tok::Int)) {

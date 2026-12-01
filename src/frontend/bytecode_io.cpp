@@ -238,7 +238,6 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
       appendI32(out, instruction.col);
     }
   }
-
 }
 
 ffi::FfiField readFfiField(Reader& reader) {
