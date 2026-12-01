@@ -327,9 +327,24 @@ it as a caveat:
   every AOT path: syscall 201 on Linux, `time(NULL)` hosted, `GetSystemTimeAsFileTime`
   on Windows (a kernel32 import), and the CMOS RTC in bare metal. `clock()` is
   bound too, as the separate `monotonic` handle (`clock_gettime(CLOCK_MONOTONIC)`,
-  libc, `GetTickCount64`, the PIT tick counter), and the chunk subtracts the
-  value it captured at entry, so it reports elapsed time -- not the VM's CPU
+  libc, `QueryPerformanceCounter`, the PIT tick counter), and the chunk subtracts
+  the value it captured at entry, so it reports elapsed time -- not the VM's CPU
   time, but the same observable shape (a non-negative, non-decreasing double).
+  Windows used `GetTickCount64` and that was a real divergence: its resolution is
+  the system timer's (10..16 ms), while the async scheduler parks until the
+  nearest deadline and then asks the same clock whether the deadline passed. A
+  coarse tick wakes the drain late, several deadlines come due in one wake-up and
+  it runs them in queue order -- `oskel.build_binary_async_event_loop` printed
+  `deadline order false` on Windows while the VM, parked in `poll(2)`, was exact.
+  A park over a *precise* clock is no better on its own: it returns before a
+  coarse `clock()` has moved, the drain sees nothing due, parks again, and the
+  wake-up order comes out `3,2,0,1` -- which is what an experiment with
+  `QueryPerformanceCounter` only in `oskel_wait` produced. The park and the
+  deadline comparison must read the **same** high-resolution tick, so
+  `oskel_monotonic` is `QueryPerformanceCounter` on both Windows paths
+  (`emitWindowsMonotonic`) and the existing spin park rides on it. The conversion
+  splits the quotient from the remainder (`ticks / freq * 1e9 + ticks % freq *
+  1e9 / freq`) because `ticks * 1e9` overflows after a few days of uptime.
   A `divUnsigned` in the AOT emitters zeroes `rdx`, so a divisor must never live
   there. A string's `for-in` cursor is a **byte offset** in all three engines
   (VM, AOT, WASM): a step reads the lead byte at the cursor and skips its

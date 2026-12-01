@@ -653,6 +653,57 @@ void callImport(CodeGen& code, PeImport import) {
   code.callRipRel(static_cast<std::int32_t>(delta));
 }
 
+// `long oskel_monotonic(void)` for Windows, in nanoseconds.
+//
+// `GetTickCount64` is the obvious choice and the wrong one: its resolution is
+// the system timer's, 10..16 ms. The async scheduler parks until the nearest
+// deadline and then asks this clock whether the deadline passed, so a coarse
+// clock either wakes the drain late (several deadlines come due in one wake-up
+// and the drain runs them in queue order) or, worse, has not moved at all when
+// a precise park returns -- the drain sees nothing due and parks again. That is
+// the divergence `native_build_async_event_loop` reports on Windows while the
+// VM, parked in `poll(2)`, is exact.
+//
+// `QueryPerformanceCounter` is the high-resolution clock, so both the park and
+// the deadline comparison read the same tick. The conversion avoids the
+// overflow a plain `ticks * 1e9 / frequency` would hit after a few days of
+// uptime: `ns = (ticks / frequency) * 1e9 + (ticks % frequency) * 1e9 / frequency`,
+// where the second product stays below `frequency * 1e9`.
+void emitWindowsMonotonic(CodeGen& code, CodeGen::Label label, bool hosted) {
+  auto callClock = [&](bool frequency) {
+    if (hosted) {
+      code.callExternal(frequency ? "QueryPerformanceFrequency" : "QueryPerformanceCounter");
+    } else {
+      callImport(code, frequency ? PeImport::QueryPerformanceFrequency
+                                 : PeImport::QueryPerformanceCounter);
+    }
+  };
+
+  code.bind(label);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 48);  // shadow space + &frequency + &now
+  code.leaMem(X64Reg::Rcx, X64Reg::Rsp, 32);
+  callClock(true);
+  code.leaMem(X64Reg::Rcx, X64Reg::Rsp, 40);
+  callClock(false);
+
+  code.movFromMem(X64Reg::Rax, X64Reg::Rsp, 40);  // ticks
+  code.movFromMem(X64Reg::R8, X64Reg::Rsp, 32);   // frequency
+  code.movImm(X64Reg::Rcx, 1000000000);
+  code.divUnsigned(X64Reg::R8);  // rax = seconds, rdx = remainder
+  code.movReg(X64Reg::R9, X64Reg::Rdx);
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.movReg(X64Reg::R10, X64Reg::Rax);
+  code.movReg(X64Reg::Rax, X64Reg::R9);
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.divUnsigned(X64Reg::R8);
+  code.addReg(X64Reg::Rax, X64Reg::R10);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+}
+
 }  // namespace
 
 std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
@@ -839,24 +890,13 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.retInsn();
 
   // --- long oskel_monotonic(void) ---
-  // GetTickCount64: milliseconds since the system started, monotonic and
-  // unaffected by a wall-clock change. The value is scaled to nanoseconds so
-  // every target hands `clock()` the same unit; the multiplication cannot
-  // overflow a 64-bit register for any uptime below 584 years.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c). The
+  // handle is the high-resolution counter, so the park and the deadline
+  // comparison the drain makes afterwards read the same tick.
   emitSpinWaitHelper(code, handles.wait, handles.monotonic);
-  code.bind(handles.monotonic);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
-  callImport(code, PeImport::GetTickCount64);
-  code.movImm(X64Reg::Rcx, 1000000);
-  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
+  emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/false);
 
   // --- the file system, through kernel32 ---
   // `CreateFileA(path, access, FILE_SHARE_READ, NULL, disposition, flags,
@@ -1984,22 +2024,13 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.retInsn();
 
   // --- long oskel_monotonic(void) ---
-  // `GetTickCount64` is milliseconds; multiply to the nanosecond unit the
-  // `clock()` builtin subtracts, so only differences matter.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c). The
+  // handle is the high-resolution counter, so the park and the deadline
+  // comparison the drain makes afterwards read the same tick.
   emitSpinWaitHelper(code, handles.wait, handles.monotonic);
-  code.bind(handles.monotonic);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
-  code.callExternal("GetTickCount64");
-  code.addImm32(X64Reg::Rsp, 32);
-  code.imulImm32(X64Reg::Rax, X64Reg::Rax, 1000000);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
+  emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/true);
 
   // --- the file system, through the UCRT ---
   // `_open(path, flags, pmode)`: `_O_BINARY` keeps byte counts exact, `_O_WRONLY
