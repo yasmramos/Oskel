@@ -45,6 +45,19 @@ async fn main(): void {
   await sleep(0);
   assert(__oskel_async_steps - before2 < 40, "sleep(0) parked the loop");
 
+  // The I/O half of the same hook. A regular file is always readable, which is
+  // what makes the descriptor path testable without a device that is not ready
+  // yet; `platform()` is not consulted here, so the check also runs where the
+  // host maps a disk handle (Windows answers it without waiting).
+  writeFile("async_event_loop.tmp", "ready");
+  let f = fsOpen("async_event_loop.tmp", "r");
+  let ready = await awaitReady(f, 0);
+  let text = readFile("async_event_loop.tmp");
+  fsClose(f);
+  fsRemove("async_event_loop.tmp");
+  assertEq(ready, true);
+  assertEq(text, "ready");
+
   print("async event loop ok");
 }
 

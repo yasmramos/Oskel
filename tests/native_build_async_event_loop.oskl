@@ -39,7 +39,13 @@ async fn main(): void {
   print(log.join(","));
   print("waited " + str(ms >= 50));
   print("parked " + str(__oskel_async_steps - before < 40));
-  print("ready " + await reader());
+  // The image parks in `poll(2)` on Linux, so the descriptor half is identical
+  // to the VM there. Windows binds the timer only -- a descriptor set is a
+  // dedicated runtime error -- so the check is skipped instead of printing a
+  // different line, and the VM test covers that host path on its own.
+  if (platform() != "windows") {
+    print("ready " + await reader());
+  }
   print("done");
 }
 

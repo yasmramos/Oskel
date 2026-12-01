@@ -367,18 +367,33 @@ int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs
   }
 
 #ifdef _WIN32
-  if (count > MAXIMUM_WAIT_OBJECTS) return -1;
+  // A disk handle is always readable and `WaitForMultipleObjects` refuses one,
+  // so the regular files are answered here and only the waitable handles (a
+  // pipe, a console, an event) reach the wait. A socket would need `WSAPoll`;
+  // the socket bindings are hosted POSIX only today (BACKLOG §6 item 40).
   HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+  int handleFds[MAXIMUM_WAIT_OBJECTS];
+  std::size_t waiting = 0;
+  int readyCount = 0;
   for (std::size_t i = 0; i < count; ++i) {
     const intptr_t raw = ::_get_osfhandle(fds[i]);
     if (raw == -1) return -1;
-    handles[i] = reinterpret_cast<HANDLE>(raw);
+    HANDLE handle = reinterpret_cast<HANDLE>(raw);
+    if (::GetFileType(handle) == FILE_TYPE_DISK) {
+      ready[readyCount++] = fds[i];
+      continue;
+    }
+    if (waiting >= MAXIMUM_WAIT_OBJECTS) return -1;
+    handles[waiting] = handle;
+    handleFds[waiting] = fds[i];
+    ++waiting;
   }
+  if (waiting == 0) return readyCount;
   const DWORD wait = timeoutMs < 0 ? INFINITE : static_cast<DWORD>(timeoutMs);
-  const DWORD result = ::WaitForMultipleObjects(static_cast<DWORD>(count), handles, FALSE, wait);
-  if (result < WAIT_OBJECT_0 || result >= WAIT_OBJECT_0 + count) return 0;
-  ready[0] = fds[result - WAIT_OBJECT_0];
-  return 1;
+  const DWORD result = ::WaitForMultipleObjects(static_cast<DWORD>(waiting), handles, FALSE, wait);
+  if (result < WAIT_OBJECT_0 || result >= WAIT_OBJECT_0 + waiting) return readyCount;
+  ready[readyCount++] = handleFds[result - WAIT_OBJECT_0];
+  return readyCount;
 #else
   std::vector<struct pollfd> set(count);
   for (std::size_t i = 0; i < count; ++i) {
