@@ -2559,8 +2559,9 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   are globals): a ready array, `__oskel_async_spawn`, `__oskel_async_drain`,
   `__oskel_async_await`, `__oskel_async_yield`, `__oskel_async_step`,
   `__oskel_async_settle`, `__oskel_async_reject`, plus the 11.2.4b
-  `__oskel_async_finish`, `__oskel_async_awaited` and the task/rejection
-  registries. A task frame carries `pc` (the resume point), `regs` and `locals`
+  `__oskel_async_finish`, `__oskel_async_awaited`, the 11.2.6a
+  `__oskel_async_then`/`__oskel_async_catch`/`joinAll`/`allFutures`/`race`
+  helpers and the task/rejection registries. A task frame carries `pc` (the resume point), `regs` and `locals`
   (the spill), `awaiting` (the future it suspended on), `done`, `enqueued`,
   `running` and `waiting`. A program with no async code emits none of them, so
   its image stays byte-for-byte identical.
@@ -2581,7 +2582,7 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   map (written before `$setClass` tags it, because indexing a class instance is
   a runtime error), which is what makes the method form work whatever the
   receiver's static type is -- and why `f.cancel == f.cancel` is `true`, unlike
-  a bound array method. The opacity rule allows that one member name and keeps
+  a bound array method. The opacity rule allows those method names and keeps
   rejecting every other member, index, slice and iteration. No opcode and no
   backend change: the settlement reuses the state `compileAwait` already
   understands. `sleep` burns CPU because there is no event loop; a timer that
@@ -2589,6 +2590,24 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl` and
   `tests/native_build_async_cancel.oskl` pin the surface on the VM, the AOT
   binary and the WASM module.
+- **11.2.6a (done) — async lambdas, chaining and combinators.** `async` is
+  accepted before a lambda (`async (x: int) => ...`, or the single-parameter
+  `async x => ...`), and the lambda body is its own async context: `await`,
+  `spawn` and `yield` work inside it, while a non-async lambda still rejects
+  `await` across its boundary. The compiler already compiled an async lambda
+  through the factory/step pair; the parser now records the flag and the
+  lambda's declared parameter types. `future.then(cb)` and `future.catch(cb)`
+  are stored closures, like `cancel`: `then` awaits the receiver, propagates an
+  error value without calling `cb`, and otherwise calls `cb` and flattens a
+  returned `Future`; `catch` calls `cb` only on an error value and also
+  flattens a returned future. `joinAll(futures)` awaits every future in order
+  and keeps each result (an error value stays in its slot);
+  `allFutures(futures)` is its alias; `race(futures)` marks every input
+  handled, starts each task, and returns the first settled value. The short
+  names `join` and `all` are deliberately not used because an unqualified
+  `std.path.join` or `std.collections.all` import already owns them.
+  `tests/71_async_surface.oskl` pins the surface on the VM, the AOT binary and
+  the WASM module.
 - **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
   rejects indexing, slicing, iteration and member access (read or write) on a
   `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
@@ -2651,15 +2670,16 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
 - **Known limits (BACKLOG §6 item 32).** A pending `await` suspends the current
   task and `yield()` requeues it, so the ready tasks interleave; loops,
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
-  `await` landed in 11.2.4a; there is no separate `join`, no promise chaining
-  (`then`), no async lambda and no asynchronous I/O. 11.2.4b
-  reports a deadlock when the ready queue empties with a task still waiting, and
-  reports an unhandled rejection when a future settles with an error and is
-  never awaited. 11.2.5 tags the future map as class `Future`: `type(future)` is
-  `"Future"`, indexing it is rejected on all three engines, and the ordinary
-  `state`/`value`/`error` members are absent (`cancel` is the one member a
-  future exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`;
-  asynchronous I/O, which needs a real event loop, is still open.
+  `await` landed in 11.2.4a. 11.2.6a adds async lambdas, `then`/`catch`
+  chaining and `joinAll`/`allFutures`/`race`; there is still no asynchronous
+  I/O driver. 11.2.4b reports a deadlock when the ready queue empties with a
+  task still waiting, and reports an unhandled rejection when a future settles
+  with an error and is never awaited. 11.2.5 tags the future map as class
+  `Future`: `type(future)` is `"Future"`, indexing it is rejected on all three
+  engines, and the ordinary `state`/`value`/`error` members are absent (the
+  scheduler methods `cancel`, `then` and `catch` are the members a future
+  exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`; a real
+  event loop and asynchronous I/O are still open (11.2.6b).
 
 ### Post-1.0 — UI library
 
@@ -2878,7 +2898,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag; cancellation and async timers/I/O remain optional. |
+| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, and the PHASE 11.2.6a async lambdas/chaining/combinators; asynchronous I/O remains optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static

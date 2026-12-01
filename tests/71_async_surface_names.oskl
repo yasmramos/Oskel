@@ -1,0 +1,13 @@
+// PHASE 11.2.6a: the async combinator names must not shadow the unqualified
+// imports of `std.path.join` or `std.collections.all`.
+
+import std.collections.*;
+import std.path.*;
+
+async fn inc(x: int): int {
+  return x + 1;
+}
+
+print(await joinAll([inc(1), inc(2)]));
+print(join("a", "b"));
+print(all([1, 2, 3], (x) => x > 0));
