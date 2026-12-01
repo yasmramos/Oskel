@@ -11,12 +11,76 @@ may change between minor versions.
 
 ### Added
 
+- **`std.http`, the HTTP/1.1 message module.** Building, parsing and
+  serializing the text a request or a response is made of: `Request(method, url)`
+  classifies an absolute URL, an origin-form target, `*` or an authority
+  (`CONNECT`), keeps `scheme`/`host`/`port`/`target` and emits the wire form with
+  `Host` and `Content-Length` added only when the message has no explicit one;
+  `Response(status, body)` fills the reason phrase from
+  `std.http.status.statusText`; `parseRequest`/`parseResponse` read a message
+  split at the first blank line (CRLF or a bare LF) and keep the body verbatim,
+  with `tryParse*` returning `{ok, value, error}`. Header lists are arrays of
+  `{name, value}` compared case-insensitively, so `Set-Cookie` repeats survive
+  and `setHeader` replaces in place. It is the message half of HTTP and opens no
+  socket, so it runs identically on the VM, under `oskel build` and on
+  WebAssembly (`tests/85_std_http.oskl`, `tests/native_build_http.oskl`); a
+  transport and TLS stay in BACKLOG §6 item 40.
+
+- **Hosted POSIX TCP sockets (`std.internal.net`).** The first socket slice is a
+  thin `extern "C"` binding for IPv4 TCP: `tcpSocket`, `ipv4Address`,
+  `addressPort`, `localPort`, `bindIPv4`, `connectIPv4`, `listenIPv4`,
+  `sendAll`, `recvExact`, `shutdown` and `closeSocket`. The development VM
+  resolves the symbols through libc and `oskel build --mode hosted` links them
+  through the host C library; freestanding, WebAssembly and Windows remain
+  unsupported and are documented as such. The loopback fixture
+  `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
+  external network or thread.
+
+
+- **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
+  `clock()`: a task publishes its deadline (`sleep`) or the descriptor it is
+  waiting on before it yields, the drain loop parks the whole process in a host
+  wait hook until the earliest deadline or the first readable descriptor, and
+  then re-checks. A sleeping task therefore costs no CPU -- the step count
+  `__oskel_async_steps` shows a handful of steps where a spinning loop ran tens
+  of thousands. The hook is one compiler-private builtin, `$wait(fds,
+  timeoutMs)`, so the timer and I/O readiness are the same call, and
+  `awaitReady(f, timeoutMs)` exposes the I/O half: it waits until the descriptor
+  behind a handle is readable and reports whether it became ready. The VM parks
+  with `poll` on POSIX and `WaitForMultipleObjects` on Windows; a generated
+  image parks with `poll(2)` on Linux in both the freestanding and the hosted
+  mode, spins on its monotonic clock for the timer on Windows and bare metal
+  (where a descriptor set is a dedicated runtime error), and a WebAssembly
+  module keeps the previous `clock()` loop. Covered by
+  `tests/73_async_event_loop.oskl` on the VM and
+  `tests/native_build_async_event_loop.oskl` on the compiled binary, which also
+  drives `awaitReady` through a real file handle.
+
+- **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
+  before a lambda (`async (x: int) => ...`) makes the body its own async
+  context, so `await`, `spawn` and `yield` work inside it while a non-async
+  lambda still rejects `await`. `future.then(cb)` and `future.catch(cb)` chain
+  a synchronous or async callback, flatten a returned `Future`, and propagate
+  or recover from an error value. `joinAll(futures)` awaits every future in
+  order and returns its results, `allFutures` is the alias, and `race` returns
+  the first settled value. The short names `join` and `all` stay available for
+  `std.path` and `std.collections`. Covered by `tests/71_async_surface.oskl`
+  on the VM, the AOT binary and the WASM module.
+
 - **`oskelp test <filter>`.** A positional, case-sensitive substring selects
   tests by file path or `@Test` name; a filter that matches a file path selects
   every `@Test` in it, and a file without `@Test` is one whole-program test
   selected by its path. The summary reports `N filtered out`, a filter that
   matches nothing exits `0`, and `--native` filters the same way. Covered by
   `tests/run_oskelp_case.cmake`.
+- **`oskelp bench [<filter>]`.** Runs the ordinary programs under `benches/`
+  and reports the best wall-clock time of `--iterations` runs (default one),
+  with the same case-sensitive path filter as `test`, `--native` timing the
+  compiled binary and a non-zero exit reporting `FAILED` before the command
+  exits `101`. There is no `@Bench` annotation and no compiler change; the
+  harness times the process and a benchmark can use `clock()` for a tighter
+  measurement. Covered by `tests/run_oskelp_case.cmake`, including the
+  workspace and native paths.
 - **`asm fn` inline assembly (PHASE 13).** A module-level declaration
   `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
   whose body is a target-neutral list of x86-64 instructions, parsed by the
@@ -126,6 +190,14 @@ may change between minor versions.
   covered by `tests/native_build_ui.oskl` on the VM and AOT and by
   `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
   colours.
+- **UI `Component` base class.** Every `std.ui` widget now extends
+  `Component`, which owns the frame, the `hover`/`pressed`/`focus` state and
+  the no-op layout, hit-test and pointer defaults. A subclass overrides only
+  its measurement, drawing and child traversal, so a new widget no longer
+  repeats the same fields and helpers. The base stays display-list only: it
+  never paints, listens for events or knows a backend. `Widget` remains the
+  compile-time contract and `Interactive` is unchanged. Covered by
+  `tests/native_build_ui.oskl` on the VM and AOT.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
@@ -155,6 +227,22 @@ may change between minor versions.
 
 ### Changed
 
+- **The AOT backend inlines the hot integer operations.** Every `ADD`, `SUB`,
+  `MUL` and comparison was a call into a runtime helper that dispatched on the
+  operand tags, and every global read was a call too, so a `while` loop spent
+  six calls per iteration on work that is one instruction each. The emitter now
+  tests both tags inline and emits the wrapping `add`/`sub`/`imul` (or the
+  signed `cmp` plus `setcc`) directly, falling back to the helper only for a
+  pair that is not `int`/`int` -- floats, string and array concatenation, the
+  mixed-type promotion and the operand-type message all still live there.
+  `GETGLOBAL`/`SETGLOBAL` load and store the 16-byte slot off the global base
+  instead of calling `oskel_global_get`/`_set` (a read that can observe an
+  unset slot keeps the checked helper), and `JMP_IF_FALSE`/`JMP_IF_TRUE` inline
+  the three-case truthiness rule. `benchmarks/fib.oskl` drops from 48.7 ms to
+  27.8 ms and `arrays.oskl` from 12.1 ms to 9.0 ms against the same C baseline;
+  `tests/native_build_int_fast_path.oskl` pins both halves against the VM,
+  including the wrapping arithmetic and the pairs the helper still owns.
+
 - **A bound method call allocates nothing in the WebAssembly backend.** The
   module bound a cell and a closure for `xs.push(i)` on every iteration, the
   shape the native binary stopped doing, so `benchmarks/arrays.oskl` spent about
@@ -178,6 +266,15 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **A C function can no longer mutate an Oskel string through a `cstring`
+  argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote
+  through the pointer changed the Oskel string; the AOT thunk already
+  materialised a NUL-terminated copy in the arena. The VM now copies each
+  string into a per-call buffer, including a `cstring` field of a by-value
+  struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the behaviour.
 
 - **`panic` reports its argument's text on every engine.** `panic` prints what
   the VM's `toString()` prints: a string is its bytes, an error value is its

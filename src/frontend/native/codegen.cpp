@@ -23,9 +23,7 @@ void put8(std::vector<std::uint8_t>& out, std::uint8_t value) { out.push_back(va
 
 }  // namespace
 
-CodeGen::CodeGen(Target target) : target_(target) {
-  requireSupportedTarget(target_);
-}
+CodeGen::CodeGen(Target target) : target_(target) { requireSupportedTarget(target_); }
 
 CodeGen::Label CodeGen::newLabel() {
   Label label;
@@ -153,8 +151,8 @@ void CodeGen::rex(bool w, std::uint8_t regField, bool hasIndex, std::uint8_t ind
 // already encodes [rbp+disp]/[r13+disp] directly.
 void CodeGen::modRmDisp(std::uint8_t regField, std::uint8_t rm, std::int64_t disp) {
   const std::uint8_t lowRm = static_cast<std::uint8_t>(rm & 7);
-  const bool baseNeedsDisp = lowRm == 5;   // rbp/r13: mod=00 would mean disp32
-  const bool needsSib = lowRm == 4;        // rsp/r12: SIB byte required as base
+  const bool baseNeedsDisp = lowRm == 5;  // rbp/r13: mod=00 would mean disp32
+  const bool needsSib = lowRm == 4;       // rsp/r12: SIB byte required as base
 
   std::uint8_t mod;
   if (disp == 0 && !baseNeedsDisp) {
@@ -219,14 +217,16 @@ void CodeGen::movReg(X64Reg dst, X64Reg src) { aluRegOp(0x89, dst, src); }
 void CodeGen::movReg32(X64Reg dst, X64Reg src) {
   std::uint8_t d = enc(dst);
   std::uint8_t s = enc(src);
-  if (d >= 8 || s >= 8) {
-    std::uint8_t byte = 0x40;
-    if (d >= 8) byte |= 0x04;
-    if (s >= 8) byte |= 0x01;
-    emitByte(byte);
-  }
+  rex(false, s, false, 0, d);
   emitByte(0x89);
   emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
+}
+
+void CodeGen::movImm32(X64Reg dst, std::int64_t value) {
+  std::uint8_t d = enc(dst);
+  if (d >= 8) emitByte(0x41);  // REX.B
+  emitByte(static_cast<std::uint8_t>(0xB8 + (d & 0x07)));
+  emit32(static_cast<std::int32_t>(value));
 }
 
 void CodeGen::movToMem(X64Reg base, std::int64_t disp, X64Reg src) {
@@ -248,8 +248,8 @@ void CodeGen::storeToMem(X64Reg base, std::int64_t disp, std::uint8_t src, bool 
   if (isSse ? (src >= kXmmBase + 8) : (src >= 8)) byte |= 0x04;
   if (b >= 8) byte |= 0x01;
   if (isSse) {
-    emitByte(0xF2);                            // F2 PRIMERO (canónico GNU as)
-    if (byte != 0x40) emitByte(byte);          // REX después
+    emitByte(0xF2);                    // F2 PRIMERO (canónico GNU as)
+    if (byte != 0x40) emitByte(byte);  // REX después
     emitByte(0x0F);
     emitByte(0x11);
   } else {
@@ -299,6 +299,14 @@ void CodeGen::movFromMem32(X64Reg dst, X64Reg base, std::int64_t disp) {
 void CodeGen::movImmToMem(X64Reg base, std::int64_t disp, std::int64_t value) {
   std::uint8_t b = enc(base);
   rex(true, 0, false, 0, b);
+  emitByte(0xC7);
+  modRmDisp(0, b, disp);
+  emit32(static_cast<std::int32_t>(value));
+}
+
+void CodeGen::movImmToMem32(X64Reg base, std::int64_t disp, std::int64_t value) {
+  std::uint8_t b = enc(base);
+  if (b >= 8) emitByte(0x41);
   emitByte(0xC7);
   modRmDisp(0, b, disp);
   emit32(static_cast<std::int32_t>(value));
@@ -357,6 +365,14 @@ void CodeGen::leaMem(X64Reg dst, X64Reg base, std::int64_t disp) {
   std::uint8_t d = enc(dst);
   std::uint8_t b = enc(base);
   rex(true, d, false, 0, b);
+  emitByte(0x8D);
+  modRmDisp(d, b, disp);
+}
+
+void CodeGen::leaMem32(X64Reg dst, X64Reg base, std::int64_t disp) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  rex(false, d, false, 0, b);
   emitByte(0x8D);
   modRmDisp(d, b, disp);
 }
@@ -506,6 +522,72 @@ void CodeGen::shiftImm8(std::uint8_t ext, X64Reg dst, std::uint8_t count) {
 void CodeGen::shlImm8(X64Reg dst, std::uint8_t count) { shiftImm8(4, dst, count); }
 void CodeGen::shrImm8(X64Reg dst, std::uint8_t count) { shiftImm8(5, dst, count); }
 void CodeGen::sarImm8(X64Reg dst, std::uint8_t count) { shiftImm8(7, dst, count); }
+
+void CodeGen::aluReg32(AluOp op, X64Reg dst, X64Reg src) {
+  std::uint8_t opcode = 0;
+  switch (op) {
+    case AluOp::Add:
+      opcode = 0x01;
+      break;
+    case AluOp::Sub:
+      opcode = 0x29;
+      break;
+    case AluOp::And:
+      opcode = 0x21;
+      break;
+    case AluOp::Or:
+      opcode = 0x09;
+      break;
+    case AluOp::Xor:
+      opcode = 0x31;
+      break;
+    case AluOp::Cmp:
+      opcode = 0x39;
+      break;
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  rex(false, s, false, 0, d);
+  emitByte(opcode);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
+}
+
+void CodeGen::aluImm32(AluOp op, X64Reg dst, std::int32_t value) {
+  std::uint8_t digit = 0;
+  switch (op) {
+    case AluOp::Add:
+      digit = 0;
+      break;
+    case AluOp::Or:
+      digit = 1;
+      break;
+    case AluOp::And:
+      digit = 4;
+      break;
+    case AluOp::Sub:
+      digit = 5;
+      break;
+    case AluOp::Xor:
+      digit = 6;
+      break;
+    case AluOp::Cmp:
+      digit = 7;
+      break;
+  }
+  std::uint8_t d = enc(dst);
+  rex(false, 0, false, 0, d);
+  emitByte(0x81);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (digit << 3) | (d & 0x07)));
+  emit32(value);
+}
+
+void CodeGen::shift32(X64Reg dst, bool left, bool byCl, std::uint8_t count) {
+  std::uint8_t d = enc(dst);
+  rex(false, 0, false, 0, d);
+  emitByte(byCl ? 0xD3 : 0xC1);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (d & 0x07)));
+  if (!byCl) emitByte(count);
+}
 
 // bsr r64, r/m64: 0F BD /r with REX.W. The destination is the reg field.
 void CodeGen::bsrReg(X64Reg dst, X64Reg src) {

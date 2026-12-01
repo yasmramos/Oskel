@@ -1225,7 +1225,7 @@ void emitBareMetalRuntime(CodeGen& code, const RuntimeHandles& handles) {
   // mid-read cannot tear the value.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // Bare metal has no `poll`: the timer spins on the PIT tick and a descriptor
-  // set is reported as unsupported (BACKLOG §6, PHASE 11.2.6).
+  // set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
   emitSpinWaitHelper(code, handles.wait, handles.monotonic);
   code.bind(handles.monotonic);
   code.movImm(X64Reg::Rcx, static_cast<std::int64_t>(kBMDataBase + kBMKernelDataTicks));

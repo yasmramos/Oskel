@@ -1,0 +1,7 @@
+// 16-bit and 8-bit sub-registers are outside this slice; the assembler names
+// the limitation instead of encoding a different operand width silently.
+asm fn bad(): int64 {
+    mov ax, 1;
+}
+
+print(bad());

@@ -6,10 +6,10 @@
 //
 // This is the *text* half of networking: parsing and formatting IPv4 and IPv6
 // addresses, CIDR prefixes and `host:port` pairs. It opens no socket and does
-// no DNS lookup. The standard library carries no socket, HTTP or TLS layer
-// (BACKLOG §6), and a module that needed the host would not run on WebAssembly
-// or on a bare-metal image; keeping this one pure is what lets it behave the
-// same on the VM, under `oskel build` and in a `.wasm` module.
+// no DNS lookup. The socket binding is `std.internal.net`, a hosted POSIX TCP
+// layer over `extern "C"` (BACKLOG §6 item 40); keeping this module pure is
+// what lets it behave the same on the VM, under `oskel build` and in a `.wasm`
+// module.
 //
 // An IPv4 address is an `int` in `0..4294967295` -- the dotted quad read as one
 // 32-bit number -- and an IPv6 address is an array of eight `int` groups in

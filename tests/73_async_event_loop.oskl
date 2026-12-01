@@ -1,4 +1,4 @@
-// PHASE 11.2.6a: the async event loop.
+// PHASE 11.2.6c: the async event loop.
 //
 // `sleep` used to spin on `clock()`: the drain loop ran one step per clock
 // read, so a program that slept burned a whole core. The drain loop now parks

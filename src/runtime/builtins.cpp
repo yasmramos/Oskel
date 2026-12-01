@@ -1725,7 +1725,7 @@ void registerBuiltins(Runtime& in) {
     if (args[0].isNil()) in.fail("unexpected nil (non-null assertion '!!' failed)");
     return args[0];
   });
-  // The async scheduler's idle wait (PHASE 11.2.6). `$wait(fds, timeoutMs)`
+  // The async scheduler's idle wait (PHASE 11.2.6c). `$wait(fds, timeoutMs)`
   // blocks until one of the descriptors is readable or the timeout elapses
   // (-1 waits without a bound, 0 only polls) and reports whether one became
   // ready. An empty set makes it a sleep, which is the timer half of the same

@@ -38,11 +38,17 @@ bool isFutureType(const TypeRef& type) {
   return false;
 }
 
-// Cancellation (PHASE 11.2.5b). `cancel(f)` and `f.cancel()` both reach the
-// scheduler helper, and mentioning either one is a use of the scheduler, so the
-// prelude is emitted even when no `await`/`spawn`/`yield` appears. The name is
-// also the one member a `Future` exposes, so the opacity check skips it.
+// Cancellation (PHASE 11.2.5b) and chaining (PHASE 11.2.6). These are the
+// members a `Future` exposes; the factory stores a bound closure for each, so
+// the method form needs no static type. Mentioning one is a use of the
+// scheduler, so the prelude is emitted even without `await`/`spawn`/`yield`.
 constexpr const char* kAsyncCancelName = "cancel";
+constexpr const char* kAsyncThenName = "then";
+constexpr const char* kAsyncCatchName = "catch";
+
+bool isFutureMemberName(const std::string& name) {
+  return name == kAsyncCancelName || name == kAsyncThenName || name == kAsyncCatchName;
+}
 
 bool stmtContainsAsync(const Stmt& stmt);
 
@@ -94,7 +100,7 @@ bool exprContainsAsync(const Expr& expr) {
             if (const auto* callee = std::get_if<VariableExpr>(&node.callee->node)) {
               if (callee->name == kAsyncCancelName) return true;
             } else if (const auto* member = std::get_if<MemberExpr>(&node.callee->node)) {
-              if (member->name == kAsyncCancelName) return true;
+              if (isFutureMemberName(member->name)) return true;
             }
           }
           for (const ExprPtr& arg : node.args) {
@@ -689,7 +695,80 @@ fn __oskel_async_future_cancel(future) {
   return () => __oskel_async_cancel(future);
 }
 
-// A cooperative timer (PHASE 11.2.5b) over the event loop (PHASE 11.2.6).
+// Chaining (PHASE 11.2.6). A callback may be synchronous or an async function;
+// a returned Future is flattened, so `f.then(g).then(h)` keeps one future per
+// link. `then` propagates an error value without calling the callback; `catch`
+// is the recovery path.
+async fn __oskel_async_then(future, cb) {
+  let value = await future;
+  if (isError(value)) {
+    return value;
+  }
+  let result = cb(value);
+  if (type(result) == "Future") {
+    return await result;
+  }
+  return result;
+}
+
+fn __oskel_async_future_then(future) {
+  return (cb) => __oskel_async_then(future, cb);
+}
+
+async fn __oskel_async_catch(future, cb) {
+  let value = await future;
+  if (!isError(value)) {
+    return value;
+  }
+  let result = cb(value);
+  if (type(result) == "Future") {
+    return await result;
+  }
+  return result;
+}
+
+fn __oskel_async_future_catch(future) {
+  return (cb) => __oskel_async_catch(future, cb);
+}
+
+// Joining and racing (PHASE 11.2.6). `joinAll` awaits every future in order
+// and keeps each result (an error value stays in its slot); `allFutures` is the
+// alias. The short names `join` and `all` are deliberately not used: an
+// unqualified `std.path.join` or `std.collections.all` import already owns
+// them. `race` marks every input handled and returns the first settled value,
+// so a rejected loser cannot turn a deliberate race into an unhandled
+// rejection.
+async fn joinAll(futures: array): array {
+  let values = [];
+  for future in futures {
+    values.push(await future);
+  }
+  return values;
+}
+
+async fn allFutures(futures: array): array {
+  return await joinAll(futures);
+}
+
+async fn race(futures: array): any {
+  if (futures.length == 0) {
+    return nil;
+  }
+  for future in futures {
+    __oskel_async_set(future, "handled", true);
+    __oskel_async_spawn(future);
+  }
+  while (true) {
+    for future in futures {
+      if (__oskel_async_get(future, "state") != "pending") {
+        return await future;
+      }
+    }
+    yield();
+  }
+}
+
+// A cooperative timer (PHASE 11.2.5b) over the event loop (PHASE 11.2.6c).
 // The task publishes its deadline and yields; the drain loop parks the process
 // on `$wait` until the earliest deadline instead of spinning on `clock()`, so
 // a sleeping task costs no CPU while the other tasks keep running.
@@ -1778,13 +1857,15 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     }
     return TypeRef{};
   }
-  // `future.cancel()` (PHASE 11.2.5b) is the method form of `cancel(future)`,
-  // which reports whether the future was still pending.
+  // `future.cancel()` (PHASE 11.2.5b) reports whether the future was still
+  // pending; `then`/`catch` (PHASE 11.2.6) return the chained future.
   if (const auto* call = std::get_if<CallExpr>(&expr.node)) {
     if (const auto* member = std::get_if<MemberExpr>(&call->callee->node)) {
-      if (member->name == kAsyncCancelName && member->object &&
-          isFutureType(inferExprType(*member->object))) {
-        return TypeRef{"bool", false};
+      if (member->object && isFutureType(inferExprType(*member->object))) {
+        if (member->name == kAsyncCancelName) return TypeRef{"bool", false};
+        if (member->name == kAsyncThenName || member->name == kAsyncCatchName) {
+          return TypeRef{"Future", false};
+        }
       }
     }
   }
@@ -4290,6 +4371,18 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
                    AssignExpr{std::move(cancelSlot), Tok::Eq, std::move(cancelClosure), line, col},
                    line, col)},
                line, col));
+  // `future.then(cb)` / `future.catch(cb)` use the same stored-closure shape.
+  for (const char* method : {kAsyncThenName, kAsyncCatchName}) {
+    ExprPtr slot =
+        makeExpr(IndexExpr{variable("$future"), literal(Value(std::string(method)))}, line, col);
+    ExprPtr closure = makeExpr(
+        CallExpr{variable(std::string("__oskel_async_future_") + method), {variable("$future")}},
+        line, col);
+    factoryStatements.push_back(makeStmt(
+        ExprStmt{makeExpr(AssignExpr{std::move(slot), Tok::Eq, std::move(closure), line, col}, line,
+                          col)},
+        line, col));
+  }
   ExprPtr setClass = makeExpr(CallExpr{variable("$setClass"),
                                        {variable("$future"), literal(Value(std::string("Future"))),
                                         makeExpr(MapExpr{}, line, col)}},
@@ -5772,10 +5865,10 @@ int Compiler::compileExpr(const Expr& expr) {
             return compileSlice(slice, expr.line, expr.col);
           },
           [&](const MemberExpr& member) -> int {
-            // `future.cancel` is the one member a Future exposes (PHASE
-            // 11.2.5b): the factory stores a bound closure under that name, so
-            // the method form works whatever the receiver's static type is.
-            if (member.object && member.name != kAsyncCancelName) {
+            // A Future exposes only the scheduler methods (`cancel`, `then`,
+            // `catch`); the factory stores a bound closure for each, so the
+            // method form works whatever the receiver's static type is.
+            if (member.object && !isFutureMemberName(member.name)) {
               checkFutureAccess(*member.object, expr.line, expr.col);
             }
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are

@@ -1,0 +1,207 @@
+// Standard library: HTTP field lines (RFC 9110 §5).
+//
+// Imported as `import std.http.headers;` (qualified: `std.http.headers.get`),
+// `import std.http.headers.*;` or with an alias.
+//
+// A header list is an array of `{name, value}` maps in wire order, duplicates
+// allowed (`Set-Cookie` repeats, and order is meaningful for it). Names compare
+// case-insensitively -- `get(headers, "host")` finds `Host` -- and values keep
+// their text, trailing/leading spaces and tabs trimmed.
+//
+// The list is the storage `std.http.Request` and `std.http.Response` use, and
+// the functions are the ones their methods call. `parseLines` and `text` own
+// the wire form, so a message header block has one reader and one writer.
+//
+// This is plain Oskel over arrays, strings and `len`, so the VM, `oskel build`
+// and WebAssembly agree.
+
+// `c` lowercased when it is ASCII A-Z, unchanged otherwise.
+fn _lowerChar(c) {
+  if (c >= "A" && c <= "Z") {
+    return chr(ord(c) + 32);
+  }
+  return c;
+}
+
+// `text` with every ASCII A-Z lowercased; field names compare through it.
+fn _lower(text) {
+  var out = "";
+  for c in text {
+    out = out + _lowerChar(c);
+  }
+  return out;
+}
+
+// True when `c` may appear in a field name: the RFC 9110 `tchar` set.
+fn _isTokenChar(c) {
+  if (c >= "a" && c <= "z") { return true; }
+  if (c >= "A" && c <= "Z") { return true; }
+  if (c >= "0" && c <= "9") { return true; }
+  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
+    c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
+    c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
+}
+
+// True when `name` is a non-empty field name.
+fn isValidName(name) {
+  if (type(name) != "string" || len(name) == 0) {
+    return false;
+  }
+  for c in name {
+    if (!_isTokenChar(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The index of the first entry named `name`, or -1.
+fn indexOf(headers, name) {
+  var i = 0;
+  while (i < len(headers)) {
+    if (_lower(headers[i].name) == _lower(name)) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// The value of the first entry named `name`, or nil.
+fn get(headers, name) {
+  let i = indexOf(headers, name);
+  if (i < 0) {
+    return nil;
+  }
+  return headers[i].value;
+}
+
+// Every value named `name`, in wire order; an empty array when there is none.
+fn getAll(headers, name) {
+  var out = [];
+  for h in headers {
+    if (_lower(h.name) == _lower(name)) {
+      out.push(h.value);
+    }
+  }
+  return out;
+}
+
+// True when at least one entry is named `name`.
+fn has(headers, name) {
+  return indexOf(headers, name) >= 0;
+}
+
+// The entry names in wire order, duplicates included.
+fn names(headers) {
+  var out = [];
+  for h in headers {
+    out.push(h.name);
+  }
+  return out;
+}
+
+// Sets `name` to `value`: the first matching entry is replaced in place, so the
+// order is kept, and any further duplicate is left alone. A name that is not
+// there is appended. Returns the list.
+fn set(headers, name, value) {
+  let i = indexOf(headers, name);
+  if (i < 0) {
+    headers.push({name: name, value: value});
+  } else {
+    headers[i] = {name: headers[i].name, value: value};
+  }
+  return headers;
+}
+
+// Appends `name: value` even when the name is already there, which is how a
+// repeatable field (`Set-Cookie`) is built. Returns the list.
+fn append(headers, name, value) {
+  headers.push({name: name, value: value});
+  return headers;
+}
+
+// Removes every entry named `name` and returns how many were removed.
+fn remove(headers, name) {
+  var removed = 0;
+  var i = len(headers) - 1;
+  while (i >= 0) {
+    if (_lower(headers[i].name) == _lower(name)) {
+      headers.removeAt(i);
+      removed = removed + 1;
+    }
+    i = i - 1;
+  }
+  return removed;
+}
+
+// `text` with leading and trailing spaces and tabs removed (the RFC's OWS).
+fn _trimOws(text) {
+  var start = 0;
+  while (start < len(text) && (text[start] == " " || text[start] == "\t")) {
+    start = start + 1;
+  }
+  var end = len(text);
+  while (end > start && (text[end - 1] == " " || text[end - 1] == "\t")) {
+    end = end - 1;
+  }
+  return text[start:end];
+}
+
+// The field lines of a header block, without panicking. `who` names the caller
+// in the error text. A line with no colon, an invalid field name and an
+// obsolete line fold (`obs-fold`) are each reported.
+fn tryParseLines(lines, who) {
+  var out = [];
+  for line in lines {
+    if (line == "") {
+      continue;
+    }
+    if (line[0] == " " || line[0] == "\t") {
+      return {ok: false, value: nil,
+        error: who + ": a header line starting with whitespace (obs-fold) is not supported"};
+    }
+    let colon = _indexOfChar(line, ":");
+    if (colon < 0) {
+      return {ok: false, value: nil, error: who + ": expected 'Name: value', got '" + line + "'"};
+    }
+    let name = line[0:colon];
+    if (!isValidName(name)) {
+      return {ok: false, value: nil, error: who + ": '" + name + "' is not a valid header name"};
+    }
+    out.push({name: name, value: _trimOws(line[colon + 1:len(line)])});
+  }
+  return {ok: true, value: out, error: nil};
+}
+
+// The field lines of a header block, raising on a malformed one.
+fn parseLines(lines, who) {
+  let result = tryParseLines(lines, who);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// The wire text of a header list: one `Name: value\r\n` per entry. The blank
+// line that ends the block is the caller's, because a request and a response
+// both add it themselves.
+fn text(headers) {
+  var out = "";
+  for h in headers {
+    out = out + h.name + ": " + h.value + "\r\n";
+  }
+  return out;
+}
+
+// The index of the first `ch` in `text`, or -1.
+fn _indexOfChar(text, ch) {
+  var i = 0;
+  while (i < len(text)) {
+    if (text[i] == ch) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}

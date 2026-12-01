@@ -1,10 +1,10 @@
 # End-to-end test for `oskelp`, the project and package manager.
 #
 # It drives the real binary through the workflow a user follows: create a
-# project, check it, build it, run the native binary and the VM, run the tests,
-# add a path dependency, exercise `--locked`, a dependency cycle, a failing
-# test, `clean` and `init`. Every step runs in a scratch directory, so the
-# repository is never touched.
+# project, check it, build it, run the native binary and the VM, run the tests
+# and benchmarks, add a path dependency, exercise `--locked`, a dependency
+# cycle, a failing test, `clean` and `init`. Every step runs in a scratch
+# directory, so the repository is never touched.
 #
 # Registered by CMakeLists.txt. Expects:
 #   -DOSKELP_EXE=<path to the oskelp executable>
@@ -294,6 +294,77 @@ if(OSKEL_AOT_RUNNABLE)
   require_contains("oskelp test --native with std.test" "${run_out}" "test result: ok")
 endif()
 file(REMOVE "${WORK_DIR}/demo/tests/framework.oskl")
+
+# --- 5d. `bench` times whole programs under benches/ ----------------------
+run_oskelp("${WORK_DIR}/demo" bench)
+require_success("oskelp bench with no benches")
+require_contains("oskelp bench with no benches" "${run_out}"
+                 "no benchmarks found under benches")
+
+file(MAKE_DIRECTORY "${WORK_DIR}/demo/benches")
+file(WRITE "${WORK_DIR}/demo/benches/arrays.oskl" [=[
+var total = 0;
+for i in 0..1000 {
+  total += i;
+}
+print("bench sum=${total}");
+]=])
+
+run_oskelp("${WORK_DIR}/demo" bench)
+require_success("oskelp bench")
+require_contains("oskelp bench" "${run_out}" "bench sum=499500")
+require_contains("oskelp bench" "${run_out}" "bench benches/arrays.oskl ... ok (")
+require_contains("oskelp bench" "${run_out}"
+                 "bench result: ok. 1 benchmark; 0 failed")
+
+run_oskelp("${WORK_DIR}/demo" bench arrays)
+require_success("oskelp bench <filter>")
+require_contains("oskelp bench <filter>" "${run_out}"
+                 "bench benches/arrays.oskl ... ok (")
+require_contains("oskelp bench <filter>" "${run_out}"
+                 "bench result: ok. 1 benchmark; 0 failed")
+
+run_oskelp("${WORK_DIR}/demo" bench does-not-exist)
+require_success("oskelp bench <no match>")
+require_contains("oskelp bench <no match>" "${run_out}"
+                 "bench result: ok. 0 benchmarks; 0 failed; 1 filtered out")
+
+run_oskelp("${WORK_DIR}/demo" bench one two)
+require_failure("oskelp bench rejects two filters" "64")
+require_contains("oskelp bench rejects two filters" "${run_err}"
+                 "a single filter is expected")
+
+run_oskelp("${WORK_DIR}/demo" bench arrays --iterations 0)
+require_failure("oskelp bench rejects a zero iteration count" "64")
+require_contains("oskelp bench rejects a zero iteration count" "${run_err}"
+                 "--iterations expects a positive integer")
+
+run_oskelp("${WORK_DIR}/demo" bench arrays --iterations 2)
+require_success("oskelp bench --iterations")
+require_contains("oskelp bench --iterations" "${run_out}" "best of 2")
+require_contains("oskelp bench --iterations" "${run_out}"
+                 "bench result: ok. 1 benchmark; 0 failed")
+
+file(WRITE "${WORK_DIR}/demo/benches/failing.oskl" [=[
+panic("bench failure");
+]=])
+run_oskelp("${WORK_DIR}/demo" bench failing)
+require_failure("oskelp bench with a failing benchmark" "101")
+require_contains("oskelp bench with a failing benchmark" "${run_out}"
+                 "bench benches/failing.oskl ... FAILED")
+require_contains("oskelp bench with a failing benchmark" "${run_out}"
+                 "bench result: FAILED. 0 benchmarks; 1 failed")
+file(REMOVE "${WORK_DIR}/demo/benches/failing.oskl")
+
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" bench arrays --native --iterations 2)
+  require_success("oskelp bench --native")
+  require_contains("oskelp bench --native" "${run_out}"
+                   "bench benches/arrays.oskl ... ok (")
+  require_contains("oskelp bench --native" "${run_out}" "best of 2")
+  require_contains("oskelp bench --native" "${run_out}"
+                   "bench result: ok. 1 benchmark; 0 failed")
+endif()
 
 # --- 6. `tree` shows the root package --------------------------------------
 run_oskelp("${WORK_DIR}/demo" tree)
@@ -900,6 +971,30 @@ run_oskelp("${WORK_DIR}/ws" test)
 require_success("oskelp test every workspace member")
 require_contains("oskelp test every workspace member" "${run_out}"
                  "2 passed")
+
+file(MAKE_DIRECTORY "${WORK_DIR}/ws/alpha/benches"
+     "${WORK_DIR}/ws/beta/benches")
+file(WRITE "${WORK_DIR}/ws/alpha/benches/alpha.oskl" [=[
+print("alpha bench");
+]=])
+file(WRITE "${WORK_DIR}/ws/beta/benches/beta.oskl" [=[
+print("beta bench");
+]=])
+run_oskelp("${WORK_DIR}/ws" bench)
+require_success("oskelp bench every workspace member")
+require_contains("oskelp bench every workspace member" "${run_out}"
+                 "bench alpha/benches/alpha.oskl ... ok (")
+require_contains("oskelp bench every workspace member" "${run_out}"
+                 "bench beta/benches/beta.oskl ... ok (")
+require_contains("oskelp bench every workspace member" "${run_out}"
+                 "bench result: ok. 2 benchmarks; 0 failed")
+
+run_oskelp("${WORK_DIR}/ws" bench -p alpha)
+require_success("oskelp bench --package")
+require_contains("oskelp bench --package" "${run_out}"
+                 "bench alpha/benches/alpha.oskl ... ok (")
+require_not_contains("oskelp bench --package" "${run_out}"
+                     "bench beta/benches/beta.oskl")
 
 run_oskelp("${WORK_DIR}/ws" tree)
 string(REPLACE "\\" "/" run_out "${run_out}")

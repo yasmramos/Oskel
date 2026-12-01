@@ -249,7 +249,7 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   // one). `clock()` subtracts the origin, so only the differences matter.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // `poll(2)` through the syscall gate: the scheduler's single park primitive,
-  // for both the timer (`count == 0`) and a descriptor set (PHASE 11.2.6).
+  // for both the timer (`count == 0`) and a descriptor set (PHASE 11.2.6c).
   emitPollWaitHelper(code, handles.wait, /*viaSyscall=*/true);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
@@ -845,7 +845,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   // overflow a 64-bit register for any uptime below 584 years.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6).
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
   emitSpinWaitHelper(code, handles.wait, handles.monotonic);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
@@ -1490,7 +1490,7 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   // the freestanding syscall reads. `timespec` is two 64-bit fields, so a
   // 16-byte frame serves it; the second argument is the frame's address.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
-  // libc `poll`, the same call the freestanding syscall makes (PHASE 11.2.6).
+  // libc `poll`, the same call the freestanding syscall makes (PHASE 11.2.6c).
   emitPollWaitHelper(code, handles.wait, /*viaSyscall=*/false);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);
@@ -1988,7 +1988,7 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   // `clock()` builtin subtracts, so only differences matter.
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6).
+  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c).
   emitSpinWaitHelper(code, handles.wait, handles.monotonic);
   code.bind(handles.monotonic);
   code.push(X64Reg::Rbp);

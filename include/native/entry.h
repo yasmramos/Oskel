@@ -99,7 +99,7 @@ struct RuntimeHandles {
   // cannot wait on descriptors at all. A timeout of -1 waits without a bound and
   // 0 only polls, so one call is both the scheduler's timer (`count == 0`) and
   // its I/O park. The async prelude's drain loop is the only caller (PHASE
-  // 11.2.6); the descriptors are file handles the program opened, so the same
+  // 11.2.6c); the descriptors are file handles the program opened, so the same
   // handle later grows to sockets.
   CodeGen::Label wait;
 };
@@ -119,7 +119,7 @@ inline RuntimeHandles newRuntimeHandles(CodeGen& code) {
   return makeRuntimeHandles(code, std::make_index_sequence<kHandles>{});
 }
 
-// The two shapes of the `entry.wait` handle (PHASE 11.2.6). A target with
+// The two shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with
 // `poll` builds the `pollfd` array in the frame and parks there; a target
 // without one reports a descriptor set as unsupported (-1) and spins on the
 // monotonic handle for the timer.

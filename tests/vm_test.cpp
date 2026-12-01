@@ -1822,6 +1822,13 @@ void testFfiVoidTokenRoundTrip() {
 extern "C" int oskelTestAdd(int a, int b) { return a + b; }
 extern "C" double oskelTestScale(double x) { return x * 2.0; }
 extern "C" const char* oskelTestGreeting() { return "hi"; }
+// Writes through the pointer C receives. The engine must pass a copy, so the
+// Oskel string the argument came from is unchanged; the AOT backend does the
+// same by materialising the string in the arena.
+extern "C" char* oskelTestMutateCString(char* s) {
+  if (s != nullptr) s[0] = 'X';
+  return s;
+}
 extern "C" int oskelTestBump(int* p) {
   if (!p) return -1;
   int previous = *p;
@@ -1956,6 +1963,7 @@ struct SymbolPlatform final : Platform {
     if (symbol == "oskelTestAdd") return reinterpret_cast<void*>(&oskelTestAdd);
     if (symbol == "oskelTestScale") return reinterpret_cast<void*>(&oskelTestScale);
     if (symbol == "oskelTestGreeting") return reinterpret_cast<void*>(&oskelTestGreeting);
+    if (symbol == "oskelTestMutateCString") return reinterpret_cast<void*>(&oskelTestMutateCString);
     if (symbol == "oskelTestUnterminated")
       return reinterpret_cast<void*>(&oskelTestUnterminated);
     if (symbol == "oskelTestBump") return reinterpret_cast<void*>(&oskelTestBump);
@@ -2065,6 +2073,20 @@ void testExternUnterminatedCStringReturnIsBounded() {
     message = error.message;
   }
   assert(message.find("NUL terminator") != std::string::npos);
+}
+
+void testExternMutatesAStringCopy() {
+  TEST_SCOPE();
+  // A `cstring` is a `const char *` for the call, but a C function may still
+  // write through it. The engine hands C a NUL-terminated copy, so the Oskel
+  // string stays intact; the returned handle sees the bytes C wrote.
+  const std::string out = runWithSymbols(
+      "extern \"C\" { fn oskelTestMutateCString(s: cstring): cstring; }\n"
+      "let original = \"hello\";\n"
+      "let returned = oskelTestMutateCString(original);\n"
+      "print(original);\n"
+      "print(cstr(returned));\n");
+  assert(out == "hello\nXello\n");
 }
 
 void testExternMarshalsPointerArgument() {
@@ -2775,6 +2797,7 @@ int main() {
   testExternMarshalsDoubleReturnAndArgument();
   testExternMarshalsStringReturnAsCString();
   testExternUnterminatedCStringReturnIsBounded();
+  testExternMutatesAStringCopy();
   testExternMarshalsPointerArgument();
 #if OSKEL_FFI_STRUCT_BY_VALUE
   testExternMarshalsStructReturnTwoIntegers();

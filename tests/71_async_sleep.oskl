@@ -2,7 +2,7 @@
 //
 // `sleep(ms)` is an async function, not a blocking call: it publishes a
 // deadline and yields, so the other ready tasks keep running while the drain
-// loop parks the process in the host's wait hook (PHASE 11.2.6a). Nothing here
+// loop parks the process in the host's wait hook (PHASE 11.2.6c). Nothing here
 // asserts a wall clock reading: the order is what matters, and the ready queue
 // is FIFO.
 

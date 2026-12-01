@@ -273,6 +273,71 @@ void callBinaryWithSelector(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs
   storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
 }
 
+// The integer arithmetic a helper implements with a wrapping `add`/`sub`/`imul`
+// (see `emitArith`), inlined for the common `int op int` case. Both tag checks
+// run before anything is written, so a pair that is not int/int reaches the
+// helper with its operands untouched -- floats, strings and arrays concatenate
+// there, and so does the unsupported-operand message.
+enum class IntArith { Add, Sub, Mul };
+
+void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
+                  std::int64_t selector) {
+  CodeGen::Label slow = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+  loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, slow);
+  cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, slow);
+  switch (op) {
+    case IntArith::Add:
+      cg.addReg(X64Reg::Rsi, X64Reg::Rcx);
+      break;
+    case IntArith::Sub:
+      cg.subReg(X64Reg::Rsi, X64Reg::Rcx);
+      break;
+    case IntArith::Mul:
+      cg.imulReg(X64Reg::Rsi, X64Reg::Rcx);
+      break;
+  }
+  cg.movReg(X64Reg::Rdx, X64Reg::Rsi);
+  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Int));
+  cg.jmp(done);
+  cg.bind(slow);
+  cg.movImm(X64Reg::R8, selector);
+  cg.callLabel(helper);
+  cg.bind(done);
+  storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
+}
+
+// `R[dst] = R[lhs] <cond> R[rhs]` for two ints, which the helper's ordering
+// path answers with a signed compare and a `{Bool, 0|1}` result. Every other
+// pair (numbers of mixed type, strings, bools, the error) stays in the helper.
+void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
+                    std::int64_t selector, Jcc cond) {
+  CodeGen::Label slow = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+  loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, slow);
+  cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, slow);
+  cg.xorReg(X64Reg::Rax, X64Reg::Rax);  // xor first: it writes the flags
+  cg.cmpReg(X64Reg::Rsi, X64Reg::Rcx);
+  cg.setcc(cond, X64Reg::Rax);
+  cg.movzx(X64Reg::Rax, X64Reg::Rax);
+  cg.movReg(X64Reg::Rdx, X64Reg::Rax);
+  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
+  cg.jmp(done);
+  cg.bind(slow);
+  cg.movImm(X64Reg::R8, selector);
+  cg.callLabel(helper);
+  cg.bind(done);
+  storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
+}
+
 // PHASE 7c.1 still lowers a subset. Floats and strings need the arena and
 // their own tags (7c.1b); calls and collections need frames and the allocator
 // (7c.2c/7c.3). Every other opcode raises a `LoweringError`
@@ -1105,16 +1170,16 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
 
     case OpCode::ADD:
-      callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotArithOp::Add));
+      emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Add,
+                   static_cast<std::int64_t>(AotArithOp::Add));
       break;
     case OpCode::SUB:
-      callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotArithOp::Sub));
+      emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Sub,
+                   static_cast<std::int64_t>(AotArithOp::Sub));
       break;
     case OpCode::MUL:
-      callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotArithOp::Mul));
+      emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Mul,
+                   static_cast<std::int64_t>(AotArithOp::Mul));
       break;
     case OpCode::DIV:
       callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
@@ -1188,11 +1253,14 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         case OpCode::GT: op = AotCompareOp::Gt; break;
         default: op = AotCompareOp::Ge; break;
       }
-      loadValue(cg, instr.b, X64Reg::Rdi, X64Reg::Rsi);
-      loadValue(cg, instr.c, X64Reg::Rdx, X64Reg::Rcx);
-      cg.movImm(X64Reg::R8, static_cast<std::int64_t>(op));
-      cg.callLabel(rt.compareValues);
-      storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+      const Jcc cond = instr.op == OpCode::EQ    ? Jcc::Eq
+                       : instr.op == OpCode::NEQ ? Jcc::Ne
+                       : instr.op == OpCode::LT  ? Jcc::Lt
+                       : instr.op == OpCode::LTE ? Jcc::Le
+                       : instr.op == OpCode::GT  ? Jcc::Gt
+                                                 : Jcc::Ge;
+      emitIntCompare(cg, rt.compareValues, instr.b, instr.c, instr.a, static_cast<std::int64_t>(op),
+                     cond);
       break;
     }
 
@@ -1202,12 +1270,30 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     case OpCode::JMP_IF_FALSE:
     case OpCode::JMP_IF_TRUE: {
       // The condition is the value's truthiness, not its raw payload: `0` is
-      // truthy in Oskel, so `oskel_truthy` decides. Branch on its 0/1 result.
-      loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
-      cg.callLabel(rt.truthy);
-      cg.testReg(X64Reg::Rax);
-      cg.jcc(instr.op == OpCode::JMP_IF_FALSE ? Jcc::Eq : Jcc::Ne,
-             jumpTarget(instr, proto, labels));
+      // truthy in Oskel. `oskel_truthy` is only three cases (a bool answers
+      // with its payload, nil with 0, anything else with 1), so it is inlined
+      // here instead of costing a call per branch.
+      {
+        CodeGen::Label isBool = cg.newLabel();
+        CodeGen::Label isNil = cg.newLabel();
+        CodeGen::Label done = cg.newLabel();
+        loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
+        cg.movImm(X64Reg::Rax, 1);
+        cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Bool));
+        cg.jcc(Jcc::Eq, isBool);
+        cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Nil));
+        cg.jcc(Jcc::Eq, isNil);
+        cg.jmp(done);
+        cg.bind(isBool);
+        cg.movReg(X64Reg::Rax, X64Reg::Rsi);
+        cg.jmp(done);
+        cg.bind(isNil);
+        cg.xorReg(X64Reg::Rax, X64Reg::Rax);
+        cg.bind(done);
+        cg.testReg(X64Reg::Rax);
+        cg.jcc(instr.op == OpCode::JMP_IF_FALSE ? Jcc::Eq : Jcc::Ne,
+               jumpTarget(instr, proto, labels));
+      }
       break;
     }
 
@@ -1232,10 +1318,14 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     case OpCode::GETGLOBAL: {
       const std::string& name = proto.constants.at(static_cast<std::size_t>(instr.b)).asStr();
       const int slot = globals.slotOfName.at(name);
-      cg.movImm(X64Reg::Rdi, slot);
       if (checkedReads.count(index) == 0) {
-        cg.callLabel(rt.globalGet);
+        // `oskel_global_get` is two loads off the global base; a call per
+        // variable read is the single largest cost in a hot loop, so inline it.
+        const std::int64_t off = static_cast<std::int64_t>(slot) * 16;
+        cg.movFromMem(X64Reg::Rax, kAotGlobalBase, off);
+        cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, off + 8);
       } else {
+        cg.movImm(X64Reg::Rdi, slot);
         // The hosted engine fails this read with `undefined variable '<name>'`
         // (exit 70); the check reproduces it. The message is built here, where
         // the name is known, so the image carries the exact wording.
@@ -1251,9 +1341,10 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     case OpCode::SETGLOBAL: {
       const std::string& name = proto.constants.at(static_cast<std::size_t>(instr.b)).asStr();
       const int slot = globals.slotOfName.at(name);
-      cg.movImm(X64Reg::Rdi, slot);
+      const std::int64_t off = static_cast<std::int64_t>(slot) * 16;
       loadValue(cg, instr.a, X64Reg::Rsi, X64Reg::Rdx);
-      cg.callLabel(rt.globalSet);
+      cg.movToMem(kAotGlobalBase, off, X64Reg::Rsi);
+      cg.movToMem(kAotGlobalBase, off + 8, X64Reg::Rdx);
       break;
     }
     // Locals (PHASE 7c.2b, cells in 7c.2c.2). `b` is the cell index in the

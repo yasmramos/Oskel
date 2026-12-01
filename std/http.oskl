@@ -1,0 +1,71 @@
+// HTTP/1.1 messages.
+//
+// `std.http` is the facade over the focused submodules: `Request` and
+// `Response` are the two class modules, `message` parses and `status` owns the
+// reason phrases. This file keeps the grouped `import std.http.*` surface
+// working.
+//
+//   let r = Request("GET", "https://example.com/a?b=1");
+//   r.setHeader("Accept", "text/plain");
+//   r.text()
+//
+// This is the *message* half of HTTP: building, parsing and serializing the
+// text a request or a response is made of. It opens no socket and does no DNS
+// lookup -- the standard library carries no transport or TLS (BACKLOG §6
+// item 40), and a module that needed the host would not run on WebAssembly or
+// on a bare-metal image.
+//
+// Everything here is plain Oskel over strings, arrays, `std.url` and `std.net`,
+// so it runs identically on the VM, under `oskel build` and on WebAssembly.
+import std.http.Request as request;
+import std.http.Response as response;
+import std.http.message as message;
+import std.http.status as status;
+
+let Request = request;
+let Response = response;
+
+@MustUse
+fn parseRequest(text) {
+  return message.parseRequest(text);
+}
+
+@MustUse
+fn tryParseRequest(text) {
+  return message.tryParseRequest(text);
+}
+
+@MustUse
+fn parseResponse(text) {
+  return message.parseResponse(text);
+}
+
+@MustUse
+fn tryParseResponse(text) {
+  return message.tryParseResponse(text);
+}
+
+@MustUse
+fn statusText(code) {
+  return status.statusText(code);
+}
+
+@MustUse
+fn isSuccess(code) {
+  return status.isSuccess(code);
+}
+
+@MustUse
+fn isRedirect(code) {
+  return status.isRedirect(code);
+}
+
+@MustUse
+fn isClientError(code) {
+  return status.isClientError(code);
+}
+
+@MustUse
+fn isServerError(code) {
+  return status.isServerError(code);
+}

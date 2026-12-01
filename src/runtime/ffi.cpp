@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -70,13 +72,31 @@ constexpr bool kHostWin64 = false;
 
 // ------------------------------------------------------------------ arguments
 
+// Owns the NUL-terminated copies of Oskel strings passed to C. A C callee sees
+// a `const char *` that is valid for the call, and it cannot mutate the Oskel
+// string through it. The AOT backend already materialises the same copy in the
+// arena, so the two engines agree even when C writes through the pointer.
+struct CallScratch {
+  std::deque<std::string> strings;
+
+  const char* copyString(const std::string& text) {
+    strings.push_back(text);
+    return strings.back().c_str();
+  }
+};
+
 // The machine address behind a pointer argument. A `void *` carries an opaque
 // token; an owned `cstring`/buffer exposes the address of its bytes, which is
-// what a C callee dereferences. A Oskel string is NUL-terminated and stays alive
-// for the whole call, so its bytes are a valid `const char *`.
-std::int64_t pointerAddress(Runtime& rt, const Value& value, const std::string& typeName) {
+// what a C callee dereferences. A Oskel string is copied for the call, so the
+// callee cannot mutate the Oskel value.
+std::int64_t pointerAddress(Runtime& rt, const Value& value, const std::string& typeName,
+                            CallScratch* scratch) {
   if (value.isNil()) return 0;  // NULL
-  if (value.isStr()) return reinterpret_cast<std::int64_t>(value.asStr().c_str());
+  if (value.isStr()) {
+    const char* text =
+        scratch != nullptr ? scratch->copyString(value.asStr()) : value.asStr().c_str();
+    return reinterpret_cast<std::int64_t>(text);
+  }
   if (!value.isPtr()) {
     rt.fail("argument of type '" + std::string(value.typeName()) + "' cannot be passed as '" +
             typeName + "'");
@@ -90,8 +110,8 @@ std::int64_t pointerAddress(Runtime& rt, const Value& value, const std::string& 
 // them travel in the same register; the declaration decides how the Oskel value
 // is turned into the 64-bit word.
 std::int64_t marshalGpr(Runtime& rt, const Value& value, ParamClass cls,
-                        const std::string& typeName) {
-  if (cls == ParamClass::Pointer) return pointerAddress(rt, value, typeName);
+                        const std::string& typeName, CallScratch* scratch) {
+  if (cls == ParamClass::Pointer) return pointerAddress(rt, value, typeName, scratch);
   if (value.isBool()) return value.asBool() ? 1 : 0;
   if (value.isInt()) return value.asInt();
   if (value.isNumber()) return static_cast<std::int64_t>(value.number());
@@ -177,7 +197,7 @@ Value wrapPointerValue(Runtime& rt, const std::string& typeName, std::int64_t ra
 // C representation of its declared type, using exactly the field's width (the
 // target is little-endian, so a narrower store is the low-order bytes).
 void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::string& type,
-                      const Value& value, Runtime& rt) {
+                      const Value& value, Runtime& rt, CallScratch* scratch) {
   if (type == "float") {
     const float f = marshalFloat(rt, value, type);
     std::memcpy(bytes.data() + offset, &f, sizeof(f));
@@ -192,8 +212,8 @@ void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::s
   std::size_t alignment = 8;
   ParamClass cls = ParamClass::Int;
   scalarFieldLayout(type, size, alignment, cls);
-  std::int64_t raw = (cls == ParamClass::Pointer) ? pointerAddress(rt, value, type)
-                                                  : marshalGpr(rt, value, cls, type);
+  std::int64_t raw = (cls == ParamClass::Pointer) ? pointerAddress(rt, value, type, scratch)
+                                                  : marshalGpr(rt, value, cls, type, scratch);
   std::memcpy(bytes.data() + offset, &raw, size);
 }
 
@@ -201,7 +221,8 @@ void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::s
 // buffer is sized to the layout and zero-filled, so the padding a C compiler
 // leaves between fields is deterministic.
 void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& value,
-                      const std::string& name, std::size_t argIndex, std::vector<char>& bytes) {
+                      const std::string& name, std::size_t argIndex, std::vector<char>& bytes,
+                      CallScratch* scratch) {
   if (!value.isMap()) {
     rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' must be a struct value");
   }
@@ -212,7 +233,7 @@ void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& valu
       rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' is missing field '" +
               layout.fields[k].name + "'");
     }
-    writeStructField(bytes, layout.offsets[k], layout.fields[k].type, *field, rt);
+    writeStructField(bytes, layout.offsets[k], layout.fields[k].type, *field, rt, scratch);
   }
 }
 
@@ -317,7 +338,7 @@ template <std::size_t Index, typename... Built>
 Value dispatch(void* address, ReturnClass rc, StructShape shape, const StructLayout& layout,
                const std::string& returnType, const std::vector<ParamClass>& classes,
                const std::vector<std::string>& types, const std::vector<Value>& values, Runtime& rt,
-               Built... built) {
+               CallScratch* scratch, Built... built) {
   if constexpr (Index < kMaxExternArgs) {
     if (Index >= classes.size()) {
       return invoke(address, rc, shape, layout, returnType, rt, built...);
@@ -325,13 +346,13 @@ Value dispatch(void* address, ReturnClass rc, StructShape shape, const StructLay
     switch (classes[Index]) {
       case ParamClass::Int:
       case ParamClass::Pointer:
-        return dispatch<Index + 1>(address, rc, shape, layout, returnType, classes, types, values,
-                                   rt, built...,
-                                   marshalGpr(rt, values[Index], classes[Index], types[Index]));
+        return dispatch<Index + 1>(
+            address, rc, shape, layout, returnType, classes, types, values, rt, scratch, built...,
+            marshalGpr(rt, values[Index], classes[Index], types[Index], scratch));
       case ParamClass::Float:
       case ParamClass::Double:
         return dispatch<Index + 1>(address, rc, shape, layout, returnType, classes, types, values,
-                                   rt, built...,
+                                   rt, scratch, built...,
                                    marshalSseBits(rt, values[Index], types[Index]));
       case ParamClass::Callback:
         // A callback is marshalled to an `int64` trampoline address before the
@@ -432,7 +453,7 @@ void writeCallbackResult(const CallbackObj& callback, const Value& value, std::u
                                callback.returnLayout.fields[k].name + "'");
       }
       writeStructField(bytes, callback.returnLayout.offsets[k],
-                       callback.returnLayout.fields[k].type, *field, *callback.runtime);
+                       callback.returnLayout.fields[k].type, *field, *callback.runtime, nullptr);
     }
     std::uint8_t* dest = callback.memoryReturn ? sret : ret;
     if (dest != nullptr) std::memcpy(dest, bytes.data(), bytes.size());
@@ -641,7 +662,7 @@ struct PromotedArg {
 
 // Applies the C default argument promotions to one trailing variadic value.
 PromotedArg promoteVariadic(Runtime& rt, const std::string& name, std::size_t index,
-                            const Value& value) {
+                            const Value& value, CallScratch* scratch) {
   if (!(value.isInt() || value.isBool() || value.isFloat() || value.isDouble() ||
         value.isStr() || value.isPtr() || value.isNil())) {
     rt.fail("argument " + std::to_string(index + 1) + " of '" + name + "' has type '" +
@@ -654,7 +675,7 @@ PromotedArg promoteVariadic(Runtime& rt, const std::string& name, std::size_t in
     return {ParamClass::Double, raw};
   }
   if (value.isStr() || value.isPtr() || value.isNil()) {
-    const std::int64_t raw = pointerAddress(rt, value, "ptr");
+    const std::int64_t raw = pointerAddress(rt, value, "ptr", scratch);
     return {ParamClass::Int, static_cast<std::uint64_t>(raw)};
   }
   if (value.isBool()) {
@@ -666,7 +687,8 @@ PromotedArg promoteVariadic(Runtime& rt, const std::string& name, std::size_t in
 // Reads one scalar argument as the raw 64-bit word the descriptor carries. A
 // `float` occupies the low 32 bits of its slot, exactly as the xmm register
 // holds it; a `double` fills the slot.
-std::uint64_t scalarRaw(Runtime& rt, const Value& value, const std::string& type, ParamClass cls) {
+std::uint64_t scalarRaw(Runtime& rt, const Value& value, const std::string& type, ParamClass cls,
+                        CallScratch* scratch) {
   if (cls == ParamClass::Float) {
     const float f = marshalFloat(rt, value, type);
     std::uint64_t raw = 0;
@@ -679,7 +701,7 @@ std::uint64_t scalarRaw(Runtime& rt, const Value& value, const std::string& type
     std::memcpy(&raw, &d, sizeof(d));
     return raw;
   }
-  return static_cast<std::uint64_t>(marshalGpr(rt, value, cls, type));
+  return static_cast<std::uint64_t>(marshalGpr(rt, value, cls, type, scratch));
 }
 
 // Calls a signature the compile-time thunks cannot express: a C variadic, a
@@ -716,6 +738,7 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
   // A by-reference Win64 struct needs a stable address until the stub returns;
   // a vector's reallocation would invalidate the pointers.
   std::vector<std::unique_ptr<std::vector<std::uint8_t>>> structCopies;
+  CallScratch scratch;
 
   const bool win64ReturnByRef =
       kHostWin64 && returnType.isStruct && !win64StructInRegister(retLayout);
@@ -793,7 +816,7 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
       std::string reason;
       if (!buildStructLayout(spec.fields, layout, reason)) rt.fail(reason);
       std::vector<char> bytes;
-      writeStructBytes(rt, layout, args[i], name, i, bytes);
+      writeStructBytes(rt, layout, args[i], name, i, bytes, &scratch);
       if (layout.isMemory && !kHostWin64) {
         pushBytes(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
         continue;
@@ -825,13 +848,13 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
     }
     ParamClass cls = ParamClass::Int;
     classifyParam(spec.scalarType, cls);
-    const std::uint64_t raw = scalarRaw(rt, args[i], spec.scalarType, cls);
+    const std::uint64_t raw = scalarRaw(rt, args[i], spec.scalarType, cls, &scratch);
     assign(i + win64Shift, cls, raw,
            variadic && (cls == ParamClass::Float || cls == ParamClass::Double));
   }
 
   for (std::size_t i = fixedCount; i < args.size(); ++i) {
-    const PromotedArg promoted = promoteVariadic(rt, name, i, args[i]);
+    const PromotedArg promoted = promoteVariadic(rt, name, i, args[i], &scratch);
     assign(i + win64Shift, promoted.cls, promoted.raw, true);
   }
 
@@ -1028,6 +1051,7 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
     std::vector<ParamClass> classes;
     std::vector<std::string> types;
     std::vector<Value> values;
+    CallScratch scratch;
 #if OSKEL_FFI_TRAMPOLINE
     // Callbacks built for this call, kept alive until C returns so the
     // trampoline address stays valid while the callee runs.
@@ -1091,7 +1115,8 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
           in.fail("argument " + std::to_string(i + 1) + " of '" + name + "' is missing field '" +
                   structLayout.fields[k].name + "'");
         }
-        writeStructField(bytes, structLayout.offsets[k], structLayout.fields[k].type, *field, in);
+        writeStructField(bytes, structLayout.offsets[k], structLayout.fields[k].type, *field, in,
+                         &scratch);
       }
       for (int e = 0; e < structLayout.eightbyteCount; ++e) {
         const char* chunk = bytes.data() + e * 8;
@@ -1118,7 +1143,8 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
               " register-sized values; at most " + std::to_string(kMaxExternArgs) +
               " are supported");
     }
-    Value result = dispatch<0>(address, rc, shape, layout, returnScalar, classes, types, values, in);
+    Value result =
+        dispatch<0>(address, rc, shape, layout, returnScalar, classes, types, values, in, &scratch);
 #if OSKEL_FFI_TRAMPOLINE
     // A Oskel error raised inside a callback could not unwind through the C
     // frame; re-raise it now that C has returned.

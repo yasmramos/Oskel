@@ -17902,7 +17902,7 @@ void emitClockBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label monotoni
   epilogue(cg);
 }
 
-// `$wait(fds, timeoutMs)`: the async scheduler's idle wait (PHASE 11.2.6). The
+// `$wait(fds, timeoutMs)`: the async scheduler's idle wait (PHASE 11.2.6c). The
 // array of file handles is marshalled into a stack buffer of 8-byte
 // descriptors and the park happens in the `entry.wait` handle, so the program's
 // timer (`fds` empty) and its I/O readiness are one call. The answer is a bool
