@@ -120,10 +120,13 @@ void runOrFail(VM& vm, const Bytecode& bytecode) {
 // Records the active test name for the diagnostics above.
 #define TEST_SCOPE() TestScope _testScope(__func__)
 
-const Value& requireGlobal(const VM& vm, const std::string& name) {
+// `name` is a `const char*`, not a `const std::string&`: a string literal would otherwise
+// bind a temporary to a reference parameter of a function that returns a reference, which
+// GCC reports as a possibly dangling reference (-Wdangling-reference).
+const Value& requireGlobal(const VM& vm, const char* name) {
   const Value* value = vm.findGlobal(name);
   if (!value) {
-    std::fprintf(stderr, "missing global: %s\n", name.c_str());
+    std::fprintf(stderr, "missing global: %s\n", name);
     std::exit(1);
   }
   return *value;
@@ -659,6 +662,33 @@ void testNullUpvalueIsRejected() {
   proto->name = "u";
   proto->numRegisters = 1;
   proto->code = {Instruction{OpCode::GETUPVAL, 0, 0, 0, -1, 0, 0},
+                 Instruction{OpCode::HALT, 0, 0, 0, -1, 0, 0}};
+
+  auto function = makeRef<Function>();
+  function->name = "u";
+  function->proto = proto;
+  function->upvalues.push_back(CellPtr{});  // null cell
+
+  VM vm;
+  std::string message;
+  try {
+    vm.call(Value(function), {}, 1, 1);
+  } catch (const RuntimeError& error) {
+    message = error.message;
+  }
+  assert(message == "undefined upvalue: 0");
+}
+
+// SETUPVAL shares the GETUPVAL guard: writing through a null cell must raise
+// the same "undefined upvalue" instead of dereferencing it.
+void testNullUpvalueWriteIsRejected() {
+  TEST_SCOPE();
+  auto proto = std::make_shared<Bytecode>();
+  proto->name = "u";
+  proto->numRegisters = 1;
+  proto->constants = {Value(int64_t{5})};
+  proto->code = {Instruction{OpCode::LOADK, 0, 0, 0, -1, 0, 0},
+                 Instruction{OpCode::SETUPVAL, 0, 0, 0, -1, 0, 0},
                  Instruction{OpCode::HALT, 0, 0, 0, -1, 0, 0}};
 
   auto function = makeRef<Function>();
@@ -2674,6 +2704,7 @@ int main() {
   testRegisterCount();
   testVariadicWithoutParamsIsRejected();
   testNullUpvalueIsRejected();
+  testNullUpvalueWriteIsRejected();
   testRootReturnBehavesLikeHalt();
   testFailOutsideCallLeavesVmClean();
   testIfElseExecution();

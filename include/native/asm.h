@@ -3,7 +3,7 @@
 #include "bytecode.h"
 #include "native/codegen.h"
 
-// x86-64 inline-assembly backend (PHASE 11).
+// x86-64 inline-assembly backend (PHASE 13).
 //
 // `asm fn` is a native binding whose body is a list of target-neutral
 // instructions parsed by the front end (a mnemonic, registers, immediates and

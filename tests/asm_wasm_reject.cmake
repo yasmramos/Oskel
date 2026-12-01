@@ -1,4 +1,4 @@
-# Rejection test for `asm fn` on the WebAssembly backend (PHASE 11).
+# Rejection test for `asm fn` on the WebAssembly backend (PHASE 13).
 #
 # WebAssembly has no inline assembly, so a *used* `asm fn` must fail the build
 # with exit 65 and a dedicated message -- never emit a module that silently

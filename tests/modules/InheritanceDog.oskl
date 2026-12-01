@@ -1,0 +1,3 @@
+class InheritanceDog {
+  fn speak(): string { return "module"; }
+}

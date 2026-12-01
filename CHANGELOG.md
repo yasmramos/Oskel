@@ -11,7 +11,7 @@ may change between minor versions.
 
 ### Added
 
-- **`asm fn` inline assembly (PHASE 11).** A module-level declaration
+- **`asm fn` inline assembly (PHASE 13).** A module-level declaration
   `asm fn name(params): ret { mnemonic operands; ... }` binds a native function
   whose body is a target-neutral list of x86-64 instructions, parsed by the
   front end and assembled by the AOT backend through the existing `CodeGen`
@@ -23,11 +23,660 @@ may change between minor versions.
   register, operand shape or a displacement/immediate that does not fit its
   field with exit 65. The VM seeds a trap that reports the native-only
   limitation, and the WebAssembly backend rejects a used declaration; an unused
-  one is harmless on both. `.oskc` is now version 2 and round-trips the bodies.
+  one is harmless on both. `.oskc` is now version 3 and round-trips the bodies.
   `tests/native_build_asm.oskl`, `tests/asm_privileged.oskl`,
   `tests/asm_bad_mnemonic.oskl`, `tests/asm_vm_trap.cmake`,
   `tests/asm_wasm_reject.cmake` and the cross-platform
   `tests/check/asm_*.oskl` cover it.
+
+- **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
+  with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
+  client connects without repeating the table. Both take URL text or a map
+  `parse` returned, the explicit port wins over the default, an IPv6 host is
+  bracketed only when a port follows (so the text feeds
+  `std.net.splitHostPort`) and a URL with no host yields `nil`. The table
+  itself lives in `std.net.defaultPort`, so `std.url` imports `std.net` one way;
+  `std.net` imports nothing, so the pair cannot cycle. Covered by
+  `tests/75_std_url.oskl` and the VM/AOT/WASM fixture
+  `tests/native_build_url.oskl`.
+- **Async cancellation and a cooperative timer (PHASE 11.2.5b).** `cancel(f)` and
+  `f.cancel()` retire a task and report whether it was still pending. A task can
+  be cancelled while it has not started or while it is suspended on another
+  future; the future then settles with `error("async task cancelled")`, so
+  `await` observes the value and the cancellation is not reported as an
+  unhandled rejection. `sleep(ms)` is an `async fn` that yields until `clock()`
+  reaches its deadline, so it keeps the other ready tasks running (it burns CPU
+  because there is no event loop yet). Both are ordinary Oskel in the generated
+  scheduler prelude, so the VM, the AOT binary and the WASM module agree by
+  construction. Covered by `tests/71_async_cancel.oskl`,
+  `tests/71_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
+- **`std.net`, the network address module.** IPv4 as an `int` in
+  `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
+  IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,
+  membership), `host:port` text with bracketed IPv6, canonical host names, the
+  RFC 1918/4193 classification and the default port per scheme. It is the text
+  half of networking and opens no socket: sockets, DNS and HTTP/TLS stay out and
+  are recorded in BACKLOG §6 item 40. Pure Oskel over the portable primitive
+  surface, so the VM, `oskel build` and WebAssembly agree byte for byte
+  (`tests/84_std_net.oskl`, `tests/native_build_net.oskl`).
+- **User-defined annotations.** `@interface Name { field: type = default; ... }`
+  declares an annotation for the module; `@Name(field = value, ...)` before a
+  top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
+  it. The parser validates each use against the declaration: unknown field,
+  duplicate field, missing required field, non-constant value and wrong type
+  are compile errors. Both the declaration and its uses are compile-time
+  metadata, so the bytecode is identical with and without annotations and the
+  VM and the AOT backend agree. `@MustUse` keeps its built-in semantics and the name
+  `MustUse` is reserved; `interface` is the keyword of the PHASE 12.1
+  interface declaration. Covered by
+  `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
+- **`@Test` and a Cargo-style test harness.** `@Test` marks a top-level function
+  with no parameters and a `void` (or omitted) return type as a test entry
+  point; `Test` is reserved like `MustUse`. `oskelc --list-tests` (and
+  `oskel --list-tests`) exposes the names to tooling, and `oskelp test` runs
+  each function in its own process, reports `file::test ... ok/FAILED`, and
+  keeps the whole-file contract for files without `@Test`. The generated runner
+  is ordinary Oskel, so the VM and `--native` compile the same call. Covered by
+  `tests/compiler_test.cpp` (`testTestAttribute`) and the `oskelp.end_to_end`
+  CTest.
+- **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
+  clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
+  configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
+  the renderer loads and scales. The display list gains `clip`, `clipEnd` and
+  `image` commands; the Skia backend saves and restores the canvas around a
+  clip and caches decoded images by path. `std.ui.window` maps
+  `SDL_EVENT_MOUSE_WHEEL` to the deepest `Scroll` under the pointer. The
+  VM/AOT fixture covers scrolling, clipping and the image command, and
+  `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
+  `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
+- **UI scrollbars.** A `Scroll` whose content overflows now paints a vertical
+  track and a proportional thumb as ordinary `rect` commands inside its clip.
+  The thumb darkens on hover and while pressed, a track click pages towards the
+  pointer, and dragging the thumb maps its travel onto the offset range; the
+  drag continues after the pointer leaves the viewport. `withScrollbar(false)`
+  hides the bar, and the new `pointerDrag(root, x, y)` helper lets the window
+  loop lay the tree out while dragging. Pure Oskel over the portable surface,
+  covered by `tests/native_build_ui.oskl` on the VM and AOT and by
+  `tests/cxxbind/skia_ui_test.oskl` for the rendered track, thumb and pressed
+  colours.
+- **UI interaction and layout.** `std.ui` now wraps text at word boundaries
+  (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
+  `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line
+  `TextField` with a caret, `onChange`, `onSubmit`, Backspace/Delete and arrow
+  editing. `std.ui.window` maps Tab, Return, Space, Backspace, Delete and the
+  arrow keys to the focused widget, feeds SDL text input into the field, and
+  recreates its raster surface, texture and pixel buffer together when
+  `SDL_EVENT_WINDOW_RESIZED` changes the viewport. Focused buttons and
+  checkboxes draw a border through the new `focus` display-list command. The
+  VM/AOT fixture `tests/native_build_ui.oskl` covers wrapping, focus traversal
+  and text editing, and `tests/cxxbind/skia_window_test.oskl` covers resizing
+  the frame target.
+- **`cstrAt(handle, offset)`.** Reads a C pointer stored in a `cstring`/buffer
+  and copies the NUL-terminated string it names, so an SDL event's
+  `SDL_TextInputEvent.text` reaches Oskel in both engines. The VM builtin and
+  the x86-64 AOT emitter are covered by `tests/sdl_bindings.oskl`; the SDL text
+  input bindings (`SDL_StartTextInput`, `SDL_StopTextInput`) are generated from
+  `bindings/sdl/sdl3_subset.h`.
+- **Prefix and postfix `++`/`--`.** Both forms work on variables, indexes and
+  members, yield the old value for the postfix form and the new value for the
+  prefix one, and respect `let`/`const` immutability. They lower to the existing
+  `GET`, `ADD`/`SUB` and `SET` sequence, so the VM, AOT and WASM backends agree
+  without a new opcode. Covered by `tests/81_incdec.oskl`, the error fixtures
+  under `tests/errors/incdec_*.oskl`, the VM/AOT parity fixture
+  `tests/native_build_compound_ops.oskl` and the WASM parity fixture
+  `tests/native_build_wasm.oskl`.
+
+### Changed
+
+- **A bound method call allocates nothing in the WebAssembly backend.** The
+  module bound a cell and a closure for `xs.push(i)` on every iteration, the
+  shape the native binary stopped doing, so `benchmarks/arrays.oskl` spent about
+  a third of its time on the binding. The method helpers now take the receiver
+  as a parameter instead of reading it out of the closure's captured cell, and
+  the same `fusedMemberCalls` analysis the AOT backend uses -- now shared
+  through `include/native/lower.h` -- pairs the `GETTABLE` with the `CALL` that
+  consumes it and hands the body `(window, argc, recvTag, recvPayload)`
+  directly. A member that is not a method (`arr.length()`) still takes the
+  ordinary call path with the same error, and a method read as a value
+  (`var f = xs.push`) still binds a closure, so `xs.push == xs.push` stays
+  `false`. `benchmarks/arrays.oskl` goes from 58.1 ms to 49.1 ms on the module
+  against 12 ms for the binary and 115 ms for the VM, and a module using all
+  four method families grows by 309 bytes.
+
+- Raised the VM call-depth default from 2000 to 100000. Interpreted frames live
+  on the heap, so the guard is a runaway-recursion backstop rather than a small
+  fixed stack limit; `tests/82_deep_recursion.oskl` pins a 5000-deep call.
+  Calls that re-enter the VM through C++ (`pcall`, a sort comparator or an FFI
+  callback) keep a separate 1000-level guard so they cannot overflow the host
+  stack.
+
+### Fixed
+
+- **`panic` reports its argument's text on every engine.** `panic` prints what
+  the VM's `toString()` prints: a string is its bytes, an error value is its
+  message, and any other value its `str` form. The AOT emitter converted only a
+  string argument and fell back to the static word `panic` for everything else,
+  so `panic(error("boom"))` printed `panic` in a native binary; the WASM emitter
+  had the same gap. Both now convert through `str`/`toStr` before failing, so the
+  compiled wording starts with the interpreter's.
+  `tests/native_build_runtime_error_messages.oskl` pins the non-fatal shapes
+  through `pcall` on the VM and the binary, and
+  `tests/native_build_panic_message.oskl` pins the fatal wording on the VM, a
+  native binary (`oskel.build_panic_message`) and a WASM module
+  (`oskel.build_wasm_panic_message`, which needed `WASM_EXPECTED_EXIT` and
+  `WASM_EXPECTED_MESSAGE` in `tests/wasm_case.cmake`).
+
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- **Real suspension at `await` (PHASE 11.2.3a/11.2.3b).** A body with `await`
+  or `yield` is now split into a resumable state machine instead of one eager
+  step: every local is boxed in a one-element array so a closure created before
+  the `await` keeps sharing the binding, the step reserves an eight-register
+  scratch window, and a pending `await` spills the live registers and the
+  boxed locals into the task frame, publishes `pc` and returns a `suspended`
+  status. The `pc` dispatch restores them, writes the settled value into the
+  await's own result register and resumes. `yield` uses the same path and
+  resumes with nil. No new opcode and no backend change, so the VM, the AOT
+  binary and WASM share one implementation. Because the resume point is an
+  instruction offset, loops (`while`/`for`/`for-in`), `switch`, `defer`, `try`
+  and a ternary branch may all contain an `await`, with `break`, `continue` and
+  `return` working across it; `try`'s error path wraps the error in a `done`
+  status so the scheduler never reads it as a status map. Covered by
+  `tests/71_async_suspend.oskl` (straight-line and `if`) and
+  `tests/71_async_suspend_b.oskl` (loops, `switch`, `defer`, `try`, ternary,
+  captures) on the VM and by
+  `oskel.build_binary_async_suspend{,_b}`/`oskel.build_wasm_async_suspend{,_b}`.
+  The 11.2.2 scheduler fixture's interleaving order changes to FIFO
+  (`start 1,start 2,end 1,end 2`).
+
+- **Top-level `await` (PHASE 11.2.4a).** A script or module may await directly
+  at its top level; the chunk is not an `async fn`, but the scheduler helpers
+  are globals, so the same drain applies. A non-async function or lambda nested
+  in an async function now correctly rejects `await` (the async context no
+  longer leaks into a nested body). `tests/72_async_top_level.oskl`,
+  `tests/native_build_async_top_level.oskl` (VM/AOT/WASM) and
+  `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.10.
+- **Deadlock and unhandled-rejection diagnostics (PHASE 11.2.4b).** The
+  generated scheduler now tracks live tasks and rejected futures. When the
+  ready queue empties, `__oskel_async_finish` scans the task registry: a task
+  still waiting on a pending future reports `async deadlock: task '<name>' is
+  waiting on a pending Future that cannot run` instead of hanging, and a future
+  that settled with an error and was never awaited reports
+  `async: unhandled rejection: <err>`. `await` marks a future handled before it
+  reads the payload, so a handled rejection stays quiet. Covered by
+  `tests/errors/async_deadlock.oskl`,
+  `tests/errors/async_unhandled_rejection.oskl` and
+  `tests/71_async_errors.oskl`.
+
+- **Runtime `Future` tag (PHASE 11.2.5).** The future factory tags the map as
+  class `Future`, so `type(f)` is `"Future"` even after the static type is
+  erased to `any`. The protocol fields moved to private `$state`/`$value`/
+  `$error`/`$task`/`$waiters`/`$handled` keys; the scheduler reaches them
+  through `__oskel_async_get`/`__oskel_async_set` and `compileAwait` uses the
+  constant keys, while ordinary `state`/`value`/`error` members are absent.
+  Indexing a tagged future is rejected as a class-instance error on the VM,
+  the AOT binary and WASM; the AOT and WASM index helpers now check the
+  class-name word, closing a parity gap for every class instance. Covered by
+  `tests/71_async_errors.oskl`, the VM/AOT/WASM scheduler fixture and
+  `tests/errors/async_future_any_index.oskl`.
+
+- **SQLite3 (`std.sqlite`).** A `Database`/`Statement` wrapper over the C
+  API: positional `?` parameters, `exec`/`run`/`query`, transactions,
+  step-by-step statements, and TEXT/NULL/BLOB round trips. The C declarations
+  are generated by `bindgen` from `bindings/sqlite/sqlite3_subset.h` into
+  `std/internal/sqlite_bindings.oskl`; `sqlite.bindgen` compares the whole
+  generated file. The VM links SQLite3 when CMake finds it
+  (`find_package(SQLite3)`, `OSKEL_ENABLE_SQLITE`), a native binary uses
+  `oskel build --mode hosted --link-lib sqlite3`, and the freestanding image
+  rejects a used symbol with exit 65 and no binary. `tests/80_std_sqlite.oskl`
+  is the VM/AOT-hosted fixture, `oskel.build_hosted_sqlite` compares both
+  outputs and `oskel.build_sqlite_freestanding` pins the rejection. See
+  `docs/sqlite.md`.
+- **A complete accounting project: `examples/ledger`.** Scaffolded with
+  `oskelp new` and built from the standard library alone, it posts balanced
+  journal entries against a chart of accounts and prints a trial balance, an
+  income statement and a balance sheet. Amounts are `std.decimal` values scaled
+  to cents, the ledger persists as JSON and exchanges its journal as CSV, and
+  the command line is `std.cli` with `std.log` diagnostics and optional
+  `std.terminal` colour. `oskelp run`, `oskelp test` and `oskelp build` drive
+  it; `oskelp.example_ledger` runs the VM and native trial balances byte for
+  byte.
+- **`std.csv`: RFC 4180 parsing and serialization.** `parse`/`parseWith` read
+  records as arrays of field strings, with quoted fields, doubled quotes,
+  embedded delimiters and newlines, and `\r\n`/`\n`/`\r` separators;
+  `stringify`/`stringifyWith` write the same shape back with the quoting a
+  round trip needs. `tryParse`/`tryParseWith`/`isValid` report malformed input
+  (an unterminated quoted field, a character after a closing quote) as a value
+  with its line and column instead of aborting, and `toMaps`/`fromMaps`
+  convert between records and header-keyed maps. The module is pure Oskel over
+  the portable primitive surface, and `stringify` assembles its output with
+  `std.io.StringWriter` so a large table stays linear. The VM, `oskel build`
+  and WebAssembly agree byte for byte; `tests/72_std_csv.oskl` and
+  `tests/native_build_csv.oskl` are the fixtures. See `docs/language.md`
+  §12.19.
+- **A compiled binary names the position of a runtime error (PHASE 7g.3).**
+  `oskel build app.oskl` now reports `oskel: app.oskl:12: <message>` instead of
+  a bare `oskel: <message>`, so a failure in the generated program is locatable
+  without a debugger — the last gap between the VM and the AOT backend on
+  debuggability. The lowering publishes the source line into a hidden global
+  before each instruction runs, deduplicated per line change and always
+  republished at a jump target, because a fall-through path can skip the store
+  that published and an `if` inside a loop would otherwise report a stale line.
+  The source path travels in the `.oskc` chunk (image format v2), so a build
+  from an image emits the same bytes as a build from the source and
+  `oskc_parity` stays exact. `--no-source-positions` drops the store and the
+  path and reproduces the pre-7g.3 freestanding image byte for byte.
+- **Seven application modules in the standard library.** `std.hash` (SHA-256,
+  SHA-1, HMAC-SHA256, CRC-32 and a constant-time comparison), `std.uuid`
+  (v4/v5, parsing and formatting), `std.url` (RFC 3986 parsing, resolution,
+  percent codecs and query strings), `std.cli` (flags, typed options, lists,
+  positionals and help), `std.log` (levels, fields, child loggers and a sink),
+  `std.semver` (SemVer precedence and npm-style ranges) and `std.terminal`
+  (SGR/OSC 8 styling, stripping and visible length). Each is plain Oskel over
+  the portable primitive surface, so the VM, `oskel build` and WebAssembly
+  agree byte for byte; each has a VM test and a shared AOT/WASM fixture.
+- **A benchmark suite in `benchmarks/`.** Four programs -- an empty one, naive
+  `fib(30)`, an array of 200 000 integers and a 5 000-part `join`/`split` --
+  written once per language and compared against the VM's output byte for byte
+  before anything is timed. `python3 benchmarks/run.py` measures Oskel four ways
+  (the VM with and without its JIT, the freestanding binary `oskel build` emits
+  and the WebAssembly module) against C, CPython, Node, Lua 5.4 and LuaJIT, and
+  writes a Markdown table with the median whole-process time, the environment
+  and the runtimes. It found two real defects on the first run: the AOT and
+  WASM `join` allocate quadratically (`docs/BACKLOG.md` §6 item 36) and the WASM
+  host harness truncated an address above 2 GiB (item 37, fixed here).
+  `docs/benchmarks.md` is the recorded run; the suite is not in CI, because it
+  needs `cc`, `node`, `lua` and `luajit` and a timing test on a shared runner is
+  a flaky test.
+- **`std.ui` adds a checkbox widget.** `ui.Checkbox(label, checked, onChange)`
+  measures as a 16 px box plus the label, paints the box in its normal, hover
+  and pressed shades, fills an inner square when checked, and calls
+  `onChange(checked)` after a click toggles the state. The widget is Oskel over
+  the portable primitive surface, so the VM and `oskel build` share the same
+  layout, display list and pointer behavior; `native_build_ui.oskl` and the
+  Skia fixtures pin the toggle, the cancellation on an outside release and the
+  checked/unchecked pixels.
+- **A macOS image carries its own ad-hoc code signature (PHASE 10.3d.3).** The
+  Mach-O linker now closes the executable with an `LC_CODE_SIGNATURE` over a
+  `CS_SuperBlob` holding a SHA-256 CodeDirectory and an empty requirements blob,
+  the pair `ld64.lld` writes when it signs off-macOS. An unsigned image cannot
+  start on arm64 macOS, and on both architectures the signature is what lets
+  the kernel map a page executable. The gap was hidden by the test suite: the
+  macOS end-to-end case re-signed the image with `codesign --force --sign -`
+  before running it, so the linker never had to sign. It now runs `codesign
+  --verify --strict`, which recomputes every page hash and rejects one that does
+  not match. `native/codesign.h` is standalone (no engine code), `sha256` is
+  pinned against three FIPS 180-4 vectors, and `testCodeSignature` re-derives
+  every page hash from the finished file on every host, since a hash taken over
+  a stale buffer is invisible to a structural parse. ARM64 remains open.
+- **The async scheduler (PHASE 11.2.2): pending futures, `spawn`, `yield`.**
+  Calling an `async fn` now returns a pending `Future` and enqueues its task;
+  `spawn f()` enqueues explicitly, `yield()` lets the other ready tasks run,
+  and `await` drains the queue when the future is pending before reading the
+  result. A script drains its queue before exiting, so `async fn main` runs
+  without a top-level `await`. The factory/step split and the scheduler are
+  ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree
+  and no opcode or builtin is added. The body is still one eager step in
+  11.2.2; the 11.2.3 entry above replaces it with real suspension for every
+  construct that can contain an `await`, and top-level `await` is 11.2.4. Covered
+  by `tests/71_async_scheduler.oskl`,
+  `tests/native_build_async_scheduler.oskl` and the
+  `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future}.oskl`
+  diagnostics.
+- **The release SDK bundles SDL3 and Skia.** `std.ui` and `std.ui.window` no
+  longer depend on libraries the user installs. The artifacts workflow builds a
+  shared SDL3 and a static Skia with vcpkg, links the static archive into
+  `libskia_shim`, and every archive, `.deb`/`.rpm`, `.pkg`/`.dmg` and Windows
+  installer ships both under `lib/oskel/ui`. The installed engine finds them
+  through its executable-relative lookup, so `import std.ui.window` works with
+  no `OSKEL_UI_LIBDIR`, `LD_PRELOAD` or `--link-lib`. A source build gets the
+  same pair with `tools/prepare_ui_deps.py`; the `install_stdlib` test runs the
+  real shim from the installed tree. The Windows and macOS artifacts now build
+  the UI backend instead of silently omitting it.
+- **The Skia and SDL3 end-to-end tests run on Windows and macOS.** `cxxbind.skia`
+  now registers wherever CMake finds Skia, not only on Linux: the VM half runs
+  on every platform, and the hosted x86-64 half builds and runs on Linux,
+  Windows and Intel macOS. `oskel.build_hosted_sdl` follows the same rule, so a
+  Windows or macOS regression in the FFI or the UI linker no longer hides
+  behind a Linux-only test. The harness passes `CC`, copies the Windows import
+  libraries and uses the platform's executable suffix, `NUL` and `otool -L`
+  instead of assuming POSIX. The artifacts matrix adds `oskel-macos-x64` on the
+  Intel runner, so that hosted half runs in CI; the vcpkg cache key now includes
+  the runner architecture, and only the arm64 job builds the macOS installers.
+- **`oskelp` supports multi-member workspaces.** A root `oskel.toml` with a
+  `[workspace] members = [...]` table shares one `oskel.lock`, one
+  `.oskel/deps` and one `target/` across every member. `build`, `check` and
+  `test` cover all members at the virtual root; `run`, `add`, `remove` and
+  `publish` require one member and accept `--package`/`-p`, falling back to the
+  invoked member or the only member. Members may path-depend on each other, a
+  registry requirement that names a member is rejected, and members stay out of
+  the lockfile. A root package is itself a member and the default target.
+  Duplicate names, missing member manifests and nested workspaces are rejected
+  at load time. `tests/oskelp_test.cpp` and `tests/run_oskelp_case.cmake` cover
+  the loader, the resolver and the CLI.
+
+- **`async fn`, `await` and `Future` (PHASE 11.1).** A call to an async function
+  returns a `Future`; `await` yields its payload, and the declared return type
+  is the payload type (`async fn f(): int` returns `Future<int>`). `await` is
+  only valid inside an `async fn` (a lambda and the top level are rejected), an
+  `async fn init` is rejected, and a replacement for an async method must be
+  async too. The body runs eagerly in this phase: a future is a plain map
+  `{state, value, error}`, so the feature adds no opcode and no builtin and the
+  VM, the AOT backend and the WASM backend agree by construction. A pending
+  future has no producer yet, and awaiting one is a runtime error. This is the
+  PHASE 11.1 surface, not a scheduler: `await` never suspends. The 11.2.2
+  entry above adds the pending futures, `spawn` and `yield`; the 11.2.3 entry
+  adds real suspension for every construct that can contain an `await`.
+  A `join`, `then`/`catch` chaining and an async lambda are still open. Covered by
+  `tests/65_async.oskl`, `tests/65_async_modules.oskl`, the `oskel.build_binary_async`
+  and `oskel.build_wasm_async` fixtures and the `tests/errors/async_*.oskl`
+  diagnostics.
+- **The macOS own linker closes a hosted Mach-O executable (PHASE 10.3d).**
+  `linkMachOExecutable` parses the `MH_OBJECT` and emits a non-PIE
+  `MH_EXECUTE` with `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`,
+  `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`,
+  `LC_DYSYMTAB` and `LC_DYLD_INFO_ONLY`. A call import becomes a `__stubs`
+  entry and a non-lazy `__got` bind; `__const` is carried through.
+  `link_macho_test` pins the container on every host and
+  `oskel.build_hosted_own_macos` runs the image on `macos-15-intel` (x86-64); the
+  arm64 runner checks the `file` type only.
+- **`oskelp` resolves the latest release and inspects registry updates.**
+  `oskelp add <name>` without `--version` writes a caret requirement for the
+  highest published release (a prerelease-only package needs an explicit
+  version), `oskelp outdated` prints the compatible and latest registry
+  versions, and `oskelp update <name> --precise <version>` pins one registry
+  version, failing when it is missing or outside the manifest requirement.
+  `tests/oskelp_test.cpp` and `tests/run_oskelp_case.cmake` pin the behavior.
+- **`oskelint`, the linter.** A fifth binary reports suspicious but legal code.
+  The first rule, `builtin-shadow`, warns when a declaration (`var`, `let`,
+  `const`, `fn`, `struct`, `enum`, a parameter, a lambda parameter or a
+  `for ... in` variable) replaces a builtin; a bodyless declaration reports its
+  name but not its parameters, which bind nothing. Shadowing is legal — the
+  standard library re-exports its own builtins with `let time = time;` — so the
+  check belongs in a tool and not in the compiler, which must accept every
+  program the language defines and must stay clear of the builtin names. The
+  re-export idiom is deliberately silent, and the rule reads the builtin names
+  from the engine (`VM::globals()` after `registerBuiltins`) instead of keeping
+  a second list that would drift. A lint warning exits 0. See
+  `docs/oskelint.md`.
+
+- **`oskelp yank` withdraws a published version without deleting it.**
+  `oskelp yank <name> --version <version>` writes a `.yanked` marker in the
+  registry entry; `add`, `update` and `outdated` skip the version, while a
+  lockfile that already pins it keeps building. `--precise` refuses a yanked
+  version instead of silently choosing another, and `--undo` clears the marker.
+  Both directions are idempotent. `tests/oskelp_test.cpp` and
+  `tests/run_oskelp_case.cmake` cover the resolver, the lockfile exception and
+  the CLI.
+
+### Changed
+
+- **`std.ui` widgets are classes (breaking).** The lowercase widget
+  constructors are gone. `Window`, `Column`, `Row`, `Padding`, `Spacer`, `Text`,
+  `Button` and `Checkbox` are classes, and each owns its `measure`, `place`,
+  `collect`, `hitTest` and pointer-state methods through the `Widget` contract;
+  `Button` and `Checkbox` also implement `Interactive.activate`. `Text` exposes
+  `withColor`, and `Button` exposes `withStyle`/`withStates`, replacing
+  `textColor`, `buttonStyle` and `buttonStates`. A widget no longer carries a
+  `kind`: use `type(node)` (`"Checkbox"`, `"Button"`, ...). `layout`,
+  `commands`, `layoutWith` and the pointer functions keep their names, and the
+  display list still uses `kind` because it is the backend protocol. Classes
+  desugar to maps with a method table, so the VM and `oskel build` stay in step;
+  `native_build_ui.oskl` and the Skia fixtures cover both engines.
+- **`Future` is opaque to the type checker (PHASE 11.2.1).** Indexing,
+  slicing, iterating and reading or assigning a member on a `Future`-typed
+  value are compile errors, so user code cannot read or forge the
+  `state`/`value`/`error` protocol that `await` owns. A local alias, a
+  parameter and a returned future keep the type. A future is still a map at run
+  time, but PHASE 11.2.5 tags it as class `Future` and moves the protocol to
+  private `$`-prefixed keys, so an `any`-erased value cannot index it and has no
+  ordinary `state`/`value`/`error` members. `tests/errors/async_future_*.oskl`
+  pin every rejected form.
+- **`oskel build` map lookups are O(1) (BACKLOG §6 item 6).** The AOT map kept
+  an insertion-ordered entries array and `mapFind` scanned it, so a loop over a
+  large map was O(n²) where the VM used an `unordered_map`. The map header now
+  carries a lazily built open-addressing index (FNV-1a, linear probing): built
+  by the first lookup above eight entries, kept in step by every append, and
+  dropped by `delete`/`clear`. The entries stay the only source of truth — the
+  index is trusted only while its recorded count matches the map's length, so a
+  stale index costs a rebuild and never a wrong answer. 120k lookups over 300
+  keys measure 0.006s against 0.053s for the scan.
+  `tests/native_build_map_index.oskl` pins the parity with the VM byte for
+  byte.
+- **The test suite runs under `OSKEL_GC_STRESS` in CI (BACKLOG §20 item 7).**
+  A `gc-stress` job builds with `-DOSKEL_GC_STRESS=ON`, where the collector runs
+  at every safe point instead of only when enough objects were allocated, so a
+  root the collector forgets shows up as a failure instead of surviving until a
+  sanitizer run. Two fixtures build ~200k objects one at a time
+  (`tests/11_cycles.oskl`, `tests/47_deep_container_teardown.oskl`); a
+  collection per safe point is quadratic in the object count there and each
+  takes minutes, so both carry the `gc-stress-slow` label and the job runs
+  `ctest -LE gc-stress-slow` — 520 of 522 tests in 21s. The label is applied
+  unconditionally, so renaming a fixture breaks every configure rather than
+  only the stress job.
+- **The assignment rule is one function (BACKLOG §3 item 1).** `checkAssignable`
+  carried its own copy of the union cases — a per-member recursion plus the
+  `nil` and nullable probes — next to `assignError`'s plain path, so a change in
+  one could be missed in the other. `assignError` now covers unions by
+  recursing through itself and `checkAssignable` only reports its verdict. The
+  nullable hint is a single helper, so the plain form (`use 'int?'`) and the
+  union form (`add '| nil' or '?'`) cannot drift apart.
+  `testAssignmentErrorsAreSpecific` pins both hints and both union directions,
+  including the union-to-union and nullable-union cases that must still
+  compile.
+
+### Fixed
+
+- **A bound method call no longer allocates in the native binary.** `xs.push(i)`
+  compiles to a member read plus a `CALL`, and the member read built an
+  `AotClosure` over a fresh heap cell before every call: ~44 ns of allocation
+  per call -- more than the push itself -- and unbounded arena growth in a loop.
+  The lowerer now recognises the pair (`GETTABLE` with a constant name whose
+  result the next `CALL` consumes) and hands the receiver, the name, the count
+  and the argument window to `oskel_bound_call`, which resolves the name through
+  the same comparisons `oskel_member_get` uses and calls the method body with a
+  stack-built `self`. Nothing is bound, nothing is allocated, and the member's
+  value still behaves as before: a member that is not a method goes to
+  `oskel_call` (so `arr.length()` reports the same "cannot call a value of type
+  'int'"), a missing member reports the same message, and a method *read* as a
+  value (`var p = xs.push`) still binds a closure, so `xs.push == xs.push`
+  stays `false` as in the VM. `benchmarks/arrays.oskl` drops from 20.9 ms to
+  12.5 ms (200 000 pushes), and the 5 000-call loop in
+  `tests/native_build_bound_call.oskl` runs the same as the VM;
+  `oskel.build_binary_bound_call` compares every method of the four families
+  with the VM byte for byte. `docs/BACKLOG.md` §6 item 35.
+- **`join` is linear in the AOT and WebAssembly backends.** Both built the
+  result by concatenating the accumulator with one item at a time, and a
+  concatenation allocates a fresh string, so joining n parts allocated O(n^2)
+  bytes: a 20 000-part `join` cost 2.5 s and ~2 GB in the native binary and 22 s
+  in the WebAssembly module, against 22 ms in the VM, whose `join` is a linear
+  `std::string`. The binary now appends each rendered part to an
+  `AotStringBuilder` (its growth doubles the block) and the module renders every
+  part once, totals the bytes and copies into one allocation, rejecting a result
+  past the 32-bit address space instead of wrapping its length. At 20 000 parts
+  the binary takes 6.0 ms -- faster than Node, Lua and CPython, and 3.8x faster
+  than the VM -- and the module 44.8 ms; `benchmarks/strings.oskl` runs that size
+  on every engine, and `tests/native_build_join_large.oskl` pins the result, the
+  separator shapes and a 20 MB join against the VM on both backends
+  (`docs/BACKLOG.md` §6 item 36).
+- **The WebAssembly host harness no longer mangles an address above 2 GiB.**
+  The JS API hands an `i32` parameter over as a signed number, so once the arena
+  passed 2 GiB the `ptr` the module passed to `oskel.write` arrived negative and
+  `new Uint8Array` rejected it with `RangeError: Start offset -232277628 ...`,
+  which looked like a broken module. A 20 000-part `join`, whose arena passes
+  2 GiB, now prints the same line as the VM and the native binary.
+  `tests/run_wasm.cjs` masks the three parameters.
+- **String iteration is linear and works on both engines (BACKLOG §6 items 7
+  and 10).** `for c in s` was O(n^2) everywhere: the VM rebuilt the whole
+  character vector on every turn and the AOT step called `utf8CharAt`, which
+  scans from byte 0 each time; only the WASM backend already stepped a byte
+  offset. The cursor is now a byte offset in the VM and in AOT too — each step
+  reads the lead byte and skips its continuation bytes — so 200 000 characters
+  went from 17s to 9ms on the VM and from 24s to 9ms in the binary, and the
+  1M-character loop that used to hang runs in 217ms and 37ms. Combined with the
+  arena growth above, the 40 000-character loop that used to die with
+  `oskel: out of memory` under `oskel build` now completes. The cursor is
+  internal to the compiler, so no program observes the change, and `nil` still
+  means "start at the first byte". `tests/native_build_string_iteration.oskl`
+  is the first test of string iteration at all: it pins ASCII, multibyte,
+  empty, `break` and the `arr.push(c)` non-aliasing case against the VM byte
+  for byte.
+
+- **The AOT arena no longer stops at 1 MiB.** A compiled binary mapped one fixed
+  region at entry and never grew it, so a program that allocated more than that
+  -- ten thousand `arr.push` calls, a twenty-thousand-part `join`, a map with
+  thirty thousand keys -- died with `oskel: out of memory` while the VM ran the
+  same source. `oskel_alloc` now maps a fresh chunk when the current one cannot
+  satisfy the request (`mmap` on freestanding Linux, `VirtualAlloc` on
+  freestanding Windows, `malloc` in the hosted modes) and retries; the
+  exhausted chunk is abandoned, because a bump region has no free, so peak
+  memory is the sum of the chunks rather than a hard ceiling. The allocator's
+  register contract is now explicit and enforced: it clobbers only `rax` and the
+  `r10`/`r11` scratch pair, which is what the emitted helpers are written
+  against -- string concatenation reads an operand out of `rsi` after the
+  allocation, so the growth path saves the caller-saved registers instead of
+  corrupting them. `tests/native_build_arena_growth.oskl` allocates ~8 MiB
+  across an array, a concatenation loop and a map and is compared with the VM on
+  the freestanding image, on the hosted image (`oskel.build_hosted_own_*`) and
+  on Windows. Bare metal has no page allocator, so its `.bss` region stays the
+  ceiling and the allocator keeps reporting `out of memory` there.
+
+- **A failed union assignment names the union, not one of its members.** When a
+  value of type `int | string` did not fit a plain target, the diagnostic
+  reported the last member the union probe tried — `cannot assign 'string' to
+  'int'` — pointing at a type the caller never wrote at that site. It now
+  reports `cannot assign 'int | string' to 'int'`. The rejection is decided by
+  the unified `assignError` (see Changed), so a union that fails reports the
+  same shape a plain assignment would.
+- **A malformed `struct`/`class`/`enum` declaration is now reported at the
+  declaration.** `parseProgram` registers type names in a prescan so a literal
+  or annotation written before the declaration still parses, but it took any
+  `struct`/`class`/`enum` followed by an identifier as a declaration without
+  checking for the `{`. A malformed declaration was therefore skipped, and a
+  *use* written before it failed instead: `let v = Point { x: 1 }; struct`
+  reported "expected ';' after variable declaration" at the use, several lines
+  away from the real problem. `rejectMalformedTypeDeclarations()` now checks
+  the `keyword Name {` shape in the same prescan pass and reports the
+  declaration itself; it looks only at brace depth 0, so a declaration inside a
+  block keeps its own "only allowed at the top level" message. A class's
+  optional `implements A, b.C` clause is skipped before the brace is expected,
+  so a valid declaration with one is not rejected by the check. The script-test
+  runner accepts an optional `// expect-message:` header, so the three new
+  `tests/errors/*_malformed_after_use.oskl` fixtures pin the message and not
+  just the exit code.
+- **Structural tests for the Mach-O and PE containers.** Each image is now
+  checked field by field on every host: load-command sizes sum to `sizeofcmds`,
+  segment file ranges and VM ranges are valid, `LC_MAIN` enters `__text`, the
+  symbol/indirect/bind tables lie inside the file, and the PE sections, data
+  directories and import descriptors are in range and terminated.
+- **A test for an object created during a collection.** A `clear` that
+  allocates used to have no coverage; the new case pins that the pass pins the
+  garbage before clearing and leaves the new object intact.
+- **A test that CRLF and CR-only sources keep token positions.** The lexer
+  folds line endings before scanning; the test proves the fold never moves a
+  token, which is what makes a Windows file report the same line and column.
+- **A test for a repeated `GcNode::track()`.** `track()` is guarded and
+  `link()` is private, so the double-link hazard was unreachable; the test
+  pins the invariant (it aborts without the guard).
+- **`oskel` says when the JIT is not available.** The JIT is on by default and
+  fails silent (`JitCode::assign` returns false) on any host without the
+  backend, so a Windows or macOS user got an interpreter with no hint. The
+  engine now prints the reason once at startup, in `runChunk` and in the REPL.
+- **A test for `SETUPVAL` through a null cell.** `GETUPVAL`, the failed run's
+  reset and a root `RETURN` were covered; the write side was not. Removing the
+  `SETUPVAL` null-cell guard segfaults the new test, so the guard is now pinned.
+- **Tests for `from` outside imports and a shared `extern "C"`.** A variable
+  named `from` stays an ordinary identifier beside an `import`, and two modules
+  that declare the same C symbol with the same signature bind one thunk instead
+  of failing. Both were uncovered behaviour; the tests pin it.
+- **A `JMP` to the end of a chunk lowers.** The VM accepts a jump target of
+  exactly `code.size()`: the pc passes the last instruction and the next
+  dispatch falls off the end, which is an implicit `return nil`. The AOT
+  lowerer rejected the same chunk with "jump target N is outside the code", so
+  a chunk the VM ran had no image. Each chunk now carries one extra label,
+  bound after the last instruction to publish `nil` and run the frame's
+  epilogue.
+- **The Mach-O linker writes the right indirect-symbol start index.** The
+  indirect symbol table holds the `__stubs` block first and the `__got`
+  pointers second, so `__stubs` starts at index 0 and `__got` at
+  `imports.size()`. The two sections had them swapped, which made dyld resolve
+  every GOT slot through the stub block: same symbol name, wrong section. A
+  data import (a pcrel `X86_64_RELOC_SIGNED` reference) is now covered by
+  `link_macho_test`, which is what exposed it.
+- **The JIT cache is bounded.** A long REPL session created a fresh `Bytecode`
+  per entry and the cache kept every one of them, plus its executable memory
+  mapping, alive for as long as the session lived. `Jit` now keeps at most
+  `kMaxEntries` (256) and evicts the oldest, mapping included; a proto that
+  comes back is recompiled. A failed compilation is still cached, so a proto
+  outside the JIT subset is analyzed once and not on every call.
+- **The macOS own linker emitted a desynchronised dyld bind stream.** The
+  `LC_DYLD_INFO_ONLY` bind stream wrote `0x32` where dyld expects
+  `SET_SEGMENT_AND_OFFSET_ULEB` (`0x70` with the segment index in the low
+  nibble, so `0x72` for `__DATA`); `0x32` is `SET_DYLIB_SPECIAL_IMM`, which
+  consumes no ULEB. Every instruction after the first symbol was therefore
+  decoded from the wrong offset, so the image could not bind its libSystem
+  imports even though the symbol names were still present in the bytes.
+  `link_macho_test` now walks the bind stream opcode by opcode -- it must reach
+  `DONE` at the exact end with one `DO_BIND` per import -- so the container is
+  checked on every host, not only where a Mach-O image can run.
+
+- **`import { x } from from;` silently resolved a module named `from`.** A
+  `from` keyword in the module-name or path-segment position of an `import` was
+  accepted as an identifier, so `import { square } from from;` and
+  `import m. from;` produced a confusing "module not found" instead of naming
+  the real problem. Both positions now report `'from' is a keyword and cannot
+  name a module` (or `... cannot be a module path segment`).
+
+- **`oskelint` missed an `enum` shadow and reported a bodyless parameter.** An
+  `enum len { A, B }` binds a global named `len` — the compiler accepts it and
+  the builtin is replaced — but the walker never visited `EnumDeclStmt`, so the
+  diagnostic was lost. The same block read an `extern "C"` declaration
+  backwards: it reported the parameters, which are the C side's names and bind
+  nothing in Oskel, and stayed silent on the declaration's own name, which does
+  bind a global. A bodyless declaration (`extern "C"`, `native fn`) now reports
+  its name and skips its parameters. Four cases in `tests/oskelint_test.cpp`
+  pin the shapes.
+- **`oskelp.end_to_end` aborted on Windows.** `tests/run_oskelp_case.cmake`
+  checked the output with `macro(require_contains ...)`, and a macro
+  substitutes its arguments textually and re-parses them: the workspace path
+  `oskelp tree` prints (`D:\a\Oskel\...`) reached `string(FIND)` as an escape
+  sequence and CMake aborted with "Invalid character escape '\a'" before any
+  assertion ran. `require_contains`, `require_file_contains` and
+  `require_file_not_contains` are `function`s now, so the value travels through
+  a variable untouched. The Linux and macOS jobs were green only because their
+  paths carry no backslashes.
+
+## [0.3.0] - 2026-11-23
+
+### Added
+
+- **`std.os` and `std.sys`, the system surface in two halves.** `std.sys` is the
+  target-independent half (`time()`/`clock()`, the `platform()` and `arch()`
+  names, `exit`) and builds on every target, bare metal included. `std.os` is
+  the process and filesystem half (`cwd`, `chdir` over `std.fs.dir`, `exit`) and
+  is therefore not a bare-metal module. The split exists because a module built
+  over a builtin that only some targets seed fails `oskel build` on the rest:
+  `platform()`/`arch()` resolve to the compile-time target under `oskel build`
+  and to the host on the VM, and `memSize()` stays out of `std.sys` because only
+  the bare-metal target backs it. `args()` is not re-exported either, since a
+  Windows freestanding image has no argv.
+
+- **`oskelc -c` produces a portable `.oskc` bytecode image.** A compiled chunk
+  can now be written to disk and loaded back, so a program ships as bytecode
+  instead of source and runs on the VM or builds through the AOT backend without
+  a reparse. The format is versioned and verified on load, so a truncated or
+  stale image is rejected instead of executed, and `-pkg` (`.oskpkg`) is
+  refused with a dedicated message rather than written wrong.
+
+- **`std.fs` grows a streaming `File`, `copyFile` and `dir.walk`.**
+  `std.fs.File` is a class module over a streaming handle (read and write
+  incrementally instead of loading a whole file), owning the `ptr` the `fs*`
+  builtins return and closing it exactly once; `copyFile` refuses a source equal
+  to its destination instead of truncating it, and `dir.walk` returns every
+  entry below a path, sorted, built in Oskel over `listDir`/`isDir` so it runs
+  unchanged under `oskel build`.
 
 - **`bindgen --abi` selects the destination ABI.** A generated module must not
   emit a shape the destination cannot marshal: `--abi system-v` emits
@@ -38,6 +687,19 @@ may change between minor versions.
   `ffi::capabilitiesForAbi`, not from the host running the tool, so a module
   generated on Linux for Windows is correct. `tests/bindgen_test.cpp` and
   `tests/run_bindgen_target.cmake` pin the matrix.
+- **`std.decimal`, Java-style arbitrary-precision decimals.** `BigDecimal`
+  stores an arbitrary-precision signed unscaled integer plus an `int` scale and
+  implements the Java `java.math.BigDecimal` surface: exact `add`, `subtract`
+  and `multiply`; exact `divide` when the expansion terminates and
+  `divide(divisor, scale, mode)` otherwise; `divideToIntegralValue`,
+  `remainder`, `setScale`, `round`, `compareTo`, scale-sensitive `equals`,
+  `stripTrailingZeros`, `pow`, `intValue` and `doubleValue`; and the Java
+  rounding modes (`UP`, `DOWN`, `CEILING`, `FLOOR`, `HALF_UP`, `HALF_DOWN`,
+  `HALF_EVEN`, `UNNECESSARY`). The class lives in the
+  `std.decimal.BigDecimal` class module and the `std.decimal` facade exposes
+  `decimal(value)`. It is pure Oskel, so the VM, `oskel build` and WebAssembly
+  agree exactly. `tests/68_std_decimal.oskl` and
+  `tests/native_build_decimal.oskl` pin the three engines.
 
 - **`std.bytes`, the byte-string and binary-codec module.** A byte is an `int`
   in `0..255` and a byte string is an ordinary array, so no runtime type is
@@ -130,6 +792,17 @@ may change between minor versions.
   `tests/cxxbind/skia_window_test.oskl` cover the path on the VM and the hosted
   AOT binary.
 
+- **The UI backend bundle needs no flags.** The SDL3 and Skia libraries that a
+  UI program links ship under `lib/oskel/ui` and `oskel build` finds them from
+  the modules the compiler loaded, not from symbol names: it links them by
+  absolute path with an rpath on Linux and macOS and copies the DLLs beside a
+  Windows hosted image, so a user passes neither `--link-lib` nor
+  `LD_LIBRARY_PATH`. `ui_runtime.cpp` resolves the bundle from
+  `$OSKEL_UI_LIBDIR`, then the installed prefix, then the build tree, so a
+  packaged engine never keeps using its build directory. SDL3 is opened lazily,
+  only when a program asks for one of its symbols, so a non-UI program never
+  loads it.
+
 - **Class modules: a PascalCase module binds its class.** A module whose last
   path segment starts with an uppercase letter is a class module: it must
   export exactly one public name, the file name, and every other top-level
@@ -193,8 +866,26 @@ may change between minor versions.
   `!<arch>` inputs before parsing: it skips the first/second linker members,
   resolves `//` long names and `/N` references, strips the member's trailing
   `/`, and rejects a short import object with a dedicated message. A static
-  `.lib` member links through both the direct PE path and `-r`. `args()`
-  remains 10.3b.
+  `.lib` member links through both the direct PE path and `-r`.
+- **`args()` on the Windows own linker (PHASE 10.3b.3).** The generated
+  `_start` calls `msvcrt.dll`'s `__getmainargs`, then hands `(argc, argv)` to a
+  `main` wrapper that moves the Microsoft x64 `rcx`/`rdx` pair into the chunk's
+  `rdi`/`rsi`. The hosted `cl` path shares the wrapper, so `args()` matches the
+  VM under both linkers; an argument containing a space survives as one
+  element. The freestanding Windows image still rejects `args()` by name.
+- **`.pdata`/`.xdata` and TLS are rejected on the own linker (PHASE 10.3b.4).**
+  The COFF parser refuses a `.pdata`/`.xdata` input with a dedicated message,
+  because the AOT object emits no unwind data and a C++ exception must not
+  cross an Oskel frame; the PE exception directory stays zero. A `.tls` input
+  is rejected too, and the PE TLS directory stays zero. `link_pe_test` pins
+  both messages and both zero directories.
+
+- **The Windows linker refuses the sections it cannot represent (PHASE
+  10.3b.4).** An input carrying `.pdata`/`.xdata` (the PE exception directory)
+  or `.tls` is rejected with a dedicated message instead of being linked into a
+  zero-directory image: an Oskel frame has no unwind data, and the image
+  defines no TLS variables, so a C++ exception must not cross it. Emitting them
+  is future container work; `pcall`/`error` uses the runtime's own handler.
 
 - **`std.io` adds in-memory text streams built on classes.** `StringReader`
   walks a string by code point (`readLine`, `read`, `readChar`, `readToken`,
@@ -422,6 +1113,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **`std.decimal` integral division keeps Java's preferred scale.**
+  `divideToIntegralValue` now returns `10.5 / 3` as `3.0` (scale 1) and
+  `10.5 / 3.0` as `3` (scale 0), matching `java.math.BigDecimal`; a negative
+  preferred scale is reduced toward zero only when the integer quotient cannot
+  carry it. The values were cross-checked against OpenJDK 21 and the regression
+  cases are in `tests/68_std_decimal.oskl` and the AOT/WASM fixture.
+
 - **A direct call to a user function is checked at compile time.** A parameter
   annotation used to be erased without ever being compared to an argument, so
   `fn f(x: int) { return x; }` accepted `f("s")` and failed only when the body
@@ -459,6 +1157,30 @@ may change between minor versions.
   (`fsRead() expects a file handle`, not `file handle expected`), and `$slice`
   checks the receiver before the bounds so `5[1:2]` names the receiver in both
   engines. The WebAssembly pool was aligned the same way.
+  The dynamic tail is assembled too, not truncated at the fixed prefix:
+  `emitTypeTailFail` appends `, got '<type>'`, `emitTypeQuoteFail` appends
+  ` '<type>'` for a prefix that already names the condition, and
+  `emitNoMemberFail` builds `type '<t>' has no member '<name>'`. The type name
+  comes from the same table `type()` reads, so a pointer handle reports
+  `cstring` or `ptr`. A builtin, method or operator that used to stop early now
+  prints the VM's sentence: `free() expects a pointer, got 'int'`,
+  `insert() expects an integer index, got 'string'`,
+  `padStart() expects a string fill, got 'int'`, the string
+  `contains`/`startsWith`/`endsWith`/`indexOf`/`split`/`replace`/
+  `replaceFirst`/`substr`/`repeat` tails, the map `has`/`get`/`set`/`delete`
+  key tail, and `unsupported unary operator for type 'int'`. The two-operand
+  tails quote both operands too: `cannot compare 'int' with 'string'` and
+  `operator 'in' is not supported for 'int' and 'int'`; `>` and `<=` swap the
+  names, because the VM lowers them to `lessThan(b, a)` and its message is the
+  one a program sees. The callback methods name themselves too -- `map() must
+  be a function, got 'int'`, and the same for `filter`, `each`, `find`, `any`,
+  `all` and `reduce` -- and only at the call, so an empty receiver still
+  returns without reporting, as in the VM. The arithmetic, bitwise, shift and
+  power operators name themselves too, from the selector the helper already
+  receives: `unsupported operand types for '+': 'int' and 'string'`. A shift by
+  a non-integer now reports that operand pair instead of the count range, which
+  is what the VM does. One tail still stops at the prefix: the FFI
+  struct-field name, which names a C layout field rather than a runtime value.
   `tests/native_build_runtime_error_messages.oskl` pins both halves through
   `pcall` and compares the binary's output with the VM's.
 
@@ -1642,6 +2364,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/yasmramos/Oskel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/yasmramos/Oskel/releases/tag/v0.1.0

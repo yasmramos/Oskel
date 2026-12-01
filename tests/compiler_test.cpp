@@ -53,6 +53,21 @@ void expectCompileError(const std::string& source, const char* what) {
   std::fprintf(stderr, "expected CompileError for %s\n", what);
   std::exit(1);
 }
+// Like `expectCompileError`, but the message must also contain `needle`. The
+// assignment rule is written twice (a union probe and the plain path), so a
+// message pin keeps the two from drifting apart while they are unified.
+void expectCompileErrorContaining(const std::string& source, const char* needle, const char* what) {
+  try {
+    compileSource(source);
+  } catch (const CompileError& error) {
+    if (error.message.find(needle) != std::string::npos) return;
+    std::fprintf(stderr, "expected %s in the error for %s, got: %s\n", needle, what,
+                 error.message.c_str());
+    std::exit(1);
+  }
+  std::fprintf(stderr, "expected CompileError for %s\n", what);
+  std::exit(1);
+}
 
 void expectCompiles(const std::string& source) {
   try {
@@ -170,6 +185,29 @@ void testNewlineNormalization() {
   auto lines = lex("a\r\nb");
   assert(lines.size() == 3);
   assert(lines[0].line == 1 && lines[1].line == 2);
+}
+
+// Normalising the source before lexing must not move a token. `\r` sits at the
+// end of a line, so folding `\r\n` to `\n` cannot change a column *within*
+// that line, and a lone `\r` is a line break in the lexer and in
+// `lineText` alike -- the two agree, which is what a diagnostic needs
+// (BACKLOG §11 item 1).
+void testNewlineNormalizationKeepsPositions() {
+  const std::string lf = "let a = 1;\nlet b = ;\n";
+  const std::string crlf = "let a = 1;\r\nlet b = ;\r\n";
+  const std::string cr = "let a = 1;\rlet b = ;\r";
+
+  const auto positions = [](const std::string& source) {
+    std::vector<std::pair<int, int>> result;
+    for (const Token& token : lex(source)) {
+      result.push_back({token.line, token.col});
+    }
+    return result;
+  };
+
+  const auto expected = positions(lf);
+  assert(positions(crlf) == expected);
+  assert(positions(cr) == expected);
 }
 
 void testBoolAndNilLiterals() {
@@ -316,6 +354,42 @@ void testAssignment() {
   assert(bc.code[1].a == 0 && bc.code[1].b == 1);
   assert(bc.code[2].op == OpCode::HALT);
   assert(bc.numRegisters == 1);
+}
+
+// The assignment rule has two entry points: the plain path and the union
+// probe, which calls `assignError` per member instead of aborting on the first
+// miss. They are duplicated today (BACKLOG §3 item 1), so the messages are
+// pinned here: a union that fails must report the same diagnostic a plain
+// assignment would, and the two nullable hints must not drift apart.
+void testAssignmentErrorsAreSpecific() {
+  // Plain target: the hint names the target type.
+  expectCompileErrorContaining("let x: int? = nil;\nlet y: int = x;\n",
+                               "a nullable value is not allowed here (use 'int?')",
+                               "a nullable value into a plain int");
+  expectCompileErrorContaining("let x: int = nil;\n", "cannot assign 'nil' to 'int'",
+                               "nil into a plain int");
+  expectCompileErrorContaining("let s: string = nil;\n",
+                               "a nullable value is not allowed here (use 'string?')",
+                               "nil into a plain string");
+
+  // Union target: the hint cannot name one alternative, so it offers both
+  // spellings.
+  expectCompileErrorContaining("let x: int? = nil;\nlet y: int|string = x;\n",
+                               "a nullable value is not allowed here (add '| nil' or '?')",
+                               "a nullable value into a non-nullable union");
+  expectCompileErrorContaining("let x: int|string = nil;\n",
+                               "a nullable value is not allowed here (add '| nil' or '?')",
+                               "nil into a non-nullable union");
+
+  // A union whose members all miss reports the union as a whole: naming one
+  // member ('string') points at a type the caller never wrote at that site.
+  expectCompileErrorContaining("let u: int|string = 1;\nlet v: int = u;\n",
+                               "cannot assign 'int | string' to 'int'", "a union into an int");
+
+  // The nullable union and the union-to-union cases are allowed.
+  expectCompiles("let x: int|string|nil = nil;\nprint(x);\n");
+  expectCompiles("let u: int|string = 1;\nlet v: int|string = u;\nprint(v);\n");
+  expectCompiles("let x: int|string = 1;\nlet y: int|string|nil = x;\nprint(y);\n");
 }
 
 void testConstantDeduplication() {
@@ -612,6 +686,53 @@ void testDeferNestedConstructsCompile() {
   expectCompiles(
       "fn f() {\n"
       "  defer { var g = () => { return 1; }; }\n"
+      "}\n");
+}
+
+void testDeferRunsBeforeTryPropagation() {
+  // `try` propagates by emitting a RETURN, so it leaves the enclosing block
+  // early. The block's deferred call must be emitted before that RETURN, which
+  // is the same order `return` gets (tests/70_try_defer.oskl pins the run-time
+  // behaviour, this pins the emission order).
+  Bytecode bc = compileSource(
+      "fn fails() { return error(\"x\"); }\n"
+      "fn f() {\n"
+      "  if (true) {\n"
+      "    defer { print(\"cleanup\"); }\n"
+      "    let v = try fails();\n"
+      "  }\n"
+      "  return 1;\n"
+      "}\n");
+  const Bytecode* fProto = nullptr;
+  for (const auto& child : bc.children) {
+    if (child->name == "f") fProto = child.get();
+  }
+  assert(fProto != nullptr);
+  // `try` emits RETURN, so the proto has the propagation one and `return 1`.
+  // The deferred CALL must immediately precede the propagation RETURN.
+  size_t firstReturn = fProto->code.size();
+  for (size_t i = 0; i < fProto->code.size(); ++i) {
+    if (fProto->code[i].op == OpCode::RETURN) {
+      firstReturn = i;
+      break;
+    }
+  }
+  assert(firstReturn > 0 && "try must emit a RETURN");
+  assert(fProto->code[firstReturn - 1].op == OpCode::CALL &&
+         "the block's defer must run before the try propagation RETURN");
+}
+
+void testCatchKeepsDeferInScope() {
+  // `catch` does not leave the scope (it is `$isError` + a conditional MOVE),
+  // so a `defer` in the same block still runs at the block's normal exit, after
+  // the recovered value is produced.
+  expectCompiles(
+      "fn f() {\n"
+      "  {\n"
+      "    defer { print(\"cleanup\"); }\n"
+      "    let v = error(\"x\") catch 0;\n"
+      "  }\n"
+      "  return 1;\n"
       "}\n");
 }
 
@@ -1144,6 +1265,122 @@ void testMustUse() {
   expectCompileError("@MustUse\nstruct S { x: int; }\n", "attribute before a struct");
 }
 
+void testAnnotations() {
+  // A `@interface` declaration and its uses are compile-time metadata: they
+  // emit no bytecode, so the annotated program is byte for byte the plain one.
+  Bytecode annotated = compileSource(
+      "@interface Marker {}\n"
+      "@Marker\n"
+      "fn f(): int { return 1; }\n"
+      "print(f());\n");
+  Bytecode plain = compileSource("fn f(): int { return 1; }\nprint(f());\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // A use may precede the declaration, and a field default fills an omitted
+  // argument.
+  compileSource(
+      "@Route(path = \"/users\")\n"
+      "fn handler() {}\n"
+      "@interface Route {\n"
+      "  path: string = \"/\";\n"
+      "  count: int = 1;\n"
+      "}\n");
+
+  // Every declaration kind accepts a user annotation, including a class (its
+  // desugared constructor carries it).
+  compileSource(
+      "@Tag(level = 2)\n"
+      "struct S { x: int; }\n"
+      "@Tag\n"
+      "enum E { A }\n"
+      "@Tag\n"
+      "class C { x: int; }\n"
+      "@interface Tag { level: int = 1; }\n");
+
+  // An enum member folds to its integer value and is accepted for an enum
+  // typed field.
+  compileSource(
+      "enum Color { RED, GREEN }\n"
+      "@interface Paint { color: Color = Color.RED; }\n"
+      "@Paint(color = Color.GREEN)\n"
+      "fn f() {}\n");
+
+  // A union field accepts any alternative, and a nullable field accepts nil.
+  compileSource(
+      "@interface Flexible { v: int | string = 1; }\n"
+      "@Flexible(v = \"x\")\n"
+      "fn f() {}\n"
+      "@interface Maybe { v: string? = nil; }\n"
+      "@Maybe\n"
+      "fn g() {}\n");
+
+  expectCompileError("@unknown fn f() {}\n", "unknown attribute");
+  expectCompileError("@interface Marker {}\n@interface Marker {}\n", "already declared");
+  expectCompileError("@interface Marker {}\n@Marker @Marker fn f() {}\n", "applied twice");
+  expectCompileError("@interface R { p: string; }\n@R fn f() {}\n", "requires a value");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(q = 1) fn f() {}\n", "has no field");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(p = 1) fn f() {}\n", "cannot use");
+  expectCompileError("@interface R { p: string = \"/\"; }\n@R(p = foo()) fn f() {}\n",
+                     "compile-time constant");
+  expectCompileError("@interface R { p: string = foo(); }\nfn f() {}\n",
+                     "default for annotation field");
+  expectCompileError("@interface R { p: string; }\nfn f() { @R fn g() {} }\n",
+                     "only allowed on a top-level");
+  expectCompileError("@interface R { p: string; }\n@R\nlet x = 1;\n", "annotation must precede");
+  expectCompileError("@interface interface {}\n", "expected an annotation name");
+  expectCompileError("@interface MustUse {}\n", "reserved annotation name");
+  expectCompileError("@interface Test {}\n", "reserved annotation name");
+  expectCompileError("@interface R {}\ninterface R {}\n", "already declared as an annotation");
+  expectCompileError("interface R {}\n@interface R {}\n", "already declared as a type");
+}
+
+void testTestAttribute() {
+  // `@Test` is metadata on a top-level function. The parser records it so the
+  // front end can list it, and the compiler emits the same bytecode as an
+  // ordinary function: there is no test opcode and no runtime dependency.
+  auto program = Parser(lex("@Test\nfn first() {}\nfn helper() {}\n@Test\nfn second(): void {}\n"),
+                        "<compiler-test>")
+                     .parseProgram();
+  const auto* block = std::get_if<BlockStmt>(&program->node);
+  assert(block != nullptr);
+  std::vector<std::string> tests;
+  for (const StmtPtr& child : block->stmts) {
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node); fn != nullptr && fn->isTest) {
+      tests.push_back(fn->name);
+    }
+  }
+  assert(tests.size() == 2);
+  assert(tests[0] == "first" && tests[1] == "second");
+
+  Bytecode annotated = compileSource("@Test\nfn f() {}\n");
+  Bytecode plain = compileSource("fn f() {}\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // A test is a callable with no inputs and no result: the harness calls it as
+  // `f();`, so parameters or a return value would make the generated runner
+  // invalid.
+  expectCompileErrorContaining("@Test\nfn f(x: int) {}\n", "takes no parameters",
+                               "test with a parameter");
+  expectCompileErrorContaining("@Test\nfn f(): int { return 1; }\n", "must return 'void'",
+                               "test returning a value");
+  expectCompiles("@Test\nfn f(): void {}\n");
+
+  // Placement is checked at parse time, so a misplaced attribute is a normal
+  // diagnostic instead of a silently ignored annotation.
+  expectCompileErrorContaining("@Test\nstruct S { x: int; }\n", "applies only to a function",
+                               "test on a struct");
+  expectCompileErrorContaining("@Test\nasync fn f() {}\n", "cannot be combined with 'async'",
+                               "async test");
+  expectCompileErrorContaining("@Test\nnative fn f();\n", "with a body",
+                               "test on a native declaration");
+  expectCompileErrorContaining("@Test\n@Test\nfn f() {}\n", "applied twice",
+                               "duplicate test attribute");
+  expectCompileErrorContaining("fn g() { @Test fn f() {} }\n", "top-level function",
+                               "nested test attribute");
+  expectCompileErrorContaining("@Test(x = 1)\nfn f() {}\n", "does not take arguments",
+                               "test with arguments");
+}
+
 void testTypeMismatchErrors() {
   expectCompileError("let x: int = \"s\";\n", "string into int");
   expectCompileError("let x: int = 1.5;\n", "float into int");
@@ -1156,11 +1393,9 @@ void testTypeMismatchErrors() {
 
 void testClassSugar() {
   // PHASE 6.8: a `class` is pure parser sugar. The parser rewrites it into the
-  // map-plus-closures idiom, so the instruction stream is exactly what the
-  // equivalent hand-written program produces: no new opcode, no special-case
-  // lowering. Only the child proto *names* differ (the parser names the method
-  // lambdas `Point.sum` for diagnostics), which is why this compares the
-  // instruction stream and not the whole `Bytecode`.
+  // map-plus-closures idiom through generated field and method builders, so it
+  // adds no opcode and no special-case lowering. Only the child proto names
+  // differ (the parser names the method lambdas `Point.sum` for diagnostics).
   const std::string classSource =
       "class Point {\n"
       "  x: int;\n"
@@ -1170,30 +1405,14 @@ void testClassSugar() {
       "}\n"
       "let p = Point(3, 4);\n"
       "print(p.sum());\n";
-  const std::string desugaredSource =
-      "fn Point(x: int, y: int) {\n"
-      "  let self = { x: nil, y: nil };\n"
-      "  self.init = (x: int, y: int) => { self.x = x; self.y = y; };\n"
-      "  self.sum = () => { return self.x + self.y; };\n"
-      "  self.init(x, y);\n"
-      "  return self;\n"
-      "}\n"
-      "let p = Point(3, 4);\n"
-      "print(p.sum());\n";
 
   Bytecode fromClass = compileSource(classSource);
-  Bytecode fromDesugared = compileSource(desugaredSource);
 
-  // The top-level instruction stream is identical: the class declaration
-  // compiles to the same constructor binding the hand-written `fn` does.
-  assert(fromClass.code.size() == fromDesugared.code.size());
-  for (size_t i = 0; i < fromClass.code.size(); ++i) {
-    assert(fromClass.code[i].op == fromDesugared.code[i].op);
-    assert(fromClass.code[i].a == fromDesugared.code[i].a);
-    assert(fromClass.code[i].b == fromDesugared.code[i].b);
-    assert(fromClass.code[i].c == fromDesugared.code[i].c);
-  }
-  assert(fromClass.numRegisters == fromDesugared.numRegisters);
+  // The class expands into its constructor and the two builders it calls. The
+  // builders are ordinary top-level functions, so the VM and AOT backend see
+  // nothing class-specific.
+  assert(findProto(fromClass, "$class$fields$Point") != nullptr);
+  assert(findProto(fromClass, "$class$methods$Point") != nullptr);
 
   // The class name is the constructor proto; its parameters are `init`'s.
   const Bytecode* ctor = findProto(fromClass, "Point");
@@ -1347,7 +1566,7 @@ void testLogicalAssignmentBytecode() {
   // `x ??= v` (PHASE 6.5 operators, compound form): read the target once,
   // compare against nil with NEQ, and short-circuit with JMP_IF_TRUE. No new
   // opcode: the same `LOADK nil` + `NEQ` + jump shape as `??`.
-  Bytecode coalesce = compileSource("var x = nil;\nx ??= 1;\n");
+  Bytecode coalesce = compileSource("var x = nil;\nx ?\?= 1;\n");
   bool sawNeq = false;
   bool sawJmpIfTrue = false;
   bool sawSetGlobal = false;
@@ -1356,9 +1575,9 @@ void testLogicalAssignmentBytecode() {
     if (ins.op == OpCode::JMP_IF_TRUE) sawJmpIfTrue = true;
     if (ins.op == OpCode::SETGLOBAL) sawSetGlobal = true;
   }
-  assert(sawNeq && "??= must compare the target against nil");
-  assert(sawJmpIfTrue && "??= must skip the write-back when the target is not nil");
-  assert(sawSetGlobal && "??= must write the target back");
+  assert(sawNeq && "?\?= must compare the target against nil");
+  assert(sawJmpIfTrue && "?\?= must skip the write-back when the target is not nil");
+  assert(sawSetGlobal && "?\?= must write the target back");
 
   // `x ||= v` tests truthiness: JMP_IF_TRUE skips the assignment.
   Bytecode orAssign = compileSource("var x = 0;\nx ||= 1;\n");
@@ -1379,7 +1598,7 @@ void testLogicalAssignmentBytecode() {
   // On an index target the element is read once (GETTABLE) and written back
   // once (SETTABLE). The array literal `[nil]` itself contributes one SETTABLE,
   // so the assignment adds exactly one of each.
-  Bytecode indexed = compileSource("var a = [nil];\na[0] ??= 1;\n");
+  Bytecode indexed = compileSource("var a = [nil];\na[0] ?\?= 1;\n");
   int getTable = 0;
   int setTable = 0;
   for (const Instruction& ins : indexed.code) {
@@ -1396,7 +1615,7 @@ void testLogicalAssignmentBytecode() {
   }
   assert(getGlobal == 1 && "the variable target must be read once");
 
-  expectCompiles("var x = nil;\nx ??= 1;\n");
+  expectCompiles("var x = nil;\nx ?\?= 1;\n");
   expectCompiles("var x = false;\nx ||= true;\n");
   expectCompiles("var x = true;\nx &&= false;\n");
 }
@@ -1404,7 +1623,7 @@ void testLogicalAssignmentBytecode() {
 void testLogicalAssignmentErrors() {
   // The target must be assignable and mutable, exactly like `=`.
   expectCompileError("let x = 1;\nx ||= 2;\n", "||= on an immutable binding");
-  expectCompileError("let m = {a: nil};\nm?.a ??= 2;\n", "??= on a safe member access");
+  expectCompileError("let m = {a: nil};\nm?.a ?\?= 2;\n", "?\?= on a safe member access");
 }
 
 void testNullCoalesceBytecode() {
@@ -1834,6 +2053,7 @@ int main() {
   testLeftAssociativePrecedence();
   testStringConstant();
   testNewlineNormalization();
+  testNewlineNormalizationKeepsPositions();
   testBoolAndNilLiterals();
   testVarWithoutInitializer();
   testModuloAndPower();
@@ -1843,6 +2063,7 @@ int main() {
   testCompoundBitwiseAssignment();
   testLetReassignment();
   testAssignment();
+  testAssignmentErrorsAreSpecific();
   testConstantDeduplication();
   testIfElseJumps();
   testIfWithoutElse();
@@ -1860,6 +2081,8 @@ int main() {
   testDeferRunsOnFallThrough();
   testDeferErrors();
   testDeferNestedConstructsCompile();
+  testDeferRunsBeforeTryPropagation();
+  testCatchKeepsDeferInScope();
   testBlockScopingBytecode();
   testShadowingSlots();
   testLocalImmutableAssignment();
@@ -1879,6 +2102,8 @@ int main() {
   testDiagnosticSnippetLineEndings();
   testRuntimeTraceElision();
   testMustUse();
+  testAnnotations();
+  testTestAttribute();
   testClassSugar();
   testTypeMismatchErrors();
   testFloatLiteralRange();

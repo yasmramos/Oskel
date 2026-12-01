@@ -37,7 +37,7 @@ struct TypeRef {
   // here; it folds into `nullable`, so `int | string | nil` is the union
   // `int | string` with `nullable = true`. Like every type, unions are erased
   // before the bytecode (DEVELOPMENT.md §3).
-  std::vector<std::string> alternatives;
+  std::vector<std::string> alternatives = {};
 
   // Callback signature (PHASE 6.6): when `name == "fn"`, the parameter and
   // return type names of a C function pointer. Only scalar FFI types are
@@ -80,7 +80,7 @@ inline bool isKnownTypeName(const std::string& name) {
   return name == "nil" || name == "bool" || name == "int" || name == "float" ||
          name == "double" || name == "string" || name == "error" || name == "array" ||
          name == "map" || name == "function" || name == "range" || name == "void" ||
-         name == "any" ||
+         name == "any" || name == "Future" ||
          // FFI scalar vocabulary (PHASE 6.6, compile-time only): pointers and
          // fixed-width/unsigned integers, so a C signature can be spelled the
          // way C spells it (`native fn strlen(s: cstring): size_t;`). They are
@@ -198,6 +198,24 @@ struct StructField {
   int col = 1;
 };
 
+// One named value in an annotation use: `@Route(path = "/users")`.
+struct AnnotationArgument {
+  std::string name;
+  ExprPtr value;
+  int line = 1;
+  int col = 1;
+};
+
+// `@Name` or `@Name(field = value, ...)` before a declaration. Annotations are
+// compile-time metadata: they emit no bytecode and the parser validates them
+// against the `@interface` declaration in the same module.
+struct AnnotationUse {
+  std::string name;
+  std::vector<AnnotationArgument> arguments;
+  int line = 1;
+  int col = 1;
+};
+
 // One entry of a struct literal (`Point { x: 1, y: 2 }`). The field name is
 // always an identifier, so no computed key is possible.
 struct StructLitEntry {
@@ -233,12 +251,16 @@ struct AssignExpr {
   // parse time, so evaluators never need to re-check it at runtime.
   ExprPtr target;
   Tok op = Tok::Eq;
+  // Null for `++`/`--`, which have an implicit operand of one.
   ExprPtr value;
   // Position of the assignment operator itself, which usually differs from
   // Expr::line/col of the enclosing node; kept intentionally for precise
   // diagnostics (same convention as BinaryExpr::opLine/opCol).
   int opLine = 1;
   int opCol = 1;
+  // `x++`/`x--` yield the value before the update; `++x`/`--x` yield the value
+  // after it. Only meaningful when `op` is PlusPlus or MinusMinus.
+  bool postfix = false;
 };
 
 struct TernaryExpr {
@@ -285,6 +307,27 @@ struct MemberExpr {
 struct NonNullExpr {
   ExprPtr operand;
 };
+
+// `await expr` (PHASE 11.1): unwrap the value a `Future` carries. It is only
+// valid inside an `async fn`; the parser enforces that, so the compiler never
+// sees a top-level or lambda `await`. A future is an ordinary map at run time
+// (see `Compiler::compileMakeFuture`), so the expression lowers to a few
+// existing opcodes and adds no opcode of its own.
+struct AwaitExpr {
+  ExprPtr operand;
+};
+
+// `spawn expr` (PHASE 11.2.2): start an async call as a task and return its
+// pending future. It binds like `await`, so `spawn f()` is the common form.
+// Only valid inside an `async fn`; the parser enforces that. It lowers to a
+// call to the compiler-emitted scheduler helper, so it adds no opcode.
+struct SpawnExpr {
+  ExprPtr operand;
+};
+
+// `yield()` (PHASE 11.2.2): hand the ready queue to other tasks. Only valid
+// inside an `async fn`; it lowers to a scheduler helper call.
+struct YieldExpr {};
 
 struct RangeExpr {
   // A range is a lazy Value (Range{start, end, inclusive}); it never
@@ -337,12 +380,16 @@ struct LambdaExpr {
   // to `self.field` is checked against the field's annotation. Compile-time
   // metadata only; never reaches the bytecode.
   std::string ownerClass;
+  // `async fn` method of a class (PHASE 11.1): the lambda returns a `Future`
+  // and its body may `await`. A user-written lambda cannot be async, so this is
+  // only set by the class desugaring.
+  bool isAsync = false;
 };
 
-using ExprNode =
-    std::variant<LiteralExpr, InterpExpr, VariableExpr, ArrayExpr, MapExpr, StructLitExpr,
-                 UnaryExpr, BinaryExpr, AssignExpr, TernaryExpr, CallExpr, IndexExpr, SliceExpr,
-                 MemberExpr, NonNullExpr, RangeExpr, TryExpr, CatchExpr, LambdaExpr>;
+using ExprNode = std::variant<LiteralExpr, InterpExpr, VariableExpr, ArrayExpr, MapExpr,
+                              StructLitExpr, UnaryExpr, BinaryExpr, AssignExpr, TernaryExpr,
+                              CallExpr, IndexExpr, SliceExpr, MemberExpr, NonNullExpr, AwaitExpr,
+                              SpawnExpr, YieldExpr, RangeExpr, TryExpr, CatchExpr, LambdaExpr>;
 
 struct Expr {
   // Position convention: every Expr/Stmt carries the line/col of the token
@@ -390,9 +437,53 @@ struct ClassMethodSig {
   std::string name;
   std::vector<Param> params;
   TypeRef returnType;
+  // `async fn` method (PHASE 11.1): a replacement must be async too, or
+  // `await obj.m()` would await a payload instead of a future.
+  bool isAsync = false;
 };
 
-// One operand of an `asm fn` instruction (PHASE 11). The parser keeps the
+// One method of a `class` declaration, kept with its body so inheritance can
+// copy an inherited method into a child's method table. A method is still
+// erased to a lambda in the generated constructor; this is parser metadata.
+struct ClassMethodInfo {
+  std::string name;
+  std::vector<Param> params;
+  TypeRef returnType;
+  StmtPtr body;
+  // The class that declared the method. An inherited method keeps its
+  // declarer, so `self` is typed against the fields that class declared.
+  std::string ownerClass;
+  bool isAsync = false;
+  // True when an `init` body mentions `super(...)` or `super.init`; the
+  // generated constructor then leaves the parent init call to the user.
+  bool callsSuperInit = false;
+  int line = 1;
+  int col = 1;
+};
+
+// A `class` declaration before the parser expands it into constructor and
+// helper functions. Keeping the fields, methods and parent together lets a
+// child class be expanded after the whole module is parsed, so a parent may be
+// declared later in the file (classes are hoisted, like `fn`).
+struct ClassInfo {
+  std::string name;
+  // Visible spelling of the parent class, empty when there is none.
+  std::string parent;
+  // Fields and methods declared by this class, not inherited ones.
+  std::vector<StructField> fields;
+  std::vector<ClassMethodInfo> methods;
+  std::vector<std::string> interfaces;
+  // Base-class chain, nearest first, used for assignability.
+  std::vector<std::string> ancestors;
+  // True when the shape already contains inherited fields and methods. The
+  // module scanner returns resolved shapes, so the importing parser does not
+  // try to resolve the parent again in a module it cannot see.
+  bool resolved = false;
+  int line = 1;
+  int col = 1;
+};
+
+// One operand of an `asm fn` instruction (PHASE 13). The parser keeps the
 // surface syntax target-neutral: a register or label is a name, an immediate is
 // an integer and a memory operand is a base register plus a displacement. The
 // x86-64 assembler resolves the names and rejects a form it does not support;
@@ -435,6 +526,10 @@ struct FnDeclStmt {
   // error, so inference never rejects a program that would have run. `_ = f();`
   // acknowledges the discard.
   bool mustUse = false;
+  // `@Test fn name() ...`: a test entry point for `oskelp test`. The function
+  // is ordinary code; the flag only lets the compiler list it for the test
+  // harness. Compile-time metadata, never emitted.
+  bool isTest = false;
   // `extern "C" { fn printf(fmt: cstring, ...): int; }` (PHASE 6.6): a C
   // variadic declaration. `params` holds the named parameters; the trailing
   // `...` is this flag, so a variadic declaration is told apart from a fixed
@@ -459,7 +554,25 @@ struct FnDeclStmt {
   // closure, so without this an assignment could replace it with any value and
   // the method would vanish without a diagnostic (PHASE 6.8.1).
   std::vector<ClassMethodSig> classMethods{};
-  // `asm fn name(params): ret { ... }` (PHASE 11): a function whose body is
+  // Parent class spelling and the effective ancestors/interfaces of the class.
+  // They are compile-time metadata used to make a child assignable to its base
+  // class and to the interfaces the base implements.
+  std::string classParent{};
+  std::vector<std::string> classAncestors{};
+  std::vector<std::string> classInterfaces{};
+  // The class declaration this constructor came from, with its own fields and
+  // methods. The REPL seeds a later entry's parser from it, so a child class
+  // may extend a class declared in an earlier entry. Null for an ordinary `fn`.
+  std::shared_ptr<ClassInfo> classInfo{};
+  // `async fn f(): T` (PHASE 11.1): the declaration returns a `Future` whose
+  // payload is `T`, and its body may `await`. The annotation stays `T`; the
+  // compiler stores `Future` in the call-site type table and wraps each
+  // returned value in a future map.
+  bool isAsync = false;
+  // `@Route(...) fn f() ...`: user annotations attached to the declaration.
+  // Compile-time metadata only; they never reach the bytecode.
+  std::vector<AnnotationUse> annotations{};
+// `asm fn name(params): ret { ... }` (PHASE 13): a function whose body is
   // x86-64 assembly instead of Oskel. The declaration is a native binding at
   // run time (the compiler emits the same `GETGLOBAL`/`SETGLOBAL` shape as a
   // `native fn`), so `isNative` is set too; `body` stays null. The VM cannot
@@ -467,6 +580,7 @@ struct FnDeclStmt {
   // a used one. The body is module-level metadata, like `extern "C"`.
   bool isAsm = false;
   std::vector<AsmInstruction> asmBody;
+
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no
@@ -475,6 +589,38 @@ struct FnDeclStmt {
 // builds a plain map (see StructLitExpr), so the declaration itself emits no
 // bytecode and adds no opcode.
 struct StructDeclStmt {
+  std::string name;
+  std::vector<StructField> fields;
+  // `@Route(...) struct S { ... }`: compile-time metadata only.
+  std::vector<AnnotationUse> annotations{};
+};
+
+// One member of an `enum` declaration. `value` is the folded integer value:
+// members without an explicit `= expr` continue from the previous value, as in
+// C. The declaration is compile-time metadata (it emits no bytecode), so a
+// member is resolved to a `LOADK` of this value at every use.
+struct EnumMember {
+  std::string name;
+  int64_t value = 0;
+  int line = 1;
+  int col = 1;
+};
+
+// `enum Color { RED, GREEN = 5, BLUE }` (PHASE 6.9). A scoped set of integer
+// constants. `Color.RED` and a bare `RED` (when exactly one enum declares it)
+// both compile to the integer; no runtime value or global is created.
+struct EnumDeclStmt {
+  std::string name;
+  std::vector<EnumMember> members;
+  // `@Route(...) enum E { ... }`: compile-time metadata only.
+  std::vector<AnnotationUse> annotations{};
+};
+
+// `@interface Name { field: type = default; ... }`. An annotation declaration
+// is compile-time metadata: it emits no bytecode, and the parser keeps it in
+// its annotation table to validate every `@Name` use in the module. `fields`
+// reuses `StructField` (name, type and optional default).
+struct AnnotationDeclStmt {
   std::string name;
   std::vector<StructField> fields;
 };
@@ -602,9 +748,10 @@ struct ExternBlockStmt {
   std::vector<FnDeclStmt> decls;   // each `fn ...;`, all `isNative`
 };
 
-using StmtNode = std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, BlockStmt, IfStmt,
-                              WhileStmt, DoWhileStmt, ForStmt, ForInStmt, BreakStmt, ContinueStmt,
-                              ReturnStmt, ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
+using StmtNode =
+    std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt, AnnotationDeclStmt,
+                 BlockStmt, IfStmt, WhileStmt, DoWhileStmt, ForStmt, ForInStmt, BreakStmt,
+                 ContinueStmt, ReturnStmt, ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
 
 struct Stmt {
   StmtNode node;
@@ -671,6 +818,10 @@ inline void collectExprChildren(Expr& expr, std::vector<ExprPtr>& exprs,
           pushChild(exprs, node.object);
         } else if constexpr (std::is_same_v<T, NonNullExpr>) {
           pushChild(exprs, node.operand);
+        } else if constexpr (std::is_same_v<T, AwaitExpr>) {
+          pushChild(exprs, node.operand);
+        } else if constexpr (std::is_same_v<T, SpawnExpr>) {
+          pushChild(exprs, node.operand);
         } else if constexpr (std::is_same_v<T, RangeExpr>) {
           pushChild(exprs, node.start);
           pushChild(exprs, node.end);
@@ -698,6 +849,19 @@ inline void collectStmtChildren(Stmt& stmt, std::vector<ExprPtr>& exprs,
           pushChild(exprs, node.init);
         } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
           pushChild(stmts, node.body);
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, StructDeclStmt>) {
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, EnumDeclStmt>) {
+          for (AnnotationUse& use : node.annotations) {
+            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+          }
+        } else if constexpr (std::is_same_v<T, AnnotationDeclStmt>) {
+          for (StructField& field : node.fields) pushChild(exprs, field.initializer);
         } else if constexpr (std::is_same_v<T, BlockStmt>) {
           for (StmtPtr& inner : node.stmts) pushChild(stmts, inner);
         } else if constexpr (std::is_same_v<T, IfStmt>) {

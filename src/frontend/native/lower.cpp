@@ -14,6 +14,71 @@
 #include <unordered_set>
 #include <vector>
 
+std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto) {
+  std::unordered_set<std::size_t> targets;
+  for (const Instruction& instr : proto.code) {
+    const bool isJump = instr.op == OpCode::JMP || instr.op == OpCode::JMP_IF_FALSE ||
+                        instr.op == OpCode::JMP_IF_TRUE;
+    if (!isJump) continue;
+    if (instr.jump >= 0 && static_cast<std::size_t>(instr.jump) <= proto.code.size()) {
+      targets.insert(static_cast<std::size_t>(instr.jump));
+    }
+  }
+  return targets;
+}
+
+// Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
+// an opcode that reads `a` without storing it is still reported as a write.
+static bool writesRegister(const Instruction& ins, int reg) {
+  switch (ins.op) {
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+    case OpCode::SETTABLE:
+    case OpCode::RETURN:
+    case OpCode::HALT:
+      return false;
+    case OpCode::ITER:
+      return ins.a == reg || ins.d == reg || ins.e == reg;
+    default:
+      return ins.a == reg;
+  }
+}
+
+// The shared bound-method fusion analysis; `include/native/lower.h` documents
+// the contract. `lowerInstruction` parks the receiver in R[a] instead of
+// building a closure and hands it to `oskel_bound_call`.
+std::vector<int> fusedMemberCalls(const Bytecode& proto,
+                                  const std::unordered_set<std::size_t>& targets) {
+  constexpr std::size_t kWindow = 32;
+  std::vector<int> fused(proto.code.size() + 1, 0);
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    const Instruction& get = proto.code[i];
+    if (get.op != OpCode::GETTABLE || get.c >= 0) {
+      continue;
+    }
+    for (std::size_t j = i + 1; j < proto.code.size() && j <= i + kWindow; ++j) {
+      if (targets.count(j) != 0) {
+        break;  // control can enter the window
+      }
+      const Instruction& ins = proto.code[j];
+      if (ins.op == OpCode::JMP || ins.op == OpCode::JMP_IF_FALSE ||
+          ins.op == OpCode::JMP_IF_TRUE || ins.op == OpCode::RETURN || ins.op == OpCode::HALT) {
+        break;  // control leaves the window
+      }
+      if (!writesRegister(ins, get.a)) {
+        continue;
+      }
+      if (ins.op == OpCode::CALL && ins.a == get.a) {
+        fused[i] = get.c;
+        fused[j] = get.c;
+      }
+      break;  // R[a] was rewritten by something else
+    }
+  }
+  return fused;
+}
+
 namespace {
 
 // PHASE 7c.1 lowers the runtime-free opcodes over the boxed `AotValue`. A
@@ -130,6 +195,19 @@ void emitFunctionEpilogue(CodeGen& cg) {
   cg.retInsn();
 }
 
+// PHASE 7g.3: publishes `line` in the hidden global at `slot` so the one
+// runtime-error sink can print `FILE:LINE: `. One store, and only when the line
+// changed since the previous instruction, so a straight-line block costs
+// nothing extra. `lastLine` is the value already published for this function;
+// a negative `slot` disables the tracking entirely and leaves the image
+// byte-for-byte what it was before this existed.
+void emitSourceLine(CodeGen& cg, int slot, int line, int& lastLine, bool force) {
+  if (slot < 0 || line <= 0 || (!force && line == lastLine)) return;
+  lastLine = line;
+  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(line));
+  cg.movToMem(kAotGlobalBase, 16LL * slot + 8, X64Reg::Rax);
+}
+
 // Loads register `index` into `tag`:`payload`. Two moves, the tagged load the
 // lowering table budgets.
 void loadValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
@@ -220,9 +298,17 @@ void callBinary(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst) {
   storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
 }
 
+// Every instruction a jump can land on, per proto. A store emitted for the
+// fall-through path may be skipped on the jumping path, so these indices
+// publish their line unconditionally (PHASE 7g.3).
+// `labels` carries one entry per instruction plus a trailing one for
+// `code.size()`. The VM accepts a target of exactly `size` -- a jump past the
+// last instruction falls off the end, which is an implicit `return nil` -- so
+// the lowerer binds that address to an end label that publishes nil and runs
+// the frame's epilogue. Rejecting it here would diverge from the VM.
 CodeGen::Label jumpTarget(const Instruction& instr, const Bytecode& proto,
                           const std::vector<CodeGen::Label>& labels) {
-  if (instr.jump < 0 || static_cast<std::size_t>(instr.jump) >= proto.code.size()) {
+  if (instr.jump < 0 || static_cast<std::size_t>(instr.jump) > proto.code.size()) {
     throw LoweringError("lowering: jump target " + std::to_string(instr.jump) +
                         " is outside the code (size " +
                         std::to_string(proto.code.size()) + ")");
@@ -442,25 +528,26 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       thunk.symbol = symbol.name;
       thunk.arity = symbol.paramTypes.size();
       thunk.variadic = symbol.variadic;
-      if (win64 && symbol.returnType.isStruct) {
-        throw LoweringError(
-            "lowering: a struct return from '" + symbol.name +
-            "' is not supported on the Windows x86-64 hosted backend yet");
-      }
       // A class-MEMORY return reserves `rdi` for the hidden `sret` pointer, so
       // the integer argument registers start one later. Compute it before the
-      // parameters because their register/stack assignment depends on it.
+      // parameters because their register/stack assignment depends on it. On
+      // Win64 a 1/2/4/8-byte struct returns in `rax`; every other size uses a
+      // hidden pointer in `rcx`, which shifts every argument one position.
       bool returnMemory = false;
+      bool win64ReturnByRef = false;
       if (symbol.returnType.isStruct) {
         ffi::StructLayout layout;
         std::string reason;
         if (ffi::buildStructLayout(symbol.returnType.fields, layout, reason)) {
           returnMemory = layout.isMemory;
+          win64ReturnByRef = win64 && !ffi::win64StructInRegister(layout);
         }
       }
+      const int win64Shift = win64ReturnByRef ? 1 : 0;
       int gpr = returnMemory ? 1 : 0;  // the integer argument registers
       int sse = 0;                     // the SSE argument registers
       int nextBufSlot = 0;             // register-class struct staging buffers
+      std::int64_t nextBufOffset = 0;  // Win64 struct staging buffers
       // The Microsoft ABI reserves 32 bytes of shadow space below the outgoing
       // stack arguments, so a Win64 stack argument starts at offset 32. A
       // variadic Win64 thunk reserves the whole outgoing area at run time
@@ -500,11 +587,6 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
           continue;
         }
         if (param.isStruct) {
-          if (win64) {
-            throw LoweringError(
-                "lowering: a struct parameter to '" + symbol.name +
-                "' is not supported on the Windows x86-64 hosted backend yet");
-          }
           ffi::StructLayout layout;
           std::string reason;
           if (!ffi::buildStructLayout(param.fields, layout, reason)) {
@@ -516,6 +598,31 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
           entry.layout = layout;
           for (std::size_t f = 0; f < layout.fields.size(); ++f) {
             entry.fieldNameLabels.push_back(cg.newLabel());
+          }
+          if (win64) {
+            // Microsoft x64: a 1/2/4/8-byte struct is one integer argument; a
+            // larger one (16 bytes included) is a pointer to a caller-owned
+            // copy. Either way it occupies one argument position.
+            entry.bufOffset = nextBufOffset;
+            nextBufOffset += std::max<std::int64_t>(
+                16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+            AotThunkParam flat;
+            flat.cls = ffi::ParamClass::Int;
+            flat.argIndex = arg;
+            flat.structIndex = index;
+            flat.win64Position = arg + win64Shift;
+            if (ffi::win64StructInRegister(layout)) {
+              flat.win64StructBytes = static_cast<int>(layout.size);
+            } else {
+              flat.structByRef = true;
+            }
+            if (flat.win64Position >= 4) {
+              flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
+              if (!symbol.variadic) thunk.stackArgBytes = flat.stackOffset + 8;
+            }
+            thunk.params.push_back(flat);
+            thunk.structs.push_back(std::move(entry));
+            continue;
           }
           if (layout.isMemory) {
             // Class MEMORY: the whole struct travels in the outgoing stack
@@ -534,6 +641,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             }
             if (gpr + needGpr <= gprLimit && sse + needSse <= sseLimit) {
               entry.bufSlot = nextBufSlot++;
+              entry.bufOffset = 16LL * entry.bufSlot;
               for (int e = 0; e < layout.eightbyteCount; ++e) {
                 AotThunkParam flat;
                 flat.cls = layout.eightbyte[e] == 'S' ? ffi::ParamClass::Double : ffi::ParamClass::Int;
@@ -565,9 +673,12 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         if (win64) {
           // The Microsoft x64 ABI assigns the register by argument position,
           // not by class: argument i uses the i-th integer or SSE register,
-          // and every argument from the fifth onward travels on the stack.
-          if (arg >= 4) {
-            flat.stackOffset = 32 + 8LL * (arg - 4);
+          // and every argument from the fifth onward travels on the stack. A
+          // hidden `sret` pointer occupies position zero, so every declared
+          // argument shifts one position.
+          flat.win64Position = arg + win64Shift;
+          if (flat.win64Position >= 4) {
+            flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
             if (!symbol.variadic) thunk.stackArgBytes = flat.stackOffset + 8;
           }
         } else if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
@@ -613,8 +724,15 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         thunk.returns = ffi::ReturnClass::Struct;
         thunk.returnType = "";
         // A class-MEMORY return goes through a hidden `sret` buffer instead of
-        // the return registers.
-        if (layout.isMemory) thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+        // the return registers. On Win64 that is every struct except the
+        // 1/2/4/8-byte integer-shaped ones.
+        if (win64) {
+          if (win64ReturnByRef) {
+            thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+          }
+        } else if (layout.isMemory) {
+          thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+        }
       } else {
         ffi::ReturnClass ret = ffi::ReturnClass::Int;
         // `Ptr` is supported: the thunk boxes the returned address as a `Void`
@@ -807,6 +925,9 @@ struct FrameInfo {
   // The root chunk's shared callback arena-state slot, or -1. A child proto
   // never runs the root epilogue, so it stays -1 there.
   int callbackStateSlot = -1;
+  // PHASE 7g.3: the hidden global the current source line is published in, or
+  // -1 when the caller asked for no diagnostics.
+  int sourceLineSlot = -1;
   std::unordered_set<int> capturedSlots;
 };
 
@@ -941,15 +1062,20 @@ std::unordered_set<std::size_t> checkedGlobalReads(
 }
 
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,
-                      CodeGen& cg,
-                      const std::vector<CodeGen::Label>& labels,
+                      CodeGen& cg, const std::vector<CodeGen::Label>& labels,
                       const AotRuntimeHandles& rt, const GlobalSlots& globals,
                       const FrameInfo& frame,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& protoEntry,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& displayOf,
                       std::vector<StringConstant>& stringConstants,
-                      const std::unordered_set<std::size_t>& checkedReads) {
+                      const std::unordered_set<std::size_t>& checkedReads, int& lastPublishedLine,
+                      bool isJumpTarget, const std::vector<int>& fusedMembers) {
   const int fileRegisters = frame.fileRegisters;
+  // At a jump target the previous instruction emitted may belong to a
+  // different path, so a deduplicated store could leave a stale line behind
+  // (`if` inside a loop is enough to reach this). Publishing unconditionally
+  // there costs one store per loop header and per merge point.
+  emitSourceLine(cg, frame.sourceLineSlot, instr.line, lastPublishedLine, isJumpTarget);
   switch (instr.op) {
     case OpCode::LOADK: {
       const Value& value = proto.constants.at(static_cast<std::size_t>(instr.b));
@@ -1181,6 +1307,20 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // Pass the callee (rdi:rsi), the count (rdx) and the argument window's
       // address (rcx) to `oskel_call`, which checks the callee is a function and
       // dispatches it. The result comes back in rax:rdx, straight into R[a].
+      if (fusedMembers.at(index) != 0) {
+        // The partner `GETTABLE` parked the receiver here. Pass it with the
+        // member name, the count and the window (r8:r9) to `oskel_bound_call`,
+        // which calls a method body directly and hands any other member to
+        // `oskel_call`, so no closure is built on the way.
+        loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
+        loadMemberName(cg, proto, fusedMembers.at(index), X64Reg::Rdx, X64Reg::Rcx,
+                       stringConstants);
+        cg.movImm(X64Reg::R8, instr.b);
+        cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
+        cg.callLabel(rt.boundCall);
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
       cg.movImm(X64Reg::Rdx, instr.b);
       cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(instr.a + 1));
@@ -1275,6 +1415,14 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // R[a] = R[b][R[c]] (dynamic index) or R[b].<name> (constant member name,
       // encoded as `-c - 1`). The name form loads the string constant into
       // rdx:rcx as a value, so both paths share one helper.
+      if (fusedMembers.at(index) != 0) {
+        // `obj.name(...)`: park the receiver in R[a] for the `CALL` below, which
+        // resolves the name and calls a method body without binding a closure
+        // (BACKLOG §6 item 35). The call's result overwrites R[a].
+        loadValue(cg, instr.b, X64Reg::Rax, X64Reg::Rdx);
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       loadValue(cg, instr.b, X64Reg::Rdi, X64Reg::Rsi);
       if (instr.c >= 0) {
         loadValue(cg, instr.c, X64Reg::Rdx, X64Reg::Rcx);
@@ -1332,8 +1480,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
 
 }  // namespace
 
-LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
-                        const CodeGen& /*codegen*/, LinkMode mode) {
+LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& /*codegen*/,
+                        LinkMode mode, const DebugSource& debug) {
   requireSupportedTarget(target);
   requireSupportedLinkMode(target, mode);
 
@@ -1395,6 +1543,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
       {"$str", rt.strBuiltin},
       {"$range", rt.rangeBuiltin},
       {"$slice", rt.sliceBuiltin},
+      {"$setClass", rt.setClassBuiltin},
       // The public standard-library builtins (PHASE 7c.5a). Seeded the same way,
       // so `len(x)` and `print(x)` are both ordinary calls. `str` and `isError`
       // reuse the `$str` and `$isError` code; a user binding of any of these
@@ -1455,6 +1604,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
       // arena, so every target backs them and they are seeded unconditionally.
       {"cstring", rt.cstringBuiltin},
       {"cstr", rt.cstrBuiltin},
+      {"cstrAt", rt.cstrAtBuiltin},
       {"buffer", rt.bufferBuiltin},
       {"byteLen", rt.byteLenBuiltin},
       {"loadByte", rt.loadByteBuiltin},
@@ -1480,10 +1630,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
   //     `entry.open`/`readFd`/`writeFd`/`close`, which every prelude with a file
   //     system binds. A bare-metal image has none, so there the three are
   //     rejected by name below rather than emitted against an unbound label.
-  //   * `args()` reads the `(argc, argv)` the prelude hands `main`. The
-  //     freestanding Linux `_start` and the hosted C runtime both pass one; the
-  //     Windows loader calls the entry with no arguments and bare metal has no
-  //     command line, so `args` stays unseeded there.
+  //   * `args()` reads the `(argc, argv)` the prelude hands `main`. The hosted
+  //     runtime passes one (the Windows `main` wrapper moves the CRT's rcx/rdx
+  //     to the chunk's rdi/rsi, and the own linker's `_start` obtains it with
+  //     `__getmainargs`); freestanding Linux passes one. The freestanding
+  //     Windows image and bare metal have no command line, so `args` stays
+  //     unseeded there.
   const bool hasFiles = target.os != Os::Freestanding || mode == LinkMode::Hosted;
   const bool hasArgv = mode == LinkMode::Hosted ||
                        (target.os == Os::Linux && target.arch == Arch::X86_64);
@@ -1555,13 +1707,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
         "lowering: memSize() is only available on the bare-metal target "
         "(x86_64-freestanding-sysv); it reads the multiboot memory map");
   }
-  // `args()` needs the `(argc, argv)` the process entry hands `main`, which the
-  // Windows loader and a bare-metal boot do not provide.
+  // `args()` needs the `(argc, argv)` the process entry hands `main`, which a
+  // freestanding Windows image and a bare-metal boot do not provide.
   if (!hasArgv && unassignedRead("args")) {
     throw LoweringError(
         "lowering: args() needs a process argument vector, which this target "
-        "does not provide (Windows calls the entry with no arguments and bare "
-        "metal has no command line)");
+        "does not provide (the freestanding Windows image has no command line "
+        "and bare metal has none)");
   }
   // `input()` reads the keyboard through `entry.read`, which only the bare-metal
   // prelude binds.
@@ -1601,7 +1753,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
   }
 
-  // `asm fn` bodies (PHASE 11) are local code, so they need a thunk in both link
+  // `asm fn` bodies (PHASE 13) are local code, so they need a thunk in both link
   // modes. The thunk is the ordinary C-ABI marshaller with `target` bound to
   // the body's label instead of `symbol`; `collectExternThunks` builds it from
   // the same signature vocabulary as `extern "C"` (the compiler already
@@ -1688,6 +1840,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
   if (globals.slotOfName.count("args") != 0) {
     argsSlot = globals.count++;
     globals.slotOfName[kAotArgsGlobal] = argsSlot;
+  }
+
+  // PHASE 7g.3: a runtime error names its source position. The current line
+  // lives in a hidden global the sink reads, and the lowering stores it before
+  // each instruction (only when it changes). A caller that passes no source
+  // path gets no slot and no tracking, so its image stays byte for byte what it
+  // was.
+  int sourceLineSlot = -1;
+  if (!debug.path.empty()) {
+    sourceLineSlot = globals.count++;
   }
 
   // A callback crosses a C boundary, where the C caller expects r13/r14/r15 to
@@ -1823,18 +1985,31 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
     frame.fileLocals = rootLocals;
     frame.hasSelf = false;
     frame.callbackStateSlot = callbackStateSlot;
+    frame.sourceLineSlot = sourceLineSlot;
     frame.capturedSlots = capturedLocalSlots(proto);
     std::vector<CodeGen::Label> labels;
-    labels.reserve(proto.code.size());
+    labels.reserve(proto.code.size() + 1);
     for (std::size_t i = 0; i < proto.code.size(); ++i) labels.push_back(cg.newLabel());
+    labels.push_back(cg.newLabel());
     const std::unordered_set<std::size_t> checked =
         checkedGlobalReads(proto, globals, unsetCandidates);
     if (!checked.empty()) needsGlobalGetChecked = true;
+    // `lastPublishedLine` is per function: the previous function's last line is
+    // not what this frame published, so the first instruction always stores.
+    int lastPublishedLine = 0;
+    const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
+    const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       cg.bind(labels[i]);
-      lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame,
-                       protoEntry, displayOf, stringConstants, checked);
+      lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
+                       displayOf, stringConstants, checked, lastPublishedLine,
+                       jumpTargets.count(i) != 0, rootFusedMembers);
     }
+    // Falling off the end of the root chunk is an implicit nil result.
+    cg.bind(labels.back());
+    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+    cg.movImm(X64Reg::Rdx, 0);
+    emitRootEpilogue(cg, frame.callbackStateSlot);
   }
 
   // Every child proto: a function with the lowering's own convention
@@ -1893,6 +2068,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
     frame.fileRegisters = fnRegisters;
     frame.fileLocals = fnLocals;
     frame.hasSelf = true;
+    frame.sourceLineSlot = sourceLineSlot;
     frame.capturedSlots = capturedLocalSlots(fn);
 
     // Copy the fixed arguments into the register file. `args` points at the
@@ -1918,16 +2094,26 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
     }
 
     std::vector<CodeGen::Label> labels;
-    labels.reserve(fn.code.size());
+    labels.reserve(fn.code.size() + 1);
     for (std::size_t i = 0; i < fn.code.size(); ++i) labels.push_back(cg.newLabel());
+    labels.push_back(cg.newLabel());
     const std::unordered_set<std::size_t> checked =
         checkedGlobalReads(fn, globals, unsetCandidates);
     if (!checked.empty()) needsGlobalGetChecked = true;
+    int lastPublishedLine = 0;
+    const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(fn);
+    const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
       cg.bind(labels[i]);
-      lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame,
-                       protoEntry, displayOf, stringConstants, checked);
+      lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
+                       stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
+                       fnFusedMembers);
     }
+    // Falling off the end of a function body is an implicit `return nil`.
+    cg.bind(labels.back());
+    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+    cg.movImm(X64Reg::Rdx, 0);
+    emitFunctionEpilogue(cg);
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -1986,6 +2172,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto,
   extras.platformName = osName(target.os);
   extras.archName = archName(target.arch);
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
+  extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
+  extras.sourceLineSlot = sourceLineSlot;
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput,
                  target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,

@@ -1,0 +1,114 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.net` on a compiled target.
+//
+// The module is pure Oskel over the portable primitive surface, so the native
+// binary and the WebAssembly module must agree with the development VM byte
+// for byte. Every line is deterministic and prints a value; the harness
+// compares stdout.
+
+import std.net;
+import std.net.*;
+import std.net as net;
+import { parseIPv4, formatIPv4 } from std.net;
+
+print("std.net parity");
+
+// --- IPv4 -------------------------------------------------------------------
+
+print(isIPv4("192.168.0.1"), isIPv4("255.255.255.255"), isIPv4("256.0.0.1"));
+print(isIPv4("010.0.0.1"), isIPv4("1.2.3"), isIPv4("1.2.3.4.5"), isIPv4("::1"));
+print(parseIPv4("0.0.0.0"), parseIPv4("192.168.0.1"), parseIPv4("255.255.255.255"));
+print(formatIPv4(0), formatIPv4(1), formatIPv4(3232235521), formatIPv4(4294967295));
+print(formatIPv4(parseIPv4("127.0.0.1")));
+
+// --- IPv6 -------------------------------------------------------------------
+
+print(isIPv6("::"), isIPv6("::1"), isIPv6("1::"), isIPv6("1:2:3:4:5:6:7:8"));
+print(isIPv6("2001:db8::8a2e:370:7334"), isIPv6("::ffff:192.0.2.1"));
+print(isIPv6("1::2::3"), isIPv6("1:2:3:4:5:6:7"), isIPv6(":::"), isIPv6("g::1"));
+print(parseIPv6("::"));
+print(parseIPv6("::1"));
+print(parseIPv6("1::"));
+print(parseIPv6("2001:db8::8a2e:370:7334"));
+print(parseIPv6("::ffff:192.0.2.1"));
+print(formatIPv6([0, 0, 0, 0, 0, 0, 0, 0]), formatIPv6([0, 0, 0, 0, 0, 0, 0, 1]));
+print(formatIPv6([1, 0, 0, 0, 0, 0, 0, 0]), formatIPv6([1, 2, 3, 4, 5, 6, 7, 8]));
+print(formatIPv6([8193, 3512, 0, 0, 0, 35374, 880, 29492]));
+print(formatIPv6([0, 0, 0, 0, 0, 65535, 49152, 513]));
+print(formatIPv6([1, 0, 0, 2, 0, 0, 0, 3]), formatIPv6([1, 0, 2, 0, 3, 0, 4, 0]));
+print(formatIPv6([1, 2, 0, 0, 5, 0, 0, 8]), formatIPv6([0, 0, 1, 0, 0, 0, 0, 0]));
+print(formatIPv6([65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]));
+
+// --- addresses in general ---------------------------------------------------
+
+print(isIP("127.0.0.1"), isIP("::1"), isIP("localhost"), isIP(""));
+
+// --- host and port ----------------------------------------------------------
+
+let pair = splitHostPort("example.com:8080");
+print(pair.host, pair.port);
+print(splitHostPort("example.com").host, splitHostPort("example.com").port);
+print(splitHostPort("127.0.0.1:80").host, splitHostPort("127.0.0.1:80").port);
+print(splitHostPort("host:0").port, splitHostPort("host:65535").port);
+let bracketed = splitHostPort("[::1]:8080");
+print(bracketed.host, bracketed.port);
+print(splitHostPort("[::1]").host, splitHostPort("[::1]").port);
+print(splitHostPort("::1").host, splitHostPort("::1").port);
+print(splitHostPort("2001:db8::1").host, splitHostPort("2001:db8::1").port);
+
+print(joinHostPort("example.com", 8080), joinHostPort("example.com", nil));
+print(joinHostPort("::1", 8080), joinHostPort("::1", nil), joinHostPort("host", 0));
+
+print(normalizeHost("EXAMPLE.com"), normalizeHost("example.com."));
+print(normalizeHost("[::1]"), normalizeHost("2001:DB8::1"), normalizeHost("127.0.0.1"));
+
+// --- CIDR -------------------------------------------------------------------
+
+print(prefixToMask(0), prefixToMask(8), prefixToMask(16), prefixToMask(24), prefixToMask(32));
+print(maskToPrefix(0), maskToPrefix(4278190080), maskToPrefix(4294967040), maskToPrefix(4294967295));
+
+let address = parseIPv4("192.168.1.130");
+print(formatIPv4(networkOf(address, 24)), formatIPv4(broadcastOf(address, 24)));
+print(formatIPv4(networkOf(address, 32)), formatIPv4(broadcastOf(address, 32)));
+print(formatIPv4(networkOf(address, 0)), formatIPv4(broadcastOf(address, 0)));
+print(formatIPv4(networkOf(address, 31)), formatIPv4(broadcastOf(address, 31)));
+
+print(addressCount(0), addressCount(8), addressCount(24), addressCount(31), addressCount(32));
+print(hostCount(0), hostCount(24), hostCount(31), hostCount(32));
+
+let block = parseCIDR("192.168.1.130/24");
+print(formatIPv4(block.network), block.prefix);
+print(formatIPv4(parseCIDR("10.0.0.0/8").network), parseCIDR("0.0.0.0/0").prefix);
+print(parseCIDR("1.2.3.4/32").network, parseIPv4("1.2.3.4"));
+
+print(contains(parseIPv4("10.0.0.0"), 8, parseIPv4("10.9.9.9")));
+print(contains(parseIPv4("10.0.0.0"), 8, parseIPv4("11.0.0.1")));
+print(contains(parseIPv4("192.168.1.0"), 24, parseIPv4("192.168.1.255")));
+print(contains(parseIPv4("10.1.2.3"), 8, parseIPv4("10.200.0.1")));
+print(contains(parseIPv4("0.0.0.0"), 0, parseIPv4("8.8.8.8")));
+
+// --- classification ---------------------------------------------------------
+
+print(isLoopback(parseIPv4("127.0.0.1")), isLoopback(parseIPv4("127.255.255.255")));
+print(isLoopback(parseIPv4("128.0.0.1")), isUnspecified(0), isUnspecified(1));
+print(isPrivate(parseIPv4("10.0.0.1")), isPrivate(parseIPv4("172.16.0.1")));
+print(isPrivate(parseIPv4("172.31.255.255")), isPrivate(parseIPv4("172.15.0.1")));
+print(isPrivate(parseIPv4("172.32.0.1")), isPrivate(parseIPv4("192.168.0.1")));
+print(isPrivate(parseIPv4("192.169.0.1")), isPrivate(parseIPv4("8.8.8.8")));
+print(isLinkLocal(parseIPv4("169.254.0.1")), isLinkLocal(parseIPv4("169.255.0.1")));
+print(isMulticast(parseIPv4("224.0.0.1")), isMulticast(parseIPv4("239.255.255.255")));
+print(isMulticast(parseIPv4("240.0.0.1")), isMulticast(parseIPv4("223.255.255.255")));
+
+// --- schemes ----------------------------------------------------------------
+
+print(defaultPort("http"), defaultPort("https"), defaultPort("ws"), defaultPort("wss"));
+print(defaultPort("ftp"), defaultPort("ssh"), defaultPort("sftp"), defaultPort("smtp"));
+print(defaultPort("dns"), defaultPort("imap"), defaultPort("pop3"));
+print(defaultPort("HTTPS"), defaultPort("gopher"), defaultPort(""), defaultPort(nil));
+
+// --- import forms -----------------------------------------------------------
+
+print(std.net.parseIPv4("1.2.3.4"), net.parseIPv4("1.2.3.4"), parseIPv4("1.2.3.4"));
+print(formatIPv4(16909060));
+
+print("std.net done");

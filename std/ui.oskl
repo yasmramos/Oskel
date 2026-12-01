@@ -1,29 +1,36 @@
 // Standard library: declarative widgets and a headless layout.
 //
-// Imported as `import std.ui as ui;` (qualified: `ui.column`), as
+// Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
 // `import std.ui.*;`, or with a selective import.
 //
-// The module is pure Oskel over the portable primitive surface (maps, arrays,
-// indexing, `len`, `int`, `for ... in`, closures and the operators), so a
-// widget tree behaves identically on the development VM and under
-// `oskel build`. It produces a display list; a backend (Skia, SDL, a test)
-// consumes the list. The module never calls a window or graphics API itself.
+// The module is pure Oskel over the portable primitive surface (classes,
+// arrays, maps, indexing, `len`, `int`, `for ... in`, closures and the
+// operators), so a widget tree behaves identically on the development VM and
+// under `oskel build`. It produces a display list; a backend (Skia, SDL, a
+// test) consumes the list. The module never calls a window or graphics API
+// itself.
+//
+// The display list carries `rect`, `text`, `focus`, `image`, `clip` and
+// `clipEnd` commands. `clip` opens a rectangular clip that stays active until
+// the matching `clipEnd`; a renderer must restore the previous clip there.
 //
 //   import std.ui as ui;
 //
-//   let root = ui.window("Demo", 320, 200,
-//     ui.column(8, [
-//       ui.text("Hello", 24),
-//       ui.button("OK", () => print("clicked")),
+//   let root = ui.Window("Demo", 320, 200,
+//     ui.Column(8, [
+//       ui.Text("Hello", 24),
+//       ui.Button("OK", () => print("clicked")),
+//       ui.Checkbox("Accept", false, (checked) => print(checked)),
 //     ]));
 //   ui.layout(root, 320, 200);
 //   for cmd in ui.commands(root) {
 //     // cmd.kind is "rect" or "text"; a backend draws it.
 //   }
 //
-// A widget is a map with a `kind`, a frame (`x`, `y`, `w`, `h`) and the fields
-// its kind needs. `layout` mutates the tree and attaches the frame; `commands`
-// reads the frames and returns new maps, so drawing never mutates the tree.
+// A widget is an instance of a class implementing `Widget`. Each class owns
+// its measurement, placement, display-list emission, hit testing and pointer
+// state; `layout` and `commands` are thin entry points. Oskel erases classes
+// to maps with a method table, so the VM and the AOT backend run the same code.
 //
 // Layout is deliberately small: a column stacks its children, a row places
 // them side by side, and padding insets one child. `layout` measures text with
@@ -31,107 +38,1178 @@
 // headless layout deterministic. A renderer that owns a real font passes its
 // own measurer to `layoutWith`; the tree itself never calls a graphics API.
 
-// --- constructors -----------------------------------------------------------
+// --- contracts --------------------------------------------------------------
+
+interface Widget {
+  fn measure(maxWidth: int, measure: function): array;
+  fn place(x: int, y: int, w: int, h: int, measure: function);
+  fn collect(out: array);
+  fn hitTest(x: int, y: int);
+  fn setHover(x: int, y: int): bool;
+  fn setPressed(x: int, y: int): bool;
+  fn clearPressed(): bool;
+}
+
+interface Interactive {
+  fn activate(): bool;
+}
+
+// --- widgets ----------------------------------------------------------------
 
 // A top-level window. `child` is usually a column or a row.
-@MustUse
-fn window(title, width, height, child) {
-  return {
-    kind: "window",
-    title: title,
-    width: width,
-    height: height,
-    child: child,
-    background: 0xFFFFFFFF,
-    x: 0,
-    y: 0,
-    w: 0,
-    h: 0,
-  };
+class Window implements Widget {
+  title: string;
+  width: int;
+  height: int;
+  child;
+  background: int = 0xFFFFFFFF;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(title: string, width: int, height: int, child) {
+    self.title = title;
+    self.width = width;
+    self.height = height;
+    self.child = child;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = self.width;
+    self.h = self.height;
+    self.child.place(x, y, self.width, self.height, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
 }
 
 // A vertical stack. `gap` is the space between two children.
-@MustUse
-fn column(gap, children) {
-  return { kind: "column", gap: gap, children: children, x: 0, y: 0, w: 0, h: 0 };
+class Column implements Widget {
+  gap: int;
+  children: array;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(gap: int, children: array) {
+    self.gap = gap;
+    self.children = children;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = 0;
+    var height = 0;
+    var first = true;
+    for child in self.children {
+      let size = child.measure(maxWidth, measure);
+      width = _max(width, size[0]);
+      if (first) {
+        height = size[1];
+        first = false;
+      } else {
+        height = height + self.gap + size[1];
+      }
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    var cursor = y;
+    for child in self.children {
+      let size = child.measure(w, measure);
+      child.place(x, cursor, w, size[1], measure);
+      cursor = cursor + size[1] + self.gap;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    for child in self.children {
+      let hit = child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
 }
 
 // A horizontal stack. `gap` is the space between two children.
-@MustUse
-fn row(gap, children) {
-  return { kind: "row", gap: gap, children: children, x: 0, y: 0, w: 0, h: 0 };
+class Row implements Widget {
+  gap: int;
+  children: array;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(gap: int, children: array) {
+    self.gap = gap;
+    self.children = children;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = 0;
+    var height = 0;
+    var first = true;
+    for child in self.children {
+      let size = child.measure(maxWidth, measure);
+      if (first) {
+        width = size[0];
+        first = false;
+      } else {
+        width = width + self.gap + size[0];
+      }
+      height = _max(height, size[1]);
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    var cursor = x;
+    for child in self.children {
+      let size = child.measure(w, measure);
+      child.place(cursor, y, size[0], h, measure);
+      cursor = cursor + size[0] + self.gap;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    for child in self.children {
+      let hit = child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
 }
 
 // Insets one child by `all` pixels on every side.
-@MustUse
-fn padding(all, child) {
-  return { kind: "padding", all: all, child: child, x: 0, y: 0, w: 0, h: 0 };
+class Padding implements Widget {
+  all: int;
+  child;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(all: int, child) {
+    self.all = all;
+    self.child = child;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth, measure);
+    return [inner[0] + self.all * 2, inner[1] + self.all * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    self.child.place(x + self.all, y + self.all, w - self.all * 2,
+                     h - self.all * 2, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
 }
 
 // Empty vertical space.
-@MustUse
-fn spacer(height) {
-  return { kind: "spacer", height: height, x: 0, y: 0, w: 0, h: 0 };
+class Spacer implements Widget {
+  height: int;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(height: int) {
+    self.height = height;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [0, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    return self;
+  }
+
+  fn collect(out: array) {}
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return false;
+  }
+
+  fn clearPressed(): bool {
+    return false;
+  }
 }
 
-// Black text at `size`.
-@MustUse
-fn text(content, size) {
-  return textColor(content, size, 0xFF000000);
+// A fixed-size viewport over one child. `viewport` is the visible height;
+// the child keeps its measured height and is translated by `offset`. Drawing
+// is clipped to the viewport, and `scrollBy` clamps the offset to the content.
+// When the content overflows, a vertical scrollbar is drawn over the right
+// edge; `withScrollbar(false)` hides it.
+class Scroll implements Widget {
+  viewport: int;
+  step: int = 40;
+  offset: int = 0;
+  contentHeight: int = 0;
+  scrollbar: bool = true;
+  barWidth: int = 6;
+  barMargin: int = 2;
+  minThumbHeight: int = 16;
+  barColor: int = 0xFFE5E7EB;
+  thumbColor: int = 0xFF9CA3AF;
+  thumbHoverColor: int = 0xFF6B7280;
+  thumbPressedColor: int = 0xFF4B5563;
+  hover: bool = false;
+  pressed: bool = false;
+  dragging: bool = false;
+  dragOffset: int = 0;
+  child;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(viewport: int, child) {
+    self.viewport = viewport;
+    self.child = child;
+  }
+
+  fn withStep(step: int) {
+    self.step = step;
+    return self;
+  }
+
+  fn withScrollbar(enabled: bool) {
+    self.scrollbar = enabled;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth, measure);
+    return [inner[0], self.viewport];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = self.viewport;
+    let inner = self.child.measure(w, measure);
+    self.contentHeight = inner[1];
+    self._clamp();
+    self.child.place(x, y - self.offset, w, self.contentHeight, measure);
+    return self;
+  }
+
+  fn maxOffset(): int {
+    let limit = self.contentHeight - self.h;
+    if (limit < 0) {
+      return 0;
+    }
+    return limit;
+  }
+
+  fn hasScrollbar(): bool {
+    if (!self.scrollbar) {
+      return false;
+    }
+    return self.maxOffset() > 0 && self._trackHeight() > 0;
+  }
+
+  fn _clamp() {
+    let limit = self.maxOffset();
+    if (self.offset > limit) {
+      self.offset = limit;
+    }
+    if (self.offset < 0) {
+      self.offset = 0;
+    }
+  }
+
+  // Positive `delta` moves the content up (towards the end of the content).
+  fn scrollBy(delta: int): bool {
+    var next = self.offset + delta;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  fn scrollTo(value: int): bool {
+    var next = value;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  fn _trackX(): int {
+    return self.x + self.w - self.barWidth - self.barMargin;
+  }
+
+  fn _trackY(): int {
+    return self.y + self.barMargin;
+  }
+
+  fn _trackHeight(): int {
+    let height = self.h - self.barMargin * 2;
+    if (height < 0) {
+      return 0;
+    }
+    return height;
+  }
+
+  fn _thumbHeight(): int {
+    let track = self._trackHeight();
+    if (track <= 0) {
+      return 0;
+    }
+    if (self.contentHeight <= 0) {
+      return track;
+    }
+    var thumb = int(float(track) * float(self.h) / float(self.contentHeight));
+    var minimum = self.minThumbHeight;
+    if (minimum > track) {
+      minimum = track;
+    }
+    if (thumb < minimum) {
+      thumb = minimum;
+    }
+    if (thumb > track) {
+      thumb = track;
+    }
+    return thumb;
+  }
+
+  fn _thumbY(): int {
+    let limit = self.maxOffset();
+    if (limit <= 0) {
+      return self._trackY();
+    }
+    let span = self._trackHeight() - self._thumbHeight();
+    if (span <= 0) {
+      return self._trackY();
+    }
+    return self._trackY() + int(float(span) * float(self.offset) / float(limit));
+  }
+
+  fn trackRect(): array {
+    return [self._trackX(), self._trackY(), self.barWidth, self._trackHeight()];
+  }
+
+  fn thumbRect(): array {
+    return [self._trackX(), self._thumbY(), self.barWidth, self._thumbHeight()];
+  }
+
+  fn _overTrack(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let track = self.trackRect();
+    return x >= track[0] && x < track[0] + track[2] &&
+           y >= track[1] && y < track[1] + track[3];
+  }
+
+  fn _overThumb(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let thumb = self.thumbRect();
+    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
+           y >= thumb[1] && y < thumb[1] + thumb[3];
+  }
+
+  fn collect(out: array) {
+    _push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+    self.child.collect(out);
+    if (self.hasScrollbar()) {
+      _push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
+            self._trackHeight(), self.barColor, "", 0);
+      var fill = self.thumbColor;
+      if (self.dragging || self.pressed) {
+        fill = self.thumbPressedColor;
+      } else if (self.hover) {
+        fill = self.thumbHoverColor;
+      }
+      _push(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
+            self._thumbHeight(), fill, "", 0);
+    }
+    _push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    if (self._overTrack(x, y)) {
+      return self;
+    }
+    return self.child.hitTest(x, y + self.offset);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    let overThumb = self._overThumb(x, y);
+    if (self.hover != overThumb) {
+      self.hover = overThumb;
+      changed = true;
+    }
+    if (self.dragging) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self._overTrack(x, y)) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.child.setHover(x, y + self.offset)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!_contains(self, x, y)) {
+      return self.child.setPressed(-1, -1);
+    }
+    if (self._overThumb(x, y)) {
+      self.dragging = true;
+      self.dragOffset = y - self._thumbY();
+      self.pressed = true;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    if (self._overTrack(x, y)) {
+      var delta = self.h;
+      if (y < self._thumbY()) {
+        delta = -self.h;
+      }
+      _ = self.scrollBy(delta);
+      self.pressed = true;
+      self.dragging = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    self.pressed = false;
+    self.dragging = false;
+    return self.child.setPressed(x, y + self.offset);
+  }
+
+  // Moves the thumb with the pointer while a drag is active. The thumb top is
+  // clamped to the track, so dragging past either end lands on the limit.
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
+      return false;
+    }
+    let span = self._trackHeight() - self._thumbHeight();
+    if (span <= 0) {
+      return false;
+    }
+    var thumbY = y - self.dragOffset - self._trackY();
+    if (thumbY < 0) {
+      thumbY = 0;
+    }
+    if (thumbY > span) {
+      thumbY = span;
+    }
+    let target = int(float(thumbY) * float(self.maxOffset()) / float(span) + 0.5);
+    return self.scrollTo(target);
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
 }
 
-// Text with an explicit ARGB colour.
-@MustUse
-fn textColor(content, size, color) {
-  return {
-    kind: "text",
-    content: content,
-    size: size,
-    color: color,
-    x: 0,
-    y: 0,
-    w: 0,
-    h: 0,
-  };
+// A bitmap loaded from `source` by the renderer, scaled to `width` by
+// `height`. The widget itself only carries the path and the box, so it stays
+// on the portable surface and a headless test can inspect the command.
+class Image implements Widget {
+  source: string;
+  width: int;
+  height: int;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(source: string, width: int, height: int) {
+    self.source = source;
+    self.width = width;
+    self.height = height;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = self.width;
+    self.h = self.height;
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return false;
+  }
+
+  fn clearPressed(): bool {
+    return false;
+  }
+}
+
+// Black text at `size`. Use `withColor` for an explicit ARGB colour and
+// `withWrap` to break long lines at the available width.
+class Text implements Widget {
+  content: string;
+  size: int;
+  color: int = 0xFF000000;
+  wrap: bool = false;
+  lines: array;
+  lineHeight: int;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(content: string, size: int) {
+    self.content = content;
+    self.size = size;
+    self.lines = [content];
+    self.lineHeight = int(size * 1.4);
+  }
+
+  fn withColor(color: int) {
+    self.color = color;
+    return self;
+  }
+
+  fn withWrap() {
+    self.wrap = true;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.lineHeight = int(self.size * 1.4);
+    if (self.wrap && maxWidth > 0) {
+      self.lines = _wrapText(self.content, self.size, maxWidth, measure);
+    } else {
+      self.lines = [self.content];
+    }
+    var width = 0;
+    for line in self.lines {
+      width = _max(width, measure(line, self.size));
+    }
+    return [width, len(self.lines) * self.lineHeight];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    if (self.wrap && w > 0) {
+      self.lines = _wrapText(self.content, self.size, w, measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var baseline = self.y + self.size;
+    for line in self.lines {
+      _push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
+            line, self.size);
+      baseline = baseline + self.lineHeight;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return false;
+  }
+
+  fn clearPressed(): bool {
+    return false;
+  }
 }
 
 // A blue button with white text and distinct hover/pressed shades.
-@MustUse
-fn button(label, onClick) {
-  return buttonStates(label, onClick, 0xFF2563EB, 0xFF1D4ED8, 0xFF1E40AF,
-                      0xFFFFFFFF);
+// `withStyle` and `withStates` replace the colours after construction.
+class Button implements Widget, Interactive {
+  label: string;
+  onClick: function;
+  size: int = 14;
+  background: int = 0xFF2563EB;
+  hoverBackground: int = 0xFF1D4ED8;
+  pressedBackground: int = 0xFF1E40AF;
+  color: int = 0xFFFFFFFF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(label: string, onClick: function) {
+    self.label = label;
+    self.onClick = onClick;
+  }
+
+  fn withStyle(background: int, color: int) {
+    return self.withStates(background, background, background, color);
+  }
+
+  fn withStates(background: int, hoverBackground: int, pressedBackground: int,
+                color: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.pressedBackground = pressedBackground;
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [measure(self.label, self.size) + 24, int(self.size * 1.4) + 16];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    _push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
+          self.w - 24, self.size, self.color, self.label, self.size);
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (_contains(self, x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return _setHoverFlag(self, x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return _setPressedFlag(self, x, y);
+  }
+
+  fn clearPressed(): bool {
+    return _clearPressedFlag(self);
+  }
+
+  fn activate(): bool {
+    self.onClick();
+    return true;
+  }
 }
 
-// A button with an explicit background and text colour. The hover and pressed
-// states keep the same background; use `buttonStates` when they must differ.
-@MustUse
-fn buttonStyle(label, onClick, background, color) {
-  return buttonStates(label, onClick, background, background, background, color);
+// A checkbox with a label. A click toggles `checked` and calls
+// `onChange(checked)`; the callback sees the new state.
+class Checkbox implements Widget, Interactive {
+  label: string;
+  checked: bool;
+  onChange: function;
+  size: int = 14;
+  box: int = 16;
+  gap: int = 8;
+  background: int = 0xFFE5E7EB;
+  hoverBackground: int = 0xFFD1D5DB;
+  pressedBackground: int = 0xFF9CA3AF;
+  checkedColor: int = 0xFF2563EB;
+  color: int = 0xFF000000;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(label: string, checked: bool, onChange: function) {
+    self.label = label;
+    self.checked = checked;
+    self.onChange = onChange;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let labelWidth = measure(self.label, self.size);
+    return [self.box + self.gap + labelWidth,
+            _max(self.box, int(self.size * 1.4))];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    _push(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0);
+    if (self.checked) {
+      let inset = int(self.box / 4);
+      _push(out, "rect", self.x + inset, self.y + inset,
+            self.box - inset * 2, self.box - inset * 2, self.checkedColor, "", 0);
+    }
+    _push(out, "text", self.x + self.box + self.gap,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.box - self.gap, self.size, self.color, self.label,
+          self.size);
+    if (self.focus) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (_contains(self, x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return _setHoverFlag(self, x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return _setPressedFlag(self, x, y);
+  }
+
+  fn clearPressed(): bool {
+    return _clearPressedFlag(self);
+  }
+
+  fn activate(): bool {
+    self.checked = !self.checked;
+    self.onChange(self.checked);
+    return true;
+  }
 }
 
-// A button with an explicit background for each pointer state.
-@MustUse
-fn buttonStates(label, onClick, background, hoverBackground, pressedBackground,
-                color) {
-  return {
-    kind: "button",
-    label: label,
-    onClick: onClick,
-    size: 14,
-    background: background,
-    hoverBackground: hoverBackground,
-    pressedBackground: pressedBackground,
-    color: color,
-    hover: false,
-    pressed: false,
-    x: 0,
-    y: 0,
-    w: 0,
-    h: 0,
-  };
+// A single-line text input. The value is edited at `caret`; `onChange` sees the
+// new value after every edit and `onSubmit` runs on Return. A TextField takes
+// focus from Tab or a click, and the window loop feeds it SDL text input.
+class TextField implements Widget {
+  value: string;
+  placeholder: string;
+  onChange: function;
+  onSubmit: function = nil;
+  size: int = 14;
+  padding: int = 12;
+  background: int = 0xFFFFFFFF;
+  focusBackground: int = 0xFFF9FAFB;
+  hoverBackground: int = 0xFFF3F4F6;
+  pressedBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  placeholderColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  caret: int = 0;
+  caretX: int = 0;
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+
+  fn init(value: string, placeholder: string, onChange: function) {
+    self.value = value;
+    self.placeholder = placeholder;
+    self.onChange = onChange;
+    self.caret = len(value);
+  }
+
+  fn withSubmit(callback: function) {
+    self.onSubmit = callback;
+    return self;
+  }
+
+  fn withStyle(background: int, focusBackground: int, color: int,
+               placeholderColor: int) {
+    self.background = background;
+    self.focusBackground = focusBackground;
+    self.color = color;
+    self.placeholderColor = placeholderColor;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let shown = self.value == "" ? self.placeholder : self.value;
+    return [measure(shown, self.size) + self.padding * 2,
+            int(self.size * 1.4) + 16];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    self.caretX = x + self.padding + measure(self.value[0:self.caret], self.size);
+    let maxX = x + w - self.padding;
+    if (self.caretX > maxX) {
+      self.caretX = maxX;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.focus) {
+      fill = self.focusBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    let shown = self.value == "" ? self.placeholder : self.value;
+    let shownColor = self.value == "" ? self.placeholderColor : self.color;
+    _push(out, "text", self.x + self.padding,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.padding * 2, self.size, shownColor, shown, self.size);
+    if (self.focus) {
+      _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
+            self.size, self.color, "", 0);
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (_contains(self, x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return _setHoverFlag(self, x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return _setPressedFlag(self, x, y);
+  }
+
+  fn clearPressed(): bool {
+    return _clearPressedFlag(self);
+  }
+
+  // A TextField does not activate on Space; the text input event inserts the
+  // space. Return is routed through `submit`.
+  fn activate(): bool {
+    return false;
+  }
+
+  fn insert(text: string): bool {
+    if (text == "") {
+      return false;
+    }
+    let before = self.value[0:self.caret];
+    let after = self.value[self.caret:len(self.value)];
+    self.value = before + text + after;
+    self.caret = self.caret + len(text);
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn backspace(): bool {
+    if (self.caret <= 0) {
+      return false;
+    }
+    self.value = self.value[0:self.caret - 1] + self.value[self.caret:len(self.value)];
+    self.caret = self.caret - 1;
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn deleteForward(): bool {
+    if (self.caret >= len(self.value)) {
+      return false;
+    }
+    self.value = self.value[0:self.caret] + self.value[self.caret + 1:len(self.value)];
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn moveCaret(delta: int): bool {
+    var next = self.caret + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > len(self.value)) {
+      next = len(self.value);
+    }
+    if (next == self.caret) {
+      return false;
+    }
+    self.caret = next;
+    return true;
+  }
+
+  fn submit(): bool {
+    if (self.onSubmit == nil) {
+      return false;
+    }
+    self.onSubmit(self.value);
+    return true;
+  }
 }
 
-// --- measurement ------------------------------------------------------------
+// --- shared helpers ---------------------------------------------------------
 
 fn _max(a, b) {
   if (a > b) {
@@ -145,106 +1223,210 @@ fn _fixedAdvance(text, size): int {
   return int(len(text) * size * 0.6);
 }
 
-// The intrinsic size of `node` as `[width, height]`.
-fn _measure(node, maxWidth, measure) {
-  if (node.kind == "window") {
-    return [node.width, node.height];
+// Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
+// hard breaks; a word wider than the line is split between characters so it
+// never overflows.
+fn _wrapText(content, size, maxWidth, measure): array {
+  var lines = [];
+  for paragraph in content.split("\n") {
+    if (paragraph == "") {
+      lines[len(lines)] = "";
+      continue;
+    }
+    var current = "";
+    for word in paragraph.split(" ") {
+      if (word == "") {
+        continue;
+      }
+      let candidate = current == "" ? word : current + " " + word;
+      if (measure(candidate, size) <= maxWidth) {
+        current = candidate;
+        continue;
+      }
+      if (current != "") {
+        lines[len(lines)] = current;
+        current = "";
+      }
+      if (measure(word, size) <= maxWidth) {
+        current = word;
+        continue;
+      }
+      var piece = "";
+      for ch in word {
+        let next = piece + ch;
+        if (piece != "" && measure(next, size) > maxWidth) {
+          lines[len(lines)] = piece;
+          piece = ch;
+        } else {
+          piece = next;
+        }
+      }
+      current = piece;
+    }
+    if (current != "") {
+      lines[len(lines)] = current;
+    }
   }
-  if (node.kind == "text") {
-    return [measure(node.content, node.size), int(node.size * 1.4)];
+  if (len(lines) == 0) {
+    lines[len(lines)] = "";
   }
-  if (node.kind == "button") {
-    return [measure(node.label, node.size) + 24, int(node.size * 1.4) + 16];
+  return lines;
+}
+
+fn _contains(node, x, y) {
+  return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
+}
+
+fn _setHoverFlag(node, x, y): bool {
+  let next = _contains(node, x, y);
+  if (node.hover != next) {
+    node.hover = next;
+    return true;
   }
-  if (node.kind == "spacer") {
-    return [0, node.height];
+  return false;
+}
+
+fn _setPressedFlag(node, x, y): bool {
+  let next = _contains(node, x, y);
+  if (node.pressed != next) {
+    node.pressed = next;
+    return true;
   }
-  if (node.kind == "padding") {
-    let inner = _measure(node.child, maxWidth, measure);
-    return [inner[0] + node.all * 2, inner[1] + node.all * 2];
+  return false;
+}
+
+fn _clearPressedFlag(node): bool {
+  if (node.pressed) {
+    node.pressed = false;
+    return true;
   }
-  if (node.kind == "column") {
-    var width = 0;
-    var height = 0;
-    var first = true;
+  return false;
+}
+
+// Interactive widgets in tree order. Focus traversal is deliberately a free
+// helper over the class names, so adding a widget does not widen `Widget` with
+// a method every container has to forward.
+fn _collectFocusable(node, out) {
+  let kind = type(node);
+  if (kind == "Button" || kind == "Checkbox" || kind == "TextField") {
+    out[len(out)] = node;
+    return;
+  }
+  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+    _collectFocusable(node.child, out);
+    return;
+  }
+  if (kind == "Column" || kind == "Row") {
     for child in node.children {
-      let size = _measure(child, maxWidth, measure);
-      width = _max(width, size[0]);
-      if (first) {
-        height = size[1];
-        first = false;
-      } else {
-        height = height + node.gap + size[1];
+      _collectFocusable(child, out);
+    }
+  }
+}
+
+fn _focusAt(list, index) {
+  var i = 0;
+  while (i < len(list)) {
+    list[i].focus = i == index;
+    i = i + 1;
+  }
+  return list[index];
+}
+
+fn _focusedIndex(list): int {
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].focus) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Focus the interactive widget under the pointer, if there is one. Returns
+// whether the focused widget changed.
+fn _focusHit(root, x, y): bool {
+  let hit = root.hitTest(x, y);
+  if (hit == nil) {
+    return clearFocus(root);
+  }
+  let kind = type(hit);
+  if (kind == "Scroll") {
+    return false;
+  }
+  if (kind != "Button" && kind != "Checkbox" && kind != "TextField") {
+    return clearFocus(root);
+  }
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  var next = -1;
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].x == hit.x && list[i].y == hit.y) {
+      next = i;
+    }
+    i = i + 1;
+  }
+  if (next < 0 || next == index) {
+    return false;
+  }
+  _ = _focusAt(list, next);
+  return true;
+}
+
+// The deepest Scroll under `(x, y)`, or nil. Coordinates are translated into
+// the child's content space at every Scroll boundary.
+fn _scrollHit(node, x, y) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (!_contains(node, x, y)) {
+      return nil;
+    }
+    let hit = _scrollHit(node.child, x, y + node.offset);
+    if (hit != nil) {
+      return hit;
+    }
+    return node;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _scrollHit(node.child, x, y);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _scrollHit(child, x, y);
+      if (hit != nil) {
+        return hit;
       }
     }
-    return [width, height];
   }
-  if (node.kind == "row") {
-    var width = 0;
-    var height = 0;
-    var first = true;
+  return nil;
+}
+
+// The `Scroll` whose thumb is being dragged, or nil. A drag continues after
+// the pointer leaves the viewport, so this walks the whole tree instead of
+// asking the hit test.
+fn _draggingScroll(node) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (node.dragging) {
+      return node;
+    }
+    return _draggingScroll(node.child);
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _draggingScroll(node.child);
+  }
+  if (kind == "Column" || kind == "Row") {
     for child in node.children {
-      let size = _measure(child, maxWidth, measure);
-      if (first) {
-        width = size[0];
-        first = false;
-      } else {
-        width = width + node.gap + size[0];
+      let hit = _draggingScroll(child);
+      if (hit != nil) {
+        return hit;
       }
-      height = _max(height, size[1]);
-    }
-    return [width, height];
-  }
-  return [0, 0];
-}
-
-// --- placement --------------------------------------------------------------
-
-fn _place(node, x, y, width, height, measure) {
-  node.x = x;
-  node.y = y;
-  node.w = width;
-  node.h = height;
-
-  if (node.kind == "window") {
-    _place(node.child, x, y, width, height, measure);
-  } else if (node.kind == "padding") {
-    _place(node.child, x + node.all, y + node.all, width - node.all * 2,
-           height - node.all * 2, measure);
-  } else if (node.kind == "column") {
-    var cursor = y;
-    for child in node.children {
-      let size = _measure(child, width, measure);
-      _place(child, x, cursor, width, size[1], measure);
-      cursor = cursor + size[1] + node.gap;
-    }
-  } else if (node.kind == "row") {
-    var cursor = x;
-    for child in node.children {
-      let size = _measure(child, width, measure);
-      _place(child, cursor, y, size[0], height, measure);
-      cursor = cursor + size[0] + node.gap;
     }
   }
-  return node;
+  return nil;
 }
-
-// Measures and places the tree with the default fixed advance.
-fn layout(root, width, height) {
-  return layoutWith(root, width, height, _fixedAdvance);
-}
-
-// Measures and places the tree with a renderer-supplied `measure(text, size)`
-// that returns the advance width in pixels. A window uses its own size; any
-// other root uses the viewport passed here.
-fn layoutWith(root, width, height, measure) {
-  if (root.kind == "window") {
-    return _place(root, 0, 0, root.width, root.height, measure);
-  }
-  return _place(root, 0, 0, width, height, measure);
-}
-
-// --- display list -----------------------------------------------------------
 
 fn _push(out, kind, x, y, w, h, color, content, size) {
   out[len(out)] = {
@@ -259,175 +1441,234 @@ fn _push(out, kind, x, y, w, h, color, content, size) {
   };
 }
 
-fn _collect(node, out) {
-  if (node.kind == "window") {
-    _push(out, "rect", node.x, node.y, node.w, node.h, node.background, "", 0);
-    _collect(node.child, out);
-  } else if (node.kind == "padding") {
-    _collect(node.child, out);
-  } else if (node.kind == "column" || node.kind == "row") {
-    for child in node.children {
-      _collect(child, out);
-    }
-  } else if (node.kind == "text") {
-    _push(out, "text", node.x, node.y + node.size, node.w, node.h, node.color,
-          node.content, node.size);
-  } else if (node.kind == "button") {
-    var fill = node.background;
-    if (node.pressed) {
-      fill = node.pressedBackground;
-    } else if (node.hover) {
-      fill = node.hoverBackground;
-    }
-    _push(out, "rect", node.x, node.y, node.w, node.h, fill, "", 0);
-    _push(out, "text", node.x + 12, node.y + int((node.h + node.size) / 2),
-          node.w - 24, node.size, node.color, node.label, node.size);
+// --- entry points -----------------------------------------------------------
+
+// Measures and places the tree with the default fixed advance.
+fn layout(root, width, height) {
+  return layoutWith(root, width, height, _fixedAdvance);
+}
+
+// Measures and places the tree with a renderer-supplied `measure(text, size)`
+// that returns the advance width in pixels. A window uses its own size; any
+// other root uses the viewport passed here.
+fn layoutWith(root, width, height, measure) {
+  if (type(root) == "Window") {
+    return root.place(0, 0, root.width, root.height, measure);
   }
+  return root.place(0, 0, width, height, measure);
 }
 
 // The draw commands for a laid-out tree, in paint order.
 @MustUse
 fn commands(root) {
   var out = [];
-  _collect(root, out);
+  root.collect(out);
   return out;
 }
 
-// --- hit testing ------------------------------------------------------------
-
-fn _contains(node, x, y) {
-  return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
+// The deepest interactive widget (`Button` or `Checkbox`) under `(x, y)`, or
+// nil.
+@MustUse
+fn hitTest(root, x, y) {
+  return root.hitTest(x, y);
 }
 
-// The deepest button under `(x, y)`, or nil.
+// Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
+// through `Button`, `Checkbox` and `TextField` in tree order; `activateFocused`
+// runs the focused widget's action. The window loop maps Tab, Return and Space
+// to these, and a headless caller can drive the same state directly.
 @MustUse
-fn hitTest(node, x, y) {
-  if (!_contains(node, x, y)) {
+fn focusNext(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  if (len(list) == 0) {
     return nil;
   }
-  if (node.kind == "button") {
-    return node;
+  let index = _focusedIndex(list);
+  var next = 0;
+  if (index >= 0) {
+    next = (index + 1) % len(list);
   }
-  if (node.kind == "window" || node.kind == "padding") {
-    return hitTest(node.child, x, y);
-  }
-  if (node.kind == "column" || node.kind == "row") {
-    for child in node.children {
-      let hit = hitTest(child, x, y);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
+  return _focusAt(list, next);
 }
 
-// --- pointer state ----------------------------------------------------------
+@MustUse
+fn focusPrevious(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  if (len(list) == 0) {
+    return nil;
+  }
+  let index = _focusedIndex(list);
+  var next = len(list) - 1;
+  if (index >= 0) {
+    next = (index - 1 + len(list)) % len(list);
+  }
+  return _focusAt(list, next);
+}
 
-fn _setHover(node, x, y): bool {
+@MustUse
+fn clearFocus(root): bool {
+  var list = [];
+  _collectFocusable(root, list);
   var changed = false;
-  if (node.kind == "button") {
-    let next = _contains(node, x, y);
-    if (node.hover != next) {
-      node.hover = next;
+  for node in list {
+    if (node.focus) {
+      node.focus = false;
       changed = true;
-    }
-  } else if (node.kind == "window" || node.kind == "padding") {
-    changed = _setHover(node.child, x, y);
-  } else if (node.kind == "column" || node.kind == "row") {
-    for child in node.children {
-      if (_setHover(child, x, y)) {
-        changed = true;
-      }
     }
   }
   return changed;
 }
 
-fn _setPressed(node, x, y): bool {
-  var changed = false;
-  if (node.kind == "button") {
-    let next = _contains(node, x, y);
-    if (node.pressed != next) {
-      node.pressed = next;
-      changed = true;
-    }
-  } else if (node.kind == "window" || node.kind == "padding") {
-    changed = _setPressed(node.child, x, y);
-  } else if (node.kind == "column" || node.kind == "row") {
-    for child in node.children {
-      if (_setPressed(child, x, y)) {
-        changed = true;
-      }
-    }
+@MustUse
+fn activateFocused(root): bool {
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  if (index < 0) {
+    return false;
   }
-  return changed;
+  return list[index].activate();
 }
 
-fn _clearPressed(node): bool {
-  var changed = false;
-  if (node.kind == "button") {
-    if (node.pressed) {
-      node.pressed = false;
-      changed = true;
-    }
-  } else if (node.kind == "window" || node.kind == "padding") {
-    changed = _clearPressed(node.child);
-  } else if (node.kind == "column" || node.kind == "row") {
-    for child in node.children {
-      if (_clearPressed(child)) {
-        changed = true;
-      }
-    }
+fn _focusedNode(root) {
+  var list = [];
+  _collectFocusable(root, list);
+  let index = _focusedIndex(list);
+  if (index < 0) {
+    return nil;
   }
-  return changed;
+  return list[index];
 }
 
-// Updates the hovered button under `(x, y)`. Returns whether a button changed
-// state, so a caller can decide to redraw.
+// Return on a TextField submits it; on a Button or Checkbox it is the same as
+// Space. A TextField's `activate` is deliberately a no-op so a space reaches it
+// through SDL's text input instead of running twice.
+@MustUse
+fn submitFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "TextField") {
+    return node.submit();
+  }
+  return node.activate();
+}
+
+@MustUse
+fn insertText(root, text): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.insert(text);
+}
+
+@MustUse
+fn backspaceFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.backspace();
+}
+
+@MustUse
+fn deleteFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.deleteForward();
+}
+
+@MustUse
+fn moveCaretFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.moveCaret(delta);
+}
+
+// The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
+// widget's `step` before calling `scrollBy`.
+@MustUse
+fn scrollAt(root, x, y) {
+  return _scrollHit(root, x, y);
+}
+
+// Scrolls the deepest `Scroll` under `(x, y)` by `delta` pixels (positive
+// moves the content up). Returns whether the offset changed, so the caller can
+// lay the tree out again.
+@MustUse
+fn wheel(root, x, y, delta): bool {
+  let scroll = _scrollHit(root, x, y);
+  if (scroll == nil) {
+    return false;
+  }
+  return scroll.scrollBy(delta);
+}
+
+// Updates the hovered interactive widget under `(x, y)`. Returns whether a
+// widget changed state, so a caller can decide to redraw.
 @MustUse
 fn pointerMove(root, x, y): bool {
-  return _setHover(root, x, y);
+  return root.setHover(x, y);
 }
 
-// Marks the button under `(x, y)` as pressed and clears every other button.
+// Continues a scrollbar drag under `(x, y)`. Returns whether the offset
+// changed, so the caller can lay the tree out again.
+@MustUse
+fn pointerDrag(root, x, y): bool {
+  let scroll = _draggingScroll(root);
+  if (scroll == nil) {
+    return false;
+  }
+  return scroll.dragTo(x, y);
+}
+
+// Marks the interactive widget under `(x, y)` as pressed and clears every
+// other one.
 @MustUse
 fn pointerDown(root, x, y): bool {
-  let hovered = _setHover(root, x, y);
-  let pressed = _setPressed(root, x, y);
-  return hovered || pressed;
+  let hovered = root.setHover(x, y);
+  let pressed = root.setPressed(x, y);
+  let focused = _focusHit(root, x, y);
+  return hovered || pressed || focused;
 }
 
 // Clears hover and pressed when the pointer leaves the window or the window
-// loses focus, so no button keeps a stale highlight.
+// loses focus, so no widget keeps a stale highlight.
 @MustUse
 fn pointerCancel(root): bool {
-  let hovered = _setHover(root, -1, -1);
-  let pressed = _clearPressed(root);
+  let hovered = root.setHover(-1, -1);
+  let pressed = root.clearPressed();
   return hovered || pressed;
 }
 
-// Releases the pointer. The handler runs only when the press and the release
-// land on the same button; the pressed state is always cleared.
+// Releases the pointer. A button's `onClick` or a checkbox's `onChange` runs
+// only when the press and the release land on the same widget; the pressed
+// state is always cleared.
 @MustUse
 fn pointerUp(root, x, y): bool {
-  _setHover(root, x, y);
-  let hit = hitTest(root, x, y);
+  _ = root.setHover(x, y);
+  let hit = root.hitTest(x, y);
   var pressed = false;
   if (hit != nil && hit.pressed) {
     pressed = true;
   }
-  _clearPressed(root);
+  _ = root.clearPressed();
   if (!pressed) {
     return false;
   }
-  let handler = hit.onClick;
-  handler();
-  return true;
+  return hit.activate();
 }
 
 // A complete press/release at one point, for headless callers. Returns whether
-// the button's handler ran.
+// a handler ran or a checkbox changed state.
 @MustUse
 fn click(root, x, y): bool {
   _ = pointerDown(root, x, y);

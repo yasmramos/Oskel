@@ -150,8 +150,10 @@ struct Instruction {
   // longer overloads it as an output register.
   int d = 0;
   int e = 0;
-  // Source position, used only for runtime diagnostics. Native codegen in
-  // PHASE 7 ignores these fields.
+  // Source position, used only for runtime diagnostics. The VM draws its carets
+  // from it; the native backend publishes the line into a hidden global so a
+  // runtime error in the generated binary can name it (PHASE 7g.3), and ignores
+  // `col`.
   int line = 0;
   int col = 0;
 };
@@ -162,6 +164,11 @@ struct Instruction {
 struct UpvalDesc {
   bool inParentLocal = true;
   int index = 0;
+  // True when the captured local is boxed (PHASE 11.2.3). An async body that
+  // can suspend boxes every local in a one-element array so a closure created
+  // before an `await` and the resumed body keep sharing the binding. A read or
+  // write of a boxed upvalue goes through `GETTABLE`/`SETTABLE` on that array.
+  bool boxed = false;
 };
 
 // One C function declared in an `extern "C"` block (PHASE 6.6). The
@@ -185,7 +192,7 @@ struct ExternSymbol {
   bool variadic = false;
 };
 
-// One `asm fn` declaration (PHASE 11): a function whose body is x86-64
+// One `asm fn` declaration (PHASE 13): a function whose body is x86-64
 // assembly instead of bytecode. The compiler records it on the proto that
 // declares it; the VM seeds a trap for the name, the AOT backend emits the
 // body, and the WebAssembly backend rejects a used one. The signature uses the
@@ -219,7 +226,7 @@ struct Bytecode {
   // development engine resolves each one before the proto runs; the AOT backend
   // reads them to emit the binary's relocations.
   std::vector<ExternSymbol> externs;
-  // `asm fn` declarations in this proto (PHASE 11). The VM seeds a trap for
+  // `asm fn` declarations in this proto (PHASE 13). The VM seeds a trap for
   // each name; the AOT backend emits the bodies and their C-ABI thunks; the
   // WebAssembly backend rejects a used one.
   std::vector<AsmFunction> asmFns;
@@ -257,6 +264,13 @@ struct Bytecode {
   int numRegisters = 0;
   // Number of local cells the frame needs.
   int numLocals = 0;
+  // The source file this chunk was compiled from, as the command line spelled
+  // it (PHASE 7g.3). A runtime error in an AOT binary names it, and an `.oskc`
+  // image carries it so a binary built from the image reports the same
+  // position -- and is byte for byte the binary built from the source. Empty
+  // for a chunk built by hand (the compiler tests), which keeps those images
+  // unchanged.
+  std::string sourcePath;
 };
 
 // Resets the bytecode while keeping the capacity of its containers.

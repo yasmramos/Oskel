@@ -125,12 +125,19 @@ class VM : public Runtime {
   Jit jit_;
   bool jitEnabled_ = false;
 
+  // Calls that re-enter the VM through C++ (pcall, a sort comparator, an FFI
+  // callback) consume the host stack. Interpreted calls use heap frames and
+  // the higher `Runtime::maxDepth`; this separate guard keeps host re-entry
+  // from overflowing the C++ stack.
+  static constexpr int kMaxHostCallDepth = 1000;
+  int hostCallDepth_ = 0;
+
   // Returns the compiled function for `proto` when the JIT is enabled and
   // accepts it, or nullptr to interpret. The arguments must all be integers
   // and the arity must match, because the native code reads integer slots only.
   JitFunction* jitFor(const std::shared_ptr<const Bytecode>& proto, const std::vector<Value>& args);
 
-  // Binds a trap for every `asm fn` in the proto tree (PHASE 11). The VM has
+  // Binds a trap for every `asm fn` in the proto tree (PHASE 13). The VM has
   // no x86-64 execution path, so a call reports that the function needs a
   // native build instead of failing with an undefined global. An unused
   // declaration is harmless: it binds the trap and nothing calls it.

@@ -16,10 +16,11 @@
 
 namespace {
 
-const char *kUsage =
+const char* kUsage =
     "usage:\n"
     "  oskelc <file.oskl> [-o <out>]   compile to a native binary (AOT)\n"
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
+    "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
     "\n"
     "options:\n"
@@ -34,6 +35,8 @@ const char *kUsage =
     "                            wasm32-freestanding-wasm (WebAssembly)\n"
     "  --mode <name>             link mode (default: freestanding);\n"
     "                            freestanding (self-contained) or hosted (links libc)\n"
+    "  --no-source-positions     omit FILE:LINE from a runtime error (frozen\n"
+    "                            freestanding image)\n"
     "  --link-lib <name>         library for the hosted link (repeatable), e.g. SDL3\n"
     "  -L, --library-path <dir>  where the hosted link finds lib<name>.so (repeatable)\n"
     "  --link-object <file>      extra object or ar archive for the hosted link (repeatable)\n"
@@ -53,6 +56,17 @@ int main(int argc, char **argv) {
     if (arg == "-v" || arg == "--version") {
       std::cout << "Oskel " << kVersion << '\n';
       return 0;
+    }
+  }
+
+  // `--list-tests` is a front-end-only query: parse the file and print the
+  // top-level `@Test` names, with no lowering and no output binary.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--list-tests") {
+      return runListTestsCommand(
+          std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                   arguments.end()),
+          argv[0], "oskelc", kUsage);
     }
   }
 

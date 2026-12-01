@@ -1,4 +1,4 @@
-# Proves the `.oskc` round trip carries `asm fn` bodies (PHASE 11).
+# Proves the `.oskc` round trip carries `asm fn` bodies (PHASE 13).
 #
 # The VM cannot execute a body, so this runner does not compare with a VM run:
 # it writes the image with `oskelc -c`, builds a binary from that image with

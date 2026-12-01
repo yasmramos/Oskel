@@ -1,4 +1,4 @@
-# End-to-end test for an `asm fn` program (PHASE 11).
+# End-to-end test for an `asm fn` program (PHASE 13).
 #
 # The VM cannot execute x86-64 assembly, so this runner does not compare with a
 # VM run: it builds the fixture with `oskel build`, runs the binary, compares

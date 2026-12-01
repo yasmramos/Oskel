@@ -2,15 +2,50 @@
 //
 // `std.ui.window` reaches this module through `std.internal.skia_window`; it
 // is not public API. The backend owns the Skia objects it creates and closes
-// them before it returns. It only understands the two commands `std.ui` emits
-// today: `rect` and `text`.
+// them before it returns. It understands the commands `std.ui` emits: `rect`,
+// `text`, `focus`, `image`, `clip` and `clipEnd`.
 
 import std.internal.skia as skia;
+
+// Decoded images are shared across frames; a frame that draws the same path
+// does not decode the file again. `clearCache` releases them at shutdown.
+let _images = {};
+
+fn clearCache() {
+  for path in _images {
+    let image = _images[path];
+    if (image != nil) {
+      image.close();
+    }
+  }
+  _images.clear();
+}
+
+fn _image(path) {
+  if (path == "") {
+    return nil;
+  }
+  if (_images[path] == nil) {
+    let loaded = skia.Images.load(path);
+    if (!loaded.valid()) {
+      loaded.close();
+      return nil;
+    }
+    _images[path] = loaded;
+  }
+  return _images[path];
+}
 
 // The advance width Skia uses for `text` at `size`. `std.ui.layoutWith` takes
 // this as its measurer, so layout and drawing share one font metric.
 fn measure(text, size): int {
   return int(skia.measureText(text, size) + 0.5);
+}
+
+fn fillRect(canvas, paint, x, y, w, h) {
+  let rect = skia.Rects.make(x, y, x + w, y + h);
+  canvas.drawRect(rect, paint);
+  rect.close();
 }
 
 fn render(commands, canvas) {
@@ -19,9 +54,22 @@ fn render(commands, canvas) {
       let paint = skia.Paint();
       paint.setAntiAlias(false);
       paint.setColor(cmd.color);
-      let rect = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y + cmd.h);
-      canvas.drawRect(rect, paint);
-      rect.close();
+      fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h);
+      paint.close();
+    } else if (cmd.kind == "focus") {
+      let paint = skia.Paint();
+      paint.setAntiAlias(false);
+      paint.setColor(cmd.color);
+      var thickness = cmd.size;
+      if (thickness < 1) {
+        thickness = 1;
+      }
+      fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, thickness);
+      fillRect(canvas, paint, cmd.x, cmd.y + cmd.h - thickness, cmd.w,
+               thickness);
+      fillRect(canvas, paint, cmd.x, cmd.y, thickness, cmd.h);
+      fillRect(canvas, paint, cmd.x + cmd.w - thickness, cmd.y, thickness,
+               cmd.h);
       paint.close();
     } else if (cmd.kind == "text") {
       let paint = skia.Paint();
@@ -32,6 +80,21 @@ fn render(commands, canvas) {
       skia.drawText(canvas, cmd.text, cmd.x, cmd.y, font, paint);
       font.close();
       paint.close();
+    } else if (cmd.kind == "image") {
+      let image = _image(cmd.text);
+      if (image != nil) {
+        let paint = skia.Paint();
+        paint.setAntiAlias(true);
+        skia.drawImage(canvas, image, cmd.x, cmd.y, cmd.w, cmd.h, paint);
+        paint.close();
+      }
+    } else if (cmd.kind == "clip") {
+      _ = canvas.save();
+      let rect = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y + cmd.h);
+      canvas.clipRect(rect);
+      rect.close();
+    } else if (cmd.kind == "clipEnd") {
+      canvas.restore();
     }
   }
 }

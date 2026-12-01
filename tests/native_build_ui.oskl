@@ -8,12 +8,18 @@ fn assertEq(actual, expected) {
   }
 }
 
-let root = ui.window("Demo", 200, 120,
-  ui.column(8, [
-    ui.text("Hello", 20),
-    ui.button("OK", () => nil),
+let root = ui.Window("Demo", 200, 120,
+  ui.Column(8, [
+    ui.Text("Hello", 20),
+    ui.Button("OK", () => nil),
   ]));
 ui.layout(root, 200, 120);
+
+// Widgets are class instances, so `type` reports the class name.
+assertEq(type(root), "Window");
+assertEq(type(root.child), "Column");
+assertEq(type(root.child.children[0]), "Text");
+assertEq(type(root.child.children[1]), "Button");
 
 let commands = ui.commands(root);
 assertEq(len(commands), 4);
@@ -64,16 +70,90 @@ assert(!ui.pointerCancel(root));
 
 // A complete click still works for headless callers.
 var clicks = 0;
-let clickable = ui.window("Click", 80, 30,
-  ui.button("Go", () => clicks = clicks + 1));
+let clickable = ui.Window("Click", 80, 30,
+  ui.Button("Go", () => clicks = clicks + 1));
 ui.layout(clickable, 80, 30);
 assertEq(ui.click(clickable, 10, 10), true);
 assertEq(clicks, 1);
 
+// A checkbox is an input widget: it toggles on release over the widget and
+// reports the new state to onChange.
+var checks = 0;
+var lastCheck = false;
+fn onCheck(value) {
+  checks = checks + 1;
+  lastCheck = value;
+}
+let control = ui.Window("Control", 180, 30,
+  ui.Column(0, [ui.Checkbox("Accept", false, onCheck)]));
+ui.layout(control, 180, 30);
+let unchecked = ui.commands(control);
+assertEq(len(unchecked), 3);
+assertEq(unchecked[1].kind, "rect");
+assertEq(unchecked[1].w, 16);
+assertEq(unchecked[1].h, 16);
+assertEq(unchecked[1].color, 0xFFE5E7EB);
+assertEq(unchecked[2].kind, "text");
+assertEq(unchecked[2].text, "Accept");
+assertEq(unchecked[2].x, 24);
+assertEq(unchecked[2].color, 0xFF000000);
+let controlHit = ui.hitTest(control, 8, 8);
+assert(controlHit != nil);
+assertEq(type(controlHit), "Checkbox");
+
+assert(ui.pointerMove(control, 8, 8));
+assertEq(ui.commands(control)[1].color, 0xFFD1D5DB);
+assert(ui.pointerDown(control, 8, 8));
+assertEq(ui.commands(control)[1].color, 0xFF9CA3AF);
+assertEq(ui.pointerUp(control, 8, 8), true);
+assertEq(checks, 1);
+assertEq(lastCheck, true);
+assertEq(controlHit.checked, true);
+let checked = ui.commands(control);
+assertEq(len(checked), 5);
+assertEq(checked[1].color, 0xFFD1D5DB);
+assertEq(checked[2].color, 0xFF2563EB);
+assertEq(checked[2].w, 8);
+assertEq(checked[2].h, 8);
+assertEq(checked[3].text, "Accept");
+
+assertEq(ui.click(control, 8, 8), true);
+assertEq(checks, 2);
+assertEq(lastCheck, false);
+assertEq(controlHit.checked, false);
+assertEq(len(ui.commands(control)), 4);
+
+// A row places the next widget after the checkbox's measured width.
+let measuredCheck = ui.Window("Check row", 200, 30,
+  ui.Row(0, [
+    ui.Checkbox("A", false, (checked) => nil),
+    ui.Text("B", 10),
+  ]));
+ui.layout(measuredCheck, 200, 30);
+let checkRow = ui.commands(measuredCheck);
+assertEq(checkRow[1].w, 16);
+assertEq(checkRow[2].text, "A");
+assertEq(checkRow[3].text, "B");
+assertEq(checkRow[3].x, 32);
+
+// A release outside the checkbox cancels the press without toggling it.
+assert(ui.pointerDown(control, 8, 8));
+assertEq(ui.pointerUp(control, 150, 25), false);
+assertEq(controlHit.checked, false);
+assertEq(checks, 2);
+
+// Leaving the window clears the pointer state without changing the value.
+_ = ui.pointerMove(control, 8, 8);
+_ = ui.pointerDown(control, 8, 8);
+assert(ui.pointerCancel(control));
+assertEq(controlHit.hover, false);
+assertEq(controlHit.pressed, false);
+assertEq(controlHit.checked, false);
+
 // Explicit state colours.
-let custom = ui.window("Custom", 80, 30,
-  ui.buttonStates("X", () => nil, 0xFF111111, 0xFF222222, 0xFF333333,
-                  0xFFFFFFFF));
+let custom = ui.Window("Custom", 80, 30,
+  ui.Button("X", () => nil).withStates(0xFF111111, 0xFF222222, 0xFF333333,
+                                       0xFFFFFFFF));
 ui.layout(custom, 80, 30);
 assertEq(ui.commands(custom)[1].color, 0xFF111111);
 _ = ui.pointerMove(custom, 10, 10);
@@ -84,11 +164,11 @@ _ = ui.pointerUp(custom, 10, 10);
 assertEq(ui.commands(custom)[1].color, 0xFF222222);
 
 // A row with a padded button and a spacer.
-let bar = ui.window("Bar", 100, 40,
-  ui.row(4, [
-    ui.text("A", 10),
-    ui.padding(2, ui.button("B", () => nil)),
-    ui.spacer(5),
+let bar = ui.Window("Bar", 100, 40,
+  ui.Row(4, [
+    ui.Text("A", 10),
+    ui.Padding(2, ui.Button("B", () => nil)),
+    ui.Spacer(5),
   ]));
 ui.layout(bar, 100, 40);
 let barCommands = ui.commands(bar);
@@ -105,10 +185,10 @@ assertEq(barHit.label, "B");
 fn wide(text, size): int {
   return len(text) * size * 2;
 }
-let measured = ui.window("Measured", 200, 60,
-  ui.row(0, [
-    ui.text("A", 10),
-    ui.button("B", () => nil),
+let measured = ui.Window("Measured", 200, 60,
+  ui.Row(0, [
+    ui.Text("A", 10),
+    ui.Button("B", () => nil),
   ]));
 ui.layoutWith(measured, 200, 60, wide);
 let measuredCommands = ui.commands(measured);
@@ -117,8 +197,8 @@ assertEq(measuredCommands[2].w, 52);
 assertEq(measuredCommands[3].x, 32);
 
 // Explicit colours: text and button styles.
-let styled = ui.window("Styled", 60, 30,
-  ui.buttonStyle("S", () => nil, 0xFF000000, 0xFFFFFFFF));
+let styled = ui.Window("Styled", 60, 30,
+  ui.Button("S", () => nil).withStyle(0xFF000000, 0xFFFFFFFF));
 ui.layout(styled, 60, 30);
 let styledCommands = ui.commands(styled);
 assertEq(styledCommands[1].color, 0xFF000000);
@@ -130,8 +210,250 @@ assertEq(ui.commands(styled)[1].color, 0xFF000000);
 _ = ui.pointerUp(styled, 10, 10);
 assertEq(ui.commands(styled)[1].color, 0xFF000000);
 
-let tinted = ui.window("Tinted", 40, 20, ui.textColor("T", 10, 0xFF00FF00));
+let tinted = ui.Window("Tinted", 40, 20, ui.Text("T", 10).withColor(0xFF00FF00));
 ui.layout(tinted, 40, 20);
 assertEq(ui.commands(tinted)[1].color, 0xFF00FF00);
+
+
+// Wrapped text breaks at word boundaries and keeps an explicit newline as a
+// hard break. The display list carries one text command per line.
+let wrapped = ui.Text("one two three", 10).withWrap();
+let wrappedSize = wrapped.measure(60, (text, size) => int(len(text) * size * 0.6));
+assertEq(wrappedSize[0], 42);
+assertEq(wrappedSize[1], 28);
+let wrapWindow = ui.Window("Wrap", 60, 80, wrapped);
+ui.layout(wrapWindow, 60, 80);
+let wrapCommands = ui.commands(wrapWindow);
+assertEq(len(wrapCommands), 3);
+assertEq(wrapCommands[1].text, "one two");
+assertEq(wrapCommands[2].text, "three");
+assertEq(wrapCommands[1].y, 10);
+assertEq(wrapCommands[2].y, 24);
+
+let hardBreak = ui.Window("Break", 60, 60,
+  ui.Text("a\nb", 10).withWrap());
+ui.layout(hardBreak, 60, 60);
+let breakCommands = ui.commands(hardBreak);
+assertEq(len(breakCommands), 3);
+assertEq(breakCommands[1].text, "a");
+assertEq(breakCommands[2].text, "b");
+
+// A word wider than the line is split between characters.
+let longWord = ui.Window("Long", 60, 60,
+  ui.Text("abcdefghijkl", 10).withWrap());
+ui.layout(longWord, 60, 60);
+let longCommands = ui.commands(longWord);
+assertEq(len(longCommands), 3);
+assertEq(longCommands[1].text, "abcdefghij");
+assertEq(longCommands[2].text, "kl");
+
+// Without `withWrap`, text stays on one line even when it is wider.
+let unwrapped = ui.Window("No wrap", 20, 20, ui.Text("one two", 10));
+ui.layout(unwrapped, 20, 20);
+assertEq(len(ui.commands(unwrapped)), 2);
+assertEq(ui.commands(unwrapped)[1].text, "one two");
+
+
+// Keyboard focus cycles through interactive widgets in tree order, and a
+// pointer press focuses the widget under the cursor.
+var focusClicks = 0;
+let focusButton = ui.Button("A", () => focusClicks = focusClicks + 1);
+let focusCheck = ui.Checkbox("B", false, (checked) => nil);
+let focusRoot = ui.Window("Focus", 120, 80,
+  ui.Column(0, [focusButton, focusCheck]));
+ui.layout(focusRoot, 120, 80);
+assertEq(type(ui.focusNext(focusRoot)), "Button");
+assert(focusButton.focus);
+assert(!focusCheck.focus);
+let focusCommands = ui.commands(focusRoot);
+assertEq(focusCommands[3].kind, "focus");
+assertEq(focusCommands[3].color, 0xFF111827);
+assertEq(focusCommands[3].size, 2);
+assertEq(type(ui.focusNext(focusRoot)), "Checkbox");
+assert(!focusButton.focus);
+assert(focusCheck.focus);
+assertEq(type(ui.focusNext(focusRoot)), "Button");
+assertEq(type(ui.focusPrevious(focusRoot)), "Checkbox");
+assertEq(type(ui.focusPrevious(focusRoot)), "Button");
+assertEq(ui.activateFocused(focusRoot), true);
+assertEq(focusClicks, 1);
+_ = ui.focusNext(focusRoot);
+assertEq(ui.activateFocused(focusRoot), true);
+assertEq(focusCheck.checked, true);
+assert(ui.pointerDown(focusRoot, 10, 10));
+assert(focusButton.focus);
+assert(!focusCheck.focus);
+assertEq(ui.clearFocus(focusRoot), true);
+assert(!focusButton.focus);
+assertEq(ui.clearFocus(focusRoot), false);
+assertEq(ui.activateFocused(focusRoot), false);
+let noFocus = ui.Window("No focus", 40, 20, ui.Text("T", 10));
+ui.layout(noFocus, 40, 20);
+assert(ui.focusNext(noFocus) == nil);
+assertEq(ui.activateFocused(noFocus), false);
+
+
+// A TextField edits at its caret, reports each value and submits on Return.
+var typed = "";
+var submitted = "";
+let field = ui.TextField("ab", "Name", (value) => typed = value)
+  .withSubmit((value) => submitted = value);
+let form = ui.Window("Form", 160, 30, ui.Column(0, [field]));
+ui.layout(form, 160, 30);
+assertEq(type(ui.focusNext(form)), "TextField");
+assert(field.focus);
+let fieldCommands = ui.commands(form);
+assertEq(fieldCommands[2].text, "ab");
+assertEq(fieldCommands[3].kind, "rect");
+assertEq(fieldCommands[4].kind, "focus");
+assertEq(ui.insertText(form, "c"), true);
+assertEq(field.value, "abc");
+assertEq(typed, "abc");
+assertEq(field.caret, 3);
+assertEq(ui.backspaceFocused(form), true);
+assertEq(field.value, "ab");
+assertEq(ui.deleteFocused(form), false);
+assertEq(ui.moveCaretFocused(form, -1), true);
+assertEq(field.caret, 1);
+assertEq(ui.deleteFocused(form), true);
+assertEq(field.value, "a");
+assertEq(ui.insertText(form, "X"), true);
+assertEq(field.value, "aX");
+assertEq(ui.submitFocused(form), true);
+assertEq(submitted, "aX");
+assertEq(ui.activateFocused(form), false);
+ui.layout(form, 160, 30);
+assertEq(ui.commands(form)[2].text, "aX");
+assertEq(ui.commands(form)[2].color, 0xFF111827);
+
+// An empty field shows the placeholder, and a click focuses it.
+var placeholderField = ui.TextField("", "Name", (value) => nil);
+let placeholderForm = ui.Window("Placeholder", 160, 30,
+  ui.Column(0, [placeholderField]));
+ui.layout(placeholderForm, 160, 30);
+assertEq(ui.commands(placeholderForm)[2].text, "Name");
+assertEq(ui.commands(placeholderForm)[2].color, 0xFF9CA3AF);
+assert(ui.pointerDown(placeholderForm, 10, 10));
+assert(placeholderField.focus);
+assertEq(ui.commands(placeholderForm)[3].kind, "rect");
+assertEq(ui.commands(placeholderForm)[4].kind, "focus");
+
+// A Scroll clips its viewport and translates hit testing by the offset. The
+// content is taller than the viewport, so the offset is clamped at both ends.
+let scrollButton = ui.Button("B", () => nil);
+let scroll = ui.Scroll(10,
+  ui.Column(0, [
+    ui.Text("A", 10),
+    scrollButton,
+  ]));
+let scrollRoot = ui.Window("Scroll", 100, 40, scroll);
+ui.layout(scrollRoot, 100, 40);
+assertEq(scroll.contentHeight, 49);
+assertEq(scroll.maxOffset(), 39);
+let scrollCommands = ui.commands(scrollRoot);
+assertEq(scrollCommands[1].kind, "clip");
+assertEq(scrollCommands[1].w, 100);
+assertEq(scrollCommands[1].h, 10);
+assertEq(scrollCommands[len(scrollCommands) - 1].kind, "clipEnd");
+assertEq(type(ui.scrollAt(scrollRoot, 5, 5)), "Scroll");
+assert(ui.scrollAt(scrollRoot, 5, 20) == nil);
+assertEq(ui.wheel(scrollRoot, 5, 5, 10), true);
+assertEq(scroll.offset, 10);
+ui.layout(scrollRoot, 100, 40);
+assertEq(scroll.child.children[0].y, -10);
+assertEq(type(ui.hitTest(scrollRoot, 5, 5)), "Button");
+assert(ui.hitTest(scrollRoot, 5, 20) == nil);
+assertEq(ui.wheel(scrollRoot, 5, 5, 100), true);
+assertEq(scroll.offset, 39);
+assertEq(ui.wheel(scrollRoot, 5, 5, 100), false);
+assertEq(scroll.scrollTo(0), true);
+assertEq(scroll.offset, 0);
+assertEq(scroll.scrollTo(0), false);
+assertEq(type(ui.focusNext(scrollRoot)), "Button");
+
+// A scrollbar press keeps the keyboard focus where it was.
+assert(ui.pointerDown(scrollRoot, 95, 5));
+assert(scrollButton.focus);
+_ = ui.pointerUp(scrollRoot, 95, 5);
+
+// A Scrollbar appears only when the content overflows. Its track is inset from
+// the viewport edge, and the thumb is proportional to the visible fraction.
+let barScroll = ui.Scroll(40,
+  ui.Column(0, [
+    ui.Text("0", 10), ui.Text("1", 10), ui.Text("2", 10),
+    ui.Text("3", 10), ui.Text("4", 10), ui.Text("5", 10),
+    ui.Text("6", 10), ui.Text("7", 10), ui.Text("8", 10),
+    ui.Text("9", 10),
+  ]));
+let barRoot = ui.Window("Bar", 80, 40, barScroll);
+ui.layout(barRoot, 80, 40);
+assertEq(barScroll.contentHeight, 140);
+assertEq(barScroll.maxOffset(), 100);
+assert(barScroll.hasScrollbar());
+assertEq(barScroll.trackRect()[0], 72);
+assertEq(barScroll.trackRect()[1], 2);
+assertEq(barScroll.trackRect()[2], 6);
+assertEq(barScroll.trackRect()[3], 36);
+assertEq(barScroll.thumbRect()[1], 2);
+assertEq(barScroll.thumbRect()[3], 16);
+let barCommands = ui.commands(barRoot);
+assertEq(len(barCommands), 15);
+assertEq(barCommands[12].kind, "rect");
+assertEq(barCommands[12].color, 0xFFE5E7EB);
+assertEq(barCommands[13].kind, "rect");
+assertEq(barCommands[13].color, 0xFF9CA3AF);
+assertEq(barCommands[14].kind, "clipEnd");
+
+// The thumb hovers and presses independently of the child.
+assert(ui.pointerMove(barRoot, 75, 5));
+assertEq(ui.commands(barRoot)[13].color, 0xFF6B7280);
+assert(!ui.pointerMove(barRoot, 75, 5));
+_ = ui.pointerMove(barRoot, 5, 20);
+assertEq(ui.commands(barRoot)[13].color, 0xFF9CA3AF);
+
+// A track click pages towards the pointer, and the press is not an activation.
+assert(ui.pointerDown(barRoot, 75, 30));
+assertEq(barScroll.offset, 40);
+assertEq(ui.commands(barRoot)[13].color, 0xFF4B5563);
+assertEq(ui.pointerUp(barRoot, 75, 30), false);
+assertEq(barScroll.pressed, false);
+assert(ui.pointerDown(barRoot, 75, 4));
+assertEq(barScroll.offset, 0);
+assertEq(ui.pointerUp(barRoot, 75, 4), false);
+
+// Dragging the thumb maps its travel onto the whole offset range, and a drag
+// past the end clamps to the content limit.
+assertEq(ui.pointerDrag(barRoot, 75, 5), false);
+assert(ui.pointerDown(barRoot, 75, 5));
+assert(barScroll.dragging);
+assert(ui.pointerDrag(barRoot, 75, 20));
+assertEq(barScroll.offset, 75);
+assert(ui.pointerDrag(barRoot, 75, 100));
+assertEq(barScroll.offset, 100);
+_ = ui.pointerUp(barRoot, 75, 100);
+assert(!barScroll.dragging);
+
+// A Scroll with no overflow, or with the scrollbar disabled, draws no track.
+let noOverflow = ui.Scroll(50, ui.Text("A", 10));
+let noOverflowRoot = ui.Window("No overflow", 80, 50, noOverflow);
+ui.layout(noOverflowRoot, 80, 50);
+assert(!noOverflow.hasScrollbar());
+assertEq(len(ui.commands(noOverflowRoot)), 4);
+let noBar = ui.Scroll(40, ui.Text("A", 10)).withScrollbar(false);
+let noBarRoot = ui.Window("No bar", 80, 40, noBar);
+ui.layout(noBarRoot, 80, 40);
+assert(!noBar.hasScrollbar());
+assertEq(len(ui.commands(noBarRoot)), 4);
+
+// An Image is a portable display-list command; the renderer resolves the path.
+let image = ui.Image("logo.png", 20, 10);
+let imageRoot = ui.Window("Image", 40, 20, image);
+ui.layout(imageRoot, 40, 20);
+let imageCommands = ui.commands(imageRoot);
+assertEq(len(imageCommands), 2);
+assertEq(imageCommands[1].kind, "image");
+assertEq(imageCommands[1].text, "logo.png");
+assertEq(imageCommands[1].w, 20);
+assertEq(imageCommands[1].h, 10);
 
 print("ui ok");

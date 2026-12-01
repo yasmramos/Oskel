@@ -9,6 +9,7 @@
 #include <cctype>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -25,18 +26,20 @@
 #include "frontend/diagnostic.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
+#include "jit/jit.h"
 #include "runtime/builtins.h"
 #include "version.h"
 #include "vm.h"
 
 namespace {
 
-const char *kUsage =
+const char* kUsage =
     "usage:\n"
     "  oskel                      start the interactive REPL\n"
     "  oskel <file.oskl> [args]   run a script\n"
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
+    "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
     "  oskel build <file.oskl>    compile to a native binary (AOT)\n"
     "\n"
     "options:\n"
@@ -52,6 +55,8 @@ const char *kUsage =
     "                            wasm32-freestanding-wasm (WebAssembly)\n"
     "  --mode <name>             link mode for `build` (default: freestanding);\n"
     "                            freestanding (self-contained) or hosted (links libc)\n"
+    "  --no-source-positions     omit FILE:LINE from a runtime error (frozen\n"
+    "                            freestanding image)\n"
     "  --link-lib <name>         library for the hosted link (repeatable), e.g. SDL3\n"
     "  -L, --library-path <dir>  where the hosted link finds lib<name>.so (repeatable)\n"
     "  --link-object <file>      extra object or ar archive for the hosted link (repeatable)\n"
@@ -89,8 +94,13 @@ int runSource(const std::string &source, const std::string &name,
 
   StmtPtr program;
   std::vector<Warning> warnings;
+  ModuleResolver resolver = resolverFor(name, argv0);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -104,8 +114,10 @@ int runSource(const std::string &source, const std::string &name,
   // Imports are resolved during compilation, so `--check` validates them too.
   Bytecode bytecode;
   Compiler compiler;
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
-    compiler.setImportLoader(makeImportLoader(resolverFor(name, argv0)));
+    compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
   } catch (const CompileError &error) {
     printCompileError(name, source, error, platformPosix());
@@ -139,6 +151,10 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
   vm.sourceName = name;
   vm.scriptArgs = scriptArgs;
   vm.setJitEnabled(useJit);
+  if (useJit && !jitHostSupported()) {
+    std::cerr << "oskel: the JIT is unavailable on this host (" << jitUnsupportedReason()
+              << "); running interpreted\n";
+  }
   registerBuiltins(vm);
   try {
     vm.run(bytecode);
@@ -196,7 +212,7 @@ bool isStatementStart(const std::string &text) {
          word == "if" || word == "while" || word == "do" || word == "for" || word == "return" ||
          word == "break" || word == "continue" || word == "else" ||
          word == "import" || word == "switch" || word == "struct" ||
-         word == "native" || word == "extern";
+         word == "enum" || word == "native" || word == "extern";
 }
 
 void printReplHelp() {
@@ -210,7 +226,10 @@ void printReplHelp() {
 
 // Returns true when the REPL should exit.
 bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
-                   const std::string &argv0) {
+                   const std::string &argv0,
+                   const Parser::EnumScanner &replScanner,
+                   const Parser::InterfaceScanner &replInterfaceScanner,
+                   std::unordered_map<std::string, Parser::InterfaceInfo> &replInterfaces) {
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
 
@@ -226,6 +245,7 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
     // just forgotten, so it is dropped with them; otherwise a later entry
     // would still see a type or a module the user no longer has.
     compiler.clearSession();
+    replInterfaces.clear();
     std::cout << "all definitions cleared\n";
     return false;
   }
@@ -266,13 +286,38 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
     // `:load` runs the file *in the current session*: it sees the session's
     // structs, types and imports, and its own definitions persist for later
     // entries. Its imports still resolve relative to the file, so the file's
-    // loader is used only for this call.
+    // loader and enum scanner are used only for this call.
     try {
+      ModuleResolver fileResolver = resolverFor(path, argv0);
+      auto fileScanners = makeModuleScanners(fileResolver);
+      struct InterfaceScannerGuard {
+        Compiler &compiler;
+        Parser::InterfaceScanner saved;
+        ~InterfaceScannerGuard() { compiler.setInterfaceScanner(std::move(saved)); }
+      } interfaceGuard{compiler, replInterfaceScanner};
+      compiler.setInterfaceScanner(fileScanners.interfaces);
+      struct ScannerGuard {
+        Compiler &compiler;
+        Parser::EnumScanner saved;
+        ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
+      } guard{compiler, replScanner};
+      compiler.setEnumScanner(fileScanners.enums);
       Parser parser(lex(source), path);
+      parser.setEnumScanner(fileScanners.enums);
+      parser.setInterfaceScanner(fileScanners.interfaces);
+      parser.setClassScanner(fileScanners.classes);
+      parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
+      parser.seedClassInfos(compiler.classInfos());
+      parser.seedEnumNames(compiler.enumNames());
+      parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+      StmtPtr program = parser.parseProgram();
+      for (const auto &entry : parser.visibleInterfaces()) {
+        replInterfaces[entry.first] = entry.second;
+      }
       Bytecode bytecode = compiler.compileLoaded(
-          parser.parseProgram(), makeImportLoader(resolverFor(path, argv0)), path);
+          std::move(program), makeImportLoader(fileResolver), path);
       for (const Warning &warning : parser.warnings())
         printCompileWarning(path, source, warning, platformPosix());
       for (const Warning &warning : compiler.warnings())
@@ -306,12 +351,21 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
   vm.sourceName = "<repl>";
   vm.scriptArgs = scriptArgs;
   vm.setJitEnabled(useJit);
+  if (useJit && !jitHostSupported()) {
+    std::cerr << "oskel: the JIT is unavailable on this host (" << jitUnsupportedReason()
+              << "); running interpreted\n";
+  }
   registerBuiltins(vm);
 
   // One compiler for the whole session so a module imported in an earlier
   // entry is compiled once and reused by later entries.
   Compiler compiler;
-  compiler.setImportLoader(makeImportLoader(resolverFor("<repl>", argv0)));
+  ModuleResolver replResolver = resolverFor("<repl>", argv0);
+  auto scanners = makeModuleScanners(replResolver);
+  std::unordered_map<std::string, Parser::InterfaceInfo> replInterfaces;
+  compiler.setImportLoader(makeImportLoader(replResolver));
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -333,7 +387,8 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
       continue;
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
-      if (handleCommand(vm, compiler, trimmed, argv0))
+      if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
+                        replInterfaces))
         break;
       continue;
     }
@@ -364,8 +419,15 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     if (!isStatementStart(trim(firstLineText))) {
       try {
         Parser expressionParser(tokens, "<repl>");
+        expressionParser.setEnumScanner(scanners.enums);
+        expressionParser.setInterfaceScanner(scanners.interfaces);
+        expressionParser.setClassScanner(scanners.classes);
+        expressionParser.seedInterfaces(replInterfaces);
         expressionParser.seedStructNames(compiler.structNames());
         expressionParser.seedClassNames(compiler.classNames());
+        expressionParser.seedClassInfos(compiler.classInfos());
+        expressionParser.seedEnumNames(compiler.enumNames());
+        expressionParser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
         auto expr = expressionParser.parseFullExpression();
         Bytecode bytecode = compiler.compileExpression(expr);
         Value value = vm.run(bytecode);
@@ -385,19 +447,39 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     std::vector<Warning> parseWarnings;
     try {
       Parser parser(tokens, "<repl>");
+      parser.setEnumScanner(scanners.enums);
+      parser.setInterfaceScanner(scanners.interfaces);
+      parser.setClassScanner(scanners.classes);
+      parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
+      parser.seedClassInfos(compiler.classInfos());
+      parser.seedEnumNames(compiler.enumNames());
+      parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
       program = parser.parseProgram();
       parseWarnings = parser.warnings();
+      for (const auto &entry : parser.visibleInterfaces()) {
+        replInterfaces[entry.first] = entry.second;
+      }
     } catch (const CompileError &error) {
       if (error.message.find("end of input") != std::string::npos) {
         // Convenience: accept a missing ';' at the end of a REPL entry.
         try {
           Parser parser(lex(buffer + ";"), "<repl>");
+          parser.setEnumScanner(scanners.enums);
+          parser.setInterfaceScanner(scanners.interfaces);
+          parser.setClassScanner(scanners.classes);
+          parser.seedInterfaces(replInterfaces);
           parser.seedStructNames(compiler.structNames());
           parser.seedClassNames(compiler.classNames());
+          parser.seedClassInfos(compiler.classInfos());
+          parser.seedEnumNames(compiler.enumNames());
+          parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
           program = parser.parseProgram();
           parseWarnings = parser.warnings();
+          for (const auto &entry : parser.visibleInterfaces()) {
+            replInterfaces[entry.first] = entry.second;
+          }
         } catch (const CompileError &retry) {
           bool incomplete =
               retry.message.find("end of input") != std::string::npos ||
@@ -457,6 +539,14 @@ int main(int argc, char **argv) {
 #endif
 
   std::vector<std::string> arguments(argv + 1, argv + argc);
+
+  // `oskel --list-tests <file.oskl> [-o <out>]`: front-end-only discovery for
+  // `oskelp test`, sharing `runListTestsCommand` with `oskelc` so both report
+  // exactly the same names.
+  if (!arguments.empty() && arguments[0] == "--list-tests") {
+    return runListTestsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                               argv[0], "oskel", kUsage);
+  }
 
   // `oskel build <file.oskl> [-o <out>]`: the AOT backend. It is a subcommand,
   // not a script, so it is intercepted before the ordinary argument parsing.

@@ -5,7 +5,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -155,14 +158,227 @@ ModuleResolver resolverFor(const std::string &name, const std::string &argv0) {
   return ModuleResolver(projectDir, standardLibraryDir(argv0), packagesDir());
 }
 
+namespace {
+
+// Parses a module once and returns the enums it declares. The parser needs the
+// names before the compiler loads the module (so an imported enum is a valid
+// annotation and switch label), which is why this lives beside the import
+// loader rather than in the compiler. `visiting_` breaks import cycles; a
+// module that cannot be parsed here is reported by the compiler later.
+class EnumScannerImpl {
+ public:
+  explicit EnumScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
+  std::unordered_map<std::string, std::vector<EnumMember>> scan(const std::string &path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, std::vector<EnumMember>> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner([this](const std::string &nested) { return scan(nested); });
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner(classScanner_);
+          StmtPtr program = parser.parseProgram();
+          if (const auto *block =
+                  program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
+            for (const auto &child : block->stmts) {
+              if (!child) continue;
+              if (const auto *decl = std::get_if<EnumDeclStmt>(&child->node)) {
+                result[decl->name] = decl->members;
+              }
+            }
+          }
+        } catch (const CompileError &) {
+          // The compiler reports the module's real error when it loads it.
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+ private:
+  ModuleResolver resolver_;
+  Parser::InterfaceScanner interfaceScanner_;
+  Parser::ClassScanner classScanner_;
+  std::unordered_map<std::string,
+                     std::unordered_map<std::string, std::vector<EnumMember>>>
+      cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+}  // namespace
+
+namespace {
+
+// Parses a module once and returns the interfaces it declares. The enum
+// scanner is installed on the probe parser as well, so an interface whose
+// module also imports an enum can be read without a spurious annotation error.
+class InterfaceScannerImpl {
+ public:
+  explicit InterfaceScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
+  std::unordered_map<std::string, Parser::InterfaceInfo> scan(const std::string &path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, Parser::InterfaceInfo> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(
+              [this](const std::string &nested) { return scan(nested); });
+          parser.setClassScanner(classScanner_);
+          parser.parseProgram();
+          result = parser.declaredInterfaces();
+        } catch (const CompileError &) {
+          // The compiler reports the module's real error when it loads it.
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+ private:
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::ClassScanner classScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, Parser::InterfaceInfo>>
+      cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+}  // namespace
+
+// Parses a module once and returns the effective shape of every class it
+// declares. The enum and interface scanners are installed too, so a class that
+// implements an imported interface or uses an imported enum is read without a
+// spurious annotation error.
+class ClassScannerImpl {
+ public:
+  explicit ClassScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+
+  std::unordered_map<std::string, ClassInfo> scan(const std::string& path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, ClassInfo> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
+          parser.parseProgram();
+          result = parser.effectiveClassInfos();
+        } catch (const CompileError&) {
+          // The compiler reports the module's real error when it loads it.
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+ private:
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::InterfaceScanner interfaceScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, ClassInfo>> cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+ModuleScanners makeModuleScanners(ModuleResolver resolver) {
+  auto enums = std::make_shared<EnumScannerImpl>(resolver);
+  auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
+  auto classes = std::make_shared<ClassScannerImpl>(resolver);
+
+  Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
+  Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
+    return interfaces->scan(path);
+  };
+  Parser::ClassScanner classScanner = [classes](const std::string& path) {
+    return classes->scan(path);
+  };
+
+  // The probes call each other while parsing nested imports. Wire them through
+  // weak references so the bundle does not own a reference cycle.
+  std::weak_ptr<EnumScannerImpl> weakEnums = enums;
+  std::weak_ptr<InterfaceScannerImpl> weakInterfaces = interfaces;
+  std::weak_ptr<ClassScannerImpl> weakClasses = classes;
+  enums->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  enums->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  interfaces->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  interfaces->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  classes->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  classes->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner)};
+}
+
 // Builds the module loader the compiler uses for `import` declarations. It
 // resolves the dotted path to a file, reads and parses it, and returns the
 // program. A path that cannot be resolved becomes the compile error
 // "module 'X' not found"; a parse error inside the module is reported with the
 // module's own file name in the message.
 Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
-  // The loader owns its resolver: it outlives the statement that built it.
-  return [resolver](const std::string &path, int line, int col) -> StmtPtr {
+  // The loader owns its resolver: it outlives the statement that built it. The
+  // same resolver backs the parser's scanners, so a module's own imports make
+  // their enums, interfaces and class shapes visible before the compiler
+  // compiles the module.
+  auto scanners = makeModuleScanners(resolver);
+  return [resolver, scanners](const std::string& path, int line, int col) -> StmtPtr {
     std::string file;
     std::string message;
     if (!resolver.resolve(path, file, message)) {
@@ -174,6 +390,9 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
     }
     try {
       Parser parser(lex(moduleSource), file);
+      parser.setEnumScanner(scanners.enums);
+      parser.setInterfaceScanner(scanners.interfaces);
+      parser.setClassScanner(scanners.classes);
       StmtPtr program = parser.parseProgram();
       for (const Warning &warning : parser.warnings())
         printCompileWarning(file, moduleSource, warning, platformPosix());
@@ -606,14 +825,13 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
 // `tool` names the binary in diagnostics (`oskel build` or `oskelc`).
 //
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
-int emitNativeImage(const Bytecode &bytecode, const std::string &output,
-                    const Target &target, LinkMode mode, Linker linker,
-                    bool emitObject, bool autoHostedForUi,
-                    const UiRequirements &ui,
-                    const std::vector<std::string> &linkLibs,
-                    const std::vector<std::string> &libraryPaths,
-                    const std::vector<std::string> &linkObjects,
-                    const std::string &tool) {
+int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
+                    LinkMode mode, Linker linker, bool emitObject, bool autoHostedForUi,
+                    bool sourcePositions, const UiRequirements& ui,
+                    const std::vector<std::string>& linkLibs,
+                    const std::vector<std::string>& libraryPaths,
+                    const std::vector<std::string>& linkObjects, const std::string& tool,
+                    const std::string& sourceName) {
   std::vector<std::uint8_t> image;
   const bool usesUi = ui.any() && !isWasmTarget(target);
   std::vector<std::string> effectiveLinkLibs = linkLibs;
@@ -663,7 +881,14 @@ int emitNativeImage(const Bytecode &bytecode, const std::string &output,
       }
       return 0;
     }
-    LoweredChunk chunk = lowerToX64(target, bytecode, CodeGen{}, mode);
+    // A runtime error names the source the program was compiled from
+    // (PHASE 7g.3). The chunk's own `sourcePath` wins: when the input is an
+    // `.oskc` image, `sourceName` is the image's path, but the program's
+    // position belongs to the `.oskl` the image was compiled from. Building
+    // from the image and from the source therefore emit the same binary.
+    const std::string& origin = bytecode.sourcePath.empty() ? sourceName : bytecode.sourcePath;
+    LoweredChunk chunk = lowerToX64(target, bytecode, CodeGen{}, mode,
+                                    DebugSource{sourcePositions ? origin : std::string()});
     if (mode == LinkMode::Hosted) {
       // The hosted image is an object a linker closes against libc (PHASE 7f.4).
       // The object emitter turns the code buffer's external references into
@@ -764,14 +989,12 @@ int emitNativeImage(const Bytecode &bytecode, const std::string &output,
 // binary built from a chunk is the same binary the source would have produced.
 //
 // Returns 0 on success, 65 for compile errors and 74 for a write failure.
-int buildBinary(const std::string &source, const std::string &name,
-                const std::string &output, const std::string &argv0,
-                const Target &target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi,
-                const std::vector<std::string> &linkLibs,
-                const std::vector<std::string> &libraryPaths,
-                const std::vector<std::string> &linkObjects,
-                const std::string &tool) {
+int buildBinary(const std::string& source, const std::string& name, const std::string& output,
+                const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
+                bool emitObject, bool autoHostedForUi, bool sourcePositions,
+                const std::vector<std::string>& linkLibs,
+                const std::vector<std::string>& libraryPaths,
+                const std::vector<std::string>& linkObjects, const std::string& tool) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -782,8 +1005,13 @@ int buildBinary(const std::string &source, const std::string &name,
 
   StmtPtr program;
   std::vector<Warning> warnings;
+  ModuleResolver resolver = resolverFor(name, argv0);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -801,9 +1029,15 @@ int buildBinary(const std::string &source, const std::string &name,
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
-    compiler.setImportLoader(makeImportLoader(resolverFor(name, argv0)));
+    compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
+    // The chunk remembers where it came from: a runtime error in a generated
+    // binary names this path, and the `.oskc` image carries it so building from
+    // the image reproduces the same binary (PHASE 7g.3).
+    bytecode.sourcePath = name;
   } catch (const CompileError &error) {
     printCompileError(name, source, error, platformPosix());
     return 65;
@@ -812,10 +1046,9 @@ int buildBinary(const std::string &source, const std::string &name,
     printCompileWarning(name, source, warning, platformPosix());
   }
 
-  return emitNativeImage(
-      bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
-      uiRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
-      libraryPaths, linkObjects, tool);
+  return emitNativeImage(bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
+                         sourcePositions, uiRequirements(compiler.loadedModulePaths(), bytecode),
+                         linkLibs, libraryPaths, linkObjects, tool, name);
 }
 
 // Reads a `.oskc` image and prepares it for a destination.
@@ -885,21 +1118,18 @@ bool loadBytecodeImage(const std::string &path, const ffi::AbiCapabilities &dest
 //
 // Returns 0 on success, 65 for a lowering error, 66 for an unreadable or
 // malformed file and 74 for a write failure.
-int buildBinaryFromBytecode(const std::string &path, const std::string &output,
-                            const Target &target, LinkMode mode, Linker linker,
-                            bool emitObject,
-                            const std::vector<std::string> &linkLibs,
-                            const std::vector<std::string> &libraryPaths,
-                            const std::vector<std::string> &linkObjects,
-                            const std::string &tool) {
+int buildBinaryFromBytecode(const std::string& path, const std::string& output,
+                            const Target& target, LinkMode mode, Linker linker, bool emitObject,
+                            bool sourcePositions, const std::vector<std::string>& linkLibs,
+                            const std::vector<std::string>& libraryPaths,
+                            const std::vector<std::string>& linkObjects, const std::string& tool) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool))
     return 66;
   return emitNativeImage(chunk, output, target, mode, linker, emitObject,
-                         /*autoHostedForUi=*/true,
-                         UiRequirements::fromBits(needs), linkLibs,
-                         libraryPaths, linkObjects, tool);
+                         /*autoHostedForUi=*/true, sourcePositions, UiRequirements::fromBits(needs),
+                         linkLibs, libraryPaths, linkObjects, tool, path);
 }
 
 // Compiles `source` to a `.oskc` image and writes it to `output`.
@@ -927,8 +1157,13 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
 
   StmtPtr program;
   std::vector<Warning> warnings;
+  ModuleResolver resolver = resolverFor(name, argv0);
+  auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -942,9 +1177,15 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
   try {
-    compiler.setImportLoader(makeImportLoader(resolverFor(name, argv0)));
+    compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);
+    // The chunk remembers where it came from: a runtime error in a generated
+    // binary names this path, and the `.oskc` image carries it so building from
+    // the image reproduces the same binary (PHASE 7g.3).
+    bytecode.sourcePath = name;
   } catch (const CompileError &error) {
     printCompileError(name, source, error, platformPosix());
     return 65;
@@ -1015,6 +1256,94 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
   return emitBytecodeFile(source, file, output, argv0, tool);
 }
 
+// Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
+// `@Test` functions, one per line. The parser is the same one the compiler
+// uses, so a test function is exactly a declaration the compiler accepted with
+// `@Test`; no second grammar exists. A file without `@Test` functions writes
+// nothing and succeeds, which keeps `oskelp test` backwards compatible with
+// whole-program test files.
+int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                        const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (!arg.empty() && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    if (!file.empty()) {
+      std::cerr << tool << ": more than one input file\n" << usage;
+      return 64;
+    }
+    file = arg;
+  }
+  if (file.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+
+  std::string source;
+  if (!readSourceFile(file, source)) {
+    std::cerr << tool << ": cannot read file '" << file << "'\n";
+    return 66;
+  }
+
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  StmtPtr program;
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  try {
+    Parser parser(std::move(tokens), file);
+    parser.setEnumScanner(scanners.enums);
+    parser.setInterfaceScanner(scanners.interfaces);
+    parser.setClassScanner(scanners.classes);
+    program = parser.parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  std::string listing;
+  std::unordered_set<std::string> seen;
+  const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr;
+  if (block != nullptr) {
+    for (const StmtPtr& child : block->stmts) {
+      if (!child) continue;
+      const auto* decl = std::get_if<FnDeclStmt>(&child->node);
+      if (decl != nullptr && decl->isTest && seen.insert(decl->name).second) {
+        listing += decl->name + "\n";
+      }
+    }
+  }
+
+  if (output.empty()) {
+    std::cout << listing;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(listing.begin(), listing.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
 // Parses `<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]` and
 // writes the binary. Both entry points call this, so `oskel build` and
 // `oskelc` cannot drift apart in their flags, their defaults or their exit
@@ -1027,6 +1356,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   Target buildTarget = hostTarget();
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
+  bool buildSourcePositions = true;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   std::vector<std::string> buildLinkLibs;
@@ -1057,6 +1387,10 @@ int runBuildCommand(const std::vector<std::string> &arguments,
                   << targetName(Target::wasm32()) << ")\n";
         return 64;
       }
+      continue;
+    }
+    if (arg == "--no-source-positions") {
+      buildSourcePositions = false;
       continue;
     }
     if (arg == "--mode") {
@@ -1214,8 +1548,8 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   // exactly as the source would have been lowered. This is the "compile once,
   // use anywhere" path -- the file written on one machine builds on another.
   if (isBytecodeImagePath(buildFile)) {
-    return buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode,
-                                   buildLinker, buildEmitObject, buildLinkLibs,
+    return buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode, buildLinker,
+                                   buildEmitObject, buildSourcePositions, buildLinkLibs,
                                    buildLibraryPaths, buildLinkObjects, tool);
   }
   std::string buildSource;
@@ -1223,8 +1557,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": cannot read file '" << buildFile << "'\n";
     return 66;
   }
-  return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget,
-                     buildMode, buildLinker, buildEmitObject,
-                     !buildModeExplicit, buildLinkLibs, buildLibraryPaths,
-                     buildLinkObjects, tool);
+  return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
+                     buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
+                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
 }

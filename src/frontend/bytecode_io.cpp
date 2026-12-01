@@ -212,7 +212,11 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   writeStringList(out, chunk.nativeUses);
   writeStringList(out, chunk.usedMethods);
 
-  // `asm fn` bodies (PHASE 11). The signature is written as an `ExternSymbol`
+  // Version 2: the source this chunk came from, so a binary built from the
+  // image reports the same position and is byte for byte the source build.
+  appendString(out, chunk.sourcePath);
+
+  // `asm fn` bodies (PHASE 13). The signature is written as an `ExternSymbol`
   // (variadic is always false) and the body follows as a target-neutral
   // instruction list, so the AOT backend can assemble it after a `.oskc` round
   // trip.
@@ -234,6 +238,7 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
       appendI32(out, instruction.col);
     }
   }
+
 }
 
 ffi::FfiField readFfiField(Reader& reader) {
@@ -574,6 +579,7 @@ Bytecode readChunk(Reader& reader, int depth) {
   chunk.nativeFns = readStringList(reader, "native fn name");
   chunk.nativeUses = readStringList(reader, "native use name");
   chunk.usedMethods = readStringList(reader, "used method name");
+  chunk.sourcePath = reader.str("source path");
 
   const std::uint32_t asmCount = reader.u32("asm fn count");
   chunk.asmFns.reserve(asmCount);

@@ -9,14 +9,16 @@ processes. The language, the bytecode, the VM and the AOT backend are untouched.
 ```text
 oskelp new <dir>        scaffold a project
 oskelp init [dir]       add a manifest to an existing directory
-oskelp add <name>       add a dependency to the manifest
+oskelp add <name>       add a dependency (latest release without --version)
 oskelp remove <name>    remove a dependency from the manifest
 oskelp publish          copy the package into the local registry
+oskelp yank <name>      hide a published version from new selections
 oskelp update [<name>]  move the lockfile to newer registry versions
+oskelp outdated         show the registry updates that are available
 oskelp build            compile the entry point to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
-oskelp test             run every tests/**/*.oskl
+oskelp test             run the tests under tests/
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
 ```
@@ -51,6 +53,23 @@ hello/
   .gitignore                 /target and /.oskel
 ```
 
+A workspace keeps one of those layouts per member and moves the generated
+directories to the root:
+
+```text
+workspace/
+  oskel.toml                 [workspace] members = ["alpha", "beta"]
+  oskel.lock                 one lockfile for every member
+  alpha/
+    oskel.toml
+    src/alpha/
+  beta/
+    oskel.toml
+    src/beta/
+  target/                    one target/ for every member
+  .oskel/deps/               one dependency tree for every member
+```
+
 Every package lives under `src/<package>/`, and every import is qualified:
 
 ```oskel
@@ -63,6 +82,35 @@ import std.math;                // the standard library
 `oskelp` runs the compiler with `OSKEL_MODULE_ROOT=<project>/src` and
 `OSKEL_PACKAGES=<project>/.oskel/deps`, so the two lookups agree on every
 engine.
+
+## Workspaces
+
+A manifest may declare members instead of (or in addition to) its own package:
+
+```toml
+[workspace]
+members = ["alpha", "beta"]
+```
+
+The directory that holds this manifest owns one `oskel.lock`, one
+`.oskel/deps` and one `target/`; each member keeps its own `oskel.toml` and
+`src/<member>/`. A member may depend on another member with a path dependency
+(`alpha = { path = "../alpha" }`). A registry requirement that names a member
+is rejected: the workspace copy is the one the build uses.
+
+- At a virtual workspace root (no `[package]`), `build`, `check` and `test`
+  cover every member. Inside a member they cover that member, and
+  `--package <name>` (`-p <name>`) selects a named one.
+- `run`, `add`, `remove` and `publish` need exactly one member. They use
+  `--package`, then the member the command was invoked from, then the only
+  member; an ambiguous virtual root asks for `--package` instead of picking
+  one arbitrarily.
+- `update` and `outdated` always operate on the whole workspace graph.
+- `clean` removes the workspace `target/` and `.oskel/`.
+- A root manifest that has both `[package]` and `[workspace]` is itself a
+  member and the default target; `-p <member>` selects another one.
+- A member cannot itself be a workspace. Duplicate member names and missing
+  member manifests are rejected when the workspace loads.
 
 ## The manifest: `oskel.toml`
 
@@ -123,9 +171,13 @@ a dependency that is already present is a no-op; passing a different
 Without `--path`, `--version` names a **registry requirement**:
 `oskelp add utils --version "^0.1.0"` writes `utils = "^0.1.0"`, resolves it
 from `$OSKEL_REGISTRY` and refreshes the lockfile and `.oskel/deps`. A
-registry add needs a name (there is no path manifest to derive it from) and a
-requirement; an unsatisfiable requirement fails before the manifest is
-written.
+registry add needs a name (there is no path manifest to derive it from); an
+unsatisfiable requirement fails before the manifest is written. When
+`--version` is omitted, `add` reads the registry, takes the highest
+**release** and writes a caret requirement (`^0.2.0`). A package that has only
+prereleases is not picked implicitly: pass the exact prerelease version
+(`--version 0.2.0-beta.1`), because a caret requirement over a prerelease is
+ambiguous.
 
 `.oskel/deps` is regenerated on every build, so a dependency that changes on
 disk is picked up. It is generated output and belongs in `.gitignore`.
@@ -176,11 +228,32 @@ package with a **path** dependency cannot be published: the consumer would
 resolve that path relative to the registry copy. Publish the dependency and
 depend on its version first. A package that depends on itself is refused too.
 
+`oskelp yank` writes `<registry>/<name>/<version>/.yanked`, which hides that
+version from every new selection: `add`, `update` and `outdated` ignore it. The
+files are not deleted, and a lockfile that already pins the yanked version keeps
+building, so withdrawing a release does not break an existing project. A
+`--precise <version>` that names a yanked version fails instead of silently
+choosing another one. `--undo` removes the marker; both directions are
+idempotent, so repeating the command is safe.
+
 `oskelp update` re-resolves without the pin for the named package, or for
 every package when no name is given, writes `oskel.lock` and refreshes
 `.oskel/deps`. It prints `updated utils 0.1.0 -> 0.2.0` (or
 `everything is up to date`). A named package must be a direct dependency or
-already present in the lockfile.
+already present in the lockfile. `--precise <version>` pins that package to
+exactly one published registry version (a downgrade inside the requirement is
+allowed) and fails when the version is missing, is not a registry dependency,
+or falls outside the manifest requirement; it never silently falls back to
+another version. `oskelp outdated` reads the lockfile, compares each registry
+package with the registry, and prints the highest version still allowed by a
+direct requirement plus a note when a newer version needs a manifest change:
+
+```text
+utils 0.2.0 -> 0.2.1 (^0.2.0); latest 0.3.0 needs a new requirement
+```
+
+It exits `0` whether or not updates exist; a script that wants to fail on an
+outdated lock should inspect the output.
 
 ## The lockfile: `oskel.lock`
 
@@ -222,9 +295,9 @@ characters are dropped, and a result that starts with a digit is rejected
 Adds the same layout to an existing directory. It refuses to overwrite an
 existing `oskel.toml` and leaves existing source files alone.
 
-### `oskelp add <name> --path <path> [--version <v>]`
+### `oskelp add <name> --path <path> [--version <v>] [--package <name>]`
 
-### `oskelp add <name> --version <requirement>`
+### `oskelp add <name> [--version <requirement>] [--package <name>]`
 
 Adds a dependency to `[dependencies]`, creating the section when the manifest
 has none. With `--path`, the name may be omitted
@@ -232,36 +305,77 @@ has none. With `--path`, the name may be omitted
 `oskel.toml`; `--version` asserts the dependency's exact version. Without
 `--path`, `--version` is a registry requirement (`^0.1.0`, `~1.2.3`,
 `>=1.0.0 <2.0.0`, `1.2.*`, …) and the package is resolved from
-`$OSKEL_REGISTRY`. The command resolves the new graph before it writes, then
+`$OSKEL_REGISTRY`. Without `--version`, the latest published release becomes
+the requirement (`utils = "^0.2.0"`); a prerelease-only package needs an
+explicit version. Adding a registry dependency that is already present
+refreshes its requirement to the latest release, as `cargo add` does. The
+command resolves the new graph before it writes, then
 refreshes `oskel.lock` and `.oskel/deps`; a name mismatch, a self-dependency,
 a cycle, a missing manifest or an unsatisfiable requirement fails without
-touching `oskel.toml`.
+touching `oskel.toml`. In a workspace, `--package <name>` chooses the member
+to edit; without it the command uses the member it runs in, or the only
+member, and asks for `--package` when the root has several.
 
-### `oskelp remove <name>`
+### `oskelp remove <name> [--package <name>]`
 
 Removes the dependency from `[dependencies]` and refreshes `oskel.lock` and
 `.oskel/deps`. It refuses a dependency that is not declared, and refuses to
 delete an entry that spans multiple lines (edit that one by hand). A package
 still required transitively by another dependency stays in the lockfile.
+`--package` selects a workspace member exactly as it does for `add`.
 
-### `oskelp publish [--registry <dir>]`
+### `oskelp publish [--registry <dir>] [--package <name>]`
 
 Copies `oskel.toml` and `src/` to
 `<registry>/<name>/<version>/`, where `<registry>` is `--registry` or
 `$OSKEL_REGISTRY`. It refuses an existing version (versions are immutable), a
 package with a path dependency, a package that depends on itself, and a
 missing entry or `src/<name>/` directory. The registry directory is created
-on demand.
+on demand. In a workspace, `--package` selects the member to publish.
 
-### `oskelp update [<name>]`
+### `oskelp update [<name>] [--precise <version>]`
 
 Re-resolves the graph without the lockfile pin for `<name>`, or without any
 pin when no name is given, then rewrites `oskel.lock` and refreshes
 `.oskel/deps`. It prints each change (`updated utils 0.1.0 -> 0.2.0`) or
 `everything is up to date`. `<name>` must be a direct dependency or already
-present in the lockfile.
+present in the lockfile. `--precise <version>` requires `<name>` and pins it
+to exactly that published registry version; the version must exist and satisfy
+the manifest requirement, and a path dependency is rejected because it has no
+registry version. `--precise` never falls back to another version, so a typo
+or an out-of-range version fails instead of silently picking the newest one.
+In a workspace, `update` rewrites the one root `oskel.lock` and accepts a
+name declared by any member; `--precise` still rejects a path dependency,
+including a workspace member.
 
-### `oskelp build`
+### `oskelp outdated [--manifest-path <file>]`
+
+Compares the lockfile with `$OSKEL_REGISTRY` and prints every registry
+dependency that can move. A direct dependency shows the highest version still
+allowed by its requirement, plus the newest version when that one needs a
+manifest change:
+
+```text
+utils 0.2.0 -> 0.2.1 (^0.2.0); latest 0.3.0 needs a new requirement
+helper 1.0.0 -> 1.1.0
+```
+
+A transitive dependency has no requirement in the root manifest, so it shows
+the registry's latest version. When everything is current it prints
+`All registry dependencies are up to date.` The command only reads the
+manifest and the registry; it does not write the lockfile. It exits `0` in
+both cases. In a workspace it reports the whole graph; a direct requirement
+comes from the member that declares it (distinct requirements are listed
+together).
+
+### `oskelp yank <name> --version <version> [--undo] [--registry <dir>]`
+
+Writes or removes a `.yanked` marker in `<registry>/<name>/<version>/`. A
+yanked version is skipped by `add`, `update` and `outdated`, while an existing
+lockfile pin keeps working; `update --precise` that names a yanked version
+fails instead of silently choosing another.
+
+### `oskelp build [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
 Resolves the graph, writes or checks the lockfile, materialises
 `.oskel/deps`, and runs `oskelc` on the entry point. The binary is
@@ -269,36 +383,75 @@ Resolves the graph, writes or checks the lockfile, materialises
 `--mode` are passed through to the compiler; see `oskelc`'s flags.
 
 If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which is
-the same pipeline.
+the same pipeline. At a virtual workspace root it builds every member into the
+shared `target/`; `--package` narrows it to one.
 
-### `oskelp run [--native] [-- <args>...]`
+### `oskelp run [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>] [-- <args>...]`
 
 Runs the entry point on the VM (`oskel`), which is the fast development loop.
 `--native` builds first and runs the native binary. Arguments after `--` are
-passed to the program.
+passed to the program. In a workspace it needs one member: `--package`, the
+member it runs in, or the only member.
 
-### `oskelp check`
+### `oskelp check [--locked] [--package <name>]`
 
 Runs `oskel -c` on the entry point, so syntax, type and import errors are
-reported without executing anything.
+reported without executing anything. At a virtual workspace root it checks
+every member.
 
-### `oskelp test [--native]`
+### `oskelp test [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
-Runs every `.oskl` file under `tests/`, recursively, in sorted order. A test
-passes when its process exits with `0`; any other exit code is a failure. The
-summary is `test result: ok. N passed; 0 failed`, and the command exits `101`
-when at least one test fails (the cargo convention). `--native` compiles each
-test with `oskelc` and runs the binary, which is the AOT parity check.
+Runs every `.oskl` file under `tests/`, recursively, in sorted order. A file
+that declares `@Test` functions is a **test module**: each function is one test,
+run in its own process, so a panic in one test does not stop the others and the
+file's top-level setup is re-run for every test. A file without `@Test`
+functions keeps the original whole-program contract: it passes when its process
+exits with `0`.
+
+```oskel
+// tests/smoke.oskl
+import { message } from hello.greeting;
+
+@Test
+fn greets() {
+  let text = message("test");
+  if (text != "Hello, test!") {
+    panic("expected 'Hello, test!', got '${text}'");
+  }
+}
+```
+
+`@Test` is a built-in attribute, not a user annotation. It is accepted only on
+a top-level `fn` with no parameters and a `void` (or omitted) return type; the
+name `Test` is reserved and cannot be declared with `@interface`. The function
+is ordinary code, so the VM and the AOT backend compile the same call.
+
+The output names the source and the function, which is what a CI log needs to
+identify a failure:
+
+```text
+test tests/smoke.oskl::greets ... ok
+test tests/attributes.oskl::fails ... FAILED (exit 70)
+test result: FAILED. 3 passed; 1 failed
+```
+
+`--native` compiles each generated runner with `oskelc` and runs the binary,
+which is the AOT parity check. At a virtual workspace root it tests every
+member; `--package` narrows it.
 
 A test imports the package under test, not a sibling test file:
 `import { message } from hello.greeting;` works because the module root is
 `src/`.
 
+`oskelc --list-tests <file.oskl>` prints the same names for tooling; `oskelp`
+uses it to discover tests without linking the engine. A file with no `@Test`
+functions prints nothing.
+
 ### `oskelp clean`
 
-Removes `target/` and `.oskel/`.
+Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
 
-### `oskelp tree`
+### `oskelp tree [--package <name>]`
 
 Prints the dependency tree:
 
@@ -306,6 +459,9 @@ Prints the dependency tree:
 hello v0.1.0
 `-- utils v0.1.0
 ```
+
+At a virtual workspace root it prints every member under one header; in a
+member or with `--package` it prints that member's tree.
 
 ### `--manifest-path <file>`
 
@@ -316,6 +472,25 @@ manifest's directory, so a script does not have to `cd` first:
 oskelp build --manifest-path ../hello/oskel.toml
 ```
 
+## Worked example: `examples/ledger`
+
+The repository ships a complete project built with `oskelp new`:
+`examples/ledger` is a double-entry accounting command line. It has a manifest,
+a lockfile, `src/ledger/` modules and a `tests/` suite, and it uses only the
+standard library.
+
+```sh
+oskelp run --manifest-path examples/ledger/oskel.toml      # the demo
+oskelp test --manifest-path examples/ledger/oskel.toml     # the project's tests
+oskelp build --manifest-path examples/ledger/oskel.toml    # target/ledger
+```
+
+The demo prints a trial balance, an income statement and a balance sheet. The
+commands add accounts, post balanced entries, import and export CSV, and
+persist the ledger as JSON; `examples/ledger/README.md` documents them. The
+`oskelp.example_ledger` CTest drives the real binary through the same workflow
+and compares the VM and native trial balances byte for byte.
+
 ## Environment variables
 
 | Variable | Meaning |
@@ -324,11 +499,12 @@ oskelp build --manifest-path ../hello/oskel.toml
 | `OSKELC` | Path to the `oskelc` binary (same rule). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
-| `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency and by `publish` unless `--registry` is given. |
+| `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
 
-`OSKEL_MODULE_ROOT` is the only compiler-side hook the tool relies on. Both
-engines go through `resolverFor`, so the VM and the AOT backend resolve
-imports identically.
+`OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` are the two compiler-side hooks the
+tool relies on. Both engines go through `resolverFor`, so the VM and the AOT
+backend resolve a package's own `src/` and its materialised dependencies
+identically.
 
 ## Exit codes
 
@@ -348,8 +524,10 @@ imports identically.
   checksums or signatures.
 - A flat package namespace: one version per package name. The resolver does
   not backtrack; two incompatible requirements for one name are an error.
-- A published package cannot keep a path dependency.
-- No workspaces, no build profiles. `target/<name>` is the only output.
-- Tests are whole files that exit `0`; there is no `@Test` attribute yet.
+- A published package cannot keep a path dependency, including a dependency
+  on another workspace member.
+- No build profiles. `target/<name>` is the only output.
+- No test filters, expected-failure tests or parallel test execution; a test is
+  a `@Test` function or a whole file that exits `0`.
 
 These are tracked in `docs/BACKLOG.md` §20.

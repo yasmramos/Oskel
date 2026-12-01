@@ -18,21 +18,45 @@ struct Keyword {
 };
 
 const Keyword kKeywords[] = {
-    {"let", Tok::Let},       {"var", Tok::Var},        {"const", Tok::Const},
+    {"let", Tok::Let},
+    {"var", Tok::Var},
+    {"const", Tok::Const},
     {"fn", Tok::Fn},
-    {"if", Tok::If},         {"else", Tok::Else},       {"while", Tok::While},
-    {"do", Tok::Do},         {"for", Tok::For},         {"in", Tok::In},
+    {"async", Tok::Async},
+    {"await", Tok::Await},
+    {"spawn", Tok::Spawn},
+    {"yield", Tok::Yield},
+    {"if", Tok::If},
+    {"else", Tok::Else},
+    {"while", Tok::While},
+    {"do", Tok::Do},
+    {"for", Tok::For},
+    {"in", Tok::In},
     {"break", Tok::Break},
-    {"continue", Tok::Continue}, {"return", Tok::Return}, {"import", Tok::Import},
-    {"switch", Tok::Switch}, {"case", Tok::Case},     {"default", Tok::Default},
-    {"defer", Tok::Defer},       {"struct", Tok::Struct},
+    {"continue", Tok::Continue},
+    {"return", Tok::Return},
+    {"import", Tok::Import},
+    {"switch", Tok::Switch},
+    {"case", Tok::Case},
+    {"default", Tok::Default},
+    {"defer", Tok::Defer},
+    {"struct", Tok::Struct},
     {"class", Tok::Class},
+    {"extends", Tok::Extends},
+    {"super", Tok::Super},
+    {"interface", Tok::Interface},
+    {"trait", Tok::Trait},
+    {"implements", Tok::Implements},
+    {"enum", Tok::Enum},
     {"native", Tok::Native},
     {"extern", Tok::Extern},
     {"asm", Tok::Asm},
-    {"try", Tok::Try},       {"catch", Tok::Catch},
+{"try", Tok::Try},
+    {"catch", Tok::Catch},
+
     {"true", Tok::True},
-    {"false", Tok::False},   {"nil", Tok::Nil},
+    {"false", Tok::False},
+    {"nil", Tok::Nil},
 };
 
 // Folds CRLF and lone CR to LF, as Lua does when loading a chunk. Without this
@@ -537,9 +561,11 @@ class Lexer {
         if (c1 == '.') return make(Tok::DotDot, 2);
         return make(Tok::Dot, 1);
       case '+':
+        if (c1 == '+') return make(Tok::PlusPlus, 2);
         if (c1 == '=') return make(Tok::PlusEq, 2);
         return make(Tok::Plus, 1);
       case '-':
+        if (c1 == '-') return make(Tok::MinusMinus, 2);
         if (c1 == '=') return make(Tok::MinusEq, 2);
         return make(Tok::Minus, 1);
       case '*':

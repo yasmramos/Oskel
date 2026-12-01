@@ -15,6 +15,10 @@ object Surfaces {
   function raster(w: int, h: int): Surface sp cpp "skia_bridge::makeRaster"
 }
 
+object Images {
+  function load(path: string): Image sp cpp "skia_bridge::loadImage"
+}
+
 # Read one pixel back from a snapshot (BGRA little-endian, i.e. 0xAARRGGBB).
 function imagePixel(img: Image, x: int, y: int): uint32 cpp "skia_bridge::readPixel"
 
@@ -30,6 +34,11 @@ function drawText(canvas: Canvas, text: string, x: float, y: float, font: const 
 # passes this to `layoutWith`, so the widget tree uses the same metric as the
 # renderer instead of the fixed headless advance.
 function measureText(text: string, size: float): float cpp "skia_bridge::measureText"
+
+# Draw a decoded image into the given destination rectangle. The facade keeps
+# the sampling options out of the descriptor, so a Skia version bump only
+# touches the C++ side.
+function drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: const Paint&): void cpp "skia_bridge::drawImage"
 
 class Rect {
   cpp "SkRect"
@@ -59,6 +68,9 @@ class Canvas {
   cpp "SkCanvas"
   release "none"
   method clear(color: uint32): void
+  method save(): int
+  method restore(): void
+  method clipRect(rect: const Rect&): void
   method drawRect(rect: const Rect&, paint: const Paint&): void
   method drawCircle(cx: float, cy: float, radius: float, paint: const Paint&): void
 }

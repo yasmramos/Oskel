@@ -6,6 +6,7 @@
 #include "bytecode_io.h"
 #include "compiler.h"
 #include "frontend/module_resolver.h"
+#include "frontend/parser.h"
 #include "native/target.h"
 
 // Shared plumbing for the two entry points of the toolchain.
@@ -35,6 +36,17 @@ ModuleResolver resolverFor(const std::string& name, const std::string& argv0);
 
 // The module loader the compiler uses for `import` declarations.
 Compiler::ImportLoader makeImportLoader(ModuleResolver resolver);
+
+struct ModuleScanners {
+  Parser::EnumScanner enums;
+  Parser::InterfaceScanner interfaces;
+  Parser::ClassScanner classes;
+};
+
+// Builds the three module probes over one shared resolver. They are wired to
+// each other, so a probe parsing a module that mixes enums, interfaces and
+// class inheritance still sees every imported declaration.
+ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
 // The AOT target `--target` names, and the host's own target.
 bool parseTargetName(const std::string& name, Target& out);
@@ -124,6 +136,13 @@ int emitBytecodeFile(const std::string& source, const std::string& name,
 int runBytecodeCommand(const std::vector<std::string>& arguments,
                        const std::string& argv0, const std::string& tool,
                        const std::string& usage);
+
+// Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
+// `@Test` functions, one per line, to stdout or to `output`. Used by `oskelp`
+// to discover tests without linking the engine; a file with no `@Test`
+// functions writes nothing and succeeds.
+int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                        const std::string& tool, const std::string& usage);
 
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes

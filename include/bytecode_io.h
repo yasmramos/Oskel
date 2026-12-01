@@ -53,6 +53,7 @@
 //            nativeFns     u32 count, then count * string
 //            nativeUses    u32 count, then count * string
 //            usedMethods   u32 count, then count * string
+//            sourcePath    string
 //            asmFns        u32 count, then count * <asmFunction>
 //
 //   string        u32 length, then length bytes (no terminator)
@@ -83,10 +84,11 @@
 // the values `LOADK` can load, and the serializer rejects anything else instead
 // of writing a file the loader could not rebuild.
 //
-// Version 2 added `asmFns` (PHASE 11). A reader rejects any other version, so a
-// v1 image does not silently decode with a trailing section missing.
-
-constexpr std::uint32_t kOskcVersion = 2;
+// Version 2 added the chunk's `sourcePath` (PHASE 7g.3), so a binary built
+// from an image reports the same source position as one built from the source.
+// Version 3 adds `asmFns` (PHASE 13). A reader rejects any other version, so an
+// older image does not silently decode with a trailing section missing.
+constexpr std::uint32_t kOskcVersion = 3;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

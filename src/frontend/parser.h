@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -7,6 +9,15 @@
 
 #include "frontend/ast.h"
 #include "frontend/lexer.h"
+
+// The attributes parsed before a declaration. `@MustUse` and `@Test` have
+// compiler semantics; the rest are user annotations validated against
+// `@interface`.
+struct AttributeSet {
+  bool mustUse = false;
+  bool test = false;
+  std::vector<AnnotationUse> annotations;
+};
 
 class Parser {
  public:
@@ -20,13 +31,13 @@ class Parser {
   // in the top-level statements with literal nodes (see foldConstant).
   void resolveTopLevelConsts(StmtPtr& program);
 
-  // RAII helper: marks the parser as being at program statement level so
-  // top-level `const` initializers skip eager folding (they are folded by
+  // RAII helper: sets the parser's "program statement level" flag, so top-level
+  // `const` initializers skip eager folding (they are folded by
   // resolveTopLevelConsts after the whole program is parsed). Nested blocks
   // clear the flag again, keeping their eager per-statement folding.
   class TopLevelScope {
    public:
-    explicit TopLevelScope(bool& flag);
+    explicit TopLevelScope(bool& flag, bool value = true);
     ~TopLevelScope();
     TopLevelScope(const TopLevelScope&) = delete;
     TopLevelScope& operator=(const TopLevelScope&) = delete;
@@ -58,6 +69,126 @@ class Parser {
     classNames_.insert(names.begin(), names.end());
   }
 
+  // Makes the `enum` names declared by earlier REPL entries visible to this
+  // parser, so `Color.RED` and a bare member keep resolving after the entry
+  // that declared the enum. A file parse never needs this.
+  void seedEnumNames(const std::unordered_set<std::string>& names) {
+    enumNames_.insert(names.begin(), names.end());
+  }
+
+  // Restores the folded member values and the bare-member index from an
+  // earlier REPL entry, so `const X = Color.RED;` and `const X = RED;` keep
+  // folding after the entry that declared the enum. `names` above only
+  // restores the enum namespace; this restores the constants behind it.
+  void seedEnumValues(
+      const std::unordered_map<std::string, Value>& values,
+      const std::unordered_map<std::string, std::vector<std::string>>& owners) {
+    for (const auto& entry : values) enumValues_[entry.first] = entry.second;
+    for (const auto& entry : owners) {
+      auto& dest = enumMemberOwners_[entry.first];
+      for (const std::string& owner : entry.second) {
+        if (std::find(dest.begin(), dest.end(), owner) == dest.end()) {
+          dest.push_back(owner);
+        }
+      }
+    }
+  }
+
+  // Supplies the module's enums to the parser without making the parser depend
+  // on the filesystem (PHASE 6.9 across modules). The CLI wires it to a
+  // resolver-backed scanner, so `import { Color } from geom;` makes `Color` a
+  // type annotation and `geom.Color.RED` a fixed switch label before the
+  // compiler loads the module. The returned map is keyed by the module's own
+  // enum names; an empty map means the module declares none (or cannot be
+  // read here, in which case the compiler reports the real error).
+  using EnumScanner =
+      std::function<std::unordered_map<std::string, std::vector<EnumMember>>(
+          const std::string& modulePath)>;
+  void setEnumScanner(EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+
+  // An `interface`/`trait` declaration (PHASE 12.1). Methods are name plus
+  // arity; a class that says `implements` must provide each of them. A method
+  // may carry a default body, which the parser injects into an implementing
+  // class that does not override it.
+  struct InterfaceMethodInfo {
+    std::string name;
+    std::size_t arity = 0;
+    bool variadic = false;
+    std::vector<Param> params;
+    TypeRef returnType;
+    StmtPtr body;  // null for an abstract method (`fn f(): T;`)
+    bool isAsync = false;
+    int line = 1;
+    int col = 1;
+  };
+  struct InterfaceInfo {
+    std::string name;
+    std::unordered_map<std::string, InterfaceMethodInfo> methods;
+    int line = 1;
+    int col = 1;
+  };
+
+  // Supplies the interfaces a module declares without making the parser depend
+  // on the filesystem (PHASE 12.2 across modules). The CLI wires it to a
+  // resolver-backed scanner, so an imported interface is a valid
+  // `implements` target before the compiler loads its module. The returned map
+  // holds only the module's own declarations, not the interfaces it imports.
+  using InterfaceScanner =
+      std::function<std::unordered_map<std::string, InterfaceInfo>(
+          const std::string& modulePath)>;
+  void setInterfaceScanner(InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+
+  // Supplies the classes a module declares without making the parser depend on
+  // the filesystem, so `extends` can name a class imported from another module
+  // and the child still learns the parent's fields and method signatures. The
+  // returned map holds the module's effective class shapes, keyed by class name.
+  using ClassScanner =
+      std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
+  void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
+  // Makes class shapes visible to a later REPL entry, so a child may extend a
+  // class declared in an earlier entry. The parser keeps them apart from the
+  // classes this parse declares, so re-declaring one stays allowed.
+  void seedClassInfos(const std::unordered_map<std::string, ClassInfo>& infos) {
+    for (const auto& entry : infos) {
+      ClassInfo info = entry.second;
+      info.resolved = true;
+      classInfos_[entry.first] = std::make_shared<ClassInfo>(std::move(info));
+      classNames_.insert(entry.first);
+    }
+  }
+
+  // The effective shape of every class this parse declares, after inheritance
+  // and interface defaults have been applied. The module scanner returns it so
+  // an importing module sees the same fields and signatures.
+  std::unordered_map<std::string, ClassInfo> effectiveClassInfos() const;
+
+  // Makes interfaces visible to a later REPL entry (a declaration or an
+  // imported interface). They are not marked as declared in this parse, so a
+  // later entry may replace one by re-declaring it.
+  void seedInterfaces(const std::unordered_map<std::string, InterfaceInfo>& interfaces) {
+    for (const auto& entry : interfaces) interfaces_[entry.first] = entry.second;
+  }
+
+  // Every interface visible here, including imported ones. A REPL keeps this
+  // map between entries.
+  const std::unordered_map<std::string, InterfaceInfo>& visibleInterfaces() const {
+    return interfaces_;
+  }
+
+  // The interfaces this parse actually declared, so a module scanner returns
+  // its own contracts and not the ones it imported.
+  std::unordered_map<std::string, InterfaceInfo> declaredInterfaces() const {
+    std::unordered_map<std::string, InterfaceInfo> result;
+    for (const std::string& name : declaredInterfaceNames_) {
+      auto found = interfaces_.find(name);
+      if (found != interfaces_.end()) result.emplace(name, found->second);
+    }
+    return result;
+  }
+
   const std::string& where() const { return where_; }
 
   // Non-fatal diagnostics raised while folding `const` initializers. An integer
@@ -78,6 +209,11 @@ class Parser {
     }
     warnings_.push_back(Warning{message, line, col});
   }
+
+  // Rejects a binding whose name is an enum name: `let Color = ...`,
+  // `fn Color`, a parameter or a loop variable would shadow the `Color.RED`
+  // namespace, so the qualified form would silently change meaning.
+  void rejectEnumNameAsBinding(const Token& name) const;
   // Fold-time warnings (see `warn`). `mutable` because `foldConstant` is const.
   mutable std::vector<Warning> warnings_;
   // Folded values of `const` declarations seen so far, used by the parser to
@@ -99,10 +235,122 @@ class Parser {
   // not share a name, and the two sets are checked against each other in both
   // declaration orders.
   std::unordered_set<std::string> declaredClasses_;
+  // Every class shape visible here: this parse's declarations and the classes
+  // an import or a REPL entry made visible. `declaredClasses_` above is what
+  // this parse actually declared.
+  std::unordered_map<std::string, std::shared_ptr<ClassInfo>> classInfos_;
+  // Effective shapes of this parse's classes, after inheritance and interface
+  // defaults. Filled by `parseProgram` and read by the module scanner.
+  std::unordered_map<std::string, ClassInfo> effectiveClasses_;
+  ClassScanner classScanner_;
+  std::unordered_map<std::string, InterfaceInfo> interfaces_;
+  // Names of the interfaces declared during this parse, so the module scanner
+  // can return them without re-exporting the interfaces this module imported.
+  std::unordered_set<std::string> declaredInterfaceNames_;
+  // A class and the interfaces it claims, validated after the whole module is
+  // parsed so an interface may be declared after the class that implements it.
+  struct PendingImplementation {
+    std::string className;
+    std::vector<std::string> interfaceNames;
+    std::shared_ptr<ClassInfo> info;
+    int line = 1;
+    int col = 1;
+  };
+  std::vector<PendingImplementation> pendingImplementations_;
+  void validateInterfaces();
+  // `super` is rewritten while a class body is parsed: it becomes the hidden
+  // `$super$<parent>` table attached to `self`. These hold the class being
+  // parsed so `parsePrimary` can build that node, and are empty outside a class.
+  std::string currentClassName_;
+  std::string currentClassParent_;
+  // Set when the body being parsed mentions `super(...)` or `super.init`; the
+  // class parser reads it for `init` to decide whether to insert an automatic
+  // parent init call.
+  bool currentSuperInitUsed_ = false;
+  // Effective class resolution, memoised per parse. The `visiting` set breaks
+  // an inheritance cycle with a diagnostic instead of recursing forever.
+  ClassInfo resolveClassInfo(const std::string& name, std::unordered_set<std::string>& visiting);
+  void expandClassDeclarations(StmtPtr& program);
+  void seedImportedClasses(const std::string& module, const std::vector<std::string>& selected,
+                           const std::string& alias, bool wildcard);
   // Names of the `class` types visible as type annotations. Pre-scanned in
   // `parseProgram` (like `structNames_`) so an annotation written before the
   // declaration is accepted, and seeded by the REPL across entries.
   std::unordered_set<std::string> classNames_;
+  // Names of the `enum` types declared in this source (PHASE 6.9). Pre-scanned
+  // in `parseProgram` so `Color.RED` is recognized before the declaration and
+  // `Color` is accepted as a type annotation. A binding may not reuse one of
+  // these names: the qualified form would become ambiguous.
+  std::unordered_set<std::string> enumNames_;
+  // The enums actually declared during this parse, so a redeclaration in the
+  // same file is caught while a name merely made visible by the pre-scan is
+  // not mistaken for one.
+  std::unordered_set<std::string> declaredEnums_;
+  // `@interface Name { ... }` declarations, keyed by name. The parser validates
+  // every use after the whole module is parsed, so a use may precede the
+  // declaration. Compile-time metadata only.
+  std::unordered_map<std::string, AnnotationDeclStmt> annotationDecls_;
+  // Annotation names visible to the whole module, pre-scanned in `parseProgram`
+  // so a use written before its `@interface` is still recognized.
+  std::unordered_set<std::string> annotationNames_;
+  // The annotations actually declared during this parse, for duplicate checks.
+  std::unordered_set<std::string> declaredAnnotations_;
+  // Folded value of every enum member, keyed by its qualified name
+  // (`Color.RED`). Used by `foldConstant` so `const X = Color.RED;` folds.
+  std::unordered_map<std::string, Value> enumValues_;
+  // Every enum that declares a given member name, keyed by the bare name. A
+  // bare `RED` folds only when exactly one enum owns it.
+  std::unordered_map<std::string, std::vector<std::string>> enumMemberOwners_;
+  // Enum names made visible by an import, as opposed to a local declaration.
+  // A selective import of one of these names is the import itself, so it is
+  // not rejected as "an enum name used as a binding".
+  std::unordered_set<std::string> importedEnumNames_;
+  // Module enums made visible by an import, resolved before the main parse so
+  // a type annotation or a switch label written before the import statement
+  // is still accepted (PHASE 6.9 across modules). Null when no scanner is set.
+  EnumScanner enumScanner_;
+  InterfaceScanner interfaceScanner_;
+  // Seeds the enums of every top-level import in the token stream. Runs once
+  // at the start of `parseProgram`, before any statement is parsed.
+  void prescanImportedEnums();
+  // Validates every user annotation use after the whole module is parsed: the
+  // annotation must be declared, every required field must be supplied, no
+  // unknown field may appear, and every value/default must be a compile-time
+  // constant assignable to the field's type.
+  void validateAnnotations(const Stmt& program) const;
+  void validateAnnotationUse(const AnnotationUse& use) const;
+  void checkAnnotationValue(const TypeRef& type, const Value& value, const std::string& annotation,
+                            const std::string& field, int line, int col) const;
+
+  // `parseProgram` registers a `struct`/`class`/`enum` name before the
+  // declaration is reached, so a use written earlier still parses. A
+  // declaration that does not have the `keyword Name {` shape cannot be
+  // registered, and a use before it would then fail with a message about the
+  // use (a `;` where a struct literal was expected) instead of the real
+  // problem. This reports the declaration itself. It runs before parsing, so
+  // it can only look at the token shape, not at nesting: a declaration inside
+  // a block still reaches its own `'struct' is only allowed at the top level`
+  // message from `parseStructDecl`.
+  void rejectMalformedTypeDeclarations() const;
+  // Seeds the enums an import makes visible. `selected` is the selective list
+  // (empty for a qualified/wildcard import); `alias` is the qualified binding
+  // path (`geom`, `g`, `pkg.geom`), empty for selective/wildcard. A bare enum
+  // is visible by its own name; a qualified one by `alias.Enum`. `wildcard`
+  // makes every exported enum visible by its own name.
+  void seedImportedEnums(const std::string& module,
+                         const std::vector<std::string>& selected,
+                         const std::string& alias, bool wildcard);
+  // Seeds the interfaces an import makes visible (PHASE 12.2). The binding
+  // rules match `seedImportedEnums`: selective and wildcard imports expose the
+  // interface by its own name, a qualified import exposes it as
+  // `alias.Interface`.
+  void seedImportedInterfaces(const std::string& module,
+                              const std::vector<std::string>& selected,
+                              const std::string& alias, bool wildcard);
+  // Registers one visible enum and its members in the parser's folding state.
+  // `bare` also makes the members resolvable without the enum prefix.
+  void seedEnum(const std::string& visibleName, const std::vector<EnumMember>& members,
+                bool bare);
   // True while parseProgram is running at statement level: top-level consts
   // are folded later in resolveTopLevelConsts (after the whole program was
   // parsed), so nested blocks keep folding eagerly during parsing.
@@ -111,6 +359,15 @@ class Parser {
   // at depth 0 (a program's top level), so an import nested in a block or a
   // function body is rejected at parse time.
   int nestingDepth_ = 0;
+  // Number of enclosing `async fn` bodies being parsed. `await` is valid while
+  // it is positive; a non-async function or lambda resets it to zero, so
+  // `await` cannot cross a function boundary. The program/module top level is
+  // accepted separately, through `functionDepth_`.
+  int asyncDepth_ = 0;
+  // Number of enclosing function bodies (named functions, methods and lambdas),
+  // async or not. `await` is allowed at the top level, where this is zero, and
+  // inside an `async fn`; it is rejected inside any other function body.
+  int functionDepth_ = 0;
   // Current recursion depth of the expression/statement/type walk. The
   // recursive-descent parser consumes one C++ frame per nested construct, so a
   // deeply nested source (e.g. thousands of `(` or `[`) would otherwise
@@ -136,6 +393,35 @@ class Parser {
     const Parser& parser_;
   };
 
+  // Sets `asyncDepth_` for the duration of a function body and restores the
+  // previous value on every exit path, including a `CompileError`. An async
+  // function body enters with the current depth plus one; a lambda enters with
+  // zero, because `await` cannot cross a lambda boundary.
+  class AsyncScope {
+   public:
+    AsyncScope(int& depth, int value) : depth_(depth), saved_(depth) { depth_ = value; }
+    ~AsyncScope() { depth_ = saved_; }
+    AsyncScope(const AsyncScope&) = delete;
+    AsyncScope& operator=(const AsyncScope&) = delete;
+
+   private:
+    int& depth_;
+    int saved_;
+  };
+
+  // Counts enclosing function bodies so `await` can tell the program's top
+  // level (depth zero) from the inside of any function.
+  class FunctionScope {
+   public:
+    explicit FunctionScope(int& depth) : depth_(depth) { ++depth_; }
+    ~FunctionScope() { --depth_; }
+    FunctionScope(const FunctionScope&) = delete;
+    FunctionScope& operator=(const FunctionScope&) = delete;
+
+   private:
+    int& depth_;
+  };
+
   bool foldConstant(const Expr& expr, Value& out, std::string& reason) const;
 
   const Token& peek(size_t ahead = 0) const;
@@ -152,20 +438,22 @@ class Parser {
   // `@MustUse fn f() ...` (PHASE 6.7.5): `mustUse` is true when an attribute
   // was parsed before the declaration. Attributes are metadata, so they are
   // stored on the node and never reach the bytecode.
-  StmtPtr parseFnDecl(bool mustUse = false);
+  StmtPtr parseFnDecl(AttributeSet attributes = AttributeSet(), bool isAsync = false);
   // `native fn name(params): ret;` (PHASE 6.5): a bodyless declaration that
   // binds a name to a host-registered native function.
-  StmtPtr parseNativeDecl(bool mustUse = false);
-  // One or more `@name` attributes before a declaration (PHASE 6.7.5). Only
-  // `@MustUse` is known; any other attribute is a compile error. The caller has
-  // already consumed the `@`.
-  bool parseAttributes();
-  // `@MustUse fn f() ...` / `@MustUse native fn f();` (PHASE 6.7.5): parses the
+  StmtPtr parseNativeDecl(AttributeSet attributes = AttributeSet());
+  // One or more `@name` attributes before a declaration (PHASE 6.7.5). The
+  // caller has already consumed the `@`.
+  AttributeSet parseAttributes();
+  // `@MustUse fn f() ...` / `@Route(...) struct S { ... }`: parses the
   // attribute list and then the declaration it annotates.
   StmtPtr parseAttributedDecl();
+  // `@interface Name { field: type = default; ... }`: a user annotation
+  // declaration. It is compile-time metadata, so it emits no bytecode.
+  StmtPtr parseAnnotationDecl();
   // `extern "C" { fn ...; }` or `extern fn ...;` (PHASE 6.6): C declarations.
   StmtPtr parseExternDecl();
-  // `asm fn name(params): ret { mnemonic operands; ... }` (PHASE 11). The
+  // `asm fn name(params): ret { mnemonic operands; ... }` (PHASE 13). The
   // declaration is a native binding whose body is x86-64 assembly. It is
   // module-level metadata like `native fn` and `extern "C"`: the parser keeps
   // the instructions target-neutral, the AOT backend assembles them and the VM
@@ -177,12 +465,18 @@ class Parser {
   // has already consumed the `fn`.
   FnDeclStmt parseExternFnDecl();
   // `struct Name { field: T; ... }` (PHASE 6.5). A data-only declaration.
-  StmtPtr parseStructDecl();
+  StmtPtr parseStructDecl(std::vector<AnnotationUse> annotations = {});
+  // `enum Name { A, B = 5, C }` (PHASE 6.9). Compile-time metadata: each
+  // member is an integer constant, resolved to a `LOADK` at its use.
+  StmtPtr parseEnumDecl(std::vector<AnnotationUse> annotations = {});
   // `class Name { field: T; ...; fn method(...) { ... } }`. A class is sugar
   // over the map-plus-closures idiom: the parser desugars it into an ordinary
   // top-level constructor function, so no AST node, opcode, compiler or VM
   // change is involved (see the definition).
-  StmtPtr parseClassDecl();
+  StmtPtr parseClassDecl(std::vector<AnnotationUse> annotations = {});
+  // `interface Name { fn method(params): ret; ... }` (PHASE 12.1). A bodyless
+  // contract; `trait` is accepted as an alias. Emits no bytecode.
+  StmtPtr parseInterfaceDecl();
   // Body that follows a `=>`: a `{ ... }` block, or a single expression that
   // is desugared into a block holding one `return`. `arrow` is the `=>` token.
   StmtPtr parseFunctionBody(const Token& arrow);

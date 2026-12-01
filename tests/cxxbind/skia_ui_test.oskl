@@ -8,23 +8,29 @@ fn assertEq(actual: int, expected: int) {
   }
 }
 
-let root = ui.window("Demo", 120, 80,
-  ui.column(8, [
-    ui.text("Hi", 16),
-    ui.button("OK", () => nil),
+fn assertEqStr(actual: string, expected: string) {
+  if (actual != expected) {
+    panic("expected '" + expected + "', got '" + actual + "'");
+  }
+}
+
+let root = ui.Window("Demo", 120, 80,
+  ui.Column(8, [
+    ui.Text("Hi", 16),
+    ui.Button("OK", () => nil),
   ]));
 ui.layout(root, 120, 80);
 
 let commands = ui.commands(root);
 assertEq(len(commands), 4);
-assertEq(commands[0].kind, "rect");
-assertEq(commands[1].kind, "text");
-assertEq(commands[2].kind, "rect");
-assertEq(commands[3].kind, "text");
+assertEqStr(commands[0].kind, "rect");
+assertEqStr(commands[1].kind, "text");
+assertEqStr(commands[2].kind, "rect");
+assertEqStr(commands[3].kind, "text");
 
 let hit = ui.hitTest(root, 10, 40);
 assert(hit != nil);
-assertEq(hit.label, "OK");
+assertEqStr(hit.label, "OK");
 assert(ui.hitTest(root, 100, 75) == nil);
 
 let surface = skia.Surfaces.raster(120, 80);
@@ -37,4 +43,114 @@ assertEq(skia.imagePixel(image, 10, 40), 0xFF2563EB);
 image.close();
 canvas.close();
 surface.close();
+
+// A checkbox paints its box in every pointer state and fills it when checked.
+let control = ui.Window("Check", 120, 24,
+  ui.Checkbox("Accept", false, (checked) => nil));
+ui.layout(control, 120, 24);
+let controlSurface = skia.Surfaces.raster(120, 24);
+let controlCanvas = controlSurface.getCanvas();
+skia_ui.render(ui.commands(control), controlCanvas);
+let uncheckedImage = controlSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(uncheckedImage, 8, 8), 0xFFE5E7EB);
+uncheckedImage.close();
+
+_ = ui.pointerMove(control, 8, 8);
+skia_ui.render(ui.commands(control), controlCanvas);
+let hoverImage = controlSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(hoverImage, 8, 8), 0xFFD1D5DB);
+hoverImage.close();
+
+_ = ui.pointerDown(control, 8, 8);
+skia_ui.render(ui.commands(control), controlCanvas);
+let pressedImage = controlSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pressedImage, 8, 8), 0xFF9CA3AF);
+pressedImage.close();
+
+assert(ui.pointerUp(control, 8, 8));
+skia_ui.render(ui.commands(control), controlCanvas);
+let checkedImage = controlSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(checkedImage, 8, 8), 0xFF2563EB);
+checkedImage.close();
+controlCanvas.close();
+controlSurface.close();
+// An image command decodes the file once and scales it into its box.
+let directImage = skia.Images.load("pixel.png");
+assert(directImage.valid());
+directImage.close();
+let picture = ui.Window("Picture", 20, 20, ui.Image("pixel.png", 20, 20));
+ui.layout(picture, 20, 20);
+let pictureSurface = skia.Surfaces.raster(20, 20);
+let pictureCanvas = pictureSurface.getCanvas();
+skia_ui.render(ui.commands(picture), pictureCanvas);
+let pictureImage = pictureSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pictureImage, 5, 5), 0xFFFF0000);
+assertEq(skia.imagePixel(pictureImage, 15, 5), 0xFF00FF00);
+assertEq(skia.imagePixel(pictureImage, 5, 15), 0xFF0000FF);
+assertEq(skia.imagePixel(pictureImage, 15, 15), 0xFFFFFFFF);
+pictureImage.close();
+pictureCanvas.close();
+pictureSurface.close();
+skia_ui.clearCache();
+
+// A Scroll clips its child: the button below the 10px viewport stays white,
+// and after scrolling it moves into the visible band.
+let scroll = ui.Scroll(10,
+  ui.Column(0, [
+    ui.Text("A", 10),
+    ui.Button("B", () => nil),
+  ]));
+let scrollRoot = ui.Window("Scroll", 40, 40, scroll);
+ui.layout(scrollRoot, 40, 40);
+let scrollSurface = skia.Surfaces.raster(40, 40);
+let scrollCanvas = scrollSurface.getCanvas();
+skia_ui.render(ui.commands(scrollRoot), scrollCanvas);
+let clippedImage = scrollSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(clippedImage, 5, 17), 0xFFFFFFFF);
+clippedImage.close();
+assert(scroll.scrollTo(14));
+ui.layout(scrollRoot, 40, 40);
+skia_ui.render(ui.commands(scrollRoot), scrollCanvas);
+let scrolledImage = scrollSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(scrolledImage, 5, 5), 0xFF2563EB);
+scrolledImage.close();
+scrollCanvas.close();
+scrollSurface.close();
+
+// A Scrollbar paints its track and thumb inside the clip. The thumb starts at
+// the top and darkens on hover and while the track is pressed.
+let bar = ui.Scroll(40,
+  ui.Column(0, [
+    ui.Text("0", 10), ui.Text("1", 10), ui.Text("2", 10),
+    ui.Text("3", 10), ui.Text("4", 10), ui.Text("5", 10),
+    ui.Text("6", 10), ui.Text("7", 10), ui.Text("8", 10),
+    ui.Text("9", 10),
+  ]));
+let barRoot = ui.Window("Bar", 40, 40, bar);
+ui.layout(barRoot, 40, 40);
+let barSurface = skia.Surfaces.raster(40, 40);
+let barCanvas = barSurface.getCanvas();
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let barImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(barImage, 35, 5), 0xFF9CA3AF);
+assertEq(skia.imagePixel(barImage, 35, 30), 0xFFE5E7EB);
+barImage.close();
+
+_ = ui.pointerMove(barRoot, 35, 5);
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let hoverBarImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(hoverBarImage, 35, 5), 0xFF6B7280);
+hoverBarImage.close();
+
+assert(ui.pointerDown(barRoot, 35, 30));
+assertEq(bar.offset, 40);
+ui.layout(barRoot, 40, 40);
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let pressedBarImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pressedBarImage, 35, 12), 0xFF4B5563);
+pressedBarImage.close();
+_ = ui.pointerUp(barRoot, 35, 30);
+barCanvas.close();
+barSurface.close();
+
 print("skia ui ok");

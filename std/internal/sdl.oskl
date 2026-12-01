@@ -32,6 +32,10 @@
 //   button.down   @ 25   (bool)
 //   button.x      @ 28   (float)
 //   button.y      @ 32   (float)
+//   wheel.x       @ 24   (float)
+//   wheel.y       @ 28   (float)
+//   wheel.mouse_x @ 36   (float)
+//   wheel.mouse_y @ 40   (float)
 //
 // `SDL_ReadSurfacePixel` and `SDL_WriteSurfacePixel` take seven arguments, so
 // they exercise the FFI's seventh-GPR stack spill.
@@ -71,6 +75,9 @@ extern "C" {
   fn SDL_RenderTexture(renderer: ptr, texture: ptr, srcrect: ptr, dstrect: ptr): bool;
   fn SDL_PollEvent(event: ptr): bool;
   fn SDL_PushEvent(event: ptr): bool;
+  fn SDL_StartTextInput(window: ptr): bool;
+  fn SDL_StopTextInput(window: ptr): bool;
+  fn SDL_GetModState(): int32;
   fn SDL_GetTicks(): uint64;
   fn SDL_Delay(ms: uint32): void;
 }
@@ -102,18 +109,27 @@ const SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x00002000;
 
 // Event types.
 const SDL_EVENT_QUIT = 0x00000100;
+const SDL_EVENT_WINDOW_RESIZED = 0x00000206;
 const SDL_EVENT_WINDOW_MOUSE_LEAVE = 0x0000020D;
 const SDL_EVENT_WINDOW_FOCUS_LOST = 0x0000020F;
 const SDL_EVENT_KEY_DOWN = 0x00000300;
 const SDL_EVENT_KEY_UP = 0x00000301;
+const SDL_EVENT_TEXT_INPUT = 0x00000303;
 const SDL_EVENT_MOUSE_MOTION = 0x00000400;
 const SDL_EVENT_MOUSE_BUTTON_DOWN = 0x00000401;
 const SDL_EVENT_MOUSE_BUTTON_UP = 0x00000402;
+const SDL_EVENT_MOUSE_WHEEL = 0x00000403;
 
 // Keycodes (`SDL_Keycode`, the layout-independent `key` field).
-const SDLK_ESCAPE = 27;
+const SDLK_BACKSPACE = 8;
+const SDLK_TAB = 9;
 const SDLK_RETURN = 13;
+const SDLK_ESCAPE = 27;
 const SDLK_SPACE = 32;
+const SDLK_DELETE = 127;
+const SDLK_RIGHT = 1073741903;
+const SDLK_LEFT = 1073741904;
+const SDL_KMOD_SHIFT = 3;
 
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
 const SDL_EVENT_BYTES = 128;
@@ -127,6 +143,11 @@ const SDL_EVENT_BUTTON_OFFSET = 24;
 const SDL_EVENT_BUTTON_DOWN_OFFSET = 25;
 const SDL_EVENT_BUTTON_X_OFFSET = 28;
 const SDL_EVENT_BUTTON_Y_OFFSET = 32;
+const SDL_EVENT_TEXT_OFFSET = 24;
+const SDL_EVENT_WHEEL_X_OFFSET = 24;
+const SDL_EVENT_WHEEL_Y_OFFSET = 28;
+const SDL_EVENT_WHEEL_MOUSE_X_OFFSET = 36;
+const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
@@ -251,10 +272,46 @@ fn mouseButtonDown(event: ptr): bool {
   return loadByte(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
 }
 
+// SDL3 reports wheel motion as floats: positive `y` is away from the user.
+fn wheelX(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_X_OFFSET);
+}
+
+fn wheelY(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_Y_OFFSET);
+}
+
+fn wheelMouseX(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_MOUSE_X_OFFSET);
+}
+
+fn wheelMouseY(event: ptr): float {
+  return loadF32(event, SDL_EVENT_WHEEL_MOUSE_Y_OFFSET);
+}
+
+// `SDL_TextInputEvent.text` is a pointer to a NUL-terminated UTF-8 string in
+// the union at the same offset as the button fields. `cstrAt` dereferences the
+// pointer field; a plain `cstr` would read the pointer bytes as text.
+fn textInput(event: ptr): string {
+  return cstrAt(event, SDL_EVENT_TEXT_OFFSET);
+}
+
 // Thin wrappers that keep the call sites readable and convert the integer
 // coordinates a UI works with to the floats SDL3 expects.
 fn initVideo(): bool {
   return SDL_Init(SDL_INIT_VIDEO);
+}
+
+fn startTextInput(window: ptr): bool {
+  return SDL_StartTextInput(window);
+}
+
+fn stopTextInput(window: ptr): bool {
+  return SDL_StopTextInput(window);
+}
+
+fn shiftDown(): bool {
+  return (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
 }
 
 fn quit(): void {

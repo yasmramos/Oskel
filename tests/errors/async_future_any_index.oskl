@@ -1,0 +1,14 @@
+// expect-exit: 70
+// The runtime tag makes a Future opaque even after an `any` erasure: indexing
+// it is the same class-instance error as indexing any other instance.
+
+async fn one(): int {
+  return 1;
+}
+
+async fn main(): void {
+  let erased: any = one();
+  print(erased["state"]);
+}
+
+main();

@@ -1724,6 +1724,18 @@ void registerBuiltins(Runtime& in) {
     if (args[0].isNil()) in.fail("unexpected nil (non-null assertion '!!' failed)");
     return args[0];
   });
+  // Private helper the class desugaring calls to attach a class identity and
+  // its method table to the instance map (PHASE 12). Methods live outside
+  // `entries`, so iteration, `len` and printing see fields only.
+  in.addNative("$setClass", [](Runtime& in, Args args) -> Value {
+    need(in, "$setClass", args, 3);
+    if (!args[0].isMap()) in.fail("$setClass() expects a map instance");
+    if (!args[1].isStr()) in.fail("$setClass() expects a class name string");
+    if (!args[2].isMap()) in.fail("$setClass() expects a method map");
+    args[0].map().className = args[1].asStr();
+    args[0].map().methods = args[2].mapPtr();
+    return Value();
+  });
 
   // Private helper for slice literals (`obj[start:end:step]`). A nil bound
   // means "from the start" / "to the end"; a negative bound counts from the
@@ -1847,6 +1859,31 @@ void registerBuiltins(Runtime& in) {
       return Value(std::string(bytes.begin(), end));
     }
     return Value(std::string(bytes.begin(), bytes.end()));
+  });
+
+  // Reads a C pointer stored at `offset` inside a `cstring`/`buffer` and copies
+  // the NUL-terminated text it points at. This is how an event union exposes a
+  // `const char *` field (`SDL_TextInputEvent.text`) to the development engine;
+  // the AOT backend lowers the same builtin to a raw load plus `strNew`.
+  in.addNative("cstrAt", [](Runtime& in, Args args) -> Value {
+    need(in, "cstrAt", args, 2);
+    PtrObj& pointer = wantPtr(in, "cstrAt", args[0], "buffer");
+    int64_t offset = wantInt(in, "cstrAt", args[1], "offset");
+    if (pointer.kind == PtrKind::Void) {
+      in.fail("cstrAt() needs a cstring or buffer");
+    }
+    if (offset < 0 || static_cast<std::size_t>(offset) + 8 > pointer.bytes.size()) {
+      in.fail("cstrAt() offset " + std::to_string(offset) + " is out of range");
+    }
+    std::uint64_t address = 0;
+    for (int i = 0; i < 8; ++i) {
+      address |= static_cast<std::uint64_t>(static_cast<unsigned char>(pointer.bytes[offset + i]))
+                 << (8 * i);
+    }
+    if (address == 0) {
+      return Value(std::string());
+    }
+    return Value(std::string(reinterpret_cast<const char*>(address)));
   });
 
   // Number of bytes a handle owns: a `cstring` counts up to (not including) the

@@ -1,0 +1,39 @@
+// PHASE 11.2.2/11.2.3 VM/AOT/WASM parity: the scheduler and the splitter are
+// ordinary Oskel over maps and arrays, so all three engines must produce the
+// same order. A `yield` requeues the current task, so the two bodies interleave.
+var log: array = [];
+
+fn note(text: string): void {
+  log.push(text);
+}
+
+async fn task(id: int): int {
+  note("start " + str(id));
+  yield();
+  note("end " + str(id));
+  return id * 10;
+}
+
+async fn main(): void {
+  let a = spawn task(1);
+  let b = spawn task(2);
+  note("spawned");
+  assertEq(await a, 10);
+  note("a");
+  assertEq(await b, 20);
+  note("b");
+  let c = task(3);
+  assertEq(await c, 30);
+  assertEq(await c, 30);
+  // The runtime tag survives an `any` erasure; the private fields are not
+  // reachable through the ordinary member path.
+  let erased: any = c;
+  assertEq(type(erased), "Future");
+  assertEq(erased.state, nil);
+  for line in log {
+    print(line);
+  }
+  print("async scheduler native ok");
+}
+
+main();

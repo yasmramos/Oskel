@@ -10,9 +10,10 @@ needs is the `oskel` binary, and only for diagnostics.
 
 ## What it highlights
 
-- Keywords: `let`, `var`, `const`, `fn`, `struct`, `class`, `native`, `extern`,
-  `import`, `if`, `else`, `while`, `do`, `for`, `in`, `switch`, `case`,
-  `default`, `try`, `catch`, `defer`, `break`, `continue`, `return`.
+- Keywords: `let`, `var`, `const`, `fn`, `struct`, `class`, `extends`, `super`,
+  `interface`, `trait`, `implements`, `native`, `extern`, `import`, `if`, `else`,
+  `while`, `do`, `for`, `in`, `switch`, `case`, `default`, `try`, `catch`,
+  `defer`, `break`, `continue`, `return`.
 - Constants: `true`, `false`, `nil`.
 - Types: the primitive and FFI vocabulary (`int`, `float`, `double`, `string`,
   `bool`, `array`, `map`, `error`, `range`, `void`, `any`, `ptr`, `cstring`,
@@ -132,7 +133,7 @@ Extension Development Host.
 npm install -g @vscode/vsce
 cd editors/vscode
 vsce package
-code --install-extension oskel-0.2.0.vsix
+code --install-extension oskel-0.4.0.vsix
 ```
 
 ## Files

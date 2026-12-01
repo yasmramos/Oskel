@@ -12,9 +12,9 @@ architecture rules and the development phases.
 |-------|-------|
 | **Name** | Oskel |
 | **Extension** | `.oskl` |
-| **Philosophy** | Simple like Python, structured like Java, fast like Lua, safe like Kotlin |
+| **Philosophy** | Simple like Python, fast like Lua, compiles to native, no runtime to install |
 | **Implementation** | C++17 (standard library only; no host FFI library) |
-| **Initial platform** | Linux x86-64 (musl static), then Windows/macOS |
+| **Platforms** | Linux x86-64, Windows x64, macOS x86-64 (hosted), bare metal x86-64 and WebAssembly |
 | **Architecture** | Register-based bytecode + VM (dev engine) + AOT backend (production) |
 | **Niche** | Desktop apps, CLI, UI (not systems, not backend, not data science) |
 
@@ -32,12 +32,12 @@ those are not priorities.
 ```
 
 The VM is a development tool (REPL, fast iteration, differential testing).
-oskelc produces a self-contained native binary (musl static by default,
-no runtime to install); end users never install Oskel or any runtime.
+oskelc produces a self-contained native binary (freestanding by default:
+no libc and no runtime to install, or hosted when FFI/UI needs the host); end users never install Oskel or any runtime.
 
 The bytecode is designed from day one to be compiled to native. It is
-low-level (40 opcodes, 1:1 or 1:2 lowering to x86-64) so the AOT backend can
-generate efficient native code. Do NOT repeat Java's mistake (high-level
+low-level (39 active opcodes under a hard ceiling of 40, 1:1 or 1:2 lowering to
+x86-64) so the AOT backend can generate efficient native code. Do NOT repeat Java's mistake (high-level
 bytecode that later turns out to be impossible to compile efficiently).
 
 ### Modules and responsibilities
@@ -50,6 +50,7 @@ bytecode that later turns out to be impossible to compile efficiently).
 | `frontend/lexer.cpp` | source text | `Token[]` | ✅ |
 | `frontend/parser.cpp` | `Token[]` | `Node*` (AST) | ✅ |
 | `frontend/bytecode.cpp` | `Bytecode` | basic operations | ✅ |
+| `frontend/bytecode_io.cpp` | `Bytecode*` | `.oskc` reader/writer | ✅ PHASE 6i |
 | `frontend/compiler.cpp` | `Node*` | `Bytecode*` | ✅ |
 | `frontend/module_resolver.cpp` | dotted module path | source file path | ✅ |
 | `frontend/diagnostic.cpp` | `CompileError`, `Warning`, `RuntimeError` | stderr output | ✅ |
@@ -62,11 +63,17 @@ bytecode that later turns out to be impossible to compile efficiently).
 | `frontend/native/pe.cpp` | text + rdata | static PE32+ bytes (imports) | ✅ PHASE 7e |
 | `frontend/native/arena.cpp` | block + size | aligned allocations | ✅ PHASE 7c.0 |
 | `frontend/native/platform_freestanding.cpp` | `Platform` ops | direct Linux syscalls | ✅ PHASE 7c.0 |
-| `frontend/native/entry.cpp` | program entry label | `_start`/entry + prelude (Linux syscalls, Windows kernel32) | ✅ PHASE 7c.0/7e |
+| `frontend/native/entry.cpp` | program entry label | `_start`/entry + prelude (Linux syscalls, Windows kernel32, hosted libc, Mach-O) | ✅ PHASE 7c.0/7e |
+| `frontend/native/link.cpp` | relocatable objects | own ELF executable / `-r` relocatable | ✅ PHASE 10.1/10.2 |
+| `frontend/native/pe_link.cpp` | COFF objects / archives | own PE32+ executable / `-r` COFF | ✅ PHASE 10.3a/10.3b |
+| `frontend/native/macho.cpp` | Mach-O object | hosted Mach-O executable | ✅ PHASE 10.3d |
+| `frontend/native/object.cpp` | target container | ELF/Mach-O/COFF relocatable object | ✅ PHASE 7f.4/10.2 |
+| `frontend/native/wasm.cpp` | bytecode | WebAssembly module | ✅ PHASE 9 |
+| `frontend/native/mathlib.cpp`, `parse_float.cpp` | math and float parsing | machine-code helpers | ✅ PHASE 7 |
 | `frontend/native/bare_metal.cpp` | code + entry | multiboot ELF32/i386 kernel (bare-metal prelude + trampoline) | ✅ PHASE 7g |
 | `runtime/vm.cpp` | `Bytecode*` | execution | ✅ |
 | `runtime/builtins.cpp` / `runtime/ops.cpp` | native builtins, shared operators | runtime library | ✅ |
-| `runtime/ffi.cpp` | `extern "C"` declarations | marshalling natives | ✅ PHASE 6.6 |
+| `runtime/ffi.cpp`, `runtime/ffi_trampoline.cpp` | `extern "C"` declarations | marshalling natives and x86-64 stubs | ✅ PHASE 6.6/7f |
 | `runtime/jit/jit.cpp` | integer leaf proto | native x86-64 (dev engine only) | 🔶 slices 1-4 |
 | `main.cpp` | CLI | full pipeline | ✅ (VM as dev engine, PHASE 4) |
 | `oskelc.cpp` | CLI | full pipeline, AOT only | ✅ (host compiler, no VM) |
@@ -92,30 +99,51 @@ The binaries:
   project's own `native/codegen.h` emitter, not AsmJIT).
 - `oskelc` host compiler (`oskelc file.oskl -o app`). Links core + front end
   alone, so the shipped compiler carries no VM, no JIT and no builtins. Reads
-  sources and writes the ELF with the project's own `native/codegen.cpp` and
-  `native/elf.cpp` (no AsmJIT, no ELFIO).
+  sources and writes the target's container (ELF, PE, hosted Mach-O or WASM)
+  with the project's own `native/codegen.cpp` and container writers (no AsmJIT,
+  no ELFIO).
+- `oskelld` standalone linker (PHASE 10). It links the relocatable objects
+  `--emit-object` writes and shares the one implementation with
+  `oskel build --linker own` and `oskelc --linker own`.
 - `oskel build` is a thin alias: both commands call `runBuildCommand` in
   `src/frontend/cli.cpp`, so their flags, defaults, diagnostics and exit codes
   cannot drift. `oskelc` is the same AOT pipeline with a shorter command line.
 
-`oskelc` has no bytecode serializer yet, so `-c` (`.oskc`) and `-pkg`
-(`.oskpkg`) are refused by name with exit 64 instead of being read as a typo.
-Those are the documented next steps for the compiler, not implemented features.
+`oskelc -c` writes a portable `.oskc` image (`frontend/bytecode_io.cpp`), and
+`oskelc app.oskc -o app` lowers it. `-pkg` (`.oskpkg`) is still refused by name
+with exit 64 instead of being read as a typo; the package format is planned.
 
-A third, standalone binary ships alongside them: `bindgen`, the C binding
+A fourth, standalone binary ships alongside them: `bindgen`, the C binding
 generator (`docs/bindgen.md`). It reads a C header and writes an Oskel
 `extern "C"` module. It is a pure text transformation, so it does not link
 `oskel_lib` (or the runtime, the compiler, the VM or a host FFI library): its sources live
 under `tools/`, outside the three `src/` globs that build the engine, so it can
 be built and shipped on its own.
 
-A fourth standalone binary is `oskelp`, the project and package manager
+A fifth standalone binary is `oskelp`, the project and package manager
 (`docs/oskelp.md`). Like `bindgen` it lives under `tools/` and links no engine
 code; it drives `oskel`/`oskelc` as child processes. It owns the manifest
 (`oskel.toml`), the lockfile, path-dependency resolution and the
-`new`/`build`/`run`/`check`/`test` workflow. The only compiler-side hook is
-`OSKEL_MODULE_ROOT`: `resolverFor` honours it so a package's `src/` is the
-module root, and both engines resolve imports identically.
+`new`/`build`/`run`/`check`/`test` workflow. The compiler-side hooks are
+`OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`: `resolverFor` honours them so a
+package's `src/` is the module root and its materialised dependencies are
+reachable, and both engines resolve imports identically.
+
+A sixth binary is `oskelint`, the linter (`docs/oskelint.md`). It lives under
+`tools/` too, but unlike the other two it links `oskel_lib`: its first rule
+(`builtin-shadow`) asks the engine which names `registerBuiltins` installs, so
+the rule cannot drift from the standard library. It never runs a program, so the
+boundary rule below is untouched and `nm build/oskel | grep oskelint` stays
+empty.
+
+Shadowing a builtin is a deliberate language rule, not a gap: a builtin is an
+ordinary global, so any declaration of the same name (`let`, `var`, `const`,
+`fn`, an import, an `extern "C"` or `native fn` name) replaces it for its scope,
+in both engines. The standard library relies on it, and
+`tests/native_build_builtin_shadow.oskl` and its `_error` fixture pin the
+behavior. The compiler therefore never rejects a collision; the `builtin-shadow`
+lint rule is the single place that reports one, including the name an `extern`
+block declares.
 
 Boundary rule: no source in `src/frontend/` may include `vm.h`, `jit/jit.h`,
 `builtins.h`, `ops.h`, `ffi_marshal.h` or a host FFI library, and `src/frontend/compiler.*`
@@ -552,6 +580,29 @@ previous one.
   so the VM, `oskel build` and WebAssembly agree. No new runtime type, opcode
   or builtin. See `docs/language.md` §12.17, `tests/67_std_bytes.oskl` and the
   AOT/WASM fixture `tests/native_build_bytes.oskl`.
+- **Standard library: `std.decimal`** — **done**: Java-style arbitrary-precision
+  `BigDecimal` as a pure-Oskel class. An arbitrary-precision signed unscaled
+  integer plus an `int` scale gives exact `add`/`subtract`/`multiply`, exact
+  terminating `divide`, `divide(divisor, scale, mode)` with the Java rounding
+  modes, `setScale`, `compareTo`, scale-sensitive `equals`,
+  `stripTrailingZeros`, `pow` and the conversion methods. The class module is
+  `std.decimal.BigDecimal`; the facade exposes `decimal(value)`. No runtime
+  type, opcode or builtin is added, so the VM, `oskel build` and WebAssembly
+  agree exactly. See `docs/language.md` §12.18, `tests/68_std_decimal.oskl`
+  and the AOT/WASM fixture `tests/native_build_decimal.oskl`.
+- **Standard library: application modules** — **done**: seven pure-Oskel
+  modules over the portable primitive surface. `std.hash` (SHA-256, SHA-1,
+  HMAC-SHA256, CRC-32 and `constantTimeEqual`), `std.uuid` (v4 and v5, the
+  accepted input forms and the namespace constants), `std.url` (RFC 3986
+  parsing, relative resolution, percent codecs and query strings), `std.cli`
+  (flags, typed options, lists, positionals, clusters and help), `std.log`
+  (levels, fields, child loggers and a pluggable sink), `std.semver` (SemVer
+  2.0.0 precedence and npm-style ranges) and `std.terminal` (SGR/OSC 8
+  styling, stripping and visible length). No new runtime type, opcode or
+  builtin is added; each module has a VM test and an AOT/WASM fixture. See
+  `docs/language.md` §12.20-§12.26, `tests/73_std_hash.oskl` through
+  `tests/79_std_terminal.oskl` and the matching
+  `tests/native_build_<module>.oskl` fixture.
 - **Standard library: `std.io`** — **done**: in-memory text streams built on
   classes. `StringReader` walks a string by code point (`readLine`, `read`,
   `readChar`, `readToken`, `readWhile`, `lines`, ...); `StringWriter`
@@ -568,6 +619,19 @@ previous one.
   are maps with closures, so the VM, the AOT backend and WebAssembly agree. See
   `docs/language.md` §12.14/§18, `tests/62_std_io.oskl` and the AOT/WASM
   fixture `tests/native_build_io.oskl`.
+- **Standard library: `std.csv`** — **done**: RFC 4180 comma-separated values
+  as ordinary arrays of field strings, so no new runtime type, opcode or
+  builtin is added. `parse`/`parseWith` read records (quoted fields, doubled
+  quotes, embedded delimiters and newlines, `\r\n`/`\n`/`\r` separators),
+  `stringify`/`stringifyWith` write them back with the quoting a round trip
+  needs, `tryParse`/`tryParseWith`/`isValid` expose malformed input as a value
+  instead of an abort, and `toMaps`/`fromMaps` treat the first record as a
+  header and convert between rows and maps. The reader rejects a character
+  after a closing quote instead of silently accepting `"a"b`. The module is
+  pure Oskel over the portable primitive surface and assembles its output with
+  `std.io.StringWriter`, so the VM, `oskel build` and WebAssembly agree byte
+  for byte. See `docs/language.md` §12.19, `tests/72_std_csv.oskl` and the
+  AOT/WASM fixture `tests/native_build_csv.oskl`.
 
 ### PHASE 6.6 — FFI with C (1.0)
 
@@ -582,6 +646,10 @@ previous one.
   engine without the x86-64 stub still accepts, for `oskel build`, every shape
   the backend marshals itself.
 - Support for ints, floats, strings, structs, callbacks.
+- **Out-of-scope C shapes.** `long double`, `__int128`, an array by value (it
+  decays to a pointer at the ABI, so `ptr` spells it), a union and a bitfield
+  have no Oskel spelling; `docs/language.md` §4.6 records the reasons. A nested
+  callback and a struct parameter inside a callback are also out of scope.
 - **FFI type vocabulary (done)** — the type names needed to *spell* a C
   signature: `ptr` (`void *`), `cstring` (`const char *`), the fixed-width
   integers (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `uint` and
@@ -642,15 +710,15 @@ previous one.
   whose members land in `rax`/`rdx`/`xmm0`/`xmm1` and rebuilt as a map. A
   nested (non-scalar) field is rejected. No new opcode and no compiler-side ABI
   logic: the layout is the single source of truth in `ffi_types.h`, shared by
-  the compiler and the runtime across the §2 boundary. Struct-by-value is
-  **System V AMD64 only**: the register classification is that ABI's, and the
-  Microsoft x64 ABI (Windows) passes a struct larger than 8 bytes through a
-  hidden pointer instead. Off System V the compiler rejects the declaration
-  (`kStructByValueSupported` in `ffi_types.h`; the CMake capability
-  `OSKEL_FFI_STRUCT_BY_VALUE` skips the script test), so a Windows build fails
-  cleanly at compile time instead of crashing at the call. Scalars stay portable
-  because the call is a typed function pointer. See `docs/language.md` §4.6 and
-  `tests/31_ffi_struct.oskl`.
+  the compiler and the runtime across the §2 boundary. Struct-by-value crosses
+  both x86-64 ABIs: System V flattens up to two eightbytes into the registers it
+  assigns, while Microsoft x64 passes a 1/2/4/8-byte aggregate in one integer
+  register and every other size by reference with a hidden `sret` return
+  (`kStructByValueSupported` in `ffi_types.h`; `OSKEL_FFI_STRUCT_BY_VALUE` in
+  CMake gates the script test). A non-x86-64 host rejects the declaration, so it
+  fails cleanly at compile time instead of crashing at the call. Scalars stay
+  portable because the call is a typed function pointer. See
+  `docs/language.md` §4.6 and `tests/31_ffi_struct.oskl`.
 - **Class-MEMORY structs by value (done, PHASE 7f.7)** — a struct larger than
   two eightbytes (more than 16 bytes) is class MEMORY: it travels in the
   outgoing stack-argument area and is returned through a hidden `sret` buffer the
@@ -788,6 +856,21 @@ Slices, each independently shippable:
   `Compiler::warnings()`), and the CLI prints them to stderr while the program
   still runs. Tested by `tests/35_must_use.oskl`, the `unknown_attribute` and
   `attribute_before_let` error cases and `testMustUse` in `compiler_test.cpp`.
+- **6.7.6 user-defined annotations (done)** — `@interface Name { field: type =
+  default; ... }` declares an annotation; `@Name(field = value, ...)` before a
+  top-level `fn`/`async fn`/`native fn`/`struct`/`class`/`enum` attaches it.
+  `@interface` reuses the `interface` keyword of PHASE 12.1 after the `@`, so
+  no lexer token is added. The parser pre-scans annotation names (a use may
+  precede its declaration), parses the declaration into `AnnotationDeclStmt`
+  and stores it in `annotationDecls_`, then validates every use after
+  `resolveTopLevelConsts` so a value may name a top-level `const` or an enum
+  member. Uses ride on the declaration node
+  (`FnDeclStmt`/`StructDeclStmt`/`EnumDeclStmt.annotations`, and the desugared
+  class constructor). No opcode, compiler, VM or AOT change: the declaration
+  and its uses emit nothing, so the bytecode is identical with and without
+  them. `@MustUse` keeps its built-in flag; `MustUse` is reserved as an
+  annotation name. Tested by `tests/83_annotations.oskl` and `testAnnotations`
+  in `compiler_test.cpp`.
 
 ### PHASE 6.8 — `class` (sugar over the map-plus-closures idiom) ✅
 
@@ -831,12 +914,15 @@ Design decisions, all enforced by the parser:
   class name is a value of type `function`.
 - **Explicit `self`.** A method reaches its receiver through `self`; the name is
   reserved inside a class body (a field, a method or a parameter may not use it).
-- **No inheritance.** There is no `extends`, no `super` and no base class;
-  composition is how one class reuses another.
+- **Inheritance is opt-in.** A class may extend one parent with `extends` and
+  reach it with `super` (PHASE 12.3); without `extends` a class is a flat shape
+  and composition is how one class reuses another. Multiple inheritance is not
+  supported; a class may implement several interfaces.
 - **`init` is optional** and defines the constructor's parameters. A variadic
   `init` is rejected (the constructor forwards its arguments one by one). Without
-  `init` the constructor takes no arguments and the fields keep their initial
-  `nil`.
+  `init` (and no parent `init`) the constructor takes no arguments and the
+  fields keep their initial `nil`; a child without `init` inherits the nearest
+  parent `init` (PHASE 12.3).
 - **A class name is a valid type annotation.** `classNames_` is pre-scanned in
   `parseProgram` (like `structNames_`) so an annotation written before the
   declaration is accepted, and the compiler records the name of every desugared
@@ -910,7 +996,71 @@ Tested by `tests/58_classes.oskl` (VM), the `tests/errors/class_*.oskl` cases
 fixture, registered as `oskel.build_binary_classes`, which asserts the native
 binary prints byte for byte what the VM prints).
 
-### PHASE 7 — Bytecode → native backend (AOT, freestanding) 🔶 in progress
+### PHASE 6.9 — `enum` (compile-time integer constants) ✅
+- `enum Name { A, B = 5, C }` declares a scoped set of integer constants. The
+  declaration is **compile-time metadata**: it emits no bytecode, adds no
+  opcode and needs no VM or AOT change. Each member is folded by the parser to
+  an `int64_t`, and a use compiles to a `LOADK` of that value.
+- **Numbering** starts at `0` and continues from the previous member. An
+  explicit `= <constant>` restarts the sequence; the next member follows it.
+  The value is folded by the parser's `foldConstant`, so it may be an integer
+  literal, a unary/binary constant expression, an earlier top-level `const`, or an
+  earlier member (`B = A + 1`). A float, a string, a call or a cycle is
+  rejected. Auto-numbering past `INT64_MAX` is an error, never a wrap-around.
+- **Member access** is `Color.RED`. The compiler records the enum's members
+  (`enumMembers_`) and resolves the qualified form to a constant; an unknown
+  member is a compile error that names the enum and the member. The value is an
+  ordinary `int` at run time, so `Color.RED + 1`, `int(Color.RED)` and
+  comparisons work.
+- **Bare members** are accepted in two places: a `case` label (`case RED: { ... }`)
+  and a constant initializer (`const X = RED;`). Anywhere else the qualified
+  form is required, because a bare member is not a runtime binding. A bare
+  member is allowed only when exactly one enum declares it; otherwise the
+  compiler reports the ambiguity and names the qualified choices. A declared
+  binding (`let`, `var`, `const`, `fn`, an import) of the same name shadows the
+  member, and a mutable binding in a `case` label is rejected as before.
+- **The enum name is a namespace**, not a value binding: `let Color = ...`,
+  `fn Color()`, a parameter named `Color`, a `struct`/`class` named `Color`, and
+  an import that would bind `Color` are all rejected. A member name may repeat
+  across enums (`Color.RED` and `Shape.RED`); only the bare form is ambiguous.
+- **`enum` is a type annotation.** `let c: Color = Color.RED;` is checked, and
+  `Color` is assignable only to `Color` (or to `any`/an untyped slot). Mixing
+  two enums, or an enum and an `int`, is rejected with a message that points at
+  `int(...)` for an explicit conversion; a nullable `Color?` accepts `nil` and
+  a `Color` value, and a `Color?` does not fit a non-nullable slot.
+- **Scope**: `enum` is top-level only, like `struct` and `class`. A module
+  **exports** its own enums as compile-time metadata, not as a value in its
+  module table. An importer names one with a qualified path (`geom.Color`), a
+  selective import (`import { Color } from geom;`) or a wildcard import
+  (`import geom.*;`); a dotted path also exposes its short last segment, and a
+  `switch` over the imported enum is exhaustive against its members. An
+  imported enum is not a value: `geom.Color` alone is an error.
+- **Imports**: the parser pre-scans imports (`prescanImportedEnums`) and the
+  compiler registers the imported enums before hoisting
+  (`registerImportedEnums`), both through a resolver-backed, cached
+  `EnumScanner`. The compiler reads a module's enum metadata without loading
+  it, so a module imported only for its enum still runs at its `import`
+  statement and the chunk that names the module binds its `$module$...` global.
+  `importModule` carries a module's own declarations in `ImportedModule::enums`;
+  an enum the module imported is not re-exported.
+- The parser pre-scans enum names (`enumNames_`) so an annotation, a qualified
+  access or a `case` label may appear before the declaration; the compiler
+  pre-registers the members (`registerEnumDecls`) before hoisting functions, so
+  a hoisted function that reads `Color.RED` sees them. The REPL seeds the
+  parser with the session's enum names and folded values, and `:clear` forgets
+  them.
+- Tested by `tests/62_enum.oskl` (VM and the `oskel.build_binary_enum` AOT
+  parity fixture, which also runs on WASM), the cross-module fixtures
+  `tests/63_enum_switch.oskl`, `tests/63_enum_import.oskl` and
+  `tests/64_enum_wildcard.oskl` (with `tests/modules/enum_geom.oskl`; the
+  import forms also run as `oskel.build_binary_enum_import` and
+  `oskel.build_binary_enum_wildcard`), and the `tests/errors/enum_*.oskl`
+  cases (nested, duplicate, duplicate member, unknown member, non-constant,
+  float, int assignment, different enum types, member assignment, shadowing,
+  ambiguity, overflow, plus the import mismatch, unknown member and
+  non-exhaustive cases).
+
+### PHASE 7 — Bytecode → native backend (AOT) 🔶 in progress
 - New module `src/frontend/native/` + `include/native/`: lowering of every opcode to
   x86-64 following the bytecode → native lowering table of §3.
 - **Own machine-code and static ELF executable emitter** (~500-1000 lines:
@@ -1273,7 +1423,8 @@ binary prints byte for byte what the VM prints).
       through `emitMapListMethod` + `emitArrayAlloc`: `keys` yields the key
       strings, `values` the value slots and `entries` a two-element `[key,
       value]` array per entry. `has`/`get`/`delete` share a one-string-key
-      preamble (`emitMapKeyQueryMethod`) and a linear `mapFind`; `set` upserts
+      preamble (`emitMapKeyQueryMethod`) and a `mapFind` that probes a hash
+      index when one is valid (see below); `set` upserts
       and `merge` folds another map in (last writer wins), both returning the
       receiver, and `delete`/`clear` mutate it in place. The list loop keeps its
       state in stack slots, never in r13/r14 (the allocator's cursor and end),
@@ -1285,6 +1436,20 @@ binary prints byte for byte what the VM prints).
       it, so the `.oskc` is untouched. Covered by the freestanding
       `test_map_methods` (values, mutation and the error paths) and the
       `oskel build` fixture `tests/native_build_map_methods.oskl`.
+      The AOT map keeps an insertion-ordered entries array, and `mapFind` used
+      to be a linear scan over it (BACKLOG §6 item 6), so a loop over a large
+      map was O(n²) against the VM's `unordered_map`. The header now carries a
+      fourth word pointing at a lazily built open-addressing index (FNV-1a,
+      linear probing), which `mapFind` builds on the first lookup above
+      `kMapIndexMinEntries` and every append keeps in step; `delete` and
+      `clear` drop it because the entries move. The entries stay the only
+      source of truth: the index is trusted only while its recorded count
+      matches the map's length, so a stale index costs a rebuild and never a
+      wrong answer. An array header stays 24 bytes and a map header is 32, so
+      `emitTableNew` sizes by kind -- writing the index word into an array
+      would land in the next allocation. 120k lookups over 300 keys measure
+      0.006s against 0.053s for the scan; `tests/native_build_map_index.oskl`
+      pins the parity with the VM byte for byte.
     - **7c.3h** (done) — the callback-taking and folding array methods:
       `map`, `filter`, `each`, `find`, `any`, `all`, `reduce`, `sum` and `join`.
       The first six are the first emitted helpers that call *back* into the
@@ -1390,8 +1555,8 @@ binary prints byte for byte what the VM prints).
       so it links into the freestanding binary. Covered by
       `tests/freestanding_test.cpp` (each builtin and every failure path under
       the real `_start`) and the `oskel build` fixture.
-    - **7c.5b** (done, except the VM-only builtins listed in BACKLOG §6)
-      — the remaining builtins. **7c.5b.1** (done) adds
+    - **7c.5b** (done) — the remaining builtins, including the host-backed
+      file, clock, args and raw-memory families (BACKLOG §6 item 25). **7c.5b.1** (done) adds
       the numeric conversions `int`/`float`/`double` for a numeric or boolean
       operand: `int` truncates toward zero (returning an int unchanged, a bool
       as 0/1, and a float/double after a finiteness and a `-2^63 <= x < 2^63`
@@ -1814,11 +1979,12 @@ binary prints byte for byte what the VM prints).
       before the chunk, so `args()` works there too. The extern thunk takes the
       ABI as a parameter: four integer and four SSE registers, shadow space,
       stack arguments from offset 32, and a fifth SSE value spilled to the
-      outgoing stack area. The scalar, `cstring` and `ptr` classes are supported
-      on Windows; a struct and a callback are rejected with a dedicated message
-      (the System V fixtures keep covering those), and a C variadic is lowered
-      positionally (7f.10). macOS uses System V, so it shares the existing thunk
-      unchanged. Two Windows details
+      outgoing stack area. The scalar, `cstring`, `ptr`, C variadic and struct
+      classes are supported on Windows: a struct is passed and returned by
+      reference unless it is 1/2/4/8 bytes, which travels in one integer
+      register (and `rax` on return); a callback is rejected with a dedicated
+      message, and the C variadic is lowered positionally (7f.10). macOS uses
+      System V, so it shares the existing thunk unchanged. Two Windows details
       are easy to miss: the UCRT opens stdout and stderr in text mode, so
       `oskel_init_arena` calls `_setmode(1/2, _O_BINARY)` before the first
       write -- otherwise every `\n` becomes `\r\n` and the binary disagrees
@@ -2009,6 +2175,10 @@ whether the JIT ran. There is **no** inline caching, **no** superinstruction and
 `include/native/codegen.h` emitter (the project's own, so §5.1 keeps its
 zero-external-dependency rule; AsmJIT is not required).
 
+The JIT runs on x86-64 Linux and macOS, which share the System V ABI it emits;
+on any other host (Windows, arm64) `jitCompile` returns `nullptr` and the VM
+interprets.
+
 Slice 1 (done) is the smallest useful tier: a **leaf proto over the integer
 subset**. A proto is compiled when its body only touches `nil`, `bool` and
 `int` values, has no calls, no upvalues, no globals, no collections and no
@@ -2133,8 +2303,9 @@ backend but none of its emission code:
   `tests/run_wasm.cjs` is the Node host that supplies them.
 
 Supported today (PHASE 9.1): `nil`/`bool`/`int`/`float`/`double`/`string`,
-ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, the six
-comparisons, `in`), `for`/`while`/`do`/`switch`/`break`/`continue`, globals,
+ranges, every operator (`+ - * / % ** & | ^ << >>`, unary `- ! ~`, prefix and
+postfix `++`/`--`, the six comparisons, `in`),
+`for`/`while`/`do`/`switch`/`break`/`continue`, globals,
 locals, closures and upvalues (captured locals are boxed in cells), error
 values with `message`/`code`, character indexing, arrays and maps (literals,
 indexing with negative indices, assignment/append, `length`, `for ... in`
@@ -2170,9 +2341,10 @@ because the arena never reclaims. `tests/native_build_wasm_pointers.oskl`
 covers the happy paths; the error paths stay in the AOT fixture because
 `pcall` is VM-only. The standard-library modules stay on the portable
 primitive surface: `std/json`,
-`std/datetime`, `std/collections`, `std/path` and the bound half of `std.math`
-build and agree with the VM byte for byte; the host clock is what lets
-`std/datetime` read `time()`/`clock()`.
+`std/datetime`, `std/collections`, `std/path`, `std/csv`, `std/hash`,
+`std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`, `std/terminal`
+and the bound half of `std.math` build and agree with the VM byte for byte;
+the host clock is what lets `std/datetime` read `time()`/`clock()`.
 
 Still open, and each reported rather than mis-compiled:
 
@@ -2300,11 +2472,194 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   uses it. MSVC `.lib` archives are handled by `expandCoffArchives`: the first
   and second linker members are skipped, `//` long names and `/N` references
   are resolved, and a short import object is rejected with a dedicated
-  message. `args()` via `GetCommandLineA` and the `.pdata`/`.xdata` exception
-  data remain; TLS is unsupported.
-- **10.3d (future)** — the macOS Mach-O/dyld container. It is a separate
+  message. `args()` is handled too: the generated `_start` calls
+  `msvcrt.dll`'s `__getmainargs` and passes `(argc, argv)` to the Windows
+  `main` wrapper, which moves `rcx`/`rdx` to the chunk's `rdi`/`rsi`; the
+  hosted `cl` path uses the same wrapper. A `.pdata`/`.xdata` input is rejected
+  with a dedicated message: the AOT object emits no unwind data, so the PE
+  exception directory stays zero and a C++ exception must not cross an Oskel
+  frame. A `.tls` input is rejected too; the image defines no TLS variables, so
+  the PE TLS directory stays zero. Emitting unwind data is a future container
+  feature.
+- **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
-  and the entry prelude differ.
+  and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
+  into a non-PIE `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`,
+  `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`, `LC_DYSYMTAB`
+  and `LC_DYLD_INFO_ONLY`; a call import becomes a `__stubs` entry and a
+  non-lazy `__got` bind, and `__const` is carried through. The slice takes one
+  object and supports external calls; a data import is rejected, and the `-r`
+  Mach-O link, the ad-hoc code signature and ARM64 are later. The container is
+  pinned by `link_macho_test` on every host; `oskel.build_hosted_own_macos`
+  runs on `macos-15-intel` (x86-64) and only checks the `file` type on the arm64
+  runner.
+- **The bind stream is dyld opcodes, not a byte blob.** `LC_DYLD_INFO_ONLY`'s
+  bind stream is a sequence of `BIND_OPCODE_*` instructions, and
+  `SET_SEGMENT_AND_OFFSET_ULEB` is `0x70` with the segment index in the low
+  nibble -- `0x72` for `__DATA`, given `__PAGEZERO`/`__TEXT`/`__DATA`/
+  `__LINKEDIT`. Writing `0x32` there means `SET_DYLIB_SPECIAL_IMM`, which
+  consumes no ULEB and desynchronises every following instruction. The symbol
+  names stay in the bytes either way, so a test that only searches for `_write`
+  cannot see it: `link_macho_test` walks the stream the way dyld does and
+  requires it to reach `DONE` at the exact end with one `DO_BIND` per import.
+  That runs on every host, so the container is checked where a Mach-O image
+  cannot even run.
+
+### PHASE 11 — `async` / `await` 🔶 in progress
+
+Design for the scheduler and suspension: `docs/phase11-async-design.md`.
+
+- **11.1 (done, surface only) — `async fn`, `await` and `Future`.** An `async fn` is a
+  function whose call returns a `Future`; the declared return type is the
+  payload, so `async fn f(): int` returns `Future<int>` at the type level and
+  `await f()` is an `int`. In 11.1 the body ran eagerly; 11.2.2 replaces that
+  with a pending future and a cooperative scheduler.
+- **11.2.2 (done) — pending futures, `spawn`, `yield`, ready queue.** An async
+  declaration compiles to a **factory** and a **step** proto: the factory builds
+  a pending future, stores the step closure and the arguments in a task frame,
+  enqueues the task and returns the future. `await f` drains the ready queue
+  when `f` is pending, then re-reads its state; `spawn f()` is the explicit way
+  to enqueue a call, and `yield()` drains the queue before the current body
+  continues. A script drains its queue before `HALT`, so `async fn main` runs
+  without a top-level `await`; a top-level `await` (11.2.4a) is also accepted
+  and drains the same queue. 11.2.2 bodies still ran as one eager step.
+- **11.2.3a/11.2.3b (done) — the split at `await`.** A body that can suspend
+  (`stmtContainsSuspension`) boxes every local in a one-element array, so a
+  closure created before an `await` keeps sharing the binding on all three
+  engines, and the step reserves an eight-register scratch window at the bottom.
+  The body jumps over a `pc` dispatch and starts at a known offset; `await`
+  checks the future's state inline, and the pending path spills every register
+  above the window plus the boxed locals into the task frame, publishes `pc` and
+  `awaiting`, and returns `{kind: "suspended", future: f}`. The dispatch
+  restores the registers, writes the settled value into the await's own result
+  register and jumps to the resume offset. `yield` uses the same path with
+  `{kind: "yielded"}`; `try`'s error path wraps the error in a `done` status so
+  the scheduler never reads an error as a status map. Because the state machine
+  resumes at an instruction offset rather than through a continuation closure,
+  loops, `switch`, `defer`, `try` and a ternary branch may all contain an
+  `await`; the 11.2.3a continuation-closure splitter was replaced by it.
+  `tests/71_async_suspend.oskl` pins the straight-line and `if` shapes and
+  `tests/71_async_suspend_b.oskl` the loop, `switch`, `defer`, `try`, ternary
+  and capture shapes on the VM, the AOT binary and the WASM module.
+- **Representation.** A future is an ordinary map built with the opcodes the
+  language already has: `{ "$future": true, "$state": "pending", "$value": nil,
+  "$error": nil, "$task": <task frame>, "$waiters": [], "$handled": false }`.
+  The factory fills it, the generated step returns
+  `{ kind: "done", value: <payload> }` or `{ kind: "failed", error: <error> }`,
+  and `compileMakeStatus` builds that status map. `compileAwait` reads the
+  future with `GETTABLE`/`EQ`/`JMP_IF_FALSE`/`JMP` and calls the scheduler
+  helper when the state is `"pending"`. The private `$`-prefixed names keep the
+  protocol out of the ordinary member namespace; the scheduler reaches them
+  through `__oskel_async_get`/`__oskel_async_set`, which use the map accessors.
+  The factory tags the map with `$setClass(future, "Future", {})` (11.2.5), so
+  `type(future)` is `"Future"` and indexing it fails like any class instance.
+  No opcode is added, so the VM, the AOT backend and the WASM backend share one
+  implementation by construction. The scheduler itself is ordinary Oskel
+  emitted by `compileAsyncPrelude` once per compilation session (the helpers
+  are globals): a ready array, `__oskel_async_spawn`, `__oskel_async_drain`,
+  `__oskel_async_await`, `__oskel_async_yield`, `__oskel_async_step`,
+  `__oskel_async_settle`, `__oskel_async_reject`, plus the 11.2.4b
+  `__oskel_async_finish`, `__oskel_async_awaited` and the task/rejection
+  registries. A task frame carries `pc` (the resume point), `regs` and `locals`
+  (the spill), `awaiting` (the future it suspended on), `done`, `enqueued`,
+  `running` and `waiting`. A program with no async code emits none of them, so
+  its image stays byte-for-byte identical.
+- **11.2.5b (done) — cancellation and the cooperative timer.** `cancel(f)` and
+  `f.cancel()` retire a task and report whether it was still pending;
+  `sleep(ms)` is an `async fn` that yields in a loop until `clock()` reaches
+  its deadline. Cancellation is cooperative because the scheduler is
+  single-threaded: a task is retired while it has not started or while it is
+  suspended, never while it runs. The helper takes the task out of the ready
+  queue (by `id`), out of the waiters of the future it suspended on and out of
+  the task registry, then sets `$handled` **before** settling the future with
+  `error("async task cancelled")`. That order is the contract: `await` sees the
+  value like any other payload, the waiter resumes with it, and a deliberate
+  cancellation is not reported as an unhandled rejection. `__oskel_async_step`
+  discards the status a step returns when its future is no longer `pending`, so
+  a task that cancels itself terminates. `cancel(future)` is a plain prelude
+  function; `f.cancel()` is a bound closure the factory stores in the future
+  map (written before `$setClass` tags it, because indexing a class instance is
+  a runtime error), which is what makes the method form work whatever the
+  receiver's static type is -- and why `f.cancel == f.cancel` is `true`, unlike
+  a bound array method. The opacity rule allows that one member name and keeps
+  rejecting every other member, index, slice and iteration. No opcode and no
+  backend change: the settlement reuses the state `compileAwait` already
+  understands. `sleep` burns CPU because there is no event loop; a timer that
+  does not spin needs a host hook, which is the asynchronous I/O slice.
+  `tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl` and
+  `tests/native_build_async_cancel.oskl` pin the surface on the VM, the AOT
+  binary and the WASM module.
+- **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
+  rejects indexing, slicing, iteration and member access (read or write) on a
+  `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
+  user-visible through a typed binding, a parameter or a local alias. The
+  factory also tags the map as class `Future`, so `type(f)` is `"Future"` and
+  an `any`-erased value cannot index it; its ordinary member names (`state`,
+  `value`, `error`) are absent, so they read as nil. The scheduler's private
+  accessors are the only normal path to the `$`-prefixed fields.
+- **Typing.** `Future` joins the built-in type vocabulary. A call to an async
+  function returns `Future`, so `let f: Future = f();` type-checks and
+  `let n: int = await f();` checks the payload. `await` is a parser error
+  inside any non-async function body, and a lambda does not inherit the
+  enclosing function's async context (`() => await x` is rejected): it is not an
+  `async fn`. The program or module top level is allowed (11.2.4a); the parser
+  tracks it with `functionDepth_`, so a non-async function nested in an async
+  one is rejected too.
+- **Methods and values.** An `async fn` method is a closure in the instance
+  map like any other method, so `await obj.m()` works. The method signature
+  records its asyncness and a replacement lambda must match it, or `await`
+  would read a payload instead of a future. An async function is an ordinary
+  value: `let g = f; await g()` returns the same payload. `async fn init` is
+  rejected, because the constructor is called without `await`.
+- **The seven-point checklist.**
+  - Lexer: four keywords, `async`, `await`, `spawn` and `yield`.
+  - AST: `AwaitExpr`, `SpawnExpr`, `YieldExpr`; `FnDeclStmt::isAsync`,
+    `LambdaExpr::isAsync`, `ClassMethodSig::isAsync`; `Future` in
+    `isKnownTypeName`.
+  - Parser: `async` before a top-level function, a class method or a lambda;
+    `await`/`spawn` as prefix expressions and `yield()` (or a bare `yield`) in
+    `parseUnary`, guarded by `asyncDepth_` so they cannot cross a function
+    boundary; `async init` is rejected.
+  - Bytecode: **no new opcode**. A future and a task are
+    `NEWTABLE`/`SETTABLE`; `await` is `GETTABLE`/`EQ`/`JMP_IF_FALSE`/`JMP` plus
+    the existing `CALL` to `panic` or to the scheduler helper; `spawn` and
+    `yield` are helper `CALL`s.
+  - VM: no new logic; the map operations, calls and `panic` already exist.
+  - Compiler: `asyncReturnTypes_` tracks the payload type per function;
+    `compileAsyncFunctionValue` emits the factory/step pair and
+    `compileFunctionProto(..., asyncBody=true)` wraps every return in
+    `compileMakeStatus("done", ...)`; `compileAsyncPrelude` emits the scheduler
+    once per session; `inferExprType` gives `spawn` the `Future` type and
+    unwraps an `AwaitExpr` over a direct async call; the module session snapshot
+    carries `asyncReturnTypes_`. A suspending step also boxes its locals
+    (`boxLocals_`), records each suspension point (`suspendPoints_`) and
+    `emitAsyncDispatch` restores it; `currentAsyncBody_` (not
+    `currentIsAsync_`) drives the status wrapping. 11.2.5b adds the
+    `__oskel_async_cancel`/`__oskel_async_untrack_*`/`__oskel_async_future_cancel`
+    helpers and `async fn sleep` to the prelude, stores the `cancel` closure in
+    the factory's future map, allows that one member name in the opacity check
+    and gives `f.cancel()` the `bool` type; a call to `cancel` counts as a use
+    of the scheduler in `stmtContainsAsync`.
+  - AOT/WASM: no backend change. `tests/65_async.oskl` and
+    `tests/65_async_modules.oskl` are compared with the VM byte for byte by
+    `oskel.build_binary_async*` and `oskel.build_wasm_async*`;
+    `tests/native_build_async_scheduler.oskl` adds the scheduler order, and
+    `tests/71_async_suspend.oskl`/`tests/71_async_suspend_b.oskl` add real
+    suspension, for the VM, the native binary and WASM
+    (`oskel.build_binary_async_suspend*` and
+    `oskel.build_wasm_async_suspend*`).
+- **Known limits (BACKLOG §6 item 32).** A pending `await` suspends the current
+  task and `yield()` requeues it, so the ready tasks interleave; loops,
+  `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level
+  `await` landed in 11.2.4a; there is no separate `join`, no promise chaining
+  (`then`), no async lambda and no asynchronous I/O. 11.2.4b
+  reports a deadlock when the ready queue empties with a task still waiting, and
+  reports an unhandled rejection when a future settles with an error and is
+  never awaited. 11.2.5 tags the future map as class `Future`: `type(future)` is
+  `"Future"`, indexing it is rejected on all three engines, and the ordinary
+  `state`/`value`/`error` members are absent (`cancel` is the one member a
+  future exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`;
+  asynchronous I/O, which needs a real event loop, is still open.
 
 ### Post-1.0 — UI library
 
@@ -2336,24 +2691,103 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   Input widgets (`Input`, `Checkbox`, `Slider`), real font metrics and text
   wrapping are still pending.
 
+### PHASE 12.1/12.2 — Interfaces and traits ✅
+
+`interface Name { fn method(params): ret; ... }` declares a compile-time
+contract; `trait` is a spelling alias. A class opts in with
+`class Name implements A, B { ... }`. The parser validates, once the whole
+module is parsed (so an interface may follow the class), that every listed
+interface exists and that the class provides each method with the declared
+arity and variadic shape. A missing method, a wrong arity, a variadic mismatch
+or an unknown interface is a compile error (exit 65).
+
+The declaration emits no bytecode and adds no opcode: an instance is still the
+class desugaring (a map plus closures), so the VM, the AOT backend and the WASM
+backend agree by construction. A method may carry a default body, which the
+parser injects into an implementing class that does not override it; two
+different defaults for one name are a conflict. Interfaces are not a runtime
+type: there is no `instanceof`, and polymorphism remains dynamic through the
+receiver's method table. Class inheritance itself is PHASE 12.3.
+
+Imports are compile-time metadata too (PHASE 12.2). A selective or wildcard
+import makes an interface visible by its own name, and a qualified import as
+`alias.Interface`; the parser prescans the same top-level imports it already
+prescans for enums, through a cached `Parser::InterfaceScanner`. `implements`
+therefore accepts `Shape`, `geo.Shape` or `modules.geometry.Shape`. No runtime
+binding is emitted: the compiler asks the scanner whether a selective name is
+an interface and skips its `GETTABLE`/`SETTABLE`, while still accepting it as a
+valid export. A module that imports an interface may implement it locally, but
+the interface is not re-exported to that module's consumers.
+
+Fixtures: `tests/69_interfaces.oskl`,
+`tests/69_interfaces_modules.oskl`,
+`tests/69_interfaces_modules_namespace.oskl`,
+`tests/69_interfaces_modules_qualified.oskl` and
+`tests/69_interfaces_modules_wildcard.oskl` (VM),
+`tests/native_build_interfaces.oskl` (AOT and WASM, including a class that
+implements an imported interface), `tests/errors/interface_missing_method.oskl`
+and `tests/errors/interface_arity.oskl` (rejections). See `docs/language.md`
+§4.8.2.
+
+### PHASE 12.3 — Class inheritance (`extends`/`super`) ✅
+
+A class may extend one parent: `class Dog extends Animal { ... }`. The parser
+resolves the effective shape (inherited fields, methods and `init` signature),
+generates the parent's field and method builders, and rewrites `super(...)` and
+`super.method(...)` to the parent's initializer and method table. The hierarchy
+is compile-time metadata over the same map-plus-closures desugaring, so it adds
+no opcode and behaves identically on the VM, the AOT backend and WASM.
+
+- `super(...)` runs the parent `init`; a child without `init` inherits the
+  nearest parent `init`, and a child `init` that omits `super(...)` gets an
+  implicit zero-argument call only when the parent `init` takes none. A missing
+  required call, an unknown parent and a cycle are compile errors.
+- `super.method(...)` is lexical: each class reaches the table of the parent it
+  named, even through a grandchild that overrides the same method again.
+- An override must keep the parent method's arity and async-ness. `init` may
+  change its parameter list because it defines the child's constructor.
+- A child may not redeclare a parent field, and a field may not share a name
+  with a method anywhere in the hierarchy.
+- The compiler records ancestors and interfaces, so a child instance is
+  assignable to its base class and to the interfaces its base implements.
+- An imported parent works through a selective, qualified or class-module
+  import; the scanner parses the module for its effective class shapes, and the
+  generated builders stay internal (`$` names) while remaining reachable through
+  the binding.
+
+Fixtures: `tests/84_class_inheritance.oskl` and
+`tests/84_class_inheritance_modules.oskl` (VM),
+`tests/native_build_class_inheritance.oskl` (AOT and WASM, including an imported
+parent and a class module), `tests/repl_test.cpp` (a child extends a class from
+an earlier REPL entry), and the `tests/errors/class_extends_unknown.oskl`,
+`class_inheritance_cycle.oskl`, `class_override_arity.oskl`,
+`class_override_async.oskl`, `class_missing_super_args.oskl`,
+`class_field_shadow_parent.oskl` and `class_interface_inherited_missing.oskl`
+rejections. See `docs/language.md` §4.8.1.
+
 ### Post-1.0 — Other features
 
 - **Cosmopolitan (APE)** for CLI multi-platform (optional).
-- **Interfaces/traits** (for generic code without full generics).
 - **Dynamic FFI** (`dlopen`, `dlsym`, runtime stubs with the project's own JIT).
 - **Hot reload** (1.1+).
-- **Extended stdlib**: JSON, dates, bytes, regex, networking.
+- **Extended stdlib**: regex and networking.
 - **Package manager** (`oskelp`, the Cargo-style project layer): the MVP landed
   with `oskel.toml`, `oskel.lock`, path dependencies and
-  `new`/`init`/`build`/`run`/`check`/`test`/`clean`/`tree`; a local registry,
-  `add`/`remove`/`update`/`publish` and a network registry are still pending.
+  `new`/`init`/`build`/`run`/`check`/`test`/`clean`/`tree`. The local registry,
+  `add`/`remove`/`update`/`publish`/`yank`/`outdated` and multi-member
+  workspaces landed; a network registry is still pending.
 - **Windows and macOS** (1.2+).
 - **Embedded VM** (`--embed-vm`): AOT binary + VM for plugins, hot reload.
 
 ### Future — Static with `@Dynamic` (2.0)
 
 - Static by default, `@Dynamic` for dynamic parts.
-- Type inference, monomorphization.
+- Type inference, and monomorphization of **concrete, annotated types only**:
+  the compiler specializes a call site against the types written or inferred
+  there. There are **no user-defined generics**; a generic container is
+  specialized over the concrete element type at the call site. This is the
+  single direction: `generics` stays in the "out of scope" table (§6), and 2.0
+  does not change that.
 - Requires: types (6.5), FFI (6.6), AOT (7).
 
 ### Current status
@@ -2363,23 +2797,28 @@ Phase 2: ✅ completed
 Phase 3: ✅ completed
 Phase 4: ✅ completed (VM as the dev engine: `oskel`, `oskel -e` and the REPL compile to bytecode and run on the VM; the AST interpreter and its `--ast` flag are gone)
 Phase 5: ✅ completed and tested
-Phase 6: ✅ completed (6a, 6b, 6c, 6d, 6f done)
-Phase 6.5: ✅ completed (Java-style `import`, `switch`, `defer`, type annotations/inference/nullable `T?` and nullability expressions `?.`/`??`/`!!`, `struct`, `native fn`, variadic `rest...` parameters and the `std.math` module). Post-6.5 additions: slicing syntax `obj[start:end:step]` for strings and arrays with an optional step (still one `$slice` helper call, no new opcode), the short-circuiting compound assignments `&&=`, `||=` and `??=` (existing `EQ`/`NEQ`/`JMP_IF_*`/`MOVE` opcodes, no new opcode), the post-test loop `do { ... } while (cond);` (existing `JMP`/`JMP_IF_TRUE` opcodes, no new opcode), optional parentheses in `for ... in` (`for (x in xs)`, told apart from the classic header by a `( name in` lookahead), the key/value form `for k, v in map` (a second loop variable after a comma binds the value of each pair, which `ITER` now yields directly, no new opcode and no helper call) and brace-less single-statement bodies for `if`/`else`/`while`/`for`/`for-in` (a single statement wrapped in a block, so the bytecode is unchanged). The compound bitwise assignments `&=`, `|=`, `^=`, `<<=` and `>>=` close the last gap in the assignment operators: five new tokens in the lexer, one case each in `isAssignOp` and `compoundOpCode`, and the existing `BAND`/`BOR`/`BXOR`/`SHL`/`SHR` opcodes behind the same `GET; op; SET` shape as `+=` (no new opcode, VM and AOT in the same change).
+Phase 6: ✅ completed (6a-6f done)
+Phase 6.5: ✅ completed (Java-style `import`, `switch`, `defer`, type annotations/inference/nullable `T?` and nullability expressions `?.`/`??`/`!!`, `struct`, `native fn`, variadic `rest...` parameters and the `std.math` module). Post-6.5 additions: slicing syntax `obj[start:end:step]` for strings and arrays with an optional step (still one `$slice` helper call, no new opcode), the short-circuiting compound assignments `&&=`, `||=` and `??=` (existing `EQ`/`NEQ`/`JMP_IF_*`/`MOVE` opcodes, no new opcode), the post-test loop `do { ... } while (cond);` (existing `JMP`/`JMP_IF_TRUE` opcodes, no new opcode), optional parentheses in `for ... in` (`for (x in xs)`, told apart from the classic header by a `( name in` lookahead), the key/value form `for k, v in map` (a second loop variable after a comma binds the value of each pair, which `ITER` now yields directly, no new opcode and no helper call) and brace-less single-statement bodies for `if`/`else`/`while`/`for`/`for-in` (a single statement wrapped in a block, so the bytecode is unchanged). The compound bitwise assignments `&=`, `|=`, `^=`, `<<=` and `>>=` close the last gap in the assignment operators: five new tokens in the lexer, one case each in `isAssignOp` and `compoundOpCode`, and the existing `BAND`/`BOR`/`BXOR`/`SHL`/`SHR` opcodes behind the same `GET; op; SET` shape as `+=` (no new opcode, VM and AOT in the same change). Prefix and postfix `++`/`--` use the same `GET; ADD/SUB; SET` shape, yield the old value for the postfix form and the new one for the prefix form, and add only the two lexer tokens plus the parser, AST and compiler update form.
 Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalling, pointers, structs by value and callbacks)
-Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E` and 6.7.5 `@MustUse` done)
-Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no inheritance, no new opcode, and identical on the VM and the AOT backend)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr` surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E`, 6.7.5 `@MustUse` and 6.7.6 user-defined annotations done)
+Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no new opcode, and identical on the VM and the AOT backend; single inheritance landed in PHASE 12.3)
+Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
+Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
+Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
+Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
-Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF and `.lib` done, `args` pending, and 10.3d Mach-O pending)
-Phase 11: 🔶 in progress (11.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v2 round trip; 32-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
-Post-1.0: 🔶 package manager MVP (`oskelp`) landed; UI, Cosmopolitan, registry, VM embedded pending
+Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 32-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
+Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
+
 2.0: ⬜ future (static with `@Dynamic`)
 
-Bugs are tracked in the git history and the regression tests; there is no
-separate bug log file.
+Bugs are tracked in the git history and the regression tests. `docs/BACKLOG.md`
+lists the open work and keeps a compact closed-item index for reference.
 
-Distribution model: musl static by default (self-contained, no runtime).
-Optional: newlib (bare-metal), freestanding (no libc).
+Distribution model: freestanding ELF/PE by default (self-contained, no
+runtime to install); a hosted build links the host C library. Optional:
+newlib (bare metal), WebAssembly (no host C ABI).
 
 VM = dev engine only. The AST interpreter was retired at the 6f parity gate
 and is no longer in the tree.
@@ -2410,6 +2849,11 @@ and is no longer in the tree.
 7. **Every new `.cpp`** has its `.h` in `include/`.
 8. **No mutable global variables** except the VM's globals table.
 9. **Build with**: `g++ -std=c++17 -Wall -Wextra -O2`.
+    Format C++ with the committed `.clang-format` (Google style, 100
+    columns). CI (`.github/workflows/format.yml`) checks only the lines a pull
+    request changes, so the tree is not reformatted in one go; run
+    `git clang-format <base-branch>` before pushing, with the clang-format
+    version pinned in that workflow.
 10. **Reference cycles**: values are reference counted and `gc.cpp` reclaims
     the cycles counting cannot. Anything that can own a `Value` and be
     reachable from itself is a `GcNode`, and its `visit` operation must report
@@ -2434,7 +2878,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| `async`/`await`, generics, full pattern matching, generators, transactions | Out of scope |
+| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics and the PHASE 11.2.5 runtime `Future` tag; cancellation and async timers/I/O remain optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static
@@ -2460,9 +2904,9 @@ none of them.**
 
 ---
 
-### PHASE 11 — Inline assembly (`asm fn`) 🔶 in progress
+### PHASE 13 — Inline assembly (`asm fn`) 🔶 in progress
 
-Oskel has no `asm` statement and no macros. PHASE 11 adds the Rust-style
+Oskel has no `asm` statement and no macros. PHASE 13 adds the Rust-style
 declaration without the macro layer: `asm fn name(params): ret { ... }` at
 module level, beside `native fn` and `extern "C"`. It is a native binding whose
 body is a list of target-neutral instructions; the parser keeps them as
@@ -2470,7 +2914,7 @@ mnemonics, registers, immediates and `[base+disp]` operands, and the x86-64 AOT
 backend is the only consumer that turns them into machine code. The VM and
 WebAssembly never execute a body.
 
-- **11.1 (done) — the declaration and the x86-64 assembler.** The lexer has an
+- **13.1 (done) — the declaration and the x86-64 assembler.** The lexer has an
   `asm` keyword, `AsmStmt` carries the signature and the instruction list, and
   the parser accepts the same `(name: type, ...): ret` signature as `fn`.
   `Compiler::compileAsmSignature` records the function in `nativeSigs_` and in
@@ -2529,46 +2973,64 @@ the ones where the x86-64 backend does not execute.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` |
 
-**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.1.0**:
+**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.4.0**:
+
+```text
 myapp.oskpkg
 ├── META-INF/MANIFEST.MF
 ├── bin/main.oskc
 ├── lib/mylib.osklib
 ├── resources/icon.png
 └── README.md
+```
 
+**`.oskc` format** (binary) — **implemented** (PHASE 6i). The reader and writer
+live in `include/bytecode_io.h` and `src/frontend/bytecode_io.cpp`; that header
+is the single source of truth for the layout. The commands are:
 
-**`.oskc` format** (binary) — **planned; not implemented in 0.1.0**. The compiler
-holds a `Bytecode` in memory and the AOT backend lowers it directly; nothing
-serializes it to disk yet, and no command writes or reads a `.oskc` file. The
-layout below is the target format, not the current behaviour:
-+--------+--------+--------+--------+
-| 'J' | 'O' | 'L' | 'C' | magic
-+--------+--------+--------+--------+
-| version (u32) |
-+--------+--------+--------+--------+
-| flags (u32) |
-+--------+--------+--------+--------+
-| name_len (u32) + name |
-+--------+--------+--------+--------+
-| numParams, numRegisters, numLocals|
-+--------+--------+--------+--------+
-| code_size + code |
-+--------+--------+--------+--------+
-| constants_size + constants |
-+--------+--------+--------+--------+
-| children_size + children |
-+--------+--------+--------+--------+
-| upvalues_size + upvalues |
-+--------+--------+--------+--------+
-| checksum (u32) |
-+--------+--------+--------+--------+
+```sh
+oskelc -c app.oskl -o app.oskc    # compile source to an image
+oskel app.oskc                    # run the image on the VM
+oskelc app.oskc -o app            # lower the image to a native binary
+oskel build app.oskc -o app       # the same, through the alias
+```
 
+A `.oskc` is the same `Bytecode` tree the compiler builds in memory, with every
+field written explicitly little-endian (no `memcpy` of a C++ struct and no
+`sizeof`), so a file written on x86-64 reads on arm64. The fixed 20-byte header
+is:
 
-**Bytecode verification** (on `.oskc` load) — **planned; not implemented in
-0.1.0** (there is no `.oskc` loader yet):
-- **Level 1 (structural)**: mandatory. Magic, version, ranges, valid opcodes,
-  operands in range, checksum.
-- **Level 2 (semantic)**: optional. Jumps to valid instructions, registers
-  initialized.
+| Offset | Size | Field |
+|--------|------|-------|
+| 0 | 4 | Magic `OSKC` |
+| 4 | 4 | Format version (`kOskcVersion`, currently 1) |
+| 8 | 4 | Reserved flags, must be 0 |
+| 12 | 4 | FFI capability bits the chunk needs |
+| 16 | 4 | Requirement bits (SDL3 / Skia) |
+
+The body is the root proto, recursively: name, frame counts, variadic flag,
+instruction stream (with source line and column), constant pool, child protos,
+upvalue descriptors, `extern "C"` declarations and the compiler bookkeeping
+(`nativeFns`, `nativeUses`, `usedMethods`). Constants are tagged `nil`, `bool`,
+`int`, `float`, `double` or `str`; the writer refuses a value `LOADK` could not
+rebuild.
+
+The FFI capability bits are derived from the chunk's `extern "C"` signatures,
+not from the superset the compiler supports: bit 0 structs by value, bit 1
+class-MEMORY structs, bit 2 C variadics, bit 3 callbacks. The loader compares
+them with the destination's capabilities and refuses a file that needs one the
+target lacks, naming it. The requirement bits record what the chunk needs from
+the UI backend (bit 0 SDL3, bit 1 Skia), because the modules that pull it in
+cannot be recovered from the chunk alone.
+
+**Bytecode verification** (on `.oskc` load) — **implemented** in
+`src/frontend/bytecode_io.cpp`:
+
+- **Level 1 (structural)**: mandatory. Magic, version, non-zero flags, every
+  index (opcode, constant, child, upvalue, jump target), frame ranges, nesting
+  depth and trailing bytes. A malformed image is a `BytecodeIoError`, never a
+  crash.
+- **Level 2 (semantic)**: not yet implemented; the compiler is the only writer
+  and the loader trusts the structural checks plus the ABI and requirement
+  bits.
 - **Digital signature**: post-1.0, if the threat model requires it.
