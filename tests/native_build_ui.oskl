@@ -574,8 +574,9 @@ assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
 
-// A Scroll clips its viewport and translates hit testing by the offset. The
-// content is taller than the viewport, so the offset is clamped at both ends.
+// A Scroll clips its viewport and shifts the child by the offset, so hit
+// testing uses the shifted frame. The content is taller than the viewport, so
+// the offset is clamped at both ends.
 let scrollButton = ui.Button("B", () => nil);
 let scroll = ui.Scroll(10,
   ui.Column(0, [
@@ -680,6 +681,25 @@ let noBarRoot = ui.Window("No bar", 80, 40, noBar);
 ui.layout(noBarRoot, 80, 40);
 assert(!noBar.hasScrollbar());
 assertEq(len(ui.commands(noBarRoot)), 4);
+
+// A List inside a Scroll uses content coordinates for hit testing, so a click
+// after a wheel scroll lands on the row under the pointer.
+let longList = ui.List(
+  ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0, onPick);
+let listScroll = ui.Scroll(48, longList);
+let listScrollRoot = ui.Window("List scroll", 160, 48, listScroll);
+ui.layout(listScrollRoot, 160, 48);
+assertEq(listScroll.contentHeight, 256);
+assertEq(listScroll.maxOffset(), 208);
+assertEq(ui.wheel(listScrollRoot, 20, 20, 100), true);
+ui.layout(listScrollRoot, 160, 48);
+assertEq(listScroll.offset, 100);
+assertEq(type(ui.hitTest(listScrollRoot, 20, 20)), "List");
+assert(ui.pointerDown(listScrollRoot, 20, 20));
+assertEq(longList.selected, 4);
+assertEq(lastPick, 4);
+assertEq(pickCount, 6);
+assertEq(ui.pointerUp(listScrollRoot, 20, 20), false);
 
 // An Image is a portable display-list command; the renderer resolves the path.
 let image = ui.Image("logo.png", 20, 10);

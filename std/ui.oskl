@@ -625,7 +625,7 @@ class Scroll extends Component {
     if (self._overTrack(x, y)) {
       return self;
     }
-    return self.child.hitTest(x, y + self.offset);
+    return self.child.hitTest(x, y);
   }
 
   fn setHover(x: int, y: int): bool {
@@ -647,7 +647,7 @@ class Scroll extends Component {
       }
       return changed;
     }
-    if (self.child.setHover(x, y + self.offset)) {
+    if (self.child.setHover(x, y)) {
       changed = true;
     }
     return changed;
@@ -677,7 +677,7 @@ class Scroll extends Component {
     }
     self.pressed = false;
     self.dragging = false;
-    return self.child.setPressed(x, y + self.offset);
+    return self.child.setPressed(x, y);
   }
 
   // Moves the thumb with the pointer while a drag is active. The thumb top is
