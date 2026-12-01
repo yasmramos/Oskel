@@ -4711,12 +4711,12 @@ print(sqrt(25));            // 5
 The standard library ships `std.math` (§12.3), `std.json` (§12.9),
 `std.datetime` (§12.10), `std.path` (§12.11), `std.collections` (§12.12),
 `std.strings` (§12.13), `std.io` (§12.14), `std.fs` (§12.15) and `std.test`
-(§12.29). `std.io` is
-split into class modules (`std.io.StringReader`, `std.io.StringWriter`) and
-namespace modules (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the
-`std.io` facade; `std.fs` is split the same way, with `std.fs.File` as its class
-module and `std.fs.dir` as its directory namespace. The four import forms above
-apply to the facades, and the class modules add the direct form of §18.6.
+(§12.29). `std.io` is split into class modules (`std.io.StringReader`,
+`std.io.StringWriter`) and namespace modules (`std.io.reader`, `std.io.writer`,
+`std.io.text`) behind the `std.io` facade; `std.fs` is split the same way,
+with `std.fs.File` as its class module and `std.fs.dir` as its directory
+namespace. The four import forms above apply to the facades, and the class
+modules add the direct form of §18.6.
 `std.ui` (widgets) and `std.ui.window` (SDL3 window and event loop) are the UI
 layer (`docs/ui.md`).
 
