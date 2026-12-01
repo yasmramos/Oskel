@@ -1,0 +1,7 @@
+// A memory operand's base must be a 64-bit register: 64-bit mode has no
+// 32-bit addressing form.
+asm fn bad_base(a: int64): int64 {
+    mov rax, [eax];
+}
+
+print("unreachable");

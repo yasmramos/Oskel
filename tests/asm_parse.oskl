@@ -13,4 +13,14 @@ asm fn add32(a: int64, b: int64): int64 {
     add eax, esi;
 }
 
+asm fn add16(a: int64, b: int64): int64 {
+    mov ax, di;
+    add ax, si;
+}
+
+asm fn add8(a: int64, b: int64): int64 {
+    mov al, dil;
+    add al, sil;
+}
+
 print("ok");

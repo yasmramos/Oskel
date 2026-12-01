@@ -73,6 +73,130 @@ asm fn lea32(a: int64): int64 {
     lea eax, [rdi+16];
 }
 
+asm fn add16(a: int64, b: int64): int64 {
+    mov ax, di;
+    add ax, si;
+    and eax, 65535;
+}
+
+asm fn add8(a: int64, b: int64): int64 {
+    mov al, dil;
+    add al, sil;
+    and eax, 255;
+}
+
+asm fn imm16(): int64 {
+    mov ax, -1;
+    and eax, 65535;
+}
+
+asm fn imm8(): int64 {
+    mov al, -1;
+    and eax, 255;
+}
+
+asm fn mem16(a: int64): int64 {
+    mov ax, di;
+    mov [rsp-8], ax;
+    mov ax, [rsp-8];
+    and eax, 65535;
+}
+
+asm fn mem8(a: int64): int64 {
+    mov al, dil;
+    mov [rsp-8], al;
+    mov al, [rsp-8];
+    and eax, 255;
+}
+
+asm fn shl16(a: int64): int64 {
+    mov ax, di;
+    shl ax, 2;
+    and eax, 65535;
+}
+
+asm fn shl8(a: int64): int64 {
+    mov al, dil;
+    shl al, 2;
+    and eax, 255;
+}
+
+asm fn push16(a: int64): int64 {
+    mov ax, di;
+    push ax;
+    pop ax;
+    and eax, 65535;
+}
+
+asm fn lea16(a: int64): int64 {
+    lea ax, [rdi+16];
+    and eax, 65535;
+}
+
+asm fn add16Ext(a: int64, b: int64): int64 {
+    mov r8w, di;
+    add r8w, si;
+    mov ax, r8w;
+    and eax, 65535;
+}
+
+asm fn add8Ext(a: int64, b: int64): int64 {
+    mov r8b, dil;
+    add r8b, sil;
+    mov al, r8b;
+    and eax, 255;
+}
+
+asm fn add16ImmExt(a: int64): int64 {
+    mov r8w, di;
+    add r8w, 5;
+    mov ax, r8w;
+    and eax, 65535;
+}
+
+asm fn add8ImmExt(a: int64): int64 {
+    mov r8b, dil;
+    add r8b, 5;
+    mov al, r8b;
+    and eax, 255;
+}
+
+asm fn shl16Ext(a: int64): int64 {
+    mov r8w, di;
+    shl r8w, 2;
+    mov ax, r8w;
+    and eax, 65535;
+}
+
+asm fn shl8Ext(a: int64): int64 {
+    mov r8b, dil;
+    shl r8b, 2;
+    mov al, r8b;
+    and eax, 255;
+}
+
+asm fn mem16Ext(a: int64): int64 {
+    mov r8w, di;
+    mov [rsp-8], r8w;
+    mov r8w, [rsp-8];
+    mov ax, r8w;
+    and eax, 65535;
+}
+
+asm fn mem8Ext(a: int64): int64 {
+    mov r8b, dil;
+    mov [rsp-8], r8b;
+    mov r8b, [rsp-8];
+    mov al, r8b;
+    and eax, 255;
+}
+
+asm fn lea16Ext(a: int64): int64 {
+    lea r8w, [rdi+16];
+    mov ax, r8w;
+    and eax, 65535;
+}
+
 asm fn calc(a: int64): int64 {
     mov rax, rdi;
     add rax, 10;
@@ -140,6 +264,25 @@ print(add32ImmExt(3));
 print(shl32Ext(3));
 print(mem32Ext(7));
 print(lea32(26));
+print(add16(65535, 1));
+print(add8(255, 1));
+print(imm16());
+print(imm8());
+print(mem16(4660));
+print(mem8(90));
+print(shl16(3));
+print(shl8(3));
+print(push16(4660));
+print(lea16(26));
+print(add16Ext(3, 4));
+print(add8Ext(3, 4));
+print(add16ImmExt(3));
+print(add8ImmExt(3));
+print(shl16Ext(3));
+print(shl8Ext(3));
+print(mem16Ext(4660));
+print(mem8Ext(90));
+print(lea16Ext(26));
 print(calc(4));
 print(memRoundTrip(40));
 print(leaValue(26));

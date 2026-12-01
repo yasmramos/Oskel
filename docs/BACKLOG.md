@@ -426,13 +426,16 @@ a section is a closed item.
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
     sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
-    (`eax`..`r15d`) are supported and zero-extend into the 64-bit register; the
-    two register operands of one instruction must have the same width. What is
-    still open:
-    - 16-bit/8-bit sub-registers (`ax`, `al`, `dx`), the SSE/XMM registers and
-      the other operand widths. A 16-bit or 8-bit spelling is a clear build
-      error, not a silent truncation.
+    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The sub-register surface
+    covers the 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte
+    (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) names; a 32-bit write
+    zero-extends into the 64-bit register, a 16/8-bit write leaves the upper
+    bits alone, and the two register operands of one instruction must have the
+    same width. What is still open:
+    - The high-byte registers (`ah`, `ch`, `dh`, `bh`): a REX prefix would
+      turn them into the low-byte REX forms, so they are rejected by name.
+    - The SSE/XMM registers and the other operand widths (for example an
+      explicit size on a memory-immediate form).
     - Labels, branches, loops, `call` to a symbol and the `ret`/`leave`
       epilogue. A body is straight-line and the compiler emits the epilogue.
     - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
@@ -450,6 +453,7 @@ a section is a closed item.
     Each unsupported shape fails with the instruction's source position and
     exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
     `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
+    `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
     `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
     `tests/check/asm_*.oskl` pin the slice.
 

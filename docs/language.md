@@ -2442,25 +2442,26 @@ print(add(2, 3));   // 5
 The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
-sub-register (`eax`..`r15d`), an integer literal, or a memory operand
-`[base+disp]` / `[base-disp]`. The body sees the
+sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
+sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
+literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
 target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slice is straight-line and general-purpose-register only. It supports
-`mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
-(register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
-`push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
-(`eax`..`r15d`) are accepted by those forms and zero-extend their result into
-the 64-bit register; the operands of one instruction must have the same width.
-A 16-bit or 8-bit sub-register (`ax`, `al`), an indexed memory operand
-(`[rax+rbx*8]`), a label or a branch is a compile error with the instruction's
-source position, not a mis-encoded instruction. A floating-point, struct or
-callback parameter/return and a C variadic are rejected at compile time,
-because the body's ABI is the scalar integer path; a `ptr` or `cstring`
-parameter travels as the raw address.
+The first slices are straight-line and general-purpose-register only. They
+support `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/
+`xor`/`cmp` (register or immediate), `shl`/`shr` (imm8 or `cl`), `lea`
+(64/32/16-bit destination), `push`/`pop` (64-bit or 16-bit register),
+`syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
+`out dx, al`, `cpuid` and `rdtsc`. A 32-bit write zero-extends into the 64-bit
+register; a 16-bit or 8-bit write leaves the upper bits alone. The operands of
+one instruction must have the same width. The high-byte registers (`ah`, `ch`,
+`dh`, `bh`), an indexed memory operand (`[rax+rbx*8]`), a label or a branch is
+a compile error with the instruction's source position, not a mis-encoded
+instruction. A floating-point, struct or callback parameter/return and a C
+variadic are rejected at compile time, because the body's ABI is the scalar
+integer path; a `ptr` or `cstring` parameter travels as the raw address.
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
