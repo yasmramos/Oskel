@@ -17902,6 +17902,113 @@ void emitClockBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label monotoni
   epilogue(cg);
 }
 
+// `$wait(fds, timeoutMs)`: the async scheduler's idle wait (PHASE 11.2.6). The
+// array of file handles is marshalled into a stack buffer of 8-byte
+// descriptors and the park happens in the `entry.wait` handle, so the program's
+// timer (`fds` empty) and its I/O readiness are one call. The answer is a bool
+// because the drain loop only asks "may I run again"; a result array would have
+// to allocate in the middle of the park.
+//
+// The handle returns -1 for a descriptor set the target cannot wait on, and the
+// builtin reports that as a runtime error instead of parking on nothing (a
+// false would spin the scheduler).
+void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel,
+                     CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgFds,
+                     const DataBlob& msgMany, const DataBlob& msgTimeout,
+                     const DataBlob& msgHandle, const DataBlob& msgUnsupported) {
+  constexpr std::int64_t kMaxDescriptors = 64;
+  constexpr std::int32_t kFrameBytes = 536;  // 64 * 8 descriptors + alignment
+  constexpr std::int32_t kBufferOffset = 8;
+
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label isArray = cg.newLabel();
+  CodeGen::Label countOk = cg.newLabel();
+  CodeGen::Label isInt = cg.newLabel();
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label call = cg.newLabel();
+  CodeGen::Label handleOk = cg.newLabel();
+  CodeGen::Label notReleased = cg.newLabel();
+  CodeGen::Label supported = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(argcOk);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagArray));
+  cg.jcc(Jcc::Eq, isArray);
+  emitFailCall(cg, fail, msgFds);
+
+  cg.bind(isArray);
+  cg.movFromMem(R8, Rdi, 8);   // AotArray*
+  cg.movFromMem(Rbx, R8, 0);   // length
+  cg.movFromMem(R8, R8, 16);   // items
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kMaxDescriptors));
+  cg.jcc(Jcc::Le, countOk);
+  emitFailCall(cg, fail, msgMany);
+
+  cg.bind(countOk);
+  // The argument window grows down from `args`, so `args[1]` is at -16/-8.
+  cg.movFromMem(Rax, Rdi, -16);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, isInt);
+  emitFailCall(cg, fail, msgTimeout);
+
+  cg.bind(isInt);
+  cg.movFromMem(R12, Rdi, -8);  // timeoutMs
+  cg.subRegImm32(Rsp, kFrameBytes);
+  cg.leaMem(R9, Rsp, kBufferOffset);
+  cg.movReg(Rcx, Rbx);
+  cg.testReg(Rcx);
+  cg.jcc(Jcc::Eq, call);
+
+  // Each item is a `ptr` handle: `data` is the descriptor and a released
+  // handle is refused before the kernel sees the number.
+  cg.bind(loop);
+  cg.movFromMem(R10, R8, 0);
+  cg.cmpImm32(R10, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, handleOk);
+  emitFailCall(cg, fail, msgHandle);
+
+  cg.bind(handleOk);
+  cg.movFromMem(R10, R8, 8);    // AotPtr*
+  cg.movFromMem(R11, R10, 24);  // released
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, notReleased);
+  emitFailCall(cg, fail, msgHandle);
+
+  cg.bind(notReleased);
+  cg.movFromMem(R11, R10, 8);   // data: the descriptor
+  cg.movToMem(R9, 0, R11);
+  cg.addImm32(R8, 16);
+  cg.addImm32(R9, 8);
+  cg.subRegImm32(Rcx, 1);
+  cg.jcc(Jcc::Ne, loop);
+
+  cg.bind(call);
+  cg.leaMem(Rdi, Rsp, kBufferOffset);
+  cg.movReg(Rsi, Rbx);
+  cg.movReg(Rdx, R12);
+  cg.callLabel(waitLabel);
+  cg.cmpImm32(Rax, 0);
+  cg.jcc(Jcc::Ge, supported);
+  emitFailCall(cg, fail, msgUnsupported);
+
+  cg.bind(supported);
+  cg.setcc(Jcc::Gt, Rdx);
+  cg.movzx(Rdx, Rdx);
+  cg.movImm(Rax, kTagBool);
+  cg.addImm32(Rsp, kFrameBytes);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // `args()`: the script arguments as an array of strings, read from the hidden
 // global the chunk filled at entry. A program with no arguments gets an empty
 // array, never nil.
@@ -19331,6 +19438,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                       msgAssertEqDefault, textExpected, textGot, msgOom);
   emitExitBuiltin(cg, handles.exitBuiltin, entry.exit, msgExitArgc, msgExitType);
   emitTimeBuiltin(cg, handles.timeBuiltin, entry.now, msgTimeArgc);
+  {
+    DataBlob msgWaitArgc = addText("$wait() expects 2 arguments");
+    DataBlob msgWaitFds = addText("$wait() expects an array of file handles");
+    DataBlob msgWaitMany = addText("wait() cannot wait on more than 64 descriptors");
+    DataBlob msgWaitTimeout = addText("$wait() expects an integer timeout");
+    DataBlob msgWaitHandle = addText("$wait() expects open file handles");
+    DataBlob msgWaitUnsupported =
+        addText("waiting on file descriptors is not supported on this target");
+    emitWaitBuiltin(cg, handles.waitBuiltin, entry.wait, fail, msgWaitArgc, msgWaitFds,
+                    msgWaitMany, msgWaitTimeout, msgWaitHandle, msgWaitUnsupported);
+  }
   // `platform()`/`arch()`: the target names are compile-time constants, so the
   // body only has to return a static `AotString`. They are seeded on every
   // target, like `time()`.

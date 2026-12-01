@@ -843,7 +843,7 @@ struct Runtime {
                 sRandomHigh = 0, sRandomBounds = 0, sRandomArgc = 0,
                 sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0,
-                sNonNull = 0, sLenType = 0;
+                sNonNull = 0, sLenType = 0, sWaitFds = 0;
   std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
                 sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
@@ -1082,6 +1082,7 @@ struct Runtime {
     sAssertFailed = pool.addString("assertion failed");
     sPanic = pool.addString("panic");
     sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
+    sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
     sLenType = pool.addString("len() is not defined for values of type");
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
@@ -14173,6 +14174,25 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "$wait") {
+    arity(2);
+    // A module has no host sleep and no descriptors: an empty set answers
+    // "nothing became ready" and leaves the prelude's own `clock()` loop to
+    // spin, exactly as it did before the event loop existed, and a descriptor
+    // set is a clean failure rather than a park on nothing (BACKLOG §6).
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
+    f.i64Eqz();
+    f.if_();
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(0);
+    f.ret();
+    f.end();
+    emitFailStatic(f, sWaitFds);
+    return index;
+  }
+
   if (name == "$slice") {
     arity(4);
     for (int i = 0; i < 4; ++i) {
@@ -14925,7 +14945,7 @@ const std::unordered_set<std::string>& supportedBuiltins() {
       "int", "float", "double", "bool", "chr", "ord", "floor", "ceil",
       "round", "sqrt", "assert", "assertEq", "panic", "error", "isError",
       "$isError", "$nonNull", "$range", "range", "exit", "$slice", "$setClass",
-      "time", "clock", "platform", "arch", "random", "seed",
+      "$wait", "time", "clock", "platform", "arch", "random", "seed",
       "cstring", "buffer", "cstr", "byteLen", "loadByte", "storeByte",
       "intToPtr", "ptrToInt", "free",
   };
@@ -14947,7 +14967,8 @@ const std::unordered_set<std::string>& vmBuiltinNames() {
       "readFile", "writeFile", "fileExists", "fsOpen", "fsRead", "fsWrite",
       "fsSeek", "fsClose", "fsRemove", "fsRename", "fsMkdir", "fsRmdir",
       "fsList", "fsStat", "fsCwd", "fsChdir", "range", "$range", "$nonNull",
-      "$slice", "$setClass", "cstring", "buffer", "cstr", "byteLen", "loadByte",
+      "$slice", "$setClass", "$wait", "cstring", "buffer", "cstr", "byteLen",
+      "loadByte",
       "storeByte", "intToPtr", "ptrToInt", "free",
   };
   return names;

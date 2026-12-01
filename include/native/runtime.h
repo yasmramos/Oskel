@@ -434,6 +434,11 @@ struct AotRuntimeHandles {
   // the `entry.monotonic` handle. The origin is captured once, at entry, into
   // the hidden `$clockOrigin` global, so the first call is not the reference.
   CodeGen::Label clockBuiltin;     // AotValue oskel_builtin_clock(AotValue* args, long argc, AotClosure* self)
+  // `$wait(fds, timeoutMs)`: the async scheduler's idle wait, answered as a
+  // `bool` ("something became ready"). It marshals the array of file handles
+  // into a stack buffer and parks in the `entry.wait` handle, so the program's
+  // timer and its I/O readiness are one call (PHASE 11.2.6).
+  CodeGen::Label waitBuiltin;      // AotValue oskel_builtin_wait(AotValue* args, long argc, AotClosure* self)
   // `args()`: the script arguments as an array of strings, read from the hidden
   // `$args` global the chunk fills at entry from the process command line.
   CodeGen::Label argsBuiltin;      // AotValue oskel_builtin_args(AotValue* args, long argc, AotClosure* self)

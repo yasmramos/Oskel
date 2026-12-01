@@ -1,0 +1,51 @@
+// PHASE 11.2.6a: the async event loop.
+//
+// `sleep` used to spin on `clock()`: the drain loop ran one step per clock
+// read, so a program that slept burned a whole core. The drain loop now parks
+// the process in `$wait`, the host hook, which is one call for both halves of
+// the wait -- an empty descriptor set is the timer, a non-empty one is I/O
+// readiness -- so a sleeping task costs no CPU while the other tasks keep
+// running.
+//
+// The step count is the observable proof. A parked scheduler runs a step per
+// wake-up; a spinning one runs thousands for the same wall clock. The counts
+// are compared against a generous bound, never an exact number, because a
+// platform may wake a millisecond late and run one more step.
+
+var log: array = [];
+
+async fn sleeper(id: int, ms: int): void {
+  await sleep(ms);
+  log.push("done " + str(id));
+}
+
+async fn main(): void {
+  let start = clock();
+  let before = __oskel_async_steps;
+
+  // Two sleepers plus the owner: the earliest deadline runs first, and the
+  // later one still finishes before the process does.
+  spawn sleeper(1, 40);
+  spawn sleeper(2, 20);
+  await sleep(80);
+
+  let ms = int((clock() - start) * 1000);
+  assert(ms >= 70, "sleep(80) returned after " + str(ms) + "ms");
+  assert(ms < 2000, "sleep(80) took " + str(ms) + "ms");
+  assertEq(log.join(","), "done 2,done 1");
+
+  // Four wake-ups for three tasks, so a handful of steps. A spinning drain
+  // loop runs tens of thousands here.
+  let steps = __oskel_async_steps - before;
+  assert(steps < 40, "the drain loop ran " + str(steps) + " steps for 80ms");
+
+  // A zero-length sleep is a plain yield, not a park, and a task that yields
+  // without a deadline keeps the loop turning instead of parking it.
+  let before2 = __oskel_async_steps;
+  await sleep(0);
+  assert(__oskel_async_steps - before2 < 40, "sleep(0) parked the loop");
+
+  print("async event loop ok");
+}
+
+main();

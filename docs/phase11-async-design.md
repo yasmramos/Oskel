@@ -1,6 +1,6 @@
 # PHASE 11.2 design — scheduler and suspension
 
-Status: **11.2.1-11.2.5b implemented; asynchronous I/O remains.** PHASE 11.1 provides `async fn`, `await`
+Status: **11.2.1-11.2.6a implemented; asynchronous I/O remains.** PHASE 11.1 provides `async fn`, `await`
 and `Future`; 11.2.1 makes `Future` opaque to the compiler. 11.2.2 adds the
 pending-future producer, the cooperative ready queue, `spawn` and `yield`, and
 drains the queue before a script exits. 11.2.3 adds the state-machine splitter
@@ -8,7 +8,9 @@ and real suspension for straight-line bodies, `if`, loops, `switch`, `defer`,
 `try` and ternary branches (see §9.1). 11.2.4a adds top-level `await`; 11.2.4b
 adds the deadlock and unhandled-rejection diagnostics; 11.2.5 tags the future
 map as class `Future` (see §9.2); 11.2.5b adds cancellation and the
-cooperative timer (see §9.3).
+cooperative timer (see §9.3); 11.2.6a adds the event loop: the drain loop parks
+in the host's `$wait` hook (timer and descriptor readiness in one call) and
+`sleep` no longer spins (see §9.4).
 
 `DEVELOPMENT.md` §PHASE 11 is the current status; this page is the design
 record for the slices that follow.
@@ -354,7 +356,8 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.4b | ✅ Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests (`tests/errors/async_{unhandled_rejection,deadlock}.oskl`) |
 | 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
 | 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
-| 11.2.6 | Asynchronous I/O (a real event loop) | Not started: it needs a per-platform poller and a host hook for every engine |
+| 11.2.6a | ✅ Event loop: the drain loop parks in the host hook; `$wait(fds, timeoutMs)` covers the timer and descriptor readiness; `awaitReady(f, timeoutMs)` | A sleeping task costs no CPU (the step count proves it), a regular file reports readable, and VM/AOT agree (`tests/73_async_event_loop.oskl`, `tests/native_build_async_event_loop.oskl`) |
+| 11.2.6b | Asynchronous I/O: sockets and a real poller per target | Not started: it needs the socket builtins and the Windows/bare-metal/wasm bindings 11.2.6a left out (BACKLOG §6 item 32) |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow
@@ -480,6 +483,51 @@ millisecond, so a sub-tick sleep rounds up and two short deadlines inside one
 tick may wake in either order. `tests/71_async_sleep.oskl` therefore asserts
 that both sleepers wake, never which one wakes first.
 
+### 9.4 11.2.6a implementation: the event loop
+
+`sleep` used to spin: the task published nothing and yielded until `clock()`
+reached its deadline, so the drain loop ran a step per clock read. The scheduler
+now publishes a hint on the running task and the drain loop parks the process in
+a host hook instead of running a task that is not due.
+
+The hook is one compiler-private builtin, `$wait(fds, timeoutMs)`: it blocks
+until one of the descriptors in `fds` is readable or `timeoutMs` elapses (-1
+waits without a bound, 0 only polls) and answers a bool, "something became
+ready". An empty descriptor set is the timer, so the same call is the sleep and
+the I/O park -- while the scheduler is parked nothing else can make a task
+ready, which is what makes the two halves one primitive. The answer is a bool
+and not the ready handles because the drain loop only asks "may I run again",
+and a bool keeps the AOT backend from allocating a result array inside a park.
+
+Four pieces make it work:
+
+1. **The hint.** `sleep` sets `deadline` and `awaitReady` sets `waitFds` on
+   `__oskel_async_current` (the task whose step is running), immediately before
+   each `yield`, because a step clears both at entry -- a task that stopped
+   sleeping must not leave a past deadline behind.
+2. **The decision.** `__oskel_async_ready_due` walks the *ready* queue, not the
+   task table: a task that suspends on `yield` goes straight back into the ready
+   queue (the splitter re-enqueues it), so "is anything ready" is the wrong
+   question and running a task whose deadline is in the future is exactly the
+   spin the loop removes. A task is due when its deadline has come, when its
+   descriptor is readable, or when it has no hint at all (a fairness yield).
+3. **The park.** When nothing is due, `drain` calls `$wait` with the union of
+   the ready tasks' descriptors and the earliest deadline, then re-checks. The
+   waiting task is the one that called in through `yield`, so it resumes when
+   `$wait` returns and re-checks its own condition; nothing has to be
+   re-enqueued.
+4. **The host.** `Platform::waitReadable` (the VM) and `entry.wait` (the AOT
+   backend) take the descriptor array, the count and the timeout, and answer how
+   many became ready, or -1 when the target cannot wait on descriptors. Linux
+   uses `poll(2)` in both modes; Windows and bare metal spin on their monotonic
+   clock for the timer and report a descriptor set as a runtime error; the wasm
+   module answers false and leaves the prelude's `clock()` loop to spin.
+
+`awaitReady(f, timeoutMs)` is the I/O half: it polls once, publishes the
+descriptor as its hint and yields, so several readers share one `poll`. A
+regular file is always readable, which is what makes it testable today; a
+socket is what makes it useful, and that is 11.2.6b.
+
 ## 10. Tests
 
 - `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
@@ -505,6 +553,14 @@ that both sleepers wake, never which one wakes first.
   sleepers keeping their own deadlines, and a spawned sleep.
 - `tests/native_build_async_cancel.oskl` — the same surface without a clock
   reading, so the VM, the binary and the module must print identical lines.
+- `tests/73_async_event_loop.oskl` — the 11.2.6a proof: the wake order of two
+  sleepers, the wall clock the sleep really waited, a step count below 40 for
+  80ms of sleeping (a spinning loop runs tens of thousands), and a zero-length
+  sleep that does not park.
+- `tests/native_build_async_event_loop.oskl` — the same scheduler under
+  `oskel build`, plus `awaitReady` on a real file handle: a regular file is
+  always readable, so the descriptor marshalling is exercised without a device
+  that is not ready yet.
 - `tests/72_async_top_level.oskl` — `await` in a top-level `let`, `if` and
   loop, with the scheduler order asserted.
 - `tests/native_build_async_top_level.oskl` — the 11.2.4a VM/AOT/WASM parity

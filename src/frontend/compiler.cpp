@@ -335,6 +335,11 @@ var __oskel_async_ready = [];
 var __oskel_async_tasks = [];
 var __oskel_async_rejected = [];
 var __oskel_async_next_id = 0;
+var __oskel_async_current = nil;
+var __oskel_async_steps = 0;
+// `__oskel_async_current` is the task whose step is running -- `sleep` and
+// `awaitReady` publish their hint on it -- and `__oskel_async_steps` counts the
+// steps, so a test can prove the drain loop parked instead of spinning.
 
 fn __oskel_async_get(future, key) {
   return future.get("$" + key);
@@ -410,8 +415,16 @@ fn __oskel_async_step(task) {
     return;
   }
   task["running"] = true;
+  // The hints describe one step: a task that stopped sleeping must not leave a
+  // past deadline behind, or the drain loop would park for 1 ms forever.
+  task["deadline"] = nil;
+  task["waitFds"] = nil;
+  __oskel_async_steps = __oskel_async_steps + 1;
+  let previous = __oskel_async_current;
+  __oskel_async_current = task;
   let step = task["step"];
   let status = step(task);
+  __oskel_async_current = previous;
   task["running"] = false;
   // A task may cancel itself (or be cancelled) while its step runs; the
   // settlement already happened, so the status it returned is discarded.
@@ -468,11 +481,41 @@ fn __oskel_async_spawn(future) {
   return future;
 }
 
+// Runs every ready task, and parks on the host when none is ready but some
+// task is waiting on a deadline or a descriptor. The waiting task is the one
+// that called in here (through `yield`), so it resumes as soon as `$wait`
+// returns and re-checks its own condition; nothing has to be re-enqueued.
 fn __oskel_async_drain() {
-  while (__oskel_async_ready.length > 0) {
-    let task = __oskel_async_ready.shift();
-    task["enqueued"] = false;
-    __oskel_async_step(task);
+  while (true) {
+    if (__oskel_async_ready.length > 0) {
+      if (!__oskel_async_ready_due()) {
+        $wait(__oskel_async_park_fds, __oskel_async_park_ms);
+        continue;
+      }
+      let task = __oskel_async_ready.shift();
+      task["enqueued"] = false;
+      __oskel_async_step(task);
+      continue;
+    }
+    // Nothing is ready: a task suspended on `yield` is always back in the queue
+    // (the splitter re-enqueues it), so an empty queue means every remaining
+    // task is waiting on a future that cannot settle. `await` and `finish`
+    // report that as a deadlock.
+    return;
+  }
+}
+
+// Registers (or clears, with nil) the running task's deadline. A cancelled
+// task keeps the hint until its next step, which clears it.
+fn __oskel_async_set_deadline(deadline) {
+  if (__oskel_async_current != nil) {
+    __oskel_async_current["deadline"] = deadline;
+  }
+}
+
+fn __oskel_async_set_wait_fds(fds) {
+  if (__oskel_async_current != nil) {
+    __oskel_async_current["waitFds"] = fds;
   }
 }
 
@@ -517,6 +560,58 @@ fn __oskel_async_await(future) {
     panic(error("async deadlock: await on a pending Future that cannot run"));
   }
   return future;
+}
+
+// Decides whether a ready task has to run now, and otherwise how long the
+// scheduler may park: `__oskel_async_park_ms` is the earliest deadline (-1 when
+// no task declared one) and `__oskel_async_park_fds` the union of the
+// descriptors the ready tasks are waiting on.
+//
+// A task that suspended on `yield` goes straight back into the ready queue (the
+// splitter re-enqueues it), so "is anything ready" is not the right question:
+// running a task whose deadline is still in the future is exactly the spin the
+// event loop removes.
+var __oskel_async_park_ms = -1;
+var __oskel_async_park_fds = [];
+
+fn __oskel_async_ready_due() {
+  __oskel_async_park_fds.clear();
+  __oskel_async_park_ms = -1;
+  var hintless = false;
+  for task in __oskel_async_ready {
+    var waitMs = -1;
+    let deadline = task["deadline"];
+    if (deadline != nil) {
+      let left = deadline - clock();
+      if (left <= 0) {
+        return true;
+      }
+      waitMs = int(left * 1000.0) + 1;
+      if (__oskel_async_park_ms < 0 || waitMs < __oskel_async_park_ms) {
+        __oskel_async_park_ms = waitMs;
+      }
+    }
+    let fds = task["waitFds"];
+    if (fds != nil) {
+      for fd in fds {
+        __oskel_async_park_fds.push(fd);
+      }
+    } else if (waitMs < 0) {
+      // No deadline and no descriptor: the task is runnable, so it is a plain
+      // fairness yield and has to run.
+      hintless = true;
+    }
+  }
+  if (hintless) {
+    return true;
+  }
+  if (__oskel_async_park_fds.length > 0 && $wait(__oskel_async_park_fds, 0)) {
+    return true;
+  }
+  if (__oskel_async_park_ms < 0 && __oskel_async_park_fds.length == 0) {
+    return true;
+  }
+  return false;
 }
 
 fn __oskel_async_yield() {
@@ -594,15 +689,44 @@ fn __oskel_async_future_cancel(future) {
   return () => __oskel_async_cancel(future);
 }
 
-// A cooperative timer (PHASE 11.2.5b). There is no event loop, so `sleep`
-// yields in a loop until `clock()` reaches the deadline: the other ready tasks
-// run, and the wait itself burns CPU. A timer that does not spin needs a host
-// hook (a real event loop), which is a later slice.
+// A cooperative timer (PHASE 11.2.5b) over the event loop (PHASE 11.2.6).
+// The task publishes its deadline and yields; the drain loop parks the process
+// on `$wait` until the earliest deadline instead of spinning on `clock()`, so
+// a sleeping task costs no CPU while the other tasks keep running.
 async fn sleep(ms: int): void {
   let until = clock() + ms / 1000.0;
   while (clock() < until) {
+    __oskel_async_set_deadline(until);
     yield();
   }
+  __oskel_async_set_deadline(nil);
+}
+
+// The I/O half of the event loop: parks until the descriptor behind `f` is
+// readable, and reports false when `timeoutMs` elapses first (-1 waits without
+// a bound). The task publishes the descriptor, so the drain loop waits on the
+// union of every waiting task's descriptors and several readers share one
+// `poll`; the timeout is published as a deadline for the same reason.
+async fn awaitReady(f, timeoutMs: int): bool {
+  var until = -1.0;
+  if (timeoutMs >= 0) {
+    until = clock() + timeoutMs / 1000.0;
+  }
+  var ready = $wait([f], 0);
+  while (!ready) {
+    if (until >= 0) {
+      if (clock() >= until) {
+        break;
+      }
+      __oskel_async_set_deadline(until);
+    }
+    __oskel_async_set_wait_fds([f]);
+    yield();
+    ready = $wait([f], 0);
+  }
+  __oskel_async_set_wait_fds(nil);
+  __oskel_async_set_deadline(nil);
+  return ready;
 }
 )OSKEL";
 
@@ -1967,7 +2091,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
 void Compiler::compileAsyncPrelude() {
   asyncPrelude_ = true;
   if (asyncPreludeEmitted_) return;
-  Parser parser(lex(kAsyncPreludeSource, 1, 1), "<async prelude>");
+  Parser parser(lex(kAsyncPreludeSource, 1, 1, /*internal=*/true), "<async prelude>");
   StmtPtr program = parser.parseProgram();
   const bool savedModuleBody = moduleBody_;
   moduleBody_ = false;

@@ -1,0 +1,46 @@
+// PHASE 11.2.6a: the event loop on every engine that has one.
+//
+// The scheduler is the compiler's own prelude, so `sleep` and the drain loop
+// are identical in the VM and in a compiled image; what differs is the host
+// hook underneath. A freestanding or hosted Linux image parks in `poll(2)`, the
+// same call the VM's platform makes, so the step count, the wake order and the
+// wall clock agree. The fixture prints booleans rather than timings so a slow
+// machine cannot fail it, and the step bound is generous for the same reason.
+//
+// `awaitReady` is the I/O half of the same hook: a regular file is always
+// readable, so it exercises the descriptor marshalling without needing a
+// device that is not ready yet.
+
+var log: array = [];
+
+async fn sleeper(id: int, ms: int): void {
+  await sleep(ms);
+  log.push("done " + str(id));
+}
+
+async fn reader(): string {
+  writeFile("async_event_loop.tmp", "ready");
+  let f = fsOpen("async_event_loop.tmp", "r");
+  let ready = await awaitReady(f, 0);
+  let text = readFile("async_event_loop.tmp");
+  fsClose(f);
+  fsRemove("async_event_loop.tmp");
+  return str(ready) + "/" + text;
+}
+
+async fn main(): void {
+  let start = clock();
+  let before = __oskel_async_steps;
+  spawn sleeper(1, 30);
+  spawn sleeper(2, 10);
+  await sleep(60);
+  let ms = int((clock() - start) * 1000);
+
+  print(log.join(","));
+  print("waited " + str(ms >= 50));
+  print("parked " + str(__oskel_async_steps - before < 40));
+  print("ready " + await reader());
+  print("done");
+}
+
+main();
