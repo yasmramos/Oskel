@@ -4021,6 +4021,78 @@ completed with the scheme's default here. The module is pure Oskel over arrays,
 strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 `oskel build` and WebAssembly produce the same text.
 
+### 12.29 Testing
+
+`std.test` is an explicit test runner written in Oskel. It needs no annotation
+processor: a file registers its cases with `test`, wraps them in `run`, and the
+framework executes them, catches each failure with `pcall`, prints
+`suite::case ... ok/FAILED`, and exits `1` when something failed. A file that
+uses `run` is an ordinary program, so `oskelp test` executes it as a whole.
+
+```oskel
+import {
+  run,
+  suite,
+  test,
+  beforeEach,
+  afterEach,
+  assertEqual,
+  assertPanics,
+} from std.test;
+
+run("arithmetic", () => {
+  var value = 0;
+
+  beforeEach(() => {
+    value = 1;
+  });
+
+  afterEach(() => {
+    value = 0;
+  });
+
+  test("adds", () => {
+    assertEqual(2, value + 1);
+  });
+
+  test("division by zero", () => {
+    assertPanics(() => 1 / 0);
+  });
+
+  suite("nested", () => {
+    test("inherits the parent hooks", () => {
+      assertEqual(1, value);
+    });
+  });
+});
+```
+
+| Function | Description |
+| --- | --- |
+| `run(name, body)` | Registers the root suite, executes it and reports the result. Call it once per file. |
+| `suite(name, body)` | A nested suite inside `run`; it inherits the parent `beforeEach`/`afterEach`. |
+| `test(name, body)` | A case in the current suite. |
+| `beforeAll`, `afterAll` | Run once around the current suite, including its child suites. |
+| `beforeEach`, `afterEach` | Run around every case in the current suite and its descendants. |
+| `assertTrue`, `assertFalse` | Truthiness checks (remember that `0` is truthy in Oskel). |
+| `assertEqual(expected, actual)`, `assertNotEqual(unexpected, actual)` | Structural equality, with both values in the failure message. |
+| `assertNil(value)`, `assertNotNil(value)` | `nil` checks. |
+| `assertContains(haystack, needle)`, `assertNotContains(...)` | Array or string membership. |
+| `assertPanics(body)` | Fails when `body` returns instead of raising. |
+| `fail(message)` | Fails with a custom message. |
+
+The order is deterministic: `beforeAll` of a suite runs before its own cases,
+the parent `beforeEach` runs before the child one, the child `afterEach` runs
+before the parent one, and child suites run after the parent's own cases. A
+failing hook fails its case; a failing `beforeAll` marks the whole suite as
+failed and skips its cases.
+
+The module is pure Oskel over closures, arrays, maps, `pcall`, `panic`, `type`,
+`str`, `write`, `print` and `exit`, so it behaves identically on the VM and
+under `oskel build`. A file may instead use the built-in `@Test` attribute
+(§7.8), which `oskelp test` runs one function per process; do not mix the two
+styles in one file.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -4638,7 +4710,8 @@ print(sqrt(25));            // 5
 
 The standard library ships `std.math` (§12.3), `std.json` (§12.9),
 `std.datetime` (§12.10), `std.path` (§12.11), `std.collections` (§12.12),
-`std.strings` (§12.13), `std.io` (§12.14) and `std.fs` (§12.15). `std.io` is
+`std.strings` (§12.13), `std.io` (§12.14), `std.fs` (§12.15) and `std.test`
+(§12.29). `std.io` is
 split into class modules (`std.io.StringReader`, `std.io.StringWriter`) and
 namespace modules (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the
 `std.io` facade; `std.fs` is split the same way, with `std.fs.File` as its class

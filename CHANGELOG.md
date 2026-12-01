@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **`std.test`, an explicit test framework.** `run` registers a root suite,
+  `suite` nests one, `test` declares a case, and
+  `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the lifecycle hooks.
+  The assertions (`assertTrue`, `assertFalse`, `assertEqual`,
+  `assertNotEqual`, `assertNil`, `assertNotNil`, `assertContains`,
+  `assertNotContains`, `assertPanics` and `fail`) catch each case with `pcall`,
+  so one failure does not stop the others; the runner prints
+  `suite::case ... ok/FAILED` and exits `1` when anything failed. It is written
+  in pure Oskel over the portable primitive surface, so it needs no annotation
+  processor and behaves identically on the VM and under `oskel build`.
+  Covered by `tests/std_test.oskl`, the expected-failure fixture
+  `tests/std_test_failure.oskl` and the VM/AOT parity fixture
+  `tests/native_build_std_test.oskl`.
 - **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
   with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
   client connects without repeating the table. Both take URL text or a map

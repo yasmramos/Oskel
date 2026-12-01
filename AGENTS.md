@@ -86,6 +86,14 @@ it as a caveat:
   whole-program exit-0 contract. The runner is deleted after each run, the
   native binary stays in `target/tests`. `tests/run_oskelp_case.cmake` covers
   discovery, isolation and both engines.
+- `std/test.oskl` is the **explicit** test framework: `run` registers a root
+  suite, `suite` nests one, `test` declares a case, and
+  `beforeAll`/`afterAll`/`beforeEach`/`afterEach` provide the hooks. It is pure
+  Oskel over the portable surface and needs no annotation processor, so a file
+  that uses it is an ordinary program: `oskelp test` runs it whole and uses its
+  exit code. A failing assertion is caught by `pcall`, so the remaining cases
+  still run and the runner exits `1`. Do not mix `run` with `@Test` in one file;
+  `tests/run_oskelp_case.cmake` covers both engines.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
