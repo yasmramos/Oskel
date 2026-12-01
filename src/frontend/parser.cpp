@@ -2670,13 +2670,13 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   return makeStmt(std::move(constructor), keyword.line, keyword.col);
 }
 
-bool Parser::atLambda() const {
-  if (check(Tok::Ident)) return peek(1).type == Tok::Arrow;
-  if (!check(Tok::LParen)) return false;
+bool Parser::atLambda(std::size_t offset) const {
+  if (peek(offset).type == Tok::Ident) return peek(offset + 1).type == Tok::Arrow;
+  if (peek(offset).type != Tok::LParen) return false;
   // `(` [ident [':' type] {, ident [':' type]} [,]] `)` `=>`. Parameters are
   // plain identifiers (with an optional type annotation), so this cannot be
   // confused with a parenthesized expression.
-  size_t i = 1;
+  size_t i = offset + 1;
   while (peek(i).type == Tok::Ident) {
     ++i;
     if (peek(i).type == Tok::Colon) {
@@ -2697,8 +2697,9 @@ bool Parser::atLambda() const {
   return peek(i).type == Tok::RParen && peek(i + 1).type == Tok::Arrow;
 }
 
-ExprPtr Parser::parseLambda() {
+ExprPtr Parser::parseLambda(bool isAsync) {
   const Token& first = peek();
+  if (isAsync) consume(Tok::Async, "expected 'async' before the lambda");
   std::vector<Param> params;
   if (check(Tok::Ident)) {
     Param param;
@@ -2711,15 +2712,17 @@ ExprPtr Parser::parseLambda() {
   const Token& arrow = consume(Tok::Arrow, "expected '=>' after the lambda parameters");
   StmtPtr body;
   {
-    // A lambda is not an async function: `await` cannot cross its boundary,
-    // even when the lambda is written inside an async function body.
+    // A lambda is a function boundary: `await` cannot cross it unless the
+    // lambda itself is declared `async`, even when it is written inside an
+    // async function body.
     FunctionScope function(functionDepth_);
-    AsyncScope scope(asyncDepth_, 0);
+    AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
     body = parseFunctionBody(arrow);
   }
   LambdaExpr lambda;
   lambda.params = std::move(params);
   lambda.body = std::move(body);
+  lambda.isAsync = isAsync;
   return makeExpr(std::move(lambda), first.line, first.col);
 }
 
@@ -3436,12 +3439,16 @@ ExprPtr Parser::parsePostfix() {
       }
     } else if (match(Tok::Dot)) {
       const Token& dot = previous();
-      const Token& name = consume(Tok::Ident, "expected a member name after '.'");
+      // `catch` is a keyword, but it is also a Future method name; after a dot
+      // the token is unambiguous, so accept it as a member name.
+      const Token& name =
+          check(Tok::Catch) ? advance() : consume(Tok::Ident, "expected a member name after '.'");
       expr = makeExpr(MemberExpr{std::move(expr), name.lexeme}, dot.line, dot.col);
     } else if (match(Tok::QuestionDot)) {
       // `a?.b` (PHASE 6.5): safe member access; yields nil when `a` is nil.
       const Token& dot = previous();
-      const Token& name = consume(Tok::Ident, "expected a member name after '?.'");
+      const Token& name =
+          check(Tok::Catch) ? advance() : consume(Tok::Ident, "expected a member name after '?.'");
       expr = makeExpr(MemberExpr{std::move(expr), name.lexeme, true}, dot.line, dot.col);
     } else if (match(Tok::BangBang)) {
       // `a!!` (PHASE 6.5): non-null assertion; raises at runtime if `a` is nil.
@@ -3503,6 +3510,10 @@ ExprPtr Parser::parsePrimary() {
       currentSuperInitUsed_ = true;
     }
     return table;
+  }
+  if (check(Tok::Async)) {
+    if (!atLambda(1)) error(peek(), "expected a lambda after 'async'");
+    return parseLambda(true);
   }
   if (atLambda()) return parseLambda();
   if (match(Tok::Ident)) {

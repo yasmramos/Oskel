@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Async lambdas, Future chaining and combinators (PHASE 11.2.6a).** `async`
+  before a lambda (`async (x: int) => ...`) makes the body its own async
+  context, so `await`, `spawn` and `yield` work inside it while a non-async
+  lambda still rejects `await`. `future.then(cb)` and `future.catch(cb)` chain
+  a synchronous or async callback, flatten a returned `Future`, and propagate
+  or recover from an error value. `joinAll(futures)` awaits every future in
+  order and returns its results, `allFutures` is the alias, and `race` returns
+  the first settled value. The short names `join` and `all` stay available for
+  `std.path` and `std.collections`. Covered by `tests/71_async_surface.oskl`
+  on the VM, the AOT binary and the WASM module.
 - **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
   with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
   client connects without repeating the table. Both take URL text or a map

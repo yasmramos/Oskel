@@ -1461,8 +1461,9 @@ not as a runtime global.
 > the ready queue. Loops, `switch`, `defer` and `try` may all contain an
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
-> `Future` tag is 11.2.5, and cancellation plus the cooperative `sleep` are
-> 11.2.5b.
+> `Future` tag is 11.2.5, cancellation plus the cooperative `sleep` are
+> 11.2.5b, and async lambdas, `then`/`catch` chaining and the
+> `joinAll`/`allFutures`/`race` combinators are 11.2.6a.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -1519,9 +1520,11 @@ print(name);   // user-7
   nor unknown is a compile error.
 - `await` is allowed inside an `async fn` and at the **top level** of a program
   or module (PHASE 11.2.4a). It is rejected inside any other function body,
-  including a lambda and a non-async function nested in an async one: entering
-  a function body resets the async context. `spawn` and `yield` remain
-  async-function-only; at the top level use `await`, which drains the queue.
+  including a non-async lambda and a non-async function nested in an async one:
+  entering a function body resets the async context. A lambda declared with
+  `async` is its own async context, so `await`, `spawn` and `yield` work in its
+  body. `spawn` and `yield` remain async-function-only; at the top level use
+  `await`, which drains the queue.
 - An async method is declared with `async fn` inside a class and awaited like
   any other call: `await obj.m()`. A method replacement must match its
   asyncness.
@@ -1529,8 +1532,9 @@ print(name);   // user-7
 - The compiler treats `Future` as opaque (PHASE 11.2.1): indexing, slicing,
   iterating and reading or assigning a member on a `Future`-typed value are
   compile errors. A local alias, a parameter and a returned future keep the
-  type, so only `await` reads the payload. `cancel` is the one member a future
-  exposes (PHASE 11.2.5b).
+  type, so only `await` reads the payload. The scheduler methods `cancel`,
+  `then` and `catch` are the only members a future exposes (PHASE 11.2.5b and
+  11.2.6a).
 - At run time a future is a class-tagged map with the private fields `$state`
   (`"pending"`, `"fulfilled"` or `"rejected"`), `$value`, `$error`, `$task`,
   `$waiters` and `$handled`; `type(future)` is `"Future"`. The private names and
@@ -1609,13 +1613,56 @@ async fn main(): void {
 main();
 ```
 
-A future is not a promise with `then`/`catch`; an error value crosses the
-boundary as the payload and can be inspected with `isError`. `Future` is opaque
-to the type checker and carries a runtime tag: an `any`-erased value reports
-`type(f) == "Future"`, cannot be indexed, and has no ordinary `state`/`value`/
-`error` members. A spawned task that settles with an error and is never awaited
-reports an unhandled rejection at the end of the script; a task left waiting on
-a future that cannot run reports a deadlock instead of hanging.
+#### Async lambdas, chaining and combinators
+
+A lambda may be declared `async`, before either the parenthesized or the
+single-parameter form. Its body is its own async context, so `await`, `spawn`
+and `yield` work inside it; a non-async lambda still rejects `await`:
+
+```oskel
+let twice = async (x: int) => {
+  await sleep(1);
+  return x * 2;
+};
+print(await twice(21));   // 42
+```
+
+`future.then(cb)` returns a future for the callback's result. It awaits the
+receiver, propagates an error value without calling `cb`, and otherwise calls
+`cb` with the payload. If `cb` is an async function (or an async lambda), its
+future is flattened, so a chain stays one future per link. `future.catch(cb)`
+is the recovery path: it calls `cb` only when the payload is an error value, and
+also flattens a future the callback returns. Both methods are bound closures
+stored in the future map, so `f.then == f.then` is `true`:
+
+```oskel
+let value = inc(1).then((v) => v * 2).then((v) => v + 1);
+print(await value);       // 5
+
+let recovered = failing().catch((err) => 99);
+print(await recovered);   // 99
+```
+
+`joinAll(futures)` awaits every future in order and returns an array with each
+result; an error value stays in its slot. `allFutures(futures)` is the alias,
+and `race(futures)` starts every task, marks every input handled, and returns
+the first settled value (a loser is not cancelled). The short names `join` and
+`all` are not used because an unqualified `std.path.join` or
+`std.collections.all` import already owns them:
+
+```oskel
+let both = await joinAll([inc(1), inc(2)]);   // [2, 3]
+let first = await race([inc(5), inc(6)]);     // 6
+```
+
+An error value still crosses a future boundary as the payload and can be
+inspected with `isError`. `Future` is opaque to the type checker and carries a
+runtime tag: an `any`-erased value reports `type(f) == "Future"`, cannot be
+indexed, and has no ordinary `state`/`value`/`error` members. A spawned task
+that settles with an error and is never awaited reports an unhandled rejection
+at the end of the script; a task left waiting on a future that cannot run
+reports a deadlock instead of hanging. Asynchronous I/O (a real event loop) is
+still open; `sleep` remains the cooperative timer.
 
 ---
 
@@ -4484,7 +4531,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   wheel, and recreates its frame target on resize. Selection/clipboard/IME
   editing, scrollbars, aspect-ratio image fitting and dirty-region redraw are
   post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and asynchronous I/O are not implemented.
+- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).

@@ -339,9 +339,11 @@ a section is a closed item.
     closure created before the `await` keeps sharing the binding; the pending
     path spills the live registers and the boxed locals into the task frame and
     the dispatch restores them. Loops, `switch`, `defer`, `try` and a ternary
-    branch may all contain an `await`. There is no separate `join`, no
-    `then`/`catch` chaining, no async lambda and no async I/O driver; a pending
-    future that can never run reports a deadlock error rather than spinning.
+    branch may all contain an `await`. PHASE 11.2.6a adds async lambdas,
+    `then`/`catch` chaining and the `joinAll`/`allFutures`/`race` combinators
+    (the short names `join` and `all` stay free for `std.path` and
+    `std.collections`); there is still no async I/O driver. A pending future
+    that can never run reports a deadlock error rather than spinning.
     Cancellation (PHASE 11.2.5b) retires a task that has not started or is
     suspended: `cancel(f)` and `f.cancel()` settle the future with
     `error("async task cancelled")` and mark it handled, so an `await` observes
@@ -358,6 +360,7 @@ a section is a closed item.
     `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
     `tests/72_async_top_level.oskl`,
     `tests/native_build_async_scheduler.oskl`,
+    `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
