@@ -1,14 +1,14 @@
 # PHASE 11.2 design — scheduler and suspension
 
-Status: **11.2.1-11.2.4b and the 11.2.5 runtime tag implemented; cancellation
-and async timers/I/O remain optional.** PHASE 11.1 provides `async fn`, `await`
+Status: **11.2.1-11.2.5b implemented; asynchronous I/O remains.** PHASE 11.1 provides `async fn`, `await`
 and `Future`; 11.2.1 makes `Future` opaque to the compiler. 11.2.2 adds the
 pending-future producer, the cooperative ready queue, `spawn` and `yield`, and
 drains the queue before a script exits. 11.2.3 adds the state-machine splitter
 and real suspension for straight-line bodies, `if`, loops, `switch`, `defer`,
 `try` and ternary branches (see §9.1). 11.2.4a adds top-level `await`; 11.2.4b
 adds the deadlock and unhandled-rejection diagnostics; 11.2.5 tags the future
-map as class `Future` (see §9.2).
+map as class `Future` (see §9.2); 11.2.5b adds cancellation and the
+cooperative timer (see §9.3).
 
 `DEVELOPMENT.md` §PHASE 11 is the current status; this page is the design
 record for the slices that follow.
@@ -353,7 +353,8 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.4a | ✅ Top-level `await` | A script or module may await at its top level; VM/AOT/WASM agree |
 | 11.2.4b | ✅ Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests (`tests/errors/async_{unhandled_rejection,deadlock}.oskl`) |
 | 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
-| 11.2.5b | Cancellation, async timers/I/O | Optional; only after 11.2.1-11.2.4 are stable |
+| 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
+| 11.2.6 | Asynchronous I/O (a real event loop) | Not started: it needs a per-platform poller and a host hook for every engine |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow
@@ -418,6 +419,67 @@ tagged future is rejected with the class-instance diagnostic on the VM, AOT and
 WASM; the AOT and WASM `indexGet`/`indexSet` now check the class-name word so
 they agree with the VM.
 
+### 9.3 11.2.5b implementation: cancellation and the cooperative timer
+
+Cancellation is cooperative, because the scheduler is single-threaded: a task
+can be retired while it has not started or while it is suspended, never while
+it runs. `__oskel_async_cancel(future)` does four things in this order, and the
+order is the contract:
+
+1. `type(future) != "Future"` is a `panic(error("cancel expects a Future"))`, so
+   the helper is safe to call on any value.
+2. A settled future returns `false` without touching anything, which makes
+   cancelling idempotent.
+3. The task is taken out of the ready queue (by `id`, because a task frame is a
+   map and `==` on maps is structural), out of the waiters list of the future it
+   suspended on (`task["awaiting"]`), and out of `__oskel_async_tasks`, so the
+   deadlock scan ignores it.
+4. `$handled` is set **before** `__oskel_async_settle(future, error("async task
+   cancelled"))`. Settling with an error value means `await` observes it as a
+   payload, exactly like a body that returns `error(...)`; marking it handled
+   first means the end-of-script scan does not report a deliberate cancellation
+   as an unhandled rejection.
+
+Because the settlement happens in a state the compiler already understands
+(`fulfilled` with an error value), `compileAwait`, the AOT backend and the WASM
+backend need no change at all. `__oskel_async_step` gained one guard: after the
+step returns, a future that is no longer `pending` discards the status it
+returned, which is what makes a task that cancels itself terminate.
+
+The two spellings share the helper. `cancel(future)` is a plain prelude
+function, so a program can shadow it with its own `cancel` (the scheduler calls
+`__oskel_async_cancel`). `f.cancel()` is a **bound closure the factory stores in
+the future map**, created once by `__oskel_async_future_cancel(future)`. It is
+written into the map *before* `$setClass` tags it, because indexing a class
+instance is a runtime error; the compiler's opacity rule allows that one member
+name and still rejects every other member, index, slice and iteration. Storing
+the closure instead of binding one per read is what makes the method form work
+whatever the static type of the receiver is -- including an `any` erasure --
+and it is also why `f.cancel == f.cancel` is `true`, unlike `xs.push ==
+xs.push`.
+
+`sleep(ms)` is an `async fn` in the prelude:
+
+```oskel
+async fn sleep(ms: int): void {
+  let until = clock() + ms / 1000.0;
+  while (clock() < until) {
+    yield();
+  }
+}
+```
+
+It is a timer, not a blocking call: each turn yields, so the ready queue keeps
+draining, and the deadline is a boxed local that survives the suspension. There
+is no event loop, so the wait burns CPU; a timer that does not spin needs a host
+hook (and an event loop) on each engine, which is the I/O slice.
+
+The wait is bounded by the resolution of `clock()`, not by the request: on
+Windows the AOT handle is `GetTickCount64`, whose tick is coarser than a
+millisecond, so a sub-tick sleep rounds up and two short deadlines inside one
+tick may wake in either order. `tests/71_async_sleep.oskl` therefore asserts
+that both sleepers wake, never which one wakes first.
+
 ## 10. Tests
 
 - `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
@@ -434,6 +496,15 @@ they agree with the VM.
 - `tests/71_async_errors.oskl` — a rejected future, `isError(await f())`, a
   handled rejection, and the 11.2.5 `type(f) == "Future"` tag after an `any`
   erasure.
+- `tests/71_async_cancel.oskl` — every row of the cancellation table: a future
+  that never started, an enqueued one, a suspended one (with the waiter that
+  observes the value), a settled one, the member read as a value through an
+  `any` erasure, cancelling in a loop, `spawn` after a cancellation and a
+  self-cancelling task.
+- `tests/71_async_sleep.oskl` — a zero-length sleep, a cancelled sleeper, two
+  sleepers keeping their own deadlines, and a spawned sleep.
+- `tests/native_build_async_cancel.oskl` — the same surface without a clock
+  reading, so the VM, the binary and the module must print identical lines.
 - `tests/72_async_top_level.oskl` — `await` in a top-level `let`, `if` and
   loop, with the scheduler order asserted.
 - `tests/native_build_async_top_level.oskl` — the 11.2.4a VM/AOT/WASM parity
