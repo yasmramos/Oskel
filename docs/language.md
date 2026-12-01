@@ -461,10 +461,12 @@ is not implicit. The integer family (`int`, the fixed-width types, `uint`,
 `size_t`) is mutually assignable at compile time and widens to `float`/`double`,
 following the same numeric rule as `int`.
 
-A C function's `const char *` **parameter** may also be spelled `string`: a Oskel
-string is NUL-terminated and stays alive for the whole call, so its bytes are a
-valid `const char *` (`extern fn strlen(s: string): int;`). A `string` is not a
-valid *return* type — a C function that returns text returns a `cstring`.
+A C function's `const char *` **parameter** may also be spelled `string`: the
+engine copies the Oskel string into a NUL-terminated buffer for the call, so its
+bytes are a valid `const char *` (`extern fn strlen(s: string): int;`) and a C
+function that writes through the pointer cannot mutate the Oskel string. A
+`string` is not a valid *return* type — a C function that returns text returns a
+`cstring`.
 
 **Pointer values.** A `ptr`/`cstring` is an **opaque handle**, never a machine
 address: the program can pass it to a native and read it back, but it can never
@@ -575,9 +577,10 @@ let n: size_t = strlen("hi");
 ```
 
 A Oskel `string` is a valid `cstring` argument (`strlen("hi")`), and a parameter
-may be spelled `string` directly: a Oskel string is NUL-terminated and stays alive
-for the whole call, so its bytes are a valid `const char *`. A `string` is not a
-valid *return* type; a C function returns a `cstring`. A `ptr` argument accepts
+may be spelled `string` directly: the engine copies it into a NUL-terminated
+buffer for the call, so its bytes are a valid `const char *` and C writing
+through the pointer cannot mutate the Oskel string. A `string` is not a valid
+*return* type; a C function returns a `cstring`. A `ptr` argument accepts
 `nil` (NULL) and an owned `cstring`/buffer, whose bytes are the address the C
 callee receives.
 

@@ -455,9 +455,6 @@ a section is a closed item.
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
-18. **[P2]** `pointerAddress` for a `str` uses `asStr().c_str()`; valid for the
-    call, but a footgun if the host mutates it.
-
 ---
 
 ## 8. GC (`src/core/gc.cpp`)
@@ -740,6 +737,10 @@ git history. Item numbers are stable and never reused.
 - #15 — `makeExternNative` does not validate `address != nullptr` (the caller does). (closed).
 - #16 — `makeCallback` does not validate that the value is a `Func` before building the `CallbackObj` (the caller does). (closed).
 - #17 — `dispatch` for callbacks is limited to `kMaxExternArgs = 6`; the error message does not say so. (not a bug).
+- #18 — `pointerAddress` for a `str` used `asStr().c_str()`, so a C function that
+  wrote through a `cstring`/`ptr` argument could mutate the Oskel string. The
+  VM now copies each string into a per-call buffer, matching the AOT backend's
+  arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
 

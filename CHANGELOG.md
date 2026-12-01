@@ -240,6 +240,15 @@ may change between minor versions.
 
 ### Fixed
 
+- **A C function can no longer mutate an Oskel string through a `cstring`
+  argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote
+  through the pointer changed the Oskel string; the AOT thunk already
+  materialised a NUL-terminated copy in the arena. The VM now copies each
+  string into a per-call buffer, including a `cstring` field of a by-value
+  struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the behaviour.
+
 - **`panic` reports its argument's text on every engine.** `panic` prints what
   the VM's `toString()` prints: a string is its bytes, an error value is its
   message, and any other value its `str` form. The AOT emitter converted only a

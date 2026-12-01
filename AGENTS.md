@@ -539,6 +539,12 @@ it as a caveat:
   matched to the VM's but cannot go in that fixture: a raised runtime error is
   not a value, so `try`/`catch` does not capture it and `build_binary.cmake`
   requires exit 0 from both engines.
+- A `str` passed as a `cstring`/`ptr` is copied into a per-call buffer, so a C
+  callee that writes through the pointer cannot mutate the Oskel string; the
+  AOT thunk already materialises the same copy in the arena. The copy also
+  covers a `cstring` field of a by-value struct and a string in a C variadic.
+  `tests/vm_test.cpp::testExternMutatesAStringCopy` and
+  `tests/native_build_extern_hosted.oskl` pin the two engines.
 - The development engine's FFI no longer links a host FFI library. A fixed
   scalar signature (and a register struct on System V) is a compile-time thunk;
   a C variadic, a class-MEMORY struct and a callback use an x86-64 descriptor or
