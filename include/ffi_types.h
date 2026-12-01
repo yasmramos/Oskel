@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -226,11 +227,17 @@ struct TypeSpec {
   bool isStruct = false;
   std::vector<FfiField> fields;  // struct shape when `isStruct` is true
   // Callback (PHASE 6.6): a C function pointer. `isCallback` marks it; the
-  // signature is stored as scalar type names (a callback parameter cannot
-  // itself be a callback or a struct, so no recursion is needed). A callback
+  // signature is stored as scalar type names plus the resolved shape of any
+  // struct parameter (PHASE 7f.12). A callback parameter cannot itself be a
+  // callback; a struct parameter is one level of scalar fields. A callback
   // crosses the ABI as one GPR (the trampoline address).
   bool isCallback = false;
   std::vector<std::string> callbackParams;
+  // The resolved form of each `callbackParams` entry. A callback parameter may
+  // be a scalar or a struct by value (PHASE 7f.12); the names stay for
+  // diagnostics and the canonical spelling, while these carry the fields the
+  // marshalling needs. Parallel to `callbackParams` when non-empty.
+  std::vector<TypeSpec> callbackParamSpecs;
   std::string callbackReturn;  // "void" for a callback that returns nothing
   // A callback may return a struct (PHASE 6.6): `callbackReturnsStruct` marks
   // it and `callbackReturnFields` carries the resolved shape, exactly as a
@@ -447,14 +454,50 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
       return "a callback cannot cross the C boundary on this target: it needs the System V AMD64 "
              "x86-64 FFI trampoline, which this build does not have";
     }
-    for (const std::string& param : spec.callbackParams) {
+    auto checkCallbackParam = [&](const TypeSpec& param, const std::string& name) -> std::string {
+      if (param.isCallback) {
+        return "callback parameter type '" + (name.empty() ? "unannotated" : name) +
+               "' cannot be a callback";
+      }
+      if (param.isStruct) {
+        StructLayout layout;
+        std::string reason;
+        if (!buildStructLayout(param.fields, layout, reason)) return reason;
+        if (layout.isMemory) {
+          if (!caps.memoryStructs) {
+            return "a callback parameter struct of " + std::to_string(layout.size) +
+                   " bytes is class MEMORY (> 16 bytes: passed on the stack), which this build "
+                   "does not support: it needs the System V AMD64 x86-64 FFI trampoline, which "
+                   "this build does not have";
+          }
+        } else if (!caps.structByValue) {
+          return "a callback cannot take a struct by value on this target: the marshalling "
+                 "implements the System V AMD64 ABI only";
+        }
+        return "";
+      }
       ParamClass ignored;
-      // A callback parameter is a scalar; a nested callback or a struct by
-      // value in a callback signature is out of scope.
-      if (!classifyParam(param, ignored)) {
-        return "callback parameter type '" + (param.empty() ? "unannotated" : param) +
+      if (!classifyParam(param.scalarType, ignored)) {
+        return "callback parameter type '" + (name.empty() ? "unannotated" : name) +
                "' cannot cross the C boundary";
       }
+      return "";
+    };
+    const std::size_t callbackParamCount =
+        std::max(spec.callbackParams.size(), spec.callbackParamSpecs.size());
+    for (std::size_t i = 0; i < callbackParamCount; ++i) {
+      const std::string name =
+          i < spec.callbackParams.size() ? spec.callbackParams[i] : std::string();
+      TypeSpec scalar;
+      const TypeSpec* param = nullptr;
+      if (i < spec.callbackParamSpecs.size()) {
+        param = &spec.callbackParamSpecs[i];
+      } else {
+        scalar.scalarType = name;
+        param = &scalar;
+      }
+      const std::string problem = checkCallbackParam(*param, name);
+      if (!problem.empty()) return problem;
     }
     if (spec.callbackReturnsStruct) {
       StructLayout layout;
@@ -527,9 +570,15 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
 inline std::string canonicalTypeSpec(const TypeSpec& spec) {
   if (spec.isCallback) {
     std::string out = "fn(";
-    for (std::size_t i = 0; i < spec.callbackParams.size(); ++i) {
+    const std::size_t count = std::max(spec.callbackParams.size(),
+                                       spec.callbackParamSpecs.size());
+    for (std::size_t i = 0; i < count; ++i) {
       if (i != 0) out += ",";
-      out += spec.callbackParams[i].empty() ? "int" : spec.callbackParams[i];
+      if (i < spec.callbackParamSpecs.size()) {
+        out += canonicalTypeSpec(spec.callbackParamSpecs[i]);
+      } else {
+        out += spec.callbackParams[i].empty() ? "int" : spec.callbackParams[i];
+      }
     }
     out += "):";
     if (spec.callbackReturnsStruct) {

@@ -86,9 +86,10 @@
 //
 // Version 2 added the chunk's `sourcePath` (PHASE 7g.3), so a binary built
 // from an image reports the same source position as one built from the source.
-// Version 3 adds `asmFns` (PHASE 13). A reader rejects any other version, so an
+// Version 3 adds `asmFns` (PHASE 13). Version 4 adds the resolved callback
+// parameter shapes (PHASE 7f.12). A reader rejects any other version, so an
 // older image does not silently decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 3;
+constexpr std::uint32_t kOskcVersion = 4;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

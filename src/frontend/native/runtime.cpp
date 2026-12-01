@@ -15848,6 +15848,7 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
 // they are never touched.
 void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
                       CodeGen::Label call, CodeGen::Label allocLabel,
+                      CodeGen::Label tableNew, CodeGen::Label memberSet,
                       CodeGen::Label memberGet, CodeGen::Label voidPtrBox,
                       CodeGen::Label fail, const DataBlob& msgOom,
                       const DataBlob& msgType, const DataBlob& msgCStringTooLong,
@@ -15859,20 +15860,28 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
   constexpr std::int64_t kSavedBytes = 5 * 8;
   constexpr std::int64_t kStageBase = -(kSavedBytes + 8 + kStageBytes);
   constexpr std::int64_t kArgs = kStageBase - 16;    // window[0]
-  const std::int32_t arity = static_cast<std::int32_t>(sig.params.size());
+  const std::int32_t arity = static_cast<std::int32_t>(sig.arity);
   // A struct return needs room below the argument window for the returned map
   // value, the C bytes staged from its fields, the hidden `sret` pointer and
-  // the closure context (the field staging helper uses r12 as a scratch).
-  const std::int64_t structSpan =
+  // the closure context (the field staging helper uses r12 as a scratch). A
+  // struct parameter needs a byte buffer of its own the same way.
+  const std::int64_t returnSpan =
       sig.returnsStruct
           ? (static_cast<std::int64_t>(sig.returnStruct.layout.size) + 7) / 8 * 8
           : 0;
+  std::int64_t paramSpan = 0;
+  for (const AotStructLayout& layout : sig.structs) {
+    paramSpan = std::max<std::int64_t>(
+        paramSpan, layout.bufOffset +
+                       (static_cast<std::int64_t>(layout.layout.size) + 15) / 16 * 16);
+  }
   const std::int64_t kStructValue = kStageBase - 16LL * arity - 16;
   const std::int64_t kSretSlot = kStructValue - 8;
-  const std::int64_t kStructBuf = kSretSlot - structSpan;
-  const std::int64_t kContextSlot = kStructBuf - 8;
+  const std::int64_t kReturnBuf = kSretSlot - returnSpan;
+  const std::int64_t kParamBuf = kReturnBuf - paramSpan;
+  const std::int64_t kContextSlot = kParamBuf - 8;
   const std::int64_t extra =
-      sig.returnsStruct ? ((32 + structSpan + 15) / 16) * 16 : 0;
+      ((32 + returnSpan + paramSpan + 15) / 16) * 16;
   const std::int32_t frameBytes =
       kStageBytes + 16 * arity + static_cast<std::int32_t>(extra);
   CodeGen::Label oom = cg.newLabel();
@@ -15904,11 +15913,55 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
     cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
   }
 
+  // Assemble each struct parameter's C bytes below the window. A register-class
+  // struct contributes one eightbyte per entry; a class-MEMORY struct (or one
+  // that did not fit the registers) is a contiguous block on the incoming stack.
+  for (const AotCallbackParam& param : sig.params) {
+    if (param.structIndex < 0) continue;
+    const AotStructLayout& layout = sig.structs[static_cast<std::size_t>(param.structIndex)];
+    const std::int64_t dest = kParamBuf + layout.bufOffset;
+    if (param.memory) {
+      cg.leaMem(Rsi, Rbp, 16 + param.stackOffset);
+      cg.leaMem(Rdi, Rbp, dest);
+      cg.movImm(Rcx, static_cast<std::int64_t>(layout.layout.size));
+      cg.cld();
+      cg.repMovsb();
+    } else {
+      if (param.gpr >= 0) {
+        cg.movFromMem(R11, Rbp, kStageBase + 8 * param.gpr);
+      } else {
+        cg.movFromMem(R11, Rbp, kStageBase + 8 * (6 + param.sse));
+      }
+      cg.movToMem(Rbp, dest + 8LL * param.eightbyte, R11);
+    }
+  }
+
   // Box each C argument into the window. `args[i]` sits at `args - 16*i`; the
   // window is written through `rbp`, so a helper clobbering `rbx` is harmless.
   for (std::int32_t i = 0; i < arity; ++i) {
-    const AotCallbackParam& param = sig.params[static_cast<std::size_t>(i)];
+    const AotCallbackParam* first = nullptr;
+    for (const AotCallbackParam& candidate : sig.params) {
+      if (candidate.argIndex == i) {
+        first = &candidate;
+        break;
+      }
+    }
+    if (first == nullptr) continue;
     const std::int64_t slot = kArgs - 16LL * i;
+    if (first->structIndex >= 0) {
+      const AotStructLayout& layout = sig.structs[static_cast<std::size_t>(first->structIndex)];
+      // The struct-to-map helper uses r12 as a scratch; park the closure
+      // context and reload it afterwards, exactly like the struct-return path.
+      cg.movToMem(Rbp, kContextSlot, R12);
+      emitStructReturn(cg, layout, kParamBuf + layout.bufOffset, tableNew, memberSet,
+                       oom, allocLabel, fail, msgCStringTooLong,
+                       /*win64Inline=*/false, /*fromMemory=*/true);
+      cg.movFromMem(R12, Rbp, kContextSlot);
+      cg.movToMem(Rbp, slot, Rax);
+      cg.movToMem(Rbp, slot + 8, Rdx);
+      continue;
+    }
+    const AotCallbackParam& param = *first;
     if (param.gpr >= 0) {
       cg.movFromMem(R11, Rbp, kStageBase + 8 * param.gpr);
     } else if (param.sse >= 0) {
@@ -16116,12 +16169,12 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
       // so park the closure context and reload it afterwards.
       cg.movToMem(Rbp, kContextSlot, R12);
       cg.movReg(Rbx, Rbp);
-      emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kStructBuf,
+      emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kReturnBuf,
                          memberGet, oom, allocLabel, fail, msgStructField);
       cg.movFromMem(R12, Rbp, kContextSlot);
       if (sig.returnMemory) {
         cg.movFromMem(Rdi, Rbp, kSretSlot);
-        cg.leaMem(Rsi, Rbp, kStructBuf);
+        cg.leaMem(Rsi, Rbp, kReturnBuf);
         cg.movImm(Rcx, static_cast<std::int64_t>(sig.returnStruct.layout.size));
         cg.cld();
         cg.repMovsb();
@@ -16130,7 +16183,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
         int intReg = 0;
         int sseReg = 0;
         for (int e = 0; e < sig.returnStruct.layout.eightbyteCount; ++e) {
-          cg.movFromMem(R11, Rbp, kStructBuf + 8LL * e);
+          cg.movFromMem(R11, Rbp, kReturnBuf + 8LL * e);
           if (sig.returnStruct.layout.eightbyte[e] == 'S') {
             cg.movqToXmm(kXmmBase + sseReg, R11);
             ++sseReg;
@@ -19168,6 +19221,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
           }
         }
         if (needsVoidPtrBox) break;
+        for (const AotStructLayout& layout : signature.structs) {
+          for (std::size_t k = 0; k < layout.layout.classes.size(); ++k) {
+            if (layout.layout.classes[k] == ffi::ParamClass::Pointer &&
+                !ffi::isFfiCStringTypeName(layout.layout.fields[k].type)) {
+              needsVoidPtrBox = true;
+              break;
+            }
+          }
+          if (needsVoidPtrBox) break;
+        }
+        if (needsVoidPtrBox) break;
       }
     }
     if (needsVoidPtrBox) emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
@@ -19180,9 +19244,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
                          extras.callbackStateSlot);
       for (const AotCallbackSignature& signature : *callbacks) {
-        emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.memberGet,
-                         voidPtrBox, fail, msgOom, msgExternType, msgCStringTooLong,
-                         msgCallbackStruct, msgCallbackField);
+        emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.tableNew,
+                         handles.memberSet, handles.memberGet, voidPtrBox, fail, msgOom,
+                         msgExternType, msgCStringTooLong, msgCallbackStruct,
+                         msgCallbackField);
       }
     }
     for (const AotExternThunk& thunk : *externThunks) {
@@ -19691,6 +19756,15 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   // each field out of the returned map with `oskel_member_get`.
   if (callbacks != nullptr) {
     for (const AotCallbackSignature& signature : *callbacks) {
+      for (const AotStructLayout& layout : signature.structs) {
+        for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
+          cg.bind(layout.fieldNameLabels[k]);
+          const std::uint64_t length = layout.layout.fields[k].name.size();
+          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
+          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
+                       layout.layout.fields[k].name.size());
+        }
+      }
       if (!signature.returnsStruct) continue;
       const AotStructLayout& layout = signature.returnStruct;
       for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {

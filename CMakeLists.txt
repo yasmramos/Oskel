@@ -1771,13 +1771,25 @@ if(BUILD_TESTING)
           "-DOSKEL_EXPECTED_OUTPUT=callback struct return ok"
           "-DOSKEL_VM_PRELOAD=ON"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
-      add_test(NAME oskel.build_hosted_callback_struct_param_error
+      # A callback may take a struct by value (PHASE 7f.12): the register class
+      # (8- and 16-byte structs, INTEGER/SSE eightbytes, a `cstring` field) and
+      # class MEMORY on the incoming stack. The VM runs the same helper preloaded.
+      add_test(NAME oskel.build_hosted_extern_callback_struct_param
         COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_hosted_callback_struct_param_error"
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_callback_struct_param"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/callback_struct_param.oskl"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_struct_param.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_struct_param_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=callback struct param ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      add_test(NAME oskel.build_hosted_callback_nested_struct_param_error
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_callback_nested_struct_param_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/callback_nested_struct_param.oskl"
           "-DOSKEL_BUILD_MODE=hosted"
-          "-DEXPECTED_MESSAGE=callback parameter type 'Point' cannot cross the C boundary"
+          "-DEXPECTED_MESSAGE=field 'inner' has type 'Inner', which cannot cross the C boundary"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
       # A C variadic is walked at run time by the thunk (PHASE 7f.5): the tail
       # continues the GPR/SSE allocation after the fixed prefix, spills to the
@@ -3429,7 +3441,8 @@ if(BUILD_TESTING)
        name STREQUAL "native_build_extern_callback_wx" OR
        name STREQUAL "native_build_extern_callback_many_args" OR
        name STREQUAL "native_build_extern_callback_returns" OR
-       name STREQUAL "native_build_extern_callback_struct")
+       name STREQUAL "native_build_extern_callback_struct" OR
+       name STREQUAL "native_build_extern_callback_struct_param")
       continue()
     endif()
     # The qsort callback fixture needs the x86-64 closure stub in the
@@ -3557,9 +3570,9 @@ if(BUILD_TESTING)
       continue()
     endif()
     # This one is a `oskel build --mode hosted` rejection input, not a VM
-    # script: the struct-param declaration does not compile. Its coverage is
-    # `oskel.build_hosted_callback_struct_param_error`.
-    if(name STREQUAL "callback_struct_param")
+    # script: the nested-struct parameter declaration does not compile. Its
+    # coverage is `oskel.build_hosted_callback_nested_struct_param_error`.
+    if(name STREQUAL "callback_nested_struct_param")
       continue()
     endif()
     # The limit fixture opens a real loopback socket through `std.internal.net`,

@@ -113,6 +113,8 @@ void writeTypeSpec(std::vector<std::uint8_t>& out, const ffi::TypeSpec& spec) {
   appendString(out, spec.callbackReturn);
   appendU8(out, spec.callbackReturnsStruct ? 1 : 0);
   writeFieldList(out, spec.callbackReturnFields);
+  appendU32(out, static_cast<std::uint32_t>(spec.callbackParamSpecs.size()));
+  for (const ffi::TypeSpec& param : spec.callbackParamSpecs) writeTypeSpec(out, param);
 }
 
 void writeExtern(std::vector<std::uint8_t>& out, const ExternSymbol& symbol) {
@@ -273,6 +275,11 @@ ffi::TypeSpec readTypeSpec(Reader& reader) {
   spec.callbackReturn = reader.str("ffi callback return type");
   spec.callbackReturnsStruct = reader.u8("ffi callback return struct flag") != 0;
   spec.callbackReturnFields = readFieldList(reader, "ffi callback return fields");
+  const std::uint32_t callbackParamCount = reader.u32("ffi callback parameter spec count");
+  spec.callbackParamSpecs.reserve(callbackParamCount);
+  for (std::uint32_t i = 0; i < callbackParamCount; ++i) {
+    spec.callbackParamSpecs.push_back(readTypeSpec(reader));
+  }
   return spec;
 }
 
@@ -680,6 +687,17 @@ namespace {
 void requireSpec(const ffi::TypeSpec& spec, ffi::AbiCapabilities& needs) {
   if (spec.isCallback) {
     needs.callbacks = true;
+    for (const ffi::TypeSpec& param : spec.callbackParamSpecs) {
+      if (!param.isStruct) continue;
+      ffi::StructLayout layout;
+      std::string reason;
+      if (!ffi::buildStructLayout(param.fields, layout, reason)) continue;
+      if (layout.isMemory) {
+        needs.memoryStructs = true;
+      } else {
+        needs.structByValue = true;
+      }
+    }
     if (spec.callbackReturnsStruct) {
       ffi::StructLayout layout;
       std::string reason;

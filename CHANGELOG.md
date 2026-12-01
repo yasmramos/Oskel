@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **Callback struct parameters (PHASE 7f.12).** A callback may now take a
+  struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
+  on both engines. The compiler resolves the parameter's fields and records
+  them on the callback spec; the VM rebuilds the map from the C eightbytes or
+  the incoming stack area (class MEMORY), and the AOT backend does the same in
+  its generated callback body, including the `sret` register shift when the
+  callback also returns a struct. `bindgen` now emits a callback that takes or
+  returns a struct by value instead of skipping it. A nested struct parameter
+  is still rejected with the compiler's layout message.
+  `tests/native_build_extern_callback_struct_param.oskl` covers the INTEGER,
+  INTEGER+SSE, MEMORY and `cstring`-field shapes with the VM and the hosted
+  binary on the same helper.
 - **`std.http.client`, the transport half of HTTP.** `std.http` builds and
   parses messages; this module moves them over a TCP connection:
   `open(host, port)` (a refused connection is a `{fd, error}` value, not a
@@ -383,6 +395,13 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **A callback with a stack argument read its first eightbyte as a pointer.**
+  The VM's callback stub copied the caller's stack argument area with
+  `mov rsi, [rbp+16]`, which loads the first value rather than its address; a
+  class-MEMORY struct whose first field was a small integer made the stub read
+  from that integer and crash. It now uses `lea rsi, [rbp+16]`, so a MEMORY
+  struct parameter and a spilled scalar both copy the real argument area.
 
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,

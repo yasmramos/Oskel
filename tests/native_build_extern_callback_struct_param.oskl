@@ -1,0 +1,73 @@
+// A callback may take a struct by value (PHASE 7f.12). The C side passes the
+// eightbytes in registers (a struct of 16 bytes or fewer) or the whole block on
+// the stack (class MEMORY), and the body rebuilds the map field by field,
+// exactly like the VM's closure stub.
+struct Point {
+  x: int32;
+  y: int32;
+}
+
+struct Mixed {
+  i: int32;
+  d: double;
+}
+
+struct Big {
+  a: int64;
+  b: int64;
+  c: int64;
+}
+
+struct Text {
+  label: cstring;
+  n: int32;
+}
+
+extern "C" {
+  fn apply_point(cb: fn(Point): int32, x: int32, y: int32): int32;
+  fn apply_mixed(cb: fn(Mixed): int32, i: int32, d: double): int32;
+  fn apply_big(cb: fn(Big): int64, a: int64, b: int64, c: int64): int64;
+  fn apply_text(cb: fn(Text): int32, label: cstring, n: int32): int32;
+  fn apply_point_return(cb: fn(Point): Point, x: int32, y: int32): Point;
+  fn apply_big_return(cb: fn(Big): Big, a: int64, b: int64, c: int64): Big;
+}
+
+fn pointSum(p: Point): int32 {
+  return p.x + p.y;
+}
+
+fn mixedSum(m: Mixed): int32 {
+  return m.i + int(m.d);
+}
+
+fn bigSum(b: Big): int64 {
+  return b.a + b.b + b.c;
+}
+
+fn textLen(t: Text): int32 {
+  return len(str(t.label)) + t.n;
+}
+
+fn pointShift(p: Point): Point {
+  return Point { x: p.x + 1, y: p.y + 2 };
+}
+
+fn bigShift(b: Big): Big {
+  return Big { a: b.a + 1, b: b.b + 2, c: b.c + 3 };
+}
+
+assertEq(apply_point(pointSum, 3, 4), 7);
+assertEq(apply_mixed(mixedSum, 3, 4.5), 7);
+assertEq(apply_big(bigSum, 10, 20, 30), 60);
+assertEq(apply_text(textLen, "hello", 2), 7);
+
+let shifted = apply_point_return(pointShift, 3, 4);
+assertEq(shifted.x, 4);
+assertEq(shifted.y, 6);
+
+let big = apply_big_return(bigShift, 10, 20, 30);
+assertEq(big.a, 11);
+assertEq(big.b, 22);
+assertEq(big.c, 33);
+
+print("callback struct param ok");

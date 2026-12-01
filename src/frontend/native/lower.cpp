@@ -596,8 +596,68 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
     int gpr = signature.returnMemory ? 1 : 0;
     int sse = 0;
     std::int64_t stack = 0;
-    for (const std::string& declared : spec.callbackParams) {
-      const std::string type = declared.empty() ? "int32" : declared;
+    std::int64_t nextStructBuf = 0;
+    signature.arity = spec.callbackParamSpecs.empty() ? spec.callbackParams.size()
+                                                      : spec.callbackParamSpecs.size();
+    signature.params.reserve(signature.arity);
+    for (std::size_t i = 0; i < signature.arity; ++i) {
+      ffi::TypeSpec declared;
+      if (i < spec.callbackParamSpecs.size()) {
+        declared = spec.callbackParamSpecs[i];
+      } else {
+        declared.scalarType = spec.callbackParams[i];
+      }
+      if (declared.isStruct) {
+        ffi::StructLayout layout;
+        std::string reason;
+        if (!ffi::buildStructLayout(declared.fields, layout, reason)) {
+          throw LoweringError("lowering: " + reason);
+        }
+        const int index = static_cast<int>(signature.structs.size());
+        AotStructLayout entry;
+        entry.layout = layout;
+        entry.bufOffset = nextStructBuf;
+        nextStructBuf += std::max<std::int64_t>(
+            16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+        for (std::size_t f = 0; f < layout.fields.size(); ++f) {
+          entry.fieldNameLabels.push_back(cg.newLabel());
+        }
+        int needGpr = 0;
+        int needSse = 0;
+        for (int e = 0; e < layout.eightbyteCount; ++e) {
+          if (layout.eightbyte[e] == 'S') ++needSse; else ++needGpr;
+        }
+        if (layout.isMemory || gpr + needGpr > 6 || sse + needSse > 8) {
+          AotCallbackParam param;
+          param.cls = ffi::ParamClass::Int;
+          param.argIndex = static_cast<int>(i);
+          param.structIndex = index;
+          param.memory = true;
+          param.stackOffset = stack;
+          stack += static_cast<std::int64_t>((layout.size + 7) / 8 * 8);
+          signature.params.push_back(std::move(param));
+        } else {
+          for (int e = 0; e < layout.eightbyteCount; ++e) {
+            AotCallbackParam param;
+            param.argIndex = static_cast<int>(i);
+            param.eightbyte = e;
+            param.structIndex = index;
+            if (layout.eightbyte[e] == 'S') {
+              param.cls = ffi::ParamClass::Double;
+              param.type = "double";
+              param.sse = sse++;
+            } else {
+              param.cls = ffi::ParamClass::Int;
+              param.type = "int64";
+              param.gpr = gpr++;
+            }
+            signature.params.push_back(std::move(param));
+          }
+        }
+        signature.structs.push_back(std::move(entry));
+        continue;
+      }
+      const std::string type = declared.scalarType.empty() ? "int32" : declared.scalarType;
       ffi::ParamClass cls = ffi::ParamClass::Int;
       if (!ffi::classifyParam(type, cls)) {
         throw LoweringError("lowering: callback parameter type '" + type +
@@ -606,6 +666,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       AotCallbackParam param;
       param.cls = cls;
       param.type = type;
+      param.argIndex = static_cast<int>(i);
       if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
         if (sse < 8) {
           param.sse = sse++;
@@ -621,27 +682,41 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       }
       signature.params.push_back(std::move(param));
     }
+    auto sameStructLayout = [](const ffi::StructLayout& a, const ffi::StructLayout& b) {
+      if (a.size != b.size || a.fields.size() != b.fields.size()) return false;
+      for (std::size_t k = 0; k < a.fields.size(); ++k) {
+        if (a.fields[k].name != b.fields[k].name || a.fields[k].type != b.fields[k].type) {
+          return false;
+        }
+      }
+      return true;
+    };
     for (std::size_t i = 0; i < callbacks.size(); ++i) {
       if (callbacks[i].returnsStruct != signature.returnsStruct) continue;
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
-      if (signature.returnsStruct) {
-        const ffi::StructLayout& a = callbacks[i].returnStruct.layout;
-        const ffi::StructLayout& b = signature.returnStruct.layout;
-        if (a.size != b.size || a.fields.size() != b.fields.size()) continue;
-        bool sameLayout = true;
-        for (std::size_t k = 0; k < a.fields.size(); ++k) {
-          if (a.fields[k].name != b.fields[k].name || a.fields[k].type != b.fields[k].type) {
-            sameLayout = false;
-            break;
-          }
-        }
-        if (!sameLayout) continue;
+      if (signature.returnsStruct &&
+          !sameStructLayout(callbacks[i].returnStruct.layout, signature.returnStruct.layout)) {
+        continue;
       }
-      if (callbacks[i].params.size() != signature.params.size()) continue;
+      if (callbacks[i].arity != signature.arity) continue;
+      if (callbacks[i].structs.size() != signature.structs.size()) continue;
       bool same = true;
+      for (std::size_t k = 0; k < signature.structs.size(); ++k) {
+        if (!sameStructLayout(callbacks[i].structs[k].layout, signature.structs[k].layout)) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) continue;
+      if (callbacks[i].params.size() != signature.params.size()) continue;
       for (std::size_t k = 0; k < signature.params.size(); ++k) {
-        if (callbacks[i].params[k].type != signature.params[k].type) {
+        const AotCallbackParam& a = callbacks[i].params[k];
+        const AotCallbackParam& b = signature.params[k];
+        if (a.cls != b.cls || a.type != b.type || a.argIndex != b.argIndex ||
+            a.eightbyte != b.eightbyte || a.structIndex != b.structIndex ||
+            a.memory != b.memory || a.gpr != b.gpr || a.sse != b.sse ||
+            a.stackOffset != b.stackOffset) {
           same = false;
           break;
         }

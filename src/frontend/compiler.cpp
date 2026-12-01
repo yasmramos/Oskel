@@ -4006,6 +4006,22 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
   if (type.isCallback()) {
     spec.isCallback = true;
     spec.callbackParams = type.callbackParams;
+    // A callback parameter may name a struct by value (PHASE 7f.12). Resolve
+    // it here so the runtime and the AOT backend see the same fields the
+    // declaration named; a scalar keeps its spelling.
+    for (const std::string& paramName : type.callbackParams) {
+      ffi::TypeSpec param;
+      auto paramDef = structDefs_.find(paramName);
+      if (!paramName.empty() && paramDef != structDefs_.end()) {
+        param.isStruct = true;
+        for (const StructField& field : paramDef->second) {
+          param.fields.push_back(ffi::FfiField{field.name, field.type.name});
+        }
+      } else {
+        param.scalarType = paramName;
+      }
+      spec.callbackParamSpecs.push_back(std::move(param));
+    }
     // A callback return is usually a scalar, but it may name a struct
     // (PHASE 6.6): resolve the name to its field list so the runtime can build
     // the return `ffi_type`, exactly as a struct parameter does.

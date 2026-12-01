@@ -649,7 +649,8 @@ previous one.
 - **Out-of-scope C shapes.** `long double`, `__int128`, an array by value (it
   decays to a pointer at the ABI, so `ptr` spells it), a union and a bitfield
   have no Oskel spelling; `docs/language.md` §4.6 records the reasons. A nested
-  callback and a struct parameter inside a callback are also out of scope.
+  callback is out of scope; a struct parameter inside a callback is supported
+  since PHASE 7f.12.
 - **FFI type vocabulary (done)** — the type names needed to *spell* a C
   signature: `ptr` (`void *`), `cstring` (`const char *`), the fixed-width
   integers (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `uint` and
@@ -751,13 +752,12 @@ previous one.
   C function pointer. The closure stub below is the *development engine*
   implementation; the AOT backend lowers the same declaration to a generated
   stub (PHASE 7f.8). `fn` is a keyword, so `parseTypeAnnotation` reads the signature before
-  the ordinary type-name path; the parameters are scalar FFI names and
-  the return is a scalar or a struct by value (a nested callback, a non-scalar
-  callback parameter and a struct *parameter* inside the callback are out of
-  scope). A callback is
+  the ordinary type-name path; each parameter and the return is a scalar FFI
+  name or a struct by value (a nested callback is out of scope). A callback is
   only meaningful as a parameter: a `fn` type as the *return type of the
   `extern "C"` function* is rejected at compile
-  time, as is a non-scalar callback parameter. In the development engine the
+  time, as is a callback parameter that is neither scalar nor a declarable
+  struct. In the development engine the
   callback is an x86-64 closure stub (System V AMD64 only):
   the stub re-enters the VM through `Runtime::call`, boxing the C
   arguments as Oskel values and writing the result back in the declared C type
@@ -1940,14 +1940,17 @@ binary prints byte for byte what the VM prints).
       `CallbackObj` and the CLI's `VM` lives until the process exits, so a
       stored callback and an `atexit` handler work on both engines (item 27). A
       C variadic is lowered separately (7f.10), and a struct *parameter* is
-      rejected by both engines with a dedicated message. Covered by
+      supported on both engines since 7f.12. Covered by
       `tests/native_build_extern_callback.oskl` (`qsort`,
       VM parity), `tests/native_build_extern_callback_stored.oskl`,
       `..._exit.oskl` (an `atexit` handler after the chunk returns),
       `..._wx.oskl` (the stub page is not W+X), `..._many_args.oskl`,
       `..._returns.oskl` and `..._struct.oskl` (the last three with helpers;
-      stored, exit and struct also run the VM preloaded) and
-      `tests/errors/callback_struct_param.oskl` (the shared rejection).
+      stored, exit and struct also run the VM preloaded),
+      `tests/native_build_extern_callback_struct_param.oskl` (struct parameters
+      in every System V class) and
+      `tests/errors/callback_nested_struct_param.oskl` (a nested struct is
+      still rejected).
     - **7f.9** (done) — hosted mode on Windows and macOS. The hosted object and
       link were Linux-only because both halves named the platform: the emitter
       always wrote ELF64 and the linker command always drove a POSIX `cc`. The
@@ -2035,6 +2038,12 @@ binary prints byte for byte what the VM prints).
       and a missing field fail with the VM's wording. Covered by
       `tests/native_build_extern_callback_struct.oskl` (8-byte INTEGER,
       INTEGER+SSE and 24-byte MEMORY, VM and hosted compared).
+    - **7f.12** (done) — a callback taking a struct by value. The parameter
+      spec carries the resolved fields, so the VM and the AOT body rebuild the
+      map from the C eightbytes or the incoming stack area; `bindgen` emits the
+      callback instead of skipping it. Covered by
+      `tests/native_build_extern_callback_struct_param.oskl` (INTEGER,
+      INTEGER+SSE, MEMORY and a `cstring` field, VM and hosted compared).
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2860,7 +2869,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.12 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
