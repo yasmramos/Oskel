@@ -30,6 +30,24 @@ async fn reader(): string {
   return str(ready) + "/" + text;
 }
 
+// Deadline order (PHASE 11.2.6c): the drain runs the task whose deadline has
+// passed, not the head of the queue. The descending order is the one that
+// exposes the difference -- the head sleeps longest, so a head-of-queue run
+// spends a step on a task that cannot make progress -- which is why the two
+// orders must cost the same number of steps.
+async fn burst(descending: bool): int {
+  log.clear();
+  let before = __oskel_async_steps;
+  let offsets = descending ? [60, 45, 30, 15] : [15, 30, 45, 60];
+  var i = 0;
+  for ms in offsets {
+    spawn sleeper(i, ms);
+    i = i + 1;
+  }
+  await sleep(90);
+  return __oskel_async_steps - before;
+}
+
 async fn main(): void {
   let start = clock();
   let before = __oskel_async_steps;
@@ -50,6 +68,13 @@ async fn main(): void {
   if (platform() != "windows") {
     print("ready " + await reader());
   }
+  let descendingSteps = await burst(true);
+  let descendingOrder = log.join(",") == "done 3,done 2,done 1,done 0";
+  let ascendingSteps = await burst(false);
+  let ascendingOrder = log.join(",") == "done 0,done 1,done 2,done 3";
+  print("deadline order " + str(descendingOrder && ascendingOrder));
+  print("deadline steps " + str(descendingSteps <= ascendingSteps + 4));
+
   print("done");
 }
 

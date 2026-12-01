@@ -1141,6 +1141,19 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
 
+    # The same round trip through the public client module: the image must
+    # record the requirement that `std.http.client` inherited from the binding,
+    # or a `.oskc` written by `oskelc -c` would build freestanding while the
+    # source path refused it.
+    add_test(NAME oskelc.oskc_http_client_requirement
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+
     # The flagship example must also build and agree with the VM, so the AOT
     # backend is exercised by a real program (a lexer, a parser and an
     # evaluator), not only by the small fixture above.

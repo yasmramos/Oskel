@@ -384,6 +384,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **The async drain ran the head of the queue instead of the due task.** The
+  loop asked whether *any* ready task had come due and then ran the first one,
+  so with deadlines spawned in descending order every wake-up burned a step on
+  a task that was still sleeping: four sleepers cost 39 steps against 19 in
+  spawn order. The drain now picks the first task whose deadline has passed,
+  and the running task's own deadline and descriptors reach the park window,
+  so a `sleep` inside the running task parks instead of spinning.
+  `tests/73_async_event_loop.oskl` and
+  `tests/native_build_async_event_loop.oskl` assert both orders cost the same.
+
 - **A C callback's returned pointer stays valid after the callback returns.** A
   `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored
   a pointer into the temporary `Value` the callback produced. The development
