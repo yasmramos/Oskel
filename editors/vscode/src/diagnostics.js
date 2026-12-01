@@ -30,8 +30,16 @@ const HEADER = /^(.*):(\d+):(\d+): (error|warning|runtime error): (.*)$/;
 // real compiler behaviour: an error inside an imported module is reported under
 // the *root* file's name with the module's line and column (see
 // `Compiler::ImportLoader`), so the position can name a line the open document
-// does not have. The message still names the module, so nothing is lost but the
-// exact column.
+// does not have.
+//
+// The clamp only catches the case where the module's line is past the root's
+// last one. When the module's line number also exists in the root — the usual
+// case, both files being short — the squiggle lands on an unrelated line and
+// nothing here can tell: a *compile* error inside a module carries no marker in
+// the output, so `root.oskl:5:16` is indistinguishable from a real root error on
+// line 5. A *parse* error is marked ("in module 'x': ..."), but the marker is in
+// the message, not in the position. Fixing this properly needs the compiler to
+// emit the module's file name in the header, which is out of scope here.
 function clamp(position, lengths) {
   const line = Math.min(Math.max(position.line, 1), Math.max(lengths.length, 1));
   // The column is clamped against the line that survived the clamp above, not
