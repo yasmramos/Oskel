@@ -1,5 +1,6 @@
 #include "native/lower.h"
 
+#include "native/asm.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/entry.h"
@@ -1752,6 +1753,39 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
   }
 
+  // `asm fn` bodies (PHASE 13) are local code, so they need a thunk in both link
+  // modes. The thunk is the ordinary C-ABI marshaller with `target` bound to
+  // the body's label instead of `symbol`; `collectExternThunks` builds it from
+  // the same signature vocabulary as `extern "C"` (the compiler already
+  // rejected every shape the scalar thunk cannot marshal). The body labels are
+  // bound after the runtime is emitted, and the thunk's `callLabel` is patched
+  // by `finalize`.
+  std::vector<AsmFunction> asmFunctions;
+  for (const Bytecode* proto : protos) {
+    for (const AsmFunction& fn : proto->asmFns) asmFunctions.push_back(fn);
+  }
+  std::vector<std::pair<CodeGen::Label, const AsmFunction*>> asmBodies;
+  if (!asmFunctions.empty()) {
+    Bytecode asmProto;
+    asmProto.externs.reserve(asmFunctions.size());
+    for (const AsmFunction& fn : asmFunctions) {
+      asmProto.externs.push_back(ExternSymbol{fn.name, fn.paramTypes, fn.returnType});
+      resolvedExterns.insert(fn.name);
+    }
+    std::vector<AotExternThunk> asmThunks =
+        collectExternThunks(cg, {&asmProto}, resolvedExterns, callbackSignatures, target.abi);
+    for (AotExternThunk& thunk : asmThunks) {
+      thunk.label = cg.newLabel();
+      for (const AsmFunction& fn : asmFunctions) {
+        if (fn.name != thunk.symbol) continue;
+        thunk.target = cg.newLabel();
+        asmBodies.push_back({thunk.target, &fn});
+        break;
+      }
+      externThunks.push_back(std::move(thunk));
+    }
+  }
+
   GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns);
 
   // The slots the chunk fills before the program runs: a builtin with a stub, a
@@ -2144,6 +2178,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
                  mode == LinkMode::Hosted, hasInput,
                  target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
                  extras, &callbackSignatures);
+  // The `asm fn` bodies are local functions called by their thunks. They are
+  // emitted after the runtime so no path falls into them; their labels are
+  // forward references from the thunks and are patched by `finalize`.
+  for (const auto& entry : asmBodies) {
+    cg.bind(entry.first);
+    native_asm::emitAsmFunction(cg, *entry.second);
+  }
   // String constants last: their bytes are addressed by `lea` from the code
   // above, and no path falls through into them.
   for (const Bytecode* child : protos) {

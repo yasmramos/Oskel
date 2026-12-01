@@ -137,6 +137,12 @@ class VM : public Runtime {
   // and the arity must match, because the native code reads integer slots only.
   JitFunction* jitFor(const std::shared_ptr<const Bytecode>& proto, const std::vector<Value>& args);
 
+  // Binds a trap for every `asm fn` in the proto tree (PHASE 13). The VM has
+  // no x86-64 execution path, so a call reports that the function needs a
+  // native build instead of failing with an undefined global. An unused
+  // declaration is harmless: it binds the trap and nothing calls it.
+  void installAsmTraps(const Bytecode& proto);
+
   // Returns the dotted path to `name` when it exists as a member of a visible
   // global table, or "" when it does not. A forgotten namespace root is a
   // common mistake (`import std.math;` binds `std.math`, not `math`), so a

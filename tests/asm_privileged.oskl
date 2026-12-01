@@ -1,0 +1,17 @@
+// Exercises the instruction emitters that a user process cannot execute
+// safely (`cli`, `sti`, `hlt`, `int`, `iretq`, `in`, `out`). The function is
+// declared but never called, so the AOT backend still emits its body and the
+// binary runs the rest of the program; `tests/asm_case.cmake` checks "ok".
+
+asm fn privileged(): void {
+    cli;
+    sti;
+    cld;
+    hlt;
+    int 3;
+    iretq;
+    in al, dx;
+    out dx, al;
+}
+
+print("ok");

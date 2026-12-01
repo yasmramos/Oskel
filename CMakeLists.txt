@@ -1023,6 +1023,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.test` is ordinary Oskel, so the framework itself must compile and
+    # agree with the VM. The fixture covers suites, hooks, `pcall`-based
+    # failures and the assertions, without comparing an error string whose
+    # AOT form is deliberately bare.
+    add_test(NAME oskel.build_binary_std_test
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_std_test"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_test.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `oskelc` and `oskel build` are one compiler behind two entry points: the
     # same fixture is compiled by each, the images must be byte for byte
     # identical, and the compiler's image must agree with the VM. This is the
@@ -2418,7 +2429,59 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_global_nil.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # A builtin is a global, so a declaration with a builtin's name replaces it
+    # `asm fn` (PHASE 11): the AOT backend is the only engine that executes the
+    # body, so the fixture is built and run against a golden output instead of
+    # the VM. The privileged instruction fixture is never called; building it
+    # exercises the emitters a user process cannot execute.
+    # The fixture reads its arguments from the System V registers and calls
+    # `getpid` through a Linux syscall, so it executes on Linux only. The
+    # assembler itself is exercised on Windows by `build_asm_privileged`
+    # (which never calls its body) and by `build_asm_bad_mnemonic`.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_test(NAME oskel.build_asm
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+
+      # The same fixture through `.oskc` (version 3 carries the bodies): write
+      # the image, build from it, and run it against the same golden output.
+      add_test(NAME oskel.build_asm_oskc
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_oskc"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_oskc_roundtrip.cmake")
+    endif()
+
+    add_test(NAME oskel.build_asm_privileged
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_privileged"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_privileged.oskl"
+        "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_privileged.expected"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+
+    add_test(NAME oskel.build_asm_bad_mnemonic
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_bad_mnemonic"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_bad_mnemonic.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_bad_mnemonic.cmake")
+
+    add_test(NAME oskel.build_asm_frame
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_frame"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_frame.oskl"
+        "-DEXPECTED_MESSAGE=the body must not write rbp or rsp"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+# A builtin is a global, so a declaration with a builtin's name replaces it
     # (language.md §4.2). `collectGlobals` pre-assigns the builtin slots first,
     # so the user's assignment reuses that slot: the value read back is the
     # user's, not the builtin's. A backend that allocated a second slot would
@@ -2441,7 +2504,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_EXIT=70"
         "-DOSKEL_EXPECTED_MESSAGE=cannot call a value of type"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
   endif()
+
+  # The VM trap is platform-independent: the VM never executes the body, so it
+  # reports the limitation on every host. Kept outside the x86-64 guard because
+  # the front end and the trap are portable.
+  add_test(NAME oskel.asm_vm_trap
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_vm_trap.cmake")
 
   # --- WebAssembly backend (PHASE 9) ---
   # The WASM target is platform-independent: the module runs on any host with a
@@ -2449,7 +2522,31 @@ if(BUILD_TESTING)
   # They need Node (the host for the two imports the module declares); where
   # Node is absent the tests are skipped, like `vscode_diagnostics`.
   find_program(OSKEL_NODE_EXE NAMES node nodejs)
+
+  # `asm fn` is x86-64 machine code; WebAssembly has no inline assembly, so a
+  # used one must be a clean build failure. This needs no Node: it only checks
+  # that `oskel build --target wasm32-freestanding-wasm` rejects the fixture.
+  add_test(NAME oskel.build_wasm_asm_reject
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_wasm_asm_reject"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_wasm_reject.cmake")
+
   if(OSKEL_NODE_EXE)
+    # An *unused* `asm fn` is harmless on WebAssembly: the declaration binds
+    # nil and the body is never referenced, so the module must agree with the
+    # VM. A used one is rejected by `oskel.build_wasm_asm_reject`.
+    add_test(NAME oskel.build_wasm_asm_unused
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_asm_unused"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_parse.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     add_test(NAME oskel.build_wasm
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm"
@@ -2972,6 +3069,16 @@ if(BUILD_TESTING)
     # The mixed variadic fixture binds a helper the VM cannot resolve; its
     # hosted tests (`..._variadic_mixed` and the Windows twin) are the coverage.
     if(name STREQUAL "native_build_extern_variadic_mixed")
+      continue()
+    endif()
+    # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it
+    # seeds a trap); `asm_bad_mnemonic` and `asm_frame` are `oskel build`
+    # rejection fixtures. All three are driven by their own runners.
+    # `asm_parse` and `asm_privileged`
+    # stay in the glob: they only declare asm functions and never call one, so
+    # the VM runs them and covers the parser on every platform.
+    if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
+       OR name STREQUAL "asm_frame")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library

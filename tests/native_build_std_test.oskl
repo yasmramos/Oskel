@@ -1,0 +1,87 @@
+// `std.test` must behave the same on the VM and in a compiled binary. The
+// fixture stays on the portable surface and never compares an error string:
+// the AOT message is the bare text, while the VM's `pcall` value is the same
+// text but the CLI decoration is not part of the framework contract.
+
+import {
+  run,
+  suite,
+  test,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  assertTrue,
+  assertFalse,
+  assertEqual,
+  assertNotEqual,
+  assertNil,
+  assertNotNil,
+  assertContains,
+  assertNotContains,
+  assertPanics,
+  fail,
+} from std.test;
+
+var events = [];
+
+run("native", () => {
+  beforeAll(() => { events.push("beforeAll"); });
+  afterAll(() => { events.push("afterAll"); });
+  beforeEach(() => { events.push("beforeEach"); });
+  afterEach(() => { events.push("afterEach"); });
+
+  test("root", () => {
+    events.push("root");
+    assertTrue(true);
+    assertFalse(false);
+    assertEqual(2, 1 + 1);
+    assertNotEqual(2, 3);
+    assertNil(nil);
+    assertNotNil(1);
+    assertContains([1, 2, 3], 2);
+    assertContains("hello", "ell");
+    assertNotContains([1, 2, 3], 4);
+    assertNotContains("hello", "xyz");
+    assertPanics(() => 1 / 0);
+
+    let equal = pcall(() => assertEqual(2, 3));
+    assertTrue(!equal.ok);
+    let noPanic = pcall(() => assertPanics(() => 1));
+    assertTrue(!noPanic.ok);
+    let custom = pcall(() => fail("custom"));
+    assertTrue(!custom.ok);
+  });
+
+  suite("child", () => {
+    beforeAll(() => { events.push("child beforeAll"); });
+    afterAll(() => { events.push("child afterAll"); });
+    beforeEach(() => { events.push("child beforeEach"); });
+    afterEach(() => { events.push("child afterEach"); });
+
+    test("nested", () => {
+      events.push("child");
+      assertEqual(3, len([1, 2, 3]));
+    });
+  });
+});
+
+assertEqual(
+  [
+    "beforeAll",
+    "beforeEach",
+    "root",
+    "afterEach",
+    "child beforeAll",
+    "beforeEach",
+    "child beforeEach",
+    "child",
+    "child afterEach",
+    "afterEach",
+    "child afterAll",
+    "afterAll",
+  ],
+  events
+);
+
+print("native ok");
