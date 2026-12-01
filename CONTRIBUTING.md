@@ -15,8 +15,9 @@ specification, the architecture and the development phases live in
 
 - Every repository artifact is written in **English**: code, comments, docs,
   test names, commit messages, branch names, PR titles and review comments.
-- The design is deliberately small: dynamic types, no inheritance, no
-  exceptions, no generics. Do not add them in a drive-by change.
+- The design is deliberately small: dynamic types, single class inheritance
+  (no multiple inheritance), no exceptions, no generics. Do not add them in a
+  drive-by change.
 - Every new feature lands in the **VM and the AOT backend in the same change**.
   A feature that works only in the VM is unfinished; a feature that works only
   under `oskel build` is a bug. When the backend genuinely cannot lower a

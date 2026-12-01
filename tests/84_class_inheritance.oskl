@@ -1,0 +1,103 @@
+// PHASE 12.1: `extends` and `super`.
+//
+// A child inherits its parent's fields and methods. `super(...)` runs the
+// parent initializer; `super.method(...)` reads the parent method table, so a
+// chain of overrides keeps each `super` lexical. The value stays a plain map,
+// so the VM, AOT and WASM backends run the same desugaring.
+
+class Animal {
+  label: string;
+  fn init(label: string) { self.label = label; }
+  fn speak(): string { return "..."; }
+  fn describe(): string { return self.label + ":" + self.speak(); }
+}
+
+class Dog extends Animal {
+  fn init(label: string) { super(label); }
+  fn speak(): string { return "woof"; }
+}
+
+class Puppy extends Dog {
+  fn speak(): string { return "yip"; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+let a: Animal = Dog("Rex");
+assertEq(a.describe(), "Rex:woof");
+assertEq(Dog("Rex").describe(), "Rex:woof");
+assertEq(Puppy("Bit").describe(), "Bit:yip");
+assertEq(Puppy("Bit").parentSpeak(), "woof");
+assertEq(type(Puppy("Bit")), "Puppy");
+
+// Fields declared by the parent are built by the parent's builder, so a
+// default declared there is evaluated exactly once.
+class Defaults {
+  n: int = 4;
+  m: int = 6;
+  fn init() { self.m = self.m + 1; }
+}
+class ChildDefaults extends Defaults {
+  extra: int = 10;
+  fn total(): int { return self.n + self.m + self.extra; }
+}
+let cd = ChildDefaults();
+assertEq(cd.n, 4);
+assertEq(cd.m, 7);
+assertEq(cd.extra, 10);
+assertEq(cd.total(), 21);
+
+// A child with no `init` calls the parent's zero-argument `init` implicitly.
+class AutoChild extends Defaults {
+  fn value(): int { return self.m; }
+}
+assertEq(AutoChild().value(), 7);
+
+// `implements` is inherited: a child of a conforming class conforms too, and
+// an interface default method can be inherited from the parent.
+interface Named {
+  fn name(): string;
+  fn greet(): string { return "Hello " + self.name(); }
+}
+class BaseNamed {
+  fn name(): string { return "base"; }
+}
+class ChildNamed extends BaseNamed implements Named {}
+let n: Named = ChildNamed();
+assertEq(n.greet(), "Hello base");
+let b: BaseNamed = ChildNamed();
+assertEq(b.name(), "base");
+
+// A child may be declared before the parent whose interface default it
+// inherits. Validation walks base classes first, so the default is present when
+// the child's own contract is checked.
+interface LaterNamed {
+  fn laterName(): string;
+  fn laterGreet(): string { return "later " + self.laterName(); }
+}
+interface LaterGreeter { fn laterGreet(): string; }
+class LaterChild extends LaterBase implements LaterGreeter {}
+class LaterBase implements LaterNamed { fn laterName(): string { return "base"; } }
+assertEq(LaterChild().laterGreet(), "later base");
+
+// An override keeps the parent's arity and async-ness; the checks live in
+// tests/errors/class_override_*.oskl. Here the valid async override runs.
+class AsyncBase {
+  async fn value(): int { return 1; }
+}
+class AsyncChild extends AsyncBase {
+  async fn value(): int { return 2; }
+}
+assertEq(await AsyncChild().value(), 2);
+
+// `super` is lexically bound to the class that wrote it, even through a
+// grandchild that overrides the same method again.
+class A {
+  fn label(): string { return "A"; }
+}
+class B extends A {
+  fn label(): string { return "B>" + super.label(); }
+}
+class C extends B {
+  fn label(): string { return "C>" + super.label(); }
+}
+assertEq(C().label(), "C>B>A");

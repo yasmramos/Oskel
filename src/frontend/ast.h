@@ -441,6 +441,47 @@ struct ClassMethodSig {
   bool isAsync = false;
 };
 
+// One method of a `class` declaration, kept with its body so inheritance can
+// copy an inherited method into a child's method table. A method is still
+// erased to a lambda in the generated constructor; this is parser metadata.
+struct ClassMethodInfo {
+  std::string name;
+  std::vector<Param> params;
+  TypeRef returnType;
+  StmtPtr body;
+  // The class that declared the method. An inherited method keeps its
+  // declarer, so `self` is typed against the fields that class declared.
+  std::string ownerClass;
+  bool isAsync = false;
+  // True when an `init` body mentions `super(...)` or `super.init`; the
+  // generated constructor then leaves the parent init call to the user.
+  bool callsSuperInit = false;
+  int line = 1;
+  int col = 1;
+};
+
+// A `class` declaration before the parser expands it into constructor and
+// helper functions. Keeping the fields, methods and parent together lets a
+// child class be expanded after the whole module is parsed, so a parent may be
+// declared later in the file (classes are hoisted, like `fn`).
+struct ClassInfo {
+  std::string name;
+  // Visible spelling of the parent class, empty when there is none.
+  std::string parent;
+  // Fields and methods declared by this class, not inherited ones.
+  std::vector<StructField> fields;
+  std::vector<ClassMethodInfo> methods;
+  std::vector<std::string> interfaces;
+  // Base-class chain, nearest first, used for assignability.
+  std::vector<std::string> ancestors;
+  // True when the shape already contains inherited fields and methods. The
+  // module scanner returns resolved shapes, so the importing parser does not
+  // try to resolve the parent again in a module it cannot see.
+  bool resolved = false;
+  int line = 1;
+  int col = 1;
+};
+
 struct FnDeclStmt {
   // `body` follows the same convention as LambdaExpr::body: always a
   // BlockStmt. A function whose body has no ReturnStmt (or a bare `return;`)
@@ -484,6 +525,16 @@ struct FnDeclStmt {
   // closure, so without this an assignment could replace it with any value and
   // the method would vanish without a diagnostic (PHASE 6.8.1).
   std::vector<ClassMethodSig> classMethods{};
+  // Parent class spelling and the effective ancestors/interfaces of the class.
+  // They are compile-time metadata used to make a child assignable to its base
+  // class and to the interfaces the base implements.
+  std::string classParent{};
+  std::vector<std::string> classAncestors{};
+  std::vector<std::string> classInterfaces{};
+  // The class declaration this constructor came from, with its own fields and
+  // methods. The REPL seeds a later entry's parser from it, so a child class
+  // may extend a class declared in an earlier entry. Null for an ordinary `fn`.
+  std::shared_ptr<ClassInfo> classInfo{};
   // `async fn f(): T` (PHASE 11.1): the declaration returns a `Future` whose
   // payload is `T`, and its body may `await`. The annotation stays `T`; the
   // compiler stores `Future` in the call-site type table and wraps each

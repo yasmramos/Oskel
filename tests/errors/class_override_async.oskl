@@ -1,0 +1,3 @@
+// expect-exit: 65
+class A { async fn f(): int { return 1; } }
+class B extends A { fn f(): int { return 2; } }

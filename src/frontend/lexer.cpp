@@ -42,6 +42,8 @@ const Keyword kKeywords[] = {
     {"defer", Tok::Defer},
     {"struct", Tok::Struct},
     {"class", Tok::Class},
+    {"extends", Tok::Extends},
+    {"super", Tok::Super},
     {"interface", Tok::Interface},
     {"trait", Tok::Trait},
     {"implements", Tok::Implements},

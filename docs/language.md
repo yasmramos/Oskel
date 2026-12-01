@@ -27,6 +27,8 @@ The language surface this reference documents is implemented on the development 
    - [4.6 Type annotations](#46-type-annotations)
    - [4.7 `struct`](#47-struct)
    - [4.8 `class`](#48-class)
+   - [4.8.1 `extends` and `super`](#481-extends-and-super)
+   - [4.8.2 `interface` and `trait`](#482-interface-and-trait)
    - [4.9 `enum`](#49-enum)
    - [4.10 `async fn`, `await`, `spawn` and `yield`](#410-async-fn-await-spawn-and-yield)
 5. [Operators](#5-operators)
@@ -94,9 +96,9 @@ Identifiers start with an ASCII letter or `_`, and continue with ASCII letters, 
 Reserved words:
 
 ```text
-async  await  break  case   catch  class  const  continue  default  defer  do     else  enum  false  fn
-for    if     import in     let    native   nil      return spawn  struct switch true  try   var
-while  yield
+async  await  break  case   catch  class  const  continue  default  defer  do     else  enum  extern
+extends  false  fn     for    if     implements  import in  interface  let  native  nil  return  spawn
+struct  super  switch true   trait  try    var    while  yield
 ```
 
 They cannot be used as names of variables, parameters or unquoted map keys.
@@ -961,9 +963,11 @@ The design has three hard rules:
   as a plain function reaches a parameter; there is no implicit `this`. The name
   `self` is reserved inside a class body (it cannot be a field, a method or a
   parameter).
-- **No inheritance.** There is no `extends`, no `super` and no base class. A
-  class is a flat shape; composition (a field that holds another class's
-  instance) is how one class reuses another.
+- **Single inheritance, explicitly requested.** A class may extend one parent
+  with `extends` and reach it with `super` (§4.8.1). Without `extends` a class is
+  a flat shape, and composition (a field that holds another class's instance)
+  remains the alternative. Multiple inheritance is not supported; a class may
+  implement several interfaces (§4.8.2).
 
 **The desugaring.** The class above compiles to the equivalent of:
 
@@ -994,8 +998,10 @@ rejected.
 
 `init` is optional and defines the constructor's parameters: the arguments the
 caller writes after the class name are forwarded to `init`, so the arity of
-`Point(...)` is the arity `init` declares. Without `init` the fields keep their
-initial `nil` and the constructor takes no arguments:
+`Point(...)` is the arity `init` declares. Without `init` (and with no parent
+that declares one) the fields keep their initial `nil` and the constructor takes
+no arguments; a child without `init` inherits the nearest parent `init` and its
+parameters (§4.8.1):
 
 ```oskel
 class Counter {
@@ -1172,12 +1178,99 @@ instead when it wants to keep the class itself private.
 `class` is a **reserved word** from 0.1.0 on: a variable or function named
 `class` no longer parses.
 
-### 4.8.1 `interface` and `trait`
+### 4.8.1 `extends` and `super`
+
+A class may extend **one** parent class. The child inherits every parent field
+and method, may add its own, and may override a method with one of the same
+arity and async-ness. The parent must be declared or imported somewhere in the
+module; a class may extend one declared later, because classes are hoisted:
+
+```oskel
+class Animal {
+  name: string;
+  fn init(name: string) { self.name = name; }
+  fn speak(): string { return "..."; }
+  fn describe(): string { return self.name + ":" + self.speak(); }
+}
+
+class Dog extends Animal {
+  fn init(name: string) { super(name); }
+  fn speak(): string { return "woof"; }
+}
+
+class Puppy extends Dog {
+  fn speak(): string { return "yip"; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+let a: Animal = Dog("Rex");
+print(a.describe());          // Rex:woof
+print(Puppy("Bit").describe());   // Bit:yip
+print(Puppy("Bit").parentSpeak()); // woof
+print(type(Puppy("Bit")));        // Puppy
+```
+
+- **`super(...)` runs the parent's `init`.** A child `init` that does not call
+  it gets an implicit zero-argument call when the parent's `init` takes no
+  arguments. If the parent's `init` takes arguments, the child must call
+  `super(...)`; otherwise the compiler reports the missing call. A child
+  without `init` inherits the nearest parent `init`, including its parameters,
+  so `Puppy("Bit")` forwards the argument through `Dog` to `Animal`.
+- **`super.method(...)` reads the parent's method table.** The lookup is
+  lexical: in `Puppy`, `super.speak()` calls `Dog.speak` even though
+  `Animal.speak` also exists. In `Dog`, the same expression calls
+  `Animal.speak`. This makes each level's `super` independent of the dynamic
+  type of the receiver.
+- **An override must keep the parent's arity and async-ness.** `init` may change
+  its parameter list, because it defines the child's constructor signature; an
+  ordinary method may not. Overriding an `async fn` with a synchronous method
+  (or the reverse) is a compile error.
+- **Fields are inherited, not copied into the child declaration.** A child may
+  not redeclare a parent field, and a field may not share a name with a method
+  anywhere in the hierarchy: both are keys of the same instance map. Parent
+  defaults are evaluated by the parent's builder, then the child's defaults and
+  `init` run.
+- **The child is assignable to its ancestors and their interfaces.** A class
+  instance is still a plain map at run time, but the compiler records the
+  declared hierarchy, so `let a: Animal = Dog("Rex")` and
+  `let n: Named = Dog("Rex")` are checked. `type(instance)` still reports the
+  most-derived class name, and method calls dispatch dynamically.
+
+`super` is only valid inside a class that has a parent, and only in a method or
+`init` body. An unknown parent, a cycle (`A extends B`, `B extends A`), a
+duplicate field and a bad override are all compile errors. Inheritance is
+parser desugaring over the same map-plus-closures shape as a plain class, so the
+VM, the AOT backend and WASM run it identically.
+
+**Across modules.** A parent may be imported. A selective import binds the class
+by its own name, a qualified import as `alias.Class`, and a class module (a
+PascalCase module exporting one class of the same name) binds the class itself:
+
+```oskel
+import { Animal } from modules.animals;
+import modules.animals as zoo;
+import modules.Dog;
+
+class LocalDog extends Animal { /* ... */ }
+class QualifiedDog extends zoo.Dog { /* ... */ }
+class ModuleDog extends Dog { /* ... */ }
+```
+
+The parser reads the imported module's effective class shapes, so the child sees
+the parent's fields, methods and `init` signature before the compiler loads the
+module. The generated field and method builders stay internal (`$` names), so
+they do not become user-visible exports; they are reachable only through the
+class the import binds.
+
+### 4.8.2 `interface` and `trait`
+
 
 An `interface` declares a **compile-time contract**: a set of method names and
-their arities. `trait` is a spelling alias for the same declaration. Interfaces
-add no runtime value and no bytecode; they exist so a class can state what it
-provides and the parser can reject a class that does not:
+their arities. `trait` is a spelling alias for the same declaration. A method may
+be abstract (`fn area(): double;`) or carry a default body that an implementing
+class inherits when it does not override it. Interfaces add no runtime value and
+no bytecode; they exist so a class can state what it provides and the parser can
+reject a class that does not:
 
 ```oskel
 interface Shape {
@@ -1200,10 +1293,28 @@ class Circle implements Shape, Describable {
 
 `implements` accepts a comma-separated list. Every listed interface must be
 declared or imported somewhere in the module (an interface may come after the
-class that implements it) and the class must provide every method with the
-declared arity.
+class that implements it) and the class must provide every abstract method with
+the declared arity. A method inherited from a parent class satisfies the
+contract too, so a child of a conforming class conforms without repeating
+`implements`; listing an interface again revalidates the inherited methods.
+
 A missing method, a wrong arity, a variadic mismatch or an unknown interface is
-a compile error, so the contract cannot drift silently.
+a compile error, so the contract cannot drift silently. A default method is
+injected into an implementing class that does not override it; two interfaces
+that supply different defaults for the same method name are a conflict, and a
+default cannot collide with a field of the implementing class.
+
+```oskel
+interface Named {
+  fn name(): string;
+  fn greet(): string { return "Hello " + self.name(); }
+}
+
+class Base { fn name(): string { return "base"; } }
+class Child extends Base implements Named { }
+
+print(Child().greet());   // Hello base
+```
 
 **Across modules.** An interface is a compile-time export of its module. A
 selective or wildcard import makes it visible by its own name; a qualified
@@ -1230,10 +1341,13 @@ does not re-export the interface to its own consumers.
 
 Interfaces are **not** a runtime type. A class instance is still the class
 desugaring (a field map plus a method table), and `type(instance)` reports the
-class name. Polymorphism is dynamic: a list may
-hold instances of different classes and a call dispatches to the receiver's own
-method table. There is **no inheritance** and no default method body; a class
-that needs shared code composes it (a field or a free function) instead.
+class name. Polymorphism is dynamic: a list may hold instances of different
+classes and a call dispatches to the receiver's own method table. The compiler
+does use the declared hierarchy for assignability, so an instance of a class
+that implements an interface (directly or through a parent) can bind to an
+annotation naming that interface. Inheritance itself is limited to one parent
+class (§4.8.1); an interface contributes method signatures and optional default
+bodies, not fields or state.
 
 ### 4.9 `enum`
 
@@ -2285,7 +2399,7 @@ values and cannot be read at run time; they are the input a tool such as
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
-the keyword of the interface declaration (§4.8.1), so `@interface` is the only
+the keyword of the interface declaration (§4.8.2), so `@interface` is the only
 spelling that introduces an annotation.
 
 ---
@@ -4267,7 +4381,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 
 - Dynamic typing. The `oskel` executable compiles source to bytecode and runs it on the register-based VM; the AST is never executed. The compiler and the VM implement the whole language surface this reference documents (PHASE 6 and its 6.5/6.6/6.7 additions).
 - The JIT covers only a narrow integer subset, and only in the development engine. `oskel` (a script run, `-e` and the REPL) compiles a *leaf* function whose body only manipulates `nil`/`bool`/`int` to native x86-64 the first time it is called (PHASE 8, slices 1-4: constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing). Everything else keeps running on the interpreter, so results never change, and `oskel build` and the generated binary never contain the JIT. `oskel --no-jit` disables it.
-- Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. `interface`/`trait` declarations (see §4.8.1) are compile-time contracts checked by `implements`; there is **no inheritance**, no default method body and no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). Both are named map shapes checked at compile time.
+- Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.8.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.8.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). All are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).

@@ -105,11 +105,17 @@ class Parser {
   void setEnumScanner(EnumScanner scanner) { enumScanner_ = std::move(scanner); }
 
   // An `interface`/`trait` declaration (PHASE 12.1). Methods are name plus
-  // arity; a class that says `implements` must provide each of them.
+  // arity; a class that says `implements` must provide each of them. A method
+  // may carry a default body, which the parser injects into an implementing
+  // class that does not override it.
   struct InterfaceMethodInfo {
     std::string name;
     std::size_t arity = 0;
     bool variadic = false;
+    std::vector<Param> params;
+    TypeRef returnType;
+    StmtPtr body;  // null for an abstract method (`fn f(): T;`)
+    bool isAsync = false;
     int line = 1;
     int col = 1;
   };
@@ -131,6 +137,31 @@ class Parser {
   void setInterfaceScanner(InterfaceScanner scanner) {
     interfaceScanner_ = std::move(scanner);
   }
+
+  // Supplies the classes a module declares without making the parser depend on
+  // the filesystem, so `extends` can name a class imported from another module
+  // and the child still learns the parent's fields and method signatures. The
+  // returned map holds the module's effective class shapes, keyed by class name.
+  using ClassScanner =
+      std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
+  void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
+  // Makes class shapes visible to a later REPL entry, so a child may extend a
+  // class declared in an earlier entry. The parser keeps them apart from the
+  // classes this parse declares, so re-declaring one stays allowed.
+  void seedClassInfos(const std::unordered_map<std::string, ClassInfo>& infos) {
+    for (const auto& entry : infos) {
+      ClassInfo info = entry.second;
+      info.resolved = true;
+      classInfos_[entry.first] = std::make_shared<ClassInfo>(std::move(info));
+      classNames_.insert(entry.first);
+    }
+  }
+
+  // The effective shape of every class this parse declares, after inheritance
+  // and interface defaults have been applied. The module scanner returns it so
+  // an importing module sees the same fields and signatures.
+  std::unordered_map<std::string, ClassInfo> effectiveClassInfos() const;
 
   // Makes interfaces visible to a later REPL entry (a declaration or an
   // imported interface). They are not marked as declared in this parse, so a
@@ -202,6 +233,14 @@ class Parser {
   // not share a name, and the two sets are checked against each other in both
   // declaration orders.
   std::unordered_set<std::string> declaredClasses_;
+  // Every class shape visible here: this parse's declarations and the classes
+  // an import or a REPL entry made visible. `declaredClasses_` above is what
+  // this parse actually declared.
+  std::unordered_map<std::string, std::shared_ptr<ClassInfo>> classInfos_;
+  // Effective shapes of this parse's classes, after inheritance and interface
+  // defaults. Filled by `parseProgram` and read by the module scanner.
+  std::unordered_map<std::string, ClassInfo> effectiveClasses_;
+  ClassScanner classScanner_;
   std::unordered_map<std::string, InterfaceInfo> interfaces_;
   // Names of the interfaces declared during this parse, so the module scanner
   // can return them without re-exporting the interfaces this module imported.
@@ -211,12 +250,27 @@ class Parser {
   struct PendingImplementation {
     std::string className;
     std::vector<std::string> interfaceNames;
-    std::unordered_map<std::string, InterfaceMethodInfo> methods;
+    std::shared_ptr<ClassInfo> info;
     int line = 1;
     int col = 1;
   };
   std::vector<PendingImplementation> pendingImplementations_;
-  void validateInterfaces() const;
+  void validateInterfaces();
+  // `super` is rewritten while a class body is parsed: it becomes the hidden
+  // `$super$<parent>` table attached to `self`. These hold the class being
+  // parsed so `parsePrimary` can build that node, and are empty outside a class.
+  std::string currentClassName_;
+  std::string currentClassParent_;
+  // Set when the body being parsed mentions `super(...)` or `super.init`; the
+  // class parser reads it for `init` to decide whether to insert an automatic
+  // parent init call.
+  bool currentSuperInitUsed_ = false;
+  // Effective class resolution, memoised per parse. The `visiting` set breaks
+  // an inheritance cycle with a diagnostic instead of recursing forever.
+  ClassInfo resolveClassInfo(const std::string& name, std::unordered_set<std::string>& visiting);
+  void expandClassDeclarations(StmtPtr& program);
+  void seedImportedClasses(const std::string& module, const std::vector<std::string>& selected,
+                           const std::string& alias, bool wildcard);
   // Names of the `class` types visible as type annotations. Pre-scanned in
   // `parseProgram` (like `structNames_`) so an annotation written before the
   // declaration is accepted, and seeded by the REPL across entries.
