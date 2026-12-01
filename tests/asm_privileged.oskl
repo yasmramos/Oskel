@@ -14,4 +14,26 @@ asm fn privileged(): void {
     out dx, al;
 }
 
+// The 32-bit operand forms are encoded here even though the function is never
+// called, so every host builds them (the execution fixture is Linux-only).
+asm fn subregisters(a: int64): void {
+    mov eax, edi;
+    add eax, 1;
+    sub eax, 2;
+    and eax, 255;
+    or eax, 1;
+    xor eax, 2;
+    shl eax, 3;
+    shr eax, 1;
+    lea eax, [rdi+16];
+    lea r8d, [rdi+16];
+    mov [rsp-8], eax;
+    mov eax, [rsp-8];
+    mov [rsp-8], r8d;
+    mov r8d, [rsp-8];
+    add r8d, 5;
+    shl r8d, 2;
+    cmp eax, edi;
+}
+
 print("ok");

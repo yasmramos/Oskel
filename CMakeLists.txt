@@ -2508,6 +2508,22 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=the body must not write rbp or rsp"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    add_test(NAME oskel.build_asm_frame32
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_frame32"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_frame32.oskl"
+        "-DEXPECTED_MESSAGE=the body must not write rbp or rsp"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_16bit
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_16bit"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_16bit.oskl"
+        "-DEXPECTED_MESSAGE=16-bit or 8-bit sub-register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
 # A builtin is a global, so a declaration with a builtin's name replaces it
     # (language.md §4.2). `collectGlobals` pre-assigns the builtin slots first,
     # so the user's assignment reuses that slot: the value read back is the
@@ -3136,7 +3152,8 @@ if(BUILD_TESTING)
     # stay in the glob: they only declare asm functions and never call one, so
     # the VM runs them and covers the parser on every platform.
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
-       OR name STREQUAL "asm_frame")
+       OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
+       OR name STREQUAL "asm_16bit")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library
