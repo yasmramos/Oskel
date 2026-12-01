@@ -21,6 +21,7 @@ extern "C" {
   fn strcmp(a: cstring, b: cstring): int;
   fn strncmp(a: cstring, b: cstring, n: size_t): int;
   fn strchr(s: cstring, c: int): cstring;
+  fn strcpy(dst: cstring, src: cstring): cstring;
 }
 
 assertEq(abs(-7), 7);
@@ -55,5 +56,13 @@ assertEq(found == "llo", false);
 assertEq(strcmp(found, "llo"), 0);
 assertEq(byteLen(found), 3);
 assertEq(strchr("hello", 122) == nil, true);
+
+// C may write through a `cstring`. The thunk hands it a copy, so the Oskel
+// string is unchanged; the returned handle points at the bytes C wrote. This
+// is the same contract as the VM's per-call copy.
+let original = "hello";
+let mutated = strcpy(original, "xy");
+assertEq(original, "hello");
+assertEq(cstr(mutated), "xy");
 
 print("extern hosted ok");
