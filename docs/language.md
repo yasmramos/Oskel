@@ -677,7 +677,11 @@ argument. An error raised inside a callback cannot unwind
 through the C frame, so the extern call captures it and re-raises it once C
 returns: `pcall` catches it like any other runtime error. A struct the callback
 returns that does not match the declared shape (not a map, a missing field, a
-field of the wrong type) fails the same way. The AOT backend (PHASE 7f.8/7f.11)
+field of the wrong type) fails the same way. A `cstring` or `ptr` a callback
+returns, and a `cstring`/`ptr` field of a struct it returns, stays valid after
+the callback returns: C may retain the pointer. The engine keeps the backing
+storage alive for the callback's lifetime, just as the AOT backend keeps its
+arena copy. The AOT backend (PHASE 7f.8/7f.11)
 lowers callbacks to generated stubs and never links a host FFI library; it
 supports every scalar parameter and return class and a struct return by value,
 in the return registers or through the hidden `sret` pointer. A callback with a

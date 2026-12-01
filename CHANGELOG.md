@@ -307,6 +307,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **A C callback's returned pointer stays valid after the callback returns.** A
+  `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored
+  a pointer into the temporary `Value` the callback produced. The development
+  engine now retains that value in the `CallbackObj`, matching the AOT backend's
+  arena copy, so C may keep the pointer.
+
 - **`std.internal.net` builds the correct `sockaddr_in` on macOS.** BSD puts
   `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at
   byte 0; the binding always wrote the Linux layout, so `bind` and `connect`

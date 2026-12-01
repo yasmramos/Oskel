@@ -1,5 +1,8 @@
 extern "C" {
   fn call_cstring(cb: fn(): cstring): cstring;
+  fn call_cstring_twice(cb: fn(int): cstring, a: int32, b: int32): cstring;
+  fn store_cstring_cb(cb: fn(): cstring): void;
+  fn invoke_stored_cstring(): cstring;
   fn call_bool(cb: fn(): bool): int32;
   fn call_double(cb: fn(double): double, x: double): double;
   fn call_float(cb: fn(float): float, x: float): float;
@@ -8,7 +11,15 @@ extern "C" {
 }
 
 fn greet(): string {
-  return "hello";
+  let base = "hello from a callback return value";
+  return base + "!";
+}
+
+fn greet_n(n: int): string {
+  if (n == 0) {
+    return "first " + str(n);
+  }
+  return "second " + str(n);
 }
 
 fn yes(): bool {
@@ -29,7 +40,13 @@ fn box_ptr(): ptr {
   return box;
 }
 
-assertEq(cstr(call_cstring(greet)), "hello");
+assertEq(cstr(call_cstring(greet)), "hello from a callback return value!");
+assertEq(cstr(call_cstring_twice(greet_n, 0, 1)), "first 0");
+store_cstring_cb(greet);
+let stored = invoke_stored_cstring();
+let other = greet_n(1);
+assertEq(cstr(stored), "hello from a callback return value!");
+assertEq(other, "second 1");
 assertEq(call_bool(yes), 1);
 assertEq(call_double(twice, 2.5), 5.0);
 assertEq(call_float(half, 3.0f), 1.5f);
