@@ -1187,6 +1187,22 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
 
   if (from.name == to.name) return "";
 
+  // A class instance is a plain map at run time, but its declared hierarchy is
+  // still known: a child fits a base class and any interface its base (or the
+  // child itself) implements. Method dispatch stays dynamic.
+  auto ancestors = classAncestors_.find(from.name);
+  if (ancestors != classAncestors_.end() &&
+      std::find(ancestors->second.begin(), ancestors->second.end(), to.name) !=
+          ancestors->second.end()) {
+    return "";
+  }
+  auto interfaces = classInterfaces_.find(from.name);
+  if (interfaces != classInterfaces_.end() &&
+      std::find(interfaces->second.begin(), interfaces->second.end(), to.name) !=
+          interfaces->second.end()) {
+    return "";
+  }
+
   // FFI pointers (PHASE 6.6): a `cstring` is also a `ptr` (upcast to `void*`);
   // the reverse needs an explicit cast, so it is not implicit. A Oskel `string`
   // is not assignable to `cstring`: `cstring` is an owned handle, so binding a
@@ -1837,6 +1853,9 @@ void Compiler::clearSession() {
   classNames_.clear();
   classDefs_.clear();
   classMethodDefs_.clear();
+  classAncestors_.clear();
+  classInterfaces_.clear();
+  classInfos_.clear();
   enumNames_.clear();
   enumMembers_.clear();
   enumMemberOwners_.clear();
@@ -2005,6 +2024,9 @@ Compiler::SessionSnapshot Compiler::snapshotSession() const {
   snapshot.classNames = classNames_;
   snapshot.classDefs = classDefs_;
   snapshot.classMethodDefs = classMethodDefs_;
+  snapshot.classAncestors = classAncestors_;
+  snapshot.classInterfaces = classInterfaces_;
+  snapshot.classInfos = classInfos_;
   snapshot.enumNames = enumNames_;
   snapshot.enumMembers = enumMembers_;
   snapshot.enumMemberOwners = enumMemberOwners_;
@@ -2030,6 +2052,9 @@ void Compiler::restoreSession(SessionSnapshot snapshot) {
   classNames_ = std::move(snapshot.classNames);
   classDefs_ = std::move(snapshot.classDefs);
   classMethodDefs_ = std::move(snapshot.classMethodDefs);
+  classAncestors_ = std::move(snapshot.classAncestors);
+  classInterfaces_ = std::move(snapshot.classInterfaces);
+  classInfos_ = std::move(snapshot.classInfos);
   enumNames_ = std::move(snapshot.enumNames);
   enumMembers_ = std::move(snapshot.enumMembers);
   enumMemberOwners_ = std::move(snapshot.enumMemberOwners);
@@ -2479,6 +2504,9 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedClassNames = std::move(classNames_);
   auto savedClassDefs = std::move(classDefs_);
   auto savedClassMethodDefs = std::move(classMethodDefs_);
+  auto savedClassAncestors = std::move(classAncestors_);
+  auto savedClassInterfaces = std::move(classInterfaces_);
+  auto savedClassInfos = std::move(classInfos_);
   auto savedFunctionReturnTypes = std::move(functionReturnTypes_);
   auto savedAsyncReturnTypes = std::move(asyncReturnTypes_);
   auto savedFunctionParams = std::move(functionParams_);
@@ -2613,6 +2641,9 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   classNames_ = std::move(savedClassNames);
   classDefs_ = std::move(savedClassDefs);
   classMethodDefs_ = std::move(savedClassMethodDefs);
+  classAncestors_ = std::move(savedClassAncestors);
+  classInterfaces_ = std::move(savedClassInterfaces);
+  classInfos_ = std::move(savedClassInfos);
   functionReturnTypes_ = std::move(savedFunctionReturnTypes);
   asyncReturnTypes_ = std::move(savedAsyncReturnTypes);
   functionParams_ = std::move(savedFunctionParams);
@@ -2715,7 +2746,14 @@ const ImportedModule& Compiler::loadModule(const std::string& path, int line, in
   const std::size_t lastDot = path.rfind('.');
   const std::string lastSegment = lastDot == std::string::npos ? path : path.substr(lastDot + 1);
   if (!lastSegment.empty() && lastSegment[0] >= 'A' && lastSegment[0] <= 'Z') {
-    if (module.symbols.size() != 1 || module.symbols[0] != lastSegment) {
+    // Generated class builders are public so an importing child can reach a
+    // parent's field and method tables; they are not part of the module's
+    // user-facing surface, so they do not count for the one-class rule.
+    std::vector<std::string> exports;
+    for (const std::string& symbol : module.symbols) {
+      if (symbol.rfind("$class$", 0) != 0) exports.push_back(symbol);
+    }
+    if (exports.size() != 1 || exports[0] != lastSegment) {
       fail("class module '" + path + "' must export exactly one public name '" + lastSegment +
                "'",
            line, col);
@@ -2850,18 +2888,36 @@ void Compiler::predeclareModuleImports(const BlockStmt& block) {
       // before the import statement is compiled.
       if (import->alias.empty()) {
         const std::size_t dot = import->module.rfind('.');
-        if (dot != std::string::npos) {
+        if (dot == std::string::npos) {
+          // A single-segment class module binds the class under its own name.
+          moduleImportNames_.insert("$class$fields$" + root);
+          moduleImportNames_.insert("$class$methods$" + root);
+        } else {
           std::string shortName = import->module.substr(dot + 1);
           if (shortName != root && declaredHere.find(shortName) == declaredHere.end()) {
             moduleImportNames_.insert(shortName);
+            // A class module binds the class itself under its short name; a
+            // child's hoisted builder calls the parent's generated builders
+            // directly.
+            moduleImportNames_.insert("$class$fields$" + shortName);
+            moduleImportNames_.insert("$class$methods$" + shortName);
           }
         }
+      } else {
+        moduleImportNames_.insert("$class$fields$" + import->alias);
+        moduleImportNames_.insert("$class$methods$" + import->alias);
       }
     } else if (import->mode == ImportStmt::Mode::Wildcard) {
       const ImportedModule& module = loadModule(import->module, child->line, child->col);
       for (const std::string& name : module.symbols) moduleImportNames_.insert(name);
     } else {
-      for (const std::string& name : import->names) moduleImportNames_.insert(name);
+      for (const std::string& name : import->names) {
+        moduleImportNames_.insert(name);
+        // A selected class's generated builders are called from a hoisted
+        // constructor, so they must resolve as module-local globals too.
+        moduleImportNames_.insert("$class$fields$" + name);
+        moduleImportNames_.insert("$class$methods$" + name);
+      }
     }
   }
 }
@@ -3042,6 +3098,22 @@ void Compiler::compileClassImport(const ImportedModule& module, const std::strin
     emit(OpCode::SETTABLE, value, parent, -addString(segments.back()) - 1);
   }
   freeReg(nextReg_ - table);
+
+  // A class module is a value, not a namespace: only its single-name binding
+  // (short name or alias) can reach it. Bind the parent's generated builders
+  // under that same name so a child's constructor can call them directly.
+  if (!isAlias) return;
+  for (const char* kind : {"fields", "methods"}) {
+    const std::string helper = std::string("$class$") + kind + "$" + module.className;
+    const std::string visibleHelper = std::string("$class$") + kind + "$" + boundName;
+    int helperTable = allocReg();
+    emit(OpCode::GETGLOBAL, helperTable, addString("$module$" + module.path));
+    int helperValue = allocReg();
+    emit(OpCode::GETTABLE, helperValue, helperTable, -addString(helper) - 1);
+    emitDeclareGlobal(helperValue, importBindingName(visibleHelper), false);
+    declareGlobal(visibleHelper, false);
+    freeReg(nextReg_ - helperTable);
+  }
 }
 
 bool Compiler::recordImportBinding(const std::string& visible, ImportBinding::Kind kind,
@@ -3173,6 +3245,26 @@ void Compiler::compileNameImport(const ImportedModule& module,
     emitDeclareGlobal(value, importBindingName(name), false);
     declareGlobal(name, false);
     freeReg(nextReg_ - table);
+
+    // A selected class also needs its generated field and method builders: the
+    // child's constructor calls them directly. They are internal (`$` names),
+    // so binding them here does not expose a user-visible name.
+    for (const char* kind : {"fields", "methods"}) {
+      const std::string helper = std::string("$class$") + kind + "$" + name;
+      if (std::find(module.symbols.begin(), module.symbols.end(), helper) == module.symbols.end()) {
+        continue;
+      }
+      if (!recordImportBinding(helper, ImportBinding::Kind::Name, module.path, line, col)) {
+        continue;
+      }
+      int helperTable = allocReg();
+      emit(OpCode::GETGLOBAL, helperTable, addString("$module$" + module.path));
+      int helperValue = allocReg();
+      emit(OpCode::GETTABLE, helperValue, helperTable, -addString(helper) - 1);
+      emitDeclareGlobal(helperValue, importBindingName(helper), false);
+      declareGlobal(helper, false);
+      freeReg(nextReg_ - helperTable);
+    }
   }
 }
 
@@ -3495,6 +3587,9 @@ void Compiler::registerClassDecls(const BlockStmt& block) {
       if (fn->isClassConstructor) {
         classDefs_[fn->name] = fn->classFields;
         classMethodDefs_[fn->name] = fn->classMethods;
+        classAncestors_[fn->name] = fn->classAncestors;
+        classInterfaces_[fn->name] = fn->classInterfaces;
+        if (fn->classInfo) classInfos_[fn->name] = *fn->classInfo;
         classNames_.insert(fn->name);
       }
     }

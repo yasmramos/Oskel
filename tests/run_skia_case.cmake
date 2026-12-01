@@ -103,6 +103,7 @@ else()
 endif()
 
 file(COPY "${SOURCE_DIR}/tests/cxxbind/skia_test.oskl" DESTINATION "${BUILD_DIR}")
+file(COPY "${SOURCE_DIR}/tests/cxxbind/pixel.png" DESTINATION "${BUILD_DIR}")
 
 # The engine loads the UI bundle by directory, so the test's directory must
 # contain both libraries. SDL3 keeps its SONAME (`libSDL3.so.0`), which the
@@ -237,6 +238,7 @@ if(RUN_AOT)
 
   execute_process(
     COMMAND "${BUILD_DIR}/skia_ui_test${exe_suffix}"
+    WORKING_DIRECTORY "${BUILD_DIR}"
     RESULT_VARIABLE ui_native_exit
     OUTPUT_VARIABLE ui_native_stdout
     ERROR_VARIABLE ui_native_stderr

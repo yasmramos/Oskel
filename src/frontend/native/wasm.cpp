@@ -5307,6 +5307,11 @@ std::uint32_t Runtime::emitMemberGet() {
     f.i32c(1);
     f.ret();
   };
+  // The other half: the member is a value, so the call site still calls it.
+  auto valueTail = [&]() {
+    f.i32c(0);
+    f.ret();
+  };
 
   // An error exposes its `message` and `code` fields.
   f.lget(0);
@@ -5330,8 +5335,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(0);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.lget(3);
   f.i32WrapI64();
@@ -5343,8 +5347,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(8);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -5390,8 +5393,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
   f.i64Load(kMapEntryPayloadOffset);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   // A user method in the class method table wins over the built-in map
   // members; a method named `length` must shadow the map length.
@@ -5424,8 +5426,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
   f.i64Load(kMapEntryPayloadOffset);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.end();
   f.lget(addr);
@@ -5437,8 +5438,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapLengthOffset);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sKeys));
@@ -5512,8 +5512,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.end();
   f.i64c(static_cast<std::int64_t>(kNil));
   f.i64c(0);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
 
   // An array exposes `length` and its bound methods.
@@ -5530,8 +5529,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kArrayLengthOffset);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sPush));
@@ -5718,8 +5716,7 @@ std::uint32_t Runtime::emitMemberGet() {
   f.lget(1);
   f.i32WrapI64();
   f.call(utf8Len);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sUpper));
@@ -5883,8 +5880,7 @@ std::uint32_t Runtime::emitMemberGet() {
   emitRangeCount(f, start, end, incl, count);
   f.i64c(static_cast<std::int64_t>(kInt));
   f.lget(count);
-  f.i32c(0);
-  f.ret();
+  valueTail();
   f.end();
   f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sToArray));

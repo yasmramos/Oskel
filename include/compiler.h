@@ -145,6 +145,11 @@ class Compiler {
   // Parser::seedClassNames).
   const std::unordered_set<std::string>& classNames() const { return classNames_; }
 
+  // Effective class shapes declared so far in the session. The REPL hands them
+  // to the next entry's parser so a child may extend a class from an earlier
+  // entry (its generated builders are still globals).
+  const std::unordered_map<std::string, ClassInfo>& classInfos() const { return classInfos_; }
+
   // The `enum` names declared so far in the session (PHASE 6.9). The REPL hands
   // them to the next entry's parser (see Parser::seedEnumNames) so `Color.RED`
   // and a bare member keep resolving after the entry that declared the enum.
@@ -417,6 +422,14 @@ class Compiler {
   // otherwise replace it with any value and the method would vanish with no
   // diagnostic. Session state, like `classDefs_`.
   std::unordered_map<std::string, std::vector<ClassMethodSig>> classMethodDefs_;
+
+  // Ancestors and implemented interfaces of every class, keyed by class name.
+  // A child is assignable to its base class and to the interfaces the base
+  // implements, even though the runtime value is still a plain map. Session
+  // state, like `classDefs_`.
+  std::unordered_map<std::string, std::vector<std::string>> classAncestors_;
+  std::unordered_map<std::string, std::vector<std::string>> classInterfaces_;
+  std::unordered_map<std::string, ClassInfo> classInfos_;
 
   // The class whose method body is being compiled, empty outside one. A method
   // is a closure capturing `self`, so this is what types `self` for the field
@@ -907,6 +920,9 @@ class Compiler {
     std::unordered_set<std::string> classNames;
     std::unordered_map<std::string, std::vector<StructField>> classDefs;
     std::unordered_map<std::string, std::vector<ClassMethodSig>> classMethodDefs;
+    std::unordered_map<std::string, std::vector<std::string>> classAncestors;
+    std::unordered_map<std::string, std::vector<std::string>> classInterfaces;
+    std::unordered_map<std::string, ClassInfo> classInfos;
     std::unordered_set<std::string> enumNames;
     std::unordered_map<std::string, std::vector<EnumMember>> enumMembers;
     std::unordered_map<std::string, std::vector<std::string>> enumMemberOwners;

@@ -1388,11 +1388,15 @@ it as a caveat:
   string returns, overload sets, templates, callbacks, default arguments, C++
   enums and `std::` containers.
 - `std/ui.oskl` is a widget tree over maps, not a new runtime type:
-  `window`/`column`/`row`/`padding`/`spacer`/`text`/`button` construct maps,
-  `layout` attaches a frame, `commands` returns `rect`/`text` display-list maps
-  and `hitTest` returns the deepest button. It is pure Oskel over the portable
-  primitive surface, so `tests/native_build_ui.oskl` and
-  `oskel.build_binary_ui` keep the VM and AOT outputs identical.
+  `Window`/`Column`/`Row`/`Padding`/`Spacer`/`Text`/`Button`/`Checkbox`/
+  `TextField`/`Scroll`/`Image` construct maps, `layout` attaches a frame,
+  `commands` returns `rect`/`text`/`focus`/`image`/`clip`/`clipEnd`
+  display-list maps and `hitTest` returns the deepest interactive widget. It
+  is pure Oskel over the portable primitive surface, so
+  `tests/native_build_ui.oskl` and `oskel.build_binary_ui` keep the VM and AOT
+  outputs identical. A `Scroll` emits a balanced `clip`/`clipEnd` pair; a
+  renderer must save and restore its clip state, and an `Image` carries only
+  the source path, so the backend resolves and caches the bitmap.
   `std/ui/window.oskl` is the public presentation entry point: it imports
   `std.internal.skia_window`, which owns the SDL3, Skia and widget backends, so
   `std.ui` itself stays headless and SDL/Skia remain internal. `run` renders,

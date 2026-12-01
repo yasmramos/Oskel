@@ -144,6 +144,7 @@ The hand-written helpers keep the call sites short:
 | `setColor(renderer, r, g, b, a)` | `SDL_SetRenderDrawColor`. |
 | `clear`, `fillRect`, `drawRect`, `drawLine`, `drawPoint`, `present` | The matching renderer calls. |
 | `eventType`, `keyCode`, `keyScancode`, `mouseX`, `mouseY`, `mouseButton`, `mouseButtonDown` | Read an event. |
+| `wheelX(event)`, `wheelY(event)`, `wheelMouseX(event)`, `wheelMouseY(event)` | The scroll amount and pointer position of `SDL_EVENT_MOUSE_WHEEL`. |
 | `startTextInput(window)` / `stopTextInput(window)` | Enable and disable SDL text input for the window. |
 | `shiftDown()` | Whether either Shift key is held, through `SDL_GetModState`. |
 | `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
@@ -173,6 +174,10 @@ fixed-width:
 | `button.down` | 25 | `bool` |
 | `button.x` | 28 | `float` |
 | `button.y` | 32 | `float` |
+| `wheel.x` | 24 | `float` |
+| `wheel.y` | 28 | `float` |
+| `wheel.mouse_x` | 36 | `float` |
+| `wheel.mouse_y` | 40 | `float` |
 | `text.text` | 24 | `const char *` |
 
 `textInput(event)` reads that pointer with the `cstrAt(buffer, offset)` builtin,

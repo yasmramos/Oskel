@@ -155,7 +155,9 @@ StmtPtr Parser::parseProgram() {
     // written before the declaration is still accepted. It is kept apart from
     // `structNames_` so `Name { ... }` stays a struct literal only for a real
     // `struct` (a class is instantiated by calling its name, not with braces).
-    if (declaresType(i, Tok::Class)) {
+    // A class may carry `extends`/`implements` before its brace, so the name is
+    // taken from the keyword pair rather than requiring `{` at i+2.
+    if (tokens_[i].type == Tok::Class && tokens_[i + 1].type == Tok::Ident) {
       classNames_.insert(tokens_[i + 1].lexeme);
     }
     // An `enum` name is visible to the whole module too: `Color.RED` may be
@@ -196,9 +198,10 @@ StmtPtr Parser::parseProgram() {
   // top-level consts to the front of the program makes their folded values
   // available to every subsequent const initializer. Re-running the pass is
   // idempotent (the parser state was consumed by the first pass).
+  validateInterfaces();
+  expandClassDeclarations(program);
   resolveTopLevelConsts(program);
   validateAnnotations(*program);
-  validateInterfaces();
   return program;
 }
 
@@ -230,9 +233,21 @@ void Parser::rejectMalformedTypeDeclarations() const {
     if (name.type != Tok::Ident) {
       throw CompileError{std::string("expected a ") + keyword + " name", name.line, name.col};
     }
-    // A class may carry an `implements A, b.C` clause before its body, so the
-    // brace is not necessarily the token that follows the name.
+    // A class may carry `extends Base` and/or `implements A, b.C` before its
+    // body, so the brace is not necessarily the token that follows the name.
     size_t next = i + 2;
+    if (token.type == Tok::Class && next < tokens_.size() && tokens_[next].type == Tok::Extends) {
+      ++next;
+      if (next >= tokens_.size() || tokens_[next].type != Tok::Ident) {
+        const Token& found = next < tokens_.size() ? tokens_[next] : name;
+        throw CompileError{"expected a parent class name after 'extends'", found.line, found.col};
+      }
+      ++next;
+      while (next + 1 < tokens_.size() && tokens_[next].type == Tok::Dot &&
+             tokens_[next + 1].type == Tok::Ident) {
+        next += 2;
+      }
+    }
     if (token.type == Tok::Class && next < tokens_.size() &&
         tokens_[next].type == Tok::Implements) {
       ++next;
@@ -260,7 +275,7 @@ void Parser::rejectMalformedTypeDeclarations() const {
 }
 
 void Parser::prescanImportedEnums() {
-  if (!enumScanner_ && !interfaceScanner_) return;
+  if (!enumScanner_ && !interfaceScanner_ && !classScanner_) return;
   // Imports are top-level only, so the scan ignores everything inside braces.
   // It reads the import grammar from the token vector instead of consuming the
   // main parser state: the statements are parsed afterwards, in source order.
@@ -304,6 +319,7 @@ void Parser::prescanImportedEnums() {
         if (!path.empty()) {
           seedImportedEnums(path, names, "", false);
           seedImportedInterfaces(path, names, "", false);
+          seedImportedClasses(path, names, "", false);
         }
       }
       i = j;
@@ -324,6 +340,7 @@ void Parser::prescanImportedEnums() {
         tokens_[j + 1].type == Tok::Star) {
       seedImportedEnums(path, {}, "", true);
       seedImportedInterfaces(path, {}, "", true);
+      seedImportedClasses(path, {}, "", true);
       i = j + 1;
       continue;
     }
@@ -336,9 +353,11 @@ void Parser::prescanImportedEnums() {
     if (!alias.empty()) {
       seedImportedEnums(path, {}, alias, false);
       seedImportedInterfaces(path, {}, alias, false);
+      seedImportedClasses(path, {}, alias, false);
     } else {
       seedImportedEnums(path, {}, path, false);
       seedImportedInterfaces(path, {}, path, false);
+      seedImportedClasses(path, {}, path, false);
       // `import a.b;` also binds the short name `b` (the compiler does the
       // same), so `b.Enum.MEMBER` is valid as well as `a.b.Enum.MEMBER`.
       const size_t dot = path.rfind('.');
@@ -347,6 +366,7 @@ void Parser::prescanImportedEnums() {
         if (shortName != path.substr(0, path.find('.'))) {
           seedImportedEnums(path, {}, shortName, false);
           seedImportedInterfaces(path, {}, shortName, false);
+          seedImportedClasses(path, {}, shortName, false);
         }
       }
     }
@@ -412,6 +432,51 @@ void Parser::seedImportedInterfaces(const std::string& module,
   if (!alias.empty()) {
     for (const auto& entry : interfaces) seed(alias + "." + entry.first, entry.second);
   }
+}
+
+void Parser::seedImportedClasses(const std::string& module,
+                                 const std::vector<std::string>& selected, const std::string& alias,
+                                 bool wildcard) {
+  if (!classScanner_) return;
+  const auto classes = classScanner_(module);
+  if (classes.empty()) return;
+  auto seed = [&](const std::string& visibleName, const ClassInfo& info) {
+    if (visibleName.empty() || visibleName[0] == '_') return;
+    // A class declared in this file owns the name, and the first import that
+    // binds a name owns it too, like `seedEnum`.
+    if (declaredClasses_.count(visibleName) != 0) return;
+    if (classInfos_.count(visibleName) != 0) return;
+    ClassInfo shape = info;
+    shape.resolved = true;
+    classInfos_[visibleName] = std::make_shared<ClassInfo>(std::move(shape));
+    classNames_.insert(visibleName);
+  };
+  if (!selected.empty()) {
+    for (const std::string& name : selected) {
+      auto found = classes.find(name);
+      if (found != classes.end()) seed(name, found->second);
+    }
+    return;
+  }
+  if (wildcard) {
+    for (const auto& entry : classes) seed(entry.first, entry.second);
+    return;
+  }
+  if (alias.empty()) return;
+  // A PascalCase module that exports exactly one class of the same name is a
+  // class module: the compiler binds the class itself, so the parser must too
+  // (`import modules.Dog; class Puppy extends Dog { ... }`).
+  const std::size_t dot = module.rfind('.');
+  const std::string last = dot == std::string::npos ? module : module.substr(dot + 1);
+  const bool classModule = classes.size() == 1 && classes.count(last) != 0 && !last.empty() &&
+                           last[0] >= 'A' && last[0] <= 'Z';
+  if (classModule) {
+    // A class module is a value, not a namespace; only a single-name binding
+    // (its short name or an alias) can name it.
+    if (alias.find('.') == std::string::npos) seed(alias, classes.at(last));
+    return;
+  }
+  for (const auto& entry : classes) seed(alias + "." + entry.first, entry.second);
 }
 
 void Parser::seedEnum(const std::string& visibleName,
@@ -1790,11 +1855,36 @@ StmtPtr Parser::parseInterfaceDecl() {
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the interface body");
     if (match(Tok::Semicolon)) continue;
-    consume(Tok::Fn, "expected 'fn' in an interface body");
+    const bool isAsync = match(Tok::Async);
+    if (isAsync)
+      consume(Tok::Fn, "expected 'fn' after 'async'");
+    else
+      consume(Tok::Fn, "expected 'fn' in an interface body");
     const Token& methodName = consume(Tok::Ident, "expected a method name");
     std::vector<Param> params = parseParams();
-    parseTypeAnnotation(/*allowVoid=*/true);
-    consume(Tok::Semicolon, "expected ';' after an interface method");
+    for (const Param& param : params) {
+      if (param.name == "self") {
+        error(methodName, "'self' is reserved inside an interface method");
+      }
+    }
+    TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
+    StmtPtr body;
+    if (match(Tok::Semicolon)) {
+      // Abstract method: the implementing class must provide it.
+    } else if (check(Tok::LBrace)) {
+      FunctionScope function(functionDepth_);
+      AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
+      const std::string savedClass = currentClassName_;
+      const std::string savedParent = currentClassParent_;
+      currentClassName_.clear();
+      currentClassParent_.clear();
+      body = parseBlock();
+      currentClassName_ = savedClass;
+      currentClassParent_ = savedParent;
+      match(Tok::Semicolon);
+    } else {
+      error(peek(), "expected ';' or a default method body in an interface");
+    }
     if (info.methods.count(methodName.lexeme) != 0) {
       throw CompileError{"duplicate method '" + methodName.lexeme + "' in interface '" +
                              name.lexeme + "'",
@@ -1804,6 +1894,10 @@ StmtPtr Parser::parseInterfaceDecl() {
     method.name = methodName.lexeme;
     method.arity = params.size();
     for (const Param& param : params) method.variadic = method.variadic || param.variadic;
+    method.params = std::move(params);
+    method.returnType = returnType;
+    method.body = std::move(body);
+    method.isAsync = isAsync;
     method.line = methodName.line;
     method.col = methodName.col;
     info.methods[method.name] = std::move(method);
@@ -1818,8 +1912,37 @@ StmtPtr Parser::parseInterfaceDecl() {
   return makeStmt(BlockStmt{}, keyword.line, keyword.col);
 }
 
-void Parser::validateInterfaces() const {
+void Parser::validateInterfaces() {
+  // A class may implement an interface through a default method its parent
+  // gains from another interface. Validate base classes first so those defaults
+  // are in the parent's effective shape when the child is checked, even when
+  // the parent is declared later in the file.
+  auto depth = [this](const PendingImplementation& pending) {
+    std::size_t depth = 0;
+    std::unordered_set<std::string> seen;
+    std::string current = pending.className;
+    while (true) {
+      if (!seen.insert(current).second) return std::size_t{1} << 20;
+      auto found = classInfos_.find(current);
+      if (found == classInfos_.end() || found->second->parent.empty()) break;
+      current = found->second->parent;
+      ++depth;
+    }
+    return depth;
+  };
+  std::vector<const PendingImplementation*> ordered;
+  ordered.reserve(pendingImplementations_.size());
   for (const PendingImplementation& pending : pendingImplementations_) {
+    if (pending.info) ordered.push_back(&pending);
+  }
+  std::stable_sort(ordered.begin(), ordered.end(),
+                   [&](const PendingImplementation* a, const PendingImplementation* b) {
+                     return depth(*a) < depth(*b);
+                   });
+
+  for (const PendingImplementation* pendingPtr : ordered) {
+    const PendingImplementation& pending = *pendingPtr;
+    std::unordered_map<std::string, std::string> injectedFrom;
     for (const std::string& interfaceName : pending.interfaceNames) {
       const auto found = interfaces_.find(interfaceName);
       if (found == interfaces_.end()) {
@@ -1827,30 +1950,436 @@ void Parser::validateInterfaces() const {
                                interfaceName + "'",
                            pending.line, pending.col};
       }
-      for (const auto& entry : found->second.methods) {
-        const InterfaceMethodInfo& required = entry.second;
-        const auto method = pending.methods.find(required.name);
-        if (method == pending.methods.end()) {
+      std::vector<const InterfaceMethodInfo*> required;
+      for (const auto& entry : found->second.methods) required.push_back(&entry.second);
+      std::sort(required.begin(), required.end(),
+                [](const InterfaceMethodInfo* a, const InterfaceMethodInfo* b) {
+                  return a->name < b->name;
+                });
+      for (const InterfaceMethodInfo* requirement : required) {
+        effectiveClasses_.clear();
+        std::unordered_set<std::string> visiting;
+        ClassInfo effective = resolveClassInfo(pending.className, visiting);
+        const ClassMethodInfo* method = nullptr;
+        for (const ClassMethodInfo& candidate : effective.methods) {
+          if (candidate.name == requirement->name) {
+            method = &candidate;
+            break;
+          }
+        }
+        if (method != nullptr) {
+          auto injected = injectedFrom.find(requirement->name);
+          if (requirement->body && injected != injectedFrom.end() &&
+              injected->second != interfaceName) {
+            throw CompileError{"class '" + pending.className + "' inherits conflicting default '" +
+                                   requirement->name + "' from interfaces '" + injected->second +
+                                   "' and '" + interfaceName + "'",
+                               pending.line, pending.col};
+          }
+          if (method->params.size() != requirement->arity) {
+            throw CompileError{"method '" + requirement->name + "' of class '" + pending.className +
+                                   "' takes " + std::to_string(method->params.size()) +
+                                   " argument(s), but interface '" + interfaceName + "' requires " +
+                                   std::to_string(requirement->arity),
+                               method->line, method->col};
+          }
+          const bool variadic = !method->params.empty() && method->params.back().variadic;
+          if (variadic != requirement->variadic) {
+            throw CompileError{"method '" + requirement->name + "' of class '" + pending.className +
+                                   "' does not match the variadic signature of interface '" +
+                                   interfaceName + "'",
+                               method->line, method->col};
+          }
+          continue;
+        }
+        if (!requirement->body) {
           throw CompileError{"class '" + pending.className + "' does not implement interface '" +
-                                 interfaceName + "': missing method '" + required.name + "'",
+                                 interfaceName + "': missing method '" + requirement->name + "'",
                              pending.line, pending.col};
         }
-        if (method->second.arity != required.arity) {
-          throw CompileError{"method '" + required.name + "' of class '" + pending.className +
-                                 "' takes " + std::to_string(method->second.arity) +
-                                 " argument(s), but interface '" + interfaceName +
-                                 "' requires " + std::to_string(required.arity),
-                             method->second.line, method->second.col};
+        for (const StructField& field : pending.info->fields) {
+          if (field.name == requirement->name) {
+            throw CompileError{"interface '" + interfaceName + "' default method '" +
+                                   requirement->name + "' collides with a field of class '" +
+                                   pending.className + "'",
+                               field.line, field.col};
+          }
         }
-        if (method->second.variadic != required.variadic) {
-          throw CompileError{"method '" + required.name + "' of class '" + pending.className +
-                                 "' does not match the variadic signature of interface '" +
-                                 interfaceName + "'",
-                             method->second.line, method->second.col};
+        auto injected = injectedFrom.find(requirement->name);
+        if (injected != injectedFrom.end() && injected->second != interfaceName) {
+          throw CompileError{"class '" + pending.className + "' inherits conflicting default '" +
+                                 requirement->name + "' from interfaces '" + injected->second +
+                                 "' and '" + interfaceName + "'",
+                             pending.line, pending.col};
         }
+        ClassMethodInfo methodInfo;
+        methodInfo.name = requirement->name;
+        methodInfo.params = requirement->params;
+        methodInfo.returnType = requirement->returnType;
+        methodInfo.body = requirement->body;
+        methodInfo.ownerClass = pending.className;
+        methodInfo.isAsync = requirement->isAsync;
+        methodInfo.line = requirement->line;
+        methodInfo.col = requirement->col;
+        pending.info->methods.push_back(std::move(methodInfo));
+        injectedFrom[requirement->name] = interfaceName;
+        effectiveClasses_.clear();
       }
     }
   }
+  effectiveClasses_.clear();
+}
+
+// Generated helper names. `$` cannot appear in a user identifier, so these
+// globals cannot collide with source code. They stay public module names so a
+// class imported from another module can reach its parent's builders.
+static std::string classBuilderName(const std::string& className, const char* kind) {
+  const std::string suffix = std::string("$class$") + kind + "$";
+  const std::size_t dot = className.rfind('.');
+  if (dot == std::string::npos) return suffix + className;
+  return className.substr(0, dot + 1) + suffix + className.substr(dot + 1);
+}
+
+static ExprPtr classBuilderExpr(const std::string& className, const char* kind, int line, int col) {
+  const std::string name = classBuilderName(className, kind);
+  const std::size_t dot = className.rfind('.');
+  if (dot == std::string::npos) return makeExpr(VariableExpr{name}, line, col);
+  ExprPtr object = makeExpr(VariableExpr{className.substr(0, dot)}, line, col);
+  return makeExpr(MemberExpr{std::move(object), name.substr(dot + 1)}, line, col);
+}
+
+static ExprPtr classSelf(int line, int col) { return makeExpr(VariableExpr{"self"}, line, col); }
+
+static ExprPtr classNil(int line, int col) { return makeExpr(LiteralExpr{Value()}, line, col); }
+
+static ClassMethodInfo* findClassMethod(std::vector<ClassMethodInfo>& methods,
+                                        const std::string& name) {
+  for (ClassMethodInfo& method : methods) {
+    if (method.name == name) return &method;
+  }
+  return nullptr;
+}
+
+static const ClassMethodInfo* findClassMethod(const std::vector<ClassMethodInfo>& methods,
+                                              const std::string& name) {
+  for (const ClassMethodInfo& method : methods) {
+    if (method.name == name) return &method;
+  }
+  return nullptr;
+}
+
+ClassInfo Parser::resolveClassInfo(const std::string& name,
+                                   std::unordered_set<std::string>& visiting) {
+  auto cached = effectiveClasses_.find(name);
+  if (cached != effectiveClasses_.end()) return cached->second;
+  auto found = classInfos_.find(name);
+  if (found == classInfos_.end()) {
+    throw CompileError{"unknown parent class '" + name + "'", 1, 1};
+  }
+  if (found->second->resolved) {
+    effectiveClasses_[name] = *found->second;
+    return *found->second;
+  }
+  if (!visiting.insert(name).second) {
+    throw CompileError{"inheritance cycle through class '" + name + "'", found->second->line,
+                       found->second->col};
+  }
+  const ClassInfo& own = *found->second;
+  ClassInfo result;
+  result.name = own.name;
+  result.parent = own.parent;
+  result.line = own.line;
+  result.col = own.col;
+
+  if (own.parent.empty()) {
+    result.fields = own.fields;
+    result.methods = own.methods;
+    result.interfaces = own.interfaces;
+  } else {
+    if (classInfos_.find(own.parent) == classInfos_.end()) {
+      throw CompileError{"class '" + own.name + "' extends unknown class '" + own.parent + "'",
+                         own.line, own.col};
+    }
+    ClassInfo base = resolveClassInfo(own.parent, visiting);
+    result.fields = base.fields;
+    for (const StructField& field : own.fields) {
+      for (const StructField& inherited : result.fields) {
+        if (inherited.name == field.name) {
+          throw CompileError{"field '" + field.name + "' of class '" + own.name +
+                                 "' is already declared by its parent '" + own.parent + "'",
+                             field.line, field.col};
+        }
+      }
+      result.fields.push_back(field);
+    }
+    result.methods = base.methods;
+    for (const ClassMethodInfo& method : own.methods) {
+      ClassMethodInfo* overridden = findClassMethod(result.methods, method.name);
+      if (overridden != nullptr) {
+        if (method.name != "init") {
+          if (method.params.size() != overridden->params.size() ||
+              (method.params.empty() ? false : method.params.back().variadic) !=
+                  (overridden->params.empty() ? false : overridden->params.back().variadic)) {
+            throw CompileError{"method '" + method.name + "' of class '" + own.name +
+                                   "' must have the same arity as the method it overrides in '" +
+                                   own.parent + "'",
+                               method.line, method.col};
+          }
+          if (method.isAsync != overridden->isAsync) {
+            throw CompileError{"method '" + method.name + "' of class '" + own.name + "' must " +
+                                   (overridden->isAsync ? "be" : "not be") +
+                                   " async to override '" + own.parent + "." + method.name + "'",
+                               method.line, method.col};
+          }
+        }
+        *overridden = method;
+      } else {
+        result.methods.push_back(method);
+      }
+    }
+    result.interfaces = base.interfaces;
+    for (const std::string& interfaceName : own.interfaces) {
+      if (std::find(result.interfaces.begin(), result.interfaces.end(), interfaceName) ==
+          result.interfaces.end()) {
+        result.interfaces.push_back(interfaceName);
+      }
+    }
+    result.ancestors.push_back(own.parent);
+    for (const std::string& ancestor : base.ancestors) {
+      if (std::find(result.ancestors.begin(), result.ancestors.end(), ancestor) ==
+          result.ancestors.end()) {
+        result.ancestors.push_back(ancestor);
+      }
+    }
+  }
+
+  // A field and a method cannot share a name across the hierarchy: both are
+  // keys of the instance map, and the parent's method would disappear under the
+  // child's field (or the reverse).
+  for (const StructField& field : result.fields) {
+    if (findClassMethod(result.methods, field.name) != nullptr) {
+      throw CompileError{"'" + field.name + "' is both a field and a method in the hierarchy of '" +
+                             own.name + "'",
+                         field.line, field.col};
+    }
+  }
+
+  visiting.erase(name);
+  result.resolved = true;
+  effectiveClasses_[name] = result;
+  return result;
+}
+
+static StmtPtr makeClassLet(const std::string& name, ExprPtr init, int line, int col) {
+  LetStmt binding;
+  binding.name = name;
+  binding.kind = Tok::Let;
+  binding.init = std::move(init);
+  return makeStmt(std::move(binding), line, col);
+}
+
+static StmtPtr makeClassAssign(const std::string& object, const std::string& member, ExprPtr value,
+                               int line, int col) {
+  AssignExpr assign;
+  assign.target =
+      makeExpr(MemberExpr{makeExpr(VariableExpr{object}, line, col), member}, line, col);
+  assign.op = Tok::Eq;
+  assign.value = std::move(value);
+  assign.opLine = line;
+  assign.opCol = col;
+  return makeStmt(ExprStmt{makeExpr(std::move(assign), line, col)}, line, col);
+}
+
+static StmtPtr makeClassReturn(const std::string& name, int line, int col) {
+  return makeStmt(ReturnStmt{makeExpr(VariableExpr{name}, line, col)}, line, col);
+}
+
+// `fn $class$fields$Name() { ... }`: builds the effective field map, evaluating
+// each default in the module that declared it. A child calls its parent's
+// builder, so an imported parent's defaults keep their original scope.
+static StmtPtr makeFieldBuilder(const ClassInfo& own, const std::string& parent,
+                                const std::string& builderName, int line, int col) {
+  std::vector<StmtPtr> body;
+  if (parent.empty()) {
+    body.push_back(makeClassLet("$fields", makeExpr(MapExpr{}, line, col), line, col));
+  } else {
+    CallExpr call;
+    call.callee = classBuilderExpr(parent, "fields", line, col);
+    body.push_back(makeClassLet("$fields", makeExpr(std::move(call), line, col), line, col));
+  }
+  for (const StructField& field : own.fields) {
+    body.push_back(makeClassAssign("$fields", field.name,
+                                   field.initializer ? field.initializer : classNil(line, col),
+                                   field.line, field.col));
+  }
+  body.push_back(makeClassReturn("$fields", line, col));
+  FnDeclStmt fn;
+  fn.name = builderName;
+  fn.body = makeStmt(BlockStmt{std::move(body)}, line, col);
+  return makeStmt(std::move(fn), line, col);
+}
+
+// `fn $class$methods$Name(self) { ... }`: clones the parent method table (so an
+// inherited method stays callable and overridable) and attaches it under the
+// hidden `$super$<parent>` key used by `super`.
+static StmtPtr makeMethodBuilder(const ClassInfo& own, const std::string& parent,
+                                 const std::string& builderName, int line, int col) {
+  std::vector<StmtPtr> body;
+  if (parent.empty()) {
+    body.push_back(makeClassLet("$methods", makeExpr(MapExpr{}, line, col), line, col));
+  } else {
+    CallExpr parentCall;
+    parentCall.callee = classBuilderExpr(parent, "methods", line, col);
+    parentCall.args.push_back(classSelf(line, col));
+    body.push_back(makeClassLet("$super", makeExpr(std::move(parentCall), line, col), line, col));
+    CallExpr clone;
+    clone.callee =
+        makeExpr(MemberExpr{makeExpr(VariableExpr{"$super"}, line, col), "clone"}, line, col);
+    body.push_back(makeClassLet("$methods", makeExpr(std::move(clone), line, col), line, col));
+    body.push_back(makeClassAssign("$methods", "$super$" + parent,
+                                   makeExpr(VariableExpr{"$super"}, line, col), line, col));
+  }
+  for (const ClassMethodInfo& method : own.methods) {
+    LambdaExpr lambda;
+    lambda.params = method.params;
+    lambda.body = method.body;
+    lambda.name = own.name + "." + method.name;
+    lambda.returnType = method.returnType;
+    lambda.ownerClass = method.ownerClass;
+    lambda.isAsync = method.isAsync;
+    body.push_back(makeClassAssign("$methods", method.name,
+                                   makeExpr(std::move(lambda), method.line, method.col),
+                                   method.line, method.col));
+  }
+  body.push_back(makeClassReturn("$methods", line, col));
+  FnDeclStmt fn;
+  fn.name = builderName;
+  fn.params.push_back(Param{"self", TypeRef{}, false});
+  fn.body = makeStmt(BlockStmt{std::move(body)}, line, col);
+  return makeStmt(std::move(fn), line, col);
+}
+
+void Parser::expandClassDeclarations(StmtPtr& program) {
+  if (!program) return;
+  auto* block = std::get_if<BlockStmt>(&program->node);
+  if (!block) return;
+  std::vector<StmtPtr> expanded;
+  expanded.reserve(block->stmts.size() * 3);
+  for (StmtPtr& child : block->stmts) {
+    if (!child) continue;
+    auto* fn = std::get_if<FnDeclStmt>(&child->node);
+    if (fn == nullptr || !fn->isClassConstructor || !fn->classInfo) {
+      expanded.push_back(std::move(child));
+      continue;
+    }
+    const std::string className = fn->name;
+    auto ownIt = classInfos_.find(className);
+    if (ownIt == classInfos_.end()) {
+      throw CompileError{"class '" + className + "' lost its declaration", child->line, child->col};
+    }
+    std::unordered_set<std::string> visiting;
+    ClassInfo effective = resolveClassInfo(className, visiting);
+    const ClassInfo& own = *ownIt->second;
+    const std::string parent = effective.parent;
+    const int line = child->line;
+    const int col = child->col;
+
+    expanded.push_back(
+        makeFieldBuilder(own, parent, classBuilderName(className, "fields"), line, col));
+    expanded.push_back(
+        makeMethodBuilder(own, parent, classBuilderName(className, "methods"), line, col));
+
+    // Effective `init`: the child's own, or the nearest inherited one.
+    const ClassMethodInfo* init = findClassMethod(effective.methods, "init");
+    const ClassMethodInfo* ownInit = findClassMethod(own.methods, "init");
+    const ClassMethodInfo* parentInit = nullptr;
+    // Keep the resolved shape alive for as long as `parentInit` points into it.
+    ClassInfo parentShape;
+    if (!parent.empty()) {
+      // The effective parent shape carries an inherited `init`, so a child of a
+      // class that did not declare one still sees the grandparent's signature.
+      parentShape = resolveClassInfo(parent, visiting);
+      parentInit = findClassMethod(parentShape.methods, "init");
+    }
+
+    if (ownInit != nullptr && parentInit == nullptr && ownInit->callsSuperInit) {
+      throw CompileError{
+          "class '" + className + "' calls 'super' but its parent '" + parent + "' has no 'init'",
+          ownInit->line, ownInit->col};
+    }
+    if (ownInit != nullptr && parentInit != nullptr && !ownInit->callsSuperInit &&
+        !parentInit->params.empty()) {
+      throw CompileError{"class '" + className + "' must call 'super(...)' in 'init' because '" +
+                             parent + ".init' takes " + std::to_string(parentInit->params.size()) +
+                             " argument(s)",
+                         ownInit->line, ownInit->col};
+    }
+
+    std::vector<StmtPtr> body;
+    CallExpr fieldsCall;
+    fieldsCall.callee = makeExpr(VariableExpr{classBuilderName(className, "fields")}, line, col);
+    body.push_back(makeClassLet("self", makeExpr(std::move(fieldsCall), line, col), line, col));
+    CallExpr methodsCall;
+    methodsCall.callee = makeExpr(VariableExpr{classBuilderName(className, "methods")}, line, col);
+    methodsCall.args.push_back(classSelf(line, col));
+    body.push_back(
+        makeClassLet("$methods", makeExpr(std::move(methodsCall), line, col), line, col));
+    CallExpr setClass;
+    setClass.callee = makeExpr(VariableExpr{"$setClass"}, line, col);
+    setClass.args.push_back(classSelf(line, col));
+    setClass.args.push_back(makeExpr(LiteralExpr{Value(className)}, line, col));
+    setClass.args.push_back(makeExpr(VariableExpr{"$methods"}, line, col));
+    body.push_back(makeStmt(ExprStmt{makeExpr(std::move(setClass), line, col)}, line, col));
+
+    // A child init that does not call `super` still needs the parent's
+    // zero-argument init to run, exactly like an implicit `super()`.
+    if (ownInit != nullptr && parentInit != nullptr && !ownInit->callsSuperInit) {
+      CallExpr superInit;
+      superInit.callee = makeExpr(
+          MemberExpr{makeExpr(MemberExpr{classSelf(line, col), "$super$" + parent}, line, col),
+                     "init"},
+          line, col);
+      body.push_back(makeStmt(ExprStmt{makeExpr(std::move(superInit), line, col)}, line, col));
+    }
+
+    if (init != nullptr) {
+      CallExpr call;
+      call.callee = makeExpr(MemberExpr{classSelf(line, col), "init"}, line, col);
+      for (const Param& param : init->params) {
+        call.args.push_back(makeExpr(VariableExpr{param.name}, line, col));
+      }
+      body.push_back(makeStmt(ExprStmt{makeExpr(std::move(call), line, col)}, line, col));
+    }
+    body.push_back(makeClassReturn("self", line, col));
+
+    fn->params = init != nullptr ? init->params : std::vector<Param>{};
+    fn->body = makeStmt(BlockStmt{std::move(body)}, line, col);
+    fn->classParent = effective.parent;
+    fn->classAncestors = effective.ancestors;
+    fn->classInterfaces = effective.interfaces;
+    fn->classFields = effective.fields;
+    fn->classMethods.clear();
+    for (const ClassMethodInfo& method : effective.methods) {
+      ClassMethodSig sig;
+      sig.name = method.name;
+      sig.params = method.params;
+      sig.returnType = method.returnType;
+      sig.isAsync = method.isAsync;
+      fn->classMethods.push_back(std::move(sig));
+    }
+    fn->classInfo = std::make_shared<ClassInfo>(effective);
+    expanded.push_back(std::move(child));
+  }
+  block->stmts = std::move(expanded);
+}
+
+std::unordered_map<std::string, ClassInfo> Parser::effectiveClassInfos() const {
+  std::unordered_map<std::string, ClassInfo> result;
+  for (const std::string& name : declaredClasses_) {
+    auto found = effectiveClasses_.find(name);
+    if (found != effectiveClasses_.end()) result[name] = found->second;
+  }
+  return result;
 }
 
 StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
@@ -1877,6 +2406,20 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     throw CompileError{"'" + name.lexeme + "' is already declared as an interface", name.line,
                        name.col};
   }
+  std::string parent;
+  if (match(Tok::Extends)) {
+    const Token& first = consume(Tok::Ident, "expected a parent class name");
+    parent = first.lexeme;
+    while (match(Tok::Dot)) {
+      const Token& part = consume(Tok::Ident, "expected a class name after '.'");
+      parent += ".";
+      parent += part.lexeme;
+    }
+    if (parent == name.lexeme) {
+      throw CompileError{"class '" + name.lexeme + "' cannot extend itself", name.line, name.col};
+    }
+  }
+
   std::vector<std::string> implementedInterfaces;
   if (match(Tok::Implements)) {
     do {
@@ -1894,17 +2437,12 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   }
   consume(Tok::LBrace, "expected '{' to start the class body");
 
-  struct Method {
-    std::string name;
-    std::vector<Param> params;
-    TypeRef returnType;
-    StmtPtr body;
-    int line;
-    int col;
-    bool isAsync = false;
-  };
-  std::vector<StructField> fields;
-  std::vector<Method> methods;
+  auto info = std::make_shared<ClassInfo>();
+  info->name = name.lexeme;
+  info->parent = parent;
+  info->interfaces = implementedInterfaces;
+  info->line = keyword.line;
+  info->col = keyword.col;
   std::unordered_set<std::string> seenFields;
   std::unordered_set<std::string> seenMethods;
 
@@ -1926,10 +2464,11 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
             "duplicate method '" + methodName.lexeme + "' in class '" + name.lexeme + "'",
             methodName.line, methodName.col};
       }
-      Method method;
+      ClassMethodInfo method;
       method.name = methodName.lexeme;
       method.line = methodName.line;
       method.col = methodName.col;
+      method.ownerClass = name.lexeme;
       method.isAsync = isAsync;
       method.params = parseParams();
       for (const Param& param : method.params) {
@@ -1939,6 +2478,12 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
       {
         FunctionScope function(functionDepth_);
         AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
+        const std::string savedClass = currentClassName_;
+        const std::string savedParent = currentClassParent_;
+        const bool savedSuperInit = currentSuperInitUsed_;
+        currentClassName_ = name.lexeme;
+        currentClassParent_ = parent;
+        if (method.name == "init") currentSuperInitUsed_ = false;
         if (check(Tok::Arrow)) {
           const Token& arrow = advance();
           const bool isBlock = check(Tok::LBrace);
@@ -1952,8 +2497,12 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
           method.body = parseBlock();
           match(Tok::Semicolon);
         }
+        if (method.name == "init") method.callsSuperInit = currentSuperInitUsed_;
+        currentSuperInitUsed_ = savedSuperInit;
+        currentClassName_ = savedClass;
+        currentClassParent_ = savedParent;
       }
-      methods.push_back(std::move(method));
+      info->methods.push_back(std::move(method));
       continue;
     }
     const Token& field = consume(Tok::Ident, "expected a field or a method in the class body");
@@ -1970,9 +2519,17 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     entry.type = parseTypeAnnotation();
     // `x: int = 5;` (PHASE 6.8.1): an optional default, so a field that never
     // changes does not need an `init` line. The parser only records it; the
-    // desugaring below writes it into the instance map instead of `nil`.
-    if (match(Tok::Eq)) entry.initializer = parseExpression();
-    fields.push_back(std::move(entry));
+    // generated field builder writes it into the instance map instead of `nil`.
+    if (match(Tok::Eq)) {
+      const std::string savedClass = currentClassName_;
+      const std::string savedParent = currentClassParent_;
+      currentClassName_ = name.lexeme;
+      currentClassParent_ = parent;
+      entry.initializer = parseExpression();
+      currentClassName_ = savedClass;
+      currentClassParent_ = savedParent;
+    }
+    info->fields.push_back(std::move(entry));
     if (!match(Tok::Semicolon) && !check(Tok::RBrace)) {
       error(peek(), "expected ';' or '}' after the class field");
     }
@@ -1982,7 +2539,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
 
   // A field and a method cannot share a name: both are keys of the same map, so
   // one would silently overwrite the other.
-  for (const Method& method : methods) {
+  for (const ClassMethodInfo& method : info->methods) {
     if (seenFields.count(method.name) != 0) {
       throw CompileError{"'" + method.name + "' is both a field and a method of class '" +
                              name.lexeme + "'",
@@ -1993,17 +2550,9 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     PendingImplementation pending;
     pending.className = name.lexeme;
     pending.interfaceNames = implementedInterfaces;
+    pending.info = info;
     pending.line = name.line;
     pending.col = name.col;
-    for (const Method& method : methods) {
-      InterfaceMethodInfo info;
-      info.name = method.name;
-      info.arity = method.params.size();
-      for (const Param& param : method.params) info.variadic = info.variadic || param.variadic;
-      info.line = method.line;
-      info.col = method.col;
-      pending.methods[method.name] = std::move(info);
-    }
     pendingImplementations_.push_back(std::move(pending));
   }
 
@@ -2011,8 +2560,8 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   // writes after the class name. A variadic `init` cannot be forwarded (the
   // constructor would pass the collected array as a single argument), so it is
   // rejected rather than silently mis-called.
-  const Method* init = nullptr;
-  for (const Method& method : methods) {
+  const ClassMethodInfo* init = nullptr;
+  for (const ClassMethodInfo& method : info->methods) {
     if (method.name == "init") init = &method;
   }
   if (init != nullptr) {
@@ -2030,7 +2579,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     // not every path. A class without `init` is left alone: its fields start
     // `nil` by design (documented), and `init` is what opts into the contract.
     SelfWrites writes = collectSelfWrites(*init->body);
-    for (const StructField& field : fields) {
+    for (const StructField& field : info->fields) {
       if (!field.type.isPresent() || field.type.nullable || field.type.isUnion()) continue;
       if (field.initializer) continue;
       if (writes.initialized.count(field.name) != 0) continue;
@@ -2051,93 +2600,19 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     }
   }
 
-  std::vector<StmtPtr> body;
-  // 1. `let self = { field: <default>, ... };`. A field with a declared default
-  //    starts with it; the rest start `nil` and `init` fills them.
-  {
-    MapExpr map;
-    for (const StructField& field : fields) {
-      MapEntry entry;
-      entry.literalKey = field.name;
-      if (field.initializer) {
-        entry.value = field.initializer;
-      } else {
-        entry.value = makeExpr(LiteralExpr{Value()}, keyword.line, keyword.col);
-      }
-      map.entries.push_back(std::move(entry));
-    }
-    LetStmt binding;
-    binding.name = "self";
-    binding.kind = Tok::Let;
-    binding.init = makeExpr(std::move(map), keyword.line, keyword.col);
-    body.push_back(makeStmt(std::move(binding), keyword.line, keyword.col));
-  }
-  // 2. `let $methods = { method: (params): ret => { ... }, ... };`. The
-  //    lambdas capture `self`, which is why the receiver is explicit in the
-  //    body. Methods live in their own table, not in the instance fields.
-  {
-    MapExpr methodMap;
-    for (const Method& method : methods) {
-      LambdaExpr lambda;
-      lambda.params = method.params;
-      lambda.body = method.body;
-      lambda.name = name.lexeme + "." + method.name;
-      lambda.returnType = method.returnType;
-      lambda.ownerClass = name.lexeme;
-      lambda.isAsync = method.isAsync;
-      MapEntry entry;
-      entry.literalKey = method.name;
-      entry.value = makeExpr(std::move(lambda), method.line, method.col);
-      methodMap.entries.push_back(std::move(entry));
-    }
-    LetStmt binding;
-    binding.name = "$methods";
-    binding.kind = Tok::Let;
-    binding.init = makeExpr(std::move(methodMap), keyword.line, keyword.col);
-    body.push_back(makeStmt(std::move(binding), keyword.line, keyword.col));
-
-    // 2b. `$setClass(self, "Persona", $methods);`: attach the class identity
-    // and the method table. A hidden `$` name cannot collide with user code.
-    CallExpr setClass;
-    setClass.callee = makeExpr(VariableExpr{"$setClass"}, keyword.line, keyword.col);
-    setClass.args.push_back(makeExpr(VariableExpr{"self"}, keyword.line, keyword.col));
-    setClass.args.push_back(
-        makeExpr(LiteralExpr{Value(name.lexeme)}, keyword.line, keyword.col));
-    setClass.args.push_back(makeExpr(VariableExpr{"$methods"}, keyword.line, keyword.col));
-    body.push_back(makeStmt(ExprStmt{makeExpr(std::move(setClass), keyword.line, keyword.col)},
-                            keyword.line, keyword.col));
-  }
-  // 3. `self.init(<constructor arguments>);`
-  if (init != nullptr) {
-    CallExpr call;
-    call.callee = makeExpr(
-        MemberExpr{makeExpr(VariableExpr{"self"}, keyword.line, keyword.col), "init", false},
-        keyword.line, keyword.col);
-    for (const Param& param : init->params) {
-      call.args.push_back(makeExpr(VariableExpr{param.name}, keyword.line, keyword.col));
-    }
-    body.push_back(makeStmt(ExprStmt{makeExpr(std::move(call), keyword.line, keyword.col)},
-                            keyword.line, keyword.col));
-  }
-  // 4. `return self;`
-  body.push_back(makeStmt(
-      ReturnStmt{makeExpr(VariableExpr{"self"}, keyword.line, keyword.col)}, keyword.line,
-      keyword.col));
+  // The constructor body and the helper functions are filled in by
+  // `expandClassDeclarations` once the whole module is parsed. Deferring the
+  // expansion is what lets a class extend one declared later in the file.
 
   FnDeclStmt constructor;
   constructor.name = name.lexeme;
-  if (init != nullptr) constructor.params = init->params;
-  // The constructor's return type is left open: the instance is a map at run
-  // time, so a declared `: Point` would ask the type checker to equate the two.
-  // The class name stays a valid *annotation* (the parser accepts it), which is
-  // what `let p: Point = Point(3, 4)` needs.
-  constructor.body = makeStmt(BlockStmt{std::move(body)}, keyword.line, keyword.col);
+  constructor.body = makeStmt(BlockStmt{}, keyword.line, keyword.col);
   constructor.isClassConstructor = true;
-  constructor.classFields = fields;
-  constructor.annotations = std::move(annotations);
-  // The method signatures ride along so the compiler can reject an assignment
-  // that would replace a method with a value of the wrong shape (PHASE 6.8.1).
-  for (const Method& method : methods) {
+  constructor.classInfo = info;
+  constructor.classParent = parent;
+  constructor.classInterfaces = implementedInterfaces;
+  constructor.classFields = info->fields;
+  for (const ClassMethodInfo& method : info->methods) {
     ClassMethodSig sig;
     sig.name = method.name;
     sig.params = method.params;
@@ -2145,6 +2620,9 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     sig.isAsync = method.isAsync;
     constructor.classMethods.push_back(std::move(sig));
   }
+  constructor.annotations = std::move(annotations);
+
+  classInfos_[name.lexeme] = info;
 
   classNames_.insert(name.lexeme);
   declaredClasses_.insert(name.lexeme);
@@ -2966,6 +3444,25 @@ ExprPtr Parser::parsePrimary() {
   if (match(Tok::True)) return makeExpr(LiteralExpr{Value(true)}, token.line, token.col);
   if (match(Tok::False)) return makeExpr(LiteralExpr{Value(false)}, token.line, token.col);
   if (match(Tok::Nil)) return makeExpr(LiteralExpr{Value()}, token.line, token.col);
+  if (match(Tok::Super)) {
+    if (currentClassParent_.empty()) {
+      throw CompileError{"'super' is only valid inside a class that extends another class",
+                         token.line, token.col};
+    }
+    // `super.foo` reads the parent's method table attached to `self`; a bare
+    // `super(...)` is the parent's `init`. The table is keyed by the parent's
+    // spelling, so a chain with several levels keeps each `super` lexical.
+    ExprPtr table = makeExpr(MemberExpr{makeExpr(VariableExpr{"self"}, token.line, token.col),
+                                        "$super$" + currentClassParent_},
+                             token.line, token.col);
+    if (check(Tok::LParen)) {
+      currentSuperInitUsed_ = true;
+      table = makeExpr(MemberExpr{std::move(table), "init"}, token.line, token.col);
+    } else if (check(Tok::Dot) && peek(1).type == Tok::Ident && peek(1).lexeme == "init") {
+      currentSuperInitUsed_ = true;
+    }
+    return table;
+  }
   if (atLambda()) return parseLambda();
   if (match(Tok::Ident)) {
     // An enum name is a namespace, not a value: `Color` alone is meaningless,

@@ -64,6 +64,9 @@ if(OSKEL_EXPECT_UI)
       "the installed tree is missing lib/oskel/ui; the UI runtime was not "
       "bundled into the SDK")
   endif()
+  if(DEFINED OSKEL_PIXEL AND EXISTS "${OSKEL_PIXEL}")
+    file(COPY "${OSKEL_PIXEL}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
   execute_process(
     COMMAND "${prefix}/bin/oskel${OSKEL_EXE_SUFFIX}" "${OSKEL_UI_TEST}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"

@@ -151,7 +151,7 @@
         },
         {
           "name": "storage.type.oskl",
-          "match": "\\b(?:let|var|const|fn|async|struct|enum|class|interface|trait|implements|native|extern|import)\\b"
+          "match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|extern|import)\\b"
         }
       ]
     },

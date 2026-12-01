@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkData.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
@@ -18,6 +19,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
+#include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
 
 namespace skia_bridge {
@@ -36,6 +38,25 @@ inline void drawText(SkCanvas* canvas, const char* text, float x, float y,
     return;
   }
   canvas->drawString(text, x, y, font, paint);
+}
+
+inline sk_sp<SkImage> loadImage(const char* path) {
+  if (path == nullptr || path[0] == '\0') {
+    return nullptr;
+  }
+  sk_sp<SkData> data = SkData::MakeFromFileName(path);
+  if (data == nullptr) {
+    return nullptr;
+  }
+  return SkImages::DeferredFromEncodedData(data);
+}
+
+inline void drawImage(SkCanvas* canvas, SkImage* image, float x, float y, float w, float h,
+                      const SkPaint& paint) {
+  if (canvas == nullptr || image == nullptr || w <= 0.0f || h <= 0.0f) {
+    return;
+  }
+  canvas->drawImageRect(image, SkRect::MakeXYWH(x, y, w, h), SkSamplingOptions(), &paint);
 }
 
 inline float measureText(const char* text, float size) {

@@ -43,6 +43,16 @@ may change between minor versions.
   interface declaration. Covered by
   `tests/83_annotations.oskl` and `tests/compiler_test.cpp` (`testAnnotations`).
   This unblocks the `oskelp` `@Test` attribute (docs/BACKLOG.md §20 item 15).
+- **UI scrolling and images.** `std.ui` adds `Scroll(viewport, child)`, a
+  clipped vertical viewport with `offset`, `scrollBy`, `scrollTo` and a
+  configurable wheel `step`, and `Image(source, width, height)`, a bitmap that
+  the renderer loads and scales. The display list gains `clip`, `clipEnd` and
+  `image` commands; the Skia backend saves and restores the canvas around a
+  clip and caches decoded images by path. `std.ui.window` maps
+  `SDL_EVENT_MOUSE_WHEEL` to the deepest `Scroll` under the pointer. The
+  VM/AOT fixture covers scrolling, clipping and the image command, and
+  `tests/cxxbind/skia_ui_test.oskl` checks the clipped pixels and a decoded
+  `pixel.png`; `tests/sdl_bindings.oskl` pins the wheel event offsets.
 - **UI interaction and layout.** `std.ui` now wraps text at word boundaries
   (`Text(...).withWrap()`), tracks keyboard focus (`focusNext`,
   `focusPrevious`, `clearFocus`, `activateFocused`) and ships a single-line

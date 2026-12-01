@@ -1345,11 +1345,9 @@ void testTypeMismatchErrors() {
 
 void testClassSugar() {
   // PHASE 6.8: a `class` is pure parser sugar. The parser rewrites it into the
-  // map-plus-closures idiom, so the instruction stream is exactly what the
-  // equivalent hand-written program produces: no new opcode, no special-case
-  // lowering. Only the child proto *names* differ (the parser names the method
-  // lambdas `Point.sum` for diagnostics), which is why this compares the
-  // instruction stream and not the whole `Bytecode`.
+  // map-plus-closures idiom through generated field and method builders, so it
+  // adds no opcode and no special-case lowering. Only the child proto names
+  // differ (the parser names the method lambdas `Point.sum` for diagnostics).
   const std::string classSource =
       "class Point {\n"
       "  x: int;\n"
@@ -1359,30 +1357,14 @@ void testClassSugar() {
       "}\n"
       "let p = Point(3, 4);\n"
       "print(p.sum());\n";
-  const std::string desugaredSource =
-      "fn Point(x: int, y: int) {\n"
-      "  let self = { x: nil, y: nil };\n"
-      "  self.init = (x: int, y: int) => { self.x = x; self.y = y; };\n"
-      "  self.sum = () => { return self.x + self.y; };\n"
-      "  self.init(x, y);\n"
-      "  return self;\n"
-      "}\n"
-      "let p = Point(3, 4);\n"
-      "print(p.sum());\n";
 
   Bytecode fromClass = compileSource(classSource);
-  Bytecode fromDesugared = compileSource(desugaredSource);
 
-  // The top-level instruction stream is identical: the class declaration
-  // compiles to the same constructor binding the hand-written `fn` does.
-  assert(fromClass.code.size() == fromDesugared.code.size());
-  for (size_t i = 0; i < fromClass.code.size(); ++i) {
-    assert(fromClass.code[i].op == fromDesugared.code[i].op);
-    assert(fromClass.code[i].a == fromDesugared.code[i].a);
-    assert(fromClass.code[i].b == fromDesugared.code[i].b);
-    assert(fromClass.code[i].c == fromDesugared.code[i].c);
-  }
-  assert(fromClass.numRegisters == fromDesugared.numRegisters);
+  // The class expands into its constructor and the two builders it calls. The
+  // builders are ordinary top-level functions, so the VM and AOT backend see
+  // nothing class-specific.
+  assert(findProto(fromClass, "$class$fields$Point") != nullptr);
+  assert(findProto(fromClass, "$class$methods$Point") != nullptr);
 
   // The class name is the constructor proto; its parameters are `init`'s.
   const Bytecode* ctor = findProto(fromClass, "Point");
