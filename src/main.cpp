@@ -84,9 +84,9 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 
 // Compiles `source` (resolving any imports) and, unless `checkOnly`, runs it.
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
-int runSource(const std::string &source, const std::string &name,
-              const std::vector<std::string> &scriptArgs, bool checkOnly,
-              const std::string &argv0, bool useJit, TypeRule typeRule) {
+int runSource(const std::string& source, const std::string& name,
+              const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
+              bool useJit, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -231,11 +231,10 @@ void printReplHelp() {
 }
 
 // Returns true when the REPL should exit.
-bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
-                   const std::string &argv0,
-                   const Parser::EnumScanner &replScanner,
-                   const Parser::InterfaceScanner &replInterfaceScanner,
-                   std::unordered_map<std::string, Parser::InterfaceInfo> &replInterfaces,
+bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
+                   const Parser::EnumScanner& replScanner,
+                   const Parser::InterfaceScanner& replInterfaceScanner,
+                   std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
@@ -351,7 +350,7 @@ void publishReplValue(VM &vm, const Value &value) {
     std::cout << value.repr() << '\n';
 }
 
-void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, bool useJit,
+void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit,
           TypeRule typeRule) {
   // Same process-lifetime reason as the script engine: a stored callback may
   // run from an `atexit` handler after the REPL exits.
