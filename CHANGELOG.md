@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **The benchmark suite compares against Rust, Go and Java.** The four
+  programs of `benchmarks/` existed for C, CPython, Node, Lua and LuaJIT; they
+  now also exist as `*.rs` (`rustc -O`), `*.go` (`go build`) and `*.java`
+  (`javac` + `java`), each printing the checksum the runner verifies against the
+  VM before it times anything. A column whose toolchain is missing is absent
+  from the table, like a missing `lua`, so the suite still runs with `cc` alone.
+  `docs/benchmarks.md` is regenerated with the three columns.
 - **`std.url.hostPort` and `std.url.defaultPort`.** A URL's `host:port` text
   with the scheme's default port applied (`https` 443, `ftp` 21, ...), so a
   client connects without repeating the table. Both take URL text or a map
