@@ -340,10 +340,11 @@ assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 
 // A Scroll clips its viewport and translates hit testing by the offset. The
 // content is taller than the viewport, so the offset is clamped at both ends.
+let scrollButton = ui.Button("B", () => nil);
 let scroll = ui.Scroll(10,
   ui.Column(0, [
     ui.Text("A", 10),
-    ui.Button("B", () => nil),
+    scrollButton,
   ]));
 let scrollRoot = ui.Window("Scroll", 100, 40, scroll);
 ui.layout(scrollRoot, 100, 40);
@@ -369,6 +370,80 @@ assertEq(scroll.scrollTo(0), true);
 assertEq(scroll.offset, 0);
 assertEq(scroll.scrollTo(0), false);
 assertEq(type(ui.focusNext(scrollRoot)), "Button");
+
+// A scrollbar press keeps the keyboard focus where it was.
+assert(ui.pointerDown(scrollRoot, 95, 5));
+assert(scrollButton.focus);
+_ = ui.pointerUp(scrollRoot, 95, 5);
+
+// A Scrollbar appears only when the content overflows. Its track is inset from
+// the viewport edge, and the thumb is proportional to the visible fraction.
+let barScroll = ui.Scroll(40,
+  ui.Column(0, [
+    ui.Text("0", 10), ui.Text("1", 10), ui.Text("2", 10),
+    ui.Text("3", 10), ui.Text("4", 10), ui.Text("5", 10),
+    ui.Text("6", 10), ui.Text("7", 10), ui.Text("8", 10),
+    ui.Text("9", 10),
+  ]));
+let barRoot = ui.Window("Bar", 80, 40, barScroll);
+ui.layout(barRoot, 80, 40);
+assertEq(barScroll.contentHeight, 140);
+assertEq(barScroll.maxOffset(), 100);
+assert(barScroll.hasScrollbar());
+assertEq(barScroll.trackRect()[0], 72);
+assertEq(barScroll.trackRect()[1], 2);
+assertEq(barScroll.trackRect()[2], 6);
+assertEq(barScroll.trackRect()[3], 36);
+assertEq(barScroll.thumbRect()[1], 2);
+assertEq(barScroll.thumbRect()[3], 16);
+let barCommands = ui.commands(barRoot);
+assertEq(len(barCommands), 15);
+assertEq(barCommands[12].kind, "rect");
+assertEq(barCommands[12].color, 0xFFE5E7EB);
+assertEq(barCommands[13].kind, "rect");
+assertEq(barCommands[13].color, 0xFF9CA3AF);
+assertEq(barCommands[14].kind, "clipEnd");
+
+// The thumb hovers and presses independently of the child.
+assert(ui.pointerMove(barRoot, 75, 5));
+assertEq(ui.commands(barRoot)[13].color, 0xFF6B7280);
+assert(!ui.pointerMove(barRoot, 75, 5));
+_ = ui.pointerMove(barRoot, 5, 20);
+assertEq(ui.commands(barRoot)[13].color, 0xFF9CA3AF);
+
+// A track click pages towards the pointer, and the press is not an activation.
+assert(ui.pointerDown(barRoot, 75, 30));
+assertEq(barScroll.offset, 40);
+assertEq(ui.commands(barRoot)[13].color, 0xFF4B5563);
+assertEq(ui.pointerUp(barRoot, 75, 30), false);
+assertEq(barScroll.pressed, false);
+assert(ui.pointerDown(barRoot, 75, 4));
+assertEq(barScroll.offset, 0);
+assertEq(ui.pointerUp(barRoot, 75, 4), false);
+
+// Dragging the thumb maps its travel onto the whole offset range, and a drag
+// past the end clamps to the content limit.
+assertEq(ui.pointerDrag(barRoot, 75, 5), false);
+assert(ui.pointerDown(barRoot, 75, 5));
+assert(barScroll.dragging);
+assert(ui.pointerDrag(barRoot, 75, 20));
+assertEq(barScroll.offset, 75);
+assert(ui.pointerDrag(barRoot, 75, 100));
+assertEq(barScroll.offset, 100);
+_ = ui.pointerUp(barRoot, 75, 100);
+assert(!barScroll.dragging);
+
+// A Scroll with no overflow, or with the scrollbar disabled, draws no track.
+let noOverflow = ui.Scroll(50, ui.Text("A", 10));
+let noOverflowRoot = ui.Window("No overflow", 80, 50, noOverflow);
+ui.layout(noOverflowRoot, 80, 50);
+assert(!noOverflow.hasScrollbar());
+assertEq(len(ui.commands(noOverflowRoot)), 4);
+let noBar = ui.Scroll(40, ui.Text("A", 10)).withScrollbar(false);
+let noBarRoot = ui.Window("No bar", 80, 40, noBar);
+ui.layout(noBarRoot, 80, 40);
+assert(!noBar.hasScrollbar());
+assertEq(len(ui.commands(noBarRoot)), 4);
 
 // An Image is a portable display-list command; the renderer resolves the path.
 let image = ui.Image("logo.png", 20, 10);

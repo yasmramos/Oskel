@@ -117,4 +117,40 @@ scrolledImage.close();
 scrollCanvas.close();
 scrollSurface.close();
 
+// A Scrollbar paints its track and thumb inside the clip. The thumb starts at
+// the top and darkens on hover and while the track is pressed.
+let bar = ui.Scroll(40,
+  ui.Column(0, [
+    ui.Text("0", 10), ui.Text("1", 10), ui.Text("2", 10),
+    ui.Text("3", 10), ui.Text("4", 10), ui.Text("5", 10),
+    ui.Text("6", 10), ui.Text("7", 10), ui.Text("8", 10),
+    ui.Text("9", 10),
+  ]));
+let barRoot = ui.Window("Bar", 40, 40, bar);
+ui.layout(barRoot, 40, 40);
+let barSurface = skia.Surfaces.raster(40, 40);
+let barCanvas = barSurface.getCanvas();
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let barImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(barImage, 35, 5), 0xFF9CA3AF);
+assertEq(skia.imagePixel(barImage, 35, 30), 0xFFE5E7EB);
+barImage.close();
+
+_ = ui.pointerMove(barRoot, 35, 5);
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let hoverBarImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(hoverBarImage, 35, 5), 0xFF6B7280);
+hoverBarImage.close();
+
+assert(ui.pointerDown(barRoot, 35, 30));
+assertEq(bar.offset, 40);
+ui.layout(barRoot, 40, 40);
+skia_ui.render(ui.commands(barRoot), barCanvas);
+let pressedBarImage = barSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(pressedBarImage, 35, 12), 0xFF4B5563);
+pressedBarImage.close();
+_ = ui.pointerUp(barRoot, 35, 30);
+barCanvas.close();
+barSurface.close();
+
 print("skia ui ok");
