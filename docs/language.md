@@ -4132,7 +4132,8 @@ POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
 `oskel build --mode hosted` links them through the host C library. Freestanding,
 WebAssembly and Windows are not supported yet; importing the module there is a
 hosted-only program. The text parser stays in `std.net`, so the two modules do
-not duplicate the IPv4 grammar.
+not duplicate the IPv4 grammar. `ipv4Address` emits the Linux layout, or the
+BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
 
 | Function | Description |
 | --- | --- |
