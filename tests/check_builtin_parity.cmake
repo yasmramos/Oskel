@@ -82,10 +82,14 @@ endif()
 # --- the documented exceptions ---------------------------------------------
 # Each name here is a builtin that exists on one side only *on purpose*. The
 # value is the side it lives on, so a name that moves engines also fails.
-# Every name `addNative` registers is seeded by the AOT backend on at least one
-# target, including the streaming and directory halves of `std.fs`. The list is
-# kept so a future divergence has a documented place instead of a silent gap.
-set(vm_only)
+# The thread builtins are VM-only until PHASE 15.2 grows an AOT thread entry;
+# the lowerer rejects them by name with a dedicated message, so the gap is
+# explicit rather than a generic "read but never assigned". The list is kept so
+# a future divergence has a documented place instead of a silent gap.
+set(vm_only
+  threadStart threadJoin threadIsAlive threadYield threadSleep threadCurrentId
+  mutexCreate mutexLock mutexUnlock
+  channelCreate channelSend channelReceive channelClose)
 set(aot_only "")
 
 set(problems "")
@@ -98,7 +102,7 @@ foreach(name IN LISTS vm_builtins)
       list(APPEND problems
         "builtin '${name}' is registered in the VM but never seeded in AOT\n"
         "    seed it in src/frontend/native/lower.cpp, or add it to `vm_only`\n"
-        "    here and to BACKLOG §6 item 25 with the reason it cannot be")
+        "    here and to BACKLOG §6 item 41 with the reason it cannot be")
     endif()
   endif()
 endforeach()
@@ -127,7 +131,7 @@ foreach(name IN LISTS vm_only)
   if(NOT a EQUAL -1)
     list(APPEND problems
       "exception '${name}' is listed as VM-only but AOT seeds it now\n"
-      "    remove it from `vm_only` and from BACKLOG §6 item 25")
+      "    remove it from `vm_only` and from BACKLOG §6 item 41")
   endif()
 endforeach()
 
@@ -144,4 +148,4 @@ endif()
 
 message(STATUS
   "builtin parity: ${vm_count} in the VM, ${aot_count} in AOT, "
-  "${vm_only_count} documented VM-only (BACKLOG §6 item 25)")
+  "${vm_only_count} documented VM-only (BACKLOG §6 item 41)")

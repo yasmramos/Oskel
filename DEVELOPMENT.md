@@ -2863,6 +2863,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; AOT rejects the module until 15.2)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3062,6 +3063,33 @@ new runtime type, opcode or backend path.
   their AOT/WASM lowering).
 - **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
   a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
+
+### PHASE 15 — Real threads (`std.thread`) 🔶 in progress
+
+`async fn` stays the cooperative layer: one interpreter thread, tasks that
+suspend at `await`. PHASE 15 adds the Java-style layer: OS threads that share
+the heap and the global table, with no GIL.
+
+- **15.1 (done) — OS threads, shared heap, `Mutex` and `Channel`.** The VM
+  forks itself per worker (`VM::fork`): the child owns its registers, frames,
+  locals and debug stack, while the globals, values and thread manager are
+  shared. Reference counts are atomic and deferred destruction is thread-local.
+  The cycle collector stays quiescent while `runtimeThreadCount() > 0`; it
+  reclaims worker-created cycles at the first safe point after the last join.
+  `src/runtime/threading.{h,cpp}` owns the thread records, the mutex registry and
+  the channel queues. `std/thread.oskl` is a thin Oskel layer over the
+  `threadStart`/`threadJoin`/`mutex*`/`channel*` builtins. Data races on a
+  shared array/map/global remain the programmer's responsibility, as in Java;
+  the runtime guarantees ownership transfer and a safe collector, not
+  synchronization. Tests: `tests/87_std_thread.oskl` (VM).
+- **15.2 (future) — AOT thread entry.** `oskel build` rejects the thread
+  builtins with a dedicated message and exit 65 (`tests/aot/thread_requires_vm.oskl`
+  via `tests/build_error.cmake`). A hosted thread entry needs a per-thread
+  arena/global-table setup, a `pthread_create`/`CreateThread` thunk and a
+  synchronization surface in the emitted runtime; freestanding and WASM will
+  keep rejecting the module.
+- **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
+  `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 
 ## 8. File extensions and packaging
 

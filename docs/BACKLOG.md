@@ -765,6 +765,12 @@ git history. Item numbers are stable and never reused.
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
 - #36 — `join` is linear in AOT and WASM. (closed).
 - #37 — The WASM host harness truncated a linear-memory address above 2 GiB: the JS API passes an `i32` parameter as a *signed* number, so the `ptr` the... (closed).
+- #41 — `std.thread` (PHASE 15.1) is VM-only: the AOT backend has no thread
+  entry, shared arena/global-table setup or synchronization surface, so the
+  lowerer rejects the thread builtins with a dedicated message and exit 65.
+  PHASE 15.2 adds the hosted thread entry; freestanding and WASM keep rejecting
+  the module. The VM-side GC is quiescent while workers run, so worker-created
+  cycles are reclaimed after the last join. (open).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
