@@ -1075,6 +1075,41 @@ it as a caveat:
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. A new accessor needs a value in both fixtures.
 
+## Real threads (`std/thread.oskl`, PHASE 15)
+
+- `std.thread` is the **Java-style** layer: real OS threads, a shared heap and
+  a shared global table, no GIL. `async fn` remains the cooperative layer; do
+  not describe the two as the same feature.
+- `VM::fork()` creates a worker VM: registers, frames, locals and the debug
+  stack are private, while `VMShared` (globals, immutable set) and the
+  `ThreadManager` are shared. A new piece of per-execution state belongs on the
+  VM, not on `VMShared`; a new piece of program-wide state belongs on
+  `VMShared` under its recursive mutex.
+- `RefCounted::refs` is atomic and `destroyRefCounted` uses a thread-local
+  pending list. Do not turn either back into a single-threaded global: a value
+  can be released on the worker that last held it.
+- The cycle collector is **quiescent while `runtimeThreadCount() > 0`**. It has
+  no stop-the-world protocol; collecting while a worker can mutate the heap
+  would be unsafe. Worker-created cycles are reclaimed after the last join, and
+  `gcCollect`/`gcCollectIfNeeded` return early while a worker is alive. The
+  counter lives in `src/core/gc.cpp` so `oskelc` links it without the runtime.
+- Shared mutable arrays, maps and globals are the programmer's responsibility,
+  exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
+  runtime guarantees atomic ownership transfer and a safe collector, not
+  synchronization of arbitrary writes.
+- `ThreadManager` owns the thread records, the mutex registry and the channel
+  queues. `threadStart` forks the VM before starting the thread; `join` waits on
+  the record and erases it after `std::thread::join`, so a second join returns
+  an error value. A worker must not join itself, and a `Mutex` is not recursive.
+- The thread builtins are registered in `src/runtime/builtins.cpp` and listed as
+  VM-only in `tests/check_builtin_parity.cmake`; the lowerer rejects them by
+  name with a dedicated message and exit 65. Adding an AOT thread entry (PHASE
+  15.2) means seeding them in the lowerer, not just deleting the exception.
+- Tests: `tests/87_std_thread.oskl` (VM) and
+  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake` (AOT
+  rejection). The grammar check requires every new builtin in
+  `editors/vscode/syntaxes/oskel.tmLanguage.json`.
+
 ## SQLite3 (`std/sqlite.oskl`)
 
 - `std/sqlite.oskl` is the hand-written `Database`/`Statement` layer; the C
@@ -1470,11 +1505,12 @@ it as a caveat:
   engine is self-consistent, so a builtin only the VM has is invisible to every
   other test: it runs in `oskel` and fails `oskel build` with "global 'X' is
   read but never assigned". The names that are VM-only on purpose live in a list
-  in that script and in BACKLOG §6 item 25; the check also fails when a listed
+  in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list is **empty** today: BACKLOG §6 item 25 landed the pointer, file,
-  `clock`, `args` and `std.fs.dir` builtins, so every name `addNative`
-  registers is seeded by the AOT backend on at least one target. Several names
+  The list holds the thread builtins until PHASE 15.2; every other name
+  `addNative` registers is seeded by the AOT backend on at least one target
+  (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
+  `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
   its own message: the streaming file builtins and `input` on anything but bare metal,
   `args` where the entry receives an argument vector (Linux freestanding and

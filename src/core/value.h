@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -26,9 +27,10 @@ struct Function;
 struct Range;
 struct PtrObj;
 
-// Single-threaded reference counting for VM values. The interpreter/VM do not
-// share values across threads, so a non-atomic counter is enough and avoids
-// the overhead of std::shared_ptr in register transfers.
+// Reference counting for VM values. A value can cross an OS-thread boundary
+// (a worker closure, a channel message, a shared global), so the count is
+// atomic. The object graph itself is still protected by the language-level
+// Mutex/Channel rules; the atomic count only makes ownership transfer safe.
 //
 // Destruction is driven by a per-type function pointer installed at creation
 // time instead of a virtual destructor. This keeps objects polymorphic-free
@@ -40,7 +42,7 @@ struct RefCounted {
   // Strong reference count. `makeRef` seeds it with the single reference
   // owned by the handle it returns. Objects are not polymorphic: cleanup
   // runs through `destroy` below, so there is no virtual destructor.
-  mutable std::uint32_t refs = 0;
+  mutable std::atomic<std::uint32_t> refs{0};
 
  private:
   template <typename>
@@ -131,11 +133,11 @@ class Ref {
 
  private:
   void retain() noexcept {
-    if (ptr_) ++ptr_->refs;
+    if (ptr_) ptr_->refs.fetch_add(1, std::memory_order_relaxed);
   }
 
   void release() noexcept {
-    if (ptr_ && --ptr_->refs == 0) {
+    if (ptr_ && ptr_->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
       // Last strong reference: destroy through the per-type hook installed by
       // `makeRef`. `delete` through a base (`RefCounted*`) pointer would be
       // undefined behavior without a vtable, and objects reachable only as

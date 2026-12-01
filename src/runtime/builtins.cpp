@@ -1995,4 +1995,89 @@ void registerBuiltins(Runtime& in) {
     pointer.bytes.shrink_to_fit();
     return Value();
   });
+
+  // ------------------------------------------------------------ threads
+  //
+  // These names back `std.thread`. They are registered here, beside the other
+  // host bindings, so the AOT parity check sees them; the AOT backend rejects
+  // the module by name until it grows a thread runtime.
+  in.addNative("threadStart", [](Runtime& in, Args args) -> Value {
+    need(in, "threadStart", args, 2);
+    if (!args[0].isFunc()) {
+      in.fail(std::string("threadStart() expects a function, got '") + args[0].typeName() + "'");
+    }
+    if (!args[1].isArray()) {
+      in.fail(std::string("threadStart() expects an argument array, got '") + args[1].typeName() +
+              "'");
+    }
+    const auto& items = args[1].arr().items;
+    std::vector<Value> callArgs(items.begin(), items.end());
+    return Value(in.threadStart(args[0], std::move(callArgs)));
+  });
+
+  in.addNative("threadJoin", [](Runtime& in, Args args) -> Value {
+    need(in, "threadJoin", args, 1);
+    return in.threadJoin(wantInt(in, "threadJoin", args[0], "thread id"));
+  });
+
+  in.addNative("threadIsAlive", [](Runtime& in, Args args) -> Value {
+    need(in, "threadIsAlive", args, 1);
+    return Value(in.threadIsAlive(wantInt(in, "threadIsAlive", args[0], "thread id")));
+  });
+
+  in.addNative("threadYield", [](Runtime& in, Args args) -> Value {
+    need(in, "threadYield", args, 0);
+    in.threadYield();
+    return Value();
+  });
+
+  in.addNative("threadSleep", [](Runtime& in, Args args) -> Value {
+    need(in, "threadSleep", args, 1);
+    in.threadSleep(wantInt(in, "threadSleep", args[0], "milliseconds"));
+    return Value();
+  });
+
+  in.addNative("threadCurrentId", [](Runtime& in, Args args) -> Value {
+    need(in, "threadCurrentId", args, 0);
+    return Value(in.threadCurrentId());
+  });
+
+  in.addNative("mutexCreate", [](Runtime& in, Args args) -> Value {
+    need(in, "mutexCreate", args, 0);
+    return Value(in.mutexCreate());
+  });
+
+  in.addNative("mutexLock", [](Runtime& in, Args args) -> Value {
+    need(in, "mutexLock", args, 1);
+    in.mutexLock(wantInt(in, "mutexLock", args[0], "mutex id"));
+    return Value();
+  });
+
+  in.addNative("mutexUnlock", [](Runtime& in, Args args) -> Value {
+    need(in, "mutexUnlock", args, 1);
+    in.mutexUnlock(wantInt(in, "mutexUnlock", args[0], "mutex id"));
+    return Value();
+  });
+
+  in.addNative("channelCreate", [](Runtime& in, Args args) -> Value {
+    need(in, "channelCreate", args, 1);
+    return Value(in.channelCreate(wantInt(in, "channelCreate", args[0], "capacity")));
+  });
+
+  in.addNative("channelSend", [](Runtime& in, Args args) -> Value {
+    need(in, "channelSend", args, 2);
+    in.channelSend(wantInt(in, "channelSend", args[0], "channel id"), args[1]);
+    return Value();
+  });
+
+  in.addNative("channelReceive", [](Runtime& in, Args args) -> Value {
+    need(in, "channelReceive", args, 1);
+    return in.channelReceive(wantInt(in, "channelReceive", args[0], "channel id"));
+  });
+
+  in.addNative("channelClose", [](Runtime& in, Args args) -> Value {
+    need(in, "channelClose", args, 1);
+    in.channelClose(wantInt(in, "channelClose", args[0], "channel id"));
+    return Value();
+  });
 }
