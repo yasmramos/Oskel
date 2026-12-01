@@ -1203,10 +1203,8 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   put32(out, oh + 104, 0);
   put32(out, oh + 108, 16);
   if (!objects.empty() && objects[0].pdataSize != 0) {
-    put32(out, oh + 112 + 3 * 8,
-          static_cast<std::uint32_t>(rdataRva + objects[0].pdataOffset));
-    put32(out, oh + 112 + 3 * 8 + 4,
-          static_cast<std::uint32_t>(objects[0].pdataSize));
+    put32(out, oh + 112 + 3 * 8, static_cast<std::uint32_t>(rdataRva + objects[0].pdataOffset));
+    put32(out, oh + 112 + 3 * 8 + 4, static_cast<std::uint32_t>(objects[0].pdataSize));
   }
   put32(out, oh + 112 + 8, idataLayout.descriptors);
   put32(out, oh + 112 + 12,

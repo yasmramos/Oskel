@@ -95,7 +95,7 @@ std::vector<std::uint8_t> buildCoffWithPdata() {
   std::vector<std::uint8_t> object(20 + 80 + 4 + 12 + 18 + 4, 0);
   object[0] = 0x64;  // AMD64
   object[1] = 0x86;
-  object[2] = 2;  // .text and .pdata
+  object[2] = 2;    // .text and .pdata
   object[8] = 116;  // symtab
   object[12] = 1;   // one symbol
   std::memcpy(object.data() + 20, ".text", 5);
@@ -110,18 +110,18 @@ std::vector<std::uint8_t> buildCoffWithPdata() {
   object[60 + 38] = 0x40;  // 0x40000040
   object[100] = 0xC3;      // ret
   std::memcpy(object.data() + 116, "main", 4);
-  object[116 + 12] = 1;    // section 1
-  object[116 + 14] = 0x20; // function
-  object[116 + 16] = 2;    // external
-  object[134] = 4;         // string table size
+  object[116 + 12] = 1;     // section 1
+  object[116 + 14] = 0x20;  // function
+  object[116 + 16] = 2;     // external
+  object[134] = 4;          // string table size
   return object;
 }
 
 void testUnwindLoadedAndTlsRejected() {
   LinkOptions options;
   options.target = Target::winX64();
-  const std::vector<std::uint8_t> pe = linkHostedExecutable(
-      std::vector<LinkInput>{{"pdata.obj", buildCoffWithPdata()}}, options);
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"pdata.obj", buildCoffWithPdata()}}, options);
   const std::size_t oh = 0x44 + 20;
   const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
   const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
@@ -133,13 +133,12 @@ void testUnwindLoadedAndTlsRejected() {
     const std::uint32_t rdataRva = read32(pe, rdata + 12);
     const std::uint32_t rdataRaw = read32(pe, rdata + 20);
     const std::uint32_t rdataSize = read32(pe, rdata + 8);
-    const bool inside = exceptionRva >= rdataRva &&
-                        exceptionRva + exceptionSize <= rdataRva + rdataSize;
+    const bool inside =
+        exceptionRva >= rdataRva && exceptionRva + exceptionSize <= rdataRva + rdataSize;
     check(inside, "the exception directory lies inside .rdata");
     if (inside) {
       const std::size_t pdataAt = rdataRaw + (exceptionRva - rdataRva);
-      check(read32(pe, pdataAt) == 0,
-            "the .pdata RUNTIME_FUNCTION starts at the directory");
+      check(read32(pe, pdataAt) == 0, "the .pdata RUNTIME_FUNCTION starts at the directory");
     }
   }
   bool tls = false;
