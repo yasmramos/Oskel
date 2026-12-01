@@ -1226,6 +1226,13 @@ it as a caveat:
   stack-struct shapes. A ninth value needs a wider bound and a check on the
   VM's `3^N` template budget; MSVC also needs `/bigobj` (already in
   `OSKEL_WARNINGS`) at the eight-eightbyte bound.
+- The Win64 FFI call stub in `src/runtime/ffi_trampoline.cpp` must save and
+  restore `rdi`/`rsi`: both are nonvolatile in the Microsoft x64 ABI and the
+  stub uses them for the stack-argument `rep movsb`. Clobbering them corrupts
+  the C++ caller's live state and surfaces as `0xc0000409` in `vm_test` and
+  `53_ffi_variadic` after `callDynamic` returns, while Linux and macOS stay
+  green because those registers are volatile under System V. The callback stub
+  is System V only, so it keeps its smaller save set.
 
 
 ## The UI backend bundle
