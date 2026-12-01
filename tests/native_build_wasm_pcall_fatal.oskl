@@ -1,0 +1,3 @@
+// A non-function first argument is not caught by `pcall`: it raises in the
+// caller, exactly like the VM, and the module exits 70.
+pcall(5);

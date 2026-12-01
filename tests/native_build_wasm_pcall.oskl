@@ -1,0 +1,36 @@
+// PHASE 9: `pcall` is a host trampoline in the WebAssembly backend. A runtime
+// error is thrown by the `oskel.fail` import, caught by the host and rebuilt as
+// an error value, so the module keeps running.
+let ok = pcall(() => 21 * 2);
+print(ok.ok);
+print(ok.value);
+print(ok.error);
+let bad = pcall(() => 1 / 0);
+print(bad.ok);
+print(bad.value);
+print(bad.error.message);
+let panicked = pcall(() => panic("boom"));
+print(panicked.ok);
+print(panicked.error.message);
+print(pcall(() => [1, 2][9]).ok);
+print(pcall(() => "x" + 1).ok);
+let nested = pcall(() => pcall(() => 1 / 0));
+print(nested.ok);
+print(nested.value.ok);
+print(nested.value.error.message);
+fn add(a, b) { return a + b; }
+print(pcall(add, 2, 3).value);
+print(pcall(() => nil).value);
+print(pcall(() => error("value, not thrown")).value.message);
+print(pcall(() => [1, 2, 3].map(x => x / 0)).ok);
+let guarded = [3, 1, 2];
+let failed = pcall(() => guarded.sort((a, b) => panic("boom")));
+print(failed.ok);
+print(failed.error.message);
+print(guarded);
+fn deep(n) { if (n == 0) { return 1 / 0; } return deep(n - 1); }
+print(pcall(deep, 20).ok);
+print(pcall(deep, 20).error.message);
+let after = pcall(() => 1 / 0);
+print(after.ok);
+print(2 + 2);

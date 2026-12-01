@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.15)
 
 project(oskel VERSION 0.4.0 LANGUAGES CXX)
 
+# `std.thread` uses std::thread in the development VM. CMake adds -pthread where
+# the platform needs it; the AOT images do not link this target.
+find_package(Threads REQUIRED)
+
 # `include/version.h` is the version the binary prints; CMake's project version
 # names the packages and the release tag. They must agree, so the configure step
 # fails loudly when they drift instead of shipping a binary whose `--version`
@@ -149,7 +153,7 @@ target_compile_definitions(oskel_frontend PRIVATE
 target_link_libraries(oskel_frontend PUBLIC ${CMAKE_DL_LIBS})
 
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
-target_link_libraries(oskel_lib PUBLIC oskel_frontend)
+target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
 target_compile_options(oskel_lib PRIVATE ${OSKEL_WARNINGS})
 
 # Struct-by-value FFI is lowered for both x86-64 ABIs: System V passes up to two
@@ -1020,6 +1024,20 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sqlite_freestanding.oskl"
         "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # `std.thread` is backed by the development VM's OS-thread runtime; the AOT
+  # backend has no thread entry yet, so a used thread builtin must fail with a
+  # dedicated message and exit 65, never emit a half-working image (PHASE 15.2).
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_thread_requires_vm
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_thread_requires_vm"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
+        "-DEXPECTED_MESSAGE=std[.]thread requires the development VM"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
@@ -2687,6 +2705,62 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # The transcendental builtins are `oskel.*` imports in the WASM backend.
+    add_test(NAME oskel.build_wasm_math_builtins
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_math_builtins"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_math_builtins.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # `pcall` catches a runtime error through the host's `oskel.fail` import.
+    add_test(NAME oskel.build_wasm_pcall
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_pcall"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_pcall.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_pcall_fatal
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_pcall_fatal"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_pcall_fatal.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_EXPECTED_EXIT=70"
+        "-DWASM_EXPECTED_MESSAGE=pcall.*expects a function"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The same module through the WASI-backed adapter: streams and clocks go
+    # through `fd_write`/`clock_time_get`, not Node's process streams.
+    add_test(NAME oskel.build_wasm_wasi_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_wasi_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_pcall_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_pcall_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_pcall.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `interface`/`trait` and `implements` are compile-time validation over the
     # same class desugaring, so the WASM module must agree with the VM.
     add_test(NAME oskel.build_wasm_interfaces
@@ -3170,7 +3244,10 @@ if(BUILD_TESTING)
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
       oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
-      oskel.build_wasm_terminal PROPERTIES TIMEOUT 120)
+      oskel.build_wasm_terminal oskel.build_wasm_math_builtins
+      oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
+      oskel.build_wasm_wasi_host oskel.build_wasm_pcall_wasi
+      PROPERTIES TIMEOUT 120)
   endif()
 
   # --- .oskl script tests (auto-detected) ---
@@ -3198,6 +3275,12 @@ if(BUILD_TESTING)
     # `native_build_sdl_freestanding` is a `oskel build` rejection fixture, not
     # a VM test: running it would try to open a window (and needs SDL3 loaded).
     if(name STREQUAL "native_build_sdl_freestanding")
+      continue()
+    endif()
+    # `native_build_wasm_pcall_fatal` asserts that a non-function first
+    # argument is *not* caught, so it exits 70; it is driven by
+    # `oskel.build_wasm_pcall_fatal`, not by the script runner.
+    if(name STREQUAL "native_build_wasm_pcall_fatal")
       continue()
     endif()
     # `native_build_oskc_ui` imports `std.ui.window` only to make the compiler

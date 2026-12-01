@@ -71,6 +71,6 @@ while (j >= 0) {
 }
 print("countdown =", down.sorted());
 
-// `pcall` is not bound by the WebAssembly backend yet (PHASE 9), so the
-// strong-guarantee case stays in the AOT fixture; `sort` still sorts a copy and
-// commits only on success, which the comparator cases above exercise.
+// The strong-guarantee case lives in `native_build_wasm_pcall.oskl`, which
+// can now call `pcall`; `sort` still sorts a copy and commits only on success,
+// which the comparator cases above exercise.
