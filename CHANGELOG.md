@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
+  by MSVC carries its thread-local initial data in `.tls`; it now travels in the
+  PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
+  directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
+  and the raw block come from the ordinary `ADDR64` relocations, so
+  `oskelld`/`--link-object` accepts a thread-local C object. The TLS callback
+  array (`__xl_a`) is not built yet. `link_pe_test` pins the directory, the
+  `_tls_used` fields and the `.tls` bytes.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a

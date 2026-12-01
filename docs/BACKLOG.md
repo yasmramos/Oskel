@@ -255,9 +255,11 @@ a section is a closed item.
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
     archives (PHASE 10.3b.2) and `args()` (PHASE 10.3b.3, `__getmainargs`) are
     done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
-    the exception directory (index 3) points at the `.pdata` RVA and size, so an
-    MSVC C object links. A `.tls` input is still rejected, and emitting the
-    AOT's own unwind data and TLS is future container work. The macOS own linker
+    the exception directory (index 3) points at the `.pdata` RVA and size, and a
+    `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
+    9), so an MSVC C object links. The TLS callback array (`__xl_a`) and
+    emitting the AOT's own unwind data remain future container work. The macOS
+    own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
