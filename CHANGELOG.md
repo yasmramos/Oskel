@@ -11,6 +11,44 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
+  base. `Menu(items, onSelect)` highlights the hovered row and moves the
+  highlight with the arrow keys while focused; a click, Return or Space runs
+  `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection
+  and only activation calls back. `withRowHeight`, `withSize` and
+  `withMenuStyle` adjust the geometry and colours. It reuses `List`'s layout and
+  hit testing, so it works inside a `Scroll` and runs unchanged on the VM,
+  `oskel build` and WebAssembly; the window loop now maps Up/Down to
+  `adjustFocused`, which also wires the keyboard path for `List`. Covered by
+  `tests/native_build_ui.oskl` and `tests/cxxbind/skia_ui_test.oskl`.
+- **`std.http.client`, the transport half of HTTP.** `std.http` builds and
+  parses messages; this module moves them over a TCP connection:
+  `open(host, port)` (a refused connection is a `{fd, error}` value, not a
+  panic), `sendRequest`, `receive` (capped at a limit, so a peer that never
+  closes cannot grow the arena), `readResponse` (`receive` plus
+  `tryParseResponse`), `close`, and the composed `request`/`get` that fill in
+  `Host` from the destination and `Connection: close`. Framing is
+  `Connection: close` -- the reply is read until the peer closes -- so a body
+  needs no length the client has to guess; a `Transfer-Encoding: chunked` body
+  arrives undecoded, and there is still no DNS and no TLS (`host` is
+  dotted-quad text). It is a separate module so `std.http` keeps opening no
+  socket, and importing it loads `std.internal.net`, which means a freestanding,
+  WebAssembly or Windows destination refuses the build by module name with exit
+  65. The pieces exist because `request` blocks until the peer answers:
+  `tests/72_http_client.oskl` interleaves both ends on the VM and the hosted
+  AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
+  with the server in a `std.thread` worker.
+
+- **The Windows own linker loads `.tls` (PHASE 10.3b.4b).** A C object compiled
+  by MSVC carries its thread-local initial data in `.tls`; it now travels in the
+  PE `.rdata`, and when the input defines `_tls_used` the optional header's TLS
+  directory (index 9) points at that 40-byte `IMAGE_TLS_DIRECTORY`. `_tls_index`
+  and the raw block come from the ordinary `ADDR64` relocations, so
+  `oskelld`/`--link-object` accepts a thread-local C object. The `.CRT$XL*`
+  callback sections are concatenated in name order and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so `_tls_used`'s callbacks resolve.
+  `link_pe_test` pins the directory, the `_tls_used` fields, the `.tls` bytes
+  and the callback array.
 - **WebAssembly host imports for the transcendentals and `pcall` (PHASE 9).**
   `pow`, `sin`, `cos`, `tan`, `log` and `exp` now bind to `oskel.*` imports, so
   `std.math` runs on WebAssembly instead of failing when the host has no
@@ -359,6 +397,16 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **The async drain ran the head of the queue instead of the due task.** The
+  loop asked whether *any* ready task had come due and then ran the first one,
+  so with deadlines spawned in descending order every wake-up burned a step on
+  a task that was still sleeping: four sleepers cost 39 steps against 19 in
+  spawn order. The drain now picks the first task whose deadline has passed,
+  and the running task's own deadline and descriptors reach the park window,
+  so a `sleep` inside the running task parks instead of spinning.
+  `tests/73_async_event_loop.oskl` and
+  `tests/native_build_async_event_loop.oskl` assert both orders cost the same.
 
 - **A C callback's returned pointer stays valid after the callback returns.** A
   `cstring`/`ptr` return (or a `cstring`/`ptr` field of a returned struct) stored

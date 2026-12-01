@@ -475,6 +475,13 @@ fn onPick(index) {
   pickCount = pickCount + 1;
   lastPick = index;
 }
+
+var menuCount = 0;
+var lastMenu = -1;
+fn onMenu(index) {
+  menuCount = menuCount + 1;
+  lastMenu = index;
+}
 let list = ui.List(["Alpha", "Beta", "Gamma"], 1, onPick);
 let listRoot = ui.Window("List", 160, 120, list);
 ui.layout(listRoot, 160, 120);
@@ -573,6 +580,80 @@ assertEq(styledList.measure(160, (text, size) => len(text) * size)[1], 80);
 assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
+
+// A Menu highlights the hovered row, but only activation runs its action.
+let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
+let menuRoot = ui.Window("Menu", 160, 100, menu);
+ui.layout(menuRoot, 160, 100);
+assertEq(menu.selected, -1);
+assertEq(len(ui.commands(menu)), 4);
+assertEq(type(ui.focusNext(menuRoot)), "Menu");
+assertEq(len(ui.commands(menu)), 5);
+assertEq(ui.commands(menu)[4].kind, "focus");
+assert(ui.pointerMove(menuRoot, 20, 44));
+assertEq(menu.selected, 1);
+assertEq(menu.hoverIndex, 1);
+assertEq(ui.commands(menu)[2].kind, "rect");
+assertEq(ui.commands(menu)[2].y, 32);
+assertEq(ui.commands(menu)[2].color, 0xFFDBEAFE);
+assertEq(ui.commands(menu)[3].text, "Save");
+assertEq(ui.commands(menu)[3].color, 0xFF1D4ED8);
+assertEq(menuCount, 0);
+assert(ui.pointerDown(menuRoot, 20, 20));
+assertEq(menu.selected, 0);
+assertEq(menu.pressed, true);
+assertEq(menuCount, 0);
+assertEq(ui.pointerUp(menuRoot, 20, 20), true);
+assertEq(menuCount, 1);
+assertEq(lastMenu, 0);
+assertEq(ui.commands(menu)[1].color, 0xFFDBEAFE);
+assertEq(ui.commands(menu)[2].text, "Open");
+assertEq(ui.commands(menu)[2].color, 0xFF1D4ED8);
+assert(ui.pointerDown(menuRoot, 20, 68));
+assertEq(menu.selected, 2);
+assertEq(menuCount, 1);
+assertEq(ui.pointerUp(menuRoot, 20, 68), true);
+assertEq(menuCount, 2);
+assertEq(lastMenu, 2);
+assertEq(ui.adjustFocused(menuRoot, 1), false);
+assertEq(ui.adjustFocused(menuRoot, -1), true);
+assertEq(menu.selected, 1);
+assertEq(menuCount, 2);
+assertEq(ui.adjustFocused(menuRoot, -5), true);
+assertEq(menu.selected, 0);
+assertEq(ui.activateFocused(menuRoot), true);
+assertEq(menuCount, 3);
+assertEq(lastMenu, 0);
+assertEq(ui.submitFocused(menuRoot), true);
+assertEq(menuCount, 4);
+assertEq(ui.adjustFocused(menuRoot, 1), true);
+assertEq(ui.activateFocused(menuRoot), true);
+assertEq(menuCount, 5);
+assertEq(lastMenu, 1);
+assert(ui.pointerMove(menuRoot, 300, 300));
+assertEq(menu.selected, -1);
+assertEq(len(ui.commands(menu)), 5);
+
+let emptyMenu = ui.Menu([], onMenu);
+let emptyMenuRoot = ui.Window("Empty menu", 160, 60, emptyMenu);
+ui.layout(emptyMenuRoot, 160, 60);
+assertEq(type(ui.focusNext(emptyMenuRoot)), "Menu");
+assertEq(ui.adjustFocused(emptyMenuRoot, 1), false);
+assertEq(ui.activateFocused(emptyMenuRoot), false);
+assert(ui.pointerDown(emptyMenuRoot, 20, 20));
+assertEq(emptyMenu.selected, -1);
+assertEq(ui.pointerUp(emptyMenuRoot, 20, 20), false);
+
+let styledMenu = ui.Menu(["A", "B"], (index) => nil).withRowHeight(32)
+  .withSize(16)
+  .withMenuStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404);
+let styledMenuRoot = ui.Window("Styled menu", 160, 100, styledMenu);
+ui.layout(styledMenuRoot, 160, 100);
+assertEq(styledMenu.measure(160, (text, size) => len(text) * size)[1], 80);
+assertEq(styledMenu.select(0), true);
+assertEq(ui.commands(styledMenu)[0].color, 0xFF010101);
+assertEq(ui.commands(styledMenu)[1].color, 0xFF020202);
+assertEq(ui.commands(styledMenu)[2].color, 0xFF040404);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so

@@ -196,6 +196,14 @@ fn run(title, root, width, height, maxFrames): int {
           if (ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
+        } else if (key == sdl.SDLK_UP) {
+          if (ui.adjustFocused(root, -1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_DOWN) {
+          if (ui.adjustFocused(root, 1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
         }
       }
       if (kind == sdl.SDL_EVENT_TEXT_INPUT) {

@@ -1,0 +1,80 @@
+// std.http.client: the composed `get`/`request` path, which blocks until the
+// peer answers and therefore needs the server in another thread.
+//
+// `std.thread` is VM-only (PHASE 15.1), so this fixture is the VM half. The
+// same module is built and run natively by `oskel.build_hosted_http_client`,
+// which drives the building blocks directly because a single-threaded AOT
+// program cannot play both ends at once.
+//
+// The server reads the request head (it does not know the body length in
+// advance), answers, and closes -- which is what the client reads until.
+
+import std.internal.net as net;
+import std.http.client as client;
+import std.http.Response as Response;
+import std.thread;
+
+const MAX_HEAD = 8192;
+
+// Read until the blank line that ends the header block.
+fn readHead(peer) {
+  let bytes = buffer(1024);
+  var text = "";
+  while (text.indexOf("\r\n\r\n") < 0) {
+    let n = net.recv(peer, bytes, 1024, 0);
+    if (n <= 0) {
+      break;
+    }
+    var i = 0;
+    while (i < n) {
+      text = text + chr(loadByte(bytes, i));
+      i = i + 1;
+    }
+    if (len(text) > MAX_HEAD) {
+      break;
+    }
+  }
+  return text;
+}
+
+fn serve(server, seen) {
+  let peer = net.accept(server.fd, nil, nil);
+  if (peer < 0) {
+    return "accept failed";
+  }
+  seen.text = readHead(peer);
+  let reply = Response(200, "hello from the server");
+  reply.setHeader("Content-Type", "text/plain");
+  let wire = reply.text();
+  net.sendAll(peer, wire);
+  net.closeSocket(peer);
+  return "served";
+}
+
+fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+
+  let seen = { text: "" };
+  let worker = thread.start(() => serve(server, seen));
+
+  let response = client.get("127.0.0.1", server.port, "/hello?name=oskel");
+  assertEq(response.status, 200);
+  assertEq(response.reason, "OK");
+  assertEq(response.getHeader("Content-Type"), "text/plain");
+  assertEq(response.body, "hello from the server");
+
+  assertEq(worker.join(), "served");
+
+  // The client filled in the two fields the message did not carry.
+  let head = seen.text;
+  assertEq(head.startsWith("GET /hello?name=oskel HTTP/1.1\r\n"), true);
+  assertEq(head.contains("Host: 127.0.0.1:" + str(server.port) + "\r\n"), true);
+  assertEq(head.contains("Connection: close\r\n"), true);
+  assertEq(head.endsWith("\r\n\r\n"), true);
+
+  net.closeSocket(server.fd);
+  print("http client roundtrip ok");
+}
+
+main();

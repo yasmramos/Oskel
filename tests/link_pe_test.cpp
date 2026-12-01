@@ -6,6 +6,7 @@
 
 #include "native/link.h"
 #include "native/object.h"
+#include "native/pe.h"
 #include "native/target.h"
 
 namespace {
@@ -117,7 +118,7 @@ std::vector<std::uint8_t> buildCoffWithPdata() {
   return object;
 }
 
-void testUnwindLoadedAndTlsRejected() {
+void testUnwindLoaded() {
   LinkOptions options;
   options.target = Target::winX64();
   const std::vector<std::uint8_t> pe =
@@ -141,15 +142,216 @@ void testUnwindLoadedAndTlsRejected() {
       check(read32(pe, pdataAt) == 0, "the .pdata RUNTIME_FUNCTION starts at the directory");
     }
   }
-  bool tls = false;
-  try {
-    linkHostedExecutable(
-        std::vector<LinkInput>{{"tls.obj", buildMinimalCoff(".tls")}},
-        options);
-  } catch (const LinkError& error) {
-    tls = std::string(error.what()).find("TLS") != std::string::npos;
+}
+
+std::vector<std::uint8_t> buildCoffWithTls() {
+  // 20 header + 4*40 sections + (4+40+4+4) raw + 4*18 symbols + 28 strtab +
+  // 3*10 relocations.
+  std::vector<std::uint8_t> object(362, 0);
+  object[0] = 0x64;  // AMD64
+  object[1] = 0x86;
+  object[2] = 4;    // .text, .rdata, .tls, .data
+  object[8] = 232;  // symtab
+  object[12] = 4;   // four symbols
+  std::memcpy(object.data() + 20, ".text", 5);
+  object[20 + 16] = 4;
+  object[20 + 20] = 180;
+  object[20 + 36] = 0x20;
+  object[20 + 38] = 0x60;  // 0x60000020
+  std::memcpy(object.data() + 60, ".rdata", 6);
+  object[60 + 16] = 40;
+  object[60 + 20] = 184;
+  object[60 + 24] = 332 & 0xFF;  // PointerToRelocations
+  object[60 + 25] = (332 >> 8) & 0xFF;
+  object[60 + 32] = 3;  // NumberOfRelocations
+  object[60 + 36] = 0x40;
+  object[60 + 38] = 0x40;  // 0x40000040
+  std::memcpy(object.data() + 100, ".tls", 4);
+  object[100 + 16] = 4;
+  object[100 + 20] = 224;
+  object[100 + 36] = 0x40;
+  object[100 + 38] = 0x40;  // 0x40000040
+  std::memcpy(object.data() + 140, ".data", 5);
+  object[140 + 16] = 4;
+  object[140 + 20] = 228;
+  object[140 + 36] = 0x40;
+  object[140 + 38] = 0xC0;  // 0xC0000040
+  object[180] = 0xC3;       // ret
+  object[184 + 8] = 4;      // EndAddressOfRawData = start + 4
+  object[224] = 'A';
+  object[225] = 'B';
+  object[226] = 'C';
+  object[227] = 'D';
+  std::memcpy(object.data() + 232, "main", 4);
+  object[232 + 12] = 1;
+  object[232 + 14] = 0x20;
+  object[232 + 16] = 2;
+  object[232 + 18 + 4] = 4;   // _tls_used, string offset 4
+  object[232 + 18 + 12] = 2;  // .rdata
+  object[232 + 18 + 16] = 2;
+  object[232 + 36 + 4] = 14;  // _tls_index, string offset 14
+  object[232 + 36 + 12] = 4;  // .data
+  object[232 + 36 + 16] = 2;
+  std::memcpy(object.data() + 232 + 54, ".tls", 4);  // section symbol
+  object[232 + 54 + 12] = 3;
+  object[232 + 54 + 16] = 3;
+  object[304] = 28;  // string table size
+  std::memcpy(object.data() + 308, "_tls_used", 9);
+  std::memcpy(object.data() + 318, "_tls_index", 10);
+  object[332 + 4] = 3;  // .rdata+0 -> .tls
+  object[332 + 8] = 1;  // ADDR64
+  object[342] = 8;      // .rdata+8 -> .tls + 4
+  object[342 + 4] = 3;
+  object[342 + 8] = 1;
+  object[352] = 16;  // .rdata+16 -> _tls_index
+  object[352 + 4] = 2;
+  object[352 + 8] = 1;
+  return object;
+}
+
+void testTlsLoaded() {
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"tls.obj", buildCoffWithTls()}}, options);
+  const std::size_t oh = 0x44 + 20;
+  const std::uint32_t tlsRva = read32(pe, oh + 112 + 9 * 8);
+  const std::uint32_t tlsSize = read32(pe, oh + 112 + 9 * 8 + 4);
+  check(tlsRva != 0, "the PE TLS directory points at _tls_used");
+  check(tlsSize == 40, "the TLS directory covers the IMAGE_TLS_DIRECTORY");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  const std::size_t data = findSection(pe, ".data");
+  check(rdata != 0 && data != 0, "the TLS image has .rdata and .data");
+  if (rdata != 0 && data != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t dataRva = read32(pe, data + 12);
+    check(tlsRva == rdataRva, "the TLS directory points at _tls_used");
+    const std::uint64_t start = read64(pe, rdataRaw);
+    const std::uint64_t end = read64(pe, rdataRaw + 8);
+    const std::uint64_t index = read64(pe, rdataRaw + 16);
+    const std::uint64_t callbacks = read64(pe, rdataRaw + 24);
+    check(start == kPeImageBase + rdataRva + 48, "StartAddressOfRawData is the .tls block");
+    check(end == start + 4, "EndAddressOfRawData follows the raw block");
+    check(index == kPeImageBase + dataRva, "AddressOfIndex is _tls_index");
+    check(callbacks == 0, "no TLS callbacks");
+    check(std::memcmp(pe.data() + rdataRaw + 48, "ABCD", 4) == 0,
+          "the .tls initial data travels in .rdata");
   }
-  check(tls, ".tls input is still rejected with a dedicated message");
+}
+
+std::vector<std::uint8_t> buildCoffWithTlsCallbacks() {
+  // 20 header + 5*40 sections + (8+40+4+4+8) raw + 6*18 symbols + 32 strtab +
+  // 5*10 relocations.
+  std::vector<std::uint8_t> object(474, 0);
+  object[0] = 0x64;
+  object[1] = 0x86;
+  object[2] = 5;           // .text, .rdata, .tls, .data, .CRT$XLB
+  object[8] = 284 & 0xFF;  // symtab
+  object[9] = (284 >> 8) & 0xFF;
+  object[12] = 6;  // six symbols
+  std::memcpy(object.data() + 20, ".text", 5);
+  object[20 + 16] = 8;
+  object[20 + 20] = 220;
+  object[20 + 36] = 0x20;
+  object[20 + 38] = 0x60;
+  std::memcpy(object.data() + 60, ".rdata", 6);
+  object[60 + 16] = 40;
+  object[60 + 20] = 228;
+  object[60 + 24] = 424 & 0xFF;
+  object[60 + 25] = (424 >> 8) & 0xFF;
+  object[60 + 32] = 4;
+  object[60 + 36] = 0x40;
+  object[60 + 38] = 0x40;
+  std::memcpy(object.data() + 100, ".tls", 4);
+  object[100 + 16] = 4;
+  object[100 + 20] = 268 & 0xFF;
+  object[100 + 21] = (268 >> 8) & 0xFF;
+  object[100 + 36] = 0x40;
+  object[100 + 38] = 0x40;
+  std::memcpy(object.data() + 140, ".data", 5);
+  object[140 + 16] = 4;
+  object[140 + 20] = 272 & 0xFF;
+  object[140 + 21] = (272 >> 8) & 0xFF;
+  object[140 + 36] = 0x40;
+  object[140 + 38] = 0xC0;
+  std::memcpy(object.data() + 180, ".CRT$XLB", 8);
+  object[180 + 16] = 8;
+  object[180 + 20] = 276 & 0xFF;
+  object[180 + 21] = (276 >> 8) & 0xFF;
+  object[180 + 24] = 464 & 0xFF;
+  object[180 + 25] = (464 >> 8) & 0xFF;
+  object[180 + 32] = 1;
+  object[180 + 36] = 0x40;
+  object[180 + 38] = 0x40;
+  object[220] = 0xC3;  // main
+  object[224] = 0xC3;  // cb
+  object[228 + 8] = 4;
+  object[268] = 'A';
+  object[269] = 'B';
+  object[270] = 'C';
+  object[271] = 'D';
+  std::memcpy(object.data() + 284, "main", 4);
+  object[284 + 12] = 1;
+  object[284 + 14] = 0x20;
+  object[284 + 16] = 2;
+  std::memcpy(object.data() + 302, "cb", 2);
+  object[302 + 8] = 4;
+  object[302 + 12] = 1;
+  object[302 + 14] = 0x20;
+  object[302 + 16] = 2;
+  object[324] = 4;  // _tls_used, string offset 4
+  object[332] = 2;  // .rdata
+  object[336] = 2;
+  object[342] = 14;  // _tls_index, string offset 14
+  object[350] = 4;   // .data
+  object[354] = 2;
+  object[360] = 25;  // __xl_a, string offset 25 (undefined)
+  object[368] = 0;
+  object[372] = 2;
+  std::memcpy(object.data() + 374, ".tls", 4);  // section symbol
+  object[386] = 3;
+  object[390] = 3;
+  object[392] = 32;  // string table size
+  std::memcpy(object.data() + 396, "_tls_used", 9);
+  std::memcpy(object.data() + 406, "_tls_index", 10);
+  std::memcpy(object.data() + 417, "__xl_a", 6);
+  object[424 + 4] = 5;  // .rdata+0 -> .tls
+  object[424 + 8] = 1;
+  object[434] = 8;  // .rdata+8 -> .tls + 4
+  object[434 + 4] = 5;
+  object[434 + 8] = 1;
+  object[444] = 16;  // .rdata+16 -> _tls_index
+  object[444 + 4] = 3;
+  object[444 + 8] = 1;
+  object[454] = 24;  // .rdata+24 -> __xl_a
+  object[454 + 4] = 4;
+  object[454 + 8] = 1;
+  object[464 + 4] = 1;  // .CRT$XLB+0 -> cb
+  object[464 + 8] = 1;
+  return object;
+}
+
+void testTlsCallbacks() {
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"tlscb.obj", buildCoffWithTlsCallbacks()}}, options);
+  const std::size_t oh = 0x44 + 20;
+  check(read32(pe, oh + 112 + 9 * 8) != 0, "the TLS directory exists with callbacks");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  const std::size_t text = findSection(pe, ".text");
+  check(rdata != 0 && text != 0, "the callback image has .rdata and .text");
+  if (rdata != 0 && text != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t textRva = read32(pe, text + 12);
+    const std::uint64_t callbacks = read64(pe, rdataRaw + 24);
+    check(callbacks == kPeImageBase + rdataRva + 64,
+          "AddressOfCallBacks is the linker-defined __xl_a");
+    check(read64(pe, rdataRaw + 64) == kPeImageBase + textRva + 4,
+          "the .CRT$XLB entry points at the callback");
+  }
 }
 
 void testRelocatable() {
@@ -495,7 +697,9 @@ int main() {
             read32(pe, 0x58 + 112 + 12 * 9 + 4) == 0,
         "the AOT image has no TLS directory");
 
-  testUnwindLoadedAndTlsRejected();
+  testUnwindLoaded();
+  testTlsLoaded();
+  testTlsCallbacks();
   testRelocatable();
   testArchive();
   testContainerStructure();

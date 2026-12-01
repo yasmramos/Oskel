@@ -905,9 +905,14 @@ it as a caveat:
   UNWIND_INFO travel in the PE `.rdata`, and the optional header's exception
   directory (index 3) points at the `.pdata` RVA and size. This is what lets a
   C object compiled by MSVC be linked with `oskelld`/`--link-object`. A `.tls`
-  input is still rejected: the image defines no TLS variables, so the PE TLS
-  directory (index 9) stays zero. Emitting the AOT's own `.pdata`/`.xdata` and
-  TLS is future container work.
+  input's initial data is loaded as read-only data and, when the input defines
+  `_tls_used`, the PE TLS directory (index 9) points at that 40-byte
+  `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
+  ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
+  concatenated in name order into the `.rdata` and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
+  resolves; emitting the AOT's own `.pdata`/`.xdata` is still future container
+  work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
@@ -1387,6 +1392,23 @@ it as a caveat:
   `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
   `tests/asm_frame32.oskl` pin the rejection paths.
 
+### The async drain runs by deadline, not by queue position
+
+- `__oskel_async_drain` asks `__oskel_async_due_index` which task to run: the
+  first ready task whose deadline has passed, or else the first task with
+  neither a deadline nor a descriptor (a fairness yield). It used to ask "did
+  *any* task come due" and then run the **head** of the queue, so with
+  deadlines spawned in descending order every wake-up spent a step on a task
+  that was still sleeping: 39 steps for four sleepers against 19. The two
+  spawn orders now cost the same, and
+  `tests/73_async_event_loop.oskl` / `tests/native_build_async_event_loop.oskl`
+  assert the difference (`descending <= ascending + 4`).
+- The task that called into the drain through `yield` is **not** in the ready
+  queue, so `due_index` folds its own deadline and descriptors into the park
+  window. Without that a `sleep` inside the running task spins on `clock()`
+  instead of parking: the drain would return on an empty queue and the `while`
+  in `sleep` would re-check immediately.
+
 ## The VS Code extension
 
 - `editors/vscode` holds a dependency-free extension (language id, TextMate
@@ -1434,7 +1456,13 @@ it as a caveat:
   a diagnostic of its own; and an error inside an imported module is reported
   under the *root* file's name with the module's line and column, so the parser
   clamps a position that falls past the end of the open document instead of
-  dropping it. A third trap is the **unit**: the compiler counts its column in
+  dropping it. The clamp only helps when the module's line is past the root's
+  last one: a *compile* error inside a module carries no marker, so when that
+  line also exists in the root the squiggle lands on an unrelated line and
+  nothing in the extension can tell (a *parse* error does say `in module 'x'`,
+  but in the message, not in the position). Fixing that needs the compiler to
+  emit the module's file name in the header, which is a compiler change, not an
+  extension one. A third trap is the **unit**: the compiler counts its column in
   UTF-8 bytes and a VS Code `Range` counts UTF-16 code units, so the two agree
   only on ASCII — an accent or an emoji earlier in the line moves the squiggle
   off the token by two positions either way. `byteColumnToUtf16` converts
@@ -1451,6 +1479,14 @@ it as a caveat:
 - `check` is async and its callers are event handlers VS Code does not await, so
   every entry point goes through `checkSafely`; otherwise a rejection is visible
   only as an unhandled promise in the extension host log.
+- The wiring is tested, not just the parser. `test/extension.test.js` loads
+  `extension.js` with `test/support/vscode-stub.js` in place of the `vscode`
+  module and drives it against the real compiler (`OSKEL_BINARY`, set by
+  `tests/check_vscode_diagnostics.cmake` from `build/oskel`; those cases skip
+  when it is absent). The stub implements only the surface the extension uses,
+  so a new `vscode` call fails the test instead of passing against an
+  over-general fake. `node --check` alone only ever proved the file parsed —
+  the save race and the swallowed rejection both lived past that point.
 - Keep `package.json` free of a `dependencies` block: the extension ships as
   plain CommonJS.
 
@@ -1804,6 +1840,25 @@ and a feature that works only in AOT is a bug. Concretely:
   `oskelc.oskc_net_requirement` proving the image records and applies the bit.
   `tests/native_build_net_freestanding.oskl` is the shared input and stays out
   of the script glob.
+- `std.http.client` is the *transport* half and lives in its own module
+  (`std/http/client.oskl`) so `std.http` never opens a socket: importing
+  `std.http.client` loads `std.internal.net`, which is what makes the program a
+  host program, and the refusal above is inherited without a second gate
+  (`oskel.build_http_client_{freestanding,wasm,windows}_error` and
+  `oskelc.oskc_http_client_requirement` pin that the public module propagates
+  it, on the source and the `.oskc` path). Framing is `Connection: close` -- the reply is
+  read until the peer closes -- which is what makes `recvUntilClose(fd, limit,
+  who)` in the binding take the caller's name: its diagnostics say
+  `std.http.client.receive: the reply exceeds N bytes`, not the binding's. A
+  failed `recv` is a panic there rather than a short read, because a caller that
+  framed the message by EOF cannot tell a truncated body from a complete one.
+  The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
+  exist because `request`/`get` block until the peer answers: one thread cannot
+  play both ends, so `tests/72_http_client.oskl` interleaves the server side
+  (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
+  the server in a `std.thread` worker and covers the composed path (VM only,
+  because `std.thread` is). No DNS and no TLS: `host` is dotted-quad text and
+  the scheme is `http`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

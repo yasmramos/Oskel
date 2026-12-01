@@ -279,9 +279,11 @@ a section is a closed item.
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
     archives (PHASE 10.3b.2) and `args()` (PHASE 10.3b.3, `__getmainargs`) are
     done; a `.pdata`/`.xdata` input is loaded as read-only data (PHASE 10.3b.4b):
-    the exception directory (index 3) points at the `.pdata` RVA and size, so an
-    MSVC C object links. A `.tls` input is still rejected, and emitting the
-    AOT's own unwind data and TLS is future container work. The macOS own linker
+    the exception directory (index 3) points at the `.pdata` RVA and size, and a
+    `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
+    9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
+    concatenated in name order between `__xl_a` and `__xl_z`. Emitting the
+    AOT's own unwind data remains future container work. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
@@ -457,13 +459,19 @@ a section is a closed item.
     `--mode freestanding`, WebAssembly and a Windows destination each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm,windows}_error`,
-    `oskelc.oskc_net_requirement`). Still open: Winsock initialisation and
-    `closesocket` on Windows, DNS (`getaddrinfo` and a resolver),
-    non-blocking/async sockets, and TLS (a crypto library the project does not
-    vendor). arm64 macOS is a separate ABI case for the hosted image. A real-network
-    test is still out of scope; the loopback fixture is the deterministic
-    harness. `std.net` keeps the address half, so the text module never gains a
-    host dependency.
+    `oskelc.oskc_net_requirement`). The transport half landed as
+    `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
+    the binding, plus the composed `request`/`get`, framed by `Connection:
+    close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
+    `std.http` still opens no socket, and importing it inherits the refusal
+    above (`oskel.build_http_client_{freestanding,wasm,windows}_error`).
+    Still open: Winsock initialisation and `closesocket` on Windows, DNS
+    (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
+    non-blocking/async sockets, chunked decoding and TLS (a crypto library the
+    project does not vendor). arm64 macOS is a separate ABI case for the hosted
+    image. A real-network test is still out of scope; the loopback fixture is
+    the deterministic harness. `std.net` keeps the address half, so the text
+    module never gains a host dependency.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

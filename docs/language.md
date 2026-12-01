@@ -4451,6 +4451,53 @@ back with a body, because `text()` frames the body it carries; `parseRequest`
 alone never adds a field. Chunked decoding, multipart and cookies are not part
 of this module (BACKLOG §6 item 40).
 
+### 12.31 HTTP client
+
+`std.http.client` is the **transport** half: it moves the messages above over a
+TCP connection. It is a separate module on purpose -- importing `std.http`
+never opens a socket, so building or parsing a message still works on the VM,
+under `oskel build` and on WebAssembly.
+
+```oskl
+import std.http.client as client;
+
+let response = client.get("127.0.0.1", 8080, "/items?limit=2");
+if (response.isSuccess()) {
+  print(response.getHeader("Content-Type"), response.body);
+}
+```
+
+The module is IPv4 TCP over `std.internal.net`, so it is a **hosted** module:
+`--mode hosted` on Linux and macOS. Importing it loads the socket binding, and
+the compiler records that as a host requirement, so a freestanding,
+WebAssembly or Windows destination refuses the build by module name (exit 65,
+no binary) instead of failing on an unresolved libc symbol. Windows needs the
+Winsock binding first (BACKLOG §6 item 40).
+
+| Function | Description |
+| --- | --- |
+| `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
+| `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
+| `receive(fd, limit)` | Read the raw reply until the peer closes, at most `limit` bytes. More than `limit` is a panic, never a truncated body. |
+| `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
+| `close(fd)` | Half-close and release the descriptor. |
+| `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
+| `requestLimited(host, port, request, limit)` | The same with an explicit cap; `DEFAULT_LIMIT` is 8 MiB. |
+| `get(host, port, path)` | `request` with `GET path`. |
+
+Framing is `Connection: close`: the reply is read until the peer closes, so a
+body needs no length the client has to guess. A `Transfer-Encoding: chunked`
+body arrives as it came and is not decoded. `host` is the dotted-quad text
+`std.net.parseIPv4` accepts -- there is no DNS resolver yet -- and TLS is not
+implemented, so this speaks `http://`, not `https://`.
+
+The building blocks exist because `request` and `get` block until the peer
+answers: a single-threaded program that plays both ends of a loopback connection
+uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
+side, which is what `tests/72_http_client.oskl` does. The composed path is
+covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
+`std.thread` worker.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -4915,7 +4962,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a clipped vertical `Scroll` and an `Image` widget, all
+  a selectable `List`, a vertical action `Menu`, a clipped vertical `Scroll` and
+  an `Image` widget, all
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
