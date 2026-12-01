@@ -2830,7 +2830,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.11 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 32-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers, so 16/8-bit sub-registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -2943,9 +2943,9 @@ WebAssembly never execute a body.
   the proto's `asmFns`, so a call type-checks like a `native fn` call; the
   compiler rejects a `float`/`double`/`struct` parameter or return, a callback
   parameter and a C variadic, because the body's ABI is the scalar GPR path;
-  `ptr`/`cstring` travel as the raw address, and a `void` return is allowed. `.oskc` is version 2 and
-  serializes the bodies; `oskelc` and `oskel build` reach the same assembler
-  from either a source file or an image.
+  `ptr`/`cstring` travel as the raw address, and a `void` return is allowed.
+  `.oskc` is version 3 and serializes the bodies; `oskelc` and `oskel build`
+  reach the same assembler from either a source file or an image.
 - The AOT backend builds the ordinary scalar `extern "C"` thunk for each
   declaration and points it at a local label instead of a symbol
   (`AotExternThunk::target`), so both link modes work and no external reference
@@ -2959,11 +2959,14 @@ WebAssembly never execute a body.
   immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
   sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
   `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A mnemonic may be a keyword
-  (`in`, `int`), because the parser accepts any word in that position. An
-  unknown mnemonic, an unknown register (the 64-bit names only), a malformed
-  operand, an immediate or displacement wider than its field, or a `ret` is a
-  `LoweringError` with the instruction's line and column and exit 65.
+  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
+  (`eax`..`r15d`) are accepted by those forms and zero-extend their result into
+  the 64-bit register; the two register operands of one instruction must have
+  the same width. A mnemonic may be a keyword (`in`, `int`), because the parser
+  accepts any word in that position. An unknown mnemonic, a 16-bit or 8-bit
+  sub-register, a malformed operand, an immediate or displacement wider than
+  its field, or a `ret` is a `LoweringError` with the instruction's line and
+  column and exit 65.
 - The VM seeds a native trap for every declaration in the proto tree, so a
   call reports `asm function '<name>' requires a native build` and exit 70
   instead of "undefined variable"; an unused declaration is harmless. The
@@ -2976,12 +2979,17 @@ WebAssembly never execute a body.
 Testing: `tests/native_build_asm.oskl` is built and run by
 `tests/asm_case.cmake` (CTest `oskel.build_asm`), which compares a golden
 output (the nondeterministic `getpid`/`cpuid`/`rdtsc` calls are reduced to a
-boolean) and asserts the ELF is static. `tests/asm_privileged.oskl` exercises
-the privileged emitters without calling them. `tests/asm_bad_mnemonic.oskl`
-and `tests/asm_vm_trap.cmake` pin the two failure paths, and
-`tests/asm_wasm_reject.cmake` the WebAssembly rejection. `tests/asm_parse.oskl`
-and `tests/check/asm_*.oskl` cover the front end on every platform, including
-the ones where the x86-64 backend does not execute.
+boolean) and asserts the ELF is static; it covers the 32-bit sub-registers
+through `add32`, `add32Ext`, `mask32`, `imm32`, `mem32`, `shl32`,
+`add32ImmExt`, `shl32Ext`, `mem32Ext` and `lea32`.
+`tests/asm_privileged.oskl` exercises the privileged emitters and the 32-bit
+forms without calling them. `tests/asm_bad_mnemonic.oskl`,
+`tests/asm_frame.oskl` and `tests/asm_frame32.oskl` pin the rejection paths
+(`asm_frame32` proves a 32-bit `esp` write is still a frame write), and
+`tests/asm_16bit.oskl` pins the 16/8-bit limitation. `tests/asm_vm_trap.cmake`
+and `tests/asm_wasm_reject.cmake` pin the two engine rejections.
+`tests/asm_parse.oskl` and `tests/check/asm_*.oskl` cover the front end on
+every platform, including the ones where the x86-64 backend does not execute.
 
 ## 8. File extensions and packaging
 
@@ -3025,7 +3033,7 @@ is:
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 1) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs |
 | 16 | 4 | Requirement bits (SDL3 / Skia) |

@@ -2438,8 +2438,9 @@ print(add(2, 3));   // 5
 
 The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
-separated by commas. An operand is a 64-bit register (`rax`..`r15`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
+separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
+sub-register (`eax`..`r15d`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]`. The body sees the
 target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
@@ -2448,12 +2449,15 @@ The first slice is straight-line and general-purpose-register only. It supports
 `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
 (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
 `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register
-(`eax`, `edi`, `al`), an indexed memory operand (`[rax+rbx*8]`), a label or a
-branch is a compile error with the instruction's source position, not a
-mis-encoded instruction. A floating-point, struct or callback parameter/return
-and a C variadic are rejected at compile time, because the body's ABI is the
-scalar integer path; a `ptr` or `cstring` parameter travels as the raw address.
+`in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The 32-bit sub-registers
+(`eax`..`r15d`) are accepted by those forms and zero-extend their result into
+the 64-bit register; the operands of one instruction must have the same width.
+A 16-bit or 8-bit sub-register (`ax`, `al`), an indexed memory operand
+(`[rax+rbx*8]`), a label or a branch is a compile error with the instruction's
+source position, not a mis-encoded instruction. A floating-point, struct or
+callback parameter/return and a C variadic are rejected at compile time,
+because the body's ABI is the scalar integer path; a `ptr` or `cstring`
+parameter travels as the raw address.
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
@@ -5047,7 +5051,7 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 2) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |

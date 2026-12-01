@@ -1239,6 +1239,25 @@ it as a caveat:
   `async_spawn_non_future`, `async_await_nested_fn`).
 
 
+## Inline assembly (`asm fn`, PHASE 13)
+
+- The x86-64 assembler accepts the 64-bit GPRs and the 32-bit sub-registers
+  (`eax`..`r15d`); a 16-bit or 8-bit spelling (`ax`, `al`, `dx`) is rejected by
+  name, not silently encoded at a different width. A 32-bit write zero-extends
+  into its 64-bit register, and the two register operands of one instruction
+  must have the same width. `push`/`pop` stay 64-bit in long mode.
+- In `89 /r` the **reg field is the source** and **rm is the destination**, so
+  REX.R extends the source and REX.B the destination. `movReg32` had them
+  swapped (`REX.R` for the destination), which only surfaced with `r8d`-`r15d`;
+  `add32Ext` in `tests/native_build_asm.oskl` is the regression. The other
+  hand-written 32-bit encoders (`movToMem32`, `movFromMem32`, `aluReg32`,
+  `aluImm32`, `shift32`) already had the fields right.
+- A memory operand's base must be a 64-bit register: 32-bit addressing does not
+  exist in 64-bit mode, so `[eax]` is a clear lowering error.
+- `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
+  builds the same 32-bit forms on every host without calling them, and
+  `tests/asm_16bit.oskl` / `tests/asm_frame32.oskl` pin the rejection paths.
+
 ## The VS Code extension
 
 - `editors/vscode` holds a dependency-free extension (language id, TextMate

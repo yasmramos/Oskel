@@ -12,6 +12,67 @@ asm fn add(a: int64, b: int64): int64 {
     add rax, rsi;
 }
 
+asm fn add32(a: int64, b: int64): int64 {
+    mov eax, edi;
+    add eax, esi;
+}
+
+asm fn add32Ext(a: int64, b: int64): int64 {
+    mov r8d, edi;
+    add r8d, esi;
+    mov eax, r8d;
+}
+
+asm fn mask32(a: int64): int64 {
+    mov eax, edi;
+    and eax, 255;
+    or eax, 2;
+    xor eax, 1;
+    sub eax, 3;
+    shl eax, 2;
+    shr eax, 1;
+}
+
+asm fn imm32(): int64 {
+    mov eax, -1;
+}
+
+asm fn mem32(a: int64): int64 {
+    mov eax, edi;
+    mov [rsp-8], eax;
+    mov eax, [rsp-8];
+    add eax, 1;
+}
+
+asm fn shl32(a: int64, b: int64): int64 {
+    mov eax, edi;
+    mov ecx, esi;
+    shl eax, cl;
+}
+
+asm fn add32ImmExt(a: int64): int64 {
+    mov r8d, edi;
+    add r8d, 5;
+    mov eax, r8d;
+}
+
+asm fn shl32Ext(a: int64): int64 {
+    mov r8d, edi;
+    shl r8d, 2;
+    mov eax, r8d;
+}
+
+asm fn mem32Ext(a: int64): int64 {
+    mov r8d, edi;
+    mov [rsp-8], r8d;
+    mov r8d, [rsp-8];
+    mov eax, r8d;
+}
+
+asm fn lea32(a: int64): int64 {
+    lea eax, [rdi+16];
+}
+
 asm fn calc(a: int64): int64 {
     mov rax, rdi;
     add rax, 10;
@@ -68,6 +129,17 @@ asm fn rdtscValue(): int64 {
 touch();
 print(add(2, 3));
 print(add(-5, 2));
+print(add32(4294967296, 1));
+print(add32(-1, 2));
+print(add32Ext(3, 4));
+print(mask32(305419896));
+print(imm32());
+print(mem32(41));
+print(shl32(3, 4));
+print(add32ImmExt(3));
+print(shl32Ext(3));
+print(mem32Ext(7));
+print(lea32(26));
 print(calc(4));
 print(memRoundTrip(40));
 print(leaValue(26));
