@@ -129,6 +129,8 @@ const SDLK_SPACE = 32;
 const SDLK_DELETE = 127;
 const SDLK_RIGHT = 1073741903;
 const SDLK_LEFT = 1073741904;
+const SDLK_DOWN = 1073741905;
+const SDLK_UP = 1073741906;
 const SDL_KMOD_SHIFT = 3;
 
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
