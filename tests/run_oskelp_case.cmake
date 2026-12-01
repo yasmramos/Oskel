@@ -74,14 +74,6 @@ function(require_contains label haystack needle)
   endif()
 endfunction()
 
-function(require_contains label haystack needle)
-  string(FIND "${haystack}" "${needle}" position)
-  if(position EQUAL -1)
-    message(FATAL_ERROR
-      "${label}: expected '${needle}' in:\n${haystack}")
-  endif()
-endfunction()
-
 function(require_not_contains label haystack needle)
   string(FIND "${haystack}" "${needle}" position)
   if(NOT position EQUAL -1)
@@ -267,6 +259,41 @@ if(OSKEL_AOT_RUNNABLE)
                    "1 passed; 0 failed; 3 filtered out")
 endif()
 file(REMOVE "${WORK_DIR}/demo/tests/attributes.oskl")
+
+# --- 5c. `std.test` is an ordinary program, so `test` runs it whole ---------
+file(WRITE "${WORK_DIR}/demo/tests/framework.oskl" [=[
+import { run, test, assertEqual } from std.test;
+
+run("framework", () => {
+  test("works", () => {
+    assertEqual(2, 1 + 1);
+  });
+});
+]=])
+
+run_oskelp("${WORK_DIR}/demo" test)
+require_success("oskelp test with std.test")
+require_contains("oskelp test with std.test" "${run_out}"
+                 "test framework::works ... ok")
+require_contains("oskelp test with std.test" "${run_out}" "test result: ok")
+
+run_oskelp("${WORK_DIR}/demo" test framework)
+require_success("oskelp test <std.test file filter>")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "test tests/framework.oskl ...")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "framework::works ... ok")
+require_contains("oskelp test <std.test file filter>" "${run_out}"
+                 "1 passed; 0 failed; 1 filtered out")
+
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" test --native)
+  require_success("oskelp test --native with std.test")
+  require_contains("oskelp test --native with std.test" "${run_out}"
+                   "test framework::works ... ok")
+  require_contains("oskelp test --native with std.test" "${run_out}" "test result: ok")
+endif()
+file(REMOVE "${WORK_DIR}/demo/tests/framework.oskl")
 
 # --- 6. `tree` shows the root package --------------------------------------
 run_oskelp("${WORK_DIR}/demo" tree)
