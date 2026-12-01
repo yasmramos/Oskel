@@ -765,6 +765,10 @@ git history. Item numbers are stable and never reused.
   arena copy; the mutation is visible only through the returned handle. (closed).
 - #19 — `installExterns` recurses over children; make it iterative for deep module trees. (closed).
 - #20 — FFI under `oskel build` is hosted-only. (decision).
+- #21 — A callback returning a `cstring`/`ptr` stored a pointer into the
+  temporary `Value` the callback returned; C could keep it after the callback
+  returned. The development engine now retains the value in the `CallbackObj`,
+  matching the AOT arena. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 

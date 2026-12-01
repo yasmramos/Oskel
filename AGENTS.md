@@ -620,7 +620,12 @@ it as a caveat:
   process-lifetime: C may store the pointer (a stored callback, including an
   `atexit` handler), so freeing it when the extern call returns would break
   that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
-  contract. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
+  contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr` field of a
+  returned struct) is retained by the `CallbackObj` in `returnedValues`, because
+  C may keep the pointer after the callback returns; the AOT backend returns a
+  pointer into its arena. `tests/native_build_extern_callback_returns.oskl`
+  exercises a stored callback and a returned pointer that outlives the
+  invocation. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
   parity), `tests/native_build_extern_callback_struct.oskl` (register and
   MEMORY returns, VM parity through the preloaded helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
