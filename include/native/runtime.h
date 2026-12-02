@@ -411,6 +411,11 @@ struct AotRuntimeHandles {
   // seeds the pair for the hosted modes and rejects them elsewhere by name.
   CodeGen::Label cErrnoBuiltin;     // AotValue oskel_builtin_c_errno(...)
   CodeGen::Label cSetErrnoBuiltin;  // AotValue oskel_builtin_c_set_errno(...)
+  // The dynamic loader (BACKLOG §6 item 46), hosted only: `dlopen` and
+  // `dlsym` ask the host for a library, so a freestanding image rejects the
+  // names instead of emitting a body that has nothing to call.
+  CodeGen::Label dlopenBuiltin;  // AotValue oskel_builtin_dlopen(...)
+  CodeGen::Label dlsymBuiltin;   // AotValue oskel_builtin_dlsym(...)
   // The file builtins (BACKLOG §6 item 25): `readFile`, `writeFile` and
   // `fileExists`, written against the `entry.open`/`readFd`/`writeFd`/`close`
   // handles so the syscall/API difference stays in the prelude. Only the targets
@@ -754,6 +759,10 @@ struct AotRuntimeExtras {
   int argsSlot = -1;         // the hidden `$args` global, or -1
   bool hasArgv = false;      // the prelude hands the program argc/argv
   bool hasFiles = false;     // the prelude binds the file handles
+  // The program reads `dlopen`/`dlsym`, which a hosted image backs with the
+  // host's loader. A freestanding target never sets it: the lowerer rejects
+  // the two names there instead.
+  bool dynamicLoader = false;
   // The hidden global that points at the shared arena state across a C
   // callback, or -1 when the program passes no callback. The callback body
   // parks r13/r14/r15 there because a C caller expects them preserved.

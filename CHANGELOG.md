@@ -34,6 +34,16 @@ may change between minor versions.
   `docs/BACKLOG.md` §6. Covered by `tests/native_build_thread_channel.oskl`,
   which drains an unbounded channel, bounds one at two with a producer and a
   consumer, and checks the close and error paths on the VM and the hosted image.
+- **Dynamic FFI in a hosted native image.** `dlopen` and `dlsym` are now AOT
+  builtins in `oskel build --mode hosted` on Linux, macOS x86-64 and Windows, so
+  `std.ffi`'s `open`/`symbol`/`has` and the `*OrNil` probes work in a binary.
+  The failure text starts with the VM's (`dlopen() cannot open '<path>'`), the
+  handle is boxed like `intToPtr` so `ptrToInt` and an `extern "C"` parameter
+  accept it, and `dlopen(nil)` is the running process. `cfn` (and therefore
+  `bind`/`bindNamed`/`resolve`) still refuses on every target, because the call
+  thunk needs the prototype at compile time; a freestanding image and
+  WebAssembly refuse the loader too (BACKLOG §6 item 46).
+
 - **Inline array store and `push` (PHASE 14.8).** A `xs[i] = v` whose receiver
   is an array, whose index is an integer and whose array already has the
   capacity is written inline: the helper's job on that path is a capacity check

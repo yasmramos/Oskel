@@ -93,7 +93,7 @@ endif()
 # at link time instead. `lower.cpp` and `wasm.cpp` reject the three names by
 # name, so `oskel build` fails with a message pointing at `extern "C"` rather
 # than the generic "read but never assigned".
-set(vm_only dlopen dlsym cfn)
+set(vm_only cfn)
 set(aot_only "")
 
 set(problems "")

@@ -1391,14 +1391,19 @@ corpus are clean.
   `open`, `openOrNil`, `has`, `symbol`, `symbolOrNil`, `bind`, `bindNamed`,
   `resolve`, and the pointer helpers `isNull`, `address`, `pointer`. The module
   captures the three builtins when it loads (the same namespace rule `std.mem`
-  follows), so `import std.ffi;` inherits their refusal **by construction**: the
-  AOT and WASM lowerers reject it with `dynamicFfiRefusal` (exit 65) on every
-  target, hosted included. Do not "fix" that by seeding a stub — the correct
-  answer for a native image is an `extern "C"` declaration (BACKLOG §6 item 46).
-  That is the **current** state, not the destination: the owner decided the
-  dynamic FFI must not stay VM-only, and item 46 now carries the two-increment
-  plan (a hosted `dlopen`/`dlsym` loader, then `cfn` for a literal signature).
-  Freestanding and WebAssembly keep the refusal, because neither has a loader.
+  follows). Increment 1 of BACKLOG §6 item 46 has landed: a **hosted** image
+  seeds `dlopen`/`dlsym` (`emitDlopenBuiltin`/`emitDlsymBuiltin`, gated by
+  `extras.dynamicLoader`, which the lowerer sets only when the program reads one
+  of the two names), so `open`/`symbol`/`has` and the `*OrNil` probes work in
+  `oskel build --mode hosted` on Linux, macOS x86-64 and Windows. `cfn` — and
+  with it `bind`/`bindNamed`/`resolve` — still refuses on every target with a
+  dedicated message, because the call thunk needs the prototype at compile
+  time; a freestanding image and WebAssembly also refuse the loader itself.
+  Never seed a stub for `cfn`: the answer there is an `extern "C"` declaration.
+  `tests/native_build_dyn_ffi_loader.oskl` pins the VM/AOT parity, and the
+  refusals stay in `native_build_dyn_ffi.oskl` (freestanding), `_cfn.oskl`
+  (every target) and `native_build_std_ffi.oskl` (hosted rejects the module's
+  `cfn` capture, freestanding its `dlopen`).
 - Two failure policies, and they are the point of the module: `open`, `symbol`,
   `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
   path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`
@@ -1408,8 +1413,8 @@ corpus are clean.
 - Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
   policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
   registered for the freestanding, hosted and WASM destinations through
-  `tests/build_error.cmake`, and the VM runs the same file as an ordinary
-  program. The VM fixture must keep to symbols every hosted engine exports
+  `tests/build_error.cmake` (hosted rejects the module's `cfn` capture), and the
+  VM runs the same file as an ordinary program. The VM fixture must keep to symbols every hosted engine exports
   (`strlen`/`abs`/`cos` through `dlopen(nil)`, the library name from
   `platform()`), or it fails on the Windows and macOS runners.
 
