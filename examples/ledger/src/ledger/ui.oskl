@@ -43,15 +43,15 @@ var _status;
 var _nav;
 var _showZero = false;
 
-fn _section(title: string) {
+fn _section(title: string): any {
   return ui.Text(title, 18).withColor(INK);
 }
 
-fn _muted(text: string, size: int) {
+fn _muted(text: string, size: int): any {
   return ui.Text(text, size).withColor(MUTED);
 }
 
-fn _card(title: string, value: string, note: string, color: int) {
+fn _card(title: string, value: string, note: string, color: int): any {
   return ui.Panel(WHITE, 18, ui.Column(6, [
     _muted(title, 12),
     ui.Text(value, 26).withColor(color),
@@ -59,14 +59,14 @@ fn _card(title: string, value: string, note: string, color: int) {
   ])).withSize(214, 112);
 }
 
-fn _metric(label: string, amount) {
+fn _metric(label: string, amount: any): any {
   return ui.Column(2, [
     _muted(label, 11),
     ui.Text(money.formatGrouped(amount), 18).withColor(INK),
   ]);
 }
 
-fn _trialPanel() {
+fn _trialPanel(): any {
   let trial = core.trialBalance(_book);
   var items = [];
   for row in trial.rows {
@@ -79,7 +79,7 @@ fn _trialPanel() {
     _section("Trial balance"),
     ui.Text("Code  Account                      Debit / credit", 11)
       .withColor(SUBTLE),
-    ui.List(items, -1, (index) => nil)
+    ui.List(items, -1, (index: int) => nil)
       .withRowHeight(22).withSize(12)
       .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
     ui.Text("Debits " + money.formatGrouped(trial.debitTotal)
@@ -88,7 +88,7 @@ fn _trialPanel() {
   ])).withSize(444, 0);
 }
 
-fn _recentPanel() {
+fn _recentPanel(): any {
   let entries = core.sortedEntries(_book);
   var items = [];
   var index = len(entries) - 1;
@@ -100,13 +100,13 @@ fn _recentPanel() {
   return ui.Panel(WHITE, 18, ui.Column(10, [
     _section("Recent entries"),
     ui.Text("Newest first, from the journal.", 11).withColor(SUBTLE),
-    ui.List(items, -1, (index) => nil)
+    ui.List(items, -1, (index: int) => nil)
       .withRowHeight(24).withSize(12)
       .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
   ])).withSize(444, 0);
 }
 
-fn _sheetPanel(sheet) {
+fn _sheetPanel(sheet: any): any {
   return ui.Panel(WHITE, 18, ui.Column(10, [
     _section("Balance sheet"),
     ui.Row(40, [
@@ -120,7 +120,7 @@ fn _sheetPanel(sheet) {
   ])).withSize(904, 0);
 }
 
-fn _overviewPage() {
+fn _overviewPage(): array {
   let income = core.incomeStatement(_book);
   let sheet = core.balanceSheet(_book);
   let cash = core.balance(_book, "1000");
@@ -139,7 +139,7 @@ fn _overviewPage() {
   ];
 }
 
-fn _journalPage() {
+fn _journalPage(): array {
   var items = [];
   for entry in core.sortedEntries(_book) {
     items.push(entry.date + "  " + entry.id + "  "
@@ -152,14 +152,14 @@ fn _journalPage() {
     ui.Panel(WHITE, 18, ui.Column(8, [
       ui.Text("Date        Id            Memo                            Amount", 11)
         .withColor(SUBTLE),
-      ui.List(items, -1, (index) => nil)
+      ui.List(items, -1, (index: int) => nil)
         .withRowHeight(26).withSize(13)
         .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
     ])).withSize(904, 0),
   ];
 }
 
-fn _accountsPage() {
+fn _accountsPage(): array {
   var items = [];
   for value in _book.chart {
     let amount = core.balance(_book, value.code);
@@ -176,25 +176,25 @@ fn _accountsPage() {
     ui.Panel(WHITE, 18, ui.Column(10, [
       ui.Text("Code  Account                       Type        Balance", 11)
         .withColor(SUBTLE),
-      ui.Checkbox("Show zero balances", _showZero, (checked) => {
+      ui.Checkbox("Show zero balances", _showZero, (checked: bool) => {
         _showZero = checked;
         _refresh();
       }),
-      ui.List(items, -1, (index) => nil)
+      ui.List(items, -1, (index: int) => nil)
         .withRowHeight(24).withSize(12)
         .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
     ])).withSize(904, 0),
   ];
 }
 
-fn _reportCard(title: string, text: string) {
+fn _reportCard(title: string, text: string): any {
   return ui.Panel(WHITE, 14, ui.Column(6, [
     ui.Text(title, 15).withColor(INK),
     ui.Text(text, 10).withWrap().withColor(MUTED),
   ])).withSize(290, 0);
 }
 
-fn _reportsPage() {
+fn _reportsPage(): array {
   return [
     _section("Reports"),
     _muted("Plain-text reports, ready to print or export.", 12),
@@ -206,7 +206,7 @@ fn _reportsPage() {
   ];
 }
 
-fn _pageContent() {
+fn _pageContent(): array {
   if (_page == 1) {
     return _journalPage();
   }
@@ -219,7 +219,7 @@ fn _pageContent() {
   return _overviewPage();
 }
 
-fn _refresh() {
+fn _refresh(): void {
   if (_root == nil) {
     return;
   }
@@ -231,7 +231,7 @@ fn _refresh() {
   ui.layout(_root, WIDTH, HEIGHT);
 }
 
-fn _show(index: int) {
+fn _show(index: int): void {
   _page = index;
   if (_nav != nil) {
     _nav.selected = index;
@@ -239,28 +239,28 @@ fn _show(index: int) {
   _refresh();
 }
 
-fn _addSample() {
+fn _addSample(): void {
   let memo = "Sample invoice " + str(core.entryCount(_book) + 1);
   core.postSimple(_book, "2026-01-31", memo, "1100", "4000",
                   money.parse("125.00"));
   _refresh();
 }
 
-fn _resetDemo() {
+fn _resetDemo(): void {
   _book = demo.book();
   _refresh();
 }
 
 // Builds the dashboard for `book` with `initialPage` selected. The caller owns
 // the returned root and runs it with `std.ui.window`.
-fn build(book, initialPage: int) {
+fn build(book: any, initialPage: int): any {
   _book = book;
   _page = initialPage;
   if (_page < 0 || _page >= len(PAGES)) {
     _page = 0;
   }
 
-  _nav = ui.List(PAGES, _page, (index) => _show(index))
+  _nav = ui.List(PAGES, _page, (index: int) => _show(index))
     .withRowHeight(42).withSize(14)
     .withStyle(NAVY, NAVY_HOVER, 0xFF1E3A8A, NAVY_TEXT, WHITE);
 

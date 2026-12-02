@@ -5,18 +5,6 @@ import std.ui as ui;
 import ledger.ui;
 import ledger.demo;
 
-fn assert(condition: bool) {
-  if (!condition) {
-    panic("assertion failed");
-  }
-}
-
-fn assertEq(actual, expected) {
-  if (actual != expected) {
-    panic("expected " + str(expected) + ", got " + str(actual));
-  }
-}
-
 let book = demo.book();
 let titles = ["Trial balance", "Journal", "Chart of accounts", "Reports"];
 
