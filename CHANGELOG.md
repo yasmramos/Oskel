@@ -19,6 +19,16 @@ may change between minor versions.
   generic helper and its diagnostics. The append-and-sum benchmark drops from
   11.5 ms to 10 ms, and the loop itself is now under 1 ms of that.
 
+- **Dirty-region redraw for the Skia window backend.** `std.ui.damage(previous,
+  current, width, height)` compares two display lists and returns the smallest
+  changed `[x, y, w, h]` rectangle, padded by one pixel and clamped to the
+  viewport, or `[]` when they paint the same pixels; a `nil` previous list and a
+  changed `clip`/`clipEnd` force a full frame. `skia_ui.renderDamage` clears and
+  redraws only that rectangle, `skia.readPixelsRect` reads it back, and the SDL
+  texture is updated with a rectangle instead of the whole surface. A frame
+  with no damage is not presented, `run` counts only presented frames, and a
+  window expose forces a full repaint. `tests/native_build_ui.oskl` and
+  `tests/cxxbind/skia_ui_test.oskl` pin the rectangle and the untouched pixels.
 - **Scalar function entry (PHASE 14.5).** A function whose whole signature is
   `int` -- every parameter and the return value -- now has a second entry that
   takes the arguments in machine registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`,
@@ -43,7 +53,16 @@ may change between minor versions.
   refreshes `oskel.lock` without materialising `.oskel/deps`. The schema is
   documented in `docs/oskelp.md`; `tests/run_oskelp_case.cmake` drives the
   workspace, `--package`, `--no-deps` and format-version cases.
-
+- **Arity errors in the WebAssembly backend (PHASE 9.12).** Every builtin,
+  bound collection/string/range method and user function now reports its own
+  name, expected count and actual count instead of the generic "wrong number of
+  arguments to a builtin": `<fn>() expects <n> argument(s)[ or more], got <m>`,
+  with `needBetween`'s "between L and H" form. `unshift` now requires exactly
+  one argument, as the VM does, while `push` stays variadic; `error()`'s second
+  argument reports `error() expects an integer code, got '<type>'`. The arity
+  prefixes are added only for methods the program can reach, so the WASM
+  tree-shaking budget is unchanged. `tests/native_build_wasm_errors.oskl` pins
+  the whole surface on the Node and WASI hosts.
 - **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
   pointer builtins now report the VM's `want*` wording instead of a fixed
   sentence: a wrong type carries the actual type (`cstring() expects a string

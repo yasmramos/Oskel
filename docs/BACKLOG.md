@@ -249,9 +249,13 @@ a section is a closed item.
       hosts. The pointer builtins are pinned there too (PHASE 9.11): a wrong
       type reports `<fn>() expects <what>, got '<type>'`, an arity error
       carries the actual count, and a released handle is rejected by every
-      reader. A message that still uses a fixed sentence is the remaining
-      per-message parity gap; the generic `sBadArity` sentence used by the
-      non-pointer builtins and the method helpers is the largest one left.
+      reader. The generic `sBadArity` sentence is gone (PHASE 9.12): every
+      builtin, bound method and user function reports `<fn>() expects <n>
+      argument(s)[ or more], got <m>`, including `needBetween`'s
+      "between L and H" form. `unshift` now requires exactly one argument, as
+      the VM does, while `push` stays variadic; `error()`'s second argument
+      reports `error() expects an integer code, got '<type>'`. A message that
+      still uses a fixed sentence is the remaining per-message parity gap.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -928,9 +932,8 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
-   and a dirty-region redraw is still pending. See `docs/sdl.md` and
-   `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
+   dirty-region redraw are done. See `docs/sdl.md` and `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a

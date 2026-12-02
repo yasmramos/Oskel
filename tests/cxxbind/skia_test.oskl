@@ -30,6 +30,13 @@ assertEq(loadByte(pixels, 1), 0);
 assertEq(loadByte(pixels, 2), 255);
 assertEq(loadByte(pixels, 3), 255);
 assertEq(loadByte(pixels, (7 * 8 + 7) * 4 + 2), 255);
+
+// A dirty-region upload reads only the changed rectangle, tightly packed.
+let subPixels = buffer(2 * 2 * 4);
+assert(skia.readPixelsRect(red, subPixels, 2 * 4, 1, 1, 2, 2));
+assertEq(loadByte(subPixels, 2), 255);
+assertEq(loadByte(subPixels, (1 * 2 + 1) * 4 + 2), 255);
+assert(!skia.readPixelsRect(red, subPixels, 2 * 4, 7, 7, 2, 2));
 red.close();
 
 let paint = skia.Paint();
