@@ -305,6 +305,14 @@ int commandTest(const std::string& manifestPath, const BuildOptions& options, bo
 // `native` compiles it with `oskelc` (or `oskel build`) and times the binary.
 int commandBench(const std::string& manifestPath, const BuildOptions& options, bool native,
                  const std::string& filter, int iterations, const std::string& argv0);
+// Prints the project graph as JSON: the workspace root, the target directory,
+// the workspace members, every package with its dependencies and targets
+// (`bin`, `test`, `bench`), and the resolved dependency nodes. `noDeps` stops
+// after reading the manifests and emits no `resolve` graph; `package` narrows
+// the package list to one member and its dependency closure. Paths use forward
+// slashes so the output is stable across platforms.
+int commandMetadata(const std::string& manifestPath, const BuildOptions& options, bool noDeps,
+                    int formatVersion, const std::string& argv0);
 int commandClean(const std::string& manifestPath, const std::string& argv0);
 int commandTree(const std::string& manifestPath, const std::string& package,
                 const std::string& argv0);

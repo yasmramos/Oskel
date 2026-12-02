@@ -12,6 +12,8 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontScanner.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
@@ -22,7 +24,45 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
 
+#if defined(_WIN32)
+#include "include/ports/SkTypeface_win.h"
+#elif defined(__APPLE__)
+#include "include/ports/SkFontMgr_mac_ct.h"
+#else
+#include "include/ports/SkFontMgr_fontconfig.h"
+#include "include/ports/SkFontScanner_FreeType.h"
+#endif
+
 namespace skia_bridge {
+
+// Modern Skia leaves a default-constructed `SkFont` without a typeface, so a
+// drawString call would render nothing. The platform font manager supplies the
+// default family once; every Font and measureText call shares it.
+inline sk_sp<SkTypeface> defaultTypeface() {
+  static const sk_sp<SkTypeface> typeface = [] {
+    sk_sp<SkFontMgr> manager;
+#if defined(_WIN32)
+    manager = SkFontMgr_New_DirectWrite();
+#elif defined(__APPLE__)
+    manager = SkFontMgr_New_CoreText(nullptr);
+#else
+    manager = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());
+#endif
+    if (manager == nullptr) {
+      return SkTypeface::MakeEmpty();
+    }
+    sk_sp<SkTypeface> match = manager->matchFamilyStyle(nullptr, SkFontStyle());
+    return match != nullptr ? match : SkTypeface::MakeEmpty();
+  }();
+  return typeface;
+}
+
+struct Font {
+  SkFont font;
+
+  Font() { font.setTypeface(defaultTypeface()); }
+  void setSize(float size) { font.setSize(size); }
+};
 
 inline sk_sp<SkSurface> makeRaster(int width, int height) {
 #if SK_MILESTONE >= 115
@@ -33,11 +73,11 @@ inline sk_sp<SkSurface> makeRaster(int width, int height) {
 }
 
 inline void drawText(SkCanvas* canvas, const char* text, float x, float y,
-                     const SkFont& font, const SkPaint& paint) {
+                     const Font& font, const SkPaint& paint) {
   if (canvas == nullptr || text == nullptr) {
     return;
   }
-  canvas->drawString(text, x, y, font, paint);
+  canvas->drawString(text, x, y, font.font, paint);
 }
 
 inline sk_sp<SkImage> loadImage(const char* path) {
@@ -64,6 +104,7 @@ inline float measureText(const char* text, float size) {
     return 0.0f;
   }
   SkFont font;
+  font.setTypeface(defaultTypeface());
   font.setSize(size);
   return font.measureText(text, std::strlen(text), SkTextEncoding::kUTF8);
 }
@@ -89,6 +130,18 @@ inline bool readPixels(SkImage* image, void* dst, int rowBytes) {
       image->width(), image->height(), kBGRA_8888_SkColorType,
       kUnpremul_SkAlphaType);
   return image->readPixels(info, dst, static_cast<size_t>(rowBytes), 0, 0);
+}
+
+inline bool readPixelsRect(SkImage* image, void* dst, int rowBytes, int x,
+                           int y, int w, int h) {
+  if (image == nullptr || dst == nullptr || w <= 0 || h <= 0 ||
+      rowBytes < w * 4 || x < 0 || y < 0 || x + w > image->width() ||
+      y + h > image->height()) {
+    return false;
+  }
+  const SkImageInfo info =
+      SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kUnpremul_SkAlphaType);
+  return image->readPixels(info, dst, static_cast<size_t>(rowBytes), x, y);
 }
 
 }  // namespace skia_bridge

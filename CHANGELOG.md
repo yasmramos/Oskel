@@ -22,6 +22,106 @@ may change between minor versions.
   `tests/native_build_extern_callback_nested_struct.oskl` covers a nested
   callback parameter and return. The AOT frame now reserves the scratch slots
   a recursive map needs, and the callback context slot sits below them.
+- **Indexed `for-in` over an array (PHASE 14.7).** `for x in xs` used to call
+  `oskel_iter_next` once per element. When the iterable's tag says array, the
+  loop now walks it by index inline -- one compare per turn -- and reads the
+  live length, so an array that grows inside the loop still terminates. Every
+  other iterable (map, string, range, a `for k, v` over an array) keeps the
+  generic helper and its diagnostics. The append-and-sum benchmark drops from
+  11.5 ms to 10 ms, and the loop itself is now under 1 ms of that.
+
+- **Dirty-region redraw for the Skia window backend.** `std.ui.damage(previous,
+  current, width, height)` compares two display lists and returns the smallest
+  changed `[x, y, w, h]` rectangle, padded by one pixel and clamped to the
+  viewport, or `[]` when they paint the same pixels; a `nil` previous list and a
+  changed `clip`/`clipEnd` force a full frame. `skia_ui.renderDamage` clears and
+  redraws only that rectangle, `skia.readPixelsRect` reads it back, and the SDL
+  texture is updated with a rectangle instead of the whole surface. A frame
+  with no damage is not presented, `run` counts only presented frames, and a
+  window expose forces a full repaint. `tests/native_build_ui.oskl` and
+  `tests/cxxbind/skia_ui_test.oskl` pin the rectangle and the untouched pixels.
+- **Scalar function entry (PHASE 14.5).** A function whose whole signature is
+  `int` -- every parameter and the return value -- now has a second entry that
+  takes the arguments in machine registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`,
+  `r9`) and returns the payload in one, so the caller builds no 16-byte window
+  and the callee copies no tagged pair. Both entries share one body: the scalar
+  one binds its arguments and jumps into the ordinary one past its argument
+  copy. The call site only uses it when `slotTypes` proves every argument is an
+  `int` there, so a value of another type keeps the generic path. `fib` drops
+  from 26 ms to 22 ms.
+- **Redundant parameter reload (PHASE 14.5).** The compiler emits
+  `DECLLOCAL L, R` followed by `GETLOCAL R, L` for every parameter, and the
+  second instruction reloads what the first one left in `R`. It is skipped when
+  it is not a jump target. `fib` drops from 26 ms to 23 ms.
+
+- **`oskelp metadata`, a stable JSON view of the project.** The command prints
+  the workspace root, target directory, workspace members, every package with
+  its dependencies and `bin`/`test`/`bench` targets, and the resolved dependency
+  graph. `--no-deps` stops at the manifests (no registry access, no lockfile
+  change, no `.oskel/deps`), `--package` narrows the package list to one member
+  and its closure, and `--format-version` accepts `1`. Paths use forward
+  slashes on every platform, and the full form resolves dependencies and
+  refreshes `oskel.lock` without materialising `.oskel/deps`. The schema is
+  documented in `docs/oskelp.md`; `tests/run_oskelp_case.cmake` drives the
+  workspace, `--package`, `--no-deps` and format-version cases.
+- **Arity errors in the WebAssembly backend (PHASE 9.12).** Every builtin,
+  bound collection/string/range method and user function now reports its own
+  name, expected count and actual count instead of the generic "wrong number of
+  arguments to a builtin": `<fn>() expects <n> argument(s)[ or more], got <m>`,
+  with `needBetween`'s "between L and H" form. `unshift` now requires exactly
+  one argument, as the VM does, while `push` stays variadic; `error()`'s second
+  argument reports `error() expects an integer code, got '<type>'`. The arity
+  prefixes are added only for methods the program can reach, so the WASM
+  tree-shaking budget is unchanged. `tests/native_build_wasm_errors.oskl` pins
+  the whole surface on the Node and WASI hosts.
+- **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
+  pointer builtins now report the VM's `want*` wording instead of a fixed
+  sentence: a wrong type carries the actual type (`cstring() expects a string
+  argument, got 'int'`, and the same shape for `buffer`, `cstr`, `byteLen`,
+  `loadByte`, `storeByte`, `intToPtr`, `ptrToInt` and `free`), and an arity
+  error carries the argument count the program passed (`storeByte() expects 3
+  arguments, got 2`). The bounds and freed-handle messages keep their VM
+  values. `tests/native_build_wasm_errors.oskl` pins every family on the Node
+  and WASI hosts.
+- **Windows descriptor wait (PHASE 11.2.6c parity).** A freestanding or hosted
+  Windows image now waits on real file descriptors instead of rejecting them.
+  `WaitForMultipleObjects` parks on the kernel handles, `GetFileType` answers a
+  disk handle immediately (the API refuses one), and hosted mode maps the CRT
+  descriptor with `_get_osfhandle` first. The timer half is `Sleep`, so a
+  sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
+  now runs its `awaitReady` file-handle check on Windows too, and
+  `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
+- **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
+  padding, child)` fills its frame and insets one child; `withSize(width,
+  height)` pins either dimension (0 leaves it measured), so a row of cards can
+  share one width. It forwards hit testing, hover/pressed state and focus
+  traversal, and `std.ui` treats it as a container beside `Window` and
+  `Padding`. `examples/ledger` gains a second, windowed entry point
+  (`ui.oskl`, `ui_main.oskl`, `oskel.ui.toml`) with four pages: an overview of
+  KPI cards, the trial balance, recent entries and the balance sheet; the
+  journal; the chart of accounts; and the three text reports. The CLI stays
+  freestanding and never imports SDL or Skia. `examples/ledger/screenshots/`
+  holds the four pages, and `examples/ledger/tests/ui_test.oskl` lays all four
+  out without a window.
+- **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
+  errors `pcall` makes observable now carry the same detail as the VM: a math
+  argument of the wrong type reports `sin() expects a number argument, got
+  'string'` (and the same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`,
+  `cos`, `tan`, `log` and `exp`), an out-of-range array index reports
+  `array index <index> out of range (length <length>)`, and an unknown class
+  field reports `class '<Type>' has no field '<name>'`. The module assembles
+  each message at run time from `concat`, `fmtInt` and `typeName`, so it no
+  longer falls back to the shorter static sentences. Covered by
+  `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts.
+- **Direct calls (PHASE 14.4).** A `CALL` whose callee is a top-level function
+  the chunk assigns exactly once no longer goes through `oskel_call`: the
+  global holds a closure the chunk itself built, so the lowering calls the
+  known entry with its own convention. The analysis counts `SETGLOBAL` writes
+  across every proto, so a reassigned global, a function held in a local and a
+  value that is not a function all keep the generic dispatch -- calling those
+  directly would return the wrong answer, and
+  `tests/native_build_direct_call.oskl` pins each one against the VM. `fib`
+  drops from 29 ms to 26 ms and a 20M-call loop from 262 ms to 234 ms.
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
@@ -119,6 +219,7 @@ may change between minor versions.
   constant result). `tests/native_build_loop_registers.oskl` covers a mixed
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
+
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
@@ -156,7 +257,6 @@ may change between minor versions.
   lines with `fd_read`. End of input is `nil`, an empty line is `""`. Covered
   by `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
-
 - **`memSize()` in the WebAssembly backend.** The module imports
   `oskel.memSize()`, so a program compiled with
   `oskel build --target wasm32-freestanding-wasm` reads the host's total
@@ -385,7 +485,6 @@ may change between minor versions.
   unsupported and are documented as such. The loopback fixture
   `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
   external network or thread.
-
 
 - **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
   `clock()`: a task publishes its deadline (`sleep`) or the descriptor it is
@@ -691,6 +790,31 @@ may change between minor versions.
   "undefined symbol 'VirtualProtect' has no known import DLL". They are in the
   kernel32 table now, and `oskel.build_hosted_own_windows_callback` builds and
   runs the nested-callback fixture through the own linker on Windows.
+- **Skia text drew nothing on modern releases.** A default-constructed
+  `SkFont` has no typeface, so every `std.ui` text command produced no pixels
+  and `measureText` returned zero. `skia_facade.h` now installs the platform
+  default family once (DirectWrite, CoreText or fontconfig/FreeType) on every
+  `Font` and in `measureText`; `tests/cxxbind/skia_test.oskl` asserts a positive
+  advance and dark pixels from `drawText`.
+- **The GC stress job timed out on an AOT parity fixture.** `build_binary.cmake`
+  runs the script in the VM first, to capture the output the native image must
+  reproduce, so `oskel.build_binary_11_cycles` and
+  `oskel.build_binary_47_deep_container_teardown` are as quadratic under
+  `OSKEL_GC_STRESS` as the VM tests the label was added for. Only the VM
+  variants carried `gc-stress-slow`, so the job ran the `47` build and stopped
+  at its 1500 s timeout; both build variants now carry the label too.
+- **A Windows image faulted instead of exiting 70 when `$wait` refused a
+  descriptor set.** The builtin collects up to 64 descriptors in a stack frame
+  before it calls the wait helper, and that frame was 536 bytes -- 8 mod 16 --
+  so every call it made ran with `rsp` misaligned by 8 for the Win64 ABI. The
+  refusal itself printed, then the fail sink's `ExitProcess` faulted inside
+  kernel32 (`0xC0000005`, exit 1): an access violation where the documented
+  runtime-error exit is 70. The frame is 528 bytes now, the smallest multiple of
+  16 that holds the 512-byte buffer at its 8-byte offset. The same audit found
+  `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a 40-byte
+  frame and the same defect; it is 48 bytes now. The descriptor gap itself is
+  closed by the Windows wait binding above: `tests/73_async_event_loop.oskl`
+  passes on Windows and is registered in `oskel_aot_parity_fixtures`.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
@@ -717,8 +841,9 @@ may change between minor versions.
   gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
   Linux and not on Windows -- it waits on a descriptor set, which the Windows
   AOT runtime reports as unsupported because it binds the timer only -- so it
-  stays a VM test until that half exists (and reaching the path in a Windows
-  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  stays a VM test until that half exists (a Windows image reaching the path now
+  exits 70 and reports the gap instead of faulting, but it still cannot print
+  the answer the VM prints: BACKLOG §6 item 44). The
   thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
@@ -775,6 +900,7 @@ may change between minor versions.
   printed `deadline order false` on Windows while the VM, parked in `poll(2)`,
   was exact. Both now read `QueryPerformanceCounter`, so the park and the
   deadline comparison share one high-resolution tick.
+
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,
   so with deadlines spawned in descending order every wake-up burned a step on
@@ -2150,7 +2276,6 @@ may change between minor versions.
   `tests/bare_metal_test.cpp` (a `-m 256M` boot asserting 255 MiB),
   `tests/lower_test.cpp` and `tests/vm_test.cpp`.
 
-
 - **`bindgen` reads function-pointer declarators and calling conventions.**
   Three shapes a sweep over real headers (glibc, Windows-style SDK headers)
   turned up. A **calling convention** (`__stdcall`, `__cdecl`, `__fastcall`,
@@ -2229,7 +2354,6 @@ may change between minor versions.
   against it, at compile time, so the AOT backend inherits the same diagnostics.
   An unannotated field, a key the class never declared and a compound assignment
   stay unchecked. `class` is now a reserved word.
-
 
 - **`std.path`: filesystem paths.** A new standard-library module for joining,
   splitting and normalising filesystem paths. A path is an ordinary string, not
@@ -2627,7 +2751,6 @@ may change between minor versions.
   The differential suite (including the fuzz corpus) still proves the compiled
   body identical to the interpreter.
 
-
 - The development-engine JIT keeps each scalar slot in a physical CPU register
   instead of its 16-byte stack slot. The bytecode contract is untouched (no new
   opcode, no superinstruction, no runtime specialization): the JIT still lowers
@@ -2729,7 +2852,6 @@ may change between minor versions.
   list (PHASE 7f.5). `oskel.build_hosted_extern_memory_struct` now passes with
   no libffi installed.
 
-
 - **The VS Code grammar highlighted syntax the language does not have and
   missed three real builtins.** `0x10`, `0b1010` and `0o17` were split into `0`
   and a name, because the decimal rule ran first; the lexer accepts all three
@@ -2766,7 +2888,6 @@ may change between minor versions.
   ABI-aware, so the suite is green on both a System V and a Microsoft x64
   build; the end-to-end test still feeds the generated module to `oskel -c`,
   which is the property that actually failed.
-
 
 - **`bindgen` no longer drops a declaration in silence.** A function returning
   a function pointer (`int (*signal(int, void (*)(int)))(int);`) vanished

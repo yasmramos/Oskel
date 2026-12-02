@@ -1,0 +1,332 @@
+#include "native/arm64.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace arm64 {
+namespace {
+
+void require(bool condition, const char* what) {
+  if (!condition) throw std::invalid_argument(std::string("arm64: ") + what);
+}
+
+void requireReg(int reg) { require(reg >= 0 && reg <= 31, "register out of range"); }
+
+std::uint32_t read32(const std::vector<std::uint8_t>& code, std::size_t at) {
+  return static_cast<std::uint32_t>(code[at]) |
+         (static_cast<std::uint32_t>(code[at + 1]) << 8) |
+         (static_cast<std::uint32_t>(code[at + 2]) << 16) |
+         (static_cast<std::uint32_t>(code[at + 3]) << 24);
+}
+
+void write32(std::vector<std::uint8_t>& code, std::size_t at, std::uint32_t word) {
+  code[at] = static_cast<std::uint8_t>(word & 0xFF);
+  code[at + 1] = static_cast<std::uint8_t>((word >> 8) & 0xFF);
+  code[at + 2] = static_cast<std::uint8_t>((word >> 16) & 0xFF);
+  code[at + 3] = static_cast<std::uint8_t>((word >> 24) & 0xFF);
+}
+
+}  // namespace
+
+void Encoder::emit(std::uint32_t word) {
+  code_.push_back(static_cast<std::uint8_t>(word & 0xFF));
+  code_.push_back(static_cast<std::uint8_t>((word >> 8) & 0xFF));
+  code_.push_back(static_cast<std::uint8_t>((word >> 16) & 0xFF));
+  code_.push_back(static_cast<std::uint8_t>((word >> 24) & 0xFF));
+}
+
+Encoder::Label Encoder::newLabel() {
+  require(!finalized_, "newLabel after finalize");
+  labelOffsets_.push_back(-1);
+  return Label{nextLabel_++};
+}
+
+void Encoder::patchAt(std::size_t at, PatchKind kind, std::int64_t byteDelta) {
+  require(byteDelta % 4 == 0, "branch target is not 4-byte aligned");
+  const std::int64_t units = byteDelta / 4;
+  std::uint32_t word = read32(code_, at);
+  if (kind == PatchKind::Imm26) {
+    require(units >= -(1 << 25) && units < (1 << 25), "branch out of range");
+    word = (word & 0xFC000000u) | (static_cast<std::uint32_t>(units) & 0x03FFFFFFu);
+  } else {
+    require(units >= -(1 << 18) && units < (1 << 18), "conditional branch out of range");
+    word = (word & ~(0x7FFFFu << 5)) |
+           ((static_cast<std::uint32_t>(units) & 0x7FFFFu) << 5);
+  }
+  write32(code_, at, word);
+}
+
+void Encoder::bind(Label label) {
+  require(!finalized_, "bind after finalize");
+  require(label.id >= 0 && label.id < nextLabel_, "unknown label");
+  require(labelOffsets_[static_cast<std::size_t>(label.id)] < 0, "label already bound");
+  labelOffsets_[static_cast<std::size_t>(label.id)] =
+      static_cast<std::int64_t>(code_.size());
+  for (std::size_t i = 0; i < patches_.size();) {
+    if (patches_[i].label != label.id) {
+      ++i;
+      continue;
+    }
+    const std::int64_t delta = static_cast<std::int64_t>(code_.size()) -
+                               static_cast<std::int64_t>(patches_[i].at);
+    patchAt(patches_[i].at, patches_[i].kind, delta);
+    patches_.erase(patches_.begin() + static_cast<std::ptrdiff_t>(i));
+  }
+}
+
+void Encoder::finalize() {
+  require(patches_.empty(), "unbound label");
+  finalized_ = true;
+}
+
+void Encoder::branchTo(std::uint32_t word, Label label, PatchKind kind) {
+  require(!finalized_, "branch after finalize");
+  require(label.id >= 0 && label.id < nextLabel_, "unknown label");
+  const std::size_t at = code_.size();
+  emit(word);
+  const std::int64_t target = labelOffsets_[static_cast<std::size_t>(label.id)];
+  if (target >= 0) {
+    patchAt(at, kind, target - static_cast<std::int64_t>(at));
+  } else {
+    patches_.push_back({at, label.id, kind});
+  }
+}
+
+void Encoder::movz(int rd, std::uint16_t imm, int shift) {
+  requireReg(rd);
+  require(shift == 0 || shift == 16 || shift == 32 || shift == 48, "movz shift");
+  emit(0xD2800000u | (static_cast<std::uint32_t>(shift / 16) << 21) |
+       (static_cast<std::uint32_t>(imm) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::movk(int rd, std::uint16_t imm, int shift) {
+  requireReg(rd);
+  require(shift == 0 || shift == 16 || shift == 32 || shift == 48, "movk shift");
+  emit(0xF2800000u | (static_cast<std::uint32_t>(shift / 16) << 21) |
+       (static_cast<std::uint32_t>(imm) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::movn(int rd, std::uint16_t imm, int shift) {
+  requireReg(rd);
+  require(shift == 0 || shift == 16 || shift == 32 || shift == 48, "movn shift");
+  emit(0x92800000u | (static_cast<std::uint32_t>(shift / 16) << 21) |
+       (static_cast<std::uint32_t>(imm) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::movReg(int rd, int rm) {
+  requireReg(rd);
+  requireReg(rm);
+  emit(0xAA0003E0u | (static_cast<std::uint32_t>(rm) << 16) |
+       static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::movImm64(int rd, std::uint64_t value) {
+  movz(rd, static_cast<std::uint16_t>(value & 0xFFFF), 0);
+  for (int shift = 16; shift <= 48; shift += 16) {
+    const std::uint16_t chunk = static_cast<std::uint16_t>((value >> shift) & 0xFFFF);
+    if (chunk != 0) movk(rd, chunk, shift);
+  }
+}
+
+void Encoder::addImm(int rd, int rn, std::uint32_t imm, bool shift12) {
+  requireReg(rd);
+  requireReg(rn);
+  require(imm <= 0xFFF, "add immediate out of range");
+  emit(0x91000000u | (shift12 ? (1u << 22) : 0u) | (imm << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::subImm(int rd, int rn, std::uint32_t imm, bool shift12) {
+  requireReg(rd);
+  requireReg(rn);
+  require(imm <= 0xFFF, "sub immediate out of range");
+  emit(0xD1000000u | (shift12 ? (1u << 22) : 0u) | (imm << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::addReg(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x8B000000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::subReg(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0xCB000000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::andReg(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x8A000000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::orrReg(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0xAA000000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::eorReg(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0xCA000000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::cmpReg(int rn, int rm) {
+  requireReg(rn);
+  requireReg(rm);
+  emit(0xEB00001Fu | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5));
+}
+
+void Encoder::cmpImm(int rn, std::uint32_t imm) {
+  requireReg(rn);
+  require(imm <= 0xFFF, "cmp immediate out of range");
+  emit(0xF100001Fu | (imm << 10) | (static_cast<std::uint32_t>(rn) << 5));
+}
+
+void Encoder::mul(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9B007C00u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::udiv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9AC00800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::sdiv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9AC00C00u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::lslImm(int rd, int rn, int shift) {
+  requireReg(rd);
+  requireReg(rn);
+  require(shift >= 0 && shift < 64, "lsl shift out of range");
+  const std::uint32_t immr = static_cast<std::uint32_t>((64 - shift) % 64);
+  const std::uint32_t imms = static_cast<std::uint32_t>(63 - shift);
+  emit(0xD3400000u | (immr << 16) | (imms << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::lsrImm(int rd, int rn, int shift) {
+  requireReg(rd);
+  requireReg(rn);
+  require(shift >= 0 && shift < 64, "lsr shift out of range");
+  emit(0xD3400000u | (static_cast<std::uint32_t>(shift) << 16) | (63u << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::asrImm(int rd, int rn, int shift) {
+  requireReg(rd);
+  requireReg(rn);
+  require(shift >= 0 && shift < 64, "asr shift out of range");
+  emit(0x93400000u | (static_cast<std::uint32_t>(shift) << 16) | (63u << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::ldrUoff(int rt, int rn, std::uint32_t off) {
+  requireReg(rt);
+  requireReg(rn);
+  require(off % 8 == 0 && off <= 0xFFFu * 8, "ldr offset out of range");
+  emit(0xF9400000u | ((off / 8) << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::strUoff(int rt, int rn, std::uint32_t off) {
+  requireReg(rt);
+  requireReg(rn);
+  require(off % 8 == 0 && off <= 0xFFFu * 8, "str offset out of range");
+  emit(0xF9000000u | ((off / 8) << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::stpOff(int rt, int rt2, int rn, int imm7) {
+  requireReg(rt);
+  requireReg(rt2);
+  requireReg(rn);
+  require(imm7 >= -64 && imm7 <= 63, "stp offset out of range");
+  emit(0xA9000000u | ((static_cast<std::uint32_t>(imm7) & 0x7Fu) << 15) |
+       (static_cast<std::uint32_t>(rt2) << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::ldpOff(int rt, int rt2, int rn, int imm7) {
+  requireReg(rt);
+  requireReg(rt2);
+  requireReg(rn);
+  require(imm7 >= -64 && imm7 <= 63, "ldp offset out of range");
+  emit(0xA9400000u | ((static_cast<std::uint32_t>(imm7) & 0x7Fu) << 15) |
+       (static_cast<std::uint32_t>(rt2) << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::stpPre(int rt, int rt2, int rn, int imm7) {
+  requireReg(rt);
+  requireReg(rt2);
+  requireReg(rn);
+  require(imm7 >= -64 && imm7 <= 63, "stp pre-index offset out of range");
+  emit(0xA9800000u | ((static_cast<std::uint32_t>(imm7) & 0x7Fu) << 15) |
+       (static_cast<std::uint32_t>(rt2) << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::ldpPost(int rt, int rt2, int rn, int imm7) {
+  requireReg(rt);
+  requireReg(rt2);
+  requireReg(rn);
+  require(imm7 >= -64 && imm7 <= 63, "ldp post-index offset out of range");
+  emit(0xA8C00000u | ((static_cast<std::uint32_t>(imm7) & 0x7Fu) << 15) |
+       (static_cast<std::uint32_t>(rt2) << 10) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::b(Label label) { branchTo(0x14000000u, label, PatchKind::Imm26); }
+
+void Encoder::bl(Label label) { branchTo(0x94000000u, label, PatchKind::Imm26); }
+
+void Encoder::bCond(Cond cond, Label label) {
+  require(cond <= Al, "condition out of range");
+  branchTo(0x54000000u | static_cast<std::uint32_t>(cond), label, PatchKind::Imm19);
+}
+
+void Encoder::cbz(int rt, Label label) {
+  requireReg(rt);
+  branchTo(0xB4000000u | static_cast<std::uint32_t>(rt), label, PatchKind::Imm19);
+}
+
+void Encoder::cbnz(int rt, Label label) {
+  requireReg(rt);
+  branchTo(0xB5000000u | static_cast<std::uint32_t>(rt), label, PatchKind::Imm19);
+}
+
+void Encoder::ret() { emit(0xD65F03C0u); }
+
+void Encoder::svc(std::uint16_t imm) {
+  emit(0xD4000001u | (static_cast<std::uint32_t>(imm) << 5));
+}
+
+}  // namespace arm64

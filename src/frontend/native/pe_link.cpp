@@ -528,6 +528,8 @@ const char* dllForImport(const std::string& name) {
                                                          "Sleep",
                                                          "QueryPerformanceCounter",
                                                          "QueryPerformanceFrequency",
+                                                         "GetFileType",
+                                                         "WaitForMultipleObjects",
                                                          "GetProcessHeap",
                                                          "HeapAlloc",
                                                          "HeapFree",
@@ -552,14 +554,13 @@ const char* dllForImport(const std::string& name) {
                                                          "TlsGetValue",
                                                          "TlsSetValue"};
   static const std::unordered_set<std::string> ucrt = {
-      "_write", "_read", "_open", "_close", "_setmode", "malloc", "free",
-      "calloc", "realloc", "exit", "abort", "time", "strlen", "strcmp",
-      "strcpy", "strcat", "memcpy", "memset", "memmove", "printf", "fprintf",
-      "snprintf", "puts", "putchar", "getchar", "fopen", "fclose", "fread",
-      "fwrite", "fflush", "getenv", "atoi", "atof", "strtod", "strtol",
-      "qsort", "sqrt", "pow", "sin", "cos", "tan", "log", "exp", "floor",
-      "ceil", "round", "fabs", "rand", "srand", "system", "remove", "rename",
-      "perror"};
+      "_write",  "_read",   "_open",  "_close",  "_setmode", "_get_osfhandle", "malloc",   "free",
+      "calloc",  "realloc", "exit",   "abort",   "time",     "strlen",         "strcmp",   "strcpy",
+      "strcat",  "memcpy",  "memset", "memmove", "printf",   "fprintf",        "snprintf", "puts",
+      "putchar", "getchar", "fopen",  "fclose",  "fread",    "fwrite",         "fflush",   "getenv",
+      "atoi",    "atof",    "strtod", "strtol",  "qsort",    "sqrt",           "pow",      "sin",
+      "cos",     "tan",     "log",    "exp",     "floor",    "ceil",           "round",    "fabs",
+      "rand",    "srand",   "system", "remove",  "rename",   "perror"};
   // The UCRT does not export the legacy `__getmainargs`; the compatibility
   // `msvcrt.dll` does, and it parses the process command line the same way.
   static const std::unordered_set<std::string> msvcrt = {"__getmainargs"};

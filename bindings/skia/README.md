@@ -46,25 +46,36 @@ drawing text, measuring a text advance, and an image snapshot with pixel
 readback. `SkCanvas` is borrowed
 from its `SkSurface`; `SkSurface` and `SkImage` are refcounted (`unref`).
 `SkRect` is a value type allocated once by the bridge so it can cross as an
-opaque handle; `SkPaint` and `SkFont` have public constructors.
+opaque handle; `SkPaint` and `SkFont` have public constructors. A
+default-constructed `SkFont` has no typeface on modern Skia, so the facade's
+`Font` wrapper installs the platform default family once and shares it with
+`measureText`; without it a text command draws nothing.
 
 `std/internal/skia_ui.oskl` renders the `std.ui` commands (`rect`, `text`,
 `focus`, `image`, `clip`, `clipEnd`) and exposes `measure`, the same
 `SkFont::measureText` advance the renderer uses. It creates a `Paint` per
-command and a `Font` per text command, and closes both. Decoded images are
-cached by path across frames and released by `clearCache` when the window loop
-exits. The bundled Skia is built with the `png` codec; an external Skia must
-provide one for `ui.Image` to decode its source.
+command and a `Font` per text command, and closes both. `renderDamage` repaints
+one rectangle: it clears the region, clips to it and draws only the commands
+that touch it. Decoded images are cached by path across frames and released by
+`clearCache` when the window loop exits. The bundled Skia is built with the
+`png` codec; an external Skia must provide one for `ui.Image` to decode its
+source.
 `std/internal/skia_window.oskl` owns the SDL window, the streaming texture and
 the raster surface, and passes `skia_ui.measure` to `ui.layoutWith` so layout
-and drawing share one font metric; `std.ui.window` is its public wrapper.
+and drawing share one font metric. It keeps the previous display list, asks
+`ui.damage` for the changed rectangle, reads that rectangle back with
+`readPixelsRect` and uploads it with `SDL_UpdateTexture`'s rectangle overload;
+a frame with no damage is not presented, and `run` returns the number of frames
+it actually presented. `std.ui.window` is its public wrapper.
 
 ## Tests
 
 `tests/cxxbind/skia_test.oskl` clears a surface, draws a rectangle and a circle,
-and reads pixels back in bulk. `tests/cxxbind/skia_ui_test.oskl` builds a small
-`std.ui` tree, renders it, checks the window and button pixels, decodes
-`tests/cxxbind/pixel.png`, and proves a `Scroll` clips its child.
+checks that a text advance is positive and that `drawText` leaves dark pixels,
+and reads pixels back in bulk and in a rectangle. `tests/cxxbind/skia_ui_test.oskl`
+builds a small `std.ui` tree, renders it, checks the window and button pixels,
+decodes `tests/cxxbind/pixel.png`, proves a `Scroll` clips its child, and
+repaints one checkbox's damage while the other keeps its pixels.
 `tests/cxxbind/skia_window_test.oskl` drives the full `std.ui.window` loop
 through SDL3's dummy video driver. All three run on the VM and the hosted AOT
 binary when CMake finds Skia, either from the bundled vcpkg target or from a
