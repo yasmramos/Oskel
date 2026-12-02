@@ -1099,6 +1099,20 @@ corpus are clean.
   structural on all hosts (`testFunctionStarts` decodes the table and checks
   the `LC_DYSYMTAB` shift); `oskel.build_hosted_own_macos` runs on
   `macos-15-intel` and only checks the `file` type on the arm64 runner.
+- The macOS compact unwind table (PHASE 10.3e) travels object-to-linker in two
+  forms: `oskel build --emit-object` writes `__LD,__compact_unwind` for the
+  bodies a `RBP_FRAME` encoding describes exactly (`push rbp; mov rbp, rsp[;
+  sub rsp, N]` with no callee-saved pushes; the root chunk and helpers that
+  save registers are left out rather than described wrongly), and `oskelld`
+  reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level index
+  with a sentinel and one regular second-level page). Each entry's
+  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. A
+  fixed-width Mach-O name field need not be NUL-terminated (`__compact_unwind`
+  is exactly 16 bytes), so the linker reads section names with a bounded
+  `fixedString` -- `Reader::string` overran into the segname and the section
+  was never recognised. `testMachOCompactUnwind` and `testUnwindInfo` parse
+  both sections on every host, and `build_hosted_own_macos` checks `otool -l`
+  and, when present, `unwinddump`. `-r` does not carry `__compact_unwind` yet.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

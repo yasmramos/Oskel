@@ -369,8 +369,20 @@ a section is a closed item.
     `__TEXT`'s file size bound the executable segment, and the flags are
     `CS_EXECSEG_MAIN_BINARY` (`1`) because this image *is* the main binary. An
     independent parser confirms them on a real image (`execSegLimit` equal to
-    the `__TEXT` `filesize`, flags `1`). Still open here: ARM64, which needs its
-    own slice before any of this can be exercised on an Apple Silicon host.
+    the `__TEXT` `filesize`, flags `1`). The compact unwind table (PHASE 10.3e)
+    is emitted too: `oskel build --emit-object` writes `__LD,__compact_unwind`
+    for the bodies a `RBP_FRAME` encoding describes exactly (`push rbp; mov
+    rbp, rsp[; sub rsp, N]` with no callee-saved pushes; the root chunk and
+    helpers that save registers are left out rather than described wrongly),
+    and `oskelld` reads it and synthesises `__TEXT,__unwind_info` (version 1, a
+    two-level index with a sentinel and one regular second-level page).
+    `testMachOCompactUnwind` and `testUnwindInfo` parse both sections on every
+    host, and `build_hosted_own_macos` checks the image with `otool -l` and,
+    when present, `unwinddump`. A fixed-width Mach-O name field need not be
+    NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
+    reads section names with a bounded `fixedString`. Still open here: ARM64,
+    which needs its own slice before any of this can be exercised on an Apple
+    Silicon host.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
