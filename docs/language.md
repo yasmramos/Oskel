@@ -3303,6 +3303,51 @@ Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
 `memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
 pins that the VM and the hosted image read and write the same slot.
 
+### 12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`
+
+An `extern "C"` block names its symbols at compile time, so the AOT backend can
+resolve them as link-time relocations. A program that only learns the library
+or the symbol at run time needs the loader instead: `dlopen` opens a shared
+library, `dlsym` resolves a symbol in it, and `cfn` turns the address into an
+ordinary function value.
+
+| Function | Description |
+| --- | --- |
+| `dlopen(path)` | Opens a shared library and returns an opaque `ptr` handle. `dlopen()`/`dlopen(nil)` is C's `dlopen(NULL)`: the running process, whose symbols are the ones an `extern "C"` declaration resolves against. |
+| `dlsym(handle, name)` | Resolves `name` in `handle` and returns its address as a `ptr`. |
+| `cfn(address, signature, name?)` | Binds the address as a callable, using the C prototype in `signature`. `name` only labels the value in errors and `repr`. |
+
+```oskel
+let libm = dlopen("libm.so.6");
+let cos = cfn(dlsym(libm, "cos"), "double(double)", "cos");
+print(cos(0.0));                                   // 1
+
+// The process's own symbols need no library name.
+let strlen = cfn(dlsym(dlopen(nil), "strlen"), "size_t(cstring)", "strlen");
+print(strlen("hello"));                            // 5
+```
+
+`signature` is the same prototype the compiler reads from a declaration, with
+the scalar vocabulary only: `int`, `int8`/`16`/`32`/`64`, `uint`/`uint8`/
+`16`/`32`/`64`, `size_t`, `bool`, `float`, `double`, `ptr`, `cstring` and
+`string`. A trailing `...` declares a C variadic, `"(int)"` is a function that
+returns nothing, and `"int(void)"` is C's "no parameters". A struct or a
+callback has no layout in a bare name, so it stays in an `extern "C"` block;
+the error says so.
+
+The signature is checked by `ffi::validateSignature` before the address is
+bound, and the call goes through the same thunks a declared symbol uses, so a
+dynamic call is not a second, weaker ABI. Every failure is a runtime error
+naming the library or the symbol — a missing library, a missing symbol, a
+malformed signature, a null address — which `pcall` can recover from.
+
+Two limits are deliberate. A library is never unloaded: a bound function keeps
+the code mapped for the life of the process, and there is no `dlclose`. And
+dynamic FFI is a development-engine feature: `oskel build` rejects `dlopen`,
+`dlsym` and `cfn` on every target with a message pointing at `extern "C"`,
+because a native image has no loader — its C symbols are resolved by the linker.
+`tests/90_dyn_ffi.oskl` covers the calls and every rejection.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON

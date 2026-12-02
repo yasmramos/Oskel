@@ -87,7 +87,13 @@ endif()
 # names are explicit unsupported stubs there until 15.2c, but the name still
 # exists in both registries. The list is kept so a future divergence has a
 # documented place instead of a silent gap.
-set(vm_only "")
+#
+# The dynamic-FFI builtins are VM-only by design (BACKLOG §6 item 44): they ask
+# the host for a loader at run time, and a native image resolves its C symbols
+# at link time instead. `lower.cpp` and `wasm.cpp` reject the three names by
+# name, so `oskel build` fails with a message pointing at `extern "C"` rather
+# than the generic "read but never assigned".
+set(vm_only dlopen dlsym cfn)
 set(aot_only "")
 
 set(problems "")
@@ -100,7 +106,7 @@ foreach(name IN LISTS vm_builtins)
       list(APPEND problems
         "builtin '${name}' is registered in the VM but never seeded in AOT\n"
         "    seed it in src/frontend/native/lower.cpp, or add it to `vm_only`\n"
-        "    here and to BACKLOG §6 item 41 with the reason it cannot be")
+        "    here and to BACKLOG §6 item 44 with the reason it cannot be")
     endif()
   endif()
 endforeach()
@@ -129,7 +135,7 @@ foreach(name IN LISTS vm_only)
   if(NOT a EQUAL -1)
     list(APPEND problems
       "exception '${name}' is listed as VM-only but AOT seeds it now\n"
-      "    remove it from `vm_only` and from BACKLOG §6 item 41")
+      "    remove it from `vm_only` and from BACKLOG §6 item 44")
   endif()
 endforeach()
 
@@ -146,4 +152,4 @@ endif()
 
 message(STATUS
   "builtin parity: ${vm_count} in the VM, ${aot_count} in AOT, "
-  "${vm_only_count} documented VM-only (BACKLOG §6 item 41)")
+  "${vm_only_count} documented VM-only (BACKLOG §6 item 44)")

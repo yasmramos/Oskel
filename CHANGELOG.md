@@ -11,6 +11,23 @@ may change between minor versions.
 
 ### Added
 
+- **Dynamic FFI: `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10).** A program
+  can now bind a C symbol it only learns at run time. `dlopen(path)` opens a
+  shared library and returns an opaque `ptr` handle (`dlopen()`/`dlopen(nil)` is
+  C's `dlopen(NULL)`, the running process); `dlsym(handle, name)` resolves a
+  symbol in it; and `cfn(address, "ret(params)", name?)` turns the address into
+  an ordinary function value. The signature is the C prototype the compiler
+  reads from an `extern "C"` declaration (`"double(double,double)"`, a trailing
+  `...`, `"(int)"` for a `void` return, `"int(void)"` for no parameters), so a
+  dynamic call is checked by `ffi::validateSignature` and marshalled by the same
+  thunks a declared symbol uses instead of a second, weaker ABI. A missing
+  library, a missing symbol, a malformed signature and a null address are
+  runtime errors carrying the loader's own message, so `pcall` can recover. The
+  loader lives behind two new `Platform` hooks (`openLibrary`,
+  `lookupInLibrary`), and `oskel build` rejects the three builtins on every
+  target with a message pointing at `extern "C"`, because a native image
+  resolves its C symbols at link time. `tests/90_dyn_ffi.oskl` covers the calls,
+  the variadic tail and every rejection.
 - **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
   gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
   64-entry handle table and returns a 1-based `int` id, exactly like the VM's
@@ -38,22 +55,6 @@ may change between minor versions.
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
 
->>>>>>> 058c14be4cb6947c195eb3b62f190581012f7352
-- **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
-  lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
-  object, `-r` keeps the locals ahead of the extdefs, and the executable
-  rebuilds the ULEB128 start table and the `LC_DYSYMTAB` local/extdef/undef
-  ranges from them. The table cannot live in the object: its `__text` `addr` is
-  0, so the first function's delta would be 0, which is the terminator.
-  `link_macho_test`'s `testFunctionStarts` decodes the table and checks the
-  `LC_DYSYMTAB` shift; `oskelld` end to end emits three starts for a
-  one-function program (the chunk, the function and the `main` wrapper).
-- **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
-  integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
-  Python, Node and Lua, so the suite measures the cost of the loop itself
-  rather than a call or an allocation. It is the one row where the JIT beats
-  the freestanding image (13.9 ms against 173.8 ms), which
-  `docs/BACKLOG.md` §6 item 42 records.
 
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs

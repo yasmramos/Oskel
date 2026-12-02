@@ -15440,6 +15440,20 @@ void Lowering::planGlobals() {
       assign(wasmNameOf(*proto, instr.b));
     }
   }
+  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
+  // WebAssembly module's only imports are the fixed host surface. Naming the
+  // builtin keeps the failure apart from a typo, and a program that assigns the
+  // name itself (`fn dlopen()`) has a slot by now and keeps the ordinary path.
+  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    if (globalSlot.find(name) != globalSlot.end()) continue;
+    for (const Bytecode* proto : protos) {
+      for (const Instruction& instr : proto->code) {
+        if (instr.op != OpCode::GETGLOBAL) continue;
+        if (wasmNameOf(*proto, instr.b) != name) continue;
+        throw LoweringError(dynamicFfiRefusal(name));
+      }
+    }
+  }
   for (const Bytecode* proto : protos) {
     for (const Instruction& instr : proto->code) {
       if (instr.op != OpCode::GETGLOBAL) continue;

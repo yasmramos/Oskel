@@ -1,0 +1,111 @@
+// Dynamic FFI (BACKLOG §20 item 10): `dlopen`, `dlsym` and `cfn` bind a C
+// function at run time, with no `extern "C"` declaration and no link step.
+//
+// `dlopen(nil)` is C's `dlopen(NULL)`: the running process, whose symbols are
+// the same set an `extern "C"` declaration resolves against. `dlsym` returns
+// the address as a `ptr`, and `cfn(address, "ret(params)")` turns it into an
+// ordinary Oskel function. The signature is the prototype the compiler reads
+// from a declaration, so the call is validated and marshalled by the same code:
+// a dynamic call is not a second, weaker ABI.
+
+fn libmName(): string {
+  if (platform() == "windows") { return "msvcrt.dll"; }
+  if (platform() == "macos") { return "libm.dylib"; }
+  return "libm.so.6";
+}
+
+// The process handle and the two handle types.
+let self = dlopen(nil);
+assertEq(type(self), "ptr");
+assertEq(type(dlsym(self, "strlen")), "ptr");
+
+// A bound function is a function value: `type` says so and a call goes through
+// the ordinary call path.
+let strlen = cfn(dlsym(self, "strlen"), "size_t(cstring)", "strlen");
+assertEq(type(strlen), "function");
+assertEq(strlen("hello"), 5);
+assertEq(strlen(""), 0);
+
+// An integer parameter and return, in the width the declaration names.
+let abs = cfn(dlsym(self, "abs"), "int(int)", "abs");
+assertEq(abs(-7), 7);
+assertEq(abs(7), 7);
+
+// A floating-point signature: `double` travels in an SSE register and comes
+// back in `xmm0`.
+let cos = cfn(dlsym(self, "cos"), "double(double)", "cos");
+assertEq(cos(0.0), 1.0);
+
+// A signature with no return type is a C `void` function, and `"int(void)"` is
+// C's "no parameters". `free(NULL)` is a no-op, so the call proves the `void`
+// return without touching memory.
+let free = cfn(dlsym(self, "free"), "(ptr)", "free");
+free(intToPtr(0));
+
+// A C variadic takes the same trailing `...` a declaration does; the tail goes
+// through the descriptor stub, with the default argument promotions.
+let snprintf = cfn(dlsym(self, "snprintf"), "int(cstring,size_t,cstring,...)", "snprintf");
+let buffer = cstring("                                                                                                    ");
+assertEq(snprintf(buffer, 101, "%s-%d-%.1f", "id", 7, 2.5), 8);
+assertEq(cstr(buffer), "id-7-2.5");
+
+// A library that is not the process itself. `libm` ships with every hosted
+// engine, and `platform()` says which spelling to ask for.
+let libm = dlopen(libmName());
+let libCos = cfn(dlsym(libm, "cos"), "double(double)", "cos");
+assertEq(libCos(0.0), 1.0);
+
+// Every failure is a runtime error naming what failed, so `pcall` can recover
+// and a program never calls through a null address.
+let noSymbol = pcall(() => dlsym(self, "oskel_no_such_symbol"));
+assertEq(noSymbol.ok, false);
+assertEq(noSymbol.error.message.contains("cannot resolve 'oskel_no_such_symbol'"), true);
+
+let noLibrary = pcall(() => dlopen("/nonexistent/liboskel.so"));
+assertEq(noLibrary.ok, false);
+assertEq(noLibrary.error.message.contains("cannot open '/nonexistent/liboskel.so'"), true);
+
+// A handle is a `ptr`; a string is not one.
+let notAHandle = pcall(() => dlsym("strlen", "strlen"));
+assertEq(notAHandle.ok, false);
+assertEq(notAHandle.error.message.contains("expects a pointer handle"), true);
+
+// The signature is checked before the address is bound, so a typo cannot
+// produce a call with the wrong argument classes.
+let noParen = pcall(() => cfn(dlsym(self, "strlen"), "size_t"));
+assertEq(noParen.ok, false);
+assertEq(noParen.error.message.contains("is not valid"), true);
+
+let badReturn = pcall(() => cfn(dlsym(self, "strlen"), "bogus(cstring)"));
+assertEq(badReturn.ok, false);
+assertEq(badReturn.error.message.contains("is not an FFI scalar"), true);
+
+let badParam = pcall(() => cfn(dlsym(self, "strlen"), "size_t(Point)"));
+assertEq(badParam.ok, false);
+assertEq(badParam.error.message.contains("is not an FFI scalar"), true);
+
+// A struct or a callback needs a declaration the compiler can resolve: there is
+// no layout to build from a bare name, and the message says where to put it.
+let structReturn = pcall(() => cfn(dlsym(self, "strlen"), "Point(int)"));
+assertEq(structReturn.ok, false);
+assertEq(structReturn.error.message.contains("extern \"C\""), true);
+
+let callbackParam = pcall(() => cfn(dlsym(self, "strlen"), "int(fn(int):int)"));
+assertEq(callbackParam.ok, false);
+assertEq(callbackParam.error.message.contains("nested"), true);
+
+let variadicNotLast = pcall(() => cfn(dlsym(self, "strlen"), "int(int,...,int)"));
+assertEq(variadicNotLast.ok, false);
+assertEq(variadicNotLast.error.message.contains("'...' must be the last parameter"), true);
+
+let emptyParam = pcall(() => cfn(dlsym(self, "strlen"), "int(int,)"));
+assertEq(emptyParam.ok, false);
+assertEq(emptyParam.error.message.contains("is empty"), true);
+
+// The ABI check is separate from the grammar: `kMaxExternArgs` register-sized
+// values is the most a fixed signature may pass.
+let tooMany = pcall(() => cfn(dlsym(self, "strlen"), "int(int,int,int,int,int,int,int,int,int)"));
+assertEq(tooMany.ok, false);
+assertEq(tooMany.error.message.contains("at most"), true);
+
+print("dynamic ffi ok");
