@@ -1,0 +1,8 @@
+// Resource script for the Oskel executables on Windows.
+//
+// CMake configures this file into the build directory with an absolute path to
+// `assets/oskel.ico`, because `rc.exe` and `windres` resolve an ICON filename
+// against the working directory rather than against the script's own directory.
+// Resource id 1 is the lowest id in the image, which is the icon Explorer, the
+// taskbar and a `.oskl` file association show.
+1 ICON "@OSKEL_ICON_PATH@"

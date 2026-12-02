@@ -434,7 +434,32 @@ may change between minor versions.
   callback) keep a separate 1000-level guard so they cannot overflow the host
   stack.
 
+- **The language has an icon, and every package ships it.** `assets/make-icons.py`
+  (standard library only) renders one piece of geometry -- a white ring and an
+  amber dot on a deep-blue badge -- into the PNG set, the Windows `.ico`, the
+  macOS `.icns`, a vector mark and the editor's assets, and `--check` re-renders
+  them so a hand-edited file fails the new `icons` CTest on every runner. On
+  Windows, `packaging/windows/oskel.rc.in` embeds the `.ico` in all six
+  executables (resource id 1) and CMake installs it to `bin`, so Explorer, the
+  taskbar, the installer wizard, the uninstall entry and the `.oskl`
+  association all show the mark. On Linux the `.deb` and `.rpm` install
+  `oskel.png` and `text-x-oskel.png` at seven sizes under the hicolor theme plus
+  `packaging/linux/oskel.xml`, which gives `.oskl` the `text/x-oskel` type (the
+  `.deb` carries the `update-mime-database`/`gtk-update-icon-cache` triggers so
+  a hand-built package refreshes both caches). macOS ships the `.icns` beside
+  the standard library in the `.pkg` and the `.dmg`. The VS Code extension gains
+  the marketplace icon, the language icon and a file icon theme, so a `.oskl`
+  file carries the mark in the explorer. The setup wizard, the Start-menu
+  entries, the uninstaller and `Software\Classes\Oskel.Source\DefaultIcon` now
+  name the installed `bin\oskel.ico` instead of `oskel.exe,0` -- an executable
+  that carried no icon resource, so Windows drew the generic application icon.
+
 ### Fixed
+
+- **The `tui_editor` example no longer calls the language Jolt.** Two comments
+  in `examples/tui_editor.oskl` still used the old name, so a reader of the
+  example saw a language that does not exist; `grep -ri jolt` now finds nothing
+  in the tree.
 
 - **An unknown type name names the imports that should have provided it.** The
   parse-time annotation check runs before an `import` is resolved, so a type
