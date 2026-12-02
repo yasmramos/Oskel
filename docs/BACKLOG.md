@@ -98,8 +98,8 @@ a section is a closed item.
     shape) while the comment can be read as iterating the literal's entries.
     Clarify the comment.
 
-16. **[P3]** `compileReplEntry` does not handle a comment-only entry (empty
-    block, emits `HALT`); add a test.
+16. **[P3] [done]** `compileReplEntry` handles a comment-only entry (empty
+    block, emits `HALT`); `repl_test`'s `testCommentOnlyEntry` pins it.
 
 17. **[P3]** `compileExpression` (REPL) does not handle an entry that is a
     `let`/`fn`; the statement/expression split relies on the heuristic
