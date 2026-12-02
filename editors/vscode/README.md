@@ -133,7 +133,7 @@ Extension Development Host.
 npm install -g @vscode/vsce
 cd editors/vscode
 vsce package
-code --install-extension oskel-0.4.0.vsix
+code --install-extension oskel-0.5.0.vsix
 ```
 
 ## Files
