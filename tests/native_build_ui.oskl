@@ -418,6 +418,46 @@ assertEq(ui.deleteFocused(form), true);
 assertEq(field.value, "");
 assertEq(typed, "");
 
+// A press places the caret and a drag extends the selection from it. The
+// pointer may leave the field while the drag continues.
+let mouseField = ui.TextField("abcd", "", (value: any) => nil);
+let mouseForm = ui.Window("Mouse", 160, 30, ui.Column(0, [mouseField]));
+ui.layout(mouseForm, 160, 30);
+assertEq(ui.pointerDown(mouseForm, 22, 10), true);
+assertEq(mouseField.caret, 1);
+assert(!mouseField.hasSelection());
+assertEq(ui.pointerDrag(mouseForm, 40, 10), true);
+assertEq(mouseField.caret, 3);
+assertEq(mouseField.selectedText(), "bc");
+assertEq(ui.pointerUp(mouseForm, 40, 10), false);
+assertEq(mouseField.selectedText(), "bc");
+ui.layout(mouseForm, 160, 30);
+let mouseCommands = ui.commands(mouseForm);
+assertEq(mouseCommands[2].kind, "rect");
+assertEq(mouseCommands[2].color, 0xFFDBEAFE);
+assert(mouseCommands[2].w > 0);
+assertEq(mouseCommands[3].text, "abcd");
+
+assertEq(ui.pointerDown(mouseForm, 40, 10), true);
+assertEq(mouseField.caret, 3);
+assert(!mouseField.hasSelection());
+assertEq(ui.pointerDrag(mouseForm, 15, 10), true);
+assertEq(mouseField.caret, 0);
+assertEq(mouseField.selectedText(), "abc");
+assertEq(ui.pointerUp(mouseForm, 15, 10), false);
+
+assertEq(ui.pointerDown(mouseForm, 22, 10), true);
+assertEq(ui.pointerDrag(mouseForm, 500, 10), true);
+assertEq(mouseField.caret, 4);
+assertEq(mouseField.selectedText(), "bcd");
+assertEq(ui.pointerUp(mouseForm, 500, 10), false);
+assertEq(mouseField.selectedText(), "bcd");
+
+assertEq(ui.pointerDown(mouseForm, 22, 10), true);
+assertEq(ui.pointerCancel(mouseForm), true);
+assert(!mouseField.dragging);
+assertEq(ui.pointerDrag(mouseForm, 40, 10), false);
+
 // An empty field shows the placeholder, and a click focuses it.
 var placeholderField = ui.TextField("", "Name", (value: any) => nil);
 let placeholderForm = ui.Window("Placeholder", 160, 30,
