@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: text helpers.
 //
 // Imported as `import std.strings;` (qualified: `std.strings.truncate`),
@@ -27,13 +26,13 @@
 // space, for example) are ordinary characters, as they are for `trim()`.
 
 // True when `c` is one of the ASCII whitespace characters.
-fn _isSpace(c) {
+fn _isSpace(c: string): bool {
   return c == " " || c == "\t" || c == "\n" || c == "\r"
     || c == "\u000B" || c == "\u000C";
 }
 
 // True when `needle` occurs in `haystack`. The empty needle occurs everywhere.
-fn _contains(haystack, needle) {
+fn _contains(haystack: string, needle: string): bool {
   let n = len(needle);
   if (n == 0) {
     return true;
@@ -55,7 +54,7 @@ fn _contains(haystack, needle) {
 //   words("  a  bb\tccc ") -> ["a", "bb", "ccc"]
 //   words("   ")           -> []
 @MustUse
-fn words(s) {
+fn words(s: string): array {
   var out = [];
   var i = 0;
   let n = len(s);
@@ -80,7 +79,7 @@ fn words(s) {
 //   isBlank(" \t\n") -> true
 //   isBlank(" a ")   -> false
 @MustUse
-fn isBlank(s) {
+fn isBlank(s: string): bool {
   for c in s {
     if (!_isSpace(c)) {
       return false;
@@ -97,7 +96,7 @@ fn isBlank(s) {
 //   countOf("banana", "an") -> 2
 //   countOf("aaaa", "aa")   -> 2
 @MustUse
-fn countOf(s, needle) {
+fn countOf(s: string, needle: string): int {
   let n = len(needle);
   if (n == 0) {
     return 0;
@@ -121,7 +120,7 @@ fn countOf(s, needle) {
 //   indexOfAll("banana", "an") -> [1, 3]
 //   indexOfAll("aaaa", "aa")   -> [0, 2]
 @MustUse
-fn indexOfAll(s, needle) {
+fn indexOfAll(s: string, needle: string): array {
   var out = [];
   let n = len(needle);
   if (n == 0) {
@@ -145,7 +144,7 @@ fn indexOfAll(s, needle) {
 //   containsAll("abc", ["a", "c"]) -> true
 //   containsAll("abc", ["a", "z"]) -> false
 @MustUse
-fn containsAll(s, needles) {
+fn containsAll(s: string, needles: array): bool {
   for needle in needles {
     if (!_contains(s, needle)) {
       return false;
@@ -156,7 +155,7 @@ fn containsAll(s, needles) {
 
 // True when the string contains at least one needle. False for an empty array.
 @MustUse
-fn containsAny(s, needles) {
+fn containsAny(s: string, needles: array): bool {
   for needle in needles {
     if (_contains(s, needle)) {
       return true;
@@ -175,7 +174,7 @@ fn containsAny(s, needles) {
 //   padBoth("ab", 5, " ") -> " ab  "
 //   padBoth("ab", 6, "-=") -> "-=ab-="
 @MustUse
-fn padBoth(s, width, fill) {
+fn padBoth(s: string, width: int, fill: string): string {
   if (fill == "") {
     panic("padBoth fill must not be empty");
   }
@@ -210,7 +209,7 @@ fn padBoth(s, width, fill) {
 //   truncate("abcdef", 2, "...") -> ".."
 //   truncate("abcdef", 6, "...") -> "abcdef"
 @MustUse
-fn truncate(s, width, ellipsis) {
+fn truncate(s: string, width: int, ellipsis: string): string {
   if (width < 0) {
     panic("truncate width must not be negative");
   }
