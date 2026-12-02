@@ -3024,8 +3024,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movFromMem(X64Reg::R10, X64Reg::R11, 8);
         storeValue(cg, instr.a, X64Reg::R8, X64Reg::R10);
         cg.addImm32(X64Reg::R9, 1);
-        cg.movImmToMem(kFileBase, slotOffset(instr.c),
-                       static_cast<std::int64_t>(AotTag::Int));
+        cg.movImmToMem(kFileBase, slotOffset(instr.c), static_cast<std::int64_t>(AotTag::Int));
         cg.movToMem(kFileBase, slotOffset(instr.c) + 8, X64Reg::R9);
         cg.movImmToMem(kFileBase, slotOffset(instr.e), static_cast<std::int64_t>(AotTag::Bool));
         cg.movImmToMem(kFileBase, slotOffset(instr.e) + 8, 0);
