@@ -1012,8 +1012,12 @@ corpus are clean.
   ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
   concatenated in name order into the `.rdata` and bounded by the
   linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
-  resolves; emitting the AOT's own `.pdata`/`.xdata` is still future container
-  work.
+  resolves. The AOT image itself carries a `.pdata`/`.xdata`:
+  `LoweredChunk::functions` records each lowered function's `.text` range,
+  frame size and prologue size, and `buildStaticPe` writes the
+  `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
+  the optional header's exception directory (index 3) at it. The runtime
+  helpers and the `main` wrapper are not recorded yet.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

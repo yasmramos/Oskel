@@ -61,6 +61,16 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **The Windows AOT image carries its own `.pdata`/`.xdata` (PHASE 10.3b.4b).**
+  `lowerToX64` records each lowered function's `.text` range, frame size and
+  prologue size in `LoweredChunk::functions`; `buildStaticPe` turns them into a
+  `.rdata` holding the `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s, and
+  points the optional header's exception directory (index 3) at it. Both
+  prologue shapes (`push rbp, rbx, r12-r15; mov rbp, rsp; sub rsp, N` for the
+  chunk, `push rbp; mov rbp, rsp; sub rsp, N` for a function) are encoded, so a
+  Windows stack walk can cross the Oskel frames. The runtime helpers and the
+  `main` wrapper are not recorded yet. `link_pe_test` pins the directory, the
+  `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes.
 - **The signature rule is now the default (PHASE 7h).** The language is
   migrating to a strongly typed model where `any` is the only dynamic type, and
   the first step is a signature rule: a `fn` or lambda whose parameter or return

@@ -290,8 +290,9 @@ a section is a closed item.
     the exception directory (index 3) points at the `.pdata` RVA and size, and a
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
     9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
-    concatenated in name order between `__xl_a` and `__xl_z`. Emitting the
-    AOT's own unwind data remains future container work. The macOS own linker
+    concatenated in name order between `__xl_a` and `__xl_z`. The AOT image
+    emits a `.pdata`/`.xdata` for the lowered chunk functions; the runtime
+    helpers and the `main` wrapper are a follow-up. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
