@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `join` is linear (BACKLOG §6 item 36): the AOT and WebAssembly bodies
 // appended each part with a fresh concatenation, so the accumulator was
 // reallocated and copied once per item. A 20 000-part join allocated ~2 GB and
@@ -14,7 +13,7 @@
 // `oskel.build_wasm_join_large` compare the binary and the module against it
 // byte for byte.
 
-fn buildParts(n) {
+fn buildParts(n: int): array {
   var parts = [];
   // One bound closure for the whole loop: `parts.push(i)` allocates a closure
   // per iteration (BACKLOG §6 item 35) and would make the join's own cost
@@ -28,7 +27,7 @@ fn buildParts(n) {
   return parts;
 }
 
-fn main() {
+fn main(): void {
   // 1. The size the benchmark uses: 20 000 parts of ~10 bytes each.
   var parts = buildParts(20000);
   var joined = parts.join(",");

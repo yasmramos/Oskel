@@ -1,9 +1,8 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.ui` is pure Oskel over the portable primitive surface: layout, display
 // list and hit testing must agree on the VM and under `oskel build`.
 import std.ui as ui;
 
-fn assertEq(actual, expected) {
+fn assertEq(actual: any, expected: any): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }
@@ -35,8 +34,8 @@ let component: ui.Component = root.child.children[1];
 assertEq(type(component), "Button");
 let base = ui.Component();
 assertEq(type(base), "Component");
-assertEq(base.measure(10, (text, size) => len(text) * size)[0], 0);
-base.place(1, 2, 10, 20, (text, size) => len(text) * size);
+assertEq(base.measure(10, (text: any, size: any) => len(text) * size)[0], 0);
+base.place(1, 2, 10, 20, (text: any, size: any) => len(text) * size);
 assertEq(base.x, 1);
 assertEq(base.y, 2);
 assertEq(base.w, 10);
@@ -112,7 +111,7 @@ assertEq(clicks, 1);
 // reports the new state to onChange.
 var checks = 0;
 var lastCheck = false;
-fn onCheck(value) {
+fn onCheck(value: bool): void {
   checks = checks + 1;
   lastCheck = value;
 }
@@ -158,7 +157,7 @@ assertEq(len(ui.commands(control)), 4);
 // A row places the next widget after the checkbox's measured width.
 let measuredCheck = ui.Window("Check row", 200, 30,
   ui.Row(0, [
-    ui.Checkbox("A", false, (checked) => nil),
+    ui.Checkbox("A", false, (checked: any) => nil),
     ui.Text("B", 10),
   ]));
 ui.layout(measuredCheck, 200, 30);
@@ -214,7 +213,7 @@ assertEq(barHit.label, "B");
 
 // A renderer-supplied measurer drives the row: the button starts after the
 // text's real advance, not after the fixed headless advance.
-fn wide(text, size): int {
+fn wide(text: string, size: int): int {
   return len(text) * size * 2;
 }
 let measured = ui.Window("Measured", 200, 60,
@@ -250,7 +249,7 @@ assertEq(ui.commands(tinted)[1].color, 0xFF00FF00);
 // Wrapped text breaks at word boundaries and keeps an explicit newline as a
 // hard break. The display list carries one text command per line.
 let wrapped = ui.Text("one two three", 10).withWrap();
-let wrappedSize = wrapped.measure(60, (text, size) => int(len(text) * size * 0.6));
+let wrappedSize = wrapped.measure(60, (text: any, size: any) => int(len(text) * size * 0.6));
 assertEq(wrappedSize[0], 42);
 assertEq(wrappedSize[1], 28);
 let wrapWindow = ui.Window("Wrap", 60, 80, wrapped);
@@ -290,7 +289,7 @@ assertEq(ui.commands(unwrapped)[1].text, "one two");
 // pointer press focuses the widget under the cursor.
 var focusClicks = 0;
 let focusButton = ui.Button("A", () => focusClicks = focusClicks + 1);
-let focusCheck = ui.Checkbox("B", false, (checked) => nil);
+let focusCheck = ui.Checkbox("B", false, (checked: any) => nil);
 let focusRoot = ui.Window("Focus", 120, 80,
   ui.Column(0, [focusButton, focusCheck]));
 ui.layout(focusRoot, 120, 80);
@@ -338,8 +337,8 @@ assertEq(ui.activateFocused(noFocus), false);
 // A TextField edits at its caret, reports each value and submits on Return.
 var typed = "";
 var submitted = "";
-let field = ui.TextField("ab", "Name", (value) => typed = value)
-  .withSubmit((value) => submitted = value);
+let field = ui.TextField("ab", "Name", (value: any) => typed = value)
+  .withSubmit((value: any) => submitted = value);
 let form = ui.Window("Form", 160, 30, ui.Column(0, [field]));
 ui.layout(form, 160, 30);
 assertEq(type(ui.focusNext(form)), "TextField");
@@ -420,7 +419,7 @@ assertEq(field.value, "");
 assertEq(typed, "");
 
 // An empty field shows the placeholder, and a click focuses it.
-var placeholderField = ui.TextField("", "Name", (value) => nil);
+var placeholderField = ui.TextField("", "Name", (value: any) => nil);
 let placeholderForm = ui.Window("Placeholder", 160, 30,
   ui.Column(0, [placeholderField]));
 ui.layout(placeholderForm, 160, 30);
@@ -436,7 +435,7 @@ assertEq(ui.commands(placeholderForm)[4].kind, "focus");
 // end, so the thumb is fully inside the widget at both limits.
 var slideCount = 0;
 var lastSlide = 0;
-fn onSlide(value) {
+fn onSlide(value: int): void {
   slideCount = slideCount + 1;
   lastSlide = value;
 }
@@ -445,8 +444,8 @@ let sliderRoot = ui.Window("Slider", 200, 24, slider);
 ui.layout(sliderRoot, 200, 24);
 assertEq(type(slider), "Slider");
 assertEq(slider.value, 50);
-assertEq(slider.measure(200, (text, size) => len(text) * size)[0], 160);
-assertEq(slider.measure(200, (text, size) => len(text) * size)[1], 24);
+assertEq(slider.measure(200, (text: any, size: any) => len(text) * size)[0], 160);
+assertEq(slider.measure(200, (text: any, size: any) => len(text) * size)[1], 24);
 let sliderCommands = ui.commands(slider);
 assertEq(len(sliderCommands), 3);
 assertEq(sliderCommands[0].kind, "rect");
@@ -522,7 +521,7 @@ assert(ui.pointerDown(steppedRoot, 146, 12));
 assertEq(stepped.value, 80);
 assertEq(ui.pointerUp(steppedRoot, 146, 12), false);
 
-let styledSlider = ui.Slider(0, 10, 5, (value) => nil)
+let styledSlider = ui.Slider(0, 10, 5, (value: any) => nil)
   .withStyle(0xFF111111, 0xFF222222, 0xFF333333);
 let styledSliderRoot = ui.Window("Styled slider", 200, 24, styledSlider);
 ui.layout(styledSliderRoot, 200, 24);
@@ -533,14 +532,14 @@ assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
 // A List selects a row with a click or the arrow keys and reports the index.
 var pickCount = 0;
 var lastPick = -1;
-fn onPick(index) {
+fn onPick(index: int): void {
   pickCount = pickCount + 1;
   lastPick = index;
 }
 
 var menuCount = 0;
 var lastMenu = -1;
-fn onMenu(index) {
+fn onMenu(index: int): void {
   menuCount = menuCount + 1;
   lastMenu = index;
 }
@@ -549,8 +548,8 @@ let listRoot = ui.Window("List", 160, 120, list);
 ui.layout(listRoot, 160, 120);
 assertEq(type(list), "List");
 assertEq(list.selected, 1);
-assertEq(list.measure(160, (text, size) => len(text) * size)[0], 160);
-assertEq(list.measure(160, (text, size) => len(text) * size)[1], 88);
+assertEq(list.measure(160, (text: any, size: any) => len(text) * size)[0], 160);
+assertEq(list.measure(160, (text: any, size: any) => len(text) * size)[1], 88);
 let listCommands = ui.commands(list);
 assertEq(len(listCommands), 5);
 assertEq(listCommands[0].kind, "rect");
@@ -655,7 +654,7 @@ let emptyList = ui.List([], -1, onPick);
 assertEq(emptyList.selected, -1);
 let emptyListRoot = ui.Window("Empty list", 160, 60, emptyList);
 ui.layout(emptyListRoot, 160, 60);
-assertEq(emptyList.measure(160, (text, size) => len(text) * size)[1], 16);
+assertEq(emptyList.measure(160, (text: any, size: any) => len(text) * size)[1], 16);
 assertEq(type(ui.focusNext(emptyListRoot)), "List");
 assertEq(ui.adjustFocused(emptyListRoot, 1), false);
 assertEq(ui.homeFocused(emptyListRoot), false);
@@ -665,12 +664,12 @@ assert(ui.pointerDown(emptyListRoot, 20, 20));
 assertEq(emptyList.selected, -1);
 assertEq(ui.pointerUp(emptyListRoot, 20, 20), false);
 
-let styledList = ui.List(["A", "B"], 0, (index) => nil).withRowHeight(32)
+let styledList = ui.List(["A", "B"], 0, (index: any) => nil).withRowHeight(32)
   .withSize(16)
   .withStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404, 0xFF050505);
 let styledListRoot = ui.Window("Styled list", 160, 100, styledList);
 ui.layout(styledListRoot, 160, 100);
-assertEq(styledList.measure(160, (text, size) => len(text) * size)[1], 80);
+assertEq(styledList.measure(160, (text: any, size: any) => len(text) * size)[1], 80);
 assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
@@ -748,12 +747,12 @@ assert(ui.pointerDown(emptyMenuRoot, 20, 20));
 assertEq(emptyMenu.selected, -1);
 assertEq(ui.pointerUp(emptyMenuRoot, 20, 20), false);
 
-let styledMenu = ui.Menu(["A", "B"], (index) => nil).withRowHeight(32)
+let styledMenu = ui.Menu(["A", "B"], (index: any) => nil).withRowHeight(32)
   .withSize(16)
   .withMenuStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404);
 let styledMenuRoot = ui.Window("Styled menu", 160, 100, styledMenu);
 ui.layout(styledMenuRoot, 160, 100);
-assertEq(styledMenu.measure(160, (text, size) => len(text) * size)[1], 80);
+assertEq(styledMenu.measure(160, (text: any, size: any) => len(text) * size)[1], 80);
 assertEq(styledMenu.select(0), true);
 assertEq(ui.commands(styledMenu)[0].color, 0xFF010101);
 assertEq(ui.commands(styledMenu)[1].color, 0xFF020202);

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.8.1: a mistyped field assignment on a class instance is a runtime
 // error.
 //
@@ -9,8 +8,8 @@
 
 class Counter {
   count: int;
-  fn init() { self.count = 0; }
-  fn bump() { self.count = self.count + 1; }
+  fn init(): void { self.count = 0; }
+  fn bump(): void { self.count = self.count + 1; }
 }
 
 // `cont` is one edit from `count`: it is not a declared field.
