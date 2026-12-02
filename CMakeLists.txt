@@ -3711,8 +3711,8 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # Pointer handles (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
-    # `storeByte`, `intToPtr`, `ptrToInt`, `free`) in linear memory. The error
-    # cases stay in the AOT fixture because `pcall` is VM-only.
+    # `storeByte`, `intToPtr`, `ptrToInt`, `free`) in linear memory. The happy
+    # paths live here; the error paths are pinned by `build_wasm_errors`.
     add_test(NAME oskel.build_wasm_pointers
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_pointers"
