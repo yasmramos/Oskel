@@ -124,10 +124,10 @@ A fifth standalone binary is `oskelp`, the project and package manager
 (`docs/oskelp.md`). Like `bindgen` it lives under `tools/` and links no engine
 code; it drives `oskel`/`oskelc` as child processes. It owns the manifest
 (`oskel.toml`), the lockfile, path-dependency resolution and the
-`new`/`build`/`run`/`check`/`test`/`bench` workflow. The compiler-side hooks are
-`OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`: `resolverFor` honours them so a
-package's `src/` is the module root and its materialised dependencies are
-reachable, and both engines resolve imports identically.
+`new`/`build`/`run`/`check`/`test`/`bench`/`metadata` workflow. The
+compiler-side hooks are `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`: `resolverFor`
+honours them so a package's `src/` is the module root and its materialised
+dependencies are reachable, and both engines resolve imports identically.
 
 A sixth binary is `oskelint`, the linter (`docs/oskelint.md`). It lives under
 `tools/` too, but unlike the other two it links `oskel_lib`: its first rule
@@ -3037,8 +3037,8 @@ rejections. See `docs/language.md` §4.8.1.
 - **Extended stdlib**: regex and networking.
 - **Package manager** (`oskelp`, the Cargo-style project layer): the MVP landed
   with `oskel.toml`, `oskel.lock`, path dependencies and
-  `new`/`init`/`build`/`run`/`check`/`test`/`bench`/`clean`/`tree`. The local
-  registry, `add`/`remove`/`update`/`publish`/`yank`/`outdated` and
+  `new`/`init`/`build`/`run`/`check`/`test`/`bench`/`metadata`/`clean`/`tree`.
+  The local registry, `add`/`remove`/`update`/`publish`/`yank`/`outdated` and
   multi-member workspaces landed; a network registry is still pending.
 - **Windows and macOS** (1.2+).
 - **Embedded VM** (`--embed-vm`): AOT binary + VM for plugins, hot reload.
