@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "native/codegen.h"
+#include "native/pe.h"
 #include "native/target.h"
 
 // Generates a relocatable object for the target's hosted link (PHASE 7f.4):
@@ -32,4 +33,5 @@ std::vector<std::uint8_t> buildRelocatableObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
     const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports);
+    const std::vector<ExportedSymbol>& exports,
+    const std::vector<FunctionUnwind>& functions = {});

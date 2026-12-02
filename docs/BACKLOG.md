@@ -294,7 +294,9 @@ a section is a closed item.
     emits a `.pdata`/`.xdata` for the lowered chunk functions and the `main`
     wrapper; the runtime helpers are a follow-up. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
-    libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
+    libSystem imports, `-r` combines Mach-O objects into a new `MH_OBJECT`, and
+    the image carries `LC_FUNCTION_STARTS` rebuilt from the local `__text`
+    `N_SECT` symbols with matching `LC_DYSYMTAB` ranges;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
     `SET_SEGMENT_AND_OFFSET_ULEB`, which is `SET_DYLIB_SPECIAL_IMM`; the low
     nibble of `0x70|segment` carries the segment index, so the correct byte for

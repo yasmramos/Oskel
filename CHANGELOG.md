@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
+  lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
+  object, `-r` keeps the locals ahead of the extdefs, and the executable
+  rebuilds the ULEB128 start table and the `LC_DYSYMTAB` local/extdef/undef
+  ranges from them. The table cannot live in the object: its `__text` `addr` is
+  0, so the first function's delta would be 0, which is the terminator.
+  `link_macho_test`'s `testFunctionStarts` decodes the table and checks the
+  `LC_DYSYMTAB` shift; `oskelld` end to end emits three starts for a
+  one-function program (the chunk, the function and the `main` wrapper).
+
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
   on both engines. The compiler resolves the parameter's fields and records
