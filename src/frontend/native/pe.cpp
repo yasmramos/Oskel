@@ -263,16 +263,18 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<
       codes.push_back(offset);
       codes.push_back(static_cast<std::uint8_t>((op & 0x0F) | ((info & 0x0F) << 4)));
     };
-    if (fn.frameSize <= 0x78) {
-      code(fn.prologueSize, 2, static_cast<std::uint8_t>(fn.frameSize / 8 - 1));
-    } else if (fn.frameSize <= 0x7FFF8) {
-      code(fn.prologueSize, 1, 0);
-      codes.push_back(static_cast<std::uint8_t>((fn.frameSize / 8) & 0xFF));
-      codes.push_back(static_cast<std::uint8_t>(((fn.frameSize / 8) >> 8) & 0xFF));
-    } else {
-      code(fn.prologueSize, 1, 1);
-      for (int i = 0; i < 4; ++i) {
-        codes.push_back(static_cast<std::uint8_t>((fn.frameSize >> (8 * i)) & 0xFF));
+    if (fn.frameSize != 0) {
+      if (fn.frameSize <= 0x78) {
+        code(fn.prologueSize, 2, static_cast<std::uint8_t>(fn.frameSize / 8 - 1));
+      } else if (fn.frameSize <= 0x7FFF8) {
+        code(fn.prologueSize, 1, 0);
+        codes.push_back(static_cast<std::uint8_t>((fn.frameSize / 8) & 0xFF));
+        codes.push_back(static_cast<std::uint8_t>(((fn.frameSize / 8) >> 8) & 0xFF));
+      } else {
+        code(fn.prologueSize, 1, 1);
+        for (int i = 0; i < 4; ++i) {
+          codes.push_back(static_cast<std::uint8_t>((fn.frameSize >> (8 * i)) & 0xFF));
+        }
       }
     }
     code(static_cast<std::uint8_t>(fn.root ? 9 : 4), 3, 0);  // mov rbp, rsp
