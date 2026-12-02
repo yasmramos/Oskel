@@ -2567,7 +2567,8 @@ the whole ELF/PE itself, and the hosted mode handed a relocatable object to the
 host C compiler. PHASE 10 replaces the second dependency with the project's own
 linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
 (inside `oskel_frontend`, so `oskelc` and `oskelld` carry no interpreter), and
-`src/oskelld.cpp` is the standalone entry point.
+`src/oskelld.cpp` is the standalone entry point. The consolidated reference is
+`docs/linker.md`.
 
 - **10.1 (done) — hosted x86-64 Linux.** `oskelld <object.o> -o <out>` and
   `oskel build --mode hosted --linker own` close the object `--emit-object`
@@ -2593,9 +2594,9 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `oskelc --linker own` and `oskelld` all call `linkHostedExecutable`, and
   `tests/build_hosted_own.cmake` compares their images byte for byte and against
   the VM. The output is deterministic (no timestamp, no build id).
-- `--linker own` is opt-in and x86-64 Linux only; `host` stays the default. A
-  change to the freestanding path must keep its bytes identical -- the linker
-  only runs in the hosted mode.
+- `--linker own` is opt-in and x86-64 only (Linux, Windows and macOS hosted);
+  `host` stays the default. A change to the freestanding path must keep its
+  bytes identical -- the linker only runs in the hosted mode.
 - **10.2 (done) — multiple objects and `ar` archives.** `linkHostedExecutable`
   takes a list of `LinkInput`s, concatenates every object's `.text`/`.rodata`
   (16-byte aligned), builds one cross-object symbol table and resolves a
@@ -2638,7 +2639,7 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `main(0, NULL)` and then `ExitProcess`. `--linker own` on Windows and
   `oskelld --target x86_64-windows-win64` share the path; `oskelc` stays in
   step because it links the same frontend.
-- **10.3b (in progress) — Windows relocatable COFF and libraries.**
+- **10.3b (done) — Windows relocatable COFF and libraries.**
   `linkRelocatableCoff` merges COFF objects into a new COFF object: defined
   symbols at their merged offsets, local symbols renamed uniquely, section
   symbols with their aux record, and section-symbol relocations retargeted to
@@ -2663,7 +2664,7 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   runtime helper that uses the shared `prologue`/`epilogue` are recorded too,
   and a helper with a different prologue is left out rather than described
   wrongly.
-- **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
+- **10.3d (done for x86-64) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
   into a non-PIE `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`,
@@ -2679,6 +2680,17 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `oskel.build_hosted_own_macos`
   runs on `macos-15-intel` (x86-64) and only checks the `file` type on the arm64
   runner.
+- **10.3e (done) — macOS compact unwind.** `oskel build --emit-object` writes
+  `__LD,__compact_unwind` for the bodies a `RBP_FRAME` encoding describes
+  exactly (`push rbp; mov rbp, rsp[; sub rsp, N]` with no callee-saved pushes;
+  the root chunk and helpers that save registers are left out rather than
+  described wrongly). Each entry's `functionAddress` is a local relocation to
+  its `oskel_fnN` symbol. `oskelld` reads it and synthesises
+  `__TEXT,__unwind_info` (version 1, a two-level index with a sentinel and one
+  regular second-level page). `testMachOCompactUnwind` and `testUnwindInfo`
+  parse both sections on every host; `oskel.build_hosted_own_macos` checks
+  `otool -l` and, when present, `unwinddump`. `-r` does not carry
+  `__compact_unwind` yet.
 - **The bind stream is dyld opcodes, not a byte blob.** `LC_DYLD_INFO_ONLY`'s
   bind stream is a sequence of `BIND_OPCODE_*` instructions, and
   `SET_SEGMENT_AND_OFFSET_ULEB` is `0x70` with the segment index in the low
