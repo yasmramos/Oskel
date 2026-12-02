@@ -2188,6 +2188,15 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.7: a `for-in` over an array walks it by index inline; the fixture
+    # also pins that every other iterable stays on the generic helper.
+    add_test(NAME oskel.build_binary_for_in
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_for_in"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_for_in.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.5: a signature that is all `int` takes its arguments in
     # registers and returns the payload in one; the fixture also pins the
     # functions that must stay on the generic path (`double`, `any`).

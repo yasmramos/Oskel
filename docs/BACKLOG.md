@@ -613,6 +613,11 @@ a section is a closed item.
     -- which only a body that keeps its locals and temporaries in registers
     removes. That needs a real liveness pass and spill around every `CALL`; it
     is the remaining work, not a peephole.
+    PHASE 14.7 removed the `for-in` helper call: an array iterable is walked by
+    index inline. With the loop nearly free, the append-and-sum benchmark is
+    now dominated by `push` itself -- 200k appends cost 10 ms against C's 1.7 ms
+    for the whole program, so ~50 ns per append. The next target is the method
+    dispatch: `xs.push(i)` resolves the name at run time on every call.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic

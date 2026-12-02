@@ -2988,16 +2988,68 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // (rcx, or null when the loop has no value variable); it returns the item
       // in rax:rdx, the flag in r8 and writes the value straight into the slot.
       loadValue(cg, instr.b, X64Reg::Rsi, X64Reg::Rdx);
-      cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.c));
-      if (instr.d >= 0) {
-        cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(instr.d));
-      } else {
-        cg.xorReg(X64Reg::Rcx, X64Reg::Rcx);
+      // PHASE 14.7: a `for-in` over an array walks it by index inline. The tag
+      // check is one compare per turn and removes the helper call; anything
+      // else -- another tag, a `for k, v` over an array, or a cursor that is
+      // neither nil nor an int -- takes the generic path and its diagnostics.
+      {
+        CodeGen::Label generic = cg.newLabel();
+        CodeGen::Label zeroIndex = cg.newLabel();
+        CodeGen::Label haveIndex = cg.newLabel();
+        CodeGen::Label exhausted = cg.newLabel();
+        CodeGen::Label finish = cg.newLabel();
+        cg.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(AotTag::Array));
+        cg.jcc(Jcc::Ne, generic);
+        if (instr.d >= 0) cg.jmp(generic);  // only a map fills the value slot
+        cg.movFromMem(X64Reg::R8, kFileBase, slotOffset(instr.c));
+        cg.movFromMem(X64Reg::R9, kFileBase, slotOffset(instr.c) + 8);
+        cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Nil));
+        cg.jcc(Jcc::Eq, zeroIndex);
+        cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Int));
+        cg.jcc(Jcc::Ne, generic);
+        cg.jmp(haveIndex);
+        cg.bind(zeroIndex);
+        cg.xorReg(X64Reg::R9, X64Reg::R9);
+        cg.bind(haveIndex);
+        // rdx is the `AotArray` and r9 the index: `[rdx]` is the length and
+        // `[rdx + 16]` the items block of 16-byte `AotValue`s.
+        cg.movFromMem(X64Reg::R10, X64Reg::Rdx, 0);
+        cg.cmpReg(X64Reg::R9, X64Reg::R10);
+        cg.jcc(Jcc::Ge, exhausted);
+        cg.movFromMem(X64Reg::R11, X64Reg::Rdx, 16);
+        cg.movReg(X64Reg::R8, X64Reg::R9);
+        cg.shlImm8(X64Reg::R8, 4);
+        cg.addReg(X64Reg::R11, X64Reg::R8);
+        cg.movFromMem(X64Reg::R8, X64Reg::R11, 0);
+        cg.movFromMem(X64Reg::R10, X64Reg::R11, 8);
+        storeValue(cg, instr.a, X64Reg::R8, X64Reg::R10);
+        cg.addImm32(X64Reg::R9, 1);
+        cg.movImmToMem(kFileBase, slotOffset(instr.c),
+                       static_cast<std::int64_t>(AotTag::Int));
+        cg.movToMem(kFileBase, slotOffset(instr.c) + 8, X64Reg::R9);
+        cg.movImmToMem(kFileBase, slotOffset(instr.e), static_cast<std::int64_t>(AotTag::Bool));
+        cg.movImmToMem(kFileBase, slotOffset(instr.e) + 8, 0);
+        cg.jmp(finish);
+        cg.bind(exhausted);
+        cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+        cg.movImm(X64Reg::Rdx, 0);
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        cg.movImmToMem(kFileBase, slotOffset(instr.e), static_cast<std::int64_t>(AotTag::Bool));
+        cg.movImmToMem(kFileBase, slotOffset(instr.e) + 8, 1);
+        cg.jmp(finish);
+        cg.bind(generic);
+        cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.c));
+        if (instr.d >= 0) {
+          cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(instr.d));
+        } else {
+          cg.xorReg(X64Reg::Rcx, X64Reg::Rcx);
+        }
+        cg.callLabel(rt.iterNext);
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        cg.movImmToMem(kFileBase, slotOffset(instr.e), static_cast<std::int64_t>(AotTag::Bool));
+        cg.movToMem(kFileBase, slotOffset(instr.e) + 8, X64Reg::R8);
+        cg.bind(finish);
       }
-      cg.callLabel(rt.iterNext);
-      storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
-      cg.movImmToMem(kFileBase, slotOffset(instr.e), static_cast<std::int64_t>(AotTag::Bool));
-      cg.movToMem(kFileBase, slotOffset(instr.e) + 8, X64Reg::R8);
       break;
     }
   }

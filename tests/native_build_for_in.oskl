@@ -1,0 +1,75 @@
+// PHASE 14.7: a `for-in` over an array is lowered to an index walk inline; the
+// tag check per turn keeps every other iterable on the generic helper. This
+// fixture pins both halves, so the fast path cannot drift from the VM.
+
+// An empty array never enters the body.
+var empty = [];
+var seen = 0;
+for x in empty {
+  seen = seen + 1;
+}
+print("empty ${seen}");
+
+// One item, and an array holding nil: the nil item must not end the loop.
+var one = [7];
+for x in one {
+  print("one ${x}");
+}
+var holes = [1, nil, 3];
+var holesSeen = 0;
+for x in holes {
+  holesSeen = holesSeen + 1;
+  print("hole ${type(x)}");
+}
+print("holes ${holesSeen}");
+
+// The index walk must read the live length, not a snapshot.
+var growing = [1, 2];
+var grown = 0;
+for x in growing {
+  grown = grown + 1;
+  if (grown < 4) { growing.push(grown); }
+}
+print("growing ${grown} ${len(growing)}");
+
+// Nested loops over the same array: each cursor is independent.
+var pair = 0;
+for a in [1, 2] {
+  for b in [10, 20] {
+    pair = pair + a * b;
+  }
+}
+print("pair ${pair}");
+
+// The generic path still serves every other iterable.
+var total = 0;
+for c in "abc" {
+  total = total + 1;
+}
+for r in 1..4 {
+  total = total + r;
+}
+var m = {"a": 1, "b": 2};
+for k in m {
+  total = total + m[k];
+}
+for k, v in m {
+  total = total + v;
+}
+print("generic ${total}");
+
+// A mixed list of arrays and maps keeps each one on its own path.
+var lists = [[1, 2], {"x": 5}, [3]];
+var acc = 0;
+for item in lists {
+  if (type(item) == "array") {
+    for v in item {
+      acc = acc + v;
+    }
+  } else {
+    for k in item {
+      acc = acc + item[k];
+    }
+  }
+}
+print("mixed ${acc}");
