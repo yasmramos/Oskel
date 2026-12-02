@@ -3542,6 +3542,11 @@ if(BUILD_TESTING)
     if(name STREQUAL "sdl_bindings")
       continue()
     endif()
+    # `native_build_wasm_input` reads stdin; the plain VM runner has no input
+    # file, so the WASM harness runs both engines with `WASM_STDIN` instead.
+    if(name STREQUAL "native_build_wasm_input")
+      continue()
+    endif()
     # `std.sqlite` needs SQLite3 linked into the development engine; a build
     # without the library must skip the runtime fixture, not fail it.
     if(name STREQUAL "80_std_sqlite" AND NOT OSKEL_SQLITE_FOUND)
