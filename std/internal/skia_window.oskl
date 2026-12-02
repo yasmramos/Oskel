@@ -189,6 +189,22 @@ fn run(title, root, width, height, maxFrames): int {
           if (ui.deleteFocused(root)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
+        } else if (key == sdl.SDLK_HOME) {
+          if (ui.homeFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_END) {
+          if (ui.endFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_PAGEUP) {
+          if (ui.pageFocused(root, -1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_PAGEDOWN) {
+          if (ui.pageFocused(root, 1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
         } else if (key == sdl.SDLK_LEFT) {
           if (ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);

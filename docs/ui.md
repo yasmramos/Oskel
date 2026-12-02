@@ -102,6 +102,8 @@ a headless test can drive the same state:
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
+| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down) |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
@@ -126,9 +128,9 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
-| `List(items, selected, onSelect)` | vertical string list; a click selects a row and the arrow keys move the selection while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
+| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
+| `TextField(value, placeholder, onChange)` | single-line input; Home/End move the caret to either end, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
@@ -249,7 +251,8 @@ build.
   redraw. `Image` loads from a file path, always scales into its box (no
   aspect-ratio fit) and silently draws nothing when the renderer cannot decode
   the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
-  keyboard paging are still missing. `Slider` is horizontal and integer-only;
+  keyboard paging of the viewport are still missing (a focused `List` or `Menu`
+  pages its own selection). `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
@@ -268,9 +271,10 @@ build.
   `TextField` stores `value`, `caret`, `onChange`, `onSubmit`, `hover`, `pressed`
   and `focus`. The window loop updates the state from mouse and keyboard events,
   runs the button handler, toggles the checkbox on release or Space, changes the
-  slider on press, drag or arrow key, selects a list row on click or arrow key,
-  highlights a menu row on hover or arrow key, runs a menu action on release or
-  Space, and edits the focused field.
+  slider on press, drag or arrow key, selects a list row on click, arrow or
+  page key, highlights a menu row on hover, arrow or page key, runs a menu
+  action on release or Space, and edits the focused field (Home/End move its
+  caret).
 - The window loop redraws on every frame and sleeps 16 ms; it has no
   dirty-region optimisation yet. A `SDL_EVENT_WINDOW_RESIZED` recreates the
   raster surface, texture and pixel buffer together and re-runs layout, so a

@@ -151,8 +151,8 @@ The hand-written helpers keep the call sites short:
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
 `SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
-`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, the arrow keys and
-`SDL_KMOD_SHIFT`.
+`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, the arrow keys,
+`SDLK_HOME`, `SDLK_END`, `SDLK_PAGEUP`, `SDLK_PAGEDOWN` and `SDL_KMOD_SHIFT`.
 Add the ones a program needs to the module; the generated block does not carry
 C enum values.
 

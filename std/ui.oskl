@@ -1264,6 +1264,29 @@ class List extends Component implements Interactive {
     return self.select(index);
   }
 
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.items) - 1);
+  }
+
+  // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
+  // a standalone list pages by what is visible; an empty frame falls back to
+  // one row.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
   fn select(index: int): bool {
     if (len(self.items) == 0) {
       return false;
@@ -1492,7 +1515,11 @@ class TextField extends Component {
   }
 
   fn moveCaret(delta: int): bool {
-    var next = self.caret + delta;
+    return self.caretTo(self.caret + delta);
+  }
+
+  fn caretTo(index: int): bool {
+    var next = index;
     if (next < 0) {
       next = 0;
     }
@@ -1880,6 +1907,55 @@ fn moveCaretFocused(root, delta): bool {
     return false;
   }
   return node.moveCaret(delta);
+}
+
+// Home moves a text field's caret to the start or selects the first row of a
+// list/menu; End does the same at the other end.
+@MustUse
+fn homeFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(0);
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectFirst();
+  }
+  return false;
+}
+
+@MustUse
+fn endFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(len(node.value));
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectLast();
+  }
+  return false;
+}
+
+// PageUp/PageDown move the focused list or menu by one viewport; a text field
+// is single-line, so the keys do nothing there.
+@MustUse
+fn pageFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "List" && kind != "Menu") {
+    return false;
+  }
+  return node.page(delta);
 }
 
 @MustUse

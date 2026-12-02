@@ -322,6 +322,9 @@ assertEq(ui.activateFocused(focusRoot), false);
 let noFocus = ui.Window("No focus", 40, 20, ui.Text("T", 10));
 ui.layout(noFocus, 40, 20);
 assert(ui.focusNext(noFocus) == nil);
+assertEq(ui.homeFocused(noFocus), false);
+assertEq(ui.endFocused(noFocus), false);
+assertEq(ui.pageFocused(noFocus, 1), false);
 assertEq(ui.activateFocused(noFocus), false);
 
 
@@ -357,6 +360,13 @@ assertEq(ui.activateFocused(form), false);
 ui.layout(form, 160, 30);
 assertEq(ui.commands(form)[2].text, "aX");
 assertEq(ui.commands(form)[2].color, 0xFF111827);
+assertEq(ui.homeFocused(form), true);
+assertEq(field.caret, 0);
+assertEq(ui.homeFocused(form), false);
+assertEq(ui.endFocused(form), true);
+assertEq(field.caret, 2);
+assertEq(ui.endFocused(form), false);
+assertEq(ui.pageFocused(form, 1), false);
 
 // An empty field shows the placeholder, and a click focuses it.
 var placeholderField = ui.TextField("", "Name", (value) => nil);
@@ -561,6 +571,35 @@ assertEq(list.selected, 0);
 assertEq(pickCount, 5);
 assertEq(ui.pointerUp(listRoot, 20, 2), false);
 
+assertEq(ui.endFocused(listRoot), true);
+assertEq(list.selected, 2);
+assertEq(pickCount, 6);
+assertEq(ui.endFocused(listRoot), false);
+assertEq(ui.homeFocused(listRoot), true);
+assertEq(list.selected, 0);
+assertEq(pickCount, 7);
+assertEq(ui.homeFocused(listRoot), false);
+
+let paged = ui.List(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0,
+                    (index) => nil);
+let pagedRoot = ui.Window("Paged list", 160, 120, paged);
+ui.layout(pagedRoot, 160, 120);
+assertEq(type(ui.focusNext(pagedRoot)), "List");
+assertEq(ui.pageFocused(pagedRoot, 1), true);
+assertEq(paged.selected, 4);
+assertEq(ui.pageFocused(pagedRoot, 1), true);
+assertEq(paged.selected, 8);
+assertEq(ui.pageFocused(pagedRoot, 1), true);
+assertEq(paged.selected, 9);
+assertEq(ui.pageFocused(pagedRoot, 1), false);
+assertEq(ui.pageFocused(pagedRoot, -1), true);
+assertEq(paged.selected, 5);
+assertEq(ui.pageFocused(pagedRoot, -1), true);
+assertEq(paged.selected, 1);
+assertEq(ui.pageFocused(pagedRoot, -1), true);
+assertEq(paged.selected, 0);
+assertEq(ui.pageFocused(pagedRoot, -1), false);
+
 let emptyList = ui.List([], -1, onPick);
 assertEq(emptyList.selected, -1);
 let emptyListRoot = ui.Window("Empty list", 160, 60, emptyList);
@@ -568,6 +607,9 @@ ui.layout(emptyListRoot, 160, 60);
 assertEq(emptyList.measure(160, (text, size) => len(text) * size)[1], 16);
 assertEq(type(ui.focusNext(emptyListRoot)), "List");
 assertEq(ui.adjustFocused(emptyListRoot, 1), false);
+assertEq(ui.homeFocused(emptyListRoot), false);
+assertEq(ui.endFocused(emptyListRoot), false);
+assertEq(ui.pageFocused(emptyListRoot, 1), false);
 assert(ui.pointerDown(emptyListRoot, 20, 20));
 assertEq(emptyList.selected, -1);
 assertEq(ui.pointerUp(emptyListRoot, 20, 20), false);
@@ -631,6 +673,16 @@ assertEq(ui.adjustFocused(menuRoot, 1), true);
 assertEq(ui.activateFocused(menuRoot), true);
 assertEq(menuCount, 5);
 assertEq(lastMenu, 1);
+assertEq(ui.endFocused(menuRoot), true);
+assertEq(menu.selected, 2);
+assertEq(menuCount, 5);
+assertEq(ui.homeFocused(menuRoot), true);
+assertEq(menu.selected, 0);
+assertEq(menuCount, 5);
+assertEq(ui.pageFocused(menuRoot, 1), true);
+assertEq(menu.selected, 2);
+assertEq(ui.pageFocused(menuRoot, -1), true);
+assertEq(menu.selected, 0);
 assert(ui.pointerMove(menuRoot, 300, 300));
 assertEq(menu.selected, -1);
 assertEq(len(ui.commands(menu)), 5);
@@ -780,7 +832,7 @@ assertEq(type(ui.hitTest(listScrollRoot, 20, 20)), "List");
 assert(ui.pointerDown(listScrollRoot, 20, 20));
 assertEq(longList.selected, 4);
 assertEq(lastPick, 4);
-assertEq(pickCount, 6);
+assertEq(pickCount, 8);
 assertEq(ui.pointerUp(listScrollRoot, 20, 20), false);
 
 // An Image is a portable display-list command; the renderer resolves the path.
