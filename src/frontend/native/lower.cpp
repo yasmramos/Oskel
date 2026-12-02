@@ -4040,8 +4040,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   AotRuntimeExtras extras;
   // The loader bodies are emitted only when the program reads one of the two
   // names, so a program that does not keeps its byte-for-byte image.
-  extras.dynamicLoader = mode == LinkMode::Hosted &&
-                         (unassignedRead("dlopen") || unassignedRead("dlsym"));
+  extras.dynamicLoader =
+      mode == LinkMode::Hosted && (unassignedRead("dlopen") || unassignedRead("dlsym"));
   extras.clockOriginSlot = clockOriginSlot;
   extras.argsSlot = argsSlot;
   extras.hasArgv = hasArgv;

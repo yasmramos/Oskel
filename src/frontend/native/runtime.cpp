@@ -19743,9 +19743,8 @@ void emitThreadRuntime(
 // holds the `AotString*` when the argument was a `string` (0 otherwise), and
 // `cstrSlot` always holds the NUL-terminated C string. The prefix is the VM's
 // (`dlopen() cannot open '`), so the text a `pcall` sees starts identically.
-void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot,
-                    std::int32_t cstrSlot, std::int32_t builderSlot,
-                    const DataBlob& prefix) {
+void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot, std::int32_t cstrSlot,
+                    std::int32_t builderSlot, const DataBlob& prefix) {
   CodeGen::Label appendCStr = cg.newLabel();
   CodeGen::Label doAppend = cg.newLabel();
   CodeGen::Label scan = cg.newLabel();
@@ -19789,9 +19788,9 @@ void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot,
 // the lowerer rejects the name there. `nil` (or no argument) is the running
 // process, exactly like C's `dlopen(NULL)`.
 void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                       CodeGen::Label voidPtrBox, CodeGen::Label fail,
-                       const DataBlob& msgArgc, const DataBlob& msgType,
-                       const DataBlob& msgOpen, const DataBlob& msgOom, bool win64) {
+                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
+                       const DataBlob& msgType, const DataBlob& msgOpen, const DataBlob& msgOom,
+                       bool win64) {
   constexpr std::int32_t kPath = -24;
   constexpr std::int32_t kCStr = -32;
   constexpr std::int32_t kBuilder = -40;
@@ -19885,10 +19884,9 @@ void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLa
 // `AotValue oskel_builtin_dlsym(AotValue* args, long argc, AotClosure* self)`:
 // resolve a symbol in a library the program opened.
 void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                      CodeGen::Label voidPtrBox, CodeGen::Label fail,
-                      const DataBlob& msgArgc, const DataBlob& msgHandleType,
-                      const DataBlob& msgNameType, const DataBlob& msgResolve,
-                      const DataBlob& msgOom, bool win64) {
+                      CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
+                      const DataBlob& msgHandleType, const DataBlob& msgNameType,
+                      const DataBlob& msgResolve, const DataBlob& msgOom, bool win64) {
   constexpr std::int32_t kLib = -24;
   constexpr std::int32_t kName = -32;
   constexpr std::int32_t kCStr = -40;
@@ -19971,7 +19969,6 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   cg.pop(Rbx);
   epilogue(cg);
 }
-
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
                     const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
@@ -21219,11 +21216,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgDlsymNameType = addText("dlsym() expects a string symbol");
     const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
     const bool winAbi = extras.abi == Abi::Win64;
-    emitDlopenBuiltin(cg, handles.dlopenBuiltin, handles.alloc, voidPtrBox, fail,
-                      msgDlopenArgc, msgDlopenType, msgDlopenOpen, msgOom, winAbi);
-    emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail,
-                     msgDlsymArgc, msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve,
-                     msgOom, winAbi);
+    emitDlopenBuiltin(cg, handles.dlopenBuiltin, handles.alloc, voidPtrBox, fail, msgDlopenArgc,
+                      msgDlopenType, msgDlopenOpen, msgOom, winAbi);
+    emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
+                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, msgOom, winAbi);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.
