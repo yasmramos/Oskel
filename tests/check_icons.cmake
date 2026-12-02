@@ -72,7 +72,7 @@ endforeach()
 # The installer takes the `.ico` from the staged tree and uses it for the
 # wizard, the uninstall entry and the `.oskl` association.
 require_text("packaging/windows/oskel.iss" "Source: \"{#StageDir}\\bin\\oskel.ico\"")
-require_text("packaging/windows/oskel.iss" "SetupIconFile={#AppIcon}")
+require_text("packaging/windows/oskel.iss" "SetupIconFile={#StageDir}\\bin\\oskel.ico")
 require_text("packaging/windows/oskel.iss" "ValueData: \"{app}\\bin\\oskel.ico,0\"")
 # The resource template names the icon through the placeholder CMake fills in;
 # a literal path there would resolve against the build directory.

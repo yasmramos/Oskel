@@ -26,10 +26,6 @@
 #define AppPublisher "Oskel contributors"
 #define AppUrl "https://github.com/yasmramos/Oskel"
 #define AppExeName "oskel.exe"
-; The `.ico` the engine installs beside its binaries: the setup wizard, the
-; uninstall entry, the Start-menu shortcut and the `.oskl` association all show
-; it, and every shipped `.exe` carries the same image as a resource.
-#define AppIcon "{#StageDir}\bin\oskel.ico"
 
 [Setup]
 ; A fixed AppId ties every version to one product: an upgrade replaces the
@@ -52,8 +48,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ; The wizard, the Add/Remove Programs entry and the uninstaller all use the
-; language icon rather than Inno's default.
-SetupIconFile={#AppIcon}
+; language icon the engine installs beside its binaries rather than Inno's
+; default. The path is spelled out here rather than through a `#define`,
+; because ISPP expands an inline `{#...}` in a section line and a definition
+; that carries one is not expanded a second time at use.
+SetupIconFile={#StageDir}\bin\oskel.ico
 ; The engine and its standard library live under Program Files, and PATH is
 ; edited in the machine environment, both of which need elevation.
 PrivilegesRequired=admin
