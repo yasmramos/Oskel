@@ -327,9 +327,24 @@ it as a caveat:
   every AOT path: syscall 201 on Linux, `time(NULL)` hosted, `GetSystemTimeAsFileTime`
   on Windows (a kernel32 import), and the CMOS RTC in bare metal. `clock()` is
   bound too, as the separate `monotonic` handle (`clock_gettime(CLOCK_MONOTONIC)`,
-  libc, `GetTickCount64`, the PIT tick counter), and the chunk subtracts the
-  value it captured at entry, so it reports elapsed time -- not the VM's CPU
+  libc, `QueryPerformanceCounter`, the PIT tick counter), and the chunk subtracts
+  the value it captured at entry, so it reports elapsed time -- not the VM's CPU
   time, but the same observable shape (a non-negative, non-decreasing double).
+  Windows used `GetTickCount64` and that was a real divergence: its resolution is
+  the system timer's (10..16 ms), while the async scheduler parks until the
+  nearest deadline and then asks the same clock whether the deadline passed. A
+  coarse tick wakes the drain late, several deadlines come due in one wake-up and
+  it runs them in queue order -- `oskel.build_binary_async_event_loop` printed
+  `deadline order false` on Windows while the VM, parked in `poll(2)`, was exact.
+  A park over a *precise* clock is no better on its own: it returns before a
+  coarse `clock()` has moved, the drain sees nothing due, parks again, and the
+  wake-up order comes out `3,2,0,1` -- which is what an experiment with
+  `QueryPerformanceCounter` only in `oskel_wait` produced. The park and the
+  deadline comparison must read the **same** high-resolution tick, so
+  `oskel_monotonic` is `QueryPerformanceCounter` on both Windows paths
+  (`emitWindowsMonotonic`) and the existing spin park rides on it. The conversion
+  splits the quotient from the remainder (`ticks / freq * 1e9 + ticks % freq *
+  1e9 / freq`) because `ticks * 1e9` overflows after a few days of uptime.
   A `divUnsigned` in the AOT emitters zeroes `rdx`, so a divisor must never live
   there. A string's `for-in` cursor is a **byte offset** in all three engines
   (VM, AOT, WASM): a step reads the lead byte at the cursor and skips its
@@ -615,7 +630,7 @@ it as a caveat:
   backend both keep a callback alive past the extern call now: `Runtime`
   retains the `CallbackObj` and the CLI's `VM` is process-lifetime, because an
   `atexit` handler runs after the chunk returns (BACKLOG §6 item 27). A struct
-  parameter is supported too (PHASE 7f.12): a register-class struct is rebuilt
+  parameter is supported too (PHASE 7f.13): a register-class struct is rebuilt
   from its eightbytes in the C register file and a class-MEMORY struct from the
   incoming stack area, then boxed into the same map shape a struct return uses.
   The VM callback stub copies the stack argument area by its address
@@ -725,6 +740,44 @@ it as a caveat:
   bit pattern in the low 32 bits of an xmm register, so a fixture must also keep
   a value that would differ under a naive cast (`0.0` instead of the real
   number); otherwise the regression the test exists to catch goes unnoticed.
+
+## The type system: strong typing, `any` as the only dynamic type
+
+Oskel is dynamically typed today and is migrating to a **strongly typed** model
+in which `any` is the single way to keep a value dynamic. Two decisions are
+already taken and constrain every slice that touches types:
+
+- **Annotations are not erased from the compiled artifact any more.** AOT and
+  the JIT consume a `Bytecode`, never the AST, so the frontend used to be a dead
+  end for a declared type. `TypeDesc` (`paramTypes`/`returnType`) rides on the
+  proto and `.oskc` v4 writes it (PHASE 7h). The *code* is unchanged — the VM
+  ignores the table, so VM/AOT/WASM parity holds by construction — and that is
+  the property to preserve: never make the VM read the table.
+- **An empty name means *unknown*, never `any`.** An unannotated parameter is
+  not a dynamic parameter; it is a parameter nobody wrote a type for. A backend
+  must take the generic path for it. `any` is the explicit spelling and must
+  never be specialized.
+
+The table is a **hint**, not a proof: a reassignment or an `any` can break an
+annotation at a point the checker does not see, so a backend that specializes on
+it must first prove the value holds the type (the JIT's dataflow analysis is the
+reference). A mis-compiled binary is worse than a slow one.
+
+**The signature rule is the default (BACKLOG item 43).** Every compile rejects
+a user-written `fn` or lambda whose parameter or return type is not spelled out,
+and the error names `any` as the escape. Two things keep a file that predates
+the rule compiling, and both are greppable: a `// oskel: loose-types` line in
+the leading comment block, which the file carries itself, and `--loose-types`
+on any driver for one run. `--strict-types` ignores the marker, so CI can
+measure the migration while the marker still exists. A module's own marker
+applies to its own file only: `std` is migrated file by file, so a strict
+program imports a loose module and vice versa.
+
+Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
+(scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
+is wrong), then the first consumer (an unboxed prologue and a direct call for an
+all-scalar signature), then dropping the `loose-types` escape once `std` and the
+corpus are clean.
 
 ## Benchmarks
 
@@ -917,10 +970,11 @@ it as a caveat:
   input's initial data is loaded as read-only data and, when the input defines
   `_tls_used`, the PE TLS directory (index 9) points at that 40-byte
   `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
-  ordinary `ADDR64` relocations. The TLS callback array (`__xl_a`, the
-  `.CRT$XL*` sections) is not built yet, so a `_tls_used` that references it
-  fails as an undefined symbol; emitting the AOT's own `.pdata`/`.xdata` is
-  still future container work.
+  ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
+  concatenated in name order into the `.rdata` and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
+  resolves; emitting the AOT's own `.pdata`/`.xdata` is still future container
+  work.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
@@ -1219,6 +1273,13 @@ it as a caveat:
   stack-struct shapes. A ninth value needs a wider bound and a check on the
   VM's `3^N` template budget; MSVC also needs `/bigobj` (already in
   `OSKEL_WARNINGS`) at the eight-eightbyte bound.
+- The Win64 FFI call stub in `src/runtime/ffi_trampoline.cpp` must save and
+  restore `rdi`/`rsi`: both are nonvolatile in the Microsoft x64 ABI and the
+  stub uses them for the stack-argument `rep movsb`. Clobbering them corrupts
+  the C++ caller's live state and surfaces as `0xc0000409` in `vm_test` and
+  `53_ffi_variadic` after `callDynamic` returns, while Linux and macOS stay
+  green because those registers are volatile under System V. The callback stub
+  is System V only, so it keeps its smaller save set.
 
 
 ## The UI backend bundle
@@ -1284,7 +1345,9 @@ it as a caveat:
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+- `.oskc` is version 5: version 4 added the proto parameter/return types and
+  version 5 the resolved callback parameter shapes; version 3 carries the
+  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1508,6 +1571,46 @@ it as a caveat:
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
   tag releases; branch pushes and pull requests stop at the artifacts.
+- **The icon is generated, never edited.** `assets/make-icons.py` (standard
+  library only, no dependency) renders one piece of geometry into the PNG set,
+  `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the
+  editor's `editors/vscode/icons/*`, and `python3 assets/make-icons.py --check`
+  re-renders and compares. CTest `icons`
+  (`tests/check_icons.cmake`) runs that check and also reads the installer, the
+  Linux/macOS scripts and the editor manifest, so an asset that drifted from the
+  generator *or* a package that stopped shipping it fails on every runner --
+  otherwise the gap only appears on the one platform that builds the artifact.
+  Change the colour or the geometry in the script and re-run it; never touch a
+  `.png`, `.ico` or `.icns` by hand.
+  - Windows: `packaging/windows/oskel.rc.in` is configured by CMake into the
+    build directory with an absolute icon path (`rc.exe`/`windres` resolve an
+    `ICON` filename against the working directory, not the script's own), and
+    every shipped executable compiles it, so Explorer, the taskbar and the
+    association show the mark. Resource **id 1** is the lowest id, which is the
+    one Explorer and the shell pick. The `.ico` keeps DIB frames up to 128 px and
+    a PNG frame at 256: Inno Setup's `SetupIconFile`, `rc.exe` and `windres` all
+    read that layout, and the PNG frame is what Explorer needs for the
+    large-icon views. CMake installs the `.ico` to `bin` because
+    `oskel.iss` uses the file for the wizard, the Start-menu entries, the
+    uninstaller and `Software\Classes\Oskel.Source\DefaultIcon` -- an
+    association that names `oskel.exe,0` instead breaks the moment the
+    executable is rebuilt without the resource.
+  - Linux: the `.deb`/`.rpm` install `oskel.png` (apps) and `text-x-oskel.png`
+    (mimetypes) at seven hicolor sizes plus `packaging/linux/oskel.xml`, which
+    declares `text/x-oskel` with a `*.oskl` glob. The `.deb` carries the
+    `update-mime-database` and `gtk-update-icon-cache` triggers in
+    `DEBIAN/triggers`: `dpkg-deb` only unpacks files, so without them a
+    hand-built package leaves both caches stale until something else refreshes
+    them. `rpmbuild` runs `%install` in its own shell, so the icon lines are
+    generated with the repository path already expanded and pasted into the
+    spec -- a function call there would not exist.
+  - macOS: a CLI has no app bundle to carry an icon, so `oskel.icns` ships at
+    `/usr/local/share/oskel/oskel.icns` in the `.pkg` payload and in the `.dmg`.
+  - The editor: `icons/oskel.png` is the marketplace icon (it refuses SVG),
+    `icons/oskel.svg` is `languages[].icon`, and
+    `fileicons/oskel-icon-theme.json` maps the `.oskl` extension and the `oskel`
+    language id to `icons/oskel-file.svg` -- the theme is what puts the mark on
+    a file in the explorer, the language icon only marks the language.
 - The engine ships as `bin/oskel` + `share/oskel/std/*.oskl`; `standardLibraryDir`
   finds the standard library through `../share/oskel/std` relative to the
   executable, so `import std.math` resolves from any unpacked archive with no
@@ -1625,7 +1728,7 @@ it as a caveat:
   `--target llp64` implies `win64`. The destination is asked through
   `ffi::capabilitiesForAbi`, never through the host that runs the tool, so a
   module generated on Linux for Windows does not emit a struct Windows rejects.
-  A callback may take or return a struct by value now (PHASE 7f.12): the
+  A callback may take or return a struct by value now (PHASE 7f.13): the
   generated signature carries the struct name and its resolved fields, so the
   compiler validates the layout instead of the tool skipping the declaration.
   A nested struct is still skipped, because the engine cannot lay it out.

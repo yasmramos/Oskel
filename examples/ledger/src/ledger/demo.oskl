@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The demo ledger: a small consulting business in January 2026.
 //
 // It is the default `ledger` command, so `oskelp run` prints a complete set of

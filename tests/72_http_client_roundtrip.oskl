@@ -17,7 +17,7 @@ import std.thread;
 const MAX_HEAD = 8192;
 
 // Read until the blank line that ends the header block.
-fn readHead(peer) {
+fn readHead(peer: int): string {
   let bytes = buffer(1024);
   var text = "";
   while (text.indexOf("\r\n\r\n") < 0) {
@@ -37,7 +37,7 @@ fn readHead(peer) {
   return text;
 }
 
-fn serve(server, seen) {
+fn serve(server: map, seen: map): string {
   let peer = net.accept(server.fd, nil, nil);
   if (peer < 0) {
     return "accept failed";

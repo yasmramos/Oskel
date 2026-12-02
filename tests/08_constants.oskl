@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Compile-time constants: `const` bindings are folded by the parser.
 
 const MAX = 10 * 2 + 3;

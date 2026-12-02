@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake).
 //
 // The bound range methods (PHASE 7f.7): `r.toArray()` and `r.contains(x)`. The

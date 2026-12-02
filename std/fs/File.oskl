@@ -21,14 +21,14 @@ class File {
   mode: string;
   closed: bool;
 
-  fn init(path: string, mode: string) {
+  fn init(path: string, mode: string): void {
     self.handle = fsOpen(path, mode);
     self.path = path;
     self.mode = mode;
     self.closed = false;
   }
 
-  fn _ensureOpen() {
+  fn _ensureOpen(): void {
     if (self.closed) {
       panic("File is closed");
     }
@@ -77,14 +77,14 @@ class File {
   }
 
   // Appends `s`; returns `self` for chaining.
-  fn write(s: string) {
+  fn write(s: string): File {
     self._ensureOpen();
     fsWrite(self.handle, s);
     return self;
   }
 
   // Appends `s` followed by a newline; returns `self`.
-  fn writeln(s: string) {
+  fn writeln(s: string): File {
     self.write(s);
     self.write("\n");
     return self;
@@ -123,7 +123,7 @@ class File {
   }
 
   // Closes the handle. Calling it twice is harmless.
-  fn close() {
+  fn close(): void {
     if (!self.closed) {
       fsClose(self.handle);
       self.closed = true;

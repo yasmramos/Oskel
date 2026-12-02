@@ -1,4 +1,4 @@
-// A callback may take a struct by value (PHASE 7f.12). The C side passes the
+// A callback may take a struct by value (PHASE 7f.13). The C side passes the
 // eightbytes in registers (a struct of 16 bytes or fewer) or the whole block on
 // the stack (class MEMORY), and the body rebuilds the map field by field,
 // exactly like the VM's closure stub.

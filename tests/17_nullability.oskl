@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: nullability in expressions — `??`, `?.` and `!!`.
 //
 // `??` and `?.` lower to existing opcodes (EQ / JMP_IF_* / GETTABLE / MOVE);

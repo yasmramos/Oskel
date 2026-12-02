@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `padStart`/`padEnd` used to re-count the whole padding buffer with
 // `utf8Length` on every iteration, which is quadratic: a pad of a few hundred
 // thousand characters took minutes. The padding is now built in one pass and

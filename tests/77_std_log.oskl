@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.log`: levels, fields, the fixed-clock record format, child
 // loggers, custom sinks and the rejected options.
 import std.log.*;

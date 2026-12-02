@@ -17,10 +17,10 @@
 
 import std.internal.skia_window as backend;
 
-fn run(title, root, width, height, maxFrames): int {
+fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   return backend.run(title, root, width, height, maxFrames);
 }
 
-fn click(root, x, y): bool {
+fn click(root: any, x: int, y: int): bool {
   return backend.click(root, x, y);
 }

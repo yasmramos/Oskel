@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // tui_editor.oskl — a minimal text editor for the terminal.
 //
 // This is the "showcase" example: a real, interactive application that uses
@@ -223,7 +224,7 @@ fn moveCursor(buffer, cursor, key) {
 //   * `readFile` raises a *host* error when the file is missing, which only
 //     `pcall` catches (it re-enters the VM and turns the failure into a
 //     `{ok: false, error}` map);
-//   * this function then returns a Jolt *error value*, which callers catch with
+//   * this function then returns an Oskel *error value*, which callers catch with
 //     `try`/`catch`.
 fn readText(path) {
   if (!fileExists(path)) {
@@ -450,7 +451,7 @@ fn selfTest() {
   var reloaded = readFile(buffer.path);
   assert(reloaded == "helloworld\n", "the file round-trips");
 
-  // The error paths. A missing file is a Jolt error value, recovered with the
+  // The error paths. A missing file is an Oskel error value, recovered with the
   // postfix `catch`; `try` would propagate it out of the function instead.
   assert(isError(readText("/tmp/oskel_no_such_file")), "a missing file is an error value");
   assert((readText("/tmp/oskel_no_such_file") catch "fallback") == "fallback", "catch recovers");

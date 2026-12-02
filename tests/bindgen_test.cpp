@@ -430,7 +430,7 @@ int main() {
     check(result.skipped == 3, "the three rejected shapes are counted");
   }
 
-  // A struct by value inside a callback is generated now (PHASE 7f.12): the
+  // A struct by value inside a callback is generated now (PHASE 7f.13): the
   // callback carries the struct name and its resolved fields, so the compiler
   // can validate the System V layout. A build without the by-value or callback
   // capability still comments the declaration out, exactly like a top-level

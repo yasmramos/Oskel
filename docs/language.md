@@ -379,6 +379,38 @@ carry an optional type annotation. Annotations are **compile-time metadata**:
 the compiler checks them and then erases them, so the bytecode is identical
 with or without them and the VM never sees a type.
 
+The declared types do not disappear completely, though: the parameter and return
+types of every function travel in a side table of the compiled image
+(`.oskc`) and of the in-memory proto, so the AOT backend and the JIT can
+specialize on the contract the source wrote instead of re-deriving it. That table
+is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
+`any`, and a backend must still prove the value holds the type before it
+specializes. Nothing about the program's behaviour changes.
+
+Oskel is migrating to a strongly typed model where `any` is the only dynamic
+type, and the first step is the signature rule: a `fn` or lambda whose parameter
+or return type is not written out is an error, and the message names `any` as
+the escape for a value that must stay dynamic. The rule is on by default.
+
+```oskel
+fn add(a, b) { return a + b; }            // error: 'a' needs a type
+fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
+fn greet(): void { ... }                 // ok: nothing to return
+```
+
+A file that predates the rule says so once, in its leading comment block:
+
+```oskel
+// oskel: loose-types -- migrated file by file (BACKLOG item 43)
+fn add(a, b) { return a + b; }
+```
+
+The marker travels with the file, so the debt is greppable and a module keeps
+its own answer: `std` is migrated file by file, and a strict program imports a
+loose module as happily as the reverse. `--loose-types` compiles one run without
+the rule, and `--strict-types` ignores the marker so CI can measure how much of
+the corpus is still loose.
+
 ```oskel
 let count: int = 5;
 let ratio: float = 0.5f;
@@ -674,7 +706,7 @@ the Oskel function returns into the C return storage using the struct's layout,
 so C reads the fields back through the registers the ABI assigns. A struct
 larger than 16 bytes (class MEMORY) is returned through the hidden `sret`
 pointer, which needs the same System V descriptor-stub path as a large struct
-argument. A callback may also take a **struct by value** (PHASE 7f.12): the
+argument. A callback may also take a **struct by value** (PHASE 7f.13): the
 trampoline rebuilds the map from the C eightbytes, or from the incoming stack
 area for a class-MEMORY struct, and the Oskel function receives the same map
 shape it would receive from a normal `extern "C"` call. The struct must be
@@ -688,7 +720,7 @@ field of the wrong type) fails the same way. A `cstring` or `ptr` a callback
 returns, and a `cstring`/`ptr` field of a struct it returns, stays valid after
 the callback returns: C may retain the pointer. The engine keeps the backing
 storage alive for the callback's lifetime, just as the AOT backend keeps its
-arena copy. The AOT backend (PHASE 7f.8/7f.11/7f.12)
+arena copy. The AOT backend (PHASE 7f.8/7f.11/7f.13)
 lowers callbacks to generated stubs and never links a host FFI library; it
 supports every scalar parameter and return class, a struct parameter by value
 (register or MEMORY), and a struct return by value in the return registers or
@@ -3220,6 +3252,51 @@ The AOT backend has no thread runtime yet: `oskel build` rejects a program that
 uses `std.thread` with a dedicated message and exit 65 (PHASE 15.2). The VM is
 the reference engine for this module.
 
+### 12.8.3 `std.clib` — the C error surface
+
+C reports failure out of band: a call returns `-1` or `NULL` and the reason
+lands in `errno`, a per-thread integer the C library owns. `std.clib` is the
+bridge to it, and it exists because `errno` is not a symbol: `errno.h` defines
+`#define errno (*__errno_location ())`, so there is nothing to declare and
+nothing to link. Every binding generator stops there, and so does the compiler.
+
+```oskel
+import std.clib;
+
+extern "C" {
+  fn open(path: cstring, flags: int32, mode: int32): int32;
+}
+
+let fd = open(cstring("/nope"), 0, 0);
+if fd < 0 {
+  print(clib.errorText(clib.errno()));   // No such file or directory
+}
+```
+
+`errno()` reads the calling thread's slot and `setErrno(code)` writes it: the
+first is what a failed C call leaves behind, the second is what an Oskel
+callback must do to give C a reason for its error return. `errorText(code)`
+copies the host's message into a string, so it stays valid after the next
+`strerror` call overwrites the C library's static buffer.
+
+Read the slot **immediately after** the call that failed. C sets `errno` only on
+failure and never clears it, so a successful call leaves the previous value in
+place; the number means nothing on its own. The module also exports the Linux
+`E*` constants (`ENOENT`, `EACCES`, `EINVAL`, ...), so a comparison names the
+reason instead of the number.
+
+The accessor is the Linux one (glibc and musl), and the module is hosted-only:
+`oskel build` needs `--mode hosted` and refuses freestanding, WebAssembly,
+macOS and Windows by name. A portable version needs one module per C library,
+because macOS spells the accessor `__error` and Windows `_errno`, and a
+declaration of the wrong one fails to link even when the program never calls it
+(BACKLOG item 41).
+
+Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
+`buffer`), so the four bytes of the slot move through a `buffer(4)` with
+`memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
+pins that the VM and the hosted image read and write the same slot.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON
@@ -4958,7 +5035,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.12 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar or struct parameter crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.12). A nested struct parameter is rejected by both engines with the compiler's layout message.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.13 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar or struct parameter crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). A nested struct parameter is rejected by both engines with the compiler's layout message.
 - `std.thread` is VM-only (PHASE 15.1). Real OS threads share the heap and
   global table; `Mutex` and `Channel` synchronize them. The AOT backend has no
   thread entry, so `oskel build` rejects the thread builtins with a dedicated
@@ -4969,7 +5046,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a clipped vertical `Scroll` and an `Image` widget, all
+  a selectable `List`, a vertical action `Menu`, a clipped vertical `Scroll` and
+  an `Image` widget, all
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse

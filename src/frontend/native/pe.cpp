@@ -77,6 +77,10 @@ const char* importName(PeImport import) {
       return "FindClose";
     case PeImport::GetFileAttributesExA:
       return "GetFileAttributesExA";
+    case PeImport::QueryPerformanceCounter:
+      return "QueryPerformanceCounter";
+    case PeImport::QueryPerformanceFrequency:
+      return "QueryPerformanceFrequency";
     case PeImport::Count:
       break;
   }

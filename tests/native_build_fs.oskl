@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // VM/AOT parity for the streaming half of `std.fs` (PHASE 7g).
 //
 // `tests/build_binary.cmake` runs this under the VM and under `oskel build`,

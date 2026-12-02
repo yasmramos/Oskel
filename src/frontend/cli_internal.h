@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,12 @@ struct ModuleScanners {
   Parser::EnumScanner enums;
   Parser::InterfaceScanner interfaces;
   Parser::ClassScanner classes;
+  // "<path>:<line>: <error>" for every module a probe could not parse, in the
+  // order the probes hit them. A probe swallows the error because the compiler
+  // reports it when it loads the module; the parser names the first one when an
+  // annotation fails before that, so the user sees the cause, not
+  // "unknown type name".
+  std::shared_ptr<std::vector<std::string>> failures;
 };
 
 // Builds the three module probes over one shared resolver. They are wired to
@@ -48,12 +55,25 @@ struct ModuleScanners {
 // class inheritance still sees every imported declaration.
 ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
+// Installs the probes and their failure log on a parser, so a type annotation
+// written before its `import` is resolved and a probe failure is reported with
+// the annotation error.
+void installModuleProbes(Parser& parser, const ModuleScanners& scanners);
+
 // The AOT target `--target` names, and the host's own target.
 bool parseTargetName(const std::string& name, Target& out);
 Target hostTarget();
 
 // The link mode `--mode` names.
 bool parseLinkModeName(const std::string& name, LinkMode& out);
+
+// How the strict signature rule is decided for one compile. `Auto` is the
+// default: strict, unless the file itself says `oskel: loose-types` (the
+// migration escape, so the debt is greppable). The two flags exist so CI can
+// measure the migration: `--strict-types` ignores the escape and fails on a
+// loose file, `--loose-types` compiles a whole run the old way.
+enum class TypeRule { Auto, Strict, Loose };
+bool strictForSource(const std::string& source, TypeRule rule);
 
 // How a hosted object is closed (PHASE 10.1): `Host` drives the host C
 // compiler, `Own` uses the project's own linker (`native/link.*`). The choice

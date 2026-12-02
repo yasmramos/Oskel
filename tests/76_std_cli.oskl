@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.cli`: long/short options, clusters, `--`, defaults, lists,
 // positionals, typed values, help and the error paths.
 import std.cli.*;

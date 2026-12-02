@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A method cannot return a value of the wrong type either; this pins that the
 // field check did not replace the return check.

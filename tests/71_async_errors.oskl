@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.4: errors and rejected futures.
 //
 // An async body that returns an error value settles its future with that

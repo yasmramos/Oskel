@@ -53,7 +53,7 @@ let _WEEKDAY_NAMES = [
 
 // The number of days in `month` of `year`, honouring the Gregorian leap rule
 // (divisible by 4, except centuries, except every 400 years).
-fn daysInMonth(year, month) {
+fn daysInMonth(year: int, month: int): int {
   if (month == 2) {
     return isLeapYear(year) ? 29 : 28;
   }
@@ -63,7 +63,7 @@ fn daysInMonth(year, month) {
   return 31;
 }
 
-fn isLeapYear(year) {
+fn isLeapYear(year: int): bool {
   if (year % 4 != 0) {
     return false;
   }
@@ -76,7 +76,7 @@ fn isLeapYear(year) {
 // `days_from_civil`: the days between 1970-01-01 and `year-month-day`, counted
 // on the proleptic Gregorian calendar. `floorDiv` is used instead of `/`, which
 // truncates toward zero, so the result is correct for years before 1970 too.
-fn _daysFromCivil(year, month, day) {
+fn _daysFromCivil(year: int, month: int, day: int): int {
   var y = year;
   if (month <= 2) {
     y = y - 1;
@@ -91,7 +91,7 @@ fn _daysFromCivil(year, month, day) {
 
 // The inverse: the civil date for a day count. `civil_from_days` in the same
 // algorithm, so `fromDays(toDays(d)) == d` for every representable day.
-fn _civilFromDays(days) {
+fn _civilFromDays(days: int): Date {
   let z = days + 719468;
   let era = _floorDiv(z, 146097);
   let doe = z - era * 146097;                           // [0, 146096]
@@ -107,7 +107,7 @@ fn _civilFromDays(days) {
 // Floor division and modulo, which the language's `/` and `%` do not provide
 // for negative operands (they truncate toward zero). The calendar arithmetic
 // needs the floor forms, or a date before 1970 lands one day off.
-fn _floorDiv(a, b) {
+fn _floorDiv(a: int, b: int): int {
   var q = a / b;
   if ((a % b != 0) && ((a < 0) != (b < 0))) {
     q = q - 1;
@@ -115,15 +115,15 @@ fn _floorDiv(a, b) {
   return q;
 }
 
-fn _floorMod(a, b) {
+fn _floorMod(a: int, b: int): int {
   return a - _floorDiv(a, b) * b;
 }
 
-fn _pad2(n) {
+fn _pad2(n: int): string {
   return n < 10 ? "0" + str(n) : str(n);
 }
 
-fn _padYear(year) {
+fn _padYear(year: int): string {
   var text = str(year);
   while (len(text) < 4) {
     text = "0" + text;
@@ -133,7 +133,7 @@ fn _padYear(year) {
 
 // --- validation ------------------------------------------------------------
 
-fn _checkDate(year, month, day) {
+fn _checkDate(year: int, month: int, day: int): void {
   if (month < 1 || month > 12) {
     panic("month " + str(month) + " is out of range (1-12)");
   }
@@ -144,7 +144,7 @@ fn _checkDate(year, month, day) {
   }
 }
 
-fn _checkTime(hour, minute, second) {
+fn _checkTime(hour: int, minute: int, second: int): void {
   if (hour < 0 || hour > 23) {
     panic("hour " + str(hour) + " is out of range (0-23)");
   }
@@ -159,13 +159,13 @@ fn _checkTime(hour, minute, second) {
 // --- constructors ----------------------------------------------------------
 
 @MustUse
-fn date(year, month, day) {
+fn date(year: int, month: int, day: int): Date {
   _checkDate(year, month, day);
   return Date { year: year, month: month, day: day };
 }
 
 @MustUse
-fn datetime(year, month, day, rest...) {
+fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
   var hour = 0;
   var minute = 0;
   var second = 0;
@@ -185,12 +185,12 @@ fn datetime(year, month, day, rest...) {
 // --- conversion between dates and day counts ------------------------------
 
 @MustUse
-fn toDays(d) {
+fn toDays(d: any): int {
   return _daysFromCivil(d.year, d.month, d.day);
 }
 
 @MustUse
-fn fromDays(days) {
+fn fromDays(days: int): Date {
   return _civilFromDays(days);
 }
 
@@ -199,7 +199,7 @@ fn fromDays(days) {
 // The seconds between 1970-01-01T00:00:00Z and this wall-clock time, *without*
 // applying the offset: the same `DateTime` in two zones has one `toSeconds`.
 @MustUse
-fn toSeconds(dt) {
+fn toSeconds(dt: any): int {
   return toDays(dt) * _SECONDS_PER_DAY + dt.hour * _SECONDS_PER_HOUR +
          dt.minute * _SECONDS_PER_MINUTE + dt.second;
 }
@@ -207,7 +207,7 @@ fn toSeconds(dt) {
 // The seconds since the epoch for the *instant* `dt` names, applying its UTC
 // offset (a UTC+1 wall clock is an hour ahead of the instant).
 @MustUse
-fn toEpoch(dt) {
+fn toEpoch(dt: any): int {
   return toSeconds(dt) - dt.offset * _SECONDS_PER_MINUTE;
 }
 
@@ -215,7 +215,7 @@ fn toEpoch(dt) {
 // offset is applied by shifting the instant, so the fields are the local wall
 // clock at that zone.
 @MustUse
-fn fromEpoch(seconds, rest...) {
+fn fromEpoch(seconds: int, rest: int...): DateTime {
   var offset = 0;
   if (len(rest) >= 1) { offset = rest[0]; }
   let local = seconds + offset * _SECONDS_PER_MINUTE;
@@ -236,7 +236,7 @@ fn fromEpoch(seconds, rest...) {
 
 // The current instant, at `offset` minutes from UTC (0 by default).
 @MustUse
-fn now(rest...) {
+fn now(rest: int...): DateTime {
   var offset = 0;
   if (len(rest) >= 1) { offset = rest[0]; }
   return fromEpoch(time(), offset);
@@ -244,7 +244,7 @@ fn now(rest...) {
 
 // The current civil day at `offset` minutes from UTC (0 by default).
 @MustUse
-fn today(rest...) {
+fn today(rest: int...): Date {
   var offset = 0;
   if (len(rest) >= 1) { offset = rest[0]; }
   let dt = fromEpoch(time(), offset);
@@ -256,12 +256,12 @@ fn today(rest...) {
 // The same instant seen at a different offset. The wall clock shifts by the
 // difference, so the underlying seconds-since-epoch is unchanged.
 @MustUse
-fn toOffset(dt, offset) {
+fn toOffset(dt: any, offset: int): DateTime {
   return fromEpoch(toEpoch(dt), offset);
 }
 
 @MustUse
-fn toUtc(dt) {
+fn toUtc(dt: any): DateTime {
   return toOffset(dt, 0);
 }
 
@@ -271,7 +271,7 @@ fn toUtc(dt) {
 // offset are kept; the calendar is normalized through the day count, so a month
 // or year boundary needs no special case.
 @MustUse
-fn addDays(d, count) {
+fn addDays(d: any, count: int): any {
   let shifted = _civilFromDays(toDays(d) + count);
   if (d.hour == nil) {
     return shifted;
@@ -279,7 +279,7 @@ fn addDays(d, count) {
   return _withDate(d, shifted);
 }
 
-fn _withDate(dt, date) {
+fn _withDate(dt: any, date: Date): DateTime {
   return DateTime {
     year: date.year, month: date.month, day: date.day,
     hour: dt.hour, minute: dt.minute, second: dt.second, offset: dt.offset,
@@ -287,7 +287,7 @@ fn _withDate(dt, date) {
 }
 
 @MustUse
-fn addMonths(d, count) {
+fn addMonths(d: any, count: int): any {
   let total = d.year * 12 + (d.month - 1) + count;
   let year = _floorDiv(total, 12);
   let month = _floorMod(total, 12) + 1;
@@ -304,7 +304,7 @@ fn addMonths(d, count) {
 }
 
 @MustUse
-fn addSeconds(dt, count) {
+fn addSeconds(dt: any, count: int): DateTime {
   return fromEpoch(toEpoch(dt) + count, dt.offset);
 }
 
@@ -313,38 +313,38 @@ fn addSeconds(dt, count) {
 // The whole days between two dates (`b - a`), which is negative when `a` is the
 // later one.
 @MustUse
-fn daysBetween(a, b) {
+fn daysBetween(a: any, b: any): int {
   return toDays(b) - toDays(a);
 }
 
 @MustUse
-fn secondsBetween(a, b) {
+fn secondsBetween(a: any, b: any): int {
   return toEpoch(b) - toEpoch(a);
 }
 
 // --- components ------------------------------------------------------------
 
 // 1 (Monday) through 7 (Sunday). 1970-01-01 was a Thursday.
-fn weekday(d) {
+fn weekday(d: any): int {
   return _floorMod(toDays(d) + 3, 7) + 1;
 }
 
-fn weekdayName(d) {
+fn weekdayName(d: any): string {
   return _WEEKDAY_NAMES[weekday(d) - 1];
 }
 
-fn monthName(d) {
+fn monthName(d: any): string {
   return _MONTH_NAMES[d.month - 1];
 }
 
 // The day of the year, 1 through 366.
-fn dayOfYear(d) {
+fn dayOfYear(d: any): int {
   return toDays(d) - _daysFromCivil(d.year, 1, 1) + 1;
 }
 
 // The ISO-8601 week number, 1 through 53. A week belongs to the year that holds
 // its Thursday, so the week of a late-December day may be 1 of the next year.
-fn isoWeek(d) {
+fn isoWeek(d: any): int {
   let wd = weekday(d);
   let thursday = toDays(d) + (4 - wd);
   let year = _civilFromDays(thursday).year;
@@ -354,7 +354,7 @@ fn isoWeek(d) {
 
 // The ISO-8601 week-numbering year, which differs from `d.year` around New
 // Year.
-fn isoWeekYear(d) {
+fn isoWeekYear(d: any): int {
   let wd = weekday(d);
   let thursday = toDays(d) + (4 - wd);
   return _civilFromDays(thursday).year;
@@ -362,11 +362,11 @@ fn isoWeekYear(d) {
 
 // --- formatting ------------------------------------------------------------
 
-fn _formatDate(d) {
+fn _formatDate(d: any): string {
   return _padYear(d.year) + "-" + _pad2(d.month) + "-" + _pad2(d.day);
 }
 
-fn _formatOffset(offset) {
+fn _formatOffset(offset: int): string {
   if (offset == 0) {
     return "Z";
   }
@@ -375,7 +375,7 @@ fn _formatOffset(offset) {
   return sign + _pad2(magnitude / 60) + ":" + _pad2(magnitude % 60);
 }
 
-fn _formatTime(dt, withOffset) {
+fn _formatTime(dt: any, withOffset: bool): string {
   var text = _pad2(dt.hour) + ":" + _pad2(dt.minute) + ":" + _pad2(dt.second);
   if (withOffset) {
     text = text + _formatOffset(dt.offset);
@@ -386,7 +386,7 @@ fn _formatTime(dt, withOffset) {
 // ISO-8601. A `Date` is `YYYY-MM-DD`; a `DateTime` is
 // `YYYY-MM-DDTHH:MM:SS` plus `Z` or `+HH:MM`/`-HH:MM` for its offset.
 @MustUse
-fn iso(value) {
+fn iso(value: any): string {
   if (value.hour == nil) {
     return _formatDate(value);
   }
@@ -395,7 +395,7 @@ fn iso(value) {
 
 // `iso` without the offset suffix, for the wall clock alone.
 @MustUse
-fn isoLocal(dt) {
+fn isoLocal(dt: any): string {
   return _formatDate(dt) + "T" + _formatTime(dt, false);
 }
 
@@ -404,7 +404,7 @@ fn isoLocal(dt) {
 // (weekday), `%b` (short month), `%B` (month), `%z` (offset), `%%` (a literal
 // `%`). Anything else is copied through.
 @MustUse
-fn format(value, pattern) {
+fn format(value: any, pattern: string): string {
   var out = "";
   var i = 0;
   while (i < len(pattern)) {
@@ -456,7 +456,7 @@ fn format(value, pattern) {
 // --- parsing ---------------------------------------------------------------
 
 // The digit value of `c`, or -1 when it is not a decimal digit.
-fn _digitValue(c) {
+fn _digitValue(c: string): int {
   let n = ord(c);
   if (n >= 48 && n <= 57) {
     return n - 48;
@@ -466,7 +466,7 @@ fn _digitValue(c) {
 
 // Records the first error the scanner meets, so the caller can keep going
 // without indexing past the end. Returns -1 so a digit reader can `return` it.
-fn _parseFail(state, message) {
+fn _parseFail(state: map, message: string): int {
   if (state.error == nil) {
     state.error = message + " (at position " + str(state.pos) + ")";
   }
@@ -475,7 +475,7 @@ fn _parseFail(state, message) {
 
 // Reads exactly `count` digits from `state.pos`, advancing past them. Records an
 // error and returns -1 when the run is not all digits or the input ends first.
-fn _readInt(state, count) {
+fn _readInt(state: map, count: int): int {
   var value = 0;
   var i = 0;
   while (i < count) {
@@ -494,7 +494,7 @@ fn _readInt(state, count) {
 }
 
 // Consumes the literal `c`, or records an error.
-fn _expect(state, c) {
+fn _expect(state: map, c: string): int {
   if (state.pos >= len(state.text) || state.text[state.pos] != c) {
     return _parseFail(state, "expected '" + c + "'");
   }
@@ -502,20 +502,20 @@ fn _expect(state, c) {
   return 0;
 }
 
-fn _dateValid(year, month, day) {
+fn _dateValid(year: int, month: int, day: int): bool {
   if (month < 1 || month > 12) {
     return false;
   }
   return day >= 1 && day <= daysInMonth(year, month);
 }
 
-fn _timeValid(hour, minute, second) {
+fn _timeValid(hour: int, minute: int, second: int): bool {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 &&
          second >= 0 && second <= 59;
 }
 
 // Scans the offset after the seconds: `Z`, `+HH:MM`, `-HH:MM`, or nothing (UTC).
-fn _scanOffset(state) {
+fn _scanOffset(state: map): int {
   if (state.pos >= len(state.text)) {
     return 0;
   }
@@ -544,7 +544,7 @@ fn _scanOffset(state) {
 // Scans an ISO-8601 date, or a date and time with an optional offset. A bare
 // date yields a `Date`; a date with a time yields a `DateTime`. On failure the
 // returned state carries an `error` message and a nil `value`.
-fn _scan(text) {
+fn _scan(text: string): map {
   let state = {text: text, pos: 0, error: nil, value: nil};
   let year = _readInt(state, 4);
   _expect(state, "-");
@@ -590,7 +590,7 @@ fn _scan(text) {
 // naming the position; use `isValid` or `tryParse` to test a string without
 // aborting.
 @MustUse
-fn parse(text) {
+fn parse(text: string): any {
   let state = _scan(text);
   if (state.error != nil) {
     panic("datetime.parse: " + state.error);
@@ -600,7 +600,7 @@ fn parse(text) {
 
 // True when `text` is a complete, well-formed ISO-8601 date or date-time.
 @MustUse
-fn isValid(text) {
+fn isValid(text: string): bool {
   let state = _scan(text);
   return state.error == nil && state.pos >= len(text);
 }
@@ -609,7 +609,7 @@ fn isValid(text) {
 // is the parsed value on success, and `error` is a message on failure (or nil).
 // Mirrors `std.json.tryParse`.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: string): map {
   let state = _scan(text);
   if (state.error == nil && state.pos < len(text)) {
     state.error = "unexpected trailing characters (at position " + str(state.pos) + ")";

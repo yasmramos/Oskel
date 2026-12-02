@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: a module that imports another module, proving nested
 // resolution and that a module can build on its imports.
 

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.8: `class` declarations.
 //
 // A class is sugar over the map-plus-closures idiom the language already has:

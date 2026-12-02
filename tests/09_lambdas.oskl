@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Lambda syntax: `x => expr`, `(a, b) => expr` and block bodies.
 
 // One parameter needs no parentheses; zero or several do.
@@ -75,3 +76,11 @@ fn makeCounter() {
 let counter = makeCounter();
 assertEq(counter(), 1);
 assertEq(counter(), 2);
+
+// A single parameter may carry a type annotation; the arrow still follows.
+let double = (x: int) => x * 2;
+let negate = x: int => -x;
+let shout = (s: string) => s + "!";
+assertEq(double(21), 42);
+assertEq(negate(7), -7);
+assertEq(shout("hi"), "hi!");

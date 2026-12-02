@@ -228,13 +228,13 @@ struct TypeSpec {
   std::vector<FfiField> fields;  // struct shape when `isStruct` is true
   // Callback (PHASE 6.6): a C function pointer. `isCallback` marks it; the
   // signature is stored as scalar type names plus the resolved shape of any
-  // struct parameter (PHASE 7f.12). A callback parameter cannot itself be a
+  // struct parameter (PHASE 7f.13). A callback parameter cannot itself be a
   // callback; a struct parameter is one level of scalar fields. A callback
   // crosses the ABI as one GPR (the trampoline address).
   bool isCallback = false;
   std::vector<std::string> callbackParams;
   // The resolved form of each `callbackParams` entry. A callback parameter may
-  // be a scalar or a struct by value (PHASE 7f.12); the names stay for
+  // be a scalar or a struct by value (PHASE 7f.13); the names stay for
   // diagnostics and the canonical spelling, while these carry the fields the
   // marshalling needs. Parallel to `callbackParams` when non-empty.
   std::vector<TypeSpec> callbackParamSpecs;

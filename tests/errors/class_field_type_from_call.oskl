@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A class field is checked when its receiver's type is known statically. A call
 // to a function with a declared return type is such a receiver: the instance

@@ -42,7 +42,7 @@ import std.io.StringWriter;
 
 // Records the first error the scanner meets and returns nil, so a helper can
 // `return _fail(...)` without a second statement.
-fn _fail(state, message) {
+fn _fail(state: map, message: string): any {
   if (state.error == nil) {
     state.error = message;
   }
@@ -51,7 +51,7 @@ fn _fail(state, message) {
 
 // The 1-based line and column of `pos`. `pos` is a code-point index, the unit
 // the scanner uses, and a newline advances the line.
-fn _lineColumn(text, pos) {
+fn _lineColumn(text: string, pos: int): map {
   var line = 1;
   var last = -1;
   var i = 0;
@@ -67,7 +67,7 @@ fn _lineColumn(text, pos) {
 
 // The delimiter must be one code point and must not collide with the quote or
 // the record separators.
-fn _checkDelimiter(delimiter) {
+fn _checkDelimiter(delimiter: string): void {
   if (type(delimiter) != "string") {
     panic("std.csv: the delimiter must be a single character");
   }
@@ -80,7 +80,7 @@ fn _checkDelimiter(delimiter) {
 }
 
 // Consumes one record separator: `\r\n` as a pair, otherwise one character.
-fn _consumeNewline(state) {
+fn _consumeNewline(state: map): void {
   if (state.text[state.pos] == "\r"
       && state.pos + 1 < len(state.text)
       && state.text[state.pos + 1] == "\n") {
@@ -93,7 +93,7 @@ fn _consumeNewline(state) {
 // A quoted field: the opening quote is at `state.pos`. A doubled quote is a
 // literal quote; the closing quote must be followed by a delimiter, a newline
 // or the end of the input.
-fn _parseQuoted(state) {
+fn _parseQuoted(state: map): string {
   state.pos = state.pos + 1;
   var out = "";
   var start = state.pos;
@@ -131,7 +131,7 @@ fn _parseQuoted(state) {
 // One field. A field that starts with `"` is quoted; every other field is the
 // run up to the next delimiter or record separator, and a quote inside it is
 // an ordinary character.
-fn _parseField(state) {
+fn _parseField(state: map): string {
   if (state.pos < len(state.text) && state.text[state.pos] == "\"") {
     return _parseQuoted(state);
   }
@@ -148,7 +148,7 @@ fn _parseField(state) {
 
 // One record, consuming its separator. A trailing delimiter therefore leaves
 // one empty field at the end, as RFC 4180 requires.
-fn _parseRecord(state) {
+fn _parseRecord(state: map): array {
   var row = [];
   while (true) {
     let field = _parseField(state);
@@ -175,7 +175,7 @@ fn _parseRecord(state) {
 
 // Every record. A separator at the very end of the input closes the last
 // record without adding an empty one; an empty input has no records at all.
-fn _parseAll(state) {
+fn _parseAll(state: map): array {
   var rows = [];
   if (len(state.text) == 0) {
     return rows;
@@ -193,7 +193,7 @@ fn _parseAll(state) {
 // Parses `text` with a one-character `delimiter`. Malformed input is a runtime
 // error naming the line and column; use `tryParse` to test without aborting.
 @MustUse
-fn parseWith(text, delimiter) {
+fn parseWith(text: string, delimiter: string): array {
   _checkDelimiter(delimiter);
   if (type(text) != "string") {
     panic("std.csv.parse: expected a string");
@@ -208,7 +208,7 @@ fn parseWith(text, delimiter) {
 
 // Parses comma-separated text.
 @MustUse
-fn parse(text) {
+fn parse(text: string): array {
   return parseWith(text, ",");
 }
 
@@ -216,7 +216,7 @@ fn parse(text) {
 // `{ok, value, error}`, where `value` is the array of records on success and
 // `error` is a message (or nil) on failure. Mirrors `std.json.tryParse`.
 @MustUse
-fn tryParseWith(text, delimiter) {
+fn tryParseWith(text: string, delimiter: string): map {
   _checkDelimiter(delimiter);
   if (type(text) != "string") {
     panic("std.csv.parse: expected a string");
@@ -231,13 +231,13 @@ fn tryParseWith(text, delimiter) {
 
 // Parses comma-separated text without aborting.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: string): map {
   return tryParseWith(text, ",");
 }
 
 // True when `text` is well-formed comma-separated input.
 @MustUse
-fn isValid(text) {
+fn isValid(text: string): bool {
   return tryParse(text).ok;
 }
 
@@ -245,7 +245,7 @@ fn isValid(text) {
 
 // A value as a CSV field. `nil` is the empty field and every other value uses
 // its `str` form, so a map of mixed values serializes without a cast.
-fn _fieldText(value) {
+fn _fieldText(value: any): string {
   if (value == nil) {
     return "";
   }
@@ -254,7 +254,7 @@ fn _fieldText(value) {
 
 // One field, quoted only when it must be. Empty fields are always quoted so a
 // one-field record made of an empty string survives a round trip.
-fn _escapeField(value, delimiter) {
+fn _escapeField(value: any, delimiter: string): string {
   let text = _fieldText(value);
   var needsQuotes = len(text) == 0;
   var i = 0;
@@ -286,7 +286,7 @@ fn _escapeField(value, delimiter) {
 // `\r`), so the output always parses back. Records are written without a
 // trailing `eol`; an empty array is the empty string.
 @MustUse
-fn stringifyWith(rows, delimiter, eol) {
+fn stringifyWith(rows: array, delimiter: string, eol: string): string {
   _checkDelimiter(delimiter);
   if (type(eol) != "string") {
     panic("std.csv.stringify: the line ending must be '\\n', '\\r\\n' or '\\r'");
@@ -325,7 +325,7 @@ fn stringifyWith(rows, delimiter, eol) {
 
 // Serializes `rows` with commas and `\n` between records.
 @MustUse
-fn stringify(rows) {
+fn stringify(rows: array): string {
   return stringifyWith(rows, ",", "\n");
 }
 
@@ -336,7 +336,7 @@ fn stringify(rows) {
 // empty fields and fields beyond the header are ignored. A duplicate header
 // name is a runtime error, because a map cannot hold it.
 @MustUse
-fn toMaps(rows) {
+fn toMaps(rows: array): array {
   if (type(rows) != "array") {
     panic("std.csv.toMaps: expected an array of records");
   }
@@ -383,7 +383,7 @@ fn toMaps(rows) {
 // by column name. A missing key is the empty field; every other value uses its
 // `str` form. Duplicate column names are a runtime error.
 @MustUse
-fn fromMaps(records, columns) {
+fn fromMaps(records: array, columns: array): array {
   if (type(records) != "array") {
     panic("std.csv.fromMaps: expected an array of maps");
   }

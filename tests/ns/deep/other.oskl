@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture: a second module under the same nested namespace ns.deep.
 
 fn other() {

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the collection access
 // rules settled in BACKLOG §13 items 4-6. Both engines already agree, and
 // this fixture is what keeps them agreeing:

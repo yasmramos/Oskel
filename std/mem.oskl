@@ -44,7 +44,7 @@ trait ByteView {
   fn setAt(index: int, value: int);
   fn _checkRange(index: int, width: int);
 
-  fn _checkByte(value: int) {
+  fn _checkByte(value: int): void {
     if (value < 0 || value > 255) {
       panic("mem: byte must be in 0..255, got " + str(value));
     }
@@ -147,11 +147,11 @@ trait ByteView {
 
   // --- unsigned writes ------------------------------------------------------
 
-  fn setU8(index: int, value: int) {
+  fn setU8(index: int, value: int): void {
     self.setAt(index, value);
   }
 
-  fn setU16LE(index: int, value: int) {
+  fn setU16LE(index: int, value: int): void {
     self._checkRange(index, 2);
     if (value < 0 || value > 0xFFFF) {
       panic("mem: value " + str(value) + " is out of range for u16");
@@ -160,7 +160,7 @@ trait ByteView {
     self.setAt(index + 1, (value >> 8) & 0xFF);
   }
 
-  fn setU16BE(index: int, value: int) {
+  fn setU16BE(index: int, value: int): void {
     self._checkRange(index, 2);
     if (value < 0 || value > 0xFFFF) {
       panic("mem: value " + str(value) + " is out of range for u16");
@@ -169,7 +169,7 @@ trait ByteView {
     self.setAt(index + 1, value & 0xFF);
   }
 
-  fn setU32LE(index: int, value: int) {
+  fn setU32LE(index: int, value: int): void {
     self._checkRange(index, 4);
     if (value < 0 || value > 0xFFFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for u32");
@@ -180,7 +180,7 @@ trait ByteView {
     self.setAt(index + 3, (value >> 24) & 0xFF);
   }
 
-  fn setU32BE(index: int, value: int) {
+  fn setU32BE(index: int, value: int): void {
     self._checkRange(index, 4);
     if (value < 0 || value > 0xFFFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for u32");
@@ -191,7 +191,7 @@ trait ByteView {
     self.setAt(index + 3, value & 0xFF);
   }
 
-  fn setU64LE(index: int, value: int) {
+  fn setU64LE(index: int, value: int): void {
     self._checkRange(index, 8);
     self.setAt(index, value & 0xFF);
     self.setAt(index + 1, (value >> 8) & 0xFF);
@@ -203,7 +203,7 @@ trait ByteView {
     self.setAt(index + 7, (value >> 56) & 0xFF);
   }
 
-  fn setU64BE(index: int, value: int) {
+  fn setU64BE(index: int, value: int): void {
     self._checkRange(index, 8);
     self.setAt(index, (value >> 56) & 0xFF);
     self.setAt(index + 1, (value >> 48) & 0xFF);
@@ -217,7 +217,7 @@ trait ByteView {
 
   // --- signed writes --------------------------------------------------------
 
-  fn setI8(index: int, value: int) {
+  fn setI8(index: int, value: int): void {
     self._checkRange(index, 1);
     if (value < -0x80 || value > 0x7F) {
       panic("mem: value " + str(value) + " is out of range for i8");
@@ -225,28 +225,28 @@ trait ByteView {
     self.setAt(index, value < 0 ? value + 0x100 : value);
   }
 
-  fn setI16LE(index: int, value: int) {
+  fn setI16LE(index: int, value: int): void {
     if (value < -0x8000 || value > 0x7FFF) {
       panic("mem: value " + str(value) + " is out of range for i16");
     }
     self.setU16LE(index, value < 0 ? value + 0x10000 : value);
   }
 
-  fn setI16BE(index: int, value: int) {
+  fn setI16BE(index: int, value: int): void {
     if (value < -0x8000 || value > 0x7FFF) {
       panic("mem: value " + str(value) + " is out of range for i16");
     }
     self.setU16BE(index, value < 0 ? value + 0x10000 : value);
   }
 
-  fn setI32LE(index: int, value: int) {
+  fn setI32LE(index: int, value: int): void {
     if (value < -0x80000000 || value > 0x7FFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for i32");
     }
     self.setU32LE(index, value < 0 ? value + 0x100000000 : value);
   }
 
-  fn setI32BE(index: int, value: int) {
+  fn setI32BE(index: int, value: int): void {
     if (value < -0x80000000 || value > 0x7FFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for i32");
     }
@@ -255,11 +255,11 @@ trait ByteView {
 
   // A signed 64-bit value already has its two's-complement bytes, so the
   // unsigned writer is the signed writer.
-  fn setI64LE(index: int, value: int) {
+  fn setI64LE(index: int, value: int): void {
     self.setU64LE(index, value);
   }
 
-  fn setI64BE(index: int, value: int) {
+  fn setI64BE(index: int, value: int): void {
     self.setU64BE(index, value);
   }
 
@@ -295,7 +295,7 @@ trait ByteView {
   }
 
   // Writes `value` into every byte of this view.
-  fn fill(value: int) {
+  fn fill(value: int): void {
     self._checkRange(0, 0);
     self._checkByte(value);
     var i = 0;
@@ -331,7 +331,7 @@ class Span implements ByteView {
     return self._owner.isClosed();
   }
 
-  fn _checkRange(index: int, width: int) {
+  fn _checkRange(index: int, width: int): void {
     self._owner._checkOpen();
     if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
       panic("mem.Span: byte range " + str(index) + ".." + str(index + width)
@@ -344,7 +344,7 @@ class Span implements ByteView {
     return _loadByte(self._owner._handle, self._start + index);
   }
 
-  fn setAt(index: int, value: int) {
+  fn setAt(index: int, value: int): void {
     self._checkRange(index, 1);
     self._checkByte(value);
     _storeByte(self._owner._handle, self._start + index, value);
@@ -394,13 +394,13 @@ class Buffer implements ByteView {
     return self._closed;
   }
 
-  fn _checkOpen() {
+  fn _checkOpen(): void {
     if (self._closed) {
       panic("mem.Buffer: the buffer was closed");
     }
   }
 
-  fn _checkRange(index: int, width: int) {
+  fn _checkRange(index: int, width: int): void {
     self._checkOpen();
     if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
       panic("mem.Buffer: byte range " + str(index) + ".." + str(index + width)
@@ -413,7 +413,7 @@ class Buffer implements ByteView {
     return _loadByte(self._handle, index);
   }
 
-  fn setAt(index: int, value: int) {
+  fn setAt(index: int, value: int): void {
     self._checkRange(index, 1);
     self._checkByte(value);
     _storeByte(self._handle, index, value);
@@ -438,7 +438,7 @@ class Buffer implements ByteView {
 
   // Copies `source` into `[offset, offset + source.length())`. The copy goes
   // through a temporary, so an overlapping source is safe.
-  fn copyFrom(source: Span, offset: int) {
+  fn copyFrom(source: Span, offset: int): void {
     self._checkRange(offset, source.length());
     let tmp = source.bytes();
     var i = 0;
@@ -449,7 +449,7 @@ class Buffer implements ByteView {
   }
 
   // Releases the storage. Idempotent; a later byte access raises a runtime error.
-  fn close() {
+  fn close(): void {
     if (self._closed) {
       return;
     }
@@ -472,7 +472,7 @@ class CString {
   _owned: bool;
   _closed: bool;
 
-  fn init(value) {
+  fn init(value: any) {
     let kind = type(value);
     if (kind == "string") {
       self._handle = _cstring(value);
@@ -496,13 +496,13 @@ class CString {
     return self._closed;
   }
 
-  fn _checkOpen() {
+  fn _checkOpen(): void {
     if (self._closed) {
       panic("mem.CString: the string was closed");
     }
   }
 
-  fn _checkIndex(index: int) {
+  fn _checkIndex(index: int): void {
     self._checkOpen();
     if (index < 0 || index >= self._size) {
       panic("mem.CString: index " + str(index) + " is outside a "
@@ -541,7 +541,7 @@ class CString {
   }
 
   // Releases the storage when this object owns it. Idempotent.
-  fn close() {
+  fn close(): void {
     if (self._closed) {
       return;
     }

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Brace-less control-flow bodies (PHASE 6.5).
 //
 // `if`, `else`, `while`, `for` and `for-in` accept a single statement without
