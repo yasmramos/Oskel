@@ -525,6 +525,7 @@ struct GlobalSlots {
 // would have to be reserved across every helper. The name cannot collide with a
 // program's, because the lexer rejects `$` in an identifier.
 constexpr const char* kAotRandomStateGlobal = "$randomState";
+constexpr const char* kAotMutexTableGlobal = "$mutexTable";
 // The hidden global that points at the shared block holding the arena cursor and
 // end across a C callback. A C caller expects r13/r14/r15 preserved, but those
 // are the Oskel arena/global state, so the callback body parks them here while
@@ -2629,10 +2630,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
 
   // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
   // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
-  // a value across the thread boundary. The synchronization surface is still
-  // PHASE 15.2b/15.2c, so those names are seeded as explicit unsupported stubs
-  // -- the module builds and the base API works, while calling a Mutex or
-  // Channel reports the phase instead of pretending it is implemented. A
+  // a value across the thread boundary. `Mutex` is a real OS mutex (PHASE
+  // 15.2b); the channel surface is still PHASE 15.2c, so those names are
+  // seeded as explicit unsupported stubs -- the module builds and the rest
+  // works, while calling a Channel reports the phase instead of pretending it
+  // is implemented. A
   // freestanding or WASM image has no host, so a read of any thread name there
   // is the dedicated error, not the generic "read but never assigned" a typo
   // produces. A user binding with the same name shadows the builtin and is
@@ -2779,6 +2781,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotRandomStateGlobal] = randomStateSlot;
   }
 
+  // `Mutex` (PHASE 15.2b) keeps its handle table behind a hidden global for the
+  // same reason as the random state: no writable data segment. `collectGlobals`
+  // pre-assigns `mutexCreate`'s slot only when the program reads it, so a
+  // program with no mutex keeps its image byte for byte.
+  int mutexTableSlot = -1;
+  if (globals.slotOfName.count("mutexCreate") != 0) {
+    mutexTableSlot = globals.count++;
+    globals.slotOfName[kAotMutexTableGlobal] = mutexTableSlot;
+  }
+
   // `pcall` needs the same treatment for a different reason: the error sink has
   // to find the innermost handler from a plain call, so the handler's address
   // lives in a hidden global the sink reads. `collectGlobals` pre-assigns
@@ -2830,9 +2842,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   // The hidden runtime slots are seeded by the chunk entry too.
-  for (const char* name : {kAotRandomStateGlobal, kAotPcallHandlerGlobal,
-                           kAotClockOriginGlobal, kAotArgsGlobal,
-                           kAotCallbackStateGlobal}) {
+  for (const char* name : {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotClockOriginGlobal,
+                           kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -3183,6 +3194,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
   extras.threads = needsThreadRuntime;
+  extras.mutexTableSlot = mutexTableSlot;
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput,

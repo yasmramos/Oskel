@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
+  gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
+  64-entry handle table and returns a 1-based `int` id, exactly like the VM's
+  registry, and `mutexLock`/`mutexUnlock` validate the id (range, table, slot,
+  magic word) before taking the host lock, so a forged id is a clean error
+  rather than a wild read. The storage is a
+  `pthread_mutex_t` on Linux and macOS and an `SRWLOCK` on Windows, both
+  non-recursive like the VM's `std::mutex`, so `mutex.with(...)` serializes the
+  same critical section on both engines and a body that raises still unlocks.
+  `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
+  `tests/native_build_thread_mutex.oskl`, which runs four workers over one
+  critical section and asserts the exact total on the VM and the hosted image.
 - **Register allocation for a promoted loop (PHASE 14.2).** A canonical
   integer loop now keeps every local and every live temporary in a physical
   register for the whole body, so an operand never touches its 16-byte slot. A
@@ -26,6 +38,7 @@ may change between minor versions.
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
 
+>>>>>>> 058c14be4cb6947c195eb3b62f190581012f7352
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
