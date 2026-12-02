@@ -267,7 +267,7 @@ fn run(title, root, width, height, maxFrames): int {
         }
       }
       if (kind == sdl.SDL_EVENT_TEXT_INPUT) {
-        if (!sdl.ctrlDown() && ui.insertText(root, sdl.textInput(event))) {
+        if (!sdl.textInputBlocked() && ui.insertText(root, sdl.textInput(event))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }

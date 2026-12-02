@@ -143,6 +143,8 @@ const SDLK_DOWN = 1073741905;
 const SDLK_UP = 1073741906;
 const SDL_KMOD_SHIFT = 3;
 const SDL_KMOD_CTRL = 192;
+const SDL_KMOD_ALT = 768;
+const SDL_KMOD_MODE = 16384;
 
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
 const SDL_EVENT_BYTES = 128;
@@ -329,6 +331,16 @@ fn shiftDown(): bool {
 
 fn ctrlDown(): bool {
   return (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+}
+
+// Ctrl chords do not produce text input; AltGr arrives as Ctrl+Alt (or
+// SDL_KMOD_MODE) and must keep producing it.
+fn textInputBlocked(): bool {
+  let mods = SDL_GetModState();
+  if ((mods & SDL_KMOD_CTRL) == 0) {
+    return false;
+  }
+  return (mods & (SDL_KMOD_ALT | SDL_KMOD_MODE)) == 0;
 }
 
 // SDL returns an allocation the caller owns. The VM exposes a returned
