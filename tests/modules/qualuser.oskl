@@ -4,6 +4,6 @@
 
 import modules.helper;
 
-fn viaQual() {
+fn viaQual(): int {
   return modules.helper.helper();
 }

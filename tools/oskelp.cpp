@@ -2495,7 +2495,7 @@ std::string mainTemplate(const std::string& packageName) {
 
 std::string greetingTemplate() {
   return "// A module of the package. It is imported as `<package>.greeting`.\n\n"
-         "fn message(name) {\n"
+         "fn message(name: string): string {\n"
          "  return \"Hello, ${name}!\";\n"
          "}\n";
 }
@@ -2504,7 +2504,7 @@ std::string testTemplate(const std::string& packageName) {
   std::string source = "// Run with `oskelp test`. Every `@Test` function is one test.\n\n";
   source += "import { message } from " + packageName + ".greeting;\n\n";
   source += "@Test\n";
-  source += "fn greets() {\n";
+  source += "fn greets(): void {\n";
   source += "  let text = message(\"test\");\n";
   source += "  if (text != \"Hello, test!\") {\n";
   source += "    panic(\"expected 'Hello, test!', got '${text}'\");\n";

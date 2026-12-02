@@ -45,9 +45,9 @@ foreach(expected
     "extern \"C\" {"
     "fn oskel_Counter_new(start: int32): ptr;"
     "class Counter {"
-    "fn init(start: int) {"
+    "fn init(start: int): void {"
     "fn value(): int {"
-    "fn close() {"
+    "fn close(): void {"
     "fn add(a: int, b: int): int {")
   string(FIND "${module_text}" "${expected}" found)
   if(found EQUAL -1)

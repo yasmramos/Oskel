@@ -19,8 +19,12 @@
 // join. An unsynchronized write to the same array, map or global from two
 // workers is a data race and remains a program error.
 //
-// The AOT backend has no thread runtime yet: `oskel build` rejects this module
-// with a dedicated message (PHASE 15.2).
+// The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex`
+// (PHASE 15.2b): `start`, `startWith`, `join`, `isAlive`, `currentId`, `pause`
+// and `yieldNow` work on a real OS thread, and a `Mutex` is a real OS mutex.
+// `Channel` is PHASE 15.2c work; the module builds, but calling one reports the
+// phase. A freestanding or WASM image rejects the module with a dedicated
+// message.
 
 // Capture the host bindings when the module loads. A program-level global with
 // one of these names would otherwise shadow the builtin inside the module,
@@ -50,7 +54,7 @@ class Thread {
   _id;
   _joined;
 
-  fn init(id: int) {
+  fn init(id: int): void {
     self._id = id;
     self._joined = false;
   }
@@ -77,15 +81,15 @@ class Thread {
 class Mutex {
   _id;
 
-  fn init() {
+  fn init(): void {
     self._id = _mutexCreate();
   }
 
-  fn lock() {
+  fn lock(): void {
     _mutexLock(self._id);
   }
 
-  fn unlock() {
+  fn unlock(): void {
     _mutexUnlock(self._id);
   }
 
@@ -110,11 +114,11 @@ class Mutex {
 class Channel {
   _id;
 
-  fn init(capacity: int) {
+  fn init(capacity: int): void {
     self._id = _channelCreate(capacity);
   }
 
-  fn send(value: any) {
+  fn send(value: any): void {
     _channelSend(self._id, value);
   }
 
@@ -122,7 +126,7 @@ class Channel {
     return _channelReceive(self._id);
   }
 
-  fn close() {
+  fn close(): void {
     _channelClose(self._id);
   }
 }
@@ -138,12 +142,12 @@ fn startWith(body: fn(): any, args: array): Thread {
 }
 
 // Yields the CPU to another runnable thread.
-fn yieldNow() {
+fn yieldNow(): void {
   _threadYield();
 }
 
 // Sleeps the calling thread for `ms` milliseconds (0 just yields).
-fn pause(ms: int) {
+fn pause(ms: int): void {
   _threadSleep(ms);
 }
 

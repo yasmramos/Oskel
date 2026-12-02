@@ -7,7 +7,7 @@
 
 // --- catch: local recovery ------------------------------------------------
 
-fn parse(s) {
+fn parse(s: string): int|error {
   if (len(s) == 0) { return error("empty input"); }
   return 42;
 }
@@ -17,7 +17,7 @@ assertEq(parse("x") catch 0, 42);    // the call succeeded: keep the value
 
 // The fallback is itself a full expression and is evaluated lazily: on success
 // it never runs, so its side effects do not happen.
-fn returnsValue() { return 7; }
+fn returnsValue(): int { return 7; }
 assertEq(returnsValue() catch panic("never runs"), 7);
 
 // The fallback does not have to be an error-free value.
@@ -28,7 +28,7 @@ assertEq(parse("") catch parse("y"), 42);
 // `catch` binds looser than `??`, so `a ?? b catch c` recovers from the
 // coalesced result, and looser than arithmetic on the left:
 // `(a + b) catch 0`.
-fn maybeInt(ok) { return ok ? 10 : 0; }
+fn maybeInt(ok: bool): int { return ok ? 10 : 0; }
 assertEq(maybeInt(true) + 5 catch 0, 15);
 
 // A runtime *panic* is not an error value, so `catch` does not swallow it:
@@ -43,8 +43,8 @@ assertEq(error("a") catch 5 catch error("unused"), 5);
 // --- try: propagation -----------------------------------------------------
 
 // A failed `try` makes the enclosing function return the error value.
-fn inner() { return error("boom", 7); }
-fn outer() {
+fn inner(): error { return error("boom", 7); }
+fn outer(): int|error {
   let x = try inner();
   return x + 1;  // never reached: the error is returned instead
 }
@@ -54,22 +54,22 @@ assertEq(propagated.message, "boom");
 assertEq(propagated.code, 7);
 
 // A successful `try` yields the operand unchanged and execution continues.
-fn good() { return 5; }
-fn useGood() {
+fn good(): int { return 5; }
+fn useGood(): int {
   let v = try good();
   return v * 2;
 }
 assertEq(useGood(), 10);
 
 // `try` on a non-error value is a no-op, like `?` on a payload.
-fn nonError() {
+fn nonError(): int {
   let v = try 42;
   return v;
 }
 assertEq(nonError(), 42);
 
 // A non-tail `try` propagates from the middle of the body too.
-fn middle() {
+fn middle(): int|error {
   let a = try good();
   let b = try inner();   // fails here
   return a + b;          // never reached
@@ -77,22 +77,22 @@ fn middle() {
 assertEq(isError(middle()), true);
 
 // `try` can be used inline as an argument.
-fn sum(a, b) { return a + b; }
-fn inlineTry() { return sum(try good(), 1); }
+fn sum(a: int, b: int): int { return a + b; }
+fn inlineTry(): int { return sum(try good(), 1); }
 assertEq(inlineTry(), 6);
 
 // --- try + catch together ------------------------------------------------
 
 // `catch` recovers locally, so a propagated error can be caught at the call
 // site instead of aborting.
-fn needsCatch() { return error("recovered"); }
-fn caller() { return try needsCatch(); }
+fn needsCatch(): error { return error("recovered"); }
+fn caller(): int|error { return try needsCatch(); }
 assertEq((caller() catch 0), 0);
 
 // `catch` replaces the failed value with the fallback, and further operations
 // see the fallback: here the fallback is itself an error value, so `.message`
 // reads "fallback", not "bad".
-fn withMessage() { return error("bad", 2); }
+fn withMessage(): error { return error("bad", 2); }
 let message = (withMessage() catch error("fallback")).message;
 assertEq(message, "fallback");
 
@@ -101,7 +101,7 @@ assertEq(message, "fallback");
 // A propagating `try` leaves the function like a `return`, so deferred blocks
 // run (LIFO) before the caller sees the error.
 let order = [];
-fn withDefer() {
+fn withDefer(): int|error {
   defer { order.push("cleanup"); }
   let x = try inner();
   return x;

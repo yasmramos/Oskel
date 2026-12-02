@@ -42,14 +42,14 @@ assertEq(idx, 1);
 assertEq(values[0], 6);
 
 // Local and captured variables use the same path.
-fn localUpdate() {
+fn localUpdate(): array {
   var v = 4;
   let old = v--;
   return [old, v];
 }
 assertEq(localUpdate(), [4, 3]);
 
-fn counter() {
+fn counter(): array {
   var v = 0;
   let bump = () => v++;
   let read = () => v;

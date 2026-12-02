@@ -1,5 +1,5 @@
 // Fixture: a second module under the same nested namespace ns.deep.
 
-fn other() {
+fn other(): int {
   return 7;
 }

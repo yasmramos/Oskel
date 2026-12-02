@@ -4,6 +4,6 @@
 
 runs = runs + 1;
 
-fn bump() {
+fn bump(): int {
   return runs;
 }

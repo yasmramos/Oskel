@@ -8,6 +8,7 @@
 ;   stage\bin\oskelc.exe    the host compiler (AOT, no interpreter)
 ;   stage\bin\oskelld.exe   the project's own linker
 ;   stage\bin\oskelp.exe    the project and package manager
+;   stage\bin\oskel.ico     the language icon (also embedded in every .exe)
 ;   stage\share\oskel\std\*.oskl
 ;   stage\lib\oskel\ui\*        (bundled SDL3 and Skia shim)
 ; The installer reproduces that layout under the install directory, so the
@@ -46,6 +47,12 @@ OutputBaseFilename=oskel-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; The wizard, the Add/Remove Programs entry and the uninstaller all use the
+; language icon the engine installs beside its binaries rather than Inno's
+; default. The path is spelled out here rather than through a `#define`,
+; because ISPP expands an inline `{#...}` in a section line and a definition
+; that carries one is not expanded a second time at use.
+SetupIconFile={#StageDir}\bin\oskel.ico
 ; The engine and its standard library live under Program Files, and PATH is
 ; edited in the machine environment, both of which need elevation.
 PrivilegesRequired=admin
@@ -54,7 +61,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Broadcast WM_SETTINGCHANGE after install and uninstall, so a PATH edit is
 ; picked up by newly started processes without a reboot or a logoff.
 ChangesEnvironment=yes
-UninstallDisplayIcon={app}\bin\{#AppExeName}
+UninstallDisplayIcon={app}\bin\oskel.ico
 VersionInfoDescription={#AppName} setup
 VersionInfoProductName={#AppName}
 VersionInfoCompany={#AppPublisher}
@@ -74,14 +81,18 @@ Source: "{#StageDir}\bin\oskelld.exe"; DestDir: "{app}\bin"; Flags: ignoreversio
 Source: "{#StageDir}\bin\oskelp.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\bin\bindgen.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\bin\oskelint.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+; The icon is installed as a file as well as embedded in the executables: the
+; `.oskl` association points at it, so a `.oskl` file keeps its icon even when
+; the shell picks the association's icon instead of the executable's.
+Source: "{#StageDir}\bin\oskel.ico"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\oskel\std\*"; DestDir: "{app}\share\oskel\std"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\lib\oskel\ui\*"; DestDir: "{app}\lib\oskel\ui"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\bin\{#AppExeName}"
-Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{#AppName}"; Filename: "{app}\bin\{#AppExeName}"; IconFilename: "{app}\bin\oskel.ico"
+Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\bin\oskel.ico"
 
 [Registry]
 ; `.oskl` file association. `HKA` resolves to `HKLM` in this administrative
@@ -91,7 +102,11 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 ; `uninsdeletevalue`/`uninsdeletekey` remove it on uninstall.
 Root: HKA; Subkey: "Software\Classes\.oskl"; ValueType: string; ValueName: ""; ValueData: "Oskel.Source"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Oskel.Source"; ValueType: string; ValueName: ""; ValueData: "Oskel source file"; Flags: uninsdeletekey; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\Oskel.Source\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\bin\{#AppExeName},0"; Tasks: associate
+; The association names the `.ico` rather than `oskel.exe,0`: an association
+; icon is cached per file type, so pointing at a file the installer owns lets a
+; later icon change land by replacing one file, and it keeps working if the
+; executable is rebuilt without the resource.
+Root: HKA; Subkey: "Software\Classes\Oskel.Source\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\bin\oskel.ico,0"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Oskel.Source\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\{#AppExeName}"" ""%1"""; Tasks: associate
 
 [Run]

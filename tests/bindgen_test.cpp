@@ -199,12 +199,11 @@ int main() {
     const bindgen::Result win = generateFor(ffi::FfiAbi::Win64);
     check(contains(win.text, "fn make_p(x: int32, y: int32): P;"),
           "Win64 emits a struct-by-value declaration");
-    check(contains(win.text, "// fn takes_cb(cb: fn(int32): int32): void;"),
-          "Win64 comments a callback declaration");
+    check(contains(win.text, "fn takes_cb(cb: fn(int32): int32): void;"),
+          "Win64 emits a callback declaration");
     check(contains(win.text, "fn printf(fmt: cstring, ...): int32;"),
           "Win64 emits a variadic declaration");
-    check(win.emitted == 2 && win.commented == 1,
-          "Win64 emits the struct and variadic declarations");
+    check(win.emitted == 3 && win.commented == 0, "Win64 emits every optional shape");
 
     const bindgen::Result arm = generateFor(ffi::FfiAbi::Aapcs64);
     check(contains(arm.text, "// fn make_p(x: int32, y: int32): P;"),
@@ -430,19 +429,54 @@ int main() {
     check(result.skipped == 3, "the three rejected shapes are counted");
   }
 
-  // A struct by value inside a callback: the callback vocabulary is scalar-only,
-  // so the compiler rejects the declaration however the struct is laid out. The
-  // tool must quote that reason instead of emitting the callback.
+  // A struct by value inside a callback is generated now (PHASE 7f.13): the
+  // callback carries the struct name and its resolved fields, so the compiler
+  // can validate the System V layout. A build without the by-value or callback
+  // capability still comments the declaration out, exactly like a top-level
+  // struct signature.
   {
     const bindgen::Result result = bindgen::generate(
         "struct P { int x; int y; };\n"
         "void takes_cb(void (*cb)(struct P), int n);\n",
         "t.h");
-    check(contains(result.text, "// skipped: takes_cb: callback parameter type 'P' "
-                                "cannot cross the C boundary"),
-          "a struct inside a callback is reported with the compiler's reason");
-    check(!contains(result.text, "fn takes_cb("), "the rejected callback is not emitted");
-    check(result.emitted == 0, "nothing is emitted for the rejected declaration");
+    const bool canCarry = ffi::kCallbacksSupported && ffi::kStructByValueSupported;
+    if (canCarry) {
+      check(contains(result.text, "fn takes_cb(cb: fn(P): void, n: int32): void;"),
+            "a callback taking a struct by value is generated");
+      check(!contains(result.text, "// skipped: takes_cb:"),
+            "the callback with a struct parameter is not skipped");
+    } else {
+      check(contains(result.text, "// fn takes_cb(cb: fn(P): void, n: int32): void;"),
+            "a callback with a struct parameter is commented out where the ABI cannot carry it");
+    }
+    check(result.emitted == (canCarry ? 1 : 0),
+          "the callback with a struct parameter follows the ABI capability");
+    check(result.commented == (canCarry ? 0 : 1),
+          "an uncarryable callback struct parameter is counted as commented");
+  }
+
+  // A callback may return a struct by value: the engine supports it since
+  // PHASE 7f.11, and bindgen now carries the return fields so the signature
+  // validates instead of being skipped.
+  {
+    const bindgen::Result result = bindgen::generate(
+        "struct Q { int a; double b; };\n"
+        "struct Q make_q(struct Q (*cb)(void));\n",
+        "t.h");
+    const bool canCarry = ffi::kCallbacksSupported && ffi::kStructByValueSupported;
+    if (canCarry) {
+      check(contains(result.text, "fn make_q(cb: fn(): Q): Q;"),
+            "a callback returning a struct by value is generated");
+      check(!contains(result.text, "// skipped: make_q:"),
+            "the callback returning a struct is not skipped");
+    } else {
+      check(contains(result.text, "// fn make_q(cb: fn(): Q): Q;"),
+            "a callback returning a struct is commented out where the ABI cannot carry it");
+    }
+    check(result.emitted == (canCarry ? 1 : 0),
+          "the callback returning a struct follows the ABI capability");
+    check(result.commented == (canCarry ? 0 : 1),
+          "an uncarryable callback struct return is counted as commented");
   }
 
   // A pointer *to* a function pointer (a second `*`) and an array of function

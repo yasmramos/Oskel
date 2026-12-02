@@ -12,10 +12,15 @@
 #   /usr/bin/oskel
 #   /usr/share/oskel/std/*.oskl
 #   /usr/lib/oskel/ui/*          (bundled SDL3 and Skia shim)
+#   /usr/share/icons/hicolor/*/apps/oskel.png
+#   /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
+#   /usr/share/mime/packages/oskel.xml
 #
 # `standardLibraryDir` looks for `../share/oskel/std` relative to the
 # executable, so `/usr/bin/oskel` resolves `/usr/share/oskel/std` with no
-# environment variable.
+# environment variable. The icons and the MIME entry are the Linux counterpart
+# of the Windows `.oskl` association: the artwork is rendered by
+# `assets/make-icons.py`, which the drift test `tests/check_icons.cmake` guards.
 #
 # `dpkg-deb` ships on every Debian/Ubuntu image. `rpmbuild` does not ship on
 # the Ubuntu runner, so it is installed on demand; the RPM is skipped, not
@@ -82,6 +87,27 @@ esac
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# The icon sizes both packages install, and the two names a desktop needs: the
+# application icon and the MIME icon the `.oskl` type refers to.
+icon_sizes="16 24 32 48 64 128 256"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# Copies the hicolor tree into `$1`: `apps/oskel.png` and
+# `mimetypes/text-x-oskel.png` at every size, both rendered by
+# `assets/make-icons.py`.
+install_icons() {
+  local root="$1"
+  local size
+  for size in $icon_sizes; do
+    install -D -m 0644 "$repo_root/assets/oskel-${size}.png" \
+      "$root/usr/share/icons/hicolor/${size}x${size}/apps/oskel.png"
+    install -D -m 0644 "$repo_root/assets/oskel-file-${size}.png" \
+      "$root/usr/share/icons/hicolor/${size}x${size}/mimetypes/text-x-oskel.png"
+  done
+  install -D -m 0644 "$repo_root/packaging/linux/oskel.xml" \
+    "$root/usr/share/mime/packages/oskel.xml"
+}
+
 # ---------------------------------------------------------------------- .deb
 root="$work/deb"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
@@ -94,6 +120,15 @@ install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$root/usr/bin/oskelint"
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
+install_icons "$root"
+
+# The icon and MIME databases are rebuilt by the system, not by this script:
+# `dpkg-deb` only unpacks files, so the triggers below are what make a freshly
+# installed `.oskl` type appear without a reboot.
+cat > "$root/DEBIAN/triggers" <<'EOF'
+activate-noawait update-mime-database
+activate-noawait gtk-update-icon-cache /usr/share/icons/hicolor
+EOF
 
 installed_size="$(du -sk "$root" | cut -f1)"
 cat > "$root/DEBIAN/control" <<EOF
@@ -129,6 +164,21 @@ fi
 
 rpm_top="$work/rpm"
 mkdir -p "$rpm_top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+
+# `rpmbuild` runs `%install` in its own shell, so the helper function above is
+# not available there: the icon lines are generated with the repository's
+# absolute path already expanded and pasted into the spec.
+rpm_icon_lines="$work/rpm-icons.spec"
+: > "$rpm_icon_lines"
+for size in $icon_sizes; do
+  printf 'install -D -m 0644 "%s/assets/oskel-%s.png" %%{buildroot}/usr/share/icons/hicolor/%sx%s/apps/oskel.png\n' \
+    "$repo_root" "$size" "$size" "$size" >> "$rpm_icon_lines"
+  printf 'install -D -m 0644 "%s/assets/oskel-file-%s.png" %%{buildroot}/usr/share/icons/hicolor/%sx%s/mimetypes/text-x-oskel.png\n' \
+    "$repo_root" "$size" "$size" "$size" >> "$rpm_icon_lines"
+done
+printf 'install -D -m 0644 "%s/packaging/linux/oskel.xml" %%{buildroot}/usr/share/mime/packages/oskel.xml\n' \
+  "$repo_root" >> "$rpm_icon_lines"
+
 cat > "$rpm_top/SPECS/oskel.spec" <<EOF
 Name:           oskel
 Version:        $rpm_version
@@ -153,6 +203,7 @@ install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
 install -m 0755 "$stage/bin/oskelint" %{buildroot}/usr/bin/oskelint
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
+$(cat "$rpm_icon_lines")
 
 %files
 /usr/bin/oskel
@@ -163,6 +214,9 @@ cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
 /usr/bin/oskelint
 /usr/share/oskel/std
 /usr/lib/oskel/ui
+/usr/share/icons/hicolor/*/apps/oskel.png
+/usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
+/usr/share/mime/packages/oskel.xml
 
 %changelog
 * Thu Jan 01 2026 Oskel contributors <noreply@example.com> - $rpm_version-$rpm_release

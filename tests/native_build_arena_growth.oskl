@@ -9,7 +9,7 @@
 // are pinned here, because the VM has real memory and is the reference the
 // binary must match.
 
-fn buildArray(n) {
+fn buildArray(n: int): array {
   var xs = [];
   // One bound closure for the whole loop: `xs.push(i)` would allocate a closure
   // per iteration and reach the growth path for the wrong reason.
@@ -22,7 +22,7 @@ fn buildArray(n) {
   return xs;
 }
 
-fn main() {
+fn main(): void {
   // 1. An array whose blocks double past the initial region (~6 MiB in total).
   var xs = buildArray(200000);
   var sum = 0;

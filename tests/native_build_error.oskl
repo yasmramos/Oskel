@@ -56,7 +56,7 @@ assertEq(list[1].code, 2);
 let table = {err: error("m")};
 assertEq(table.err.message, "m");
 
-fn failWith(msg) {
+fn failWith(msg: string): error {
   return error(msg);
 }
 

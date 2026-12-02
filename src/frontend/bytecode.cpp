@@ -14,6 +14,8 @@ void bytecodeInit(Bytecode& bc) {
   bc.nativeFns.clear();
   bc.nativeUses.clear();
   bc.usedMethods.clear();
+  bc.paramTypes.clear();
+  bc.returnType = TypeDesc{};
   bc.numRegisters = 0;
   bc.numLocals = 0;
 }

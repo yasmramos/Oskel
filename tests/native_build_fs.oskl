@@ -8,7 +8,7 @@ import std.fs;
 import std.fs.File as DirectFile;
 import std.fs.dir;
 
-fn cleanDir(path: string) {
+fn cleanDir(path: string): void {
   if (std.fs.dir.exists(path)) {
     for name in std.fs.dir.listDir(path) {
       let child = path + "/" + name;
@@ -24,7 +24,7 @@ fn cleanDir(path: string) {
   }
 }
 
-fn main() {
+fn main(): void {
   let path = "oskel_native_fs_fixture.txt";
   std.fs.writeText(path, "alpha\nbeta\n");
   std.fs.appendText(path, "gamma\n");

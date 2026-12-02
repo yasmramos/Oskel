@@ -31,17 +31,17 @@ print("reversed  =", [4, 3, 2, 1].sorted());
 
 print("--- stability ---");
 var pairs = [[1, "a"], [2, "b"], [1, "c"], [2, "d"], [1, "e"]];
-print("by first  =", pairs.sorted((x, y) => x[0] < y[0]));
+print("by first  =", pairs.sorted((x: any, y: any) => x[0] < y[0]));
 var triple = [[2, "x"], [1, "y"], [2, "z"], [1, "w"], [2, "v"]];
-print("by first2 =", triple.sorted((x, y) => x[0] < y[0]));
+print("by first2 =", triple.sorted((x: any, y: any) => x[0] < y[0]));
 
 print("--- comparators ---");
-print("desc      =", [3, 1, 2].sorted((a, b) => a > b));
-print("by length =", ["bb", "a", "ccc"].sorted((a, b) => len(a) < len(b)));
-print("evens     =", [1, 2, 3, 4, 5, 6].sorted((a, b) => a % 2 == 0 && b % 2 != 0));
-print("never     =", [1, 2, 3, 4, 5].sorted((a, b) => false));
-print("always    =", [1, 2, 3, 4, 5].sorted((a, b) => true));
-print("nested    =", [[3, 1], [1, 2], [2, 3]].sorted((x, y) => x.sorted()[0] < y.sorted()[0]));
+print("desc      =", [3, 1, 2].sorted((a: any, b: any) => a > b));
+print("by length =", ["bb", "a", "ccc"].sorted((a: any, b: any) => len(a) < len(b)));
+print("evens     =", [1, 2, 3, 4, 5, 6].sorted((a: any, b: any) => a % 2 == 0 && b % 2 != 0));
+print("never     =", [1, 2, 3, 4, 5].sorted((a: any, b: any) => false));
+print("always    =", [1, 2, 3, 4, 5].sorted((a: any, b: any) => true));
+print("nested    =", [[3, 1], [1, 2], [2, 3]].sorted((x: any, y: any) => x.sorted()[0] < y.sorted()[0]));
 
 print("--- sort mutates, sorted does not ---");
 var a = [5, 2, 9, 1];
@@ -52,7 +52,7 @@ var c = b.sorted();
 print("orig kept =", b);
 print("new array =", c);
 var d = [3, 1, 2];
-print("sort cmp  =", d.sort((x, y) => x > y));
+print("sort cmp  =", d.sort((x: any, y: any) => x > y));
 print("receiver2 =", d);
 
 print("--- larger arrays ---");
@@ -74,7 +74,7 @@ print("countdown =", down.sorted());
 print("--- strong guarantee ---");
 var calls = 0;
 var guarded = [5, 4, 3, 2, 1];
-var ok = pcall(() => guarded.sort((x, y) => {
+var ok = pcall(() => guarded.sort((x: any, y: any) => {
   calls = calls + 1;
   if (calls > 3) { return 42; }
   return x < y;

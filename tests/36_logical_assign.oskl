@@ -58,7 +58,7 @@ assertEq(obj.y, 2);
 
 // The right-hand side is not evaluated when the operator short-circuits.
 var calls = 0;
-fn bump() {
+fn bump(): int {
   calls += 1;
   return 99;
 }
@@ -71,16 +71,16 @@ assertEq(h, 99);
 assertEq(calls, 1);
 
 // Inside a function, the target is a local (or a captured upvalue).
-fn localCase() {
+fn localCase(): any {
   var z = nil;
   z ??= 4;
   return z;
 }
 assertEq(localCase(), 4);
 
-fn counter() {
+fn counter(): bool {
   var n = false;
-  fn step() {
+  fn step(): void {
     n ||= 100;
   }
   step();

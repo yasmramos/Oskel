@@ -46,7 +46,11 @@ static void check(bool condition, const std::string& what) {
 
 static Bytecode compileSource(const std::string& source) {
   Parser parser(lex(source), "<jit-test>");
-  return Compiler{}.compile(parser.parseProgram());
+  // The snippets predate the strict signature rule (BACKLOG item 43); the rule
+  // itself is covered by `compiler_test` and `oskelc.strict_types`.
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(parser.parseProgram());
 }
 
 // Runs `source` on the VM and returns the value of the global `r`.
@@ -192,7 +196,19 @@ static void fuzzDifferential(Rng& rng, int rounds) {
   check(compiled == rounds, "every random integer leaf function was compiled");
 }
 
+static void testFrameOverflowIsRejected() {
+  // `emitProto` reserves 16*(regs+locals+1) bytes with `sub rsp, imm32`. A proto
+  // whose frame does not fit the signed 32-bit immediate must be rejected so the
+  // interpreter runs it, never a body with a wrapped displacement.
+  Bytecode proto;
+  proto.numRegisters = 1 << 28;  // 16 * 2^28 == 2^32, past INT32_MAX
+  proto.code.push_back(Instruction{OpCode::HALT});
+  check(jitCompile(proto) == nullptr,
+        "a proto whose frame overflows int32 is rejected");
+}
+
 int main() {
+  testFrameOverflowIsRejected();
   // --- Arithmetic and locals -------------------------------------------------
   const char* arith =
       "fn add(a, b) { return a + b; }\n"

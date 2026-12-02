@@ -54,7 +54,7 @@ let q: Point = Point(1, 1);
 assertEq(q.lenSquared(), 2);
 
 // A class declared later in the file is visible earlier, like a hoisted `fn`.
-fn origin() {
+fn origin(): Later {
   return Later(7);
 }
 class Later {

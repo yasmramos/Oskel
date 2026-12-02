@@ -4,6 +4,6 @@
 
 import modules.helper.*;
 
-fn viaWild() {
+fn viaWild(): int {
   return helper();
 }

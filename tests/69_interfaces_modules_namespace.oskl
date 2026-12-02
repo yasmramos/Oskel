@@ -7,7 +7,7 @@ import modules.interface_geom as geom;
 class Triangle implements geom.Shape, geom.Named {
   base: double;
   height: double;
-  fn init(base: double, height: double) {
+  fn init(base: double, height: double): void {
     self.base = base;
     self.height = height;
   }

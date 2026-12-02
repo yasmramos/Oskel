@@ -37,7 +37,7 @@ fn remember(s: string): int {
   return len(s);
 }
 
-fn collect(n: int) {
+fn collect(n: int): array {
   var out = [];
   var i = 0;
   while (i < n) {
@@ -49,7 +49,7 @@ fn collect(n: int) {
 
 // `relay` has no `SETGLOBAL` of its own: it publishes through a call to user
 // code, which is exactly what the whitelist must refuse.
-fn store(s: string) {
+fn store(s: string): void {
   kept = s;
 }
 
@@ -58,7 +58,7 @@ fn relay(s: string): int {
   return len(s);
 }
 
-fn makeCounter() {
+fn makeCounter(): function {
   var n = 0;
   return () => {
     n = n + 1;

@@ -39,7 +39,7 @@ assertEq(errors[1].message, "b");
 assertEq(errors[0].code, 0);
 
 // Returned from a function.
-fn find(n) {
+fn find(n: int): int|error {
   if (n < 0) {
     return error("negative", 1);
   }

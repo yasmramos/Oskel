@@ -77,6 +77,10 @@ const char* importName(PeImport import) {
       return "FindClose";
     case PeImport::GetFileAttributesExA:
       return "GetFileAttributesExA";
+    case PeImport::QueryPerformanceCounter:
+      return "QueryPerformanceCounter";
+    case PeImport::QueryPerformanceFrequency:
+      return "QueryPerformanceFrequency";
     case PeImport::Count:
       break;
   }
@@ -214,10 +218,10 @@ std::uint32_t importIatRva(PeImport import) {
   return layout.iat + static_cast<std::uint32_t>(import) * 8;
 }
 
-std::vector<std::uint8_t> buildStaticPe(const Target& target,
-                                        const std::vector<std::uint8_t>& text,
+std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,
                                         const std::vector<std::uint8_t>& rdata,
-                                        std::uint64_t entryOffset) {
+                                        std::uint64_t entryOffset,
+                                        const std::vector<FunctionUnwind>& functions) {
   (void)rdata;  // The backend emits its data islands inside .text; no .rdata.
 
   if (target.arch != Arch::X86_64 || target.os != Os::Windows ||
@@ -240,8 +244,68 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
   const std::uint32_t textRawSize = alignUp(textSize, kFileAlignment);
   const std::uint32_t textRva = kPeTextRva;
   const std::uint32_t textFileOffset = kIdataFileOffset + idataRawSize;
-  const std::uint32_t sizeOfImage = alignUp(textRva + textSize, kSectionAlignment);
   const std::uint32_t entryRva = textRva + static_cast<std::uint32_t>(entryOffset);
+
+  // The `.pdata`/`.xdata` exception tables: one RUNTIME_FUNCTION per lowered
+  // function and one UNWIND_INFO per prologue shape. Both shapes are
+  // `push rbp[, rbx, r12-r15]; mov rbp, rsp; sub rsp, N`, so the unwind codes
+  // follow directly from `root`, `frameSize` and `prologueSize`.
+  const std::uint32_t rdataRva = alignUp(textRva + textSize, kSectionAlignment);
+  const std::uint32_t rdataRawOffset = alignUp(textFileOffset + textRawSize, kFileAlignment);
+  const bool hasRdata = !functions.empty();
+  const std::uint32_t pdataSize = static_cast<std::uint32_t>(functions.size() * 12);
+  std::vector<std::uint8_t> pdata;
+  std::vector<std::uint8_t> xdata;
+  for (const FunctionUnwind& fn : functions) {
+    const std::uint32_t unwindRva = rdataRva + pdataSize + static_cast<std::uint32_t>(xdata.size());
+    std::vector<std::uint8_t> codes;
+    const auto code = [&](std::uint8_t offset, std::uint8_t op, std::uint8_t info) {
+      codes.push_back(offset);
+      codes.push_back(static_cast<std::uint8_t>((op & 0x0F) | ((info & 0x0F) << 4)));
+    };
+    if (fn.frameSize != 0) {
+      if (fn.frameSize <= 0x78) {
+        code(fn.prologueSize, 2, static_cast<std::uint8_t>(fn.frameSize / 8 - 1));
+      } else if (fn.frameSize <= 0x7FFF8) {
+        code(fn.prologueSize, 1, 0);
+        codes.push_back(static_cast<std::uint8_t>((fn.frameSize / 8) & 0xFF));
+        codes.push_back(static_cast<std::uint8_t>(((fn.frameSize / 8) >> 8) & 0xFF));
+      } else {
+        code(fn.prologueSize, 1, 1);
+        for (int i = 0; i < 4; ++i) {
+          codes.push_back(static_cast<std::uint8_t>((fn.frameSize >> (8 * i)) & 0xFF));
+        }
+      }
+    }
+    // The codes follow the prologue in reverse: the pushes after `mov rbp, rsp`
+    // (last push first), then the `mov` itself, then the `push rbp` it saved.
+    for (std::size_t i = fn.pushed.size(); i-- > 0;) {
+      code(fn.pushOffsets[i], 0, fn.pushed[i]);
+    }
+    code(static_cast<std::uint8_t>(fn.root ? 9 : 4), 3, 0);  // mov rbp, rsp
+    code(1, 0, 5);  // push rbp
+    xdata.push_back(1);  // version 1, flags 0
+    xdata.push_back(fn.prologueSize);
+    xdata.push_back(static_cast<std::uint8_t>(codes.size() / 2));
+    xdata.push_back(static_cast<std::uint8_t>(5 | (0 << 4)));  // RBP, offset 0
+    xdata.insert(xdata.end(), codes.begin(), codes.end());
+    while (xdata.size() % 4 != 0) xdata.push_back(0);
+    const std::uint32_t begin = textRva + static_cast<std::uint32_t>(fn.start);
+    const std::uint32_t end = textRva + static_cast<std::uint32_t>(fn.end);
+    for (int i = 0; i < 4; ++i) {
+      pdata.push_back(static_cast<std::uint8_t>((begin >> (8 * i)) & 0xFF));
+    }
+    for (int i = 0; i < 4; ++i) {
+      pdata.push_back(static_cast<std::uint8_t>((end >> (8 * i)) & 0xFF));
+    }
+    for (int i = 0; i < 4; ++i) {
+      pdata.push_back(static_cast<std::uint8_t>((unwindRva >> (8 * i)) & 0xFF));
+    }
+  }
+  const std::uint32_t rdataSize = pdataSize + static_cast<std::uint32_t>(xdata.size());
+  const std::uint32_t rdataRawSize = alignUp(rdataSize, kFileAlignment);
+  const std::uint32_t sizeOfImage = hasRdata ? alignUp(rdataRva + rdataSize, kSectionAlignment)
+                                             : alignUp(textRva + textSize, kSectionAlignment);
 
   std::vector<std::uint8_t> out;
 
@@ -257,7 +321,7 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
 
   const std::size_t fh = 0x44;
   write16At(out, fh + 0, kMachineAmd64);
-  write16At(out, fh + 2, 2);  // NumberOfSections = .idata, .text
+  write16At(out, fh + 2, static_cast<std::uint16_t>(2 + (hasRdata ? 1 : 0)));
   write16At(out, fh + 16, 240);  // SizeOfOptionalHeader (PE32+)
   write16At(out, fh + 18,
             static_cast<std::uint16_t>(kCharacteristicsExecutable |
@@ -271,7 +335,7 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
   write16At(out, oh + 0, kOptionalMagicPe32Plus);
   out[oh + 2] = 1;  // MajorLinkerVersion
   write32At(out, oh + 4, textRawSize);   // SizeOfCode
-  write32At(out, oh + 8, idataRawSize);  // SizeOfInitializedData
+  write32At(out, oh + 8, idataRawSize + (hasRdata ? rdataRawSize : 0));
   write32At(out, oh + 16, entryRva);     // AddressOfEntryPoint
   write32At(out, oh + 20, textRva);      // BaseOfCode
   write64At(out, oh + 24, kPeImageBase); // ImageBase
@@ -300,9 +364,15 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
   write32At(out, oh + 112 + 12 * 8 + 4,
             static_cast<std::uint32_t>((kImportCount + 1) * 8));
 
-  // --- Section headers (2 * 40 bytes) ---
+  // DataDirectory[3] = Exception Table (.pdata).
+  if (hasRdata) {
+    write32At(out, oh + 112 + 3 * 8, rdataRva);
+    write32At(out, oh + 112 + 3 * 8 + 4, pdataSize);
+  }
+
+  // --- Section headers (2 or 3 * 40 bytes) ---
   const std::size_t sh = oh + 240;
-  out.resize(sh + 80, 0);
+  out.resize(sh + 80 + (hasRdata ? 40 : 0), 0);
 
   // .idata: initialized data, readable and writable (the loader binds the IAT).
   std::memcpy(out.data() + sh, ".idata\0\0", 8);
@@ -320,6 +390,16 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
   write32At(out, sh + 40 + 20, textFileOffset);
   write32At(out, sh + 40 + 36, 0x60000020);  // CODE | EXECUTE | READ
 
+  // .rdata: the .pdata RUNTIME_FUNCTION array then the .xdata UNWIND_INFOs.
+  if (hasRdata) {
+    std::memcpy(out.data() + sh + 80, ".rdata\0\0", 8);
+    write32At(out, sh + 80 + 8, rdataSize);        // VirtualSize
+    write32At(out, sh + 80 + 12, rdataRva);        // VirtualAddress
+    write32At(out, sh + 80 + 16, rdataRawSize);    // SizeOfRawData
+    write32At(out, sh + 80 + 20, rdataRawOffset);  // PointerToRawData
+    write32At(out, sh + 80 + 36, 0x40000040);      // INITIALIZED_DATA | READ
+  }
+
   // --- Section contents ---
   padTo(out, kIdataFileOffset);
   out.insert(out.end(), idata.begin(), idata.end());
@@ -330,6 +410,12 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target,
   // image (Windows returns ERROR_BAD_EXE_FORMAT; Wine is lenient, so an
   // unpadded image can look fine under Wine and still fail on Windows).
   out.resize(static_cast<std::size_t>(textFileOffset) + textRawSize, 0);
+  if (hasRdata) {
+    padTo(out, rdataRawOffset);
+    out.insert(out.end(), pdata.begin(), pdata.end());
+    out.insert(out.end(), xdata.begin(), xdata.end());
+    out.resize(static_cast<std::size_t>(rdataRawOffset) + rdataRawSize, 0);
+  }
 
   return out;
 }

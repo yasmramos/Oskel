@@ -4,7 +4,7 @@
 // every program uses (a function, a jump, a constant, a global). The larger
 // round trip lives in `native_build_oskc_full.oskl`.
 
-fn square(n) {
+fn square(n: int): int {
   return n * n;
 }
 

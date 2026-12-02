@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A replacement for a declared method must take the same number of parameters:
 // the method body reads its parameters positionally, so another arity would be

@@ -28,7 +28,7 @@ assertEq(taken, "inner-else");
 
 // --- `else if` chains without braces ---------------------------------------
 
-fn grade(n) {
+fn grade(n: int): string {
   if (n >= 90) return "A";
   else if (n >= 70) return "B";
   else if (n >= 50) return "C";
@@ -86,7 +86,7 @@ assertEq(last, 4);
 
 // --- brace-less bodies with `return` ---------------------------------------
 
-fn firstEven(nums) {
+fn firstEven(nums: array): int {
   for n in nums if (n % 2 == 0) return n;
   return -1;
 }

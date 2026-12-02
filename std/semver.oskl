@@ -33,17 +33,17 @@
 // --- identifiers ------------------------------------------------------------
 
 @MustUse
-fn _isDigit(c) {
+fn _isDigit(c: string): bool {
   return c >= "0" && c <= "9";
 }
 
 @MustUse
-fn _isAlphaNum(c) {
+fn _isAlphaNum(c: string): bool {
   return _isDigit(c) || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
 }
 
 @MustUse
-fn _isDigits(text) {
+fn _isDigits(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
@@ -57,12 +57,12 @@ fn _isDigits(text) {
 
 // A numeric identifier may not have a leading zero.
 @MustUse
-fn _noLeadingZero(text) {
+fn _noLeadingZero(text: string): bool {
   return len(text) == 1 || text[0] != "0";
 }
 
 @MustUse
-fn _isIdentifier(text) {
+fn _isIdentifier(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
@@ -77,7 +77,7 @@ fn _isIdentifier(text) {
 // Splits `text` on `.` and validates every identifier. A numeric identifier
 // in a prerelease may not have a leading zero; a build identifier may.
 @MustUse
-fn _tryIdentifiers(text, numericRule) {
+fn _tryIdentifiers(text: string, numericRule: bool): map {
   var out = [];
   if (len(text) == 0) {
     return {ok: true, value: out, error: nil};
@@ -100,7 +100,7 @@ fn _tryIdentifiers(text, numericRule) {
 // Parses a version or a partial version without aborting. `requireFull`
 // demands all three components and no wildcard.
 @MustUse
-fn _tryPartial(text, requireFull) {
+fn _tryPartial(text: any, requireFull: bool): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "std.semver: expected a string"};
   }
@@ -180,13 +180,13 @@ fn _tryPartial(text, requireFull) {
 
 // Parses a full version without aborting: `{ok, value, error}`.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: any): map {
   return _tryPartial(text, true);
 }
 
 // Parses a full version. A malformed value is a runtime error.
 @MustUse
-fn parse(text) {
+fn parse(text: any): map {
   let result = tryParse(text);
   if (!result.ok) {
     panic(result.error);
@@ -196,13 +196,13 @@ fn parse(text) {
 
 // True when `text` is a full semantic version.
 @MustUse
-fn isValid(text) {
+fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
 // The map form of a version (a parsed map or a string).
 @MustUse
-fn _version(value) {
+fn _version(value: any): map {
   if (type(value) == "string") {
     return parse(value);
   }
@@ -225,7 +225,7 @@ fn _version(value) {
 
 // The canonical text of a version (a map or a string).
 @MustUse
-fn format(version) {
+fn format(version: any): string {
   let v = _version(version);
   var out = str(v.major) + "." + str(v.minor) + "." + str(v.patch);
   if (len(v.prerelease) > 0) {
@@ -240,7 +240,7 @@ fn format(version) {
 // Compares two prerelease identifiers. A numeric identifier is lower than a
 // non-numeric one; two numeric identifiers compare numerically.
 @MustUse
-fn _compareIdentifier(left, right) {
+fn _compareIdentifier(left: string, right: string): int {
   let a = _isDigits(left);
   let b = _isDigits(right);
   if (a && b) {
@@ -259,7 +259,7 @@ fn _compareIdentifier(left, right) {
 
 // Compares two prerelease arrays.
 @MustUse
-fn _comparePrerelease(left, right) {
+fn _comparePrerelease(left: array, right: array): int {
   if (len(left) == 0 && len(right) == 0) {
     return 0;
   }
@@ -283,7 +283,7 @@ fn _comparePrerelease(left, right) {
 // The SemVer precedence of two versions: -1, 0 or 1. Build metadata is not
 // part of the precedence.
 @MustUse
-fn compare(left, right) {
+fn compare(left: any, right: any): int {
   let a = _version(left);
   let b = _version(right);
   if (a.major != b.major) {
@@ -300,20 +300,20 @@ fn compare(left, right) {
 
 // True when the version has a prerelease part.
 @MustUse
-fn isPrerelease(version) {
+fn isPrerelease(version: any): bool {
   return len(_version(version).prerelease) > 0;
 }
 
 // True when the version has no prerelease part.
 @MustUse
-fn isStable(version) {
+fn isStable(version: any): bool {
   return !isPrerelease(version);
 }
 
 // The next major, minor or patch version, with the prerelease and build
 // metadata cleared.
 @MustUse
-fn bump(version, part) {
+fn bump(version: any, part: string): string {
   let v = _version(version);
   if (part == "major") {
     return format({major: v.major + 1, minor: 0, patch: 0, prerelease: [], build: []});
@@ -331,7 +331,7 @@ fn bump(version, part) {
 
 // A partial version as a full version map.
 @MustUse
-fn _partialVersion(partial) {
+fn _partialVersion(partial: map): map {
   return {
     major: partial.major,
     minor: partial.minor,
@@ -346,7 +346,7 @@ fn _partialVersion(partial) {
 // The exclusive upper bound of a wildcard: `1.x` is `<2.0.0`, `1.2.x` is
 // `<1.3.0`. A full version or `*` has no wildcard upper bound.
 @MustUse
-fn _wildcardUpper(partial) {
+fn _wildcardUpper(partial: map): any {
   if (partial.specified == 0) {
     return nil;
   }
@@ -363,7 +363,7 @@ fn _wildcardUpper(partial) {
 
 // The exclusive upper bound of `^partial`.
 @MustUse
-fn _caretUpper(partial) {
+fn _caretUpper(partial: map): any {
   if (partial.specified <= 1) {
     return {major: partial.major + 1, minor: 0, patch: 0,
       specified: 3, wildcard: false, prerelease: [], build: []};
@@ -386,7 +386,7 @@ fn _caretUpper(partial) {
 
 // The exclusive upper bound of `~partial`.
 @MustUse
-fn _tildeUpper(partial) {
+fn _tildeUpper(partial: map): any {
   if (partial.specified <= 1) {
     return {major: partial.major + 1, minor: 0, patch: 0,
       specified: 3, wildcard: false, prerelease: [], build: []};
@@ -398,7 +398,7 @@ fn _tildeUpper(partial) {
 // One comparator token (`>=1.2`, `^1.2.3`, `1.x`, ...) as zero or more
 // `{op, version}` comparators. An empty array means "any version".
 @MustUse
-fn _parseComparator(text) {
+fn _parseComparator(text: string): array {
   var s = text;
   var op = "=";
   if (s.startsWith(">=")) {
@@ -466,7 +466,7 @@ fn _parseComparator(text) {
 
 // A partial version, aborting on a malformed value.
 @MustUse
-fn _parsePartial(text) {
+fn _parsePartial(text: string): map {
   let result = _tryPartial(text, false);
   if (!result.ok) {
     panic(result.error);
@@ -476,7 +476,7 @@ fn _parsePartial(text) {
 
 // One whitespace- or hyphen-separated group of a requirement.
 @MustUse
-fn _parseGroup(text) {
+fn _parseGroup(text: string): array {
   let group = text.trim();
   if (len(group) == 0 || group == "*") {
     return [];
@@ -511,7 +511,7 @@ fn _parseGroup(text) {
 // The parsed form of a requirement: `{groups: [[{op, version}, ...], ...]}`,
 // where a group is a conjunction and the outer array is a disjunction.
 @MustUse
-fn parseRequirement(text) {
+fn parseRequirement(text: any): map {
   if (type(text) != "string") {
     panic("std.semver: the requirement must be a string");
   }
@@ -524,7 +524,7 @@ fn parseRequirement(text) {
 
 // True when `version` satisfies `requirement`.
 @MustUse
-fn satisfies(version, requirement) {
+fn satisfies(version: any, requirement: any): bool {
   let v = _version(version);
   let range = parseRequirement(requirement);
   for group in range.groups {
@@ -538,7 +538,7 @@ fn satisfies(version, requirement) {
 // True when one conjunction matches. A prerelease candidate needs a comparator
 // that names a prerelease of the same major.minor.patch.
 @MustUse
-fn _satisfiesGroup(version, comparators) {
+fn _satisfiesGroup(version: map, comparators: array): bool {
   if (len(version.prerelease) > 0) {
     var allowed = false;
     for comparator in comparators {

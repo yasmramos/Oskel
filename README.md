@@ -27,20 +27,21 @@ for language in languages {
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
-- `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. Async lambdas, `then`/`catch` chaining, cancellation and the `joinAll`/`allFutures`/`race` combinators are implemented; the synchronous hosted POSIX TCP foundation is `std.internal.net`, while asynchronous I/O (a real event loop) is still open. The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
+- `async fn` / `await` (PHASE 11.2.2/11.2.3): a call returns a pending `Future`, `await` suspends the current task until the future settles and yields its payload, and the declared return type is the payload. `spawn f()` enqueues an async call explicitly, `yield()` requeues the current task so the other ready tasks run, and a script drains its queue before exiting, so `async fn main` needs no top-level `await` (a top-level `await` is also accepted, PHASE 11.2.4a). The scheduler and the splitter are ordinary Oskel over maps and arrays, so the VM, `oskel build` and WASM agree. Async lambdas, `then`/`catch` chaining, cancellation and the `joinAll`/`allFutures`/`race` combinators are implemented; the hosted POSIX TCP foundation is `std.internal.net`, the parking event loop is PHASE 11.2.6c, and asynchronous socket reads are `std.internal.net_async` (PHASE 11.2.6d). The compiler treats `Future` as opaque: indexing, slicing, iteration and member access on a `Future`-typed value are compile errors, so only `await` reads its state. At run time a future is a class-tagged map (`type(f) == "Future"`), so an `any`-erased value cannot index it and its ordinary member names are not exposed; the scheduler reaches the private `$`-prefixed fields through map accessors.
 - String interpolation with `"${expression}"` and UTF-8 support.
 - **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
   OS thread that shares the program's heap and global table, with `Mutex` and
   `Channel` for synchronization. The VM has no global interpreter lock, so
-  workers execute in parallel; the AOT backend rejects the module until
-  PHASE 15.2 grows a thread entry.
+  workers execute in parallel. The hosted AOT backend has the start/join base
+  (PHASE 15.2a); `Mutex` and `Channel` are still VM-only there, and a
+  freestanding or WASM image rejects the module.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
 - Control flow: `if`/`else`, `while`, classic `for`, `for ... in`, `switch`, `break`/`continue` and `defer`.
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
-- Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and utilities.
+- Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -63,7 +64,8 @@ for language in languages {
 - **WebAssembly target (experimental)**: `oskel build --target
   wasm32-freestanding-wasm` emits a `.wasm` module that runs in a browser, an
   edge runtime or Node. The module imports the `oskel` host namespace
-  (`write`, `exit`, `fail`, `time`, `clock`, `pcall` and the transcendentals);
+  (`write`, `exit`, `fail`, `time`, `clock`, `input`, `argc`, `arg`, `pcall`
+  and the transcendentals);
   see [WebAssembly](#webassembly-experimental).
 - Diagnostics with file, line, column, code snippet and stack trace.
 
@@ -335,6 +337,8 @@ Options:
 | `--linker <name>` | Closes a hosted build with `host` (default, `$CC`) or `own`. |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable. |
 | `--no-jit` | Disables the JIT (development engine only). |
+| `--strict-types` | Ignores a `// oskel: loose-types` marker, so CI fails on a file that still skips the signature rule (see `docs/language.md` §4.6). |
+| `--loose-types` | Accepts unannotated signatures for this run, the same as the marker. |
 | `--` | Marks the end of the options; the next argument is the file. |
 
 Arguments that follow the file (or the `-e` code) are passed to the script and can be read with `args()`:
@@ -576,6 +580,9 @@ The module imports one host namespace, `oskel`:
 (import "oskel" "fail"  (func (param i32 i32)))                   ;; runtime error
 (import "oskel" "time"  (func (result i64)))                      ;; epoch second
 (import "oskel" "clock" (func (result f64)))                      ;; monotonic second
+(import "oskel" "input" (func (param i32 i32) (result i32)))     ;; prompt, line
+(import "oskel" "argc"  (func (result i32)))                     ;; argument count
+(import "oskel" "arg"   (func (param i32) (result i32)))         ;; argument string
 (import "oskel" "pcall" (func (param i32 i32 i32 i32 i32 i32) (result i32)))
 (import "oskel" "pow"   (func (param f64 f64) (result f64)))
 ;; sin, cos, tan, log and exp have the same (f64) -> f64 shape.
@@ -592,9 +599,12 @@ node tests/run_wasm.cjs hello.wasm
 
 `hosts/wasm/browser.html` runs the same module in a browser, and
 `hosts/wasm/wasi.mjs` implements the streams and clocks through
-`wasi_snapshot_preview1`. `pcall` is a host trampoline: the host calls the
-exported `__oskel_invoke` inside a `try`, and `fail` throws the runtime error
-back to it, so only the tried call unwinds.
+`wasi_snapshot_preview1`. `input` and `args` are host imports too: the host
+returns a string block allocated through `__oskel_alloc`, and `readLine`
+reports end of input as `nil`; the WASI adapter reads stdin with `fd_read`.
+`pcall` is a host trampoline: the host calls the exported `__oskel_invoke`
+inside a `try`, and `fail` throws the runtime error back to it, so only the
+tried call unwinds.
 
 The value model is the AOT one — a `(tag, payload)` pair of `i64` per register —
 so tags, string layout, closure layout and the semantics of every operator
@@ -605,7 +615,7 @@ array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
 `std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
-byte (`std/thread` is VM-only until PHASE 15.2), and `double` printing is the
+byte (`std/thread` is VM-only under WASM), and `double` printing is the
 same shortest round-trip form. A builtin with no WASM body is seeded as a
 closure that raises a clear runtime error when called. The remaining gaps are
 listed in
@@ -675,7 +685,7 @@ Current limitations:
 - There are no default parameters. `switch` on literals and integer ranges is supported, with no fallthrough, and so is the post-test loop `do { ... } while (cond);`.
 - `defer { ... }` runs a block when its scope exits, in LIFO order, on fall-through, `return` and `break`/`continue` alike; it compiles to no new opcode.
 - Optional types and nullability are compile-time only and are erased before the bytecode; a union (`T | E`) has no C representation, so it is rejected in `extern "C"`/`native fn` signatures and struct fields.
-- FFI **callbacks** use a small x86-64 closure stub in the development engine and in the hosted AOT backend, available on the System V ABI (Linux and x86-64 macOS). On Windows and arm64 a callback declaration is rejected with a clear compile-time message.
+- FFI **callbacks** use a small x86-64 closure stub in the development engine and in the hosted AOT backend, available on both x86-64 ABIs (System V on Linux and x86-64 macOS, Microsoft x64 on Windows). On arm64 a callback declaration is rejected with a clear compile-time message.
 - Map keys are always strings. Map literals accept identifier, string, scalar (`int`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - The body of `if`, `while`, `for` and `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - Slicing syntax works for strings and arrays (`s[1:3]`, `a[2:]`, `a[:-1]`), with negative bounds counted from the end and an optional step (`a[::2]`, `a[::-1]` reverses); `substr`/`slice` remain available.

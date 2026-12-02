@@ -4,12 +4,12 @@
 // so it is one of the ways a scope is left early. A `defer` registered in any
 // scope that `try` leaves must run, innermost scope first, exactly once.
 
-fn fails() { return error("boom"); }
-fn succeeds() { return 7; }
+fn fails(): error { return error("boom"); }
+fn succeeds(): int { return 7; }
 
 // The error propagates and the deferred block still runs before the function
 // returns.
-fn propagates(log) {
+fn propagates(log: array): int|error {
   defer { log.push("deferred"); }
   let value = try fails();
   log.push("unreachable");
@@ -22,7 +22,7 @@ assertEq(log1, ["deferred"]);
 
 // A successful `try` yields the value and the deferred block runs once, at the
 // normal exit.
-fn passesThrough(log) {
+fn passesThrough(log: array): int {
   defer { log.push("deferred"); }
   let value = try succeeds();
   log.push("body");
@@ -34,7 +34,7 @@ assertEq(log2, ["body", "deferred"]);
 
 // `try` inside a nested block leaves both scopes: the inner deferred block runs
 // first, then the outer one.
-fn nested(log) {
+fn nested(log: array): int|error {
   defer { log.push("outer"); }
   if (true) {
     defer { log.push("inner"); }
@@ -49,7 +49,7 @@ assertEq(isError(nested(log3)), true);
 assertEq(log3, ["inner", "outer"]);
 
 // Several deferred blocks in the scope `try` leaves keep their LIFO order.
-fn lifo(log) {
+fn lifo(log: array): int|error {
   defer { log.push("first"); }
   defer { log.push("second"); }
   let value = try fails();
@@ -61,7 +61,7 @@ assertEq(log4, ["second", "first"]);
 
 // In a loop, the iteration body's deferred block runs once per iteration, and
 // on the iteration where `try` leaves the loop and the function.
-fn inLoop(log, limit) {
+fn inLoop(log: array, limit: int): string|error {
   defer { log.push("function"); }
   for i in 0..5 {
     defer { log.push("iteration"); }
@@ -80,7 +80,7 @@ assertEq(log6, ["iteration", "iteration", "iteration", "iteration", "iteration",
 
 // `catch` recovers locally, so it does not leave the scope: the deferred block
 // runs once, at the end, not when the fallback is taken.
-fn recovers(log) {
+fn recovers(log: array): int|error {
   defer { log.push("deferred"); }
   let value = fails() catch 0;
   log.push("after catch");

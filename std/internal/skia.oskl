@@ -25,6 +25,8 @@ extern "C" {
   fn oskel_Surface_getCanvas(self: ptr): ptr;
   fn oskel_Surface_makeImageSnapshot(self: ptr): ptr;
   fn oskel_Image_unref(self: ptr): void;
+  fn oskel_Image_width(self: ptr): int32;
+  fn oskel_Image_height(self: ptr): int32;
   fn oskel_imagePixel(img: ptr, x: int32, y: int32): uint32;
   fn oskel_readPixels(img: ptr, dst: ptr, rowBytes: int32): bool;
   fn oskel_drawText(canvas: ptr, text: cstring, x: float, y: float, font: ptr, paint: ptr): void;
@@ -39,7 +41,7 @@ class Rect {
   handle: ptr;
   owned: bool;
 
-  fn init(handle: ptr, owned: bool) {
+  fn init(handle: ptr, owned: bool): void {
     self.handle = handle;
     self.owned = owned;
   }
@@ -48,7 +50,7 @@ class Rect {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       if (self.owned) {
         oskel_Rect_delete(self.handle);
@@ -79,7 +81,7 @@ class Paint {
   handle: ptr;
   owned: bool = true;
 
-  fn init() {
+  fn init(): void {
     self.handle = oskel_Paint_new();
   }
 
@@ -87,7 +89,7 @@ class Paint {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       if (self.owned) {
         oskel_Paint_delete(self.handle);
@@ -96,11 +98,11 @@ class Paint {
     }
   }
 
-  fn setColor(color: int) {
+  fn setColor(color: int): void {
     oskel_Paint_setColor(self.handle, color);
   }
 
-  fn setAntiAlias(aa: bool) {
+  fn setAntiAlias(aa: bool): void {
     oskel_Paint_setAntiAlias(self.handle, aa);
   }
 
@@ -110,7 +112,7 @@ class Font {
   handle: ptr;
   owned: bool = true;
 
-  fn init() {
+  fn init(): void {
     self.handle = oskel_Font_new();
   }
 
@@ -118,7 +120,7 @@ class Font {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       if (self.owned) {
         oskel_Font_delete(self.handle);
@@ -127,7 +129,7 @@ class Font {
     }
   }
 
-  fn setSize(size: float) {
+  fn setSize(size: float): void {
     oskel_Font_setSize(self.handle, size);
   }
 
@@ -137,7 +139,7 @@ class Canvas {
   handle: ptr;
   owned: bool;
 
-  fn init(handle: ptr, owned: bool) {
+  fn init(handle: ptr, owned: bool): void {
     self.handle = handle;
     self.owned = owned;
   }
@@ -146,13 +148,13 @@ class Canvas {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       self.handle = nil;
     }
   }
 
-  fn clear(color: int) {
+  fn clear(color: int): void {
     oskel_Canvas_clear(self.handle, color);
   }
 
@@ -160,19 +162,19 @@ class Canvas {
     return oskel_Canvas_save(self.handle);
   }
 
-  fn restore() {
+  fn restore(): void {
     oskel_Canvas_restore(self.handle);
   }
 
-  fn clipRect(rect: Rect) {
+  fn clipRect(rect: Rect): void {
     oskel_Canvas_clipRect(self.handle, rect.handle);
   }
 
-  fn drawRect(rect: Rect, paint: Paint) {
+  fn drawRect(rect: Rect, paint: Paint): void {
     oskel_Canvas_drawRect(self.handle, rect.handle, paint.handle);
   }
 
-  fn drawCircle(cx: float, cy: float, radius: float, paint: Paint) {
+  fn drawCircle(cx: float, cy: float, radius: float, paint: Paint): void {
     oskel_Canvas_drawCircle(self.handle, cx, cy, radius, paint.handle);
   }
 
@@ -182,7 +184,7 @@ class Surface {
   handle: ptr;
   owned: bool;
 
-  fn init(handle: ptr, owned: bool) {
+  fn init(handle: ptr, owned: bool): void {
     self.handle = handle;
     self.owned = owned;
   }
@@ -191,7 +193,7 @@ class Surface {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       if (self.owned) {
         oskel_Surface_unref(self.handle);
@@ -214,7 +216,7 @@ class Image {
   handle: ptr;
   owned: bool;
 
-  fn init(handle: ptr, owned: bool) {
+  fn init(handle: ptr, owned: bool): void {
     self.handle = handle;
     self.owned = owned;
   }
@@ -223,13 +225,21 @@ class Image {
     return self.handle != nil;
   }
 
-  fn close() {
+  fn close(): void {
     if (self.handle != nil) {
       if (self.owned) {
         oskel_Image_unref(self.handle);
       }
       self.handle = nil;
     }
+  }
+
+  fn width(): int {
+    return oskel_Image_width(self.handle);
+  }
+
+  fn height(): int {
+    return oskel_Image_height(self.handle);
   }
 
 }
@@ -254,7 +264,7 @@ fn readPixels(img: Image, dst: ptr, rowBytes: int): bool {
   return oskel_readPixels(img.handle, dst, rowBytes);
 }
 
-fn drawText(canvas: Canvas, text: string, x: float, y: float, font: Font, paint: Paint) {
+fn drawText(canvas: Canvas, text: string, x: float, y: float, font: Font, paint: Paint): void {
   oskel_drawText(canvas.handle, text, x, y, font.handle, paint.handle);
 }
 
@@ -262,7 +272,7 @@ fn measureText(text: string, size: float): float {
   return oskel_measureText(text, size);
 }
 
-fn drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint) {
+fn drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint): void {
   oskel_drawImage(canvas.handle, image.handle, x, y, w, h, paint.handle);
 }
 

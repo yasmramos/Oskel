@@ -29,7 +29,8 @@
 
 import std.internal.net as _net;
 import std.http.message as _message;
-import std.http.Request as _Request;
+import std.http.Request;
+import std.http.Response;
 
 // The most a reply may carry before the read is refused. A hostile or broken
 // peer that never closes would otherwise grow the arena until the program dies
@@ -53,7 +54,7 @@ fn open(host: string, port: int): map {
 
 // Write the whole wire form of `request` and return the byte count. A peer
 // that closes early is a panic: the message is not recoverable half-sent.
-fn sendRequest(fd: int, request): int {
+fn sendRequest(fd: int, request: Request): int {
   let text = request.text();
   let sent = _net.sendAll(fd, text);
   if (sent < 0) {
@@ -83,7 +84,7 @@ fn readResponse(fd: int, limit: int): map {
 // the destination when the request carries no authority of its own, and
 // `Connection: close` unless the caller chose a value -- the reply is read until
 // the peer closes, so another connection mode would frame it wrongly.
-fn requestLimited(host: string, port: int, request, limit: int) {
+fn requestLimited(host: string, port: int, request: Request, limit: int): Response {
   if (!request.hasAuthority()) {
     request.setHeader("Host", host + ":" + str(port));
   }
@@ -104,11 +105,11 @@ fn requestLimited(host: string, port: int, request, limit: int) {
 }
 
 // `requestLimited` with `DEFAULT_LIMIT`.
-fn request(host: string, port: int, request) {
+fn request(host: string, port: int, request: Request): Response {
   return requestLimited(host, port, request, DEFAULT_LIMIT);
 }
 
 // A `GET` for `path` on `host:port`, as a parsed `Response`.
-fn get(host: string, port: int, path: string) {
-  return request(host, port, _Request("GET", path));
+fn get(host: string, port: int, path: string): Response {
+  return request(host, port, Request("GET", path));
 }

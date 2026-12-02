@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <mutex>
 #include <utility>
 
@@ -36,6 +37,35 @@ std::size_t roundToPage(std::size_t bytes) {
   return span;
 }
 
+void* mapWritable(std::size_t span) {
+#if defined(_WIN32)
+  return VirtualAlloc(nullptr, span, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+  void* memory = mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  return memory == MAP_FAILED ? nullptr : memory;
+#endif
+}
+
+bool makeExecutable(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  DWORD previous = 0;
+  if (VirtualProtect(memory, span, PAGE_EXECUTE_READ, &previous) == 0) return false;
+  FlushInstructionCache(GetCurrentProcess(), memory, span);
+  return true;
+#else
+  return mprotect(memory, span, PROT_READ | PROT_EXEC) == 0;
+#endif
+}
+
+void releaseMapping(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  (void)span;
+  if (memory != nullptr) VirtualFree(memory, 0, MEM_RELEASE);
+#else
+  if (memory != nullptr) munmap(memory, span);
+#endif
+}
+
 #if OSKEL_FFI_TRAMPOLINE
 constexpr X64Reg kGprArg[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
                                X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
@@ -50,12 +80,17 @@ constexpr std::int64_t kCallbackArgsBytes = kCallbackGprBytes + kCallbackSseByte
 std::vector<std::uint8_t> emitCallStub(bool win64) {
   CodeGen cg(win64 ? Target::winX64() : Target::linuxX64());
 
-  // rsp is 8 mod 16 on entry. Three pushes make it 0 mod 16; the outgoing
+  // rsp is 8 mod 16 on entry. Five pushes make it 0 mod 16; the outgoing
   // area is a multiple of 16, so the call sees the alignment the ABI wants.
+  // rdi and rsi are nonvolatile in the Microsoft x64 ABI and the stack-argument
+  // copy below uses them, so the stub must restore them before returning to
+  // C++ code that keeps live values there.
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.push(X64Reg::Rbx);
   cg.push(X64Reg::R12);
+  cg.push(X64Reg::Rdi);
+  cg.push(X64Reg::Rsi);
   cg.movReg(X64Reg::Rbx, win64 ? X64Reg::Rcx : X64Reg::Rdi);
 
   // The outgoing area is the stack arguments (plus the Win64 shadow space),
@@ -111,7 +146,9 @@ std::vector<std::uint8_t> emitCallStub(bool win64) {
   cg.movsdFromXmm(X64Reg::R12, 16, kXmmBase + 0);
   cg.movsdFromXmm(X64Reg::R12, 24, kXmmBase + 1);
 
-  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
+  cg.pop(X64Reg::Rsi);
+  cg.pop(X64Reg::Rdi);
   cg.pop(X64Reg::R12);
   cg.pop(X64Reg::Rbx);
   cg.pop(X64Reg::Rbp);
@@ -121,46 +158,79 @@ std::vector<std::uint8_t> emitCallStub(bool win64) {
 }
 
 std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout) {
-  CodeGen cg(Target::linuxX64());
+  const bool win64 = layout.win64;
+  CodeGen cg(win64 ? Target::winX64() : Target::linuxX64());
 
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.push(X64Reg::Rbx);
   cg.push(X64Reg::R12);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(layout.frameBytes));
+  if (win64) {
+    // rdi and rsi are nonvolatile in the Microsoft x64 ABI; the stack-argument
+    // copy and the body call below use them, so preserve the C caller's values.
+    cg.push(X64Reg::Rdi);
+    cg.push(X64Reg::Rsi);
+  }
 
-  // A MEMORY struct return uses the hidden sret pointer in rdi. Save it before
-  // rdi is reused for the body's first argument.
+  // Win64 reserves 32 bytes of shadow space for the call to the body, so the
+  // saved argument buffer starts above it. System V has no shadow space.
+  const std::int32_t argsBase = win64 ? 32 : 0;
+  const std::int32_t frameBytes =
+      static_cast<std::int32_t>((layout.argsBytes + 32 + argsBase + 15) / 16 * 16);
+  cg.subRegImm32(X64Reg::Rsp, frameBytes);
+
+  // Save the incoming C arguments before any helper call. The buffer keeps the
+  // System V layout (six GPR slots, eight SSE slots, then the stack arguments);
+  // Win64 fills the first four of each, so the body reads one slot layout.
+  if (win64) {
+    for (int i = 0; i < 4; ++i) {
+      cg.movToMem(X64Reg::Rsp, argsBase + 8 * i, kWin64GprArg[i]);
+      cg.movqFromXmm(X64Reg::R11, kXmmBase + i);
+      cg.movToMem(X64Reg::Rsp, argsBase + kCallbackGprBytes + 8 * i, X64Reg::R11);
+    }
+  } else {
+    for (int i = 0; i < 6; ++i) {
+      cg.movToMem(X64Reg::Rsp, 8 * i, kGprArg[i]);
+    }
+    for (int i = 0; i < 8; ++i) {
+      cg.movqFromXmm(X64Reg::R11, kXmmBase + i);
+      cg.movToMem(X64Reg::Rsp, kCallbackGprBytes + 8 * i, X64Reg::R11);
+    }
+  }
+
+  // A MEMORY struct return uses the hidden `sret` pointer: rdi on System V,
+  // rcx on Win64. Save it before the stack-argument copy, which uses rdi/rcx.
   if (layout.memoryReturn) {
-    cg.movReg(X64Reg::R12, X64Reg::Rdi);
+    cg.movReg(X64Reg::R12, win64 ? X64Reg::Rcx : X64Reg::Rdi);
   } else {
     cg.xorReg(X64Reg::R12, X64Reg::R12);
   }
 
-  for (int i = 0; i < 6; ++i) {
-    cg.movToMem(X64Reg::Rsp, 8 * i, kGprArg[i]);
-  }
-  for (int i = 0; i < 8; ++i) {
-    cg.movsdFromXmm(X64Reg::Rsp, kCallbackGprBytes + 8 * i, kXmmBase + i);
-  }
-
-  // Copy the stack arguments the C caller placed after the return address.
+  // Copy the stack arguments the C caller placed after the return address
+  // (Win64: after the 32-byte shadow space) into the buffer.
   if (layout.stackBytes != 0) {
-    cg.movFromMem(X64Reg::Rsi, X64Reg::Rbp, 16);
-    cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, kCallbackArgsBytes);
+    cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, win64 ? 48 : 16);
+    cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, argsBase + kCallbackArgsBytes);
     cg.movImm(X64Reg::Rcx, layout.stackBytes);
     cg.cld();
     cg.repMovsb();
   }
 
-  cg.movImm(X64Reg::Rdi, reinterpret_cast<std::int64_t>(layout.context));
-  cg.movReg(X64Reg::Rsi, X64Reg::Rsp);
-  cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
-  cg.movReg(X64Reg::Rcx, X64Reg::R12);
+  if (win64) {
+    cg.movImm(X64Reg::Rcx, reinterpret_cast<std::int64_t>(layout.context));
+    cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, argsBase);
+    cg.leaMem(X64Reg::R8, X64Reg::Rsp, argsBase + static_cast<std::int64_t>(layout.argsBytes));
+    cg.movReg(X64Reg::R9, X64Reg::R12);
+  } else {
+    cg.movImm(X64Reg::Rdi, reinterpret_cast<std::int64_t>(layout.context));
+    cg.movReg(X64Reg::Rsi, X64Reg::Rsp);
+    cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
+    cg.movReg(X64Reg::Rcx, X64Reg::R12);
+  }
   cg.movImm(X64Reg::Rax, reinterpret_cast<std::int64_t>(layout.body));
   cg.callReg(X64Reg::Rax);
 
-  cg.leaMem(X64Reg::R10, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
+  cg.leaMem(X64Reg::R10, X64Reg::Rsp, argsBase + static_cast<std::int64_t>(layout.argsBytes));
   switch (layout.ret) {
     case StubReturn::Void:
       break;
@@ -198,7 +268,13 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
       break;
   }
 
-  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  if (win64) {
+    cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
+    cg.pop(X64Reg::Rsi);
+    cg.pop(X64Reg::Rdi);
+  } else {
+    cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  }
   cg.pop(X64Reg::R12);
   cg.pop(X64Reg::Rbx);
   cg.pop(X64Reg::Rbp);
@@ -294,10 +370,6 @@ CallStub callStub(bool win64) {
 }
 
 bool emitCallbackStub(const CallbackStubLayout& layout, std::vector<std::uint8_t>& out) {
-  // The Microsoft x64 callback body is not part of the hosted surface yet, so
-  // the compiler rejects a callback there; refuse to emit one rather than
-  // producing a stub that would mis-read the stack arguments.
-  if (layout.win64) return false;
   try {
     out = emitCallbackStubBytes(layout);
     return !out.empty();
@@ -306,5 +378,78 @@ bool emitCallbackStub(const CallbackStubLayout& layout, std::vector<std::uint8_t
   }
 }
 #endif
+
+CallbackStubPool::~CallbackStubPool() {
+  for (std::unique_ptr<Page>& page : pages_) {
+    releaseMapping(page->mapping, page->span);
+  }
+}
+
+bool makeWritable(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  DWORD previous = 0;
+  return VirtualProtect(memory, span, PAGE_READWRITE, &previous) != 0;
+#else
+  return mprotect(memory, span, PROT_READ | PROT_WRITE) == 0;
+#endif
+}
+
+CallbackStubPool::Page* CallbackStubPool::newPageLocked() {
+  const std::size_t pageBytes = pageSize();
+  const std::size_t slots = pageBytes / kCallbackStubSlotSize;
+  if (slots == 0) return nullptr;
+
+  void* mapping = mapWritable(pageBytes);
+  if (mapping == nullptr) return nullptr;
+
+  std::unique_ptr<Page> page(new (std::nothrow) Page());
+  if (page == nullptr) {
+    releaseMapping(mapping, pageBytes);
+    return nullptr;
+  }
+  page->mapping = mapping;
+  page->span = pageBytes;
+  page->slots = slots;
+  Page* raw = page.get();
+  pages_.push_back(std::move(page));
+  return raw;
+}
+
+std::uint8_t* CallbackStubPool::add(const std::vector<std::uint8_t>& bytes) {
+  if (bytes.empty() || bytes.size() > kCallbackStubSlotSize) return nullptr;
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool fresh = current_ == nullptr || current_->used >= current_->slots;
+  if (fresh) {
+    current_ = newPageLocked();
+    if (current_ == nullptr) return nullptr;
+  } else if (!makeWritable(current_->mapping, current_->span)) {
+    return nullptr;
+  }
+
+  Page& page = *current_;
+  std::uint8_t* slot = static_cast<std::uint8_t*>(page.mapping) + kCallbackStubSlotSize * page.used;
+  std::memcpy(slot, bytes.data(), bytes.size());
+
+  if (!makeExecutable(page.mapping, page.span)) {
+    // A page that never held a stub is safe to discard. A page with earlier
+    // stubs is kept: those callbacks may already be stored by C.
+    if (fresh && page.used == 0) {
+      releaseMapping(page.mapping, page.span);
+      page.mapping = nullptr;
+      page.span = 0;
+      current_ = nullptr;
+    }
+    return nullptr;
+  }
+
+  ++page.used;
+  return slot;
+}
+
+CallbackStubPool& callbackStubPool() {
+  static CallbackStubPool* pool = new CallbackStubPool();
+  return *pool;
+}
 
 }  // namespace ffi

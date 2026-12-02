@@ -12,7 +12,7 @@ import std.decimal as d;
 import { decimal } from std.decimal;
 import std.decimal.BigDecimal;
 
-fn show(label, value) {
+fn show(label: string, value: BigDecimal): void {
   print(label, value.toPlainString(), value.scale(), value.precision());
 }
 

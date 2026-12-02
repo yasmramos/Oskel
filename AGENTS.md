@@ -69,6 +69,17 @@ it as a caveat:
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
+- The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
+  weilnetz's **date-stamped snapshots**, not releases: the pinned `2026.8.11`
+  reports `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the
+  `2026.12.1` snapshot that followed it never returns from `isa-debug-exit`, so
+  `bare_metal_test` hung until the CTest timeout and turned every Windows job
+  red for a reason outside the tree. The same image boots in ~10 s with the
+  macOS runners' 11.1.0 release. The step pins `--version=2026.8.11` and prints
+  the version it installed, so a failure names the emulator; unpin for a
+  **release**, not for a newer snapshot. `bare_metal_test` also carries its own
+  `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
+  the whole job.
 
 ## Build and tests
 
@@ -76,6 +87,16 @@ it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- An example is a **program, not a snippet**: `examples.<name>` runs it on the VM
+  and `oskel.build_examples` builds it for the native target, so an example that
+  the AOT backend rejects (a closure reading a local declared later resolves to a
+  never-assigned global, which `oskel build` refuses) fails the suite. It does
+  not *run* the images -- several examples are interactive -- so the VM output is
+  the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
+  terminal through `extern "C"`, so it is a hosted-only program. On Windows the
+  guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
+  command line, PHASE 10.3b) instead of skipping it, and fails once the argument
+  vector lands, so the exception cannot outlive the gap.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
@@ -133,6 +154,15 @@ it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- Every `tests/*.oskl` script the AOT backend can compile belongs to
+  `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
+  `tests/build_binary.cmake` for each one (build with `oskel build`, run both
+  engines, compare stdout and exit code). A new fixture that is not on that list
+  is invisible to the backend: a sweep of the unregistered scripts found three
+  divergences (`44_range_length`, `58_classes`, `61_class_field_typo`) that the
+  suite was green on. The scripts that stay off it are named with their reason
+  in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
+  of dropping a fixture silently.
 - The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
   shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
@@ -301,7 +331,15 @@ it as a caveat:
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
   call, and an odd number of saved registers otherwise crashes under `cl` and
-  kernel32.
+  kernel32. The same rule sizes every fixed frame, from the other side: a
+  helper whose prologue is `push rbp; mov rbp, rsp` plus an even number of
+  `push`es is 16-byte aligned, so its `sub rsp, N` must be a multiple of 16 or
+  every call it makes is off by 8 and the callee's `movaps` faults. `$wait`
+  shipped with `kFrameBytes = 536` and `sbAppendEscaped` with 40; both printed
+  their message and then died inside kernel32 on Windows -- an access violation
+  and exit 1 where a runtime error must exit 70. `tests/aot_wait_unsupported.oskl`
+  is the fixture that reaches the first one, because the `$wait` descriptor path
+  is the one frame that allocates and then fails.
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`
@@ -337,9 +375,24 @@ it as a caveat:
   every AOT path: syscall 201 on Linux, `time(NULL)` hosted, `GetSystemTimeAsFileTime`
   on Windows (a kernel32 import), and the CMOS RTC in bare metal. `clock()` is
   bound too, as the separate `monotonic` handle (`clock_gettime(CLOCK_MONOTONIC)`,
-  libc, `GetTickCount64`, the PIT tick counter), and the chunk subtracts the
-  value it captured at entry, so it reports elapsed time -- not the VM's CPU
+  libc, `QueryPerformanceCounter`, the PIT tick counter), and the chunk subtracts
+  the value it captured at entry, so it reports elapsed time -- not the VM's CPU
   time, but the same observable shape (a non-negative, non-decreasing double).
+  Windows used `GetTickCount64` and that was a real divergence: its resolution is
+  the system timer's (10..16 ms), while the async scheduler parks until the
+  nearest deadline and then asks the same clock whether the deadline passed. A
+  coarse tick wakes the drain late, several deadlines come due in one wake-up and
+  it runs them in queue order -- `oskel.build_binary_async_event_loop` printed
+  `deadline order false` on Windows while the VM, parked in `poll(2)`, was exact.
+  A park over a *precise* clock is no better on its own: it returns before a
+  coarse `clock()` has moved, the drain sees nothing due, parks again, and the
+  wake-up order comes out `3,2,0,1` -- which is what an experiment with
+  `QueryPerformanceCounter` only in `oskel_wait` produced. The park and the
+  deadline comparison must read the **same** high-resolution tick, so
+  `oskel_monotonic` is `QueryPerformanceCounter` on both Windows paths
+  (`emitWindowsMonotonic`) and the existing spin park rides on it. The conversion
+  splits the quotient from the remainder (`ticks / freq * 1e9 + ticks % freq *
+  1e9 / freq`) because `ticks * 1e9` overflows after a few days of uptime.
   A `divUnsigned` in the AOT emitters zeroes `rdx`, so a divisor must never live
   there. A string's `for-in` cursor is a **byte offset** in all three engines
   (VM, AOT, WASM): a step reads the lead byte at the cursor and skips its
@@ -396,10 +449,9 @@ it as a caveat:
   extern thunk takes the ABI as a parameter: System V (Linux, macOS) keeps the
   six GPRs/eight SSE registers and the struct/callback/variadic surface;
   Win64 uses four of each, 32 bytes of shadow space and stack arguments from
-  offset 32, supports the scalar/`cstring`/`ptr` classes, a C variadic and a
+  offset 32, supports the scalar/`cstring`/`ptr` classes, a C variadic, a
   struct by value (1/2/4/8 bytes in one integer register, every other size by
-  reference with an `sret` return), and rejects only a callback with a dedicated
-  message. Win64 selects the
+  reference with an `sret` return) and a callback. Win64 selects the
   register by **argument position**, not by class: argument i uses the i-th
   integer or SSE register, a floating value in a register position is
   duplicated in the integer register of the same position on a variadic call,
@@ -416,6 +468,60 @@ it as a caveat:
   libcmt.lib" even when `cl.exe` is found. `tests/build_hosted_helper.cmake`
   compiles a C helper with the same compiler and appends its object to the
   link; on Windows it reaches `cl` through that same wrapper.
+- The hosted thread base (PHASE 15.2a) is emitted runtime, not a host
+  callback: `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/
+  `threadSleep`/`threadYield` are seeded only for `--mode hosted`, while
+  freestanding and WASM keep rejecting `std.thread` with exit 65. The thread
+  record lives in the caller's arena and carries the callable, a snapshot of the
+  argument array, the caller's `r15` global base and the result. A worker calls
+  `entry.arenaGrow` for a fresh 1 MiB arena before it allocates, keeps the same
+  global table and calls the closure through `oskel_call`; it must save and
+  restore `rbx`/`r12`/`r13`/`r14`/`r15` for the C caller. The POSIX prelude
+  stores a `pthread_t` behind an opaque handle and the Windows prelude uses
+  `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
+  the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
+  nonvolatile. `Channel` is an explicit unsupported stub until 15.2c, so
+  `import std.thread` builds without pretending the whole synchronization
+  surface exists. The POSIX hosted link adds `-pthread` because glibc before
+  2.34 keeps the symbols in libpthread. Test:
+  `tests/native_build_thread.oskl` (VM parity, shared globals, a
+  worker-created array and nested `threadStart`).
+- `Mutex` (PHASE 15.2b) is a real OS mutex in the hosted backend. The id is a
+  **1-based index into a fixed 64-slot handle table**, not an address: a forged
+  id must be a clean error, and dereferencing a wild address would be a crash.
+  The table pointer lives in the hidden `$mutexTable` global (`mutexTableSlot`),
+  because the image has no writable data segment, and the slot is reserved only
+  when the program reads `mutexCreate`, so a program with no mutex keeps its
+  image byte for byte. A slot holds an 80-byte arena record -- a magic word,
+  then the storage -- which is never freed, so a mutex outlives the thread that
+  created it. The storage is a `pthread_mutex_t` on POSIX (40 bytes on glibc, 64
+  on macOS, so the record is sized for the larger and the allocator's 8-byte
+  alignment is what `pthread_mutex_init` requires) and an `SRWLOCK` on Windows,
+  whose `SRWLOCK_INIT` is all zero, so `mutexInit` is one store and the two calls
+  are `AcquireSRWLockExclusive`/`ReleaseSRWLockExclusive` (kernel32 imports the
+  own PE linker must know by name). Both are non-recursive, like the VM's
+  `std::mutex`. Every id is validated -- range, table, slot, magic -- *before*
+  the host call, because a lock blocks and cannot report afterwards. The VM
+  serializes its registry with a lock; the image scans the table without one, so
+  two threads calling `Mutex()` for the first time at the same instant can race
+  (create mutexes before starting workers; BACKLOG §6 item 41). Fixture:
+  `tests/native_build_thread_mutex.oskl` -- four workers over one critical
+  section with an exact total (without the mutex the same program loses
+  updates, so a broken lock fails the fixture), a worker-created mutex, the
+  arity messages word for word and the forged-id errors.
+- `Mutex.with` catches a raised body with `pcall`, so a hosted image cannot keep
+  the `pcall` handler in the shared global table: two workers would overwrite
+  each other's handler and a caught error would resume the wrong frame. The
+  hosted backend reserves a hidden `$pcallKey` slot instead and keeps the
+  handler in a host thread-local key (`pthread_key_t` on POSIX, `TlsAlloc` on
+  Windows), created once by `tlsInit` at entry. `emitFailDynamic` reads and
+  restores the per-thread value, and the restore is a *call* (`tlsSet`), so the
+  saved `rsp`/`rbp`/resume words are parked on the stack across it. The
+  freestanding backend has no threads and keeps `$pcallHandler`; both slots are
+  seeded only when the program mentions `pcall`, so an image without it stays
+  byte for byte. Fixture: `tests/native_build_thread_pcall.oskl` -- four workers
+  raise and catch in a loop with a nested `pcall`, and `Mutex.with` re-raises
+  after it unlocks.
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -434,9 +540,11 @@ it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct through a C variadic
-  is still PHASE 7f work; the callback and variadic surfaces themselves are
-  done.
+  to a callback is rejected by both engines, and a struct in the *fixed prefix*
+  of a C variadic is unimplemented -- `validateSignature` refuses it with a
+  dedicated message on both engines rather than mis-compiling the call (PHASE
+  7f.14, BACKLOG §6 item 45); a scalar prefix and a struct in the tail walker's
+  own paths are done.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**
@@ -585,10 +693,10 @@ it as a caveat:
   scalar signature (and a register struct on System V) is a compile-time thunk;
   a C variadic, a class-MEMORY struct and a callback use an x86-64 descriptor or
   closure stub emitted with the AOT `CodeGen` (`src/runtime/ffi_trampoline.*`).
-  The stubs are available on x86-64 only: System V (Linux, x86-64 macOS) for all
-  three, Microsoft x64 (Windows) for a C variadic; class MEMORY and callbacks
-  are rejected there. arm64 keeps the fixed-scalar typed thunk but rejects a
-  struct by value, a variadic, a class-MEMORY struct and a callback. Three bugs
+  The stubs are available on x86-64 only: System V (Linux, x86-64 macOS) and
+  Microsoft x64 (Windows) for all three. arm64 keeps the fixed-scalar typed
+  thunk but rejects a struct by value, a variadic, a class-MEMORY struct and a
+  callback. Three bugs
   were first: the
   `CodeGen` SSE emitters take a synthetic register number (`kXmmBase + N`), so
   passing `0..7` encoded xmm8..15 and the first double variadic crashed; the
@@ -601,17 +709,20 @@ it as a caveat:
 - A C callback (`fn(...): R` parameter) is a generated stub in the hosted
   backend (PHASE 7f.8), not a host FFI closure. `oskel_callback_create` allocates
   a 32-byte context (closure tag/payload, the Oskel global base, a pointer to a
-  16-byte shared arena-state block) and a private `mmap` page holding
+  16-byte shared arena-state block) and a private executable page holding
   `movabs r10, context; movabs r11, body; jmp r11`. The page is mapped
-  read+write only while the stub is copied in, then `mprotect`ed to
-  read+execute (W^X); it is never writable and executable at the same time.
+  read+write only while the stub is copied in, then made read+execute (W^X);
+  it is never writable and executable at the same time (`mmap`/`mprotect` on
+  POSIX, `VirtualAlloc`/`VirtualProtect` plus an instruction-cache flush on
+  Windows).
   The body saves the C arguments, boxes `ptr`/`cstring`, calls the closure
   through `oskel_call` and
-  converts the result to the declared C return class. Three rules were bugs
-  first: a C caller expects r13/r14/r15 preserved, so the body saves them, loads
+  converts the result to the declared C return class. Three rules matter, each
+  a bug first: a C caller expects r13/r14/r15 preserved, so the body saves them, loads
   the Oskel arena cursor/end and global base from the context/state, runs, parks
   the advanced cursor/end back and restores the C values; the stage base must
-  clear the five saved registers, or the SSE slots overwrite the saved r15; and
+  clear every saved register (five, or seven on Win64 where rdi/rsi are
+  nonvolatile), or the SSE slots overwrite one; and
   every extern thunk in a program with a callback publishes the current
   cursor/end before the C call and reloads it afterwards (the root epilogue
   publishes the final state), so a callback C stores for a later call resumes
@@ -625,22 +736,39 @@ it as a caveat:
   backend both keep a callback alive past the extern call now: `Runtime`
   retains the `CallbackObj` and the CLI's `VM` is process-lifetime, because an
   `atexit` handler runs after the chunk returns (BACKLOG §6 item 27). A struct
-  passed to a callback is rejected by both engines with a dedicated message, a
-  shared limitation rather than a divergence. The stub page is
-  process-lifetime: C may store the pointer (a stored callback, including an
-  `atexit` handler), so freeing it when the extern call returns would break
-  that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
-  contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr` field of a
-  returned struct) is retained by the `CallbackObj` in `returnedValues`, because
-  C may keep the pointer after the callback returns; the AOT backend returns a
-  pointer into its arena. `tests/native_build_extern_callback_returns.oskl`
+  parameter is supported too (PHASE 7f.13): a register-class struct is rebuilt
+  from its eightbytes in the C register file and a class-MEMORY struct from the
+  incoming stack area, then boxed into the same map shape a struct return uses.
+  The VM callback stub copies the stack argument area by its address
+  (`lea rsi, [rbp+16]`), not by loading the first eightbyte as a pointer; that
+  load crashed on a MEMORY struct whose first field was a small integer. The
+  callback stubs share 512-byte slots in a pool page (eight per 4096-byte
+  page), and the page is writable only while a slot is copied; it is
+  process-lifetime because C may store the pointer (a stored callback,
+  including an `atexit` handler), so freeing it when the extern call returns
+  would break that contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr`
+  field of a returned struct) is retained by the `CallbackObj` in
+  `returnedValues`, because C may keep the pointer after the callback returns;
+  the AOT backend returns a pointer into its arena. The Win64 body reads a
+  struct return's hidden pointer from `rcx` and assigns every parameter by
+  position (four GPRs, four xmm registers, 32 bytes of shadow space); an extern
+  thunk whose own return is
+  by-reference must shift a callback argument by the same `rcx` position, or
+  the callback lands in the `sret` slot and C calls null. The POSIX stub maps
+  its page with `MAP_ANON` = `0x1000` on macOS, not Linux's `0x20`.
+  `tests/native_build_extern_callback_returns.oskl`
   exercises a stored callback and a returned pointer that outlives the
   invocation. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
   parity), `tests/native_build_extern_callback_struct.oskl` (register and
   MEMORY returns, VM parity through the preloaded helper),
-  `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
-  (`tests/hosted/*_helper.c`; stored, exit and struct also compare the VM) and
-  `tests/errors/callback_struct_param.oskl`.
+  `tests/native_build_extern_callback_struct_param.oskl` (register, SSE,
+  MEMORY and `cstring` struct parameters, VM parity through the preloaded
+  helper),
+  `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns,pool}.oskl`
+  (`tests/hosted/*_helper.c`; stored, exit, pool and struct also compare the
+  VM) and
+  `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
+  rejected with the layout message).
 - An `extern "C"` return class has a *box* per class, and adding one means
   adding its box: the thunk calls a helper that turns the raw register contents
   into an `AotValue`. `cstring` had one (`emitCStringBox`) and `ptr` did not, so
@@ -726,6 +854,44 @@ it as a caveat:
   bit pattern in the low 32 bits of an xmm register, so a fixture must also keep
   a value that would differ under a naive cast (`0.0` instead of the real
   number); otherwise the regression the test exists to catch goes unnoticed.
+
+## The type system: strong typing, `any` as the only dynamic type
+
+Oskel is dynamically typed today and is migrating to a **strongly typed** model
+in which `any` is the single way to keep a value dynamic. Two decisions are
+already taken and constrain every slice that touches types:
+
+- **Annotations are not erased from the compiled artifact any more.** AOT and
+  the JIT consume a `Bytecode`, never the AST, so the frontend used to be a dead
+  end for a declared type. `TypeDesc` (`paramTypes`/`returnType`) rides on the
+  proto and `.oskc` v4 writes it (PHASE 7h). The *code* is unchanged — the VM
+  ignores the table, so VM/AOT/WASM parity holds by construction — and that is
+  the property to preserve: never make the VM read the table.
+- **An empty name means *unknown*, never `any`.** An unannotated parameter is
+  not a dynamic parameter; it is a parameter nobody wrote a type for. A backend
+  must take the generic path for it. `any` is the explicit spelling and must
+  never be specialized.
+
+The table is a **hint**, not a proof: a reassignment or an `any` can break an
+annotation at a point the checker does not see, so a backend that specializes on
+it must first prove the value holds the type (the JIT's dataflow analysis is the
+reference). A mis-compiled binary is worse than a slow one.
+
+**The signature rule is the default (BACKLOG item 43).** Every compile rejects
+a user-written `fn` or lambda whose parameter or return type is not spelled out,
+and the error names `any` as the escape. Two things keep a file that predates
+the rule compiling, and both are greppable: a `// oskel: loose-types` line in
+the leading comment block, which the file carries itself, and `--loose-types`
+on any driver for one run. `--strict-types` ignores the marker, so CI can
+measure the migration while the marker still exists. A module's own marker
+applies to its own file only: `std` is migrated file by file, so a strict
+program imports a loose module and vice versa.
+
+Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
+(scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
+is wrong), then the first consumer (an unboxed prologue and a direct call for an
+all-scalar signature), then dropping the `loose-types` escape once `std` and the
+corpus are clean.
 
 ## Benchmarks
 
@@ -918,19 +1084,39 @@ it as a caveat:
   input's initial data is loaded as read-only data and, when the input defines
   `_tls_used`, the PE TLS directory (index 9) points at that 40-byte
   `IMAGE_TLS_DIRECTORY`; `_tls_index` and the raw block are resolved by the
-  ordinary `ADDR64` relocations. The TLS callback array (`__xl_a`, the
-  `.CRT$XL*` sections) is not built yet, so a `_tls_used` that references it
-  fails as an undefined symbol; emitting the AOT's own `.pdata`/`.xdata` is
-  still future container work.
+  ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
+  concatenated in name order into the `.rdata` and bounded by the
+  linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
+  resolves. The AOT image itself carries a `.pdata`/`.xdata`:
+  `LoweredChunk::functions` records each lowered function's `.text` range,
+  frame size and prologue size, and `buildStaticPe` writes the
+  `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
+  the optional header's exception directory (index 3) at it. The `main`
+  wrapper is recorded too (its prologue has no `sub rsp`), and so is every
+  runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes `push rbp; mov rbp, rsp[, push ...][, sub rsp, N]` and records the
+  frame and the saved registers. The `UNWIND_INFO` codes are emitted in reverse
+  prologue order (the allocation, the pushes last-first, the `mov`, the
+  `push rbp`); a helper with a different prologue is left out rather than
+  described wrongly, and a `push` that happens after the `sub` (mid-body) is
+  not part of the prologue.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
-  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
-  `__const`, and a `__stubs` + non-lazy `__got` bind per call import. The first
-  slice takes one object and rejects a data import; the `-r` Mach-O link, an
-  ad-hoc signature (the `macos-15-intel` e2e runs `codesign -s -` first) and
-  ARM64 are later. `link_macho_test` is structural on all hosts;
-  `oskel.build_hosted_own_macos` runs on `macos-15-intel` and only checks the
-  `file` type on the arm64 runner.
+  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/
+  `LC_FUNCTION_STARTS`, `__const`, and a `__stubs` + non-lazy `__got` bind per
+  call import. A data import reaches its `__got` pointer through
+  `X86_64_RELOC_SIGNED` (`testDataImport`), `-r` combines the objects
+  (`linkRelocatableMachO`) and the ad-hoc signature is emitted by
+  `native/codesign.h` (PHASE 10.3d.3). `LC_FUNCTION_STARTS` is built from
+  symbols, not from an object-level table: every lowered function becomes a
+  local `__text` `N_SECT` symbol in the object (`oskel_fnN`), `-r` keeps the
+  locals first, and the executable rebuilds the ULEB128 start table and the
+  `LC_DYSYMTAB` local/extdef/undef ranges from them -- an object's `__text`
+  `addr` is 0, so an object-level table could not name the first function (a
+  zero delta is the terminator). ARM64 is the remaining. `link_macho_test` is
+  structural on all hosts (`testFunctionStarts` decodes the table and checks
+  the `LC_DYSYMTAB` shift); `oskel.build_hosted_own_macos` runs on
+  `macos-15-intel` and only checks the `file` type on the arm64 runner.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -955,8 +1141,13 @@ it as a caveat:
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.pcall(...) -> i32` and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports
-  `_start`, `memory`, `__oskel_invoke` and `__oskel_alloc`.
+  `oskel.sleep(ms)` (the async timer's park; `$wait([], ms)` calls it),
+  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and
+  `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
+  `__oskel_invoke` and `__oskel_alloc`. `input` and `args` allocate their
+  string blocks through `__oskel_alloc`; 0 from `input` is end of input, which
+  the runtime maps to `nil`, while an empty line is `""`.
   `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
   Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
   `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
@@ -966,6 +1157,13 @@ it as a caveat:
   tried call unwinds; `exit()` still leaves the process. The error message is
   written by the host into a string header in the message buffer, not as raw
   bytes: the error value stores the header address.
+- The errors `pcall` can observe are built at run time from `concat`, `fmtInt`
+  and `typeName`, not stored as fixed sentences: a math argument of the wrong
+  type names the builtin and the actual type, an array index error carries the
+  index and length, and an unknown class field carries the class and field
+  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
+  Node and WASI hosts. Do not replace one with a static blob; the shorter
+  sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
@@ -1132,13 +1330,15 @@ it as a caveat:
   queues. `threadStart` forks the VM before starting the thread; `join` waits on
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
-- The thread builtins are registered in `src/runtime/builtins.cpp` and listed as
-  VM-only in `tests/check_builtin_parity.cmake`; the lowerer rejects them by
-  name with a dedicated message and exit 65. Adding an AOT thread entry (PHASE
-  15.2) means seeding them in the lowerer, not just deleting the exception.
-- Tests: `tests/87_std_thread.oskl` (VM) and
-  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake` (AOT
-  rejection). The grammar check requires every new builtin in
+- The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
+  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b),
+  keeps `Channel` an explicit unsupported stub, while a freestanding or WASM
+  destination rejects the module by name with a dedicated message and exit 65.
+- Tests: `tests/87_std_thread.oskl` (VM),
+  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl` and
+  `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
+  `tests/aot/thread_requires_vm.oskl` through
+  `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)
@@ -1220,6 +1420,13 @@ it as a caveat:
   stack-struct shapes. A ninth value needs a wider bound and a check on the
   VM's `3^N` template budget; MSVC also needs `/bigobj` (already in
   `OSKEL_WARNINGS`) at the eight-eightbyte bound.
+- The Win64 FFI call stub in `src/runtime/ffi_trampoline.cpp` must save and
+  restore `rdi`/`rsi`: both are nonvolatile in the Microsoft x64 ABI and the
+  stub uses them for the stack-argument `rep movsb`. Clobbering them corrupts
+  the C++ caller's live state and surfaces as `0xc0000409` in `vm_test` and
+  `53_ffi_variadic` after `callDynamic` returns, while Linux and macOS stay
+  green because those registers are volatile under System V. The callback stub
+  is System V only, so it keeps its smaller save set.
 
 
 ## The UI backend bundle
@@ -1285,7 +1492,9 @@ it as a caveat:
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+- `.oskc` is version 5: version 4 added the proto parameter/return types and
+  version 5 the resolved callback parameter shapes; version 3 carries the
+  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1509,6 +1718,46 @@ it as a caveat:
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
   tag releases; branch pushes and pull requests stop at the artifacts.
+- **The icon is generated, never edited.** `assets/make-icons.py` (standard
+  library only, no dependency) renders one piece of geometry into the PNG set,
+  `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the
+  editor's `editors/vscode/icons/*`, and `python3 assets/make-icons.py --check`
+  re-renders and compares. CTest `icons`
+  (`tests/check_icons.cmake`) runs that check and also reads the installer, the
+  Linux/macOS scripts and the editor manifest, so an asset that drifted from the
+  generator *or* a package that stopped shipping it fails on every runner --
+  otherwise the gap only appears on the one platform that builds the artifact.
+  Change the colour or the geometry in the script and re-run it; never touch a
+  `.png`, `.ico` or `.icns` by hand.
+  - Windows: `packaging/windows/oskel.rc.in` is configured by CMake into the
+    build directory with an absolute icon path (`rc.exe`/`windres` resolve an
+    `ICON` filename against the working directory, not the script's own), and
+    every shipped executable compiles it, so Explorer, the taskbar and the
+    association show the mark. Resource **id 1** is the lowest id, which is the
+    one Explorer and the shell pick. The `.ico` keeps DIB frames up to 128 px and
+    a PNG frame at 256: Inno Setup's `SetupIconFile`, `rc.exe` and `windres` all
+    read that layout, and the PNG frame is what Explorer needs for the
+    large-icon views. CMake installs the `.ico` to `bin` because
+    `oskel.iss` uses the file for the wizard, the Start-menu entries, the
+    uninstaller and `Software\Classes\Oskel.Source\DefaultIcon` -- an
+    association that names `oskel.exe,0` instead breaks the moment the
+    executable is rebuilt without the resource.
+  - Linux: the `.deb`/`.rpm` install `oskel.png` (apps) and `text-x-oskel.png`
+    (mimetypes) at seven hicolor sizes plus `packaging/linux/oskel.xml`, which
+    declares `text/x-oskel` with a `*.oskl` glob. The `.deb` carries the
+    `update-mime-database` and `gtk-update-icon-cache` triggers in
+    `DEBIAN/triggers`: `dpkg-deb` only unpacks files, so without them a
+    hand-built package leaves both caches stale until something else refreshes
+    them. `rpmbuild` runs `%install` in its own shell, so the icon lines are
+    generated with the repository path already expanded and pasted into the
+    spec -- a function call there would not exist.
+  - macOS: a CLI has no app bundle to carry an icon, so `oskel.icns` ships at
+    `/usr/local/share/oskel/oskel.icns` in the `.pkg` payload and in the `.dmg`.
+  - The editor: `icons/oskel.png` is the marketplace icon (it refuses SVG),
+    `icons/oskel.svg` is `languages[].icon`, and
+    `fileicons/oskel-icon-theme.json` maps the `.oskl` extension and the `oskel`
+    language id to `icons/oskel-file.svg` -- the theme is what puts the mark on
+    a file in the explorer, the language icon only marks the language.
 - The engine ships as `bin/oskel` + `share/oskel/std/*.oskl`; `standardLibraryDir`
   finds the standard library through `../share/oskel/std` relative to the
   executable, so `import std.math` resolves from any unpacked archive with no
@@ -1569,8 +1818,9 @@ it as a caveat:
   read but never assigned". The names that are VM-only on purpose live in a list
   in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list holds the thread builtins until PHASE 15.2; every other name
-  `addNative` registers is seeded by the AOT backend on at least one target
+  The list is empty today: PHASE 15.2a seeds the hosted thread base and the
+  `Mutex`/`Channel` stubs, so every name `addNative` registers is seeded by the
+  AOT backend on at least one target
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
@@ -1626,6 +1876,10 @@ it as a caveat:
   `--target llp64` implies `win64`. The destination is asked through
   `ffi::capabilitiesForAbi`, never through the host that runs the tool, so a
   module generated on Linux for Windows does not emit a struct Windows rejects.
+  A callback may take or return a struct by value now (PHASE 7f.13): the
+  generated signature carries the struct name and its resolved fields, so the
+  compiler validates the layout instead of the tool skipping the declaration.
+  A nested struct is still skipped, because the engine cannot lay it out.
   Its stdout is byte for byte the same module as its `-o` file, so it is set to
   binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
   stdout would turn every `\n` into `\r\n` and the piped module would differ

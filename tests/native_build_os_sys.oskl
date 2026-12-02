@@ -8,7 +8,7 @@ import std.os;
 import std.sys;
 import std.fs.dir;
 
-fn main() {
+fn main(): void {
   print(std.os.platform());
   print(std.os.arch());
   print(std.os.isLinux());

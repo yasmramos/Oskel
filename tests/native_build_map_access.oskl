@@ -24,7 +24,7 @@ print(m);
 // The lenient rule is a map rule only: an out-of-range array index raises.
 let a = [1, 2];
 print("inRange", a[1]);
-let indexOf = (arr, i) => arr[i];
+let indexOf = (arr: any, i: any) => arr[i];
 print(pcall(indexOf, a, 5));
 
 // Writing at `index == length` pushes (Lua-style); beyond that raises.
@@ -32,7 +32,7 @@ a[2] = 3;
 print("push", a);
 a[3] = 4;
 print("push", a);
-let setAt = (arr, i, v) => arr[i] = v;
+let setAt = (arr: any, i: any, v: any) => arr[i] = v;
 print(pcall(setAt, a, 10, 99));
 print(pcall(setAt, a, 4, 99));
 print(a);

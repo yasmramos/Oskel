@@ -10,7 +10,7 @@ import std.fs.dir;
 
 let dir = "oskel_fs_test_dir";
 
-fn clean() {
+fn clean(): void {
   if (std.fs.dir.exists(dir)) {
     for name in std.fs.dir.listDir(dir) {
       std.fs.dir.remove(dir + "/" + name);
@@ -19,7 +19,7 @@ fn clean() {
   }
 }
 
-fn testFileClass() {
+fn testFileClass(): void {
   let writer = std.fs.File("lines.txt", "w");
   writer.write("one\n");
   writer.writeln("two");
@@ -47,7 +47,7 @@ fn testFileClass() {
   reader.close();
 }
 
-fn testCopyFile() {
+fn testCopyFile(): void {
   std.fs.writeText("copy-src.txt", "alpha\nbeta\n");
   std.fs.copyFile("copy-src.txt", "copy-dst.txt");
   assertEq(std.fs.readText("copy-dst.txt"), "alpha\nbeta\n");
@@ -76,7 +76,7 @@ fn testCopyFile() {
   std.fs.dir.remove("large-dst.txt");
 }
 
-fn testWalk() {
+fn testWalk(): void {
   std.fs.dir.makeDir("walkdir");
   std.fs.dir.makeDir("walkdir/sub");
   std.fs.dir.makeDir("walkdir/empty");
@@ -95,7 +95,7 @@ fn testWalk() {
   std.fs.dir.removeDir("walkdir");
 }
 
-fn testDirectories() {
+fn testDirectories(): void {
   std.fs.writeText("a.txt", "one\ntwo\n");
   std.fs.appendText("a.txt", "three\n");
   assertEq(std.fs.readText("a.txt"), "one\ntwo\nthree\n");
@@ -125,7 +125,7 @@ fn testDirectories() {
   assertEq(std.fs.dir.listDir("."), ["lines.txt"]);
 }
 
-fn testErrors() {
+fn testErrors(): void {
   let missing = pcall(() => std.fs.open("does-not-exist.txt", "r"));
   assert(!missing.ok);
   assert(missing.error.message.contains("cannot open file"));
@@ -163,7 +163,7 @@ fn testErrors() {
   assert(statMissing.error.message.contains("cannot stat"));
 }
 
-fn main() {
+fn main(): void {
   clean();
   std.fs.dir.makeDir(dir);
   let original = std.fs.dir.currentDir();

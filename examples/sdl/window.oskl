@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A window, a renderer and a short animation with SDL3 (`std/internal/sdl.oskl`).
 //
 // Run it on the development engine:

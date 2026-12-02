@@ -35,7 +35,7 @@ assertEq(shared[0], 1);
 // A deep closure chain exercises the same teardown through a different edge:
 // each closure captures the previous one in an upvalue cell, so the chain is
 // Function -> Cell -> Function. It must be freed just as iteratively.
-fn makeChain(n) {
+fn makeChain(n: int): function {
   var f = () => 1;
   for (i in 0..n) {
     let g = f;

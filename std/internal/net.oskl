@@ -160,6 +160,27 @@ fn recvExact(fd: int, count: int): string {
   return chars.join("");
 }
 
+// Read up to `maxBytes` once. An empty result means EOF or a failed read; a
+// stream may return fewer bytes than asked for, so a caller that needs an exact
+// count loops.
+fn recvSome(fd: int, maxBytes: int): string {
+  if (maxBytes <= 0) {
+    return "";
+  }
+  let bytes = buffer(maxBytes);
+  let n = recv(fd, bytes, maxBytes, 0);
+  if (n <= 0) {
+    return "";
+  }
+  let chars = [];
+  var i = 0;
+  while (i < n) {
+    chars.push(chr(loadByte(bytes, i)));
+    i = i + 1;
+  }
+  return chars.join("");
+}
+
 // Read until the peer closes, accumulating at most `limit` bytes. `who` is the
 // caller's name and prefixes every diagnostic, so a failure names the module
 // that asked rather than this binding.

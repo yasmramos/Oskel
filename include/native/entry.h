@@ -102,6 +102,34 @@ struct RuntimeHandles {
   // 11.2.6c); the descriptors are file handles the program opened, so the same
   // handle later grows to sockets.
   CodeGen::Label wait;
+  // The OS-thread entry the hosted AOT backend needs (PHASE 15.2a). The shared
+  // runtime owns the thread record and the value hand-off; these handles cross
+  // the host ABI, so the POSIX prelude wraps pthreads and the Windows prelude
+  // wraps `CreateThread`/kernel32. `threadCreate` takes the lowering's
+  // System V entry point and its argument in rdi/rsi and returns an opaque
+  // non-zero handle, or 0 when the OS refused the thread. `threadJoin` blocks
+  // on that handle and returns 0 on success. `threadSleep` takes milliseconds.
+  CodeGen::Label threadCreate;     // long oskel_thread_create(void* entry, void* arg)
+  CodeGen::Label threadJoin;       // long oskel_thread_join(long handle)
+  CodeGen::Label threadYield;      // void oskel_thread_yield(void)
+  CodeGen::Label threadSleep;      // void oskel_thread_sleep(long ms)
+  CodeGen::Label threadCurrentId;  // long oskel_thread_current_id(void)
+  // The mutex surface (PHASE 15.2b). The runtime allocates the record and owns
+  // the magic word and the id; these handles only touch the storage, which is
+  // a `pthread_mutex_t` on POSIX and an `SRWLOCK` on Windows. `mutexInit`
+  // prepares the storage in place, so the record needs no host allocator and
+  // outlives the thread that created it (the arena is never unmapped).
+  CodeGen::Label mutexInit;    // void oskel_mutex_init(void* storage)
+  CodeGen::Label mutexLock;    // void oskel_mutex_lock(void* storage)
+  CodeGen::Label mutexUnlock;  // void oskel_mutex_unlock(void* storage)
+  // The hosted `pcall` handler is per thread (PHASE 15.2b): `Mutex.with` calls
+  // `pcall`, so two workers would otherwise share one hidden global. `tlsInit`
+  // creates the host TLS key/index in the slot it is given, `tlsGet` returns
+  // this thread's handler and `tlsSet` replaces it. The freestanding target
+  // keeps the hidden global: it has no threads.
+  CodeGen::Label tlsInit;  // void oskel_tls_init(long* keySlot)
+  CodeGen::Label tlsGet;   // void* oskel_tls_get(long* keySlot)
+  CodeGen::Label tlsSet;   // void oskel_tls_set(long* keySlot, void* value)
 };
 
 template <std::size_t... I>

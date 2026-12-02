@@ -36,25 +36,25 @@ import std.net as _net;
 
 // A-Z, a-z.
 @MustUse
-fn _isAlpha(c) {
+fn _isAlpha(c: string): bool {
   return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
 }
 
 // A-Z, a-z, 0-9, +, -, .
 @MustUse
-fn _isSchemeChar(c) {
+fn _isSchemeChar(c: string): bool {
   return _isAlpha(c) || (c >= "0" && c <= "9") || c == "+" || c == "-" || c == ".";
 }
 
 // 0-9.
 @MustUse
-fn _isDigit(c) {
+fn _isDigit(c: string): bool {
   return c >= "0" && c <= "9";
 }
 
 // The value of one hexadecimal digit, or -1.
 @MustUse
-fn _hexValue(c) {
+fn _hexValue(c: string): int {
   if (c >= "0" && c <= "9") {
     return ord(c) - 48;
   }
@@ -69,7 +69,7 @@ fn _hexValue(c) {
 
 // True when every character is a digit.
 @MustUse
-fn _allDigits(text) {
+fn _allDigits(text: string): bool {
   for c in text {
     if (!_isDigit(c)) {
       return false;
@@ -84,7 +84,7 @@ fn _allDigits(text) {
 // then the host at the last `:` when the suffix is a port. Returns
 // `{user, password, host, port, error}`; `error` is nil on success.
 @MustUse
-fn _parseAuthority(authority) {
+fn _parseAuthority(authority: string): map {
   var user = nil;
   var password = nil;
   var host = nil;
@@ -186,7 +186,7 @@ fn _parseAuthority(authority) {
 
 // Parses a URL without aborting. The result is `{ok, value, error}`.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "std.url.parse: expected a string"};
   }
@@ -257,7 +257,7 @@ fn tryParse(text) {
 // Parses a URL. A malformed value is a runtime error; use `tryParse` or
 // `isValid` to test without aborting.
 @MustUse
-fn parse(text) {
+fn parse(text: any): map {
   let result = tryParse(text);
   if (!result.ok) {
     panic(result.error);
@@ -267,7 +267,7 @@ fn parse(text) {
 
 // True when `text` is a URL the parser accepts.
 @MustUse
-fn isValid(text) {
+fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
@@ -276,7 +276,7 @@ fn isValid(text) {
 // The text of a parsed URL. A nil component is omitted; `path` defaults to the
 // empty string.
 @MustUse
-fn format(url) {
+fn format(url: any): string {
   if (type(url) != "map") {
     panic("std.url.format: expected a parsed URL map");
   }
@@ -316,14 +316,14 @@ fn format(url) {
 
 // True when `c` is an unreserved character (A-Z a-z 0-9 - . _ ~).
 @MustUse
-fn _isUnreserved(c) {
+fn _isUnreserved(c: string): bool {
   return _isAlpha(c) || _isDigit(c) || c == "-" || c == "." || c == "_" || c == "~";
 }
 
 // Percent-encodes `s`, keeping the unreserved characters and every character
 // in `extra`. A character outside ASCII is UTF-8 encoded first.
 @MustUse
-fn _encode(s, extra) {
+fn _encode(s: any, extra: string): string {
   if (type(s) != "string") {
     panic("std.url.encode: expected a string");
   }
@@ -343,25 +343,25 @@ fn _encode(s, extra) {
 // Percent-encodes every character outside the unreserved set. A space becomes
 // `%20`; use `encodeQueryComponent` for the form form.
 @MustUse
-fn encodeComponent(s) {
+fn encodeComponent(s: any): string {
   return _encode(s, "");
 }
 
 // Percent-encodes a path, keeping `/` and `:` readable.
 @MustUse
-fn encodePath(s) {
+fn encodePath(s: any): string {
   return _encode(s, "/:");
 }
 
 // Percent-encodes a query name or value; a space becomes `+`.
 @MustUse
-fn encodeQueryComponent(s) {
+fn encodeQueryComponent(s: any): string {
   return _encode(s, "").replace("%20", "+");
 }
 
 // Decodes `%XX` sequences. A malformed sequence is a runtime error.
 @MustUse
-fn _decode(s, plusAsSpace) {
+fn _decode(s: any, plusAsSpace: bool): string {
   if (type(s) != "string") {
     panic("std.url.decode: expected a string");
   }
@@ -395,13 +395,13 @@ fn _decode(s, plusAsSpace) {
 
 // Decodes percent sequences; `+` stays a plus.
 @MustUse
-fn decodeComponent(s) {
+fn decodeComponent(s: any): string {
   return _decode(s, false);
 }
 
 // Decodes percent sequences; `+` becomes a space (form encoding).
 @MustUse
-fn decodeQueryComponent(s) {
+fn decodeQueryComponent(s: any): string {
   return _decode(s, true);
 }
 
@@ -410,7 +410,7 @@ fn decodeQueryComponent(s) {
 // The `{name, value}` pairs of a query string, decoded. Empty segments and a
 // trailing `&` are ignored; a name without `=` has the empty value.
 @MustUse
-fn parseQuery(query) {
+fn parseQuery(query: any): array {
   var out = [];
   if (query == nil || len(query) == 0) {
     return out;
@@ -442,7 +442,7 @@ fn parseQuery(query) {
 
 // A query map with the last value of each name.
 @MustUse
-fn parseQueryMap(query) {
+fn parseQueryMap(query: any): map {
   var out = {};
   for pair in parseQuery(query) {
     out[pair.name] = pair.value;
@@ -452,7 +452,7 @@ fn parseQueryMap(query) {
 
 // A query map with every value of each name, in order.
 @MustUse
-fn parseQueryAll(query) {
+fn parseQueryAll(query: any): map {
   var out = {};
   for pair in parseQuery(query) {
     if (out[pair.name] == nil) {
@@ -465,7 +465,7 @@ fn parseQueryAll(query) {
 
 // The first value of `name` in a query, or nil.
 @MustUse
-fn queryGet(query, name) {
+fn queryGet(query: any, name: string): any {
   for pair in parseQuery(query) {
     if (pair.name == name) {
       return pair.value;
@@ -476,7 +476,7 @@ fn queryGet(query, name) {
 
 // Every value of `name` in a query, in order.
 @MustUse
-fn queryGetAll(query, name) {
+fn queryGetAll(query: any, name: string): array {
   var out = [];
   for pair in parseQuery(query) {
     if (pair.name == name) {
@@ -489,7 +489,7 @@ fn queryGetAll(query, name) {
 // Builds a query string from `{name, value}` pairs, form-encoded and joined
 // with `&`. An empty array is the empty string.
 @MustUse
-fn buildQuery(pairs) {
+fn buildQuery(pairs: any): string {
   if (type(pairs) != "array") {
     panic("std.url.buildQuery: expected an array of {name, value} pairs");
   }
@@ -509,7 +509,7 @@ fn buildQuery(pairs) {
 // RFC 3986 §5.2.4: removes the `.` and `..` segments of a path. The empty
 // segments of `//` are preserved, because they are meaningful in a path.
 @MustUse
-fn removeDotSegments(path) {
+fn removeDotSegments(path: any): string {
   if (type(path) != "string") {
     panic("std.url: expected a string path");
   }
@@ -560,7 +560,7 @@ fn removeDotSegments(path) {
 
 // Drops the last segment of `output`, including its leading slash.
 @MustUse
-fn _removeLastSegment(output) {
+fn _removeLastSegment(output: string): string {
   var i = len(output) - 1;
   while (i >= 0 && output[i] != "/") {
     i = i - 1;
@@ -573,7 +573,7 @@ fn _removeLastSegment(output) {
 
 // RFC 3986 §5.2.3: merges a relative path into the base path.
 @MustUse
-fn _merge(basePath, refPath, baseHasAuthority) {
+fn _merge(basePath: string, refPath: string, baseHasAuthority: bool): string {
   if (baseHasAuthority && basePath == "") {
     return "/" + refPath;
   }
@@ -590,7 +590,7 @@ fn _merge(basePath, refPath, baseHasAuthority) {
 // Resolves `reference` against `base` (RFC 3986 §5.2.2). Both arguments are
 // URL strings; the result is the absolute target as text.
 @MustUse
-fn resolve(base, reference) {
+fn resolve(base: any, reference: any): string {
   let b = parse(base);
   let r = parse(reference);
   var target = {};
@@ -637,7 +637,7 @@ fn resolve(base, reference) {
 // The `scheme://[user[:password]@]host[:port]` part of a URL, or nil when it
 // has no scheme or no host.
 @MustUse
-fn origin(url) {
+fn origin(url: any): any {
   let u = parse(url);
   if (u.scheme == nil || u.host == nil) {
     return nil;
@@ -659,7 +659,7 @@ fn origin(url) {
 
 // True when `text` has a scheme, i.e. it is an absolute URL.
 @MustUse
-fn isAbsolute(text) {
+fn isAbsolute(text: any): bool {
   return parse(text).scheme != nil;
 }
 
@@ -667,7 +667,7 @@ fn isAbsolute(text) {
 
 // The parsed form of `url`, which may be URL text or a map `parse` returned.
 @MustUse
-fn _asMap(url) {
+fn _asMap(url: any): map {
   if (type(url) == "map") {
     return url;
   }
@@ -676,7 +676,7 @@ fn _asMap(url) {
 
 // The port a URL connects to: the explicit one, or the scheme's default.
 @MustUse
-fn _effectivePort(u) {
+fn _effectivePort(u: map): any {
   if (u.port != nil) {
     return u.port;
   }
@@ -692,7 +692,7 @@ fn _effectivePort(u) {
 //   defaultPort(parse("ftp://x/"))           -> 21
 //   defaultPort("/relative")                 -> nil
 @MustUse
-fn defaultPort(url) {
+fn defaultPort(url: any): any {
   return _effectivePort(_asMap(url));
 }
 
@@ -706,7 +706,7 @@ fn defaultPort(url) {
 //   hostPort("http://[::1]/x")            -> "[::1]:80"
 //   hostPort("mailto:a@b")                -> nil
 @MustUse
-fn hostPort(url) {
+fn hostPort(url: any): any {
   let u = _asMap(url);
   if (u.host == nil) {
     return nil;

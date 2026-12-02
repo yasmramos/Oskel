@@ -61,6 +61,6 @@ assertEq(service.name, "api");
 }
 
 @Located(path = "/health")
-fn health() {}
+fn health(): void {}
 
 print("ok");

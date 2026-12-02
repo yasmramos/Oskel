@@ -11,5 +11,5 @@
 // function that is then called through the shadowing name.
 var len = 3;
 print(len);
-var len = (x) => 42;
+var len = (x: any) => 42;
 print(len(1));

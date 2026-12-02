@@ -10,7 +10,7 @@ import modules.inheritance_animal as zoo;
 import modules.InheritanceDog;
 
 class LocalDog extends Animal {
-  fn init(label: string) { super(label); }
+  fn init(label: string): void { super(label); }
   fn speak(): string { return "local"; }
 }
 

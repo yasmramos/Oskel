@@ -8,8 +8,8 @@
 // `abs` (int), `fabs`/`fmod` (double) and `strlen`/`strcmp` (cstring) cover the
 // scalar classes themselves.
 //
-// A struct and a callback are still rejected with a dedicated message on
-// Windows; the Linux fixtures cover those System V shapes.
+// Structs and callbacks have their own Windows fixtures; this one pins the
+// scalar and positional-register surface that every hosted target shares.
 //
 // The names are the UCRT's, which the development VM resolves through its own
 // host registry and the hosted binary resolves through the linker, so both

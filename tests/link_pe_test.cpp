@@ -76,8 +76,7 @@ std::size_t findSection(const std::vector<std::uint8_t>& pe, const char* name) {
   return 0;
 }
 
-
-std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
+[[maybe_unused]] std::vector<std::uint8_t> buildMinimalCoff(const char* sectionName) {
   std::vector<std::uint8_t> object(20 + 40 + 4, 0);
   object[0] = 0x64;  // AMD64
   object[1] = 0x86;
@@ -237,6 +236,120 @@ void testTlsLoaded() {
     check(callbacks == 0, "no TLS callbacks");
     check(std::memcmp(pe.data() + rdataRaw + 48, "ABCD", 4) == 0,
           "the .tls initial data travels in .rdata");
+  }
+}
+
+std::vector<std::uint8_t> buildCoffWithTlsCallbacks() {
+  // 20 header + 5*40 sections + (8+40+4+4+8) raw + 6*18 symbols + 32 strtab +
+  // 5*10 relocations.
+  std::vector<std::uint8_t> object(474, 0);
+  object[0] = 0x64;
+  object[1] = 0x86;
+  object[2] = 5;           // .text, .rdata, .tls, .data, .CRT$XLB
+  object[8] = 284 & 0xFF;  // symtab
+  object[9] = (284 >> 8) & 0xFF;
+  object[12] = 6;  // six symbols
+  std::memcpy(object.data() + 20, ".text", 5);
+  object[20 + 16] = 8;
+  object[20 + 20] = 220;
+  object[20 + 36] = 0x20;
+  object[20 + 38] = 0x60;
+  std::memcpy(object.data() + 60, ".rdata", 6);
+  object[60 + 16] = 40;
+  object[60 + 20] = 228;
+  object[60 + 24] = 424 & 0xFF;
+  object[60 + 25] = (424 >> 8) & 0xFF;
+  object[60 + 32] = 4;
+  object[60 + 36] = 0x40;
+  object[60 + 38] = 0x40;
+  std::memcpy(object.data() + 100, ".tls", 4);
+  object[100 + 16] = 4;
+  object[100 + 20] = 268 & 0xFF;
+  object[100 + 21] = (268 >> 8) & 0xFF;
+  object[100 + 36] = 0x40;
+  object[100 + 38] = 0x40;
+  std::memcpy(object.data() + 140, ".data", 5);
+  object[140 + 16] = 4;
+  object[140 + 20] = 272 & 0xFF;
+  object[140 + 21] = (272 >> 8) & 0xFF;
+  object[140 + 36] = 0x40;
+  object[140 + 38] = 0xC0;
+  std::memcpy(object.data() + 180, ".CRT$XLB", 8);
+  object[180 + 16] = 8;
+  object[180 + 20] = 276 & 0xFF;
+  object[180 + 21] = (276 >> 8) & 0xFF;
+  object[180 + 24] = 464 & 0xFF;
+  object[180 + 25] = (464 >> 8) & 0xFF;
+  object[180 + 32] = 1;
+  object[180 + 36] = 0x40;
+  object[180 + 38] = 0x40;
+  object[220] = 0xC3;  // main
+  object[224] = 0xC3;  // cb
+  object[228 + 8] = 4;
+  object[268] = 'A';
+  object[269] = 'B';
+  object[270] = 'C';
+  object[271] = 'D';
+  std::memcpy(object.data() + 284, "main", 4);
+  object[284 + 12] = 1;
+  object[284 + 14] = 0x20;
+  object[284 + 16] = 2;
+  std::memcpy(object.data() + 302, "cb", 2);
+  object[302 + 8] = 4;
+  object[302 + 12] = 1;
+  object[302 + 14] = 0x20;
+  object[302 + 16] = 2;
+  object[324] = 4;  // _tls_used, string offset 4
+  object[332] = 2;  // .rdata
+  object[336] = 2;
+  object[342] = 14;  // _tls_index, string offset 14
+  object[350] = 4;   // .data
+  object[354] = 2;
+  object[360] = 25;  // __xl_a, string offset 25 (undefined)
+  object[368] = 0;
+  object[372] = 2;
+  std::memcpy(object.data() + 374, ".tls", 4);  // section symbol
+  object[386] = 3;
+  object[390] = 3;
+  object[392] = 32;  // string table size
+  std::memcpy(object.data() + 396, "_tls_used", 9);
+  std::memcpy(object.data() + 406, "_tls_index", 10);
+  std::memcpy(object.data() + 417, "__xl_a", 6);
+  object[424 + 4] = 5;  // .rdata+0 -> .tls
+  object[424 + 8] = 1;
+  object[434] = 8;  // .rdata+8 -> .tls + 4
+  object[434 + 4] = 5;
+  object[434 + 8] = 1;
+  object[444] = 16;  // .rdata+16 -> _tls_index
+  object[444 + 4] = 3;
+  object[444 + 8] = 1;
+  object[454] = 24;  // .rdata+24 -> __xl_a
+  object[454 + 4] = 4;
+  object[454 + 8] = 1;
+  object[464 + 4] = 1;  // .CRT$XLB+0 -> cb
+  object[464 + 8] = 1;
+  return object;
+}
+
+void testTlsCallbacks() {
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"tlscb.obj", buildCoffWithTlsCallbacks()}}, options);
+  const std::size_t oh = 0x44 + 20;
+  check(read32(pe, oh + 112 + 9 * 8) != 0, "the TLS directory exists with callbacks");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  const std::size_t text = findSection(pe, ".text");
+  check(rdata != 0 && text != 0, "the callback image has .rdata and .text");
+  if (rdata != 0 && text != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t textRva = read32(pe, text + 12);
+    const std::uint64_t callbacks = read64(pe, rdataRaw + 24);
+    check(callbacks == kPeImageBase + rdataRva + 64,
+          "AddressOfCallBacks is the linker-defined __xl_a");
+    check(read64(pe, rdataRaw + 64) == kPeImageBase + textRva + 4,
+          "the .CRT$XLB entry points at the callback");
   }
 }
 
@@ -475,6 +588,64 @@ void testContainerStructure() {
 
 }  // namespace
 
+void testAotUnwind() {
+  const std::vector<std::uint8_t> text(32, 0x90);
+  const std::vector<FunctionUnwind> functions = {
+      {0, 16, 8, 16, true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}},
+      {16, 32, 16, 11, false, {}, {}},   // a function: push + mov + sub rsp, 16
+      {32, 48, 0, 4, false, {}, {}},     // the main wrapper: push + mov, no sub
+      {48, 64, 16, 9, false, {3}, {5}},  // push rbx after the mov, then sub rsp, 16
+  };
+  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
+  const std::size_t oh = 0x44 + 20;
+  const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
+  const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
+  check(exceptionRva != 0, "the AOT image has an exception directory");
+  check(exceptionSize == 48, "the exception directory covers four functions");
+  const std::size_t rdata = findSection(pe, ".rdata");
+  const std::size_t textSection = findSection(pe, ".text");
+  check(rdata != 0 && textSection != 0, "the AOT image has .rdata and .text");
+  if (rdata != 0 && textSection != 0) {
+    const std::uint32_t rdataRva = read32(pe, rdata + 12);
+    const std::uint32_t rdataRaw = read32(pe, rdata + 20);
+    const std::uint32_t textRva = read32(pe, textSection + 12);
+    check(exceptionRva == rdataRva, "the exception directory is .pdata");
+    check(read32(pe, rdataRaw) == textRva, "the root begins at the .text base");
+    check(read32(pe, rdataRaw + 4) == textRva + 16, "the root ends at +16");
+    const std::uint32_t unwindRva = read32(pe, rdataRaw + 8);
+    check(unwindRva == rdataRva + 48, "the root unwind info follows .pdata");
+    const std::uint32_t unwindAt = rdataRaw + (unwindRva - rdataRva);
+    check((pe[unwindAt] & 0x07) == 1, "UNWIND_INFO version 1");
+    check(pe[unwindAt + 1] == 16, "the root prologue is 16 bytes");
+    check((pe[unwindAt + 2] & 0x0F) == 8, "the root has eight unwind codes");
+    check((pe[unwindAt + 3] & 0x0F) == 5, "the frame register is RBP");
+    check((pe[unwindAt + 5] & 0x0F) == 2, "the first code allocates the frame");
+    // The second function's UNWIND_INFO follows the root's (20 bytes, padded).
+    const std::uint32_t secondRva = read32(pe, rdataRaw + 12 + 8);
+    check(secondRva == unwindRva + 20, "the second unwind info follows the first");
+    const std::uint32_t secondAt = rdataRaw + (secondRva - rdataRva);
+    check(pe[secondAt + 1] == 11, "the function prologue is 11 bytes");
+    check((pe[secondAt + 2] & 0x0F) == 3, "the function has three unwind codes");
+    // The main wrapper's UNWIND_INFO follows the function's (12 bytes).
+    const std::uint32_t mainRva = read32(pe, rdataRaw + 24 + 8);
+    const std::uint32_t mainAt = rdataRaw + (mainRva - rdataRva);
+    check(pe[mainAt + 1] == 4, "the main prologue is 4 bytes");
+    check((pe[mainAt + 2] & 0x0F) == 2, "the main has two unwind codes");
+    check((pe[mainAt + 5] & 0x0F) == 3, "the main sets the frame register");
+    // The root's codes are in reverse prologue order: after the allocation the
+    // pushes run r15 down to rbx, then the `mov`, then the `push rbp`.
+    check((pe[unwindAt + 7] >> 4) == 15, "the second code is push r15");
+    // The chain function pushes rbx after `mov rbp, rsp`; its first code is the
+    // allocation, the second the rbx push, then the mov and the rbp.
+    const std::uint32_t chainRva = read32(pe, rdataRaw + 36 + 8);
+    const std::uint32_t chainAt = rdataRaw + (chainRva - rdataRva);
+    check(pe[chainAt + 1] == 9, "the chain prologue is 9 bytes");
+    check((pe[chainAt + 2] & 0x0F) == 4, "the chain has four unwind codes");
+    check((pe[chainAt + 7] & 0x0F) == 0 && (pe[chainAt + 7] >> 4) == 3,
+          "the chain's second code is push rbx");
+  }
+}
+
 int main() {
   // A minimal `main`: sub rsp, 0x28; call _write; add rsp, 0x28; ret.
   const std::vector<std::uint8_t> text = {
@@ -585,6 +756,8 @@ int main() {
 
   testUnwindLoaded();
   testTlsLoaded();
+  testTlsCallbacks();
+  testAotUnwind();
   testRelocatable();
   testArchive();
   testContainerStructure();

@@ -3,7 +3,9 @@
 // The module imports the `oskel` namespace:
 //
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
-//   time() -> i64                clock() -> f64
+//   time() -> i64                clock() -> f64   memSize() -> i64
+//   sleep(ms)                    input(promptPtr, promptLen) -> i32
+//   argc() -> i32                arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
 //
@@ -34,17 +36,57 @@ function defaultWrite(fd, bytes) {
   else console.log(text);
 }
 
+// A WASM module runs `_start` synchronously, so the timer cannot await a
+// promise. Node blocks the thread in `Atomics.wait`; a browser main thread
+// refuses that call, so it falls back to a clock loop. Either way the Oskel
+// scheduler runs one step per wake-up instead of spinning on `clock()`.
+function defaultSleep(ms) {
+  if (!(ms > 0)) return;
+  if (typeof SharedArrayBuffer === 'function' && typeof Atomics !== 'undefined' &&
+      typeof Atomics.wait === 'function') {
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      return;
+    } catch (error) {
+      // A browser main thread rejects `Atomics.wait`; use the loop below.
+    }
+  }
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // Synchronous fallback for hosts that cannot block.
+  }
+}
+
 export function createOskelImports(options = {}) {
   const write = options.write ?? defaultWrite;
   const exit = options.exit ?? ((code) => { throw new ExitSignal(code); });
   const time = options.time ?? (() => BigInt(Math.floor(Date.now() / 1000)));
   const clock = options.clock ?? (() => performance.now() / 1000);
+  const sleep = options.sleep ?? defaultSleep;
+  const onSleep = options.onSleep;
+  const memSize = options.memSize ?? (() => 0);
   const math = options.math ?? Math;
+  const args = options.args ?? [];
+  const readLine = options.readLine ?? ((prompt) => {
+    if (typeof globalThis.prompt === 'function') return globalThis.prompt(prompt);
+    return null;
+  });
   const onRuntimeError = options.onRuntimeError ??
     ((message) => write(2, encoder.encode(`runtime error: ${message}\n`)));
 
   let instance = null;
   let pcallDepth = 0;
+
+  // The host allocates the string block through the module's scratch allocator,
+  // so the runtime can use the returned pointer as a `str` payload directly.
+  function storeString(text) {
+    const bytes = encoder.encode(String(text));
+    const ptr = instance.exports.__oskel_alloc(8 + bytes.length) >>> 0;
+    const view = new DataView(instance.exports.memory.buffer);
+    view.setBigUint64(ptr, BigInt(bytes.length), true);
+    new Uint8Array(instance.exports.memory.buffer, ptr + 8, bytes.length).set(bytes);
+    return ptr;
+  }
 
   const imports = {
     oskel: {
@@ -61,6 +103,29 @@ export function createOskelImports(options = {}) {
       },
       clock() {
         return Number(clock());
+      },
+      sleep(ms) {
+        const value = Number(ms);
+        if (onSleep) onSleep(value);
+        sleep(value);
+      },
+      memSize() {
+        return BigInt(memSize());
+      },
+      input(promptPtr, promptLen) {
+        const prompt = promptLen
+          ? decoder.decode(new Uint8Array(instance.exports.memory.buffer,
+                                          promptPtr >>> 0, promptLen >>> 0))
+          : '';
+        const line = readLine(prompt);
+        return line === null || line === undefined ? 0 : storeString(line);
+      },
+      argc() {
+        return args.length;
+      },
+      arg(index) {
+        const value = args[index >>> 0];
+        return value === undefined ? 0 : storeString(value);
       },
       fail(ptr, len) {
         const bytes = new Uint8Array(instance.exports.memory.buffer, ptr >>> 0, len >>> 0);

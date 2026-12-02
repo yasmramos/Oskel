@@ -8,7 +8,7 @@
 
 import std.mem;
 
-fn main() {
+fn main(): void {
   let b = mem.Buffer(32);
   b.setU16LE(0, 0x1234);
   b.setU16BE(2, 0x1234);

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A Future parameter is opaque too, not only a local binding.
 async fn value(): int {

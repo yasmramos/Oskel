@@ -13,7 +13,7 @@
 // `oskel.build_wasm_join_large` compare the binary and the module against it
 // byte for byte.
 
-fn buildParts(n) {
+fn buildParts(n: int): array {
   var parts = [];
   // One bound closure for the whole loop: `parts.push(i)` allocates a closure
   // per iteration (BACKLOG §6 item 35) and would make the join's own cost
@@ -27,7 +27,7 @@ fn buildParts(n) {
   return parts;
 }
 
-fn main() {
+fn main(): void {
   // 1. The size the benchmark uses: 20 000 parts of ~10 bytes each.
   var parts = buildParts(20000);
   var joined = parts.join(",");

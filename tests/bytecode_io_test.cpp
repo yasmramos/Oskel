@@ -49,6 +49,9 @@ Bytecode compileToChunk(const std::string& source, const std::string& name) {
   StmtPtr program = parser.parseProgram();
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  // The snippets predate the strict signature rule (BACKLOG item 43); the rule
+  // itself is covered by `compiler_test` and `oskelc.strict_types`.
+  compiler.setStrictTypes(false);
   return compiler.compile(program);
 }
 
@@ -86,6 +89,20 @@ bool sameInstruction(const Instruction& left, const Instruction& right) {
 
 bool sameTypeSpec(const ffi::TypeSpec& left, const ffi::TypeSpec& right) {
   return ffi::canonicalTypeSpec(left) == ffi::canonicalTypeSpec(right);
+}
+
+bool sameTypeDesc(const TypeDesc& left, const TypeDesc& right) {
+  return left.name == right.name && left.nullable == right.nullable &&
+         left.alternatives == right.alternatives;
+}
+
+const Bytecode* findProto(const Bytecode& root, const std::string& name) {
+  if (root.name == name) return &root;
+  for (const std::shared_ptr<Bytecode>& child : root.children) {
+    if (!child) continue;
+    if (const Bytecode* found = findProto(*child, name)) return found;
+  }
+  return nullptr;
 }
 
 // A structural comparison. `children` and `externs` recurse, so a difference
@@ -138,6 +155,15 @@ void checkSameChunk(const Bytecode& left, const Bytecode& right,
   check(left.nativeFns == right.nativeFns, where + ": nativeFns");
   check(left.nativeUses == right.nativeUses, where + ": nativeUses");
   check(left.usedMethods == right.usedMethods, where + ": usedMethods");
+
+  // The declared types (PHASE 7h) are what a backend specializes on, so a
+  // round trip that dropped them would silently disable every optimization.
+  check(left.paramTypes.size() == right.paramTypes.size(), where + ": param type count");
+  for (std::size_t i = 0; i < left.paramTypes.size(); ++i) {
+    check(sameTypeDesc(left.paramTypes[i], right.paramTypes[i]),
+          where + ": param type " + std::to_string(i));
+  }
+  check(sameTypeDesc(left.returnType, right.returnType), where + ": return type");
 }
 
 Bytecode roundTrip(const Bytecode& chunk) {
@@ -235,6 +261,17 @@ void testVariadicFfiNeedsVariadicCapability() {
         "a C variadic must require the variadic capability");
 }
 
+void testCallbackStructParamRoundTrip() {
+  const Bytecode chunk = compileToChunk(
+      "struct Point { x: int32; y: int32; }\n"
+      "extern \"C\" { fn apply(cb: fn(Point): int32): int32; }\n",
+      "callback_struct.oskl");
+  const ffi::AbiCapabilities needs = requiredAbiCapabilities(chunk);
+  check(needs.callbacks, "a callback parameter must require callbacks");
+  check(needs.structByValue, "a struct callback parameter must require structByValue");
+  checkSameChunk(chunk, roundTrip(chunk), "callback struct parameter");
+}
+
 void testAbiSatisfiesIsMonotonic() {
   ffi::AbiCapabilities nothing;
   nothing.structByValue = false;
@@ -258,31 +295,31 @@ void testAbiSatisfiesIsMonotonic() {
 }
 
 void testTargetCapabilitiesMatchBackends() {
-  // System V has the whole surface; Win64 has the scalar and variadic surface
-  // but not structs by value or callbacks; WebAssembly has nothing.
+  // System V and Win64 have the whole surface; WebAssembly has nothing.
   const ffi::AbiCapabilities sysv = targetAbiCapabilities(Target::linuxX64());
   check(sysv.structByValue && sysv.memoryStructs && sysv.variadic && sysv.callbacks,
         "System V must support the full FFI surface");
 
   const ffi::AbiCapabilities win = targetAbiCapabilities(Target::winX64());
-  check(!win.structByValue && !win.memoryStructs && !win.callbacks,
-        "Win64 must not claim structs by value, memory structs or callbacks");
-  check(win.variadic, "Win64 must support a C variadic");
+  check(win.structByValue && win.memoryStructs && win.variadic && win.callbacks,
+        "Win64 must support the full FFI surface");
 
   const ffi::AbiCapabilities wasm = targetAbiCapabilities(Target::wasm32());
   check(!wasm.structByValue && !wasm.memoryStructs && !wasm.variadic &&
             !wasm.callbacks,
         "WebAssembly must claim no FFI capability");
 
-  // A struct-bearing chunk is accepted by System V and refused by Win64: the
-  // portability guarantee, checked at the level the loader uses.
+  // A struct-bearing chunk is accepted by both x86-64 hosted targets and
+  // refused by WebAssembly: the portability guarantee, checked at the level the
+  // loader uses.
   const Bytecode chunk = compileToChunk(
       "struct Pair { a: int32; b: int32; }\n"
       "extern \"C\" { fn f(p: Pair): int32; }\n",
       "ffi.oskl");
   const ffi::AbiCapabilities needs = requiredAbiCapabilities(chunk);
   check(abiSatisfies(sysv, needs), "System V must accept a struct-bearing chunk");
-  check(!abiSatisfies(win, needs), "Win64 must refuse a struct-bearing chunk");
+  check(abiSatisfies(win, needs), "Win64 must accept a struct-bearing chunk");
+  check(!abiSatisfies(wasm, needs), "WebAssembly must refuse a struct-bearing chunk");
 }
 
 void expectLoadFailure(const std::vector<std::uint8_t>& image,
@@ -474,15 +511,63 @@ void testNeedsBitsRoundTrip() {
         "a UI program and a plain one must be distinguishable");
 }
 
+void testDeclaredTypesRoundTrip() {
+  // PHASE 7h: the declared parameter and return types travel with the proto so a
+  // backend can specialize on the contract the source wrote. The code is still
+  // identical -- the table is metadata the VM ignores -- but an image that
+  // dropped it would silently disable every optimization that reads it, which is
+  // what this test exists to prevent.
+  const Bytecode chunk = compileToChunk(
+      "fn add(a: int, b: int): int { return a + b; }\n"
+      "fn maybe(s: string?): void { }\n"
+      "fn either(v: int | string): int { return 1; }\n"
+      "fn plain(x) { return x; }\n",
+      "types.oskl");
+
+  const Bytecode* add = findProto(chunk, "add");
+  check(add != nullptr, "the `add` proto must exist");
+  check(add->paramTypes.size() == 2, "`add` must carry both parameter types");
+  check(add->paramTypes[0].name == "int" && !add->paramTypes[0].nullable,
+        "`a: int` must be recorded as a non-nullable int");
+  check(add->paramTypes[1].name == "int", "`b: int` must be recorded");
+  check(add->returnType.name == "int", "`add` must record its int return type");
+
+  const Bytecode* maybe = findProto(chunk, "maybe");
+  check(maybe != nullptr, "the `maybe` proto must exist");
+  check(maybe->paramTypes.size() == 1, "`maybe` must carry its parameter type");
+  check(maybe->paramTypes[0].name == "string" && maybe->paramTypes[0].nullable,
+        "`s: string?` must keep its nullability: a nullable int must not be unboxed");
+  check(maybe->returnType.name == "void", "`maybe` must record its void return type");
+
+  const Bytecode* either = findProto(chunk, "either");
+  check(either != nullptr, "the `either` proto must exist");
+  check(either->paramTypes.size() == 1, "`either` must carry its parameter type");
+  check(either->paramTypes[0].name == "int" &&
+            either->paramTypes[0].alternatives == std::vector<std::string>{"string"},
+        "`v: int | string` must keep its alternatives");
+
+  // No annotation is not `any`: it is "unknown", which a backend must treat as
+  // the generic path instead of assuming a type.
+  const Bytecode* plain = findProto(chunk, "plain");
+  check(plain != nullptr, "the `plain` proto must exist");
+  check(plain->paramTypes.size() == 1 && plain->paramTypes[0].name.empty(),
+        "an unannotated parameter must be recorded as unknown, not as `any`");
+  check(plain->returnType.name.empty(), "an unannotated return must be unknown");
+
+  checkSameChunk(chunk, roundTrip(chunk), "declared types");
+}
+
 } // namespace
 
 int main() {
   testRoundTripPreservesEverything();
+  testDeclaredTypesRoundTrip();
   testRoundTripIsDeterministic();
   testHeaderIsLittleEndianAndFixed();
   testNoFfiNeedsNoCapability();
   testStructFfiNeedsStructCapability();
   testVariadicFfiNeedsVariadicCapability();
+  testCallbackStructParamRoundTrip();
   testAbiSatisfiesIsMonotonic();
   testTargetCapabilitiesMatchBackends();
   testRejectsBadMagic();

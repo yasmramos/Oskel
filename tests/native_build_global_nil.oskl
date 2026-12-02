@@ -7,6 +7,6 @@ var g = nil;
 print(g);
 var h = 1;
 print(h);
-fn setLater() { late = 7; }
+fn setLater(): void { late = 7; }
 setLater();
 print(late);

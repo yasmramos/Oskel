@@ -108,13 +108,24 @@ jobs:
           # The Chocolatey package runs QEMU's NSIS installer, which does not
           # put the binary on PATH. Locate it instead of hard-coding the
           # install directory, then hand the runner a Windows-style path.
-          choco install qemu -y --no-progress
+          #
+          # The version is pinned on purpose. `2026.12.1` never finishes a
+          # boot: the guest publishes its exit code on `isa-debug-exit` and the
+          # emulator used to stop there, but with that snapshot
+          # `bare_metal_test` hangs until the CTest timeout. It is the Windows
+          # build, not the image and not QEMU in general -- the same test
+          # passed in 9.14 s on this runner with `2026.8.11` and in 10.8 s on
+          # the macOS runners with QEMU 11.1.0. Unpin once a newer snapshot is
+          # verified to boot; the version is printed below so the next
+          # regression has a date to bisect from.
+          choco install qemu --version=2026.8.11 --allow-downgrade -y --no-progress
           qemu_dir="$(dirname "$(find '/c/Program Files' -maxdepth 2 \
             -iname 'qemu-system-x86_64.exe' 2>/dev/null | head -n 1)")"
           if [ -z "$qemu_dir" ] || [ "$qemu_dir" = "." ]; then
             echo "::error::qemu-system-x86_64.exe not found after choco install"
             exit 1
           fi
+          "$qemu_dir/qemu-system-x86_64.exe" --version | head -n 1
           cygpath -w "$qemu_dir" >> "$GITHUB_PATH"
         fi
         echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"

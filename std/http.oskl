@@ -26,46 +26,46 @@ let Request = request;
 let Response = response;
 
 @MustUse
-fn parseRequest(text) {
+fn parseRequest(text: string): request {
   return message.parseRequest(text);
 }
 
 @MustUse
-fn tryParseRequest(text) {
+fn tryParseRequest(text: string): request? {
   return message.tryParseRequest(text);
 }
 
 @MustUse
-fn parseResponse(text) {
+fn parseResponse(text: string): response {
   return message.parseResponse(text);
 }
 
 @MustUse
-fn tryParseResponse(text) {
+fn tryParseResponse(text: string): response? {
   return message.tryParseResponse(text);
 }
 
 @MustUse
-fn statusText(code) {
+fn statusText(code: int): string {
   return status.statusText(code);
 }
 
 @MustUse
-fn isSuccess(code) {
+fn isSuccess(code: int): bool {
   return status.isSuccess(code);
 }
 
 @MustUse
-fn isRedirect(code) {
+fn isRedirect(code: int): bool {
   return status.isRedirect(code);
 }
 
 @MustUse
-fn isClientError(code) {
+fn isClientError(code: int): bool {
   return status.isClientError(code);
 }
 
 @MustUse
-fn isServerError(code) {
+fn isServerError(code: int): bool {
   return status.isServerError(code);
 }

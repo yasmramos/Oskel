@@ -30,6 +30,15 @@
 #include "native/runtime.h"
 #include "native/value.h"
 
+// The snippets in this suite predate the strict signature rule (BACKLOG item
+// 43), so they compile loose; the rule itself is covered by `compiler_test`
+// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+Bytecode compileLoose(const StmtPtr& program) {
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
+}
+
 static int g_failures = 0;
 
 static void check(bool condition, const char* what) {
@@ -91,6 +100,7 @@ static void test_arena() {
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
 #endif
 
 #ifdef FREESTANDING_EXEC_TESTS
@@ -401,7 +411,7 @@ static Bytecode makeProto(const std::vector<Instruction>& code,
 static Bytecode compileSource(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<freestanding-test>");
-  return compileProgram(parser.parseProgram());
+  return compileLoose(parser.parseProgram());
 }
 
 // The `print` builtin, end to end: compile a real program that calls `print`,

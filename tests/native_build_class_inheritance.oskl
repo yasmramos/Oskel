@@ -6,7 +6,7 @@ import { Animal, Named } from modules.inheritance_animal;
 import modules.InheritanceDog;
 
 class LocalDog extends Animal {
-  fn init(label: string) { super(label); }
+  fn init(label: string): void { super(label); }
   fn speak(): string { return "local"; }
   fn parentSpeak(): string { return super.speak(); }
 }

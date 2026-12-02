@@ -7,7 +7,7 @@
 // completion and the program exits 0. A guard that traps without a message (or
 // with a differently worded one) changes the output and fails the build.
 
-fn show(label, body) {
+fn show(label: string, body: function): void {
   let r = pcall(body);
   print(label + ": " + r.error.message);
 }

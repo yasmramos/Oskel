@@ -3,14 +3,14 @@
 
 let answer = 42;
 
-fn square(x) {
+fn square(x: int): int {
   return x * x;
 }
 
-fn cube(x) {
+fn cube(x: int): int {
   return x * x * x;
 }
 
-fn _hidden() {
+fn _hidden(): string {
   return "private";
 }

@@ -1,7 +1,7 @@
-// Input for tests/build_error.cmake: `std.thread` has no AOT runtime yet.
+// Input for tests/build_error.cmake: the freestanding AOT image has no host thread runtime.
 import std.thread;
 
-fn main() {
+fn main(): void {
   let t = thread.start(() => 1);
   print(t.join());
 }

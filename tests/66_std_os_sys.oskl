@@ -5,7 +5,7 @@ import std.os;
 import std.sys;
 import std.fs.dir;
 
-fn testPlatform() {
+fn testPlatform(): void {
   let p = std.os.platform();
   assert(p == "linux" || p == "windows" || p == "macos" || p == "freestanding");
   assert(std.sys.platform() == p);
@@ -18,7 +18,7 @@ fn testPlatform() {
   assert(std.sys.isBareMetal() == (p == "freestanding"));
 }
 
-fn testArchitecture() {
+fn testArchitecture(): void {
   let a = std.os.arch();
   assert(a == "x86_64" || a == "aarch64" || a == "wasm32");
   assert(std.sys.arch() == a);
@@ -26,7 +26,7 @@ fn testArchitecture() {
   assert(std.sys.is64Bit() == (std.sys.pointerSize() == 8));
 }
 
-fn testProcess() {
+fn testProcess(): void {
   assert(std.sys.time() > 0);
   assert(std.sys.clock() >= 0);
   assertEq(type(std.os.exit), "function");
@@ -34,7 +34,7 @@ fn testProcess() {
   assertEq(std.os.cwd(), std.fs.dir.currentDir());
 }
 
-fn main() {
+fn main(): void {
   testPlatform();
   testArchitecture();
   testProcess();

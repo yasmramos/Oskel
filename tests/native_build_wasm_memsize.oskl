@@ -1,0 +1,11 @@
+// PHASE 9.9: `memSize()` is a host import. A host that can see the machine
+// supplies the total physical memory; one that cannot (WASI) reports 0, the
+// same value the VM returns on a platform without a physical-memory query.
+// The exact byte count is machine-dependent, so the fixture pins the shape.
+print(type(memSize()));
+print(memSize() >= 0);
+print(memSize() == memSize());
+print(memSize() == 0 || memSize() > 1024 * 1024);
+let bad = pcall(() => memSize(1));
+print(bad.ok);
+print(bad.error.message.contains("memSize() expects 0 arguments"));

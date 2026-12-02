@@ -46,9 +46,9 @@ print("str lt", "abc" < "abd");
 print("str eq", "a" + "b" == "ab");
 print("bool lt", false < true);
 
-print("bad cmp", pcall((a, b) => a < b, "a", 1));
+print("bad cmp", pcall((a: any, b: any) => a < b, "a", 1));
 
-fn truthy(v): string {
+fn truthy(v: any): string {
   if (v) { return "yes"; }
   return "no";
 }

@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal Skia backend for the display list produced by `std.ui`.
 //
 // `std.ui.window` reaches this module through `std.internal.skia_window`; it
@@ -6,6 +7,7 @@
 // `text`, `focus`, `image`, `clip` and `clipEnd`.
 
 import std.internal.skia as skia;
+import std.ui as ui;
 
 // Decoded images are shared across frames; a frame that draws the same path
 // does not decode the file again. `clearCache` releases them at shutdown.
@@ -83,9 +85,28 @@ fn render(commands, canvas) {
     } else if (cmd.kind == "image") {
       let image = _image(cmd.text);
       if (image != nil) {
+        var fit = "fill";
+        if (cmd.size == 1) {
+          fit = "contain";
+        } else if (cmd.size == 2) {
+          fit = "cover";
+        }
+        let rect = ui.imageRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                                image.width(), image.height(), fit);
         let paint = skia.Paint();
         paint.setAntiAlias(true);
-        skia.drawImage(canvas, image, cmd.x, cmd.y, cmd.w, cmd.h, paint);
+        if (fit == "cover") {
+          _ = canvas.save();
+          let clip = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w,
+                                     cmd.y + cmd.h);
+          canvas.clipRect(clip);
+          clip.close();
+        }
+        skia.drawImage(canvas, image, rect[0], rect[1], rect[2], rect[3],
+                       paint);
+        if (fit == "cover") {
+          canvas.restore();
+        }
         paint.close();
       }
     } else if (cmd.kind == "clip") {

@@ -60,7 +60,7 @@ assertEq(wide, "text");
 // --- catch yields a union of both sides -----------------------------------
 
 // The fallback's type joins the operand's, so the result is `int | string`.
-fn fail() { return error("boom"); }
+fn fail(): error { return error("boom"); }
 let recovered = fail() catch "default";
 assertEq(recovered, "default");
 assertEq(parse("7") catch "default", 7);

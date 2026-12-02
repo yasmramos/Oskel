@@ -60,7 +60,7 @@ assertEq(a in holder1, true);
 assertEq([1] in holder1, false);
 
 // Deeply nested (but acyclic) structures still compare correctly.
-fn chain() {
+fn chain(): array {
   let head = [1];
   var cur = head;
   for i in 0..200 {

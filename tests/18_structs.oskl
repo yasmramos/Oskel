@@ -39,7 +39,7 @@ let typed: Point = Point { x: 3, y: 4 };
 assertEq(typed.x, 3);
 
 // A struct declared later in the file is visible earlier (like a hoisted `fn`).
-fn origin() {
+fn origin(): Later {
   return Later { n: 7 };
 }
 struct Later { n: int; }

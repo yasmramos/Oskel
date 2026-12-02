@@ -154,11 +154,11 @@ let h = Holder();
 h.box.n = 4;
 assertEq(h.box.n, 4);
 
-// A function without a return annotation stays untyped, so its result is not
-// checked: the language is untyped by default and inference never rejects.
-fn untyped() { return Box(); }
-let loose = untyped();
-loose.n = 5;
-assertEq(loose.n, 5);
+// The return annotation checks the call, not the object: a `Box` that came back
+// from a typed function still has writable fields.
+fn makeBox(): Box { return Box(); }
+let box = makeBox();
+box.n = 5;
+assertEq(box.n, 5);
 
 print("class hardening ok");

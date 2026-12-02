@@ -86,7 +86,7 @@ assertEq(bump(10), 11);
 // Annotated locals inside blocks, including a hoisted function that captures
 // a typed binding declared later.
 fn scoped(): int {
-  fn read() { return value; }
+  fn read(): int { return value; }
   let value: int = 42;
   return read();
 }

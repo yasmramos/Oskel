@@ -32,7 +32,7 @@ fn origin(): Point {
   return Point { x: 0, y: 0 };
 }
 
-fn trace() {
+fn trace(): void {
   defer { print("defer outer"); }
   print("body outer");
   {

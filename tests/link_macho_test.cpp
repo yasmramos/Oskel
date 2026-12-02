@@ -108,7 +108,7 @@ void testHello() {
   check(read32(pe, 0) == 0xFEEDFACF, "MH_MAGIC_64");
   check(read32(pe, 4) == 0x01000007, "x86-64");
   check(read32(pe, 12) == 2, "MH_EXECUTE");
-  check(read32(pe, 16) == 13, "thirteen load commands");
+  check(read32(pe, 16) == 14, "fourteen load commands");
   check(contains(pe, 0, pe.size(), "libSystem.B.dylib"), "imports libSystem");
   check(contains(pe, 0, pe.size(), "/usr/lib/dyld"), "uses dyld");
   check(contains(pe, 0, pe.size(), "__mh_execute_header"), "exports __mh_execute_header");
@@ -563,11 +563,105 @@ void testCodeSignature() {
 
 }  // namespace
 
+void testFunctionStarts() {
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3, 0xC3, 0xC3};
+  const std::vector<FunctionUnwind> functions = {{0, 4, 0, 4, false, {}, {}},
+                                                 {4, 8, 0, 4, false, {}, {}}};
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macX64(), text, {}, {{1, "write", true}}, {{"main", 0}}, functions);
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"fs.obj", object}}, options);
+
+  const std::uint32_t commandCount = read32(pe, 16);
+  std::size_t command = 0x20;
+  std::uint32_t dataoff = 0;
+  std::uint32_t datasize = 0;
+  bool found = false;
+  for (std::uint32_t i = 0; i < commandCount; ++i) {
+    const std::uint32_t cmd = read32(pe, command);
+    const std::uint32_t size = read32(pe, command + 4);
+    if (cmd == 0x26) {
+      dataoff = read32(pe, command + 8);
+      datasize = read32(pe, command + 12);
+      found = true;
+    }
+    command += size;
+  }
+  check(found, "the image carries LC_FUNCTION_STARTS");
+  if (!found) return;
+  std::vector<std::uint64_t> starts;
+  std::uint64_t address = 0;
+  std::size_t p = dataoff;
+  const std::size_t end = static_cast<std::size_t>(dataoff) + datasize;
+  while (p < end) {
+    std::uint64_t delta = 0;
+    int shift = 0;
+    std::uint8_t byte = 0;
+    do {
+      byte = pe[p++];
+      delta |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
+      shift += 7;
+    } while ((byte & 0x80) != 0 && p < end);
+    if (delta == 0) break;
+    address += delta;
+    starts.push_back(address);
+  }
+  const MachSection textSection = findSection(pe, "__text");
+  check(starts.size() == 2, "two function starts");
+  check(textSection.found && starts.size() == 2 && starts[0] == textSection.offset &&
+            starts[1] == textSection.offset + 4,
+        "the starts are the __TEXT-relative offsets");
+}
+
+void testUnwindInfo() {
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3, 0xC3, 0xC3};
+  const std::vector<FunctionUnwind> functions = {{0, 4, 0, 4, false, {}, {}},
+                                                 {4, 8, 0, 4, false, {}, {}}};
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macX64(), text, {}, {{1, "write", true}}, {{"main", 0}}, functions);
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"uw.obj", object}}, options);
+
+  const MachSection section = findSection(image, "__unwind_info");
+  check(section.found, "the image carries __unwind_info");
+  if (!section.found) return;
+  const std::uint32_t base = section.offset;
+  check(read32(image, base + 0) == 1, "unwind_info version is 1");
+  check(read32(image, base + 8) == 0, "no common encodings");
+  check(read32(image, base + 16) == 0, "no personality routines");
+  check(read32(image, base + 24) == 2, "two index entries (page + sentinel)");
+  const std::uint32_t indexOffset = read32(image, base + 20);
+  const std::uint32_t pageOffset = read32(image, base + indexOffset + 4);
+  check(read32(image, base + indexOffset + 0) == 0, "the first page maps from address 0");
+  check(read32(image, base + indexOffset + 8) == 0, "no LSDA array");
+  check(read32(image, base + pageOffset) == 2, "the page is a regular second-level page");
+  const std::uint16_t entryPageOffset = static_cast<std::uint16_t>(
+      image[base + pageOffset + 4] | (image[base + pageOffset + 5] << 8));
+  const std::uint16_t entryCount = static_cast<std::uint16_t>(
+      image[base + pageOffset + 6] | (image[base + pageOffset + 7] << 8));
+  check(entryCount == 2, "two entries, one per function");
+  const MachSection textSection = findSection(image, "__text");
+  const std::uint32_t entry = base + pageOffset + entryPageOffset;
+  check(read32(image, entry) == textSection.offset, "entry 0 is the first function");
+  check(read32(image, entry + 4) == 0x01000000, "entry 0 is RBP_FRAME");
+  check(read32(image, entry + 8) == textSection.offset + 4, "entry 1 is the second function");
+  check(read32(image, entry + 12) == 0x01000000, "entry 1 is RBP_FRAME");
+  const std::uint32_t sentinel = read32(image, base + indexOffset + 12);
+  check(sentinel == textSection.offset + 8, "the sentinel is one past the last function");
+  check(read32(image, base + indexOffset + 16) == 0, "the sentinel has no page");
+}
+
 int main() {
   testHello();
   testDataImport();
   testRelocatable();
   testContainerStructure();
+  testFunctionStarts();
+  testUnwindInfo();
   testSha256();
   testCodeSignature();
   return failures == 0 ? 0 : 1;

@@ -71,3 +71,34 @@ if(NOT reexport_stdout STREQUAL "")
     "oskelint reported the re-export idiom, which is not a shadow\n"
     "--- stdout ---\n${reexport_stdout}")
 endif()
+
+# An imported class name is a valid annotation: the linter installs the same
+# module probes the compiler uses, so it accepts exactly the programs `oskel`
+# accepts. Without them the file below fails with "unknown type name".
+# Written beside the script's caller, never in the source tree.
+set(typed_file "${CMAKE_CURRENT_BINARY_DIR}/oskelint_cli_typed.oskl")
+file(WRITE "${typed_file}"
+  "import std.http.Request;\n"
+  "\n"
+  "fn describe(r: Request): string {\n"
+  "  return r.method + \" \" + r.target;\n"
+  "}\n"
+  "\n"
+  "print(describe(Request(\"GET\", \"/\")));\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${typed_file}"
+  RESULT_VARIABLE typed_exit
+  OUTPUT_VARIABLE typed_stdout
+  ERROR_VARIABLE typed_stderr
+)
+file(REMOVE "${typed_file}")
+if(NOT typed_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskelint exited ${typed_exit} on a file annotated with an imported class, expected 0\n"
+    "--- stdout ---\n${typed_stdout}\n--- stderr ---\n${typed_stderr}")
+endif()
+if(NOT typed_stdout STREQUAL "")
+  message(FATAL_ERROR
+    "oskelint reported a file annotated with an imported class, which is legal\n"
+    "--- stdout ---\n${typed_stdout}")
+endif()

@@ -1,6 +1,6 @@
 // Test fixture: exports the same name as `helper.oskl`, used to prove a nested
 // wildcard does not create a phantom ambiguity in the importing program.
 
-fn helper() {
+fn helper(): int {
   return 200;
 }

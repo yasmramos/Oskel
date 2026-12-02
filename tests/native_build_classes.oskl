@@ -11,7 +11,7 @@ class Point {
   x: int;
   y: int;
 
-  fn init(x: int, y: int) {
+  fn init(x: int, y: int): void {
     self.x = x;
     self.y = y;
   }
@@ -36,7 +36,7 @@ print(type(p));
 // A class without `init`; fields start nil.
 class Counter {
   n: int;
-  fn set(v: int) { self.n = v; }
+  fn set(v: int): void { self.n = v; }
   fn get(): int { return self.n; }
 }
 let c = Counter();
@@ -46,7 +46,7 @@ print(c.get());
 // A method calling another method through `self`, and recursion through `self`.
 class Acc {
   total: int;
-  fn init() { self.total = 0; }
+  fn init(): void { self.total = 0; }
   fn add(v: int) { self.total = self.total + v; return self.total; }
   fn addTwice(v: int): int { return self.add(v) + self.add(v); }
 }
@@ -72,8 +72,8 @@ print(p1.x, p2.x, p2.y);
 class Typed {
   n: int;
   label: string;
-  fn init() { self.n = 1; self.label = "one"; }
-  fn bump() { self.n++; }
+  fn init(): void { self.n = 1; self.label = "one"; }
+  fn bump(): void { self.n++; }
 }
 let t = Typed();
 t.bump();
@@ -84,8 +84,8 @@ print(t.n--, t.n);
 // checked against the same annotation and the desugared program stays portable.
 class Nested {
   n: int;
-  fn init() { self.n = 1; }
-  fn bumpTwice() {
+  fn init(): void { self.n = 1; }
+  fn bumpTwice(): void {
     let bump = () => { self.n = self.n + 1; };
     bump();
     bump();

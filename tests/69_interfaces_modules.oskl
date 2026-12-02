@@ -9,7 +9,7 @@ import { NestedSquare } from modules.interface_nested;
 
 class Circle implements Shape, Named {
   r: double;
-  fn init(r: double) { self.r = r; }
+  fn init(r: double): void { self.r = r; }
   fn area(): double { return 3.0 * self.r * self.r; }
   fn name(): string { return "circle"; }
 }

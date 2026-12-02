@@ -2,10 +2,10 @@
 // so it can be wildcard-imported alongside it. Conflict detection has its own
 // error test (tests/errors/ambiguous_wildcard.oskl).
 
-fn triple(x) {
+fn triple(x: int): int {
   return 3 * x;
 }
 
-fn quadruple(x) {
+fn quadruple(x: int): int {
   return 4 * x;
 }
