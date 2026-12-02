@@ -69,7 +69,8 @@ may change between minor versions.
   prologue shapes (`push rbp, rbx, r12-r15; mov rbp, rsp; sub rsp, N` for the
   chunk, `push rbp; mov rbp, rsp; sub rsp, N` for a function) are encoded, so a
   Windows stack walk can cross the Oskel frames. The runtime helpers and the
-  `main` wrapper are not recorded yet. `link_pe_test` pins the directory, the
+  `main` wrapper is recorded too (its prologue has no `sub rsp`); the runtime
+  helpers are not yet. `link_pe_test` pins the directory, the
   `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes.
 - **The signature rule is now the default (PHASE 7h).** The language is
   migrating to a strongly typed model where `any` is the only dynamic type, and
