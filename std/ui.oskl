@@ -1507,21 +1507,24 @@ class TextField extends Component {
       self.caretX = maxX;
     }
     self.selectionW = 0;
-    if (self.composing() && self.compositionLength > 0) {
-      let start = self.selectionStart();
-      var left = minX + measure(shown[0:start + self.compositionStart], self.size);
-      var right = minX + measure(
-        shown[0:start + self.compositionStart + self.compositionLength],
-        self.size);
-      if (left < minX) {
-        left = minX;
-      }
-      if (right > maxX) {
-        right = maxX;
-      }
-      if (right > left) {
-        self.selectionX = left;
-        self.selectionW = right - left;
+    if (self.composing()) {
+      if (self.compositionLength > 0) {
+        let start = self.selectionStart();
+        var left = minX + measure(shown[0:start + self.compositionStart],
+                                  self.size);
+        var right = minX + measure(
+          shown[0:start + self.compositionStart + self.compositionLength],
+          self.size);
+        if (left < minX) {
+          left = minX;
+        }
+        if (right > maxX) {
+          right = maxX;
+        }
+        if (right > left) {
+          self.selectionX = left;
+          self.selectionW = right - left;
+        }
       }
     } else if (self.hasSelection()) {
       var left = self.charX[self.selectionStart()];
