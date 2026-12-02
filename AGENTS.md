@@ -1022,10 +1022,13 @@ corpus are clean.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
-  `__const`, and a `__stubs` + non-lazy `__got` bind per call import. The first
-  slice takes one object and rejects a data import; the `-r` Mach-O link, an
-  ad-hoc signature (the `macos-15-intel` e2e runs `codesign -s -` first) and
-  ARM64 are later. `link_macho_test` is structural on all hosts;
+  `__const`, and a `__stubs` + non-lazy `__got` bind per call import. A data
+  import reaches its `__got` pointer through `X86_64_RELOC_SIGNED`
+  (`testDataImport`), `-r` combines the objects (`linkRelocatableMachO`) and the
+  ad-hoc signature is emitted by `native/codesign.h` (PHASE 10.3d.3), so the
+  image starts without an external `codesign`. ARM64 is the remaining. The
+  `macos-15-intel` e2e runs `codesign --verify --strict` on the result;
+  `link_macho_test` is structural on all hosts;
   `oskel.build_hosted_own_macos` runs on `macos-15-intel` and only checks the
   `file` type on the arm64 runner.
 - The multi-object e2e helper is an `OBJECT` library compiled with
