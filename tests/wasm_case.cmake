@@ -17,6 +17,7 @@
 #   -DWASM_EXPECTED_MESSAGE=<regex the module's stderr must match; empty means "any">
 #   -DWASM_ARGS=<script arguments passed to both the VM and the module>
 #   -DWASM_STDIN=<file fed to stdin of both runs>
+#   -DWASM_REQUIRE_SLEEP_MS=<minimum host sleep the module must request>
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME
    OR NOT DEFINED NODE_EXE OR NOT DEFINED WASM_RUNNER OR NOT DEFINED WORK_DIR)
@@ -68,6 +69,9 @@ endif()
 set(wasm_options OUTPUT_FILE "${wasm_stdout}" ERROR_FILE "${wasm_stderr}" TIMEOUT 60)
 if(DEFINED WASM_STDIN AND NOT WASM_STDIN STREQUAL "")
   list(APPEND wasm_options INPUT_FILE "${WASM_STDIN}")
+endif()
+if(DEFINED WASM_REQUIRE_SLEEP_MS AND NOT WASM_REQUIRE_SLEEP_MS STREQUAL "")
+  set(ENV{OSKEL_WASM_REQUIRE_SLEEP_MS} "${WASM_REQUIRE_SLEEP_MS}")
 endif()
 execute_process(
   COMMAND "${NODE_EXE}" "${WASM_RUNNER}" "${module}" ${WASM_ARGS}

@@ -409,11 +409,11 @@ a section is a closed item.
     parks in `poll(2)`, while Windows and bare metal spin on their monotonic
     clock for the timer and report a descriptor set as unsupported (exit 70,
     `waiting on file descriptors is not supported on this target`), and a
-    **wasm** module has neither a host sleep nor descriptors, so its `$wait`
-    answers false and the prelude's own `clock()` loop spins -- the behaviour
-    every engine had before the hook existed. A real `epoll`/
-    `WaitForMultipleObjects`/`oskel.sleep` binding per target, plus a Windows
-    socket binding, is the next slice. PHASE 11.2.1 makes the type checker enforce opacity
+    **wasm** module parks its timer in the host's `oskel.sleep` import, so it
+    no longer spins; it still has no descriptor binding, so `$wait` with a
+    non-empty set fails cleanly. A real `epoll`/`WaitForMultipleObjects`/
+    descriptor binding per target, plus a Windows socket binding, is the next
+    slice. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -426,6 +426,7 @@ a section is a closed item.
     `tests/native_build_async_scheduler.oskl`,
     `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
+    `tests/native_build_async_event_loop_wasm.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
     The design and slice table are in `docs/phase11-async-design.md`.
@@ -563,25 +564,23 @@ a section is a closed item.
     path. The next real step is the JIT's whole-body register allocation, not
     more peepholes over the virtual register file.
 
-    Renaming per value -- the step the paragraph above names -- was tried and
-    reverted (PHASE 14.3). Each write becomes a value, a linear scan gives it a
-    register, and a value that overwrites one already dead at that instruction
-    takes its register; that is what removes the copy a `SETLOCAL` needs.
-    `arith` compiles to six instructions with no slot traffic and measures
-    8 ms, the same as C with a dynamic bound, and prints the right result. It
-    does not survive a nested loop. A local's value crosses the back edge: the
-    value `j` has at the head is the one the previous iteration's `SETLOCAL`
-    left, and one linear pass over the range cannot tell that apart from the
-    value it had on entry, so the counter's register ends up shared with a body
-    temporary and the `imul` overwrites it on every iteration. A loop with no
-    inner branch fails the same way, because the back edge is itself a merge
-    point. What it needs is SSA over the range's CFG -- basic blocks, phis at
-    the loop head, liveness iterated to a fixpoint -- not a second pass over a
-    straight line. Three bugs are worth recording because they will recur: an
+    Renaming per value landed for the range whose body has no branch of its
+    own -- the shape `arith` has, back edge included (PHASE 14.3). Each write
+    becomes a value, a linear scan gives it a register, and a value that
+    overwrites one already dead at that instruction takes its register, which is
+    what removes the copy a `SETLOCAL` needs. `arith` compiles to six
+    instructions with no slot traffic and measures 8 ms, the same as C with a
+    dynamic bound. A range with a branch inside it -- an `if`, or a loop nested
+    in the body -- keeps the per-register emitter of PHASE 14.2, because a merge
+    point needs phis: the value a local has at the head is the one the previous
+    iteration's `SETLOCAL` left, and one linear pass cannot tell that apart from
+    the value it had on entry. Three traps cost a day each and will recur: an
     initial value has to start dead at the head or nothing reuses a register; a
     non-constant operand must not be read through an iterator that is `end()`;
-    and once values are renamed, `a == b` in bytecode no longer means the same
-    physical register, so the copy cannot be skipped on that test alone.
+    and the emit pass must follow the value each register holds at that
+    instruction, never the final map -- reading the final map made a `GETLOCAL`
+    name the register the very next instruction was about to overwrite, which
+    squared the counter instead of the product and hung the nested loop.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
@@ -640,6 +639,18 @@ a section is a closed item.
     the x86-64 AOT ABI on every host; a slice that lifts the gap must flip the
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
+
+46. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
+    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
+    at run time, and a native image has none — its C symbols are link-time
+    relocations, which is what an `extern "C"` declaration produces. The AOT
+    and WebAssembly lowerers reject the three names with a dedicated message
+    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
+    "global 'X' is read but never assigned" a typo produces, and
+    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
+    trapping stub would only move the failure to the first call; the link-time
+    declaration is the correct answer for a native image.
+
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
@@ -873,8 +884,6 @@ a section is a closed item.
    and a dirty-region redraw is still pending. See `docs/sdl.md` and
    `docs/ui.md`.
 
-10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
-
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
@@ -1084,6 +1093,17 @@ git history. Item numbers are stable and never reused.
 - #5 — `CHANGELOG.md` exists and follows Keep a Changelog; keep it updated before each tag (see `docs/RELEASING.md`). (closed).
 - #6 — Add `CONTRIBUTING.md` (the rules now live only in `DEVELOPMENT.md`/`AGENTS.md`). (closed).
 - #7 — Add an `oskel.toml` for native dependencies. (closed).
+- #10 — `dlopen`, `dlsym` and `cfn` landed as builtins: a shared library is
+  opened at run time, a symbol is resolved in it, and `cfn(address, signature)`
+  binds the address as an ordinary function value. The signature is the C
+  prototype the compiler reads from a declaration (`"double(double,double)"`,
+  with `...`, `"(int)"` for a `void` return and `"int(void)"` for no
+  parameters), so it goes through `validateSignature` and the same marshalling
+  thunks a declared symbol does; `dlopen(nil)` is C's `dlopen(NULL)`, the
+  running process. A failure raises with the loader's own message, so `pcall`
+  can recover. `oskel build` rejects the three names on every target: a native
+  image has no loader, and its C symbols are link-time relocations.
+  `tests/90_dyn_ffi.oskl` covers the calls and the rejections.
 - #11 — `oskelp`: the local registry (`$OSKEL_REGISTRY`) landed with semver requirements (exact, `^`, `~`, comparators, wildcards and a conjunction), so a... (closed).
 - #12 — `oskelp`: `add`, `remove`, `publish`, `update` and `outdated` landed. (closed).
 - #14 — `oskelp`: multi-member workspaces landed. (closed).

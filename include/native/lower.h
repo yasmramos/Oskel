@@ -73,6 +73,18 @@ struct LoweringError : std::exception {
   const char* what() const noexcept override { return message.c_str(); }
 };
 
+// The refusal of the dynamic-FFI builtins (BACKLOG §20 item 10). `dlopen`,
+// `dlsym` and `cfn` bind a C symbol at run time, which needs a host loader; a
+// native image resolves its C symbols at link time instead, through an
+// `extern "C"` declaration. Both backends share the text and name the builtin
+// the program actually read, so the failure points at the missing feature
+// rather than at a typo.
+inline std::string dynamicFfiRefusal(const std::string& name) {
+  return "lowering: " + name +
+         "() needs a host dynamic loader; a native build resolves its C symbols at link time, "
+         "so declare the function in an 'extern \"C\"' block instead (BACKLOG §20 item 10)";
+}
+
 // The lowered image and its entry points. `programEntry` is the chunk's own
 // entry: it builds the register file, runs the chunk and returns R0's payload
 // in rax (a provisional convention used by the tests; `CALL`/`RETURN` replace

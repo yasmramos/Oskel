@@ -43,14 +43,26 @@ async function main() {
     if (line.endsWith('\r')) line = line.slice(0, -1);
     return line;
   }
-  return runOskel(bytes, {
+  let sleptMs = 0;
+  const code = await runOskel(bytes, {
     write(fd, data) {
       (fd === 2 ? process.stderr : process.stdout).write(data);
     },
     args,
     readLine,
     memSize: () => BigInt(os.totalmem()),
+    onSleep(ms) {
+      sleptMs += ms;
+    },
   });
+  const required = Number(process.env.OSKEL_WASM_REQUIRE_SLEEP_MS || 0);
+  if (required > 0 && sleptMs < required) {
+    process.stderr.write(
+      `run_wasm: the module asked the host to sleep for ${sleptMs}ms, ` +
+      `expected at least ${required}ms\n`);
+    return 70;
+  }
+  return code;
 }
 
 main().then((code) => {

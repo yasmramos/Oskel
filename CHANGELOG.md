@@ -11,6 +11,30 @@ may change between minor versions.
 
 ### Added
 
+- **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
+  `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
+  blocks in it instead of spinning on `clock()`, so a sleeping task costs no
+  CPU there either. Node blocks in `Atomics.wait`; a browser main thread, which
+  refuses it, falls back to a clock loop. A descriptor set still fails cleanly
+  because WASM has no descriptor binding. `tests/native_build_async_event_loop_wasm.oskl`
+  pins the step count and the deadline order against the VM.
+- **Dynamic FFI: `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10).** A program
+  can now bind a C symbol it only learns at run time. `dlopen(path)` opens a
+  shared library and returns an opaque `ptr` handle (`dlopen()`/`dlopen(nil)` is
+  C's `dlopen(NULL)`, the running process); `dlsym(handle, name)` resolves a
+  symbol in it; and `cfn(address, "ret(params)", name?)` turns the address into
+  an ordinary function value. The signature is the C prototype the compiler
+  reads from an `extern "C"` declaration (`"double(double,double)"`, a trailing
+  `...`, `"(int)"` for a `void` return, `"int(void)"` for no parameters), so a
+  dynamic call is checked by `ffi::validateSignature` and marshalled by the same
+  thunks a declared symbol uses instead of a second, weaker ABI. A missing
+  library, a missing symbol, a malformed signature and a null address are
+  runtime errors carrying the loader's own message, so `pcall` can recover. The
+  loader lives behind two new `Platform` hooks (`openLibrary`,
+  `lookupInLibrary`), and `oskel build` rejects the three builtins on every
+  target with a message pointing at `extern "C"`, because a native image
+  resolves its C symbols at link time. `tests/90_dyn_ffi.oskl` covers the calls,
+  the variadic tail and every rejection.
 - **Asynchronous socket reads (PHASE 11.2.6d).** `std.internal.net_async` adds
   `recvSome(fd, maxBytes, timeoutMs)` and `recvExact(fd, count, timeoutMs)`.
   Both are `async fn`s over `std.internal.net`: they await descriptor
@@ -57,6 +81,19 @@ may change between minor versions.
   `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
+- **Register renaming inside a promoted loop (PHASE 14.3).** A body with no
+  branch of its own now gives every write its own value, so a register the
+  compiler reuses for two locals no longer forces a copy: `s = s + x` writes in
+  the accumulator's own register and `i = i + 1` in the counter's, with no
+  `mov` between a slot and the register file. A value that overwrites one
+  already dead at that instruction takes its register, and the emit pass tracks
+  the value each register holds at that point rather than the range's final
+  state. `arith` drops from 14 ms to 8 ms, the same as C with a bound the
+  compiler cannot fold, and the disassembly is six instructions. A range with an
+  `if` or a nested loop in the body keeps the PHASE 14.2 emitter, because a
+  merge point needs phis. `tests/native_build_loop_registers.oskl` gains a
+  squared counter that reads the value the previous iteration left.
+
 - **Register allocation for a promoted loop (PHASE 14.2).** A canonical
   integer loop now keeps every local and every live temporary in a physical
   register for the whole body, so an operand never touches its 16-byte slot. A
@@ -71,7 +108,6 @@ may change between minor versions.
   constant result). `tests/native_build_loop_registers.oskl` covers a mixed
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
-
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable

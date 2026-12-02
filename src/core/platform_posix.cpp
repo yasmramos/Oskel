@@ -326,6 +326,68 @@ Platform& platformPosix() {
   return instance;
 }
 
+// `dlopen`/`dlsym` behind the `dlopen()`/`dlsym()` builtins (BACKLOG §20 item
+// 10). A null path opens the running process, whose symbols are the same set an
+// `extern "C"` declaration resolves against; on Windows that is the module
+// handle `lookupSymbol` already walks, so a process handle goes through it and a
+// real library handle through `GetProcAddress`.
+void* PlatformPosix::openLibrary(const char* path) {
+#ifdef _WIN32
+  if (path == nullptr) return reinterpret_cast<void*>(::GetModuleHandleA(nullptr));
+  return reinterpret_cast<void*>(::LoadLibraryA(path));
+#else
+  // A stale error from an earlier call would be reported against this one.
+  ::dlerror();
+  return ::dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+#endif
+}
+
+void* PlatformPosix::lookupInLibrary(void* handle, const char* name) {
+  if (handle == nullptr) return nullptr;
+#ifdef _WIN32
+  if (handle == reinterpret_cast<void*>(::GetModuleHandleA(nullptr))) {
+    // "The process" is the multi-module search `lookupSymbol` performs
+    // (kernel32, the CRT, every loaded module), which is what a program that
+    // opened no library expects to reach.
+    void* found = lookupSymbol(name);
+    // A failed search leaves whatever the last API call set -- the module walk
+    // ends on ERROR_NO_MORE_FILES -- which `libraryError` would then report as
+    // the reason the symbol is missing.
+    if (found == nullptr) ::SetLastError(ERROR_PROC_NOT_FOUND);
+    return found;
+  }
+  FARPROC found = ::GetProcAddress(static_cast<HMODULE>(handle), name);
+  if (found == nullptr) ::SetLastError(ERROR_PROC_NOT_FOUND);
+  return reinterpret_cast<void*>(found);
+#else
+  ::dlerror();
+  return ::dlsym(handle, name);
+#endif
+}
+
+// The message behind the last failed `openLibrary`/`lookupInLibrary`. The
+// buffer is the platform's, valid until the next call, which is all the caller
+// needs: it formats the runtime error immediately.
+const char* PlatformPosix::libraryError() {
+#ifdef _WIN32
+  static std::string message;
+  const DWORD code = ::GetLastError();
+  char* buffer = nullptr;
+  const DWORD length = ::FormatMessageA(
+      FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+      nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<char*>(&buffer), 0,
+      nullptr);
+  message.assign(length != 0 && buffer != nullptr ? std::string(buffer, length) : std::string());
+  if (buffer != nullptr) ::LocalFree(buffer);
+  while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) message.pop_back();
+  if (message.empty()) message = "Windows error " + std::to_string(code);
+  return message.c_str();
+#else
+  const char* error = ::dlerror();
+  return error != nullptr ? error : "unknown dynamic loader error";
+#endif
+}
+
 // Total physical memory of the machine, in bytes, or 0 when it cannot be
 // determined. Windows reports it directly; on POSIX it is the number of
 // physical pages times the page size. Both are process-independent machine
