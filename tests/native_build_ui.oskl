@@ -420,8 +420,10 @@ assertEq(typed, "");
 
 // An IME composition is shown inline without touching the value; the final
 // text-input event commits it. SDL reports the range the IME will replace.
+assertEq(ui.composing(form), false);
 assertEq(ui.composeFocused(form, "に", 0, 0), true);
 assertEq(field.composing(), true);
+assertEq(ui.composing(form), true);
 assertEq(field.value, "");
 assertEq(field.displayText(), "に");
 assertEq(typed, "");
@@ -458,6 +460,7 @@ assertEq(ui.insertText(form, "日本"), true);
 assertEq(field.value, "日本");
 assertEq(field.caret, 2);
 assert(!field.composing());
+assertEq(ui.composing(form), false);
 assertEq(typed, "日本");
 
 // SDL's -1 means "no selection"; a backspace while composing is left to the
@@ -470,6 +473,7 @@ assertEq(field.value, "日本");
 assertEq(field.composing(), true);
 assertEq(ui.cancelCompositionFocused(form), true);
 assert(!field.composing());
+assertEq(ui.composing(form), false);
 assertEq(ui.cancelCompositionFocused(form), false);
 
 // Moving the caret or selecting all cancels a composition; so does losing
