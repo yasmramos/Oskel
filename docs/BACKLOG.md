@@ -246,8 +246,16 @@ a section is a closed item.
       class field reports `class '<Type>' has no field '<name>'`. The messages
       are built at run time from `concat`, `fmtInt` and `typeName`, and
       `tests/native_build_wasm_errors.oskl` pins them on the Node and WASI
-      hosts. A message that still uses a fixed sentence is the remaining
-      per-message parity gap.
+      hosts. The pointer builtins are pinned there too (PHASE 9.11): a wrong
+      type reports `<fn>() expects <what>, got '<type>'`, an arity error
+      carries the actual count, and a released handle is rejected by every
+      reader. The generic `sBadArity` sentence is gone (PHASE 9.12): every
+      builtin, bound method and user function reports `<fn>() expects <n>
+      argument(s)[ or more], got <m>`, including `needBetween`'s
+      "between L and H" form. `unshift` now requires exactly one argument, as
+      the VM does, while `push` stays variadic; `error()`'s second argument
+      reports `error() expects an integer code, got '<type>'`. A message that
+      still uses a fixed sentence is the remaining per-message parity gap.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -255,8 +263,9 @@ a section is a closed item.
       CString handle, `str`/`repr` render a `cstring` as its text (quoted for
       `repr`) and every other handle as `<ptr>`, and `free` marks the handle
       released without reclaiming the arena. `tests/native_build_wasm_pointers.oskl`
-      covers the happy paths; the error paths stay in the AOT fixture until
-      their per-message parity is pinned. A `buffer` size is bounded by the 32-bit address
+      covers the happy paths; the error paths are pinned by
+      `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts. A
+      `buffer` size is bounded by the 32-bit address
       space: a larger request fails with `buffer() size is too large`, and
       `alloc` reports `out of memory` on a wrapped cursor or a failed
       `memory.grow`. The VM has no such cap, so it is a WASM-only bound.
@@ -371,8 +380,22 @@ a section is a closed item.
     `__TEXT`'s file size bound the executable segment, and the flags are
     `CS_EXECSEG_MAIN_BINARY` (`1`) because this image *is* the main binary. An
     independent parser confirms them on a real image (`execSegLimit` equal to
-    the `__TEXT` `filesize`, flags `1`). Still open here: ARM64, which needs its
-    own slice before any of this can be exercised on an Apple Silicon host.
+    the `__TEXT` `filesize`, flags `1`). The compact unwind table (PHASE 10.3e)
+    is emitted too: `oskel build --emit-object` writes `__LD,__compact_unwind`
+    for the bodies a `RBP_FRAME` encoding describes exactly (`push rbp; mov
+    rbp, rsp[; sub rsp, N]` with no callee-saved pushes; the root chunk and
+    helpers that save registers are left out rather than described wrongly),
+    and `oskelld` reads it and synthesises `__TEXT,__unwind_info` (version 1, a
+    two-level index with a sentinel and one regular second-level page).
+    `testMachOCompactUnwind` and `testUnwindInfo` parse both sections on every
+    host, and `build_hosted_own_macos` checks the image with `otool -l` and,
+    when present, `unwinddump`. A fixed-width Mach-O name field need not be
+    NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
+    reads section names with a bounded `fixedString`. Still open here: ARM64,
+    which needs its own slice before any of this can be exercised on an Apple
+    Silicon host; the plan is in `docs/phase10-arm64-design.md`, and the
+    `aarch64-macos-aapcs64` target fails with a dedicated message (exit 65, no
+    output) until the emitter exists.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
@@ -408,14 +431,19 @@ a section is a closed item.
     `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
     longer blocks the task (`tests/72_net_async.oskl`). Remaining gaps, all
     recorded here rather than hidden: a freestanding or hosted **Linux** image
-    parks in `poll(2)`, while Windows and bare metal spin on their monotonic
-    clock for the timer and report a descriptor set as unsupported (exit 70,
-    `waiting on file descriptors is not supported on this target`), and a
+    parks in `poll(2)`; a **Windows** image waits on kernel handles with
+    `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
+    handle through `GetFileType` and mapping a hosted CRT descriptor with
+    `_get_osfhandle` first (an invalid or closed descriptor still words its
+    error differently: the VM says `wait() needs a file system`, the image
+    names the target; only that invalid-input path differs); **bare metal** has
+    no descriptor source, so it keeps
+    the timer spin and reports a descriptor set as unsupported (exit 70,
+    `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
-    no longer spins; it still has no descriptor binding, so `$wait` with a
-    non-empty set fails cleanly. A real `epoll`/`WaitForMultipleObjects`/
-    descriptor binding per target, plus a Windows socket binding, is the next
-    slice. PHASE 11.2.1 makes the type checker enforce opacity
+    no longer spins, but it still has no descriptor binding, so `$wait` with a
+    non-empty set fails cleanly. A real `epoll` binding and a Windows socket
+    binding are the next slice. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -584,6 +612,41 @@ a section is a closed item.
     name the register the very next instruction was about to overwrite, which
     squared the counter instead of the product and hung the nested loop.
 
+    The call path is the other half of the gap, and it is now measured: 20M
+    calls to a function whose body is `return n;` cost 262 ms, and the same
+    loop without the call costs 6 ms, so a call is ~13 ns -- ~40 cycles for a
+    body that is four bytecode instructions. The cost is fixed, not
+    proportional to the body. Two of its pieces are gone: `oskel_call`
+    dispatched every call through a runtime function that checked the callee's
+    tag and reordered four registers, and a call through a global the chunk
+    assigns exactly once now goes straight to the entry (`fib` 29 -> 26 ms,
+    the 20M-call loop 262 -> 234 ms, PHASE 14.4). The rest is the boxed frame:
+    the arguments land in a 16-byte slot window, the callee copies each one
+    into its own register file, and the result comes back through two more
+    slots. Removing it needs the unboxed prologue of (b) -- parameters and the
+    return in machine registers, and a body that keeps `int` locals there --
+    which is the same whole-body allocation item (a) names, applied to a
+    function instead of a loop. Until then a call stays ~11 ns whatever the
+    body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+    body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+
+    PHASE 14.5 took two pieces of it. A signature that is all `int` now has a
+    second entry that takes the arguments in registers and returns the payload
+    in one, so neither side builds or copies a tagged pair (`fib` 26 -> 22 ms);
+    and the `DECLLOCAL`/`GETLOCAL` pair the compiler emits for every parameter
+    no longer reloads what the register already holds (`fib` 26 -> 23 ms on its
+    own). The measurements that sized the work: a call costs 8.4 ns fixed and
+    3.3 ns per argument, so the arguments are the smaller half. What is left is
+    the frame itself -- 16 bytes per value, prologue and epilogue on every call
+    -- which only a body that keeps its locals and temporaries in registers
+    removes. That needs a real liveness pass and spill around every `CALL`; it
+    is the remaining work, not a peephole.
+    PHASE 14.7 removed the `for-in` helper call: an array iterable is walked by
+    index inline. With the loop nearly free, the append-and-sum benchmark is
+    now dominated by `push` itself -- 200k appends cost 10 ms against C's 1.7 ms
+    for the whole program, so ~50 ns per append. The next target is the method
+    dispatch: `xs.push(i)` resolves the name at run time on every call.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -611,19 +674,6 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-44. **[P1]** A Windows freestanding image that raises a runtime error from inside
-    an async step exits with an access violation (`0xC0000005`) instead of the
-    documented 70, *after* printing the message with its source position.
-    `tests/73_async_event_loop.oskl` reaches it through `awaitReady` on a file
-    handle: the Windows AOT runtime binds `$wait` to the timer only and reports
-    "waiting on file descriptors is not supported on this target", then the
-    process faults instead of leaving through the entry prelude. Every other
-    runtime-error fixture exits 70 on that target, so the difference is the
-    callback frame: `oskel_call` reaches the step and the fail path runs under
-    it. That is why the fixture is not in `oskel_aot_parity_fixtures` yet; the
-    reproduction needs a Windows runner (the development container has no
-    Wine), and the Windows job of PR #583 is the evidence
-    (`oskel.build_binary_73_async_event_loop`, run 46931540499).
 45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
@@ -882,9 +932,8 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
-   and a dirty-region redraw is still pending. See `docs/sdl.md` and
-   `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
+   dirty-region redraw are done. See `docs/sdl.md` and `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
@@ -989,6 +1038,16 @@ git history. Item numbers are stable and never reused.
   reload it, convert to truthiness -- so each iteration is a chain of
   store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
   register. (open: register allocation for hot loops).
+- #44 — A Windows freestanding image that raised a runtime error from inside an
+  async step exited with an access violation (`0xC0000005`) instead of 70. The
+  `$wait` builtin's descriptor frame was 536 bytes (8 mod 16), so its calls ran
+  misaligned for the Win64 ABI and the fail sink's `ExitProcess` faulted inside
+  kernel32; the frame is 528 bytes and `sbAppendEscaped` is 48. The reproducer
+  was `awaitReady` on a file handle, which the Windows prelude refused; the
+  Windows descriptor binding (item 32) now waits on kernel handles, so
+  `tests/73_async_event_loop.oskl` passes there and is registered in
+  `oskel_aot_parity_fixtures`. Bare metal still has no descriptor source;
+  item 32 tracks that capability gap. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -1075,7 +1134,7 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and 95 of the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The fourteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`; and `73_async_event_loop` waits on a descriptor set, which the AOT Windows runtime reports as "not supported on this target" because it binds the timer only, so the fixture stays a VM test until the descriptor half exists there (and a Windows binary that reaches that path exits with an access violation instead of 70 -- BACKLOG §6 item 44). (closed).
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).
@@ -1119,3 +1178,4 @@ git history. Item numbers are stable and never reused.
   `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
   messages and the import that works. `installModuleProbes` installs the probes
   and their failure log in one call. (closed).
+- #30 — `oskelp metadata` landed: a stable JSON view of the workspace root, target directory, packages, `bin`/`test`/`bench` targets and resolved graph. `--no-deps` reads only manifests, `--package` narrows to one member and its closure, `--format-version` accepts `1`, and the full form refreshes `oskel.lock` without materialising `.oskel/deps`. (closed).

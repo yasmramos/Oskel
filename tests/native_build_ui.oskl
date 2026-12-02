@@ -62,6 +62,91 @@ assertEq(commands[3].kind, "text");
 assertEq(commands[3].text, "OK");
 assertEq(commands[2].color, 0xFF2563EB);
 
+// A nil previous list is a full repaint; two equal lists have no damage.
+let fullDamage = ui.damage(nil, commands, 200, 120);
+assertEq(fullDamage[0], 0);
+assertEq(fullDamage[1], 0);
+assertEq(fullDamage[2], 200);
+assertEq(fullDamage[3], 120);
+assertEq(len(ui.damage(commands, ui.commands(root), 200, 120)), 0);
+
+// A hover repaints only the button, padded by one pixel and clamped.
+let beforeHover = ui.commands(root);
+_ = ui.pointerMove(root, 10, 40);
+let afterHover = ui.commands(root);
+let hoverDamage = ui.damage(beforeHover, afterHover, 200, 120);
+let buttonRect = afterHover[2];
+var hoverX = buttonRect.x - 1;
+var hoverY = buttonRect.y - 1;
+if (hoverX < 0) {
+  hoverX = 0;
+}
+if (hoverY < 0) {
+  hoverY = 0;
+}
+var hoverRight = buttonRect.x + buttonRect.w + 1;
+var hoverBottom = buttonRect.y + buttonRect.h + 1;
+if (hoverRight > 200) {
+  hoverRight = 200;
+}
+if (hoverBottom > 120) {
+  hoverBottom = 120;
+}
+assertEq(hoverDamage[0], hoverX);
+assertEq(hoverDamage[1], hoverY);
+assertEq(hoverDamage[2], hoverRight - hoverX);
+assertEq(hoverDamage[3], hoverBottom - hoverY);
+assert(hoverDamage[3] < 120);
+
+// A text command's baseline sits at `y`; the damaged box starts above it.
+let textBefore = ui.commands(root);
+let textWidget = root.child.children[0];
+textWidget.withColor(0xFF123456);
+let textAfter = ui.commands(root);
+let textDamage = ui.damage(textBefore, textAfter, 200, 120);
+let textRect = textAfter[1];
+var textX = textRect.x - 1;
+var textY = textRect.y - textRect.size - 1;
+var textRight = textRect.x + textRect.w + 1;
+var textBottom = textRect.y - textRect.size + textRect.h + 1;
+if (textX < 0) {
+  textX = 0;
+}
+if (textY < 0) {
+  textY = 0;
+}
+if (textRight > 200) {
+  textRight = 200;
+}
+if (textBottom > 120) {
+  textBottom = 120;
+}
+assertEq(textDamage[0], textX);
+assertEq(textDamage[1], textY);
+assertEq(textDamage[2], textRight - textX);
+assertEq(textDamage[3], textBottom - textY);
+
+// A changed clip invalidates the whole frame: later commands can move or
+// disappear without their own bounds changing.
+let clipRoot = ui.Window("Clip", 40, 40,
+  ui.Scroll(10, ui.Column(0, [ui.Text("A", 10)])));
+ui.layout(clipRoot, 40, 40);
+let clipBefore = ui.commands(clipRoot);
+let clipAfter = ui.commands(clipRoot);
+for i in 0..len(clipAfter) {
+  if (clipAfter[i].kind == "clip") {
+    clipAfter[i].w = clipAfter[i].w - 1;
+  }
+}
+let clipDamage = ui.damage(clipBefore, clipAfter, 40, 40);
+assertEq(clipDamage[0], 0);
+assertEq(clipDamage[1], 0);
+assertEq(clipDamage[2], 40);
+assertEq(clipDamage[3], 40);
+
+// The damage checks moved the pointer; the pointer-state test starts clean.
+_ = ui.pointerCancel(root);
+
 let hit = ui.hitTest(root, 10, 40);
 assert(hit != nil);
 assertEq(hit.label, "OK");
@@ -210,6 +295,21 @@ assertEq(barCommands[3].text, "B");
 let barHit = ui.hitTest(bar, 20, 20);
 assert(barHit != nil);
 assertEq(barHit.label, "B");
+
+// A Panel fills its frame, insets its child and forwards focus traversal.
+let panel = ui.Window("Panel", 120, 60,
+  ui.Panel(0xFFEEEEEE, 6, ui.Button("P", () => nil)).withSize(120, 60));
+ui.layout(panel, 120, 60);
+let panelCommands = ui.commands(panel);
+assertEq(len(panelCommands), 4);
+assertEq(panelCommands[1].color, 0xFFEEEEEE);
+assertEq(panelCommands[2].x, 6);
+assertEq(panelCommands[2].y, 6);
+let panelHit = ui.hitTest(panel, 10, 10);
+assert(panelHit != nil);
+assertEq(panelHit.label, "P");
+assert(ui.focusNext(panel));
+assertEq(ui.hitTest(panel, 10, 10).focus, true);
 
 // A renderer-supplied measurer drives the row: the button starts after the
 // text's real advance, not after the fixed headless advance.

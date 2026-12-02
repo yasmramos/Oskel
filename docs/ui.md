@@ -52,11 +52,13 @@ let root = ui.Window("Demo", 320, 200,
 ui_window.run("Demo", root, 320, 200, 0);
 ```
 
-`run` returns the number of frames it presented. It lays the tree out, draws
-the display list into a raster Skia surface, copies the whole surface into one
-tightly packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws that
-texture and presents the renderer. Mouse motion updates the hovered widget, a
-left press marks it pressed, and a release on the same widget runs a button's
+`run` returns the number of frames it presented. It lays the tree out, compares
+the display list with the previous frame and repaints only the damaged
+rectangle into a raster Skia surface. It copies that rectangle into a tightly
+packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws the texture
+and presents the renderer. A frame with no damage is not presented. Mouse
+motion updates the hovered widget, a left press marks it pressed, and a release
+on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing
 outside the widget cancels the click, except that a text-field drag keeps
 extending the selection after the pointer leaves the field. A press on a
@@ -130,6 +132,7 @@ they are not part of the public API and are not documented for users.
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `Padding(all, child)` | inset one child |
+| `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Spacer(height)` | empty vertical space |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
@@ -187,6 +190,7 @@ Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
 - A column gives each child the full width and stacks it by its measured height.
 - A row gives each child its measured width and the full height.
 - Padding insets its child by `all` on every side.
+- A `Panel` fills its frame, insets its child by `padding` and, when `width` or `height` is non-zero, reports that fixed dimension instead of the measured one.
 - A `Scroll` gives its child the full width and the child's measured height,
   places it at `y - offset`, and reports its `viewport` as its own height.
   `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`. The scrollbar
@@ -232,6 +236,13 @@ overflows it also emits the scrollbar track and thumb as two `rect` commands
 inside that pair, after the child so the bar paints on top. A renderer must
 save the clip state at `clip` and restore it at `clipEnd`; commands between
 them, including nested clips, stay inside the rectangle.
+
+`damage(previous, current, width, height)` compares two display lists and
+returns the smallest `[x, y, w, h]` rectangle that changed, padded by one pixel
+and clamped to the viewport. It returns `[]` when the lists paint the same
+pixels. A `nil` previous list means a full frame, and a changed `clip` or
+`clipEnd` also forces a full frame, because the commands after it can move or
+disappear without their own bounds changing.
 
 ## Skia backend
 
@@ -306,10 +317,12 @@ build.
   hover, arrow or page key, runs a menu action on release or Space, and edits
   the focused field (Home/End move its caret, Shift extends, Ctrl+A/C/X/V
   select and clipboard).
-- The window loop redraws on every frame and sleeps 16 ms; it has no
-  dirty-region optimisation yet. A `SDL_EVENT_WINDOW_RESIZED` recreates the
-  raster surface, texture and pixel buffer together and re-runs layout, so a
-  frame never mixes sizes.
+- The window loop computes one damage rectangle between frames and repaints
+  only that region; a frame with no damage is not presented, and each presented
+  frame sleeps 16 ms. A `SDL_EVENT_WINDOW_RESIZED` recreates the raster
+  surface, texture and pixel buffer together and re-runs layout, so a frame
+  never mixes sizes; a resize or an `SDL_EVENT_WINDOW_EXPOSED` forces the next
+  frame to be a full repaint.
 - The native backend emits x86-64, so `std.ui.window` builds and runs with the
   hosted linker on Linux, Windows and Intel macOS. The macOS arm64 runner runs
   the VM half of `cxxbind.skia`; its AOT half is skipped because Rosetta is not

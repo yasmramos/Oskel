@@ -1658,18 +1658,19 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 
 `awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
 reports whether it became ready; `-1` waits without a bound. `f` is a file
-handle or a raw POSIX descriptor (an `int`), so a socket from
-`std.internal.net` can use the same hook. A regular file is always readable, so
-it returns at once. The wait is bounded by the resolution of `clock()`, which is
-the platform's: Windows counts milliseconds with a tick coarser than a
-millisecond, so a sub-tick sleep rounds up to the next tick and two short
-deadlines inside one tick may wake in either order.
+handle or a raw descriptor (an `int`): a POSIX fd, a Windows CRT descriptor
+in a hosted image, or a kernel handle in a freestanding one, so a socket
+from `std.internal.net` can use the same hook on POSIX. A regular file is always readable, so
+it returns at once. The wait is bounded by the platform's timer resolution, so
+a very short sleep may round up to the next tick and two short deadlines inside
+one tick may wake in either order.
 
-A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
-spin on their monotonic clock for the timer and report a descriptor set as a
-runtime error, and a WebAssembly module has neither a host sleep nor
-descriptors, so it keeps the prelude's `clock()` loop -- `docs/BACKLOG.md` §6
-item 32 tracks the per-target bindings.
+A freestanding or hosted Linux image parks in `poll(2)`. A Windows image waits
+on kernel handles with `WaitForMultipleObjects` and parks its timer in `Sleep`.
+Bare metal has no descriptor source, so it spins on its monotonic clock for the
+timer and reports a descriptor set as a runtime error. A WebAssembly module
+parks its timer in the host's `oskel.sleep` import and reports a descriptor set
+as unsupported -- `docs/BACKLOG.md` §6 item 32 tracks the remaining bindings.
 
 ```oskel
 async fn ticker(): void {
@@ -5169,8 +5170,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
-  wheel, and recreates its frame target on resize. Selection/clipboard/IME
-  editing, scrollbars, aspect-ratio image fitting and dirty-region redraw are
+  wheel, redraws only the damaged rectangle, and recreates its frame target on
+  resize. Multi-line fields, horizontal scrolling and animation remain
   post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.

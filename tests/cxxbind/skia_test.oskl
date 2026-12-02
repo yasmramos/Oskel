@@ -30,6 +30,13 @@ assertEq(loadByte(pixels, 1), 0);
 assertEq(loadByte(pixels, 2), 255);
 assertEq(loadByte(pixels, 3), 255);
 assertEq(loadByte(pixels, (7 * 8 + 7) * 4 + 2), 255);
+
+// A dirty-region upload reads only the changed rectangle, tightly packed.
+let subPixels = buffer(2 * 2 * 4);
+assert(skia.readPixelsRect(red, subPixels, 2 * 4, 1, 1, 2, 2));
+assertEq(loadByte(subPixels, 2), 255);
+assertEq(loadByte(subPixels, (1 * 2 + 1) * 4 + 2), 255);
+assert(!skia.readPixelsRect(red, subPixels, 2 * 4, 7, 7, 2, 2));
 red.close();
 
 let paint = skia.Paint();
@@ -47,6 +54,35 @@ canvas.drawCircle(4.5, 4.5, 1.0, paint);
 let green = surface.makeImageSnapshot();
 assertEq(skia.imagePixel(green, 4, 4), 0xFF00FF00);
 green.close();
+
+// A default-constructed Skia font has no typeface on modern releases, so a
+// drawString call would silently draw nothing. Both the advance and the pixels
+// must be non-empty.
+assert(skia.measureText("A", 24.0) > 0.0);
+let textSurface = skia.Surfaces.raster(32, 32);
+let textCanvas = textSurface.getCanvas();
+textCanvas.clear(0xFFFFFFFF);
+let textFont = skia.Font();
+textFont.setSize(24.0);
+let ink = skia.Paint();
+ink.setAntiAlias(true);
+ink.setColor(0xFF000000);
+skia.drawText(textCanvas, "A", 2.0, 24.0, textFont, ink);
+let textImage = textSurface.makeImageSnapshot();
+var dark = false;
+for y in 0..32 {
+  for x in 0..32 {
+    if ((skia.imagePixel(textImage, x, y) & 0xFF) < 0x80) {
+      dark = true;
+    }
+  }
+}
+assert(dark);
+textImage.close();
+ink.close();
+textFont.close();
+textCanvas.close();
+textSurface.close();
 
 paint.close();
 canvas.close();
