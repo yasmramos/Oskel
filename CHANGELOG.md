@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Arity errors in the WebAssembly backend (PHASE 9.12).** Every builtin,
+  bound collection/string/range method and user function now reports its own
+  name, expected count and actual count instead of the generic "wrong number of
+  arguments to a builtin": `<fn>() expects <n> argument(s)[ or more], got <m>`,
+  with `needBetween`'s "between L and H" form. `unshift` now requires exactly
+  one argument, as the VM does, while `push` stays variadic; `error()`'s second
+  argument reports `error() expects an integer code, got '<type>'`. The arity
+  prefixes are added only for methods the program can reach, so the WASM
+  tree-shaking budget is unchanged. `tests/native_build_wasm_errors.oskl` pins
+  the whole surface on the Node and WASI hosts.
 - **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
   pointer builtins now report the VM's `want*` wording instead of a fixed
   sentence: a wrong type carries the actual type (`cstring() expects a string

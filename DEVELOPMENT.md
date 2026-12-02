@@ -2485,10 +2485,14 @@ Still open, and each reported rather than mis-compiled:
   `tests/native_build_wasm_errors.oskl` pins the three families on the Node
   and WASI hosts. The pointer builtins are pinned there too: a wrong type
   reports `<fn>() expects <what>, got '<type>'`, an arity error carries the
-  actual count, and a released handle is rejected by every reader. A message
-  that still uses a fixed sentence is the remaining per-message parity gap; the
-  generic `sBadArity` sentence used by the non-pointer builtins and the method
-  helpers is the largest one left.
+  actual count, and a released handle is rejected by every reader. The generic
+  `sBadArity` sentence is gone (PHASE 9.12): every builtin, bound method and
+  user function reports `<fn>() expects <n> argument(s)[ or more], got <m>`,
+  including `needBetween`'s "between L and H" form. `unshift` now requires
+  exactly one argument, as the VM does, while `push` stays variadic;
+  `error()`'s second argument reports `error() expects an integer code, got
+  '<type>'`. A message that still uses a fixed sentence is the remaining
+  per-message parity gap.
 - The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely

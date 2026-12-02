@@ -1168,9 +1168,15 @@ corpus are clean.
   type names the builtin and the actual type, an array index error carries the
   index and length, and an unknown class field carries the class and field
   names. A pointer builtin's type error carries the actual type, and its arity
-  error carries the count the program passed. `tests/native_build_wasm_errors.oskl`
-  pins every family on the Node and WASI hosts. Do not replace one with a static
-  blob; the shorter sentence is exactly the divergence that fixture catches.
+  error carries the count the program passed. The generic `sBadArity` blob is
+  gone (PHASE 9.12): every builtin, bound method and user function reports
+  `<fn>() expects <n> argument(s)[ or more], got <m>`, including
+  `needBetween`'s "between L and H" form. `unshift` requires exactly one
+  argument, as the VM does, while `push` stays variadic; `error()`'s second
+  argument reports `error() expects an integer code, got '<type>'`.
+  `tests/native_build_wasm_errors.oskl` pins every family on the Node and WASI
+  hosts. Do not replace one with a static blob; the shorter sentence is exactly
+  the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
