@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: hashes and message authentication.
 //
 // Imported as `import std.hash;` (qualified: `std.hash.sha256`),
@@ -52,19 +51,19 @@ let _H256 = [
 
 // Rotate a 32-bit word right by `n` bits. The mask drops the bits a left
 // shift pushes past bit 31, which is what keeps the result a 32-bit word.
-fn _rotr32(x, n) {
+fn _rotr32(x: int, n: int): int {
   return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF;
 }
 
 // Rotate a 32-bit word left by `n` bits.
-fn _rotl32(x, n) {
+fn _rotl32(x: int, n: int): int {
   return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF;
 }
 
 // A copy of `input` (a string or a byte array) as a byte array. The public
 // functions share this validation, so the message names the caller.
 @MustUse
-fn _inputBytes(input, name) {
+fn _inputBytes(input: any, name: string): array {
   if (type(input) == "string") {
     return _bytes.fromString(input);
   }
@@ -77,7 +76,7 @@ fn _inputBytes(input, name) {
 // The SHA-256 padding: the message, `0x80`, zero bytes up to 56 modulo 64 and
 // the bit length as a big-endian 64-bit integer.
 @MustUse
-fn _pad64(bytes) {
+fn _pad64(bytes: array): array {
   let bitLen = len(bytes) * 8;
   var out = [];
   for b in bytes {
@@ -97,13 +96,13 @@ fn _pad64(bytes) {
 
 // The big-endian 32-bit word at `offset`.
 @MustUse
-fn _wordBE(bytes, offset) {
+fn _wordBE(bytes: array, offset: int): int {
   return (bytes[offset] << 24) | (bytes[offset + 1] << 16)
     | (bytes[offset + 2] << 8) | bytes[offset + 3];
 }
 
 // Appends the four big-endian bytes of `word`.
-fn _pushWordBE(out, word) {
+fn _pushWordBE(out: array, word: int): void {
   out[len(out)] = (word >> 24) & 0xFF;
   out[len(out)] = (word >> 16) & 0xFF;
   out[len(out)] = (word >> 8) & 0xFF;
@@ -112,7 +111,7 @@ fn _pushWordBE(out, word) {
 
 // The 32-byte SHA-256 digest of a byte array.
 @MustUse
-fn _sha256(bytes) {
+fn _sha256(bytes: array): array {
   let msg = _pad64(bytes);
   var h0 = _H256[0];
   var h1 = _H256[1];
@@ -191,7 +190,7 @@ let _H1 = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
 // The 20-byte SHA-1 digest of a byte array. Legacy: keep it for protocols and
 // UUID v5, not for a new signature.
 @MustUse
-fn _sha1(bytes) {
+fn _sha1(bytes: array): array {
   let msg = _pad64(bytes);
   var h0 = _H1[0];
   var h1 = _H1[1];
@@ -260,7 +259,7 @@ fn _sha1(bytes) {
 
 // `left ++ right` over byte arrays.
 @MustUse
-fn _concat(left, right) {
+fn _concat(left: array, right: array): array {
   var out = [];
   for b in left {
     out[len(out)] = b;
@@ -275,7 +274,7 @@ fn _concat(left, right) {
 // longer than the 64-byte block is hashed first, and a short key is padded
 // with zeros.
 @MustUse
-fn _hmacSha256(key, message) {
+fn _hmacSha256(key: any, message: any): array {
   var k = _inputBytes(key, "hmacSha256");
   if (len(k) > 64) {
     k = _sha256(k);
@@ -296,45 +295,45 @@ fn _hmacSha256(key, message) {
 
 // The SHA-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
 @MustUse
-fn sha256(input) {
+fn sha256(input: any): array {
   return _sha256(_inputBytes(input, "sha256"));
 }
 
 // The SHA-256 digest as 64 lowercase hexadecimal characters.
 @MustUse
-fn sha256Hex(input) {
+fn sha256Hex(input: any): string {
   return _bytes.hexEncode(sha256(input));
 }
 
 // The SHA-1 digest of a string (UTF-8) or a byte array, as 20 bytes.
 @MustUse
-fn sha1(input) {
+fn sha1(input: any): array {
   return _sha1(_inputBytes(input, "sha1"));
 }
 
 // The SHA-1 digest as 40 lowercase hexadecimal characters.
 @MustUse
-fn sha1Hex(input) {
+fn sha1Hex(input: any): string {
   return _bytes.hexEncode(sha1(input));
 }
 
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments
 // accept a string (UTF-8) or a byte array.
 @MustUse
-fn hmacSha256(key, message) {
+fn hmacSha256(key: any, message: any): array {
   return _hmacSha256(key, message);
 }
 
 // The HMAC-SHA256 tag as 64 lowercase hexadecimal characters.
 @MustUse
-fn hmacSha256Hex(key, message) {
+fn hmacSha256Hex(key: any, message: any): string {
   return _bytes.hexEncode(hmacSha256(key, message));
 }
 
 // The CRC-32 (IEEE 802.3) checksum of a string or byte array, as an unsigned
 // 32-bit integer. Not a cryptographic hash.
 @MustUse
-fn crc32(input) {
+fn crc32(input: any): int {
   let data = _inputBytes(input, "crc32");
   var crc = 0xFFFFFFFF;
   for b in data {
@@ -356,7 +355,7 @@ fn crc32(input) {
 // The loop does not stop at the first difference, so the running time does not
 // depend on where the inputs differ; use it to compare a MAC or a digest.
 @MustUse
-fn constantTimeEqual(left, right) {
+fn constantTimeEqual(left: any, right: any): bool {
   let a = _inputBytes(left, "constantTimeEqual");
   let b = _inputBytes(right, "constantTimeEqual");
   if (len(a) != len(b)) {
