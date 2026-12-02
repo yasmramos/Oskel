@@ -515,11 +515,13 @@ a section is a closed item.
     `std` modules carry one (46 are typed), and all four are the UI stack
     (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
     `std.internal.skia_window`), which cannot be compiled without the native
-    SDL3/Skia runtime; 130 of the 587 `.oskl` files in the repo carry one.
-    They break down as 85 suites of the legacy corpus, which still need a
-    signature-by-signature pass (the mechanical part -- lambdas, helpers whose
-    types follow from the body, module fixtures -- is done, and those suites
-    also compile loose through `compileLoose`/`setStrictTypes(false)`), 34
+    SDL3/Skia runtime; 115 of the 587 `.oskl` files in the repo carry one.
+    They break down as 70 suites of the legacy corpus, which still need a
+    signature-by-signature pass (the mechanical part is done, and those suites
+    also compile loose through `compileLoose`/`setStrictTypes(false)`; the
+    first fifteen language suites -- functions, collections, operators, scope,
+    constants, lambdas, closures, cycles, switch, defer, types, nullability,
+    structs, natives, variadics -- are typed and marker-free), 34
     `tests/errors` fixtures plus the `tests/check` and `strict_types` fixtures,
     which are loose on purpose, 4 `std` UI modules and 3 `examples` that need
     the SDL3/Skia runtime to compile at all; (b) the same
