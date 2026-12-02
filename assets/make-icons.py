@@ -417,6 +417,11 @@ def _decoded(path: str, data: bytes) -> object:
         return decode_ico(data)
     if path.endswith(".icns"):
         return decode_icns(data)
+    if path.endswith(".svg"):
+        # Git checks a text file out with CRLF where `core.autocrlf` is on (the
+        # Windows runners), so the line endings a checkout carries are not part
+        # of the artwork.
+        return data.replace(b"\r\n", b"\n")
     return data
 
 
