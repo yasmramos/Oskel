@@ -432,7 +432,6 @@ struct CollectionEnv {
   const DataBlob* msgImmutable;
   const DataBlob* msgBadAssign;
   const DataBlob* msgBadField;
-  const DataBlob* msgNoField;
   const DataBlob* msgClassIndex;
   const DataBlob* msgBadIn;
   const DataBlob* msgMapMembershipKey;
@@ -556,6 +555,8 @@ struct DynamicMessageEnv {
   const DataBlob* textTypeQuote = nullptr;
   const DataBlob* textTypeOpen = nullptr;
   const DataBlob* textHasNoMember = nullptr;
+  const DataBlob* textClassFieldOpen = nullptr;
+  const DataBlob* textHasNoField = nullptr;
   const DataBlob* textWith = nullptr;
   const DataBlob* textAnd = nullptr;
   const DataBlob* quoteClose = nullptr;
@@ -594,6 +595,7 @@ void emitTypeQuoteFail(CodeGen& cg, const DataBlob& prefix, X64Reg tagReg,
                        X64Reg payloadReg);
 void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
                       X64Reg nameReg);
+void emitClassFieldFail(CodeGen& cg, X64Reg mapReg, X64Reg nameReg);
 void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSlot,
                         std::int32_t payloadSlot, std::int32_t builderSlot);
 void emitTwoTypeFail(CodeGen& cg, const DataBlob& prefix, const DataBlob& separator,
@@ -8898,7 +8900,8 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.bind(failField);
   emitTypeQuoteFail(cg, *env.msgBadField, Rbx, R12);
   cg.bind(failClassField);
-  emitFailCall(cg, env.fail, *env.msgNoField);
+  cg.movFromMem(Rsi, Rbp, -24);
+  emitClassFieldFail(cg, R12, Rsi);
   cg.bind(oom);
   emitFailCall(cg, env.fail, *env.msgOom);
 }
@@ -11213,6 +11216,44 @@ void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
   emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textHasNoMember);
   cg.movFromMem(Rax, Rbp, kName);
   cg.movFromMem(Rdx, Rax, 0);  // the name's byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdi, Rbp, kBuilder);
+  cg.callLabel(gMsgText.sbAppend);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.quoteClose);
+  cg.movFromMem(Rax, Rbp, kBuilder);
+  cg.movFromMem(Rdi, Rax, kSbDataOffset);
+  cg.movFromMem(Rsi, Rax, kSbLengthOffset);
+  cg.callLabel(gMsgText.failDynamic);
+  cg.ud2();
+}
+
+// `class '<ClassName>' has no field '<name>'`, the hosted `memberSet` wording.
+// A class instance is a map whose header carries the class name as an
+// `AotString*`, so both names the message quotes are already in memory; the
+// fixed "class instance has no such field" was a divergence a program observes
+// through `pcall`.
+void emitClassFieldFail(CodeGen& cg, X64Reg mapReg, X64Reg nameReg) {
+  constexpr std::int32_t kBuilder = -24;
+  constexpr std::int32_t kClass = -32;
+  constexpr std::int32_t kName = -40;
+
+  cg.subRegImm32(Rsp, 48);
+  cg.movToMem(Rbp, kClass, mapReg);
+  cg.movToMem(Rbp, kName, nameReg);
+  cg.callLabel(gMsgText.sbNew);
+  cg.movToMem(Rbp, kBuilder, Rax);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textClassFieldOpen);
+  cg.movFromMem(Rax, Rbp, kClass);
+  cg.movFromMem(Rax, Rax, kTableClassNameOffset);
+  cg.movFromMem(Rdx, Rax, 0);  // the class name's byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdi, Rbp, kBuilder);
+  cg.callLabel(gMsgText.sbAppend);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textHasNoField);
+  cg.movFromMem(Rax, Rbp, kName);
+  cg.movFromMem(Rdx, Rax, 0);  // the field name's byte length
   cg.movReg(Rsi, Rax);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
   cg.movFromMem(Rdi, Rbp, kBuilder);
@@ -18808,7 +18849,6 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgRangeIntType = addText("range membership requires an integer");
   DataBlob msgBadAssign = addText("cannot assign to an index of a value of type");
   DataBlob msgBadField = addText("cannot set a field on a value of type");
-  DataBlob msgNoField = addText("class instance has no such field");
   DataBlob msgClassIndex = addText("cannot index a class instance; use .field");
   DataBlob msgBadIn = addText("operator 'in' is not supported for");
   DataBlob msgMapMembershipKey = addText("map membership requires a string key");
@@ -19016,6 +19056,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob textTypeQuote = addText(" '");
   DataBlob textTypeOpen = addText("type '");
   DataBlob textHasNoMember = addText("' has no member '");
+  DataBlob textClassFieldOpen = addText("class '");
+  DataBlob textHasNoField = addText("' has no field '");
   DataBlob textWith = addText(" with");
   DataBlob textAnd = addText(" and");
   DataBlob textQuoteClose = addText("'");
@@ -19178,6 +19220,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   gMsgText.textTypeQuote = &textTypeQuote;
   gMsgText.textTypeOpen = &textTypeOpen;
   gMsgText.textHasNoMember = &textHasNoMember;
+  gMsgText.textClassFieldOpen = &textClassFieldOpen;
+  gMsgText.textHasNoField = &textHasNoField;
   gMsgText.textWith = &textWith;
   gMsgText.textAnd = &textAnd;
   gMsgText.quoteClose = &textQuoteClose;
@@ -19461,7 +19505,6 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   env.msgImmutable = &msgImmutable;
   env.msgBadAssign = &msgBadAssign;
   env.msgBadField = &msgBadField;
-  env.msgNoField = &msgNoField;
   env.msgClassIndex = &msgClassIndex;
   env.msgBadIn = &msgBadIn;
   env.msgMapMembershipKey = &msgMapMembershipKey;
