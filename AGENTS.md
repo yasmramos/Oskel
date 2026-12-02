@@ -491,6 +491,19 @@ it as a caveat:
   section with an exact total (without the mutex the same program loses
   updates, so a broken lock fails the fixture), a worker-created mutex, the
   arity messages word for word and the forged-id errors.
+- `Mutex.with` catches a raised body with `pcall`, so a hosted image cannot keep
+  the `pcall` handler in the shared global table: two workers would overwrite
+  each other's handler and a caught error would resume the wrong frame. The
+  hosted backend reserves a hidden `$pcallKey` slot instead and keeps the
+  handler in a host thread-local key (`pthread_key_t` on POSIX, `TlsAlloc` on
+  Windows), created once by `tlsInit` at entry. `emitFailDynamic` reads and
+  restores the per-thread value, and the restore is a *call* (`tlsSet`), so the
+  saved `rsp`/`rbp`/resume words are parked on the stack across it. The
+  freestanding backend has no threads and keeps `$pcallHandler`; both slots are
+  seeded only when the program mentions `pcall`, so an image without it stays
+  byte for byte. Fixture: `tests/native_build_thread_pcall.oskl` -- four workers
+  raise and catch in a loop with a nested `pcall`, and `Mutex.with` re-raises
+  after it unlocks.
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -1296,8 +1309,9 @@ corpus are clean.
   keeps `Channel` an explicit unsupported stub, while a freestanding or WASM
   destination rejects the module by name with a dedicated message and exit 65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl` and `tests/native_build_thread_mutex.oskl`
-  (hosted AOT parity) and `tests/aot/thread_requires_vm.oskl` through
+  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl` and
+  `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
+  `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 

@@ -780,13 +780,12 @@ struct AotRuntimeExtras {
   int mutexTableSlot = -1;
 };
 
-void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,
-                    const RuntimeHandles& entry,
-                    const std::vector<AotExternThunk>* externThunks = nullptr,
-                    bool hosted = false, bool hasInput = false, bool bareMetal = false,
-                    int randomStateSlot = -1, int pcallHandlerSlot = -1,
-                    const AotRuntimeExtras& extras = AotRuntimeExtras{},
-                    const std::vector<AotCallbackSignature>* callbacks = nullptr);
+void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                    const std::vector<AotExternThunk>* externThunks = nullptr, bool hosted = false,
+                    bool hasInput = false, bool bareMetal = false, int randomStateSlot = -1,
+                    int pcallHandlerSlot = -1, const AotRuntimeExtras& extras = AotRuntimeExtras{},
+                    const std::vector<AotCallbackSignature>* callbacks = nullptr,
+                    int pcallKeySlot = -1);
 
 // Records every runtime helper that uses the shared `prologue`/`epilogue`
 // into `unwind` (the Windows `.pdata`/`.xdata`), or stops recording with null.

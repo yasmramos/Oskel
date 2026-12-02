@@ -3253,10 +3253,14 @@ The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex` (PHASE
 `yieldNow` run on real OS threads, each worker gets its own arena and the
 global table stays shared, and a `Mutex` is a real OS mutex (a
 `pthread_mutex_t` on Linux and macOS, an `SRWLOCK` on Windows) with the VM's
-non-recursive semantics. `Channel` is still PHASE 15.2c work; the module
-builds, but calling one reports the phase instead of returning a wrong value. A
-freestanding or WASM image rejects the module with a dedicated message and exit
-65. The VM remains the reference engine for the channel surface.
+non-recursive semantics. Because `Mutex.with` catches a raised body with
+`pcall`, a hosted image keeps the `pcall` handler in a host thread-local key (a
+`pthread_key_t` on Linux and macOS, a `TlsAlloc` slot on Windows), so two
+workers can catch their own errors at the same time. `Channel` is still PHASE
+15.2c work; the module builds, but calling one reports the phase instead of
+returning a wrong value. A freestanding or WASM image rejects the module with a
+dedicated message and exit 65. The VM remains the reference engine for the
+channel surface.
 
 ### 12.8.3 `std.clib` — the C error surface
 
@@ -4683,7 +4687,9 @@ a caller bug, not a catchable error, and fails loudly.
 
 `pcall` works the same way in a native binary (`oskel build`): the AOT runtime
 reports a raised error by jumping back into the innermost active `pcall`, so the
-program keeps control exactly as it does on the VM. The one difference is the
+program keeps control exactly as it does on the VM. A hosted image stores the
+handler in a host thread-local key, so workers started with `std.thread` each
+catch their own error rather than sharing one handler. The one difference is the
 message: it is the bare text (`division by zero`), not the CLI's
 `file:line:col: runtime error: ` decoration, which belongs to the process sink
 that a caught error never reaches. A WebAssembly module gets the same shape

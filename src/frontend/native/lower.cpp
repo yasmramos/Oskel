@@ -539,6 +539,7 @@ constexpr const char* kAotCallbackStateGlobal = "$callbackState";
 // only when the program calls `pcall`, so a program that does not keeps its
 // image byte for byte.
 constexpr const char* kAotPcallHandlerGlobal = "$pcallHandler";
+constexpr const char* kAotPcallKeyGlobal = "$pcallKey";
 
 // The names of the two hidden globals the `clock()` and `args()` builtins read
 // (BACKLOG §6 item 25). Both hold a value the chunk can only obtain at entry and
@@ -2847,9 +2848,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // never calls `pcall` byte for byte what it was -- the sink carries no
   // handler check and the builtin body is not emitted.
   int pcallHandlerSlot = -1;
+  int pcallKeySlot = -1;
   if (globals.slotOfName.count("pcall") != 0) {
-    pcallHandlerSlot = globals.count++;
-    globals.slotOfName[kAotPcallHandlerGlobal] = pcallHandlerSlot;
+    if (mode == LinkMode::Hosted) {
+      // `Mutex.with` calls `pcall`, so two workers would otherwise overwrite one
+      // shared handler. A hosted image keeps the handler in a host TLS key; the
+      // freestanding image has no threads and keeps the hidden global.
+      pcallKeySlot = globals.count++;
+      globals.slotOfName[kAotPcallKeyGlobal] = pcallKeySlot;
+    } else {
+      pcallHandlerSlot = globals.count++;
+      globals.slotOfName[kAotPcallHandlerGlobal] = pcallHandlerSlot;
+    }
   }
 
   // `clock()` subtracts the origin captured at entry (BACKLOG §6 item 25), so
@@ -2890,8 +2900,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   // The hidden runtime slots are seeded by the chunk entry too.
-  for (const char* name : {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotClockOriginGlobal,
-                           kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
+  for (const char* name :
+       {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal, kAotClockOriginGlobal,
+        kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -2938,6 +2949,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.callLabel(entry.initArena);
   cg.movImm(X64Reg::Rdi, globals.count);
   cg.callLabel(rt.initGlobals);
+  if (pcallKeySlot >= 0) {
+    cg.leaMem(X64Reg::Rdi, kAotGlobalBase, 16LL * pcallKeySlot + 8);
+    cg.callLabel(entry.tlsInit);
+  }
 
   // `clock()` reads the monotonic counter and subtracts this origin, so what it
   // reports is elapsed time rather than an absolute counter (BACKLOG §6 item
@@ -3250,9 +3265,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.mutexTableSlot = mutexTableSlot;
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
-                 mode == LinkMode::Hosted, hasInput,
-                 target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
-                 extras, &callbackSignatures);
+                 mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,
+                 pcallHandlerSlot, extras, &callbackSignatures, pcallKeySlot);
   setRuntimeUnwind(nullptr);
   // The `asm fn` bodies are local functions called by their thunks. They are
   // emitted after the runtime so no path falls into them; their labels are

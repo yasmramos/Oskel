@@ -1226,6 +1226,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread_mutex.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread_mutex PROPERTIES TIMEOUT 60)
+
+    # `Mutex.with` calls `pcall`; two workers catching at once must not share one
+    # handler. The hosted runtime keeps it in a host TLS key.
+    add_test(NAME oskel.build_hosted_thread_pcall
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_thread_pcall"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread_pcall.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_thread_pcall PROPERTIES TIMEOUT 60)
   endif()
 
   # --- `oskel build`: compile to a native binary and run it (PHASE 7d/7e) ---

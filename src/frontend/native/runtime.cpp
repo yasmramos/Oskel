@@ -12112,14 +12112,18 @@ struct DebugSink {
 // of `oskel_fail`, which takes a constant blob; both end up here.
 //
 // `handlerSlot` is the hidden `$pcallHandler` global's index, or -1 when the
-// program never calls `pcall`. With a handler installed the sink does not print
-// and does not exit: it stores the message in that handler's record, pops the
-// record, restores the `pcall` frame's `rsp`/`rbp` and jumps to its resume
-// address. That is the one non-local return in the AOT runtime (BACKLOG §6 item
-// 4). A program that never calls `pcall` keeps a sink with no handler check.
+// program never calls `pcall` or the image is hosted. A hosted image passes
+// `keySlot` instead: the handler lives in a host thread-local key, so two
+// workers can catch errors at the same time. With a handler installed the sink
+// does not print and does not exit: it stores the message in that handler's
+// record, pops the record, restores the `pcall` frame's `rsp`/`rbp` and jumps
+// to its resume address. That is the one non-local return in the AOT runtime
+// (BACKLOG §6 item 4). A program that never calls `pcall` keeps a sink with no
+// handler check.
 void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, CodeGen::Label exit,
                      const DataBlob& prefix, const DataBlob& newline, int handlerSlot,
-                     const DebugSink* debug = nullptr) {
+                     const DebugSink* debug = nullptr, CodeGen::Label tlsGet = {},
+                     CodeGen::Label tlsSet = {}, int keySlot = -1) {
   CodeGen::Label toHandler = cg.newLabel();
 
   cg.bind(label);
@@ -12129,7 +12133,12 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.movReg(Rbx, Rdi);          // message bytes
   cg.movReg(R12, Rsi);          // message length
 
-  if (handlerSlot >= 0) {
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsGet);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Ne, toHandler);
+  } else if (handlerSlot >= 0) {
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
     cg.testReg(Rax);
     cg.jcc(Jcc::Ne, toHandler);
@@ -12175,7 +12184,7 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.callLabel(exit);
   cg.ud2();
 
-  if (handlerSlot < 0) return;
+  if (handlerSlot < 0 && keySlot < 0) return;
 
   // A `pcall` is active: hand it the message and leave. The record is the one
   // `oskel_builtin_pcall` built in its own frame:
@@ -12188,7 +12197,23 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.movFromMem(R9, Rax, 24);   // resume address
   cg.movToMem(Rax, 32, Rbx);    // message bytes
   cg.movToMem(Rax, 40, R12);    // message length
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+  if (keySlot >= 0) {
+    // `tlsSet` is a call, so the frame words it would clobber are parked on the
+    // stack; four pushes also keep `rsp` 16-byte aligned at the call.
+    cg.push(R9);
+    cg.push(R8);
+    cg.push(Rdx);
+    cg.push(Rcx);
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.movReg(Rsi, Rcx);
+    cg.callLabel(tlsSet);
+    cg.pop(Rcx);
+    cg.pop(Rdx);
+    cg.pop(R8);
+    cg.pop(R9);
+  } else {
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+  }
   cg.movReg(Rsp, Rdx);
   cg.movReg(Rbp, R8);
   cg.jmpReg(R9);
@@ -12295,12 +12320,11 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 // `handlerSlot` is the hidden `$pcallHandler` global's index; the caller emits
 // this body only when the program actually calls `pcall`.
 void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabel,
-                      CodeGen::Label tableNew, CodeGen::Label memberSet,
-                      CodeGen::Label allocLabel, CodeGen::Label fail,
-                      CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
-                      const DataBlob& msgOom, CodeGen::Label okConst,
-                      CodeGen::Label valueConst, CodeGen::Label errorConst,
-                      int handlerSlot) {
+                      CodeGen::Label tableNew, CodeGen::Label memberSet, CodeGen::Label allocLabel,
+                      CodeGen::Label fail, CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
+                      const DataBlob& msgOom, CodeGen::Label okConst, CodeGen::Label valueConst,
+                      CodeGen::Label errorConst, int handlerSlot, CodeGen::Label tlsGet = {},
+                      CodeGen::Label tlsSet = {}, int keySlot = -1) {
   constexpr std::int64_t kPrev = -144;
   constexpr std::int64_t kSavedRsp = -136;
   constexpr std::int64_t kSavedRbp = -128;
@@ -12348,9 +12372,15 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.movFromMem(Rax, Rdi, 8);   // args[0].payload (AotClosure*)
   cg.movToMem(Rbp, kCallee, Rax);
 
-  // Install the handler record and publish it in the hidden global. The sink
-  // only reads the payload word, so the slot's tag stays nil.
-  cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
+  // Install the handler record and publish it in the hidden global, or in this
+  // thread's TLS slot on a hosted image. The sink only reads the payload word,
+  // so the slot's tag stays nil.
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsGet);
+  } else {
+    cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
+  }
   cg.movToMem(Rbp, kPrev, Rax);
   cg.movToMem(Rbp, kSavedRsp, Rsp);
   cg.movToMem(Rbp, kSavedRbp, Rbp);
@@ -12358,8 +12388,14 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.movToMem(Rbp, kResume, Rax);
   cg.movImmToMem(Rbp, kMsgBytes, 0);
   cg.movImmToMem(Rbp, kMsgLength, 0);
-  cg.leaMem(Rax, Rbp, kPrev);
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rax);
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.leaMem(Rsi, Rbp, kPrev);
+    cg.callLabel(tlsSet);
+  } else {
+    cg.leaMem(Rax, Rbp, kPrev);
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rax);
+  }
 
   // Call the callee with the remaining arguments. The argument window grows
   // down, so `args[1]` sits 16 bytes below `args[0]`.
@@ -12372,10 +12408,16 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.callLabel(callLabel);
 
   // Normal return: restore the previous handler and keep the result.
-  cg.movFromMem(Rcx, Rbp, kPrev);
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
   cg.movToMem(Rbp, kValueTag, Rax);
   cg.movToMem(Rbp, kValuePayload, Rdx);
+  if (keySlot >= 0) {
+    cg.movFromMem(Rsi, Rbp, kPrev);
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsSet);
+  } else {
+    cg.movFromMem(Rcx, Rbp, kPrev);
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+  }
   cg.movImmToMem(Rbp, kStatus, 0);
   cg.movImmToMem(Rbp, kErrorTag, static_cast<std::int64_t>(kTagNil));
   cg.movImmToMem(Rbp, kErrorPayload, 0);
@@ -19039,12 +19081,11 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                      msgMutexTableFull, mutexTableSlot, msgUnsupported);
 }
 
-void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
-                    const RuntimeHandles& entry,
-                    const std::vector<AotExternThunk>* externThunks, bool hosted,
-                    bool hasInput, bool bareMetal, int randomStateSlot,
-                    int pcallHandlerSlot, const AotRuntimeExtras& extras,
-                    const std::vector<AotCallbackSignature>* callbacks) {
+void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                    const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
+                    bool bareMetal, int randomStateSlot, int pcallHandlerSlot,
+                    const AotRuntimeExtras& extras,
+                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot) {
   // Constant text, bound after all code so nothing falls through into it.
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
@@ -19535,7 +19576,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     msgSeedArgc = addText("seed() expects 1 argument");
     msgSeedType = addText("seed() expects an integer argument");
   }
-  if (pcallHandlerSlot >= 0) {
+  if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
     msgPcallNotFunc = addText("pcall() expects a function as its first argument");
   }
   // The scalar `extern "C"` thunks (PHASE 7f.5). A direct call is arity- and
@@ -20313,7 +20354,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     debugSink.tail = addText(": ");
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
-                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr);
+                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet, entry.tlsSet,
+                  pcallKeySlot);
   emitLenBuiltin(cg, handles.lenBuiltin, env, msgLenType, msgLenArgc);
   emitTypeBuiltin(cg, handles.typeBuiltin, handles.alloc, fail, msgOom, typeNameNil,
                   typeNameBool, typeNameInt, typeNameFloat, typeNameDouble, typeNameStr,
@@ -20437,11 +20479,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   }
   // `pcall(fn, args...)` (BACKLOG §6 item 4). Emitted only when the program
   // calls it: the body installs a handler the error sink jumps back into, and
-  // the sink only carries that check when `pcallHandlerSlot` is set.
-  if (pcallHandlerSlot >= 0) {
-    emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew,
-                     handles.memberSet, handles.alloc, fail, failDynamic, msgPcallNotFunc,
-                     msgOom, okConst, valueConst, errorConst, pcallHandlerSlot);
+  // the sink only carries that check when `pcallHandlerSlot` or `pcallKeySlot`
+  // is set.
+  if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
+    emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew, handles.memberSet,
+                     handles.alloc, fail, failDynamic, msgPcallNotFunc, msgOom, okConst, valueConst,
+                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
   dtoa::emitDtoa(cg, dtoaHandles);
@@ -20590,7 +20633,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x07\x00\x00\x00\x00\x00\x00\x00" "message"), 15);
   cg.bind(env.codeConst);
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x04\x00\x00\x00\x00\x00\x00\x00" "code"), 12);
-  if (pcallHandlerSlot >= 0) {
+  if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
     cg.bind(okConst);
     cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x02\x00\x00\x00\x00\x00\x00\x00" "ok"), 10);
     cg.bind(valueConst);

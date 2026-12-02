@@ -122,6 +122,14 @@ struct RuntimeHandles {
   CodeGen::Label mutexInit;    // void oskel_mutex_init(void* storage)
   CodeGen::Label mutexLock;    // void oskel_mutex_lock(void* storage)
   CodeGen::Label mutexUnlock;  // void oskel_mutex_unlock(void* storage)
+  // The hosted `pcall` handler is per thread (PHASE 15.2b): `Mutex.with` calls
+  // `pcall`, so two workers would otherwise share one hidden global. `tlsInit`
+  // creates the host TLS key/index in the slot it is given, `tlsGet` returns
+  // this thread's handler and `tlsSet` replaces it. The freestanding target
+  // keeps the hidden global: it has no threads.
+  CodeGen::Label tlsInit;  // void oskel_tls_init(long* keySlot)
+  CodeGen::Label tlsGet;   // void* oskel_tls_get(long* keySlot)
+  CodeGen::Label tlsSet;   // void oskel_tls_set(long* keySlot, void* value)
 };
 
 template <std::size_t... I>
