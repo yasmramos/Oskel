@@ -1904,6 +1904,18 @@ if(BUILD_TESTING)
           "-DOSKEL_BUILD_MODE=hosted"
           "-DEXPECTED_MESSAGE=field 'inner' has type 'Inner', which cannot cross the C boundary"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+      # The variadic surface is closed except for one shape: a struct in the
+      # fixed prefix. Both marshallers place the prefix from scalars and walk
+      # only the tail, so the compiler rejects the declaration by name instead
+      # of emitting a call that would pass the struct's first field.
+      add_test(NAME oskel.build_variadic_struct_prefix_error
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_variadic_struct_prefix_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/variadic_struct_prefix.oskl"
+          "-DOSKEL_BUILD_MODE=hosted"
+          "-DEXPECTED_MESSAGE=a variadic 'extern \"C\"' function takes only scalar parameters before the '\\.\\.\\.'"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
       # A C variadic is walked at run time by the thunk (PHASE 7f.5): the tail
       # continues the GPR/SSE allocation after the fixed prefix, spills to the
       # outgoing stack area and sets `%al` to the vector-register count. The

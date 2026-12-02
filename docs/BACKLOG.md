@@ -582,6 +582,24 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
+45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
+    (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
+    function takes only scalar parameters before the '...'` on both engines, so
+    nothing is mis-compiled, but the shape `void f(struct P p, ...)` cannot be
+    declared. The fixed prefix is marshalled by the ordinary register path in
+    both marshallers (the VM's descriptor stub and the AOT thunk's prefix
+    writer), which places scalars; a struct would need the eightbyte
+    classification there, plus the `sret` shift when the struct is class MEMORY,
+    before the tail walker continues the register allocation. No C library in
+    the standard library takes that shape -- a printf-style API takes scalars --
+    so the priority is low. `tests/errors/variadic_struct_prefix.oskl` pins the
+    refusal -- with the host-ABI clause left open, because an ABI without
+    struct-by-value reports that limitation before the variadic rule, while
+    `oskel.build_variadic_struct_prefix_error` pins the variadic wording against
+    the x86-64 AOT ABI on every host; a slice that lifts the gap must flip the
+    fixture into a hosted parity run with a helper that reads both the struct and
+    the tail.
+
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
