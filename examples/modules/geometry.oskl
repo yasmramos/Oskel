@@ -1,15 +1,14 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A user module. Its public names are the top-level declarations that do not
 // start with `_`; `_diagonal` is private.
 
-fn area(w, h) {
+fn area(w: double, h: double): double {
   return w * h;
 }
 
-fn perimeter(w, h) {
+fn perimeter(w: double, h: double): double {
   return 2 * (w + h);
 }
 
-fn _diagonal(w, h) {
+fn _diagonal(w: double, h: double): double {
   return (w ** 2 + h ** 2) ** 0.5;
 }

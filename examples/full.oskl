@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // ============================================================
 // Oskel — full example
 // ============================================================
@@ -83,17 +82,17 @@ let nums = [1, 2, 3, 4, 5];
 assertEq(nums.length, 5);
 assertEq(nums[0], 1);
 assertEq(nums[-1], 5);
-assertEq(nums.map(x => x * 2), [2, 4, 6, 8, 10]);
-assertEq(nums.filter(x => x % 2 == 0), [2, 4]);
-assertEq(nums.reduce((acc, x) => acc + x, 0), 15);
+assertEq(nums.map((x: any) => x * 2), [2, 4, 6, 8, 10]);
+assertEq(nums.filter((x: any) => x % 2 == 0), [2, 4]);
+assertEq(nums.reduce((acc: any, x: any) => acc + x, 0), 15);
 assertEq(nums.sorted(), [1, 2, 3, 4, 5]);
 assertEq(nums.reversed(), [5, 4, 3, 2, 1]);
 assertEq(nums.sum(), 15);
 assertEq(nums.contains(3), true);
 assertEq(nums.indexOf(3), 2);
-assertEq(nums.find(x => x > 2), 3);
-assertEq(nums.any(x => x > 4), true);
-assertEq(nums.all(x => x > 0), true);
+assertEq(nums.find((x: any) => x > 2), 3);
+assertEq(nums.any((x: any) => x > 4), true);
+assertEq(nums.all((x: any) => x > 0), true);
 
 let pushed = [];
 pushed.push(1);
@@ -195,12 +194,12 @@ assertEq(down, [5, 4, 3, 2, 1]);
 // ------------------------------------------------------------
 // 8. Functions, closures, recursion
 // ------------------------------------------------------------
-fn add(a, b) {
+fn add(a: any, b: any): any {
   return a + b;
 }
 assertEq(add(2, 3), 5);
 
-fn sign(n) {
+fn sign(n: int): string {
   if (n < 0) { return "neg"; }
   if (n == 0) { return "zero"; }
   return "pos";
@@ -209,37 +208,37 @@ assertEq(sign(-5), "neg");
 assertEq(sign(0), "zero");
 assertEq(sign(8), "pos");
 
-fn fact(n) {
+fn fact(n: int): int {
   if (n <= 1) { return 1; }
   return n * fact(n - 1);
 }
 assertEq(fact(5), 120);
 
-fn fib(n) {
+fn fib(n: int): int {
   if (n < 2) { return n; }
   return fib(n - 1) + fib(n - 2);
 }
 assertEq(fib(10), 55);
 
-fn isEven(n) {
+fn isEven(n: int): bool {
   if (n == 0) { return true; }
   return isOdd(n - 1);
 }
-fn isOdd(n) {
+fn isOdd(n: int): bool {
   if (n == 0) { return false; }
   return isEven(n - 1);
 }
 assertEq(isEven(10), true);
 assertEq(isOdd(10), false);
 
-let double = x => x * 2;
-let triple = x => x * 3;
-let join = (a, b) => str(a) + "-" + str(b);
+let double = (x: any) => x * 2;
+let triple = (x: any) => x * 3;
+let join = (a: any, b: any) => str(a) + "-" + str(b);
 assertEq(double(21), 42);
 assertEq(triple(4), 12);
 assertEq(join(1, 2), "1-2");
 
-fn makeCounter() {
+fn makeCounter(): function {
   var count = 0;
   return () => {
     count += 1;
@@ -253,27 +252,27 @@ let counter2 = makeCounter();
 assertEq(counter2(), 1);
 assertEq(counter1(), 3);
 
-fn makeAdder(n) {
-  return x => x + n;
+fn makeAdder(n: int): function {
+  return (x: any) => x + n;
 }
 let add5 = makeAdder(5);
 assertEq(add5(1), 6);
 
-let power = (base, exp) => exp == 0 ? 1 : base * power(base, exp - 1);
+let power = (base: any, exp: any) => exp == 0 ? 1 : base * power(base, exp - 1);
 assertEq(power(2, 10), 1024);
 
 // ------------------------------------------------------------
 // 9. Higher-order functions
 // ------------------------------------------------------------
-fn apply(f, x) {
+fn apply(f: function, x: any): any {
   return f(x);
 }
-assertEq(apply(x => x * x, 9), 81);
+assertEq(apply((x: any) => x * x, 9), 81);
 
 let numbers = [1, 2, 3, 4];
-assertEq(numbers.map(x => x * 2), [2, 4, 6, 8]);
-assertEq(numbers.filter(x => x > 2), [3, 4]);
-assertEq(numbers.reduce((acc, x) => acc + x), 10);
+assertEq(numbers.map((x: any) => x * 2), [2, 4, 6, 8]);
+assertEq(numbers.filter((x: any) => x > 2), [3, 4]);
+assertEq(numbers.reduce((acc: any, x: any) => acc + x), 10);
 
 // ------------------------------------------------------------
 // 10. Scoping and shadowing
@@ -285,7 +284,7 @@ let x = 1;
 }
 assertEq(x, 1);
 
-fn readsGlobal() {
+fn readsGlobal(): string {
   return greeting;
 }
 assertEq(readsGlobal(), "Hello, Oskel!");
@@ -293,7 +292,7 @@ assertEq(readsGlobal(), "Hello, Oskel!");
 // ------------------------------------------------------------
 // 11. Cycle collector (closures that capture each other)
 // ------------------------------------------------------------
-fn makeCycle(i) {
+fn makeCycle(i: int): int {
   var a = () => b();
   var b = () => a();
   return i;
@@ -378,7 +377,7 @@ assertEq(readFile(path).startsWith("Hello from Oskel"), true);
 // ------------------------------------------------------------
 // 16. Error handling (no exceptions; use nil + panic)
 // ------------------------------------------------------------
-fn safeDivide(a, b) {
+fn safeDivide(a: int, b: int): any {
   if (b == 0) { return nil; }
   return a / b;
 }

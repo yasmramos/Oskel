@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // tui_editor.oskl — a minimal text editor for the terminal.
 //
 // This is the "showcase" example: a real, interactive application that uses
@@ -37,13 +36,13 @@ extern "C" {
 // Put the terminal in raw mode so every keystroke arrives immediately, with no
 // line buffering and no echo. `stty` is the portable way to do it without
 // ioctl; the trade-off is a process spawn, which is fine for an editor.
-fn enableRawMode() {
+fn enableRawMode(): void {
   system("stty raw -echo");
 }
 
 // Restore the terminal. `stty sane` resets every flag the raw mode changed, so
 // a crash cannot leave the shell in raw mode.
-fn restoreTerminal() {
+fn restoreTerminal(): void {
   system("stty sane");
 }
 
@@ -53,7 +52,7 @@ fn restoreTerminal() {
 //
 // This editor is byte-oriented; multi-byte UTF-8 input (accented characters)
 // is not handled.
-fn readKey() {
+fn readKey(): string {
   var buf = buffer(1);
   var n = read(0, buf, 1);
   if (n <= 0) {
@@ -101,14 +100,14 @@ struct Cursor {
 
 // The in-memory document. `lines` is the buffer; `path` and `dirty` track the
 // file. It is a plain map so it is easy to snapshot for undo.
-fn newBuffer() {
+fn newBuffer(): map {
   return {"lines": [""], "path": "", "dirty": false};
 }
 
 // A deep-enough copy of the document: the line array is copied so a snapshot
 // is independent of later edits. (The line strings themselves are immutable,
 // so a shallow copy of each is enough.)
-fn snapshot(buffer) {
+fn snapshot(buffer: map): map {
   return {"lines": buffer.lines.slice(0), "path": buffer.path, "dirty": buffer.dirty};
 }
 
@@ -117,11 +116,11 @@ fn snapshot(buffer) {
 // Undo and redo as two stacks of snapshots, hidden inside a closure. Nothing
 // outside can touch the stacks: the returned map is the whole interface. This
 // is the closure-with-state pattern the language is built around.
-fn makeHistory(buffer) {
+fn makeHistory(buffer: map): map {
   var past = [];
   var future = [];
 
-  var record = (snap) => {
+  var record = (snap: any) => {
     past[past.length] = snap;
     // A new edit invalidates the redo stack.
     while (future.length > 0) {
@@ -153,7 +152,7 @@ fn makeHistory(buffer) {
 // ---------------------------------------------------------------- editing
 
 // Inserts one character at the cursor, splitting the line in two around it.
-fn insertChar(buffer, cursor, ch) {
+fn insertChar(buffer: map, cursor: Cursor, ch: string): void {
   if (cursor.col > buffer.lines[cursor.row].length) {
     cursor.col = buffer.lines[cursor.row].length;
   }
@@ -165,7 +164,7 @@ fn insertChar(buffer, cursor, ch) {
 
 // Splits the current line at the cursor: a newline pushes the tail onto a new
 // line and moves the cursor to column 0 of it.
-fn insertNewline(buffer, cursor) {
+fn insertNewline(buffer: map, cursor: Cursor): void {
   var line = buffer.lines[cursor.row];
   var head = line[0:cursor.col];
   var tail = line[cursor.col:];
@@ -178,7 +177,7 @@ fn insertNewline(buffer, cursor) {
 
 // Deletes the character before the cursor. At the start of a line it joins the
 // line with the previous one.
-fn backspace(buffer, cursor) {
+fn backspace(buffer: map, cursor: Cursor): void {
   if (cursor.col > 0) {
     var line = buffer.lines[cursor.row];
     buffer.lines[cursor.row] = line[0:cursor.col - 1] + line[cursor.col:];
@@ -196,7 +195,7 @@ fn backspace(buffer, cursor) {
 }
 
 // Moves the cursor, clamping to the document bounds.
-fn moveCursor(buffer, cursor, key) {
+fn moveCursor(buffer: map, cursor: Cursor, key: string): void {
   var lastRow = buffer.lines.length - 1;
   switch (key) {
     case "UP": { if (cursor.row > 0) { cursor.row = cursor.row - 1; } }
@@ -226,7 +225,7 @@ fn moveCursor(buffer, cursor, key) {
 //     `{ok: false, error}` map);
 //   * this function then returns a Jolt *error value*, which callers catch with
 //     `try`/`catch`.
-fn readText(path) {
+fn readText(path: string): any {
   if (!fileExists(path)) {
     return error("no such file: ${path}");
   }
@@ -241,7 +240,7 @@ fn readText(path) {
 // empty buffer, the way an editor does. `catch` is the postfix recovery form
 // (`e catch d`), so `readText(path) catch ""` yields "" when `readText`
 // returns an error value.
-fn loadFile(buffer, path) {
+fn loadFile(buffer: map, path: string): void {
   var text = readText(path) catch "";
   if (text == "") {
     buffer.lines = [""];
@@ -259,13 +258,13 @@ fn loadFile(buffer, path) {
 // return the error value to its caller instead of continuing with an empty
 // buffer. `readText` returns an error value (not a host error), which is
 // exactly what `try` propagates.
-fn mustRead(path) {
+fn mustRead(path: string): any {
   return try readText(path);
 }
 
 // Writes the buffer back to disk. `@MustUse` makes the compiler warn when the
 // result is discarded: a save that silently failed is a bug worth flagging.
-@MustUse fn save(buffer) {
+@MustUse fn save(buffer: map): any {
   if (buffer.path == "") {
     return error("no file name");
   }
@@ -284,7 +283,7 @@ fn mustRead(path) {
 // Maps a line to a highlighted version. The keyword set is small on purpose:
 // the point is the `switch`, not a complete grammar. Each keyword is wrapped
 // in an ANSI colour and reset at the end of the line.
-fn highlight(line, keywordColor, reset) {
+fn highlight(line: string, keywordColor: string, reset: string): string {
   var keywords = ["fn", "var", "let", "if", "else", "while", "for", "return", "struct", "import"];
   var words = line.split(" ");
   var out = [];
@@ -306,7 +305,7 @@ fn highlight(line, keywordColor, reset) {
 // A real editor would wrap or scroll horizontally. Each line ends with the
 // erase-to-end-of-line escape (`\x1b[K`) so a line that got shorter does not
 // leave the tail of the previous frame behind.
-fn render(buffer, cursor, config, status) {
+fn render(buffer: map, cursor: Cursor, config: Config, status: string): void {
   var reset = "\x1b[0m";
   var keywordColor = "\x1b[36m"; // cyan
   var statusColor = "\x1b[7m";   // inverse
@@ -337,7 +336,7 @@ fn render(buffer, cursor, config, status) {
 
 // Runs a `:` command. Returns true when the editor should quit. The result of
 // `save` is used, never discarded, which is what `@MustUse` enforces.
-fn runCommand(command, buffer) {
+fn runCommand(command: string, buffer: map): bool {
   switch (command) {
     // `:q` quits without prompting; a real editor would ask "save before
     // quit?" when the buffer is dirty.
@@ -370,7 +369,7 @@ fn runCommand(command, buffer) {
 
 // A variadic logger, used by the self-test to show the feature: the first
 // argument is a level and the rest are joined into one line.
-fn log(level: string, rest...) {
+fn log(level: string, rest: any...): void {
   var parts = [];
   for item in rest {
     parts[parts.length] = str(item);
@@ -382,7 +381,7 @@ fn log(level: string, rest...) {
 // (`int | string | nil`): a setting is an integer (tab size) or a string
 // (theme), and an unknown key yields nil. The caller must handle every
 // alternative, which is what makes the union useful.
-fn configValue(config, key): int | string | nil {
+fn configValue(config: Config, key: string): int | string | nil {
   switch (key) {
     case "tab_size": { return config.tab_size; }
     case "theme": { return config.theme; }
@@ -392,7 +391,7 @@ fn configValue(config, key): int | string | nil {
 
 // Pointer and buffer builtins, in a function of their own because the
 // self-test's local `buffer` shadows the global `buffer(...)` builtin.
-fn pointerChecks() {
+fn pointerChecks(): void {
   assert(byteLen(buffer(1)) == 1, "a one-byte buffer has length 1");
   assert(byteLen(cstring("hi")) == 2, "a cstring 'hi' has length 2");
 }
@@ -407,7 +406,7 @@ fn pointerChecks() {
 // ANSI escapes to stdout, read from stdin, or spawn `stty`. The interactive
 // loop is exercised by hand; the self-test covers the pure functions (buffer,
 // editing, undo, file I/O, commands, config).
-fn selfTest() {
+fn selfTest(): void {
   var config = Config { tab_size: 4, show_line_numbers: true, theme: "mono" };
   var buffer = newBuffer();
   var cursor = Cursor { row: 0, col: 0 };
@@ -511,7 +510,7 @@ fn selfTest() {
 
 // ---------------------------------------------------------------- main
 
-fn main(args) {
+fn main(args: array): void {
   // No terminal (a pipe or CTest): run the deterministic self-test.
   if (isatty(0) == 0) {
     selfTest();
