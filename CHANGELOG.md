@@ -533,7 +533,7 @@ may change between minor versions.
   `tests/61_class_field_typo.oskl` failed on the binary. The thunk now builds
   the message from the class name in the map header and the field name, so the
   two engines word it identically.
-- **The AOT parity list covered a fraction of the suite.** A sweep of the 109
+- **The AOT parity list covered a fraction of the suite.** A sweep of the 108
   scripts that no CMake target named found 96 that already agreed with the VM
   (and the three divergences above). They are now registered through
   `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is

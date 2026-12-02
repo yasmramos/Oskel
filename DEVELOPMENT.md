@@ -1754,7 +1754,7 @@ binary prints byte for byte what the VM prints).
     saturation `.length` already had, so `len(huge)` read `-2`), `58_classes` and
     `61_class_field_typo` (the class-field error was a fixed "class instance has
     no such field" where the VM words `class '<Type>' has no field '<name>'`).
-    The eleven scripts that stay off the list are named in `docs/BACKLOG.md`
+    The twelve scripts that stay off the list are named in `docs/BACKLOG.md`
     §19 #1. The one that is a *behaviour* difference rather than a missing host
     is `23_pcall`: `pcall(() => missingName)` raises at run time in the VM and is
     a compile error in the AOT backend, which is the deliberate static check --
