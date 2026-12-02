@@ -512,6 +512,19 @@ a section is a closed item.
     an `any` invalidates falls back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
+    PHASE 14.2 landed the first consumer and the verification together, for one
+    shape: a canonical integer loop. A forward dataflow over the proto proves
+    each local is `int` on entry to every instruction of the body -- per program
+    point, so a slot reused by sibling scopes needs no `slot -> type` table --
+    and the backend keeps the payload in `rbx`/`r12` for the body, publishing it
+    after the exit label. A slot that starts as a `double`, is written with a
+    non-int or is captured by a closure stays in the frame. `arith` goes from
+    173.8 ms to 152 ms; the remaining cost is the virtual register file (every
+    operand still round-trips through a 16-byte slot, so the body is ~30
+    instructions where C needs four), which needs the whole-body register
+    allocation the JIT does, not a per-local promotion. Items (a) and (b) stay
+    open for parameters and whole bodies.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a

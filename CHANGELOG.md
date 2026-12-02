@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Loop register promotion in the AOT backend (PHASE 14.2).** A canonical
+  integer loop keeps its counter and accumulator payloads in `rbx`/`r12` for
+  the whole body instead of in their 16-byte frame slots. A forward dataflow
+  over the proto proves each local is `int` on entry to every instruction of
+  the body, so a slot that starts as a `double`, is written with a non-int or
+  is captured by a closure stays in the frame -- no tag guard and no second
+  copy of the body are needed. `arith` drops from 173.8 ms to 152 ms; the rest
+  of the cost is the virtual register file, recorded in `docs/BACKLOG.md` §6
+  item 42. `tests/native_build_loop_registers.oskl` covers a mixed int/double
+  body, a captured counter, `break`/`continue` and a nested loop.
+
 - **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
   integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
   Python, Node and Lua, so the suite measures the cost of the loop itself
