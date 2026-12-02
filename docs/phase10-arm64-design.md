@@ -21,6 +21,10 @@ model and standard library are unchanged.
 
 - `Target::macArm64()` — `aarch64-macos-aapcs64` (done: named, rejected cleanly
   while there is no emitter).
+- The object half is done: `buildRelocatableObject(Target::macArm64(), ...)`
+  emits `CPU_TYPE_ARM64` and the four AArch64 relocation shapes (`BRANCH26`,
+  `PAGE21`, `PAGEOFF12`, `UNSIGNED`) through `ExternalRef::kind`, pinned by
+  `arm64_object_test` on every host.
 - `macho.cpp`: an `MH_EXECUTE` with `CPU_TYPE_ARM64` / `CPU_SUBTYPE_ARM64_ALL`,
   `LC_BUILD_VERSION` (platform macOS), `LC_MAIN`, `LC_LOAD_DYLINKER`,
   `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`/`LC_DYSYMTAB`, `LC_DYLD_INFO_ONLY`,
@@ -79,7 +83,8 @@ model and standard library are unchanged.
 ## Order of work (each its own PR)
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
-2. arm64 Mach-O container plus structural tests (still not executable).
+2. (object half done) arm64 Mach-O container plus structural tests (still not
+   executable).
 3. arm64 runtime prelude and entry; hello-world end to end on `macos-latest`.
 4. Builtins/operators/collections parity fixtures.
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
