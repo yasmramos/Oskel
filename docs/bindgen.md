@@ -128,8 +128,9 @@ function *returning* a callback is skipped), it may not be variadic, and a
 callback parameter may not itself be a callback. A callback may take or return
 a **struct by value** if that struct is itself declarable: the layout has to be
 known, and the engine rebuilds the map from the C eightbytes (or the incoming
-stack area for a class-MEMORY struct). A nested struct is still skipped for the
-same reason a function signature skips it.
+stack area for a class-MEMORY struct). A nested struct field is emitted too:
+the generated Oskel `struct` spells the nested struct's name, and the compiler
+validates the recursive layout.
 
 ### Structs
 
@@ -170,9 +171,9 @@ struct div_t {
 The layout is validated with `ffi::buildStructLayout`, the same check the
 runtime applies, so a body Oskel cannot represent is **never** emitted with a
 wrong layout. It is reported instead: a union (overlapping members), an array
-field (Oskel fields are whole scalars), a bitfield (intra-struct packing) and a
-nested struct (one level only) are all `// skipped:` with the reason that
-applies. The emitted `struct` is exactly what a hand-written module would
+field (Oskel fields are whole scalars) and a bitfield (intra-struct packing) are
+all `// skipped:` with the reason that applies. A nested struct field is
+translated, because the compiler now lays out the recursive shape. The emitted `struct` is exactly what a hand-written module would
 declare, so nothing about the language changes.
 
 ### Object-like macros
@@ -242,9 +243,9 @@ count is reported on stderr. Nothing the compiler would reject is ever emitted
 as active code. The current skips are:
 
 - a **struct body the Oskel `struct` cannot lay out**: a **union**, an **array
-  field**, a **bitfield** or a **nested struct**. A plain struct of scalar
-  fields is generated (see above); a pointer to any of these is a `ptr`. An
-  **enum** is never skipped: it is an `int` at the ABI.
+  field** or a **bitfield**. A struct of scalar fields is generated, and a
+  field may itself be a struct (see above); a pointer to any of these is a
+  `ptr`. An **enum** is never skipped: it is an `int` at the ABI.
 - a declaration prefixed by a **function-like macro** (`MY_API(int) f(void);`).
   Without a preprocessor the argument may be the return type or mere
   decoration, so the tool reports the declaration instead of guessing. Run the

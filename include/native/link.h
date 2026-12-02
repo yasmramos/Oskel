@@ -8,8 +8,9 @@
 
 #include "native/target.h"
 
-// PHASE 10: the project's own linker. It closes x86-64 Linux ELF objects and,
-// from PHASE 10.3a, x86-64 Windows COFF objects into PE32+ images.
+// PHASE 10: the project's own linker. It closes x86-64 Linux ELF objects,
+// x86-64 Windows COFF objects into PE32+ images, and x86-64 macOS Mach-O
+// objects into signed Mach-O executables.
 //
 // `native/object.*` already wraps the lowered code in an ELF64 `ET_REL` object
 // with a symbol table and `.rela.text` relocations. This module closes one or
@@ -69,8 +70,8 @@ struct LinkOptions {
   std::vector<std::string> libraryPaths;
 };
 
-// The (arch, os, abi) triples the own linker implements today: Linux SysV and
-// Windows Win64.
+// The (arch, os, abi) triples the own linker implements today: Linux SysV,
+// Windows Win64 and macOS SysV.
 bool isOwnLinkerTarget(const Target& target);
 
 // Links one or more objects (and `ar` archives) into a dynamically linked

@@ -28,6 +28,17 @@ may change between minor versions.
   policies) and `tests/native_build_std_ffi.oskl` pins the refusal on the three
   destinations.
 
+- **Nested struct fields across the FFI (PHASE 7f.18).** A struct field may now
+  itself be a struct, in both directions and on both engines. The compiler
+  resolves the field recursively, the bytecode serialises it (format version
+  6), the VM flattens the nested map into the C bytes and rebuilds it on the
+  way back, and the AOT backend does the same for arguments, returns and
+  callbacks, including the class-MEMORY `sret` path. `bindgen` emits a nested
+  field instead of skipping the declaration. `tests/native_build_extern_nested_struct.oskl`
+  covers the register class (`Line`) and class MEMORY (`Record`), and
+  `tests/native_build_extern_callback_nested_struct.oskl` covers a nested
+  callback parameter and return. The AOT frame now reserves the scratch slots
+  a recursive map needs, and the callback context slot sits below them.
 - **Indexed `for-in` over an array (PHASE 14.7).** `for x in xs` used to call
   `oskel_iter_next` once per element. When the iterable's tag says array, the
   loop now walks it by index inline -- one compare per turn -- and reads the
@@ -789,6 +800,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **Windows hosted callbacks through the own linker.** The callback thunk
+  allocates its executable page with `VirtualAlloc` and flips it with
+  `VirtualProtect`/`FlushInstructionCache`, but `pe_link.cpp` did not map those
+  three kernel32 imports, so `oskel build --mode hosted --linker own` failed with
+  "undefined symbol 'VirtualProtect' has no known import DLL". They are in the
+  kernel32 table now, and `oskel.build_hosted_own_windows_callback` builds and
+  runs the nested-callback fixture through the own linker on Windows.
 - **Skia text drew nothing on modern releases.** A default-constructed
   `SkFont` has no typeface, so every `std.ui` text command produced no pixels
   and `measureText` returned zero. `skia_facade.h` now installs the platform

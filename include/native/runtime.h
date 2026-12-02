@@ -579,6 +579,9 @@ struct AotThunkParam {
 struct AotStructLayout {
   ffi::StructLayout layout;
   std::vector<CodeGen::Label> fieldNameLabels;  // parallel to `layout.fields`
+  // Parallel to `layout.fields`; an entry is empty for a scalar field and holds
+  // the nested struct's own labels otherwise.
+  std::vector<AotStructLayout> nested;
   int bufSlot = -1;
   // Byte offset from `AotExternThunk`'s struct-buffer base. System V uses
   // 16-byte slots; Win64 reserves the layout's padded size for a by-reference
