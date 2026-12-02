@@ -478,9 +478,11 @@ it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct through a C variadic
-  is still PHASE 7f work; the callback and variadic surfaces themselves are
-  done.
+  to a callback is rejected by both engines, and a struct in the *fixed prefix*
+  of a C variadic is unimplemented -- `validateSignature` refuses it with a
+  dedicated message on both engines rather than mis-compiling the call (PHASE
+  7f.14, BACKLOG §6 item 44); a scalar prefix and a struct in the tail walker's
+  own paths are done.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**

@@ -426,6 +426,15 @@ may change between minor versions.
 
 ### Changed
 
+- **PHASE 7 (the AOT backend) is closed.** The `7f` entry of
+  `DEVELOPMENT.md` still described the struct, callback and variadic shapes as
+  pending, which 7f.7 through 7f.13 had already landed, and the phase summary
+  still read "in progress". Both now say done, and the one shape that genuinely
+  cannot cross the boundary -- a struct in the *fixed prefix* of a C variadic --
+  is recorded as 7f.14 with a pinned refusal
+  (`tests/errors/variadic_struct_prefix.oskl`), so the phase closes on a
+  documented gap instead of an open question. Nothing the language could do
+  before changed; the entry was wrong about what was left.
 - **The examples and most of the test corpus now spell out their types.** The
   migration to the signature rule (BACKLOG §43) moved from `std` to the rest of
   the repo: the eleven runnable examples (`calc`, `full`, `tui_editor`, the

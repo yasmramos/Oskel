@@ -1743,18 +1743,23 @@ binary prints byte for byte what the VM prints).
     so the whole fixture list exercises the PE on Windows too); the stack
     reserve is guarded by `tests/native_build_deep_recursion.oskl`
     (`oskel.build_binary_deep_recursion`).
-  - **7f** (open) — FFI in the AOT backend. An `extern "C"` symbol (and a
-    `native fn`) is a host binding the AOT backend cannot resolve: the compiler
-    records the declaration in `bc.externs` as pure link metadata, but the
-    lowerer never reads it, so a read fails. The read now names the real
-    problem (`extern "C" symbol 'X' cannot be resolved by the AOT backend
-    (PHASE 7f)`) instead of the generic unassigned-global message
-    (`tests/build_error.cmake` pins it). Lowering the symbol is a design
-    decision still open, because the generated binary is freestanding today
-    (`ldd` reports "not a dynamic executable"): curated syscall stubs keep that
-    invariant; an object + external link or a dynamic ELF break it. Slices 7f.1
-    through 7f.6 landed the hosted object + link and scalar/pointer `extern "C"`
-    marshalling; the struct, callback and variadic shapes remain.
+  - **7f** (done) — FFI in the AOT backend. An `extern "C"` symbol (and a
+    `native fn`) is a host binding, and a freestanding image -- the default,
+    which stays self-contained (`ldd` reports "not a dynamic executable") --
+    cannot resolve it: the lowerer reports `extern "C" symbol 'X' cannot be
+    resolved by the AOT backend` (exit 65, no image written), while an *unused*
+    declaration is harmless (7f.1). The `hosted` link mode is what makes FFI
+    work: the emitter writes the target's own object (ELF `ET_REL`, Mach-O
+    `MH_OBJECT`, COFF) and the host C compiler closes it, so the symbol
+    resolves to the real C function. Slices 7f.1 through 7f.14 land the whole
+    vocabulary: scalars (integer, `float`/`double`, `bool`), `cstring`/`ptr`, a
+    struct by value in both ABI classes (register and class MEMORY, with the
+    `sret` shift), a callback (including a struct parameter and a struct
+    return), a C variadic with a mixed fixed prefix, and the same surface on
+    Microsoft x64, where only a callback is absent. The one shape left
+    unimplemented -- a struct in the *fixed prefix* of a variadic -- is
+    rejected by both engines with a dedicated message, never mis-compiled
+    (7f.14).
     - **7f.1** (done) — tolerance of an unused host declaration plus the first
       curated stub. A `native fn`/`extern "C"` declaration binds a name to the
       host function the host registered; the compiler emits one read of the name
@@ -2064,6 +2069,18 @@ binary prints byte for byte what the VM prints).
       callback instead of skipping it. Covered by
       `tests/native_build_extern_callback_struct_param.oskl` (INTEGER,
       INTEGER+SSE, MEMORY and a `cstring` field, VM and hosted compared).
+    - **7f.14** (done) — the variadic surface is closed and the one shape it
+      cannot carry is pinned. A struct (or a callback) in the *fixed prefix* of
+      a C variadic is rejected by `validateSignature` with `a variadic
+      'extern "C"' function takes only scalar parameters before the '...'`, on
+      the VM and on `oskel build` alike, because the check runs in the compiler
+      against the destination ABI. Both marshallers place the prefix from
+      scalars and walk only the tail, so supporting it means the eightbyte
+      classification in two places (the VM's descriptor stub and the AOT thunk's
+      prefix writer), and no C library in the standard library takes that shape:
+      a printf-style API takes scalars. `tests/errors/variadic_struct_prefix.oskl`
+      pins the refusal, so the gap can never become a mis-compiled call, and
+      BACKLOG §6 item 44 records it.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2947,7 +2964,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.13 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 44)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
