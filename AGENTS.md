@@ -133,6 +133,16 @@ it as a caveat:
   member, and `--package` narrows it. `tests/run_oskelp_case.cmake` covers the
   filter, the iteration count, the failure path, the native path and the
   workspace.
+- `oskelp metadata` prints the project graph as JSON: the workspace root, the
+  target directory, every package with its dependencies and `bin`/`test`/`bench`
+  targets, and the `resolve` nodes. `--no-deps` reads only the manifests (no
+  registry, lockfile or `.oskel/deps` side effect) and emits `"resolve": null`;
+  `--package` narrows `packages` to one member and its closure while
+  `workspace_members` stays whole; `--format-version` accepts only `1`. The full
+  form resolves and refreshes `oskel.lock` but must not materialise
+  `.oskel/deps` (`prepareProject(..., materialize=false)`). Paths are normalized
+  to forward slashes, and the schema is documented in `docs/oskelp.md`; keep the
+  e2e assertions in `tests/run_oskelp_case.cmake` in step with it.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -1123,6 +1133,14 @@ corpus are clean.
   was never recognised. `testMachOCompactUnwind` and `testUnwindInfo` parse
   both sections on every host, and `build_hosted_own_macos` checks `otool -l`
   and, when present, `unwinddump`. `-r` does not carry `__compact_unwind` yet.
+- The arm64 backend starts with `include/native/arm64.h` +
+  `src/frontend/native/arm64.cpp` (PHASE 10.3f), a standalone `arm64::Encoder`
+  with two-pass labels (a backward branch patches immediately, a forward one at
+  `bind`). It is not wired into `lower.cpp`: the x86-64 `CodeGen` interface is
+  x86-specific, so arm64 is a parallel encoder, not a re-parameterised one.
+  Every expected word in `tests/arm64_codegen_test.cpp` is the output of an
+  independent assembler for the same instruction, so a wrong bit field fails
+  before any arm64 runtime exists.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -2023,9 +2041,11 @@ corpus are clean.
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
   `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
-  and exits 101 when one fails, and `oskelp bench [<filter>]` times
-  `benches/**/*.oskl` the same way. `tests/run_oskelp_case.cmake` drives the real
-  binary through the whole workflow, including publish/consume, `add` without
+  and exits 101 when one fails, `oskelp bench [<filter>]` times
+  `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
+  for tooling without materialising `.oskel/deps`.
+  `tests/run_oskelp_case.cmake` drives the real binary through the whole
+  workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
   keep that test green. A `[workspace]` root owns one `oskel.lock`,

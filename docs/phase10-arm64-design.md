@@ -49,8 +49,11 @@ model and standard library are unchanged.
 
 ## 3. Codegen
 
-- An `AArch64CodeGen` implementing the same `CodeGen` interface (`movImm`,
-  loads/stores, arithmetic, branches, calls).
+- `arm64::Encoder` (`include/native/arm64.h`, done in step 1): a standalone
+  encoder that mirrors the x86-64 `CodeGen` API (`movImm`, loads/stores,
+  arithmetic, branches, calls). The x86-64 `CodeGen` interface is x86-specific,
+  so this is a parallel encoder, not a re-parameterised one; a common lowering
+  interface is a later refactor.
 - `lower.cpp` is mostly target-agnostic (it emits through `CodeGen`); the parts
   that hand-encode x86-64 (`divUnsigned` zeroing `rdx`, `sqrtsd`, the SSE
   rounding stubs, `mt19937_64` draws) need arm64 equivalents (`udiv`/`msub`,
@@ -75,7 +78,7 @@ model and standard library are unchanged.
 
 ## Order of work (each its own PR)
 
-1. `AArch64CodeGen` skeleton plus encoding unit tests (no runtime yet).
+1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
 2. arm64 Mach-O container plus structural tests (still not executable).
 3. arm64 runtime prelude and entry; hello-world end to end on `macos-latest`.
 4. Builtins/operators/collections parity fixtures.

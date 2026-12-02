@@ -733,6 +733,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(mathlib_test)
   oskel_add_cpp_test(arena_test)
   oskel_add_cpp_test(elf_test)
+  oskel_add_cpp_test(arm64_codegen_test)
   oskel_add_cpp_test(object_test)
   oskel_add_cpp_test(link_test)
   oskel_add_cpp_test(link_pe_test)
@@ -2198,6 +2199,16 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_loop_registers"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # PHASE 14.5: a signature that is all `int` takes its arguments in
+    # registers and returns the payload in one; the fixture also pins the
+    # functions that must stay on the generic path (`double`, `any`).
+    add_test(NAME oskel.build_binary_scalar_entry
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_scalar_entry"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_scalar_entry.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns

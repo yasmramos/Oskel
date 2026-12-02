@@ -628,6 +628,19 @@ a section is a closed item.
     which is the same whole-body allocation item (a) names, applied to a
     function instead of a loop. Until then a call stays ~11 ns whatever the
     body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+    body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+
+    PHASE 14.5 took two pieces of it. A signature that is all `int` now has a
+    second entry that takes the arguments in registers and returns the payload
+    in one, so neither side builds or copies a tagged pair (`fib` 26 -> 22 ms);
+    and the `DECLLOCAL`/`GETLOCAL` pair the compiler emits for every parameter
+    no longer reloads what the register already holds (`fib` 26 -> 23 ms on its
+    own). The measurements that sized the work: a call costs 8.4 ns fixed and
+    3.3 ns per argument, so the arguments are the smaller half. What is left is
+    the frame itself -- 16 bytes per value, prologue and epilogue on every call
+    -- which only a body that keeps its locals and temporaries in registers
+    removes. That needs a real liveness pass and spill around every `CALL`; it
+    is the remaining work, not a peephole.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
@@ -1161,3 +1174,4 @@ git history. Item numbers are stable and never reused.
   `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
   messages and the import that works. `installModuleProbes` installs the probes
   and their failure log in one call. (closed).
+- #30 — `oskelp metadata` landed: a stable JSON view of the workspace root, target directory, packages, `bin`/`test`/`bench` targets and resolved graph. `--no-deps` reads only manifests, `--package` narrows to one member and its closure, `--format-version` accepts `1`, and the full form refreshes `oskel.lock` without materialising `.oskel/deps`. (closed).
