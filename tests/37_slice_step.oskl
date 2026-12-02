@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Slice step `obj[start:end:step]` for arrays and strings (PHASE 6.5).
 //
 // The step selects every `step`-th element; a negative step walks backwards.

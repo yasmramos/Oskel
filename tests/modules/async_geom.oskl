@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.1: async functions cross a module boundary like any other closure.
 // The future is a map, so the importer's `await` reads it without any
 // module-specific machinery.
