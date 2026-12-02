@@ -1,9 +1,9 @@
-// `std.clib` reads the C error slot through `__errno_location`, the glibc and
-// musl accessor, so a hosted Linux image is the only destination that can carry
-// it: macOS spells the accessor `__error` and Windows `_errno`. This fixture is
-// the input of every refusal (`--mode freestanding`, WebAssembly, macOS and
-// Windows). It never runs on the VM -- the import is enough for the compiler to
-// decide -- so `CMakeLists.txt` keeps it out of the script glob.
+// `std.clib` reaches the C error slot through the `cErrno()`/`cSetErrno()`
+// builtins, so a hosted image is the only destination that can carry it: a
+// freestanding or WebAssembly image has no C library to ask. This fixture is the
+// input of both refusals (`--mode freestanding` and WebAssembly). It never runs
+// on the VM -- the import is enough for the compiler to decide -- so
+// `CMakeLists.txt` keeps it out of the script glob.
 import std.clib;
 
 print("errno =", clib.errno());

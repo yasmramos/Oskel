@@ -122,6 +122,18 @@ struct RuntimeHandles {
   CodeGen::Label mutexInit;    // void oskel_mutex_init(void* storage)
   CodeGen::Label mutexLock;    // void oskel_mutex_lock(void* storage)
   CodeGen::Label mutexUnlock;  // void oskel_mutex_unlock(void* storage)
+  // The condition-variable surface (PHASE 15.2c). A channel parks a sender on a
+  // full queue and a receiver on an empty one, so it needs the wait/signal pair
+  // the mutex does not have. `condInit` prepares the storage in place: a
+  // `pthread_cond_t` on POSIX, a `CONDITION_VARIABLE` on Windows, which starts
+  // life all zero. `condWait` releases the mutex, parks and reacquires it, so
+  // the caller always reads its predicate under the lock; the runtime only ever
+  // waits in a loop, so a spurious wake-up is harmless. `condBroadcast` wakes
+  // every waiter, which is what a send, a receive and a close need -- a signal
+  // would wake a receiver when it was a sender that could make progress.
+  CodeGen::Label condInit;       // void oskel_cond_init(void* storage)
+  CodeGen::Label condWait;       // void oskel_cond_wait(void* storage, void* mutex)
+  CodeGen::Label condBroadcast;  // void oskel_cond_broadcast(void* storage)
   // The hosted `pcall` handler is per thread (PHASE 15.2b): `Mutex.with` calls
   // `pcall`, so two workers would otherwise share one hidden global. `tlsInit`
   // creates the host TLS key/index in the slot it is given, `tlsGet` returns

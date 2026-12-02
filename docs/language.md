@@ -18,6 +18,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
+| Dynamic FFI (`std.ffi`, BACKLOG §20 item 10) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ❌ development engine only: a native image has no loader and gets the dedicated refusal (exit 65); WebAssembly too |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -526,6 +527,7 @@ these builtins:
 | `storeByte(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). |
 | `intToPtr(n)` / `ptrToInt(p)` | Wraps and reads the opaque integer token a native returns. |
 | `free(p)` | Releases the handle's storage; a later use is a runtime error. |
+| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`); hosted images only, since the slot belongs to the C library. `std.clib` wraps the pair. |
 
 ```oskel
 let greeting = cstring("hi");
@@ -3141,6 +3143,7 @@ are never a machine address the program can dereference.
 | `intToPtr(n)` | Wraps an opaque integer token in a `ptr`. |
 | `ptrToInt(p)` | Reads the opaque integer token back. |
 | `free(p)` | Releases the handle's storage. |
+| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`). Hosted images only: the slot belongs to the C library, and each one names its accessor differently (`__errno_location`, `__error`, `_errno`), so the compiler binds it. `std.clib` is the ergonomic surface over the pair. |
 
 ### 12.8.1 `std.mem` — safe memory buffers
 
@@ -3254,37 +3257,45 @@ forever, as they do in Java. `Channel.receive` after `close` drains the queued
 values and then returns an `error` value; `send` after `close` is a runtime
 error.
 
-The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex` (PHASE
-15.2b): `start`, `startWith`, `join`, `isAlive`, `currentId`, `pause` and
-`yieldNow` run on real OS threads, each worker gets its own arena and the
-global table stays shared, and a `Mutex` is a real OS mutex (a
-`pthread_mutex_t` on Linux and macOS, an `SRWLOCK` on Windows) with the VM's
-non-recursive semantics. Because `Mutex.with` catches a raised body with
-`pcall`, a hosted image keeps the `pcall` handler in a host thread-local key (a
-`pthread_key_t` on Linux and macOS, a `TlsAlloc` slot on Windows), so two
-workers can catch their own errors at the same time. `Channel` is still PHASE
-15.2c work; the module builds, but calling one reports the phase instead of
-returning a wrong value. A freestanding or WASM image rejects the module with a
-dedicated message and exit 65. The VM remains the reference engine for the
-channel surface.
+The hosted AOT backend has the whole surface (PHASE 15.2a-c): `start`,
+`startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` run on real
+OS threads, each worker gets its own arena and the global table stays shared, and
+a `Mutex` is a real OS mutex (a `pthread_mutex_t` on Linux and macOS, an
+`SRWLOCK` on Windows) with the VM's non-recursive semantics. Because
+`Mutex.with` catches a raised body with `pcall`, a hosted image keeps the
+`pcall` handler in a host thread-local key (a `pthread_key_t` on Linux and
+macOS, a `TlsAlloc` slot on Windows), so two workers can catch their own errors
+at the same time. A `Channel` is a real OS queue behind a mutex and a condition
+variable (a `pthread_cond_t` on Linux and macOS, a `CONDITION_VARIABLE` on
+Windows): `send` parks while a bounded channel is full and `receive` parks while
+it is empty, and both are woken by the broadcast the opposite operation issues.
+A freestanding or WASM image rejects the module with a dedicated message and
+exit 65.
+
+One divergence is deliberate: the VM numbers threads, mutexes and channels from
+a single counter, while a compiled image keeps one table per surface, so a
+handle's numeric value is not comparable between the two engines. A program
+must use the value it was handed, never assume one; `docs/BACKLOG.md` §6
+records it.
 
 ### 12.8.3 `std.clib` — the C error surface
 
 C reports failure out of band: a call returns `-1` or `NULL` and the reason
 lands in `errno`, a per-thread integer the C library owns. `std.clib` is the
 bridge to it, and it exists because `errno` is not a symbol: `errno.h` defines
-`#define errno (*__errno_location ())`, so there is nothing to declare and
-nothing to link. Every binding generator stops there, and so does the compiler.
+`#define errno (*accessor())`, so there is nothing to declare and nothing to
+link. Every binding generator stops there; the compiler does not, because it
+knows the destination and can bind the accessor the C library names.
 
 ```oskel
 import std.clib;
 
 extern "C" {
-  fn open(path: cstring, flags: int32, mode: int32): int32;
+  fn fopen(path: cstring, mode: cstring): ptr;
 }
 
-let fd = open(cstring("/nope"), 0, 0);
-if fd < 0 {
+let handle = fopen(cstring("/nope"), "r");
+if handle == nil {
   print(clib.errorText(clib.errno()));   // No such file or directory
 }
 ```
@@ -3301,17 +3312,18 @@ place; the number means nothing on its own. The module also exports the Linux
 `E*` constants (`ENOENT`, `EACCES`, `EINVAL`, ...), so a comparison names the
 reason instead of the number.
 
-The accessor is the Linux one (glibc and musl), and the module is hosted-only:
-`oskel build` needs `--mode hosted` and refuses freestanding, WebAssembly,
-macOS and Windows by name. A portable version needs one module per C library,
-because macOS spells the accessor `__error` and Windows `_errno`, and a
-declaration of the wrong one fails to link even when the program never calls it
-(BACKLOG item 41).
+The accessor is the C library's, so the compiler picks it: `__errno_location` on
+glibc and musl, `__error` on macOS and `_errno` on the UCRT. Those three are the
+`cErrno()`/`cSetErrno()` builtins, which is why the module is a thin wrapper and
+not a set of `extern "C"` declarations -- a declaration of the wrong accessor
+fails to link even when the program never calls it. `std.clib` therefore works on
+every hosted destination (Linux, macOS and Windows). A freestanding image and
+WebAssembly have no C library to ask, so `oskel build` needs `--mode hosted` and
+refuses the other two by name.
 
-Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
-`buffer`), so the four bytes of the slot move through a `buffer(4)` with
-`memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
-pins that the VM and the hosted image read and write the same slot.
+`tests/native_build_clib.oskl` pins that the VM and the hosted image read and
+write the same slot, and that a successful call leaves the previous value in
+place.
 
 ### 12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`
 
@@ -3363,6 +3375,36 @@ and a C99 name an older runtime does not export — has no export to find. The
 C89 spelling of the same function usually works (`sprintf` where `snprintf` is
 missing), and an `extern "C"` declaration in a native build has no such limit.
 `tests/90_dyn_ffi.oskl` covers the calls and every rejection.
+
+`std.ffi` (§18) is the named layer over the same three builtins, for a program
+that would rather write the operation than the plumbing:
+
+```oskel
+import std.ffi;
+
+let libm = ffi.open("libm.so.6");
+let cos = ffi.resolve(libm, "cos", "double(double)");
+print(cos(0.0));                                    // 1
+
+// The process's own symbols need no library name.
+let strlen = ffi.resolve(ffi.process(), "strlen", "size_t(cstring)");
+print(strlen("hello"));                             // 5
+
+if (ffi.has(libm, "pow")) { print("pow"); }         // a probe, not an error
+let missing = ffi.openOrNil("/nonexistent/lib.so"); // nil
+```
+
+`open`, `symbol`, `bind`, `bindNamed` and `resolve` raise the loader's runtime
+error, which names the path, the symbol or the signature; `openOrNil`,
+`symbolOrNil` and `has` answer `nil`/`false` instead, so a version probe costs
+no `pcall`. `isNull`, `address` and `pointer` round-trip a handle through an
+integer, and `pointer(0)` is `nil` because `intToPtr(0)` is `nil` in this
+engine. The module inherits the limit above: `import std.ffi;` makes the
+program a development-engine program, and `oskel build` rejects it on every
+target, hosted included, as it rejects the three builtins. That limit is
+scheduled to shrink for a **hosted** image only: `dlopen`/`dlsym` first, then
+`cfn` for a signature written as a literal (BACKLOG §6 item 46). Freestanding
+and WebAssembly keep the refusal.
 
 ### 12.9 JSON
 
@@ -5158,12 +5200,15 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
-- `std.thread` has a hosted AOT thread base (PHASE 15.2a) and a hosted AOT
-  `Mutex` (PHASE 15.2b): real OS threads share the heap and global table, and
-  `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
-  `threadYield` plus `mutexCreate`/`mutexLock`/`mutexUnlock` are seeded for a
-  hosted image. `Channel` is an explicit unsupported stub until PHASE 15.2c;
-  freestanding and WASM reject the module with a dedicated message and exit 65.
+- `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c): real OS
+  threads share the heap and global table, and `threadStart`/`threadJoin`/
+  `threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield` plus
+  `mutexCreate`/`mutexLock`/`mutexUnlock` and `channelCreate`/`channelSend`/
+  `channelReceive`/`channelClose` are seeded for a hosted image, each surface
+  behind its own fixed handle table. Freestanding and WASM reject the module
+  with a dedicated message and exit 65. The VM numbers the three surfaces from
+  one counter and the image from three tables, so a handle's value is not
+  comparable across engines (BACKLOG §6).
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a
@@ -5333,7 +5378,9 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15) and `std.test` (§12.29). `std.io` is split into class modules
+`std.fs` (§12.15) and `std.test` (§12.29). `std.ffi` (§12.8.4) is the
+dynamic-FFI layer and is a development-engine module: a binary declares its C
+symbols in an `extern "C"` block instead. `std.io` is split into class modules
 (`std.io.StringReader`, `std.io.StringWriter`) and namespace modules
 (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the `std.io` facade;
 `std.fs` is split the same way,

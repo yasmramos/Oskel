@@ -2160,6 +2160,37 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- the condition-variable surface (PHASE 15.2c) ---
+  // The storage is a `pthread_cond_t` (48 bytes on glibc and on macOS), which
+  // the runtime sizes and 8-byte-aligns beside the channel's `pthread_mutex_t`.
+  // Default attributes are the clock the platform picks; nothing here times out.
+  code.bind(handles.condInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // attr = NULL
+  code.callExternal("pthread_cond_init");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // `pthread_cond_wait(cv, mutex)`: the two arguments already arrive in
+  // rdi/rsi, which is the order the runtime passes them.
+  code.bind(handles.condWait);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("pthread_cond_wait");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.condBroadcast);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("pthread_cond_broadcast");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // --- the per-thread pcall handler (PHASE 15.2b) ---
   // `pthread_key_create` stores the key in the hidden slot the lowering
   // reserved; every `pcall` and the error sink then use that thread's value, so
@@ -2931,6 +2962,41 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rcx, X64Reg::Rdi);
   code.callExternal("ReleaseSRWLockExclusive");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- the condition-variable surface (PHASE 15.2c) ---
+  // A `CONDITION_VARIABLE` is eight bytes and `CONDITION_VARIABLE_INIT` is all
+  // zero, so `condInit` is a single store. `SleepConditionVariableSRW` takes
+  // (cv, lock, timeout, flags): the timeout is INFINITE and the flags are 0, so
+  // it parks until a broadcast and reacquires the SRW lock exclusively, exactly
+  // like `pthread_cond_wait`. `WakeAllConditionVariable` is the broadcast.
+  code.bind(handles.condInit);
+  code.movImmToMem(X64Reg::Rdi, 0, 0);
+  code.retInsn();
+
+  code.bind(handles.condWait);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);  // cv
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);  // the SRW lock
+  code.movImm(X64Reg::R8, 0xFFFFFFFF);    // INFINITE
+  code.xorReg(X64Reg::R9, X64Reg::R9);    // flags = 0
+  code.callExternal("SleepConditionVariableSRW");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.condBroadcast);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);
+  code.callExternal("WakeAllConditionVariable");
   code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);

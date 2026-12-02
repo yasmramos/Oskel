@@ -608,6 +608,7 @@ struct GlobalSlots {
 // program's, because the lexer rejects `$` in an identifier.
 constexpr const char* kAotRandomStateGlobal = "$randomState";
 constexpr const char* kAotMutexTableGlobal = "$mutexTable";
+constexpr const char* kAotChannelTableGlobal = "$channelTable";
 // The hidden global that points at the shared block holding the arena cursor and
 // end across a C callback. A C caller expects r13/r14/r15 preserved, but those
 // are the Oskel arena/global state, so the callback body parks them here while
@@ -2801,6 +2802,47 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // member name, the count and the window (r8:r9) to `oskel_bound_call`,
         // which calls a method body directly and hands any other member to
         // `oskel_call`, so no closure is built on the way.
+        const Value& memberName =
+            proto.constants.at(static_cast<std::size_t>(-fusedMembers.at(index) - 1));
+        if (memberName.isStr() && memberName.asStr() == "push" && instr.b == 1) {
+          // PHASE 14.8: `xs.push(v)` on an array with spare capacity is the
+          // same store as `xs[len] = v`, so it is written inline instead of
+          // going through the name dispatch and the growth helper. A full array
+          // and every other receiver take `oskel_bound_call`, which keeps the
+          // method's own return value and errors.
+          CodeGen::Label generic = cg.newLabel();
+          CodeGen::Label finish = cg.newLabel();
+          loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);  // receiver
+          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Array));
+          cg.jcc(Jcc::Ne, generic);
+          cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // length
+          cg.movFromMem(X64Reg::R11, X64Reg::Rsi, 8);  // capacity
+          cg.cmpReg(X64Reg::R10, X64Reg::R11);
+          cg.jcc(Jcc::Ge, generic);  // full: the helper grows
+          loadValue(cg, instr.a + 1, X64Reg::R8, X64Reg::R9);
+          cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 16);  // items block
+          cg.movReg(X64Reg::Rcx, X64Reg::R10);
+          cg.shlImm8(X64Reg::Rcx, 4);
+          cg.addReg(X64Reg::Rax, X64Reg::Rcx);
+          cg.movToMem(X64Reg::Rax, 0, X64Reg::R8);
+          cg.movToMem(X64Reg::Rax, 8, X64Reg::R9);
+          cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // reload: the load above
+          cg.addImm32(X64Reg::R10, 1);                 // may have used a scratch
+          cg.movToMem(X64Reg::Rsi, 0, X64Reg::R10);
+          cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Array));
+          cg.movReg(X64Reg::Rdx, X64Reg::Rsi);  // push returns the array
+          cg.jmp(finish);
+          cg.bind(generic);
+          loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
+          loadMemberName(cg, proto, fusedMembers.at(index), X64Reg::Rdx, X64Reg::Rcx,
+                         stringConstants);
+          cg.movImm(X64Reg::R8, instr.b);
+          cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
+          cg.callLabel(rt.boundCall);
+          cg.bind(finish);
+          storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+          break;
+        }
         loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
         loadMemberName(cg, proto, fusedMembers.at(index), X64Reg::Rdx, X64Reg::Rcx,
                        stringConstants);
@@ -2971,7 +3013,51 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       if (instr.c >= 0) {
         loadValue(cg, instr.c, X64Reg::Rdx, X64Reg::Rcx);
         loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
-        cg.callLabel(rt.tableSet);
+        // PHASE 14.8: an in-range store into an array that already has the
+        // capacity is written inline. The helper's job on this path is the
+        // capacity check and the length bump -- two loads and a compare -- but
+        // reaching it costs a call per element, which dominated an append loop.
+        // Growth, a negative index and every other receiver still take the
+        // helper, so its bounds, its diagnostics and its growth policy are
+        // unchanged.
+        {
+          CodeGen::Label generic = cg.newLabel();
+          CodeGen::Label nonNegative = cg.newLabel();
+          CodeGen::Label noBump = cg.newLabel();
+          CodeGen::Label finish = cg.newLabel();
+          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Array));
+          cg.jcc(Jcc::Ne, generic);
+          cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Int));
+          cg.jcc(Jcc::Ne, generic);
+          cg.movReg(X64Reg::R10, X64Reg::Rcx);         // index
+          cg.movFromMem(X64Reg::R11, X64Reg::Rsi, 0);  // length
+          cg.testReg(X64Reg::R10);
+          cg.jcc(Jcc::Ge, nonNegative);
+          cg.addReg(X64Reg::R10, X64Reg::R11);  // a negative index counts back
+          cg.bind(nonNegative);
+          cg.testReg(X64Reg::R10);
+          cg.jcc(Jcc::Lt, generic);  // still negative: the helper's error
+          cg.cmpReg(X64Reg::R10, X64Reg::R11);
+          cg.jcc(Jcc::Gt, generic);                    // past the end: the helper's error
+          cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 8);  // capacity
+          cg.cmpReg(X64Reg::R11, X64Reg::Rax);
+          cg.jcc(Jcc::Ge, generic);  // full: the helper grows
+          cg.movReg(X64Reg::Rax, X64Reg::R10);
+          cg.shlImm8(X64Reg::Rax, 4);
+          cg.movFromMem(X64Reg::Rdx, X64Reg::Rsi, 16);  // items block
+          cg.addReg(X64Reg::Rdx, X64Reg::Rax);
+          cg.movToMem(X64Reg::Rdx, 0, X64Reg::R8);
+          cg.movToMem(X64Reg::Rdx, 8, X64Reg::R9);
+          cg.cmpReg(X64Reg::R10, X64Reg::R11);
+          cg.jcc(Jcc::Ne, noBump);  // i == len is the append
+          cg.addImm32(X64Reg::R11, 1);
+          cg.movToMem(X64Reg::Rsi, 0, X64Reg::R11);
+          cg.bind(noBump);
+          cg.jmp(finish);
+          cg.bind(generic);
+          cg.callLabel(rt.tableSet);
+          cg.bind(finish);
+        }
       } else {
         loadMemberName(cg, proto, instr.c, X64Reg::Rdx, X64Reg::Rcx, stringConstants);
         loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
@@ -3292,17 +3378,34 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
+  // `cErrno()`/`cSetErrno()` (std.clib) reach the C library's per-thread error
+  // slot. The accessor that returns the slot's address is a C library detail --
+  // `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
+  // UCRT -- so the compiler picks the name and a freestanding or WASM image has
+  // no C library to ask. A user binding with either name shadows the builtin and
+  // is left to the ordinary global path.
+  bool readsCErrno = false;
+  for (const char* name : {"cErrno", "cSetErrno"}) {
+    if (unassignedRead(name)) readsCErrno = true;
+  }
+  if (readsCErrno) {
+    if (mode != LinkMode::Hosted) {
+      throw LoweringError(
+          "lowering: cErrno()/cSetErrno() read the C library's errno slot; add "
+          "'--mode hosted' (std.clib)");
+    }
+    builtins.emplace("cErrno", rt.cErrnoBuiltin);
+    builtins.emplace("cSetErrno", rt.cSetErrnoBuiltin);
+  }
+
   // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
   // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
-  // a value across the thread boundary. `Mutex` is a real OS mutex (PHASE
-  // 15.2b); the channel surface is still PHASE 15.2c, so those names are
-  // seeded as explicit unsupported stubs -- the module builds and the rest
-  // works, while calling a Channel reports the phase instead of pretending it
-  // is implemented. A
-  // freestanding or WASM image has no host, so a read of any thread name there
-  // is the dedicated error, not the generic "read but never assigned" a typo
-  // produces. A user binding with the same name shadows the builtin and is
-  // left to the ordinary global path.
+  // a value across the thread boundary. `Mutex` (PHASE 15.2b) and `Channel`
+  // (PHASE 15.2c) are real OS objects behind a fixed handle table, so the whole
+  // module is the same surface on both engines. A freestanding or WASM image has
+  // no host, so a read of any thread name there is the dedicated error, not the
+  // generic "read but never assigned" a typo produces. A user binding with the
+  // same name shadows the builtin and is left to the ordinary global path.
   bool readsThreadBuiltin = false;
   for (const char* name :
        {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
@@ -3463,6 +3566,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotMutexTableGlobal] = mutexTableSlot;
   }
 
+  // `Channel` (PHASE 15.2c) keeps its own handle table the same way, and its own
+  // slot: a program may use one surface and not the other, and each keeps its
+  // image byte for byte.
+  int channelTableSlot = -1;
+  if (globals.slotOfName.count("channelCreate") != 0 ||
+      globals.slotOfName.count("channelSend") != 0 ||
+      globals.slotOfName.count("channelReceive") != 0 ||
+      globals.slotOfName.count("channelClose") != 0) {
+    channelTableSlot = globals.count++;
+    globals.slotOfName[kAotChannelTableGlobal] = channelTableSlot;
+  }
+
   // `pcall` needs the same treatment for a different reason: the error sink has
   // to find the innermost handler from a plain call, so the handler's address
   // lives in a hidden global the sink reads. `collectGlobals` pre-assigns
@@ -3525,7 +3640,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // The hidden runtime slots are seeded by the chunk entry too.
   for (const char* name :
        {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal, kAotClockOriginGlobal,
-        kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
+        kAotArgsGlobal, kAotMutexTableGlobal, kAotChannelTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -3924,6 +4039,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.sourceLineSlot = sourceLineSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
+  extras.channelTableSlot = channelTableSlot;
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,

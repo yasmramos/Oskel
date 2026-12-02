@@ -403,6 +403,14 @@ struct AotRuntimeHandles {
   CodeGen::Label intToPtrBuiltin;  // AotValue oskel_builtin_int_to_ptr(...)
   CodeGen::Label ptrToIntBuiltin;  // AotValue oskel_builtin_ptr_to_int(...)
   CodeGen::Label freeBuiltin;      // AotValue oskel_builtin_free(...)
+  // `cErrno()`/`cSetErrno(code)`: the C library's per-thread error slot. It is
+  // not a symbol (`errno` is a macro over a function that returns its address)
+  // and that function is spelled `__errno_location` on glibc and musl,
+  // `__error` on macOS and `_errno` on the UCRT, so only a hosted image can
+  // bind it and only the compiler knows which name to ask for. `lower.cpp`
+  // seeds the pair for the hosted modes and rejects them elsewhere by name.
+  CodeGen::Label cErrnoBuiltin;     // AotValue oskel_builtin_c_errno(...)
+  CodeGen::Label cSetErrnoBuiltin;  // AotValue oskel_builtin_c_set_errno(...)
   // The file builtins (BACKLOG §6 item 25): `readFile`, `writeFile` and
   // `fileExists`, written against the `entry.open`/`readFd`/`writeFd`/`close`
   // handles so the syscall/API difference stays in the prelude. Only the targets
@@ -449,9 +457,9 @@ struct AotRuntimeHandles {
   // The OS-thread builtins (PHASE 15.2a). `threadStart`/`threadJoin`/
   // `threadIsAlive`/`threadYield`/`threadSleep`/`threadCurrentId` are emitted
   // only for a hosted image; a freestanding or WASM build still rejects the
-  // module. `Mutex` and `Channel` are seeded as explicit unsupported stubs
-  // until PHASE 15.2b/15.2c, so `import std.thread` builds for the base API
-  // without pretending the synchronization surface exists.
+  // module. `Mutex` (PHASE 15.2b) and `Channel` (PHASE 15.2c) are real OS
+  // objects behind a fixed handle table, so `import std.thread` gives the same
+  // synchronization surface on both engines.
   CodeGen::Label threadStartBuiltin;
   CodeGen::Label threadJoinBuiltin;
   CodeGen::Label threadIsAliveBuiltin;
@@ -781,6 +789,11 @@ struct AotRuntimeExtras {
   // when the program never creates a mutex. The image has no writable data
   // segment, so the table pointer lives in a global slot the chunk entry zeroes.
   int mutexTableSlot = -1;
+  // The hidden global holding the `Channel` handle table (PHASE 15.2c), or -1
+  // when the program never creates a channel. It is a separate slot from the
+  // mutex table because the two surfaces are independent: a program may use one
+  // and not the other, and each keeps its own image byte for byte.
+  int channelTableSlot = -1;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles, const RuntimeHandles& entry,

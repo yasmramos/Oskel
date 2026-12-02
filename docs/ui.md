@@ -269,10 +269,12 @@ build.
 
 ## Limits
 
-- A `TextField` is single-line and has no horizontal scrolling yet; the caret
-  is clamped to the right edge when the text is wider than the field. A click
-  places the caret and a drag selects; the keyboard also selects with
-  Shift+arrows, Shift+Home/End and Ctrl+A. Text input arrives through SDL3's
+- A `TextField` is single-line. When the text is wider than the field it
+  scrolls horizontally so the caret stays visible, the text, selection,
+  composition underline and caret are clipped to the padding box, and a click
+  maps to the nearest visible character. A click places the caret and a drag
+  selects; the keyboard also selects with Shift+arrows, Shift+Home/End and
+  Ctrl+A. Text input arrives through SDL3's
   `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8. IME composition
   arrives through `SDL_EVENT_TEXT_EDITING`, is rendered inline with an
   underline and its selected range, and is committed by the final text-input
@@ -305,8 +307,9 @@ build.
   `pressed`, `dragging` and `focus`; `anchor` is the fixed end of a selection, so
   `selectionStart`/`selectionEnd` are the ordered pair and the selection is
   empty when it equals `caret`. `selectionX`, `selectionW` and `selectionColor`
-  are the painted range and its colour; `charX` caches the measured x of every
-  character boundary for pointer hit testing. `composition`,
+  are the painted range and its colour; `scrollX` is the horizontal offset that
+  keeps the caret visible, and `charX` caches the measured x of every character
+  boundary (before scrolling) for pointer hit testing. `composition`,
   `compositionStart`/`compositionLength` hold the IME string and the range the
   IME will replace; `compositionX`/`compositionW` are its painted position and
   width. The composition is drawn after the value prefix with an underline and
@@ -333,7 +336,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
