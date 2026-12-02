@@ -2614,6 +2614,44 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     endif()
 
+    # Dynamic FFI needs a host loader at run time (BACKLOG §20 item 10), and a
+    # native image has none: its C symbols are link-time relocations, which is
+    # what an `extern "C"` declaration produces. Every target rejects it -- the
+    # hosted mode too -- and the message names the builtin the program read, so
+    # a typo and a missing feature stay distinguishable. The second fixture
+    # binds through `cfn` alone, so the two names are covered separately.
+    foreach(dyn_mode "" "hosted")
+      set(mode_suffix "")
+      set(mode_args "")
+      if(NOT dyn_mode STREQUAL "")
+        set(mode_suffix "_${dyn_mode}")
+        set(mode_args "-DOSKEL_BUILD_MODE=${dyn_mode}")
+      endif()
+      add_test(NAME "oskel.build_dyn_ffi${mode_suffix}_error"
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi${mode_suffix}_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi.oskl"
+          ${mode_args}
+          "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    endforeach()
+    add_test(NAME oskel.build_dyn_ffi_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_dyn_ffi_cfn_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi_cfn_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_cfn.oskl"
+        "-DEXPECTED_MESSAGE=cfn\\(\\) needs a host dynamic loader"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     # The field-type check runs in the compiler, so `oskel build` rejects a
     # mistyped field assignment exactly as the VM does, with the same message
     # and exit 65, and writes no binary (PHASE 6.8).

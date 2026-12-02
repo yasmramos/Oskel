@@ -1,0 +1,10 @@
+// expect-exit: 70
+// expect-message: cannot bind
+//
+// The second half of the dynamic-FFI rejection fixture (BACKLOG §20 item 10):
+// a program that binds through `cfn` without ever calling `dlopen`. The
+// lowerer names the builtin the program actually read, so this pins that
+// message instead of `dlopen`'s. Address 0 is not bindable in any engine, which
+// is what the VM half (the header above) asserts.
+let f = cfn(intToPtr(0), "int()");
+print(f);

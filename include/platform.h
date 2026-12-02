@@ -142,6 +142,21 @@ class Platform {
   // program never silently calls a wrong address.
   virtual void* lookupSymbol(const char* name) = 0;
 
+  // Dynamic loading behind `dlopen`/`dlsym` (BACKLOG §20 item 10).
+  //
+  // `openLibrary` opens a shared library by path; a null path means the running
+  // process itself, whose symbols are what an `extern "C"` declaration can
+  // already name. Both return nullptr on failure and leave the reason in
+  // `libraryError`, which the caller turns into a runtime error naming the
+  // library or the symbol.
+  //
+  // The defaults report "not available", which is the honest answer for a
+  // platform with no loader: the freestanding AOT image resolves its C symbols
+  // at link time, so there is nothing to open at run time.
+  virtual void* openLibrary(const char* /*path*/) { return nullptr; }
+  virtual void* lookupInLibrary(void* /*handle*/, const char* /*name*/) { return nullptr; }
+  virtual const char* libraryError() { return "dynamic loading is not available on this platform"; }
+
   // Total physical memory of the machine, in bytes, or 0 when it cannot be
   // determined. It is what the `memSize()` builtin returns in the hosted
   // engine: the analogue of `time()`, reading a property of the machine rather

@@ -2754,6 +2754,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
                           "does not have");
     }
   }
+  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
+  // native image has none: its C symbols are link-time relocations resolved by
+  // the linker, which is exactly what an `extern "C"` declaration produces. The
+  // three names are rejected on every target, hosted included, so the failure
+  // points at the missing feature instead of the generic "read but never
+  // assigned" a typo produces.
+  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    if (!unassignedRead(name)) continue;
+    throw LoweringError(dynamicFfiRefusal(name));
+  }
 
   // The scalar `extern "C"` surface, hosted only (PHASE 7f.5): each symbol gets
   // a marshalling thunk the chunk seeds as a `Func` into its global slot, so a
