@@ -1728,17 +1728,19 @@ void registerBuiltins(Runtime& in) {
   // The async scheduler's idle wait (PHASE 11.2.6c). `$wait(fds, timeoutMs)`
   // blocks until one of the descriptors is readable or the timeout elapses
   // (-1 waits without a bound, 0 only polls) and reports whether one became
-  // ready. An empty set makes it a sleep, which is the timer half of the same
-  // call: while the scheduler is parked nothing else can become ready, so
-  // "wait for I/O" and "wait for the clock" are one primitive. The answer is a
-  // bool rather than the ready handles because the drain loop only asks "may I
-  // run again", and a bool keeps the AOT backend from allocating a result
-  // array in the middle of a park. The name is compiler-private -- no program
-  // can spell it -- and the prelude's drain loop is its only caller.
+  // ready. An item is a file handle or a raw `int` descriptor, so a socket
+  // binding can share the hook. An empty set makes it a sleep, which is the
+  // timer half of the same call: while the scheduler is parked nothing else can
+  // become ready, so "wait for I/O" and "wait for the clock" are one primitive.
+  // The answer is a bool rather than the ready handles because the drain loop
+  // only asks "may I run again", and a bool keeps the AOT backend from
+  // allocating a result array in the middle of a park. The name is
+  // compiler-private -- no program can spell it -- and the prelude's drain loop
+  // is its only caller.
   in.addNative("$wait", [](Runtime& in, Args args) -> Value {
     need(in, "$wait", args, 2);
     if (!args[0].isArray()) {
-      in.fail("$wait() expects an array of file handles");
+      in.fail("$wait() expects an array of file handles or descriptors");
     }
     constexpr std::size_t kMaxWaitDescriptors = 64;
     const int64_t timeout = wantInt(in, "$wait", args[1], "timeout");
@@ -1749,7 +1751,13 @@ void registerBuiltins(Runtime& in) {
     std::vector<int> fds;
     fds.reserve(items.size());
     for (const auto& item : items) {
-      fds.push_back(wantFileHandle(in, "$wait", item).address);
+      // A file handle wraps a descriptor; a socket binding already has the
+      // raw descriptor and passes the int directly.
+      if (item.isInt()) {
+        fds.push_back(static_cast<int>(item.asInt()));
+      } else {
+        fds.push_back(wantFileHandle(in, "$wait", item).address);
+      }
     }
     // The platform writes one entry per ready descriptor, so the buffer is
     // sized for the whole set even though the answer only reports whether any

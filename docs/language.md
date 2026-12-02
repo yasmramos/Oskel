@@ -12,7 +12,7 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6c) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer and descriptor readiness | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
@@ -1657,11 +1657,13 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 ```
 
 `awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
-reports whether it became ready; `-1` waits without a bound. A regular file is
-always readable, so it returns at once. The wait is bounded by the resolution of
-`clock()`, which is the platform's: Windows counts milliseconds with a tick
-coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
-two short deadlines inside one tick may wake in either order.
+reports whether it became ready; `-1` waits without a bound. `f` is a file
+handle or a raw POSIX descriptor (an `int`), so a socket from
+`std.internal.net` can use the same hook. A regular file is always readable, so
+it returns at once. The wait is bounded by the resolution of `clock()`, which is
+the platform's: Windows counts milliseconds with a tick coarser than a
+millisecond, so a sub-tick sleep rounds up to the next tick and two short
+deadlines inside one tick may wake in either order.
 
 A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
 spin on their monotonic clock for the timer and report a descriptor set as a
@@ -4378,6 +4380,7 @@ BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
 | `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
 | `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
 | `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `recvSome(fd, maxBytes)` | One `recv`: up to `maxBytes`, or `""` on EOF or a failed read. |
 | `closeSocket(fd)` | Half-close both directions and release the descriptor. |
 
 ```oskl
@@ -4401,6 +4404,57 @@ on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
 is deterministic.
 
+### 12.28.2 Asynchronous socket reads
+
+`std.internal.net_async` is the asynchronous half of the socket binding. It is
+internal and hosted POSIX-only, like `std.internal.net`: `recvSome` and
+`recvExact` are `async fn`s, so a read parks the task in the event loop
+(PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
+blocking the process. The scheduler is single-threaded, so no other task can
+consume the socket between the wake-up and `recv`.
+
+| Function | Description |
+| --- | --- |
+| `recvSome(fd, maxBytes, timeoutMs)` | Wait for readability, then one `recv`. Returns `{ok, data, error}`. |
+| `recvExact(fd, count, timeoutMs)` | Wait until `count` bytes arrive; a partial read is kept when a later wait fails. |
+
+`error` is `"timeout"` when the wait expires and `"closed"` when the peer closes
+or the read fails; it is `nil` on success. `timeoutMs` applies to each wait, so
+a slow but steady peer can take longer than one timeout in total; `-1` waits
+without a bound.
+
+```oskl
+import std.internal.net as net;
+import std.internal.net_async as async_net;
+
+async fn reply(fd: int): void {
+  await sleep(10);
+  net.sendAll(fd, "hello");
+}
+
+async fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let client = net.tcpSocket();
+  net.connectIPv4(client, "127.0.0.1", server.port);
+  let peer = net.accept(server.fd, nil, nil);
+
+  let sender = spawn reply(peer);
+  let result = await async_net.recvExact(client, 5, 1000);
+  print(result.ok ? result.data : result.error);
+  await sender;
+
+  net.closeSocket(peer);
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+}
+
+main();
+```
+
+`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+spawned sender writes the reply in two pieces while `recvExact` awaits each
+piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary;
+Windows, freestanding and WebAssembly have no POSIX socket binding.
 
 ### 12.29 Testing
 

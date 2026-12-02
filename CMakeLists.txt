@@ -1134,6 +1134,14 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_net_sockets.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
+
+    add_test(NAME oskel.build_hosted_net_async
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_net_async"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_net_async.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_net_async PROPERTIES TIMEOUT 60)
   endif()
 
   # --- `std.http.client`: the transport half over `std.internal.net` ---
@@ -3783,7 +3791,8 @@ if(BUILD_TESTING)
     # `std.internal.net` is a hosted POSIX binding. The Windows VM resolves
     # every `extern "C"` symbol when the module loads, so the fixture cannot
     # even reach its platform guard; the hosted parity test is POSIX-only too.
-    if((name STREQUAL "71_net_sockets" OR name STREQUAL "72_http_client"
+    if((name STREQUAL "71_net_sockets" OR name STREQUAL "72_net_async"
+        OR name STREQUAL "72_http_client"
         OR name STREQUAL "72_http_client_roundtrip") AND WIN32)
       continue()
     endif()
@@ -3888,6 +3897,7 @@ if(BUILD_TESTING)
   # register the fixture at all (the POSIX binding is not available there).
   if(NOT WIN32)
     set_tests_properties(oskel.71_net_sockets PROPERTIES TIMEOUT 60)
+    set_tests_properties(oskel.72_net_async PROPERTIES TIMEOUT 60)
     # The round-trip fixture blocks a worker and the main thread on each other
     # by design; a hang must fail the suite, not stall it.
     set_tests_properties(oskel.72_http_client_roundtrip PROPERTIES TIMEOUT 60)
