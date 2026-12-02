@@ -74,6 +74,19 @@ may change between minor versions.
   `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
+- **Register renaming inside a promoted loop (PHASE 14.3).** A body with no
+  branch of its own now gives every write its own value, so a register the
+  compiler reuses for two locals no longer forces a copy: `s = s + x` writes in
+  the accumulator's own register and `i = i + 1` in the counter's, with no
+  `mov` between a slot and the register file. A value that overwrites one
+  already dead at that instruction takes its register, and the emit pass tracks
+  the value each register holds at that point rather than the range's final
+  state. `arith` drops from 14 ms to 8 ms, the same as C with a bound the
+  compiler cannot fold, and the disassembly is six instructions. A range with an
+  `if` or a nested loop in the body keeps the PHASE 14.2 emitter, because a
+  merge point needs phis. `tests/native_build_loop_registers.oskl` gains a
+  squared counter that reads the value the previous iteration left.
+
 - **Register allocation for a promoted loop (PHASE 14.2).** A canonical
   integer loop now keeps every local and every live temporary in a physical
   register for the whole body, so an operand never touches its 16-byte slot. A
