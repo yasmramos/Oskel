@@ -17,7 +17,7 @@ may change between minor versions.
   over the proto proves each local is `int` on entry to every instruction of
   the body, so a slot that starts as a `double`, is written with a non-int or
   is captured by a closure stays in the frame -- no tag guard and no second
-  copy of the body are needed. `arith` drops from 173.8 ms to 152 ms; the rest
+  copy of the body are needed. `arith` drops from 173.8 ms to 138 ms; the rest
   of the cost is the virtual register file, recorded in `docs/BACKLOG.md` §6
   item 42. `tests/native_build_loop_registers.oskl` covers a mixed int/double
   body, a captured counter, `break`/`continue` and a nested loop.

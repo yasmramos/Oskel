@@ -518,8 +518,10 @@ a section is a closed item.
     point, so a slot reused by sibling scopes needs no `slot -> type` table --
     and the backend keeps the payload in `rbx`/`r12` for the body, publishing it
     after the exit label. A slot that starts as a `double`, is written with a
-    non-int or is captured by a closure stays in the frame. `arith` goes from
-    173.8 ms to 152 ms; the remaining cost is the virtual register file (every
+    non-int or is captured by a closure stays in the frame. The line is
+    published once at the head instead of per instruction, since nothing in the
+    body can raise. `arith` goes from 173.8 ms to 138 ms; the remaining cost is
+    the virtual register file (every
     operand still round-trips through a 16-byte slot, so the body is ~30
     instructions where C needs four), which needs the whole-body register
     allocation the JIT does, not a per-local promotion. Items (a) and (b) stay
