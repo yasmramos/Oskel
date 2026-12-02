@@ -857,7 +857,12 @@ struct Runtime {
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
-                sLenType = 0, sWaitFds = 0, sMemSizeArgc = 0;
+                sLenType = 0, sWaitFds = 0, sMemSizeArgc = 0, sApostrophe = 0,
+                sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
+                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0,
+                sNumberArgCos = 0, sNumberArgTan = 0, sNumberArgLog = 0,
+                sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0,
+                sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
                 sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
@@ -890,9 +895,9 @@ struct Runtime {
                 sFind = 0, sAny = 0, sAll = 0, sReduce = 0, sSort = 0,
                 sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0,
                 sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0,
-                sCannotSetField = 0, sNoField = 0, sCannotSlice = 0, sSliceStartInt = 0,
+                sCannotSetField = 0, sCannotSlice = 0, sSliceStartInt = 0,
                 sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
-  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sArrayRange = 0,
+  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0,
                 sMapMembership = 0, sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
                 sTrimEnd = 0, sSplit = 0, sLines = 0, sReplace = 0,
@@ -1122,6 +1127,21 @@ struct Runtime {
     sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
     sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
+    sApostrophe = pool.addString("'");
+    sNumberArgFloor = pool.addString("floor() expects a number argument, got '");
+    sNumberArgCeil = pool.addString("ceil() expects a number argument, got '");
+    sNumberArgRound = pool.addString("round() expects a number argument, got '");
+    sNumberArgSqrt = pool.addString("sqrt() expects a number argument, got '");
+    sNumberArgPow = pool.addString("pow() expects a number argument, got '");
+    sNumberArgSin = pool.addString("sin() expects a number argument, got '");
+    sNumberArgCos = pool.addString("cos() expects a number argument, got '");
+    sNumberArgTan = pool.addString("tan() expects a number argument, got '");
+    sNumberArgLog = pool.addString("log() expects a number argument, got '");
+    sNumberArgExp = pool.addString("exp() expects a number argument, got '");
+    sArrayIndexPrefix = pool.addString("array index ");
+    sArrayRangeMid = pool.addString(" out of range (length ");
+    sClassPrefix = pool.addString("class '");
+    sHasNoField = pool.addString("' has no field '");
     sLenType = pool.addString("len() is not defined for values of type");
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
@@ -1182,7 +1202,6 @@ struct Runtime {
     sInsertIndex = pool.addString("insert() index must be an integer");
     sRemoveAtIndex = pool.addString("removeAt() index must be an integer");
     sCannotSetField = pool.addString("cannot set a field on a value of type");
-    sNoField = pool.addString("class instance has no such field");
     sCannotSlice = pool.addString("cannot slice a value of type");
     sSliceStartInt = pool.addString("slice start must be an integer");
     sSliceEndInt = pool.addString("slice end must be an integer");
@@ -1192,7 +1211,6 @@ struct Runtime {
     sMapKeyString = pool.addString("map keys must be strings");
     sClassIndex = pool.addString("cannot index a class instance; use .field");
     sStringIndexInt = pool.addString("string index must be an integer");
-    sArrayRange = pool.addString("array index out of range");
     sMapMembership = pool.addString("map membership requires a string key");
     sStringMembership = pool.addString("string membership requires a string operand");
     sCannotAssignIndex = pool.addString("cannot assign to an index of this value");
@@ -1257,6 +1275,90 @@ struct Runtime {
     f.i32c(static_cast<std::int32_t>(strlenAt(address)));
     f.call(fail);
     f.unreachable();
+  }
+
+  // Emits `fail` for a string the program built at run time. The message
+  // local holds the usual length-prefixed block.
+  void emitFailValue(Func& f, std::uint32_t message) {
+    f.lget(message);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(message);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.call(fail);
+    f.unreachable();
+  }
+
+  // `array index <index> out of range (length <length>)`, the VM's wording.
+  void emitArrayRangeFail(Func& f, std::uint32_t indexLocal, std::uint32_t lengthLocal,
+                          std::uint32_t messageLocal) {
+    f.i32c(static_cast<std::int32_t>(sArrayIndexPrefix));
+    f.lget(indexLocal);
+    f.call(fmtInt);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sArrayRangeMid));
+    f.call(concat);
+    f.lget(lengthLocal);
+    f.call(fmtInt);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sCloseParen));
+    f.call(concat);
+    f.lset(messageLocal);
+    emitFailValue(f, messageLocal);
+  }
+
+  // `class '<Type>' has no field '<name>'`, the VM's wording.
+  void emitClassFieldFail(Func& f, std::uint32_t classNameLocal, std::uint32_t nameLocal,
+                          std::uint32_t messageLocal) {
+    f.i32c(static_cast<std::int32_t>(sClassPrefix));
+    f.lget(classNameLocal);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sHasNoField));
+    f.call(concat);
+    f.lget(nameLocal);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(messageLocal);
+    emitFailValue(f, messageLocal);
+  }
+
+  // The VM's `Value::typeName`: a class instance reports its class name and a
+  // pointer handle reports its kind, not the generic `map`/`ptr`.
+  void emitValueTypeName(Func& f, std::uint32_t tagLocal, std::uint32_t payloadLocal) {
+    std::uint32_t className = f.addLocal(kI32);
+    f.lget(tagLocal);
+    f.i64c(static_cast<std::int64_t>(kPtr));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.lget(payloadLocal);
+    f.i32WrapI64();
+    f.call(ptrTypeName);
+    f.else_();
+    f.lget(tagLocal);
+    f.i64c(static_cast<std::int64_t>(kMap));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.lget(payloadLocal);
+    f.i32WrapI64();
+    f.i64Load(kMapClassNameOffset);
+    f.i32WrapI64();
+    f.lset(className);
+    f.lget(className);
+    f.i32c(0);
+    f.i32Ne();
+    f.ifResult(kI32);
+    f.lget(className);
+    f.else_();
+    f.lget(tagLocal);
+    f.call(typeName);
+    f.end();
+    f.else_();
+    f.lget(tagLocal);
+    f.call(typeName);
+    f.end();
+    f.end();
   }
 
   // Length of a static string blob, recorded when the pool adds it. The pool
@@ -5939,7 +6041,7 @@ std::uint32_t Runtime::emitMemberSet() {
   Func f(m, index, {kI64, kI64, kI64, kI64, kI64, kI64});
   std::uint32_t addr = f.addLocal(kI32), methods = f.addLocal(kI32),
                 idx = f.addLocal(kI32), name = f.addLocal(kI32),
-                className = f.addLocal(kI32);
+                className = f.addLocal(kI32), message = f.addLocal(kI32);
   f.lget(0);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
@@ -6001,7 +6103,7 @@ std::uint32_t Runtime::emitMemberSet() {
   f.i32c(0);
   f.i32LtS();
   f.if_();
-  emitFailStatic(f, sNoField);
+  emitClassFieldFail(f, className, name, message);
   f.end();
   f.end();
   f.lget(addr);
@@ -10443,10 +10545,13 @@ std::uint32_t Runtime::emitArrayGet() {
   std::uint32_t index = m.reserveFunction(tArrayGet);
   Func f(m, index, {kI32, kI64});
   std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32);
+                addr = f.addLocal(kI32), original = f.addLocal(kI64),
+                message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
+  f.lget(1);
+  f.lset(original);
   f.lget(1);
   f.lset(idx);
   f.lget(idx);
@@ -10466,7 +10571,7 @@ std::uint32_t Runtime::emitArrayGet() {
   f.i64GeS();
   f.i32Or();
   f.if_();
-  emitFailStatic(f, sArrayRange);
+  emitArrayRangeFail(f, original, len, message);
   f.end();
   f.lget(0);
   f.i64Load(kArrayItemsOffset);
@@ -10488,10 +10593,13 @@ std::uint32_t Runtime::emitArraySet() {
   std::uint32_t index = m.reserveFunction(tArraySet);
   Func f(m, index, {kI32, kI64, kI64, kI64});
   std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32);
+                addr = f.addLocal(kI32), original = f.addLocal(kI64),
+                message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
+  f.lget(1);
+  f.lset(original);
   f.lget(1);
   f.lset(idx);
   f.lget(idx);
@@ -10521,7 +10629,7 @@ std::uint32_t Runtime::emitArraySet() {
   f.i64GtS();
   f.i32Or();
   f.if_();
-  emitFailStatic(f, sArrayRange);
+  emitArrayRangeFail(f, original, len, message);
   f.end();
   f.lget(0);
   f.i64Load(kArrayItemsOffset);
@@ -13999,7 +14107,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "floor" || name == "ceil" || name == "round" || name == "sqrt") {
     arity(1);
-    std::uint32_t d = f.addLocal(kF64);
+    std::uint32_t d = f.addLocal(kF64), message = f.addLocal(kI32),
+                  argTagValue = f.addLocal(kI64), argPayloadValue = f.addLocal(kI64);
+    const std::uint32_t numberArg = name == "floor"   ? sNumberArgFloor
+                                    : name == "ceil"  ? sNumberArgCeil
+                                    : name == "round" ? sNumberArgRound
+                                                      : sNumberArgSqrt;
     argTag(0);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Eq();
@@ -14027,7 +14140,17 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32Or();
     f.i32Eqz();
     f.if_();
-    emitFailStatic(f, sUnsupportedOperands);
+    argTag(0);
+    f.lset(argTagValue);
+    argPayload(0);
+    f.lset(argPayloadValue);
+    f.i32c(static_cast<std::int32_t>(numberArg));
+    emitValueTypeName(f, argTagValue, argPayloadValue);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(message);
+    emitFailValue(f, message);
     f.end();
     toF64Arg(0);
     f.lset(d);
@@ -14076,6 +14199,14 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     } else {
       arity(1);
     }
+    std::uint32_t message = f.addLocal(kI32), argTagValue = f.addLocal(kI64),
+                  argPayloadValue = f.addLocal(kI64);
+    const std::uint32_t numberArg = name == "pow"   ? sNumberArgPow
+                                    : name == "sin" ? sNumberArgSin
+                                    : name == "cos" ? sNumberArgCos
+                                    : name == "tan" ? sNumberArgTan
+                                    : name == "log" ? sNumberArgLog
+                                                    : sNumberArgExp;
     auto requireNumber = [&](int i) {
       argTag(i);
       f.i64c(static_cast<std::int64_t>(kInt));
@@ -14090,7 +14221,17 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
       f.i32Or();
       f.i32Eqz();
       f.if_();
-      emitFailStatic(f, sUnsupportedOperands);
+      argTag(i);
+      f.lset(argTagValue);
+      argPayload(i);
+      f.lset(argPayloadValue);
+      f.i32c(static_cast<std::int32_t>(numberArg));
+      emitValueTypeName(f, argTagValue, argPayloadValue);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(sApostrophe));
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
       f.end();
     };
     requireNumber(0);

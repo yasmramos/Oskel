@@ -1115,6 +1115,13 @@ corpus are clean.
   tried call unwinds; `exit()` still leaves the process. The error message is
   written by the host into a string header in the message buffer, not as raw
   bytes: the error value stores the header address.
+- The errors `pcall` can observe are built at run time from `concat`, `fmtInt`
+  and `typeName`, not stored as fixed sentences: a math argument of the wrong
+  type names the builtin and the actual type, an array index error carries the
+  index and length, and an unknown class field carries the class and field
+  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
+  Node and WASI hosts. Do not replace one with a static blob; the shorter
+  sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
