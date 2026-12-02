@@ -433,7 +433,7 @@ may change between minor versions.
   `// oskel: loose-types` marker, and neither do the suites whose signatures
   were already typed except for their callbacks -- `map`/`filter`/`sorted`
   lambdas now say `x: any`, which is what a generic callback takes. The marker
-  count fell from 243 files to 115 in that pass and to 45 in the follow-up,
+  count fell from 243 files to 115 in that pass and to 42 in the follow-up,
   which typed the rest of the corpus: the control-flow, error, class,
   interface, stdlib-wrapper and `native_build_*` parity suites, the
   namespace/package trees, and the fifteen core language suites
