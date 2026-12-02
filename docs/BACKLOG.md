@@ -859,7 +859,13 @@ git history. Item numbers are stable and never reused.
   already inlines the `int op int` case, so the gap is the memory traffic and
   the tag checks per operation, not a helper call; `fib`, `arrays` and
   `strings` stay ahead of the JIT because their per-item cost is a call or an
-  allocation, which dominates. (open: register allocation for hot loops).
+  allocation, which dominates. The loop itself is the cost: a variant that
+  only increments `i` still takes 125.1 ms (6.3 ns per iteration, ~19 cycles),
+  and `s = s + i` adds 24.7 ms. The emitted loop moves every operand through
+  16-byte frame slots -- load into `-0x10`, compare, store the `Bool` result,
+  reload it, convert to truthiness -- so each iteration is a chain of
+  store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
+  register. (open: register allocation for hot loops).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
