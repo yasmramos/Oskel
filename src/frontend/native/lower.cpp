@@ -3170,6 +3170,26 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
+  // `cErrno()`/`cSetErrno()` (std.clib) reach the C library's per-thread error
+  // slot. The accessor that returns the slot's address is a C library detail --
+  // `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
+  // UCRT -- so the compiler picks the name and a freestanding or WASM image has
+  // no C library to ask. A user binding with either name shadows the builtin and
+  // is left to the ordinary global path.
+  bool readsCErrno = false;
+  for (const char* name : {"cErrno", "cSetErrno"}) {
+    if (unassignedRead(name)) readsCErrno = true;
+  }
+  if (readsCErrno) {
+    if (mode != LinkMode::Hosted) {
+      throw LoweringError(
+          "lowering: cErrno()/cSetErrno() read the C library's errno slot; add "
+          "'--mode hosted' (std.clib)");
+    }
+    builtins.emplace("cErrno", rt.cErrnoBuiltin);
+    builtins.emplace("cSetErrno", rt.cSetErrnoBuiltin);
+  }
+
   // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
   // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
   // a value across the thread boundary. `Mutex` is a real OS mutex (PHASE

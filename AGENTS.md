@@ -1294,6 +1294,38 @@ corpus are clean.
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. A new accessor needs a value in both fixtures.
 
+## The C error surface (`std/clib.oskl`, PHASE 7f.17)
+
+- `errno` is `#define errno (*accessor())`, so it is **not a symbol**: no
+  `extern "C"` declaration can reach it, and the accessor's name belongs to the
+  C library -- `__errno_location` on glibc and musl, `__error` on macOS,
+  `_errno` on the UCRT. The `cErrno()`/`cSetErrno(code)` builtins are the
+  compiler's answer: the VM reads and writes the slot in process, and the AOT
+  backend emits a call to the accessor the *target's* C library names (the same
+  `extras.os` switch the hosted link uses). `std/clib.oskl` is a thin wrapper
+  over the pair.
+- Never reintroduce a declaration of the accessor in Oskel. An unused
+  declaration is still a relocation, so the wrong spelling fails the link even
+  when the program never calls it -- that is what kept the module Linux-only
+  until 7f.17.
+- The pair is seeded in `lower.cpp` for `LinkMode::Hosted` only, and only when
+  the chunk reads the name (`unassignedRead`, so a user global of the same name
+  shadows the builtin). A freestanding or WebAssembly image has no C library to
+  ask and fails with a dedicated message; `tests/native_build_clib_freestanding.oskl`
+  pins both refusals.
+- The module captures `cstr`, `cErrno` and `cSetErrno` into `_cstr`,
+  `_cErrno` and `_cSetErrno` at load, for the same reason `std.mem` captures
+  the pointer builtins: a program-level global of the same name would otherwise
+  shadow the builtin inside the module. A new builtin the module uses needs the
+  same treatment.
+- `tests/native_build_clib.oskl` is run by `oskel.build_clib_hosted` on the VM
+  and as a hosted image on Linux, macOS and Windows, and the two outputs must
+  match. Its C calls are the portable ones (`fopen`, `strlen`); the POSIX
+  `open`/`close` are `_open`/`_close` on Windows.
+- The `E*` constants keep the **Linux** numbering. Compare against the names,
+  not the numbers: a few codes differ on macOS and Windows (BACKLOG §6, closed
+  items).
+
 ## Real threads (`std/thread.oskl`, PHASE 15)
 
 - `std.thread` is the **Java-style** layer: real OS threads, a shared heap and

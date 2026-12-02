@@ -13159,6 +13159,78 @@ void emitMemSizeBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label memSiz
   epilogue(cg);
 }
 
+// --- the C error slot (`std.clib`) -------------------------------------------
+//
+// `errno` is `#define errno (*accessor())`: there is no symbol to declare and
+// nothing to link, and the accessor's name is the C library's -- `__errno_location`
+// on glibc and musl, `__error` on macOS, `_errno` on the UCRT. The hosted link
+// resolves whichever name the target asks for, so `lower.cpp` seeds this pair
+// for the hosted modes only: a freestanding image has no C library to ask.
+//
+// The slot holds a C `int`. It is loaded as 32 bits and zero-extended: every
+// code in every of those libraries is positive and below `INT_MAX`, so the
+// upper half is never meaningful.
+void emitCErrnoBuiltin(CodeGen& cg, CodeGen::Label label, const char* accessor, bool win64,
+                       const DataBlob& msgArgc) {
+  CodeGen::Label ok = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, ok);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(ok);
+  // The prologue leaves `rsp` 16-byte aligned, which is what a call site needs
+  // on both ABIs; the Microsoft one also wants 32 bytes of shadow space.
+  if (win64) cg.subRegImm32(Rsp, 32);
+  cg.callExternal(accessor);  // rax = &errno slot
+  if (win64) cg.addImm32(Rsp, 32);
+  cg.movFromMem32(Rdx, Rax, 0);  // the slot, zero-extended
+  cg.movImm(Rax, kTagInt);
+  epilogue(cg);
+}
+
+// `cSetErrno(code)`: the same slot, written. The code is parked in the frame
+// across the accessor call -- `rdi` (the argument vector) and `rdx` are both
+// caller-saved -- above the Microsoft shadow area, which starts at `rsp`.
+void emitCSetErrnoBuiltin(CodeGen& cg, CodeGen::Label label, const char* accessor, bool win64,
+                          const DataBlob& msgArgc, const DataBlob& msgType) {
+  CodeGen::Label ok = cg.newLabel();
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  // 48 bytes on Win64: 32 of shadow space, then the parked code.
+  const std::int32_t parkedOffset = win64 ? 32 : 0;
+  const std::int32_t scratch = win64 ? 48 : 16;
+
+  cg.bind(label);
+  prologue(cg);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Eq, ok);
+  cg.jmp(badArgc);
+
+  cg.bind(ok);
+  cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(Rdx, Rdi, 8);  // args[0].payload
+  cg.subRegImm32(Rsp, scratch);
+  cg.movToMem(Rsp, parkedOffset, Rdx);
+  cg.callExternal(accessor);
+  cg.movFromMem(Rdx, Rsp, parkedOffset);
+  cg.movToMem32(Rax, 0, Rdx);  // the slot, as a C `int`
+  cg.addImm32(Rsp, scratch);
+  cg.movImm(Rax, kTagNil);
+  cg.xorReg(Rdx, Rdx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+}
+
 // --- mt19937_64 in machine code (PHASE 7c.5b.6) -----------------------------
 //
 // `random()`/`seed()` need a generator a native binary can reproduce bit for
@@ -20295,6 +20367,22 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitPtrToIntBuiltin(cg, handles.ptrToIntBuiltin, fail, msgPtrToIntArgc,
                       msgPtrToIntType, msgPtrToIntFreed);
   emitFreeBuiltin(cg, handles.freeBuiltin, fail, msgFreeArgc, msgFreeType, msgFreeFreed);
+  // `cErrno()`/`cSetErrno(code)` read and write the C library's error slot, the
+  // out-of-band channel `std.clib` exposes. Only a hosted image has a C library
+  // to ask and the accessor is spelled per library, so `lower.cpp` seeds the
+  // pair for the hosted modes and this block is emitted for them alone.
+  if (hosted) {
+    DataBlob msgCErrnoArgc = addText("cErrno() expects 0 arguments");
+    DataBlob msgCSetErrnoArgc = addText("cSetErrno() expects 1 argument");
+    DataBlob msgCSetErrnoType = addText("cSetErrno() expects an integer argument");
+    const bool win64 = extras.abi == Abi::Win64;
+    const char* accessor = extras.os == Os::MacOs     ? "__error"
+                           : extras.os == Os::Windows ? "_errno"
+                                                      : "__errno_location";
+    emitCErrnoBuiltin(cg, handles.cErrnoBuiltin, accessor, win64, msgCErrnoArgc);
+    emitCSetErrnoBuiltin(cg, handles.cSetErrnoBuiltin, accessor, win64, msgCSetErrnoArgc,
+                         msgCSetErrnoType);
+  }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.
   if (extras.clockOriginSlot >= 0) {

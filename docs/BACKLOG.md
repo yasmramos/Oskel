@@ -500,22 +500,6 @@ a section is a closed item.
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
 
-41. **[P2] `std.clib` is a Linux binding (partial).** The C error surface
-    (`errno()`, `setErrno()`, `errorText()` and the `E*` constants) landed as
-    `std/clib.oskl`, a hosted module over `__errno_location`, `strerror` and
-    `memcpy`. It is Linux-only because the accessor is a per-C-library spelling:
-    macOS exports `__error`, Windows `_errno`, and a declaration of the wrong one
-    fails to link even when the program never calls it (an unused declaration is
-    still a relocation). So a
-    portable surface needs one module per C library rather than three
-    declarations in one, plus a scanner rule that picks the module for the
-    destination. The AOT refusals are already by name
-    (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`). Also open: the
-    constants are the Linux numbering, so a macOS module needs its own table
-    (`ENOTEMPTY` and friends differ), and a `loadInt32`/`storeInt32` builtin
-    would let the module read the slot in place instead of copying four bytes
-    through a `buffer(4)` with `memcpy`.
-
 42. **[P1] The declared types travel with the proto; no backend consumes them
     yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
     `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
@@ -1017,6 +1001,18 @@ git history. Item numbers are stable and never reused.
   reload it, convert to truthiness -- so each iteration is a chain of
   store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
   register. (open: register allocation for hot loops).
+- `std.clib` is portable across the three hosted destinations (was open §6 item
+  41, a number that collided with the closed `std.thread` entry above): the
+  `cErrno()`/`cSetErrno()` builtins bind the accessor the target's C library
+  names -- `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on
+  the UCRT -- so `std/clib.oskl` is a thin wrapper with no `extern "C"`
+  declaration of an accessor, no `buffer(4)`/`memcpy` dance, and no Linux-only
+  refusal. `oskel build` still refuses a freestanding image and WebAssembly,
+  which have no C library, and `oskel.build_clib_hosted` runs the fixture on the
+  VM and as a hosted image on Linux, macOS and Windows. Still open: the `E*`
+  constants keep the Linux numbering, so a macOS or Windows program that
+  compares against them can be off (`ENOTEMPTY` and friends differ); compare
+  against the names, not the numbers, until a per-target table lands. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 

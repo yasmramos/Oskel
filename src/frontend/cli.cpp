@@ -740,27 +740,18 @@ std::string socketSupportError(const Target& target, LinkMode mode) {
 }
 
 // Empty when `target`/`mode` can host `std.clib`, otherwise the diagnostic. The
-// module reads the C error slot through `__errno_location`, the glibc and musl
-// accessor. macOS spells it `__error` and Windows `_errno`, and a declaration of
-// the wrong accessor fails to link even when the program never calls it, so a
-// portable version needs one module per C library rather than three
-// declarations in one (BACKLOG item 41). The module's other symbols are the
-// plain libc names `memcpy` and `strerror`, which a user binding may also
-// declare, so the requirement is recorded from the import.
+// module reads and writes the C error slot through the `cErrno()`/`cSetErrno()`
+// builtins, which bind the accessor the C library names (`__errno_location` on
+// glibc and musl, `__error` on macOS, `_errno` on the UCRT), and declares
+// `strerror`, which every one of them spells the same way. A hosted image of
+// any of the three therefore carries it; WebAssembly and a freestanding image
+// have no C library to ask.
 std::string clibSupportError(const Target& target, LinkMode mode) {
   if (isWasmTarget(target)) {
     return "std.clib is unavailable on WebAssembly; it reads the host C library";
   }
   if (mode != LinkMode::Hosted) {
     return "std.clib requires a hosted binary; add '--mode hosted'";
-  }
-  if (target.os == Os::MacOs) {
-    return "std.clib is a Linux binding; macOS spells the errno accessor "
-           "'__error' (BACKLOG item 41)";
-  }
-  if (target.os == Os::Windows) {
-    return "std.clib is a Linux binding; Windows spells the errno accessor "
-           "'_errno' (BACKLOG item 41)";
   }
   return {};
 }

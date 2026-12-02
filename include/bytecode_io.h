@@ -113,11 +113,12 @@ constexpr std::uint32_t kOskcNeedsSkia = 1u << 1;
 // cannot be recovered later (its symbols are the plain libc names `socket`,
 // `send`, ... which a user binding may also declare), so it is recorded here.
 constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
-// A program that imports `std.clib`. It reads the C error slot through
-// `__errno_location`, so like the socket binding it can only be a hosted image,
-// and its symbols (`memcpy`, `strerror`) are plain libc names a user binding may
-// also declare. The accessor is Linux-only, so a macOS or Windows image is
-// refused by name rather than by whichever symbol the lowerer reaches first.
+// A program that imports `std.clib`. It reaches the C error slot through the
+// `cErrno()`/`cSetErrno()` builtins and declares `strerror`, so like the socket
+// binding it can only be a hosted image; the module name cannot be recovered
+// later (its symbol is the plain libc name `strerror`, which a user binding may
+// also declare). A freestanding or WebAssembly image is refused by name rather
+// than by whichever symbol the lowerer reaches first.
 constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
 
 // The ABI capability bits, so the file states what it needs without depending

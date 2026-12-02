@@ -2128,6 +2128,24 @@ binary prints byte for byte what the VM prints).
       `include/ffi_types.h`. `tests/native_build_extern_callback_pool.oskl`
       registers twelve callbacks, asserts they occupy at most two pages, and invokes
       the first and last after both pages have been made executable.
+- **7f.17** (done) — `std.clib` on macOS and Windows, through the
+      `cErrno()`/`cSetErrno()` builtins. 7f.12 recorded the module as a host
+      requirement *because* the accessor is a per-C-library spelling and an
+      unused `extern "C"` declaration is still a relocation, so the module
+      declared `__errno_location` and refused macOS and Windows by name. The
+      accessor is now the compiler's job: the two builtins read and write the
+      per-thread error slot, and each backend binds the name the target's C
+      library uses -- `__errno_location` on glibc and musl, `__error` on macOS,
+      `_errno` on the UCRT -- with the same OS switch the hosted link already
+      carries. `std/clib.oskl` is a thin wrapper (`_cErrno()`/`_cSetErrno()`
+      captured at load, so a program-level global of the same name cannot
+      shadow the builtin inside the module), the `buffer(4)`/`memcpy`
+      marshalling is gone, and the Linux-only refusals in `clibSupportError`
+      are gone with it; freestanding and WebAssembly still refuse, because
+      there is no C library to ask. `oskel.build_clib_hosted` moved outside the
+      x86-64 guard so the macOS image runs there too (an arm64 host links it
+      and skips the run), and the fixture now uses `fopen`/`strlen`, which
+      every hosted destination exports, instead of the POSIX `open`/`close`.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
