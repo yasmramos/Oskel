@@ -2474,6 +2474,16 @@ Still open, and each reported rather than mis-compiled:
   reports 0). `tests/native_build_wasm_memsize.oskl` pins the type, the
   non-negative value and the zero-argument arity through `pcall`;
   `tests/native_build_wasm_memsize_host.oskl` pins the positive Node value.
+- The runtime errors `pcall` makes observable are assembled at run time from
+  `concat`, `fmtInt` and `typeName`, so they carry the VM's detail: a math
+  argument of the wrong type reports `sin() expects a number argument, got
+  'string'` (and the same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`,
+  `cos`, `tan`, `log` and `exp`), an out-of-range array index reports
+  `array index <index> out of range (length <length>)`, and an unknown class
+  field reports `class '<Type>' has no field '<name>'`.
+  `tests/native_build_wasm_errors.oskl` pins the three families on the Node
+  and WASI hosts. A message that still uses a fixed sentence is the remaining
+  per-message parity gap.
 - The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely

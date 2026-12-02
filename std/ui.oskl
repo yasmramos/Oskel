@@ -736,18 +736,28 @@ class Scroll extends Component {
   }
 }
 
-// A bitmap loaded from `source` by the renderer, scaled to `width` by
-// `height`. The widget itself only carries the path and the box, so it stays
-// on the portable surface and a headless test can inspect the command.
+// A bitmap loaded from `source` by the renderer and drawn into a `width` by
+// `height` box. The widget itself only carries the path, the box and the fit
+// mode, so it stays on the portable surface and a headless test can inspect the
+// command.
 class Image extends Component {
   source: string;
   width: int;
   height: int;
+  fit: string = "fill";
 
   fn init(source: string, width: int, height: int) {
     self.source = source;
     self.width = width;
     self.height = height;
+  }
+
+  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
+  // source aspect ratio and centers it; `"cover"` fills the box and clips the
+  // overflow. An unknown mode behaves like `"fill"`.
+  fn withFit(fit: string) {
+    self.fit = fit;
+    return self;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -760,7 +770,8 @@ class Image extends Component {
   }
 
   fn collect(out: array) {
-    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
+          _imageFitCode(self.fit));
   }
 
   fn hitTest(x: int, y: int) {
@@ -2104,6 +2115,41 @@ fn _scrollAncestor(node, target) {
     }
   }
   return nil;
+}
+
+fn _imageFitCode(fit: string): int {
+  if (fit == "contain") {
+    return 1;
+  }
+  if (fit == "cover") {
+    return 2;
+  }
+  return 0;
+}
+
+// Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
+// `"contain"` fits the whole image and centers it; `"cover"` fills the box and
+// overflows, so the renderer clips it. Any other mode returns the box.
+fn imageRect(x: int, y: int, w: int, h: int,
+             naturalWidth: int, naturalHeight: int, fit: string): array {
+  if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
+      naturalWidth <= 0 || naturalHeight <= 0) {
+    return [x, y, w, h];
+  }
+  let scaleX = float(w) / float(naturalWidth);
+  let scaleY = float(h) / float(naturalHeight);
+  var scale = scaleX;
+  if (fit == "contain") {
+    if (scaleY < scaleX) {
+      scale = scaleY;
+    }
+  } else if (scaleY > scaleX) {
+    scale = scaleY;
+  }
+  let fittedWidth = int(float(naturalWidth) * scale + 0.5);
+  let fittedHeight = int(float(naturalHeight) * scale + 0.5);
+  return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
+          fittedWidth, fittedHeight];
 }
 
 fn _push(out, kind, x, y, w, h, color, content, size) {

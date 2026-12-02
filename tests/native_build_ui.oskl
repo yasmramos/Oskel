@@ -1068,5 +1068,43 @@ assertEq(imageCommands[1].kind, "image");
 assertEq(imageCommands[1].text, "logo.png");
 assertEq(imageCommands[1].w, 20);
 assertEq(imageCommands[1].h, 10);
+assertEq(imageCommands[1].size, 0);
+
+// `withFit` travels in the command's size slot: 1 is contain, 2 is cover.
+let contained = ui.Image("logo.png", 20, 10).withFit("contain");
+let containedRoot = ui.Window("Image", 40, 20, contained);
+ui.layout(containedRoot, 40, 20);
+let containedCommands = ui.commands(containedRoot);
+assertEq(containedCommands[1].size, 1);
+
+let covered = ui.Image("logo.png", 20, 10).withFit("cover");
+let coveredRoot = ui.Window("Image", 40, 20, covered);
+ui.layout(coveredRoot, 40, 20);
+let coveredCommands = ui.commands(coveredRoot);
+assertEq(coveredCommands[1].size, 2);
+
+// The fitted rectangle preserves the source ratio and centers the result.
+let containedRect = ui.imageRect(0, 0, 20, 10, 40, 40, "contain");
+assertEq(containedRect[0], 5);
+assertEq(containedRect[1], 0);
+assertEq(containedRect[2], 10);
+assertEq(containedRect[3], 10);
+
+// Cover fills the box on both axes; the renderer clips the overflow.
+let coveredRect = ui.imageRect(0, 0, 20, 10, 40, 40, "cover");
+assertEq(coveredRect[0], 0);
+assertEq(coveredRect[1], -5);
+assertEq(coveredRect[2], 20);
+assertEq(coveredRect[3], 20);
+
+// Fill and an unknown mode keep the box; a source without dimensions cannot
+// be fitted and also keeps the box.
+let filledRect = ui.imageRect(0, 0, 20, 10, 40, 40, "fill");
+assertEq(filledRect[2], 20);
+assertEq(filledRect[3], 10);
+let unknownRect = ui.imageRect(0, 0, 20, 10, 40, 40, "stretch");
+assertEq(unknownRect[2], 20);
+let emptySource = ui.imageRect(0, 0, 20, 10, 0, 0, "contain");
+assertEq(emptySource[2], 20);
 
 print("ui ok");

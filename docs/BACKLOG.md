@@ -237,16 +237,17 @@ a section is a closed item.
       `hosts/wasm/wasi.mjs` maps the streams and clocks onto
       `wasi_snapshot_preview1`. `oskel.build_wasm_wasi_host` and
       `oskel.build_wasm_pcall_wasi` run the same fixtures through the adapter.
-    - `pcall` makes the shorter WASM runtime messages observable. A math
-      argument of the wrong type reports `unsupported operand types for`
-      instead of the VM's `sin() expects a number argument, got 'string'`, and
-      an out-of-range array index omits the index and length. The fixtures
-      assert `.ok` or the messages that already match; per-message parity is
-      open. An unknown class field is the same shape: the module still reports
-      the fixed `class instance has no such field` where the VM (and, since the
-      parity sweep, the AOT backend) words `class '<Type>' has no field
-      '<name>'`; the WASM backend has no run-time message builder yet, so the
-      fix is the builder, not one more blob.
+    - `pcall` makes the WASM runtime messages observable. The three families
+      that used to be shorter now match the VM: a math argument of the wrong
+      type reports `sin() expects a number argument, got 'string'` (and the
+      same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`, `cos`, `tan`,
+      `log` and `exp`), an out-of-range array index reports
+      `array index <index> out of range (length <length>)`, and an unknown
+      class field reports `class '<Type>' has no field '<name>'`. The messages
+      are built at run time from `concat`, `fmtInt` and `typeName`, and
+      `tests/native_build_wasm_errors.oskl` pins them on the Node and WASI
+      hosts. A message that still uses a fixed sentence is the remaining
+      per-message parity gap.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -270,6 +271,7 @@ a section is a closed item.
     `tests/native_build_wasm_range_methods.oskl`,
     `tests/native_build_wasm_pointers.oskl`,
     `tests/native_build_wasm_math_builtins.oskl`,
+    `tests/native_build_wasm_errors.oskl`,
     `tests/native_build_wasm_pcall.oskl` and
     `tests/native_build_double_format.oskl` pin the supported surface against
     the VM byte for byte.
@@ -897,8 +899,9 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); still pending are aspect-ratio image fitting and a
-   dirty-region redraw. See `docs/sdl.md` and `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
+   and a dirty-region redraw is still pending. See `docs/sdl.md` and
+   `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a

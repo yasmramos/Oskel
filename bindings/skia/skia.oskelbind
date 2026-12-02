@@ -85,4 +85,6 @@ class Surface {
 class Image {
   cpp "SkImage"
   release "unref"
+  method width(): int const
+  method height(): int const
 }
