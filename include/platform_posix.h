@@ -41,5 +41,9 @@ class PlatformPosix final : public Platform {
 
   void* lookupSymbol(const char* name) override;
 
+  void* openLibrary(const char* path) override;
+  void* lookupInLibrary(void* handle, const char* name) override;
+  const char* libraryError() override;
+
   std::uint64_t physicalMemory() const override;
 };

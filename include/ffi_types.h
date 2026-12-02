@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -56,6 +57,12 @@ enum class ReturnClass {
 // keeping the template at a few thousand instantiations.
 constexpr std::size_t kMaxExternArgs = 8;
 
+// Callback stubs are pooled: one executable page holds this many fixed slots.
+// A slot is large enough for the largest generated closure stub, and the page
+// is made writable only while a slot is filled, then executable again.
+constexpr std::size_t kCallbackStubSlotSize = 512;
+constexpr std::size_t kCallbackStubsPerPage = 4096 / kCallbackStubSlotSize;
+
 // Whether a `struct` may cross the C boundary by value. System V passes a
 // struct of up to 16 bytes in registers as up to two eightbytes; Microsoft x64
 // passes a 1/2/4/8-byte aggregate in one integer register and every other size
@@ -108,11 +115,12 @@ constexpr bool kCVariadicSupported = OSKEL_FFI_VARIADIC != 0;
 constexpr bool kMemoryStructsSupported = OSKEL_FFI_MEMORY_STRUCTS != 0;
 
 // Whether a `fn(...): R` callback may cross the boundary. The development
-// engine builds a closure stub that re-enters the VM; it is emitted for the
-// System V x86-64 ABI, which is also the only ABI the hosted backend lowers a
-// callback for. Windows and the arm64 development engine reject it.
+// engine builds a closure stub that re-enters the VM, and the hosted backend
+// emits a matching body; both follow the host ABI, so the declaration is
+// available on every x86-64 host (System V and Microsoft x64). The arm64
+// development engine still rejects it.
 #ifndef OSKEL_FFI_CALLBACKS
-#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_WIN32)
+#if defined(__x86_64__) || defined(_M_X64)
 #define OSKEL_FFI_CALLBACKS 1
 #else
 #define OSKEL_FFI_CALLBACKS 0
@@ -143,7 +151,7 @@ inline constexpr AbiCapabilities kFullAbiCapabilities{true, true, true, true};
 // area and comes back through an `sret` pointer, and a register-class struct
 // goes through the eightbyte buffers. Its thunks follow the target's C ABI:
 // System V on Linux and macOS, Microsoft x64 on Windows (scalar/pointer
-// classes, a C variadic and a by-value struct; a callback is rejected there).
+// classes, a C variadic, a by-value struct and a callback).
 //
 // A C variadic is lowered too (PHASE 7f.5, 7f.10): the thunk walks the tail at
 // run time, promotes each value by its tag, continues the target's register
@@ -176,11 +184,11 @@ inline constexpr AbiCapabilities capabilitiesForAbi(FfiAbi abi) {
     case FfiAbi::SysVX86_64:
       return kFullAbiCapabilities;
     case FfiAbi::Win64:
-      // Scalars, pointers, a C variadic and a by-value struct (1/2/4/8 bytes in
+      // Scalars, pointers, a C variadic, a by-value struct (1/2/4/8 bytes in
       // one GPR, every other size through a caller-owned copy and an `sret`
-      // return). A callback is still rejected by the Microsoft x64 thunk.
+      // return) and a callback (PHASE 7f.14).
       return AbiCapabilities{/*structByValue=*/true, /*memoryStructs=*/true,
-                             /*variadic=*/true, /*callbacks=*/false};
+                             /*variadic=*/true, /*callbacks=*/true};
     case FfiAbi::Aapcs64:
     case FfiAbi::Wasm:
       return AbiCapabilities{/*structByValue=*/false, /*memoryStructs=*/false,
@@ -451,8 +459,8 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
       return "a callback cannot be a return type";
     }
     if (!caps.callbacks) {
-      return "a callback cannot cross the C boundary on this target: it needs the System V AMD64 "
-             "x86-64 FFI trampoline, which this build does not have";
+      return "a callback cannot cross the C boundary on this target: it needs the x86-64 FFI "
+             "trampoline, which this build does not have";
     }
     auto checkCallbackParam = [&](const TypeSpec& param, const std::string& name) -> std::string {
       if (param.isCallback) {
@@ -467,12 +475,12 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
           if (!caps.memoryStructs) {
             return "a callback parameter struct of " + std::to_string(layout.size) +
                    " bytes is class MEMORY (> 16 bytes: passed on the stack), which this build "
-                   "does not support: it needs the System V AMD64 x86-64 FFI trampoline, which "
-                   "this build does not have";
+                   "does not support: it needs the x86-64 FFI trampoline, which this build does "
+                   "not have";
           }
         } else if (!caps.structByValue) {
           return "a callback cannot take a struct by value on this target: the marshalling "
-                 "implements the System V AMD64 ABI only";
+                 "does not implement the host x86-64 ABI";
         }
         return "";
       }
@@ -507,12 +515,12 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
         if (!caps.memoryStructs) {
           return "a callback returning a struct of " + std::to_string(layout.size) +
                  " bytes is class MEMORY (> 16 bytes: passed on the stack, returned through a "
-                 "hidden pointer), which this build does not support: it needs the System V AMD64 "
-                 "x86-64 FFI trampoline, which this build does not have";
+                 "hidden pointer), which this build does not support: it needs the x86-64 FFI "
+                 "trampoline, which this build does not have";
         }
       } else if (!caps.structByValue) {
         return "a callback cannot return a struct by value on this target: the marshalling "
-               "implements the System V AMD64 ABI only";
+               "does not implement the host x86-64 ABI";
       }
       return "";
     }
@@ -685,6 +693,127 @@ inline std::string validateSignature(const std::vector<TypeSpec>& params,
            " register-sized values (a struct counts one per 8 bytes)";
   }
   return validateTypeSpec(returnType, /*isReturn=*/true, caps);
+}
+
+// A C prototype spelled as text, which is what `cfn()` takes at run time
+// (`"double(double,double)"`) instead of an `extern "C"` declaration the
+// compiler can read. It resolves to the same `TypeSpec` vector a declaration
+// produces, so a dynamically bound function is validated and marshalled by
+// exactly the code a static one is: `parseSignature` builds the shape and the
+// caller hands it to `validateSignature` before the address is bound.
+//
+// The grammar is the scalar vocabulary and nothing else:
+//
+//   signature := [type] '(' [params] ')'
+//   params    := type (',' type)* [',' '...'] | '...' | 'void'
+//
+// A signature with no return type (`"(int)"`) returns nothing, which is the
+// convenient spelling for a C `void` function. `"int(void)"` is C's "no
+// parameters". A struct or a callback needs a declaration the compiler can
+// resolve, so it is rejected here with a message that says so: there is no
+// layout to build from a bare name.
+struct DynamicSignature {
+  std::vector<TypeSpec> params;
+  TypeSpec returnType;
+  bool variadic = false;
+};
+
+inline std::string trimSignatureSpace(const std::string& text) {
+  std::size_t first = 0;
+  while (first < text.size() && std::isspace(static_cast<unsigned char>(text[first]))) ++first;
+  std::size_t last = text.size();
+  while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) --last;
+  return text.substr(first, last - first);
+}
+
+// Parses `text` into `out`. Returns false and fills `error` (a phrase that
+// follows "the signature is not valid: ") when the text is malformed or names a
+// type the FFI scalar vocabulary does not have. The signature is *not* checked
+// against the build's ABI here; `validateSignature` does that, so a caller can
+// report a shape the target cannot marshal separately from a typo.
+inline bool parseSignature(const std::string& text, DynamicSignature& out, std::string& error) {
+  out = DynamicSignature{};
+  error.clear();
+  const std::string signature = trimSignatureSpace(text);
+  if (signature.empty()) {
+    error = "the signature is empty";
+    return false;
+  }
+  const std::size_t open = signature.find('(');
+  if (open == std::string::npos) {
+    error = "a C prototype looks like \"double(double,double)\"; there is no '(' in '" + signature +
+            "'";
+    return false;
+  }
+  if (signature.back() != ')') {
+    error = "'" + signature + "' does not end with ')'";
+    return false;
+  }
+  if (signature.find('(', open + 1) != std::string::npos ||
+      signature.find(')', open) != signature.size() - 1) {
+    error =
+        "a nested '(' or ')' is not part of a dynamic signature; a callback needs an "
+        "extern \"C\" declaration";
+    return false;
+  }
+
+  auto scalarSpec = [](const std::string& name) {
+    TypeSpec spec;
+    spec.scalarType = name;
+    return spec;
+  };
+  auto checkName = [&](const std::string& name, bool isReturn, const std::string& what) {
+    ParamClass paramClass = ParamClass::Int;
+    ReturnClass returnClass = ReturnClass::Int;
+    const bool known =
+        isReturn ? classifyReturn(name, returnClass) : classifyParam(name, paramClass);
+    if (known) return true;
+    error = what + " '" + name +
+            "' is not an FFI scalar (int, int8/16/32/64, uint, uint8/16/32/64, size_t, bool, "
+            "float, double, ptr, cstring, string); a struct or callback needs an extern \"C\" "
+            "declaration";
+    return false;
+  };
+
+  // No return type before the '(' means the function returns nothing.
+  const std::string returnName = trimSignatureSpace(signature.substr(0, open));
+  if (returnName.empty()) {
+    out.returnType = scalarSpec("void");
+  } else {
+    if (!checkName(returnName, /*isReturn=*/true, "return type")) return false;
+    out.returnType = scalarSpec(returnName);
+  }
+
+  const std::string body = signature.substr(open + 1, signature.size() - open - 2);
+  const std::string params = trimSignatureSpace(body);
+  if (params.empty()) return true;
+  // C's `f(void)` is a function that takes no arguments.
+  if (params == "void") return true;
+
+  std::size_t start = 0;
+  std::size_t index = 0;
+  for (;;) {
+    const std::size_t comma = params.find(',', start);
+    const std::string token = trimSignatureSpace(
+        params.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+    ++index;
+    if (token.empty()) {
+      error = "parameter " + std::to_string(index) + " is empty";
+      return false;
+    }
+    if (token == "...") {
+      if (comma != std::string::npos) {
+        error = "'...' must be the last parameter";
+        return false;
+      }
+      out.variadic = true;
+      return true;
+    }
+    if (!checkName(token, /*isReturn=*/false, "parameter type")) return false;
+    out.params.push_back(scalarSpec(token));
+    if (comma == std::string::npos) return true;
+    start = comma + 1;
+  }
 }
 
 }  // namespace ffi

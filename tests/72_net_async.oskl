@@ -1,0 +1,59 @@
+// PHASE 11.2.6d: asynchronous socket reads.
+//
+// The fixture uses one loopback listener and one client in the same process, so
+// it needs no external server and no thread. The first read waits on a socket
+// with no data and times out; then a spawned sender writes the reply in two
+// pieces, and `recvExact` waits for each piece. The output is only the final
+// line: descriptors, ports and wake-up counts differ per run and per engine.
+
+import std.internal.net as net;
+import std.internal.net_async as async_net;
+
+async fn sendLater(fd: int): void {
+  await sleep(20);
+  net.sendAll(fd, "he");
+  await sleep(10);
+  net.sendAll(fd, "llo");
+}
+
+async fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+  let client = net.tcpSocket();
+  assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  // Nothing has been written yet, so the read parks on the descriptor and the
+  // timer, then reports the timeout without consuming a byte.
+  let started = clock();
+  let timeout = await async_net.recvSome(client, 5, 20);
+  let elapsed = int((clock() - started) * 1000);
+  assertEq(timeout.ok, false);
+  assertEq(timeout.error, "timeout");
+  assertEq(timeout.data, "");
+  assert(elapsed >= 15, "recvSome timed out after " + str(elapsed) + "ms");
+
+  let sender = spawn sendLater(peer);
+  let got = await async_net.recvExact(client, 5, 1000);
+  assertEq(got.ok, true);
+  assertEq(got.data, "hello");
+  await sender;
+
+  // EOF is a closed result, not a partial read.
+  net.closeSocket(peer);
+  let eof = await async_net.recvSome(client, 5, 1000);
+  assertEq(eof.ok, false);
+  assertEq(eof.error, "closed");
+  assertEq(eof.data, "");
+
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+  print("net async ok");
+}
+
+if (platform() == "windows") {
+  print("net async skipped: the POSIX binding is not available on Windows");
+} else {
+  main();
+}

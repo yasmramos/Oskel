@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A runtime error message is part of the observable behaviour: a program that
 // reports a failure through `pcall` reads `error.message`, so the VM and a
 // native binary must word it the same way. The type, member, index and
@@ -6,7 +5,7 @@
 // are compared exactly; the arithmetic/bitwise operand tail still keeps only
 // the fixed prefix (BACKLOG §6 item 25).
 
-fn message(f) {
+fn message(f: function): string {
   let result = pcall(f);
   if (result.ok) {
     return "<no error>";
@@ -14,12 +13,12 @@ fn message(f) {
   return result.error.message;
 }
 
-fn expectExact(f, expected) {
+fn expectExact(f: function, expected: string): void {
   let actual = message(f);
   assertEq(actual, expected);
 }
 
-fn expectPrefix(f, prefix) {
+fn expectPrefix(f: function, prefix: string): void {
   let actual = message(f);
   assert(actual.startsWith(prefix), "expected prefix '" + prefix + "', got '" + actual + "'");
 }

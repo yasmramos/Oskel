@@ -88,6 +88,69 @@ static bool protoReleasesArena(const Bytecode& fn) {
   return true;
 }
 
+// A `CALL` whose callee is a top-level function of this chunk can skip
+// `oskel_call`: the global holds a closure the chunk itself built, exactly
+// once, so the target proto is known at compile time. The test is the same
+// backward walk `protoReleasesArena` uses, plus a count of the `SETGLOBAL`
+// writes across every proto -- a name assigned twice may hold something else
+// when the call runs, and then the generic path must dispatch.
+std::unordered_map<std::string, const Bytecode*> singleAssignmentFunctions(
+    const Bytecode& chunk, const std::vector<const Bytecode*>& protos,
+    std::unordered_map<std::string, int>& writeCount) {
+  std::unordered_map<std::string, const Bytecode*> functions;
+  for (const Bytecode* p : protos) {
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& ins = p->code[i];
+      if (ins.op != OpCode::SETGLOBAL || ins.b < 0 ||
+          static_cast<std::size_t>(ins.b) >= p->constants.size()) {
+        continue;
+      }
+      const Value& name = p->constants[static_cast<std::size_t>(ins.b)];
+      if (!name.isStr()) continue;
+      ++writeCount[name.asStr()];
+      if (p != &chunk) continue;
+      for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+        const Instruction& writer = p->code[j];
+        if (!writesRegister(writer, ins.a)) continue;
+        if (writer.op == OpCode::CLOSURE && writer.b >= 0 &&
+            static_cast<std::size_t>(writer.b) < p->children.size()) {
+          functions[name.asStr()] = p->children[static_cast<std::size_t>(writer.b)].get();
+        }
+        break;
+      }
+    }
+  }
+  return functions;
+}
+
+// The `CALL` sites of one proto that can go straight to a known entry.
+std::vector<const Bytecode*> directCalls(
+    const Bytecode& fn, const std::unordered_map<std::string, const Bytecode*>& functions,
+    const std::unordered_map<std::string, int>& writeCount) {
+  std::vector<const Bytecode*> direct(fn.code.size() + 1, nullptr);
+  for (std::size_t i = 0; i < fn.code.size(); ++i) {
+    const Instruction& ins = fn.code[i];
+    if (ins.op != OpCode::CALL) continue;
+    for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+      const Instruction& writer = fn.code[j];
+      if (!writesRegister(writer, ins.a)) continue;
+      if (writer.op == OpCode::GETGLOBAL && writer.b >= 0 &&
+          static_cast<std::size_t>(writer.b) < fn.constants.size()) {
+        const Value& name = fn.constants[static_cast<std::size_t>(writer.b)];
+        if (name.isStr()) {
+          const auto it = functions.find(name.asStr());
+          const auto writes = writeCount.find(name.asStr());
+          if (it != functions.end() && writes != writeCount.end() && writes->second == 1) {
+            direct[i] = it->second;
+          }
+        }
+      }
+      break;
+    }
+  }
+  return direct;
+}
+
 // The shared bound-method fusion analysis; `include/native/lower.h` documents
 // the contract. `lowerInstruction` parks the receiver in R[a] instead of
 // building a closure and hands it to `oskel_bound_call`.
@@ -232,15 +295,29 @@ constexpr std::int64_t arenaMarkOffset(int numRegisters, int numLocals) {
   return -16LL * (numRegisters + numLocals + 2);
 }
 
+// The two frame slots that hold rbx/r12 for a proto whose body promotes a loop
+// (PHASE 14.2). They sit past the closure and arena-mark slots, so adding them
+// never moves an existing one; the root chunk does not use them because its
+// prologue already pushes both registers.
+constexpr std::int64_t promotedSaveOffset(int numRegisters, int numLocals, bool hasMark,
+                                          int which) {
+  return -16LL * (numRegisters + numLocals + (hasMark ? 3 : 2) + which);
+}
+
 // `markOffset` is the arena-mark slot of the frame, or 0 when the proto cannot
-// hand the arena back.
+// hand the arena back. `savesLoopRegs` reserves and fills the two slots above.
 void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
-                          std::int64_t markOffset = 0) {
+                          std::int64_t markOffset = 0, bool savesLoopRegs = false) {
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(
-                                  fileRegisters, fileLocals + (markOffset != 0 ? 2 : 1))));
+  const int slots = fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
+  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
   if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);
+  if (savesLoopRegs) {
+    const bool hasMark = markOffset != 0;
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0), X64Reg::Rbx);
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1), X64Reg::R12);
+  }
 }
 
 // Restores the arena cursor to the mark when the frame's result is not an
@@ -248,7 +325,15 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
 // double), so one unsigned compare covers them; a string, array, map, closure,
 // range, error or pointer result leaves the arena alone, because rewinding
 // would free the value being returned.
-void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0) {
+void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegisters = 0,
+                          int fileLocals = 0, bool restoresLoopRegs = false) {
+  if (restoresLoopRegs) {
+    const bool hasMark = markOffset != 0;
+    cg.movFromMem(X64Reg::Rbx, kFileBase,
+                  promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0));
+    cg.movFromMem(X64Reg::R12, kFileBase,
+                  promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1));
+  }
   if (markOffset != 0) {
     CodeGen::Label keep = cg.newLabel();
     cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Double));
@@ -289,23 +374,20 @@ void storeValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
 
 // Loads a 64-bit immediate into a register slot as an integer value.
 void loadIntImmediate(CodeGen& cg, int index, std::int64_t value) {
-  cg.movImmToMem(kFileBase, slotOffset(index),
-                 static_cast<std::int64_t>(AotTag::Int));
+  cg.movImmToMem(kFileBase, slotOffset(index), static_cast<std::int64_t>(AotTag::Int));
   cg.movImm(kTmpTag, value);
   cg.movToMem(kFileBase, slotOffset(index) + 8, kTmpTag);
 }
 
 // Loads a boolean immediate into a register slot.
 void loadBoolImmediate(CodeGen& cg, int index, bool value) {
-  cg.movImmToMem(kFileBase, slotOffset(index),
-                 static_cast<std::int64_t>(AotTag::Bool));
+  cg.movImmToMem(kFileBase, slotOffset(index), static_cast<std::int64_t>(AotTag::Bool));
   cg.movImmToMem(kFileBase, slotOffset(index) + 8, value ? 1 : 0);
 }
 
 // Loads nil into a register slot.
 void loadNilImmediate(CodeGen& cg, int index) {
-  cg.movImmToMem(kFileBase, slotOffset(index),
-                 static_cast<std::int64_t>(AotTag::Nil));
+  cg.movImmToMem(kFileBase, slotOffset(index), static_cast<std::int64_t>(AotTag::Nil));
   cg.movImmToMem(kFileBase, slotOffset(index) + 8, 0);
 }
 
@@ -330,8 +412,8 @@ void loadStringImmediate(CodeGen& cg, int index, CodeGen::Label dataLabel) {
 // Emits a call to a runtime helper that takes two `AotValue`s (rdi:rsi,
 // rdx:rcx) plus a 64-bit selector in r8, and stores the returned `AotValue`
 // (rax:rdx) in register `dst`.
-void callBinaryWithSelector(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs,
-                            int dst, std::int64_t selector) {
+void callBinaryWithSelector(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
+                            std::int64_t selector) {
   loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
   loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
   cg.movImm(X64Reg::R8, selector);
@@ -409,8 +491,8 @@ void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int ds
 // (7c.2c/7c.3). Every other opcode raises a `LoweringError`
 // instead of emitting wrong code.
 [[noreturn]] void unsupported(const char* opName, const char* phase) {
-  throw LoweringError(std::string("lowering: opcode '") + opName +
-                      "' needs runtime support (" + phase + ")");
+  throw LoweringError(std::string("lowering: opcode '") + opName + "' needs runtime support (" +
+                      phase + ")");
 }
 
 // Emits a call to a runtime helper that takes one `AotValue` (in rdi:rsi) and
@@ -441,8 +523,7 @@ CodeGen::Label jumpTarget(const Instruction& instr, const Bytecode& proto,
                           const std::vector<CodeGen::Label>& labels) {
   if (instr.jump < 0 || static_cast<std::size_t>(instr.jump) > proto.code.size()) {
     throw LoweringError("lowering: jump target " + std::to_string(instr.jump) +
-                        " is outside the code (size " +
-                        std::to_string(proto.code.size()) + ")");
+                        " is outside the code (size " + std::to_string(proto.code.size()) + ")");
   }
   return labels[static_cast<std::size_t>(instr.jump)];
 }
@@ -503,6 +584,7 @@ struct GlobalSlots {
 // would have to be reserved across every helper. The name cannot collide with a
 // program's, because the lexer rejects `$` in an identifier.
 constexpr const char* kAotRandomStateGlobal = "$randomState";
+constexpr const char* kAotMutexTableGlobal = "$mutexTable";
 // The hidden global that points at the shared block holding the arena cursor and
 // end across a C callback. A C caller expects r13/r14/r15 preserved, but those
 // are the Oskel arena/global state, so the callback body parks them here while
@@ -516,6 +598,7 @@ constexpr const char* kAotCallbackStateGlobal = "$callbackState";
 // only when the program calls `pcall`, so a program that does not keeps its
 // image byte for byte.
 constexpr const char* kAotPcallHandlerGlobal = "$pcallHandler";
+constexpr const char* kAotPcallKeyGlobal = "$pcallKey";
 
 // The names of the two hidden globals the `clock()` and `args()` builtins read
 // (BACKLOG §6 item 25). Both hold a value the chunk can only obtain at entry and
@@ -569,14 +652,16 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
   // loads them into the return registers (or the hidden `sret` buffer).
   auto callbackIndex = [&](const ffi::TypeSpec& spec) -> int {
     AotCallbackSignature signature;
+    signature.win64 = win64;
     if (spec.callbackReturnsStruct) {
       std::string reason;
-      if (!ffi::buildStructLayout(spec.callbackReturnFields,
-                                  signature.returnStruct.layout, reason)) {
+      if (!ffi::buildStructLayout(spec.callbackReturnFields, signature.returnStruct.layout,
+                                  reason)) {
         throw LoweringError("lowering: " + reason);
       }
       signature.returnsStruct = true;
-      signature.returnMemory = signature.returnStruct.layout.isMemory;
+      signature.returnMemory = win64 ? !ffi::win64StructInRegister(signature.returnStruct.layout)
+                                     : signature.returnStruct.layout.isMemory;
       signature.returns = ffi::ReturnClass::Struct;
       for (std::size_t f = 0; f < signature.returnStruct.layout.fields.size(); ++f) {
         signature.returnStruct.fieldNameLabels.push_back(cg.newLabel());
@@ -591,10 +676,13 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
                             "' cannot cross the C boundary");
       }
     }
-    // A class-MEMORY return takes `rdi` for the hidden `sret` pointer, so the
-    // first declared parameter starts in the next integer register.
+    // System V keeps independent GPR/SSE counters and uses rdi for a class-
+    // MEMORY return; Win64 assigns registers by argument position and uses rcx
+    // for every struct return it cannot fit in one register. In both ABIs a
+    // hidden `sret` pointer consumes the first position.
     int gpr = signature.returnMemory ? 1 : 0;
     int sse = 0;
+    int position = signature.returnMemory ? 1 : 0;
     std::int64_t stack = 0;
     std::int64_t nextStructBuf = 0;
     signature.arity = spec.callbackParamSpecs.empty() ? spec.callbackParams.size()
@@ -621,6 +709,36 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
         for (std::size_t f = 0; f < layout.fields.size(); ++f) {
           entry.fieldNameLabels.push_back(cg.newLabel());
+        }
+        if (win64) {
+          AotCallbackParam param;
+          param.cls = ffi::ParamClass::Int;
+          param.type = "int64";
+          param.argIndex = static_cast<int>(i);
+          param.structIndex = index;
+          param.eightbyte = 0;
+          if (ffi::win64StructInRegister(layout)) {
+            if (position < 4) {
+              param.gpr = position;
+            } else {
+              param.stackOffset = stack;
+              stack += 8;
+            }
+          } else {
+            // Every other size is passed by reference.
+            param.memory = true;
+            param.win64ByRef = true;
+            if (position < 4) {
+              param.gpr = position;
+            } else {
+              param.stackOffset = stack;
+              stack += 8;
+            }
+          }
+          ++position;
+          signature.params.push_back(std::move(param));
+          signature.structs.push_back(std::move(entry));
+          continue;
         }
         int needGpr = 0;
         int needSse = 0;
@@ -670,7 +788,20 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       param.cls = cls;
       param.type = type;
       param.argIndex = static_cast<int>(i);
-      if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
+      const bool floating = cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double;
+      if (win64) {
+        if (position < 4) {
+          if (floating) {
+            param.sse = position;
+          } else {
+            param.gpr = position;
+          }
+        } else {
+          param.stackOffset = stack;
+          stack += 8;
+        }
+        ++position;
+      } else if (floating) {
         if (sse < 8) {
           param.sse = sse++;
         } else {
@@ -695,6 +826,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       return true;
     };
     for (std::size_t i = 0; i < callbacks.size(); ++i) {
+      if (callbacks[i].win64 != signature.win64) continue;
       if (callbacks[i].returnsStruct != signature.returnsStruct) continue;
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
@@ -718,7 +850,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         const AotCallbackParam& b = signature.params[k];
         if (a.cls != b.cls || a.type != b.type || a.argIndex != b.argIndex ||
             a.eightbyte != b.eightbyte || a.structIndex != b.structIndex || a.memory != b.memory ||
-            a.gpr != b.gpr || a.sse != b.sse || a.stackOffset != b.stackOffset) {
+            a.win64ByRef != b.win64ByRef || a.gpr != b.gpr || a.sse != b.sse ||
+            a.stackOffset != b.stackOffset) {
           same = false;
           break;
         }
@@ -752,7 +885,9 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         }
       }
       const int win64Shift = win64ReturnByRef ? 1 : 0;
-      int gpr = returnMemory ? 1 : 0;  // the integer argument registers
+      // A hidden `sret` pointer consumes the first integer register in both
+      // ABIs: rdi on System V, rcx on Win64.
+      int gpr = (returnMemory || win64ReturnByRef) ? 1 : 0;
       int sse = 0;                     // the SSE argument registers
       int nextBufSlot = 0;             // register-class struct staging buffers
       std::int64_t nextBufOffset = 0;  // Win64 struct staging buffers
@@ -776,15 +911,11 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       for (int arg = 0; arg < argCount; ++arg) {
         const ffi::TypeSpec& param = symbol.paramTypes[static_cast<std::size_t>(arg)];
         if (param.isCallback) {
-          if (win64) {
-            throw LoweringError(
-                "lowering: a callback parameter to '" + symbol.name +
-                "' is not supported on the Windows x86-64 hosted backend yet");
-          }
           AotThunkParam flat;
           flat.cls = ffi::ParamClass::Pointer;
           flat.argIndex = arg;
           flat.callbackSignature = callbackIndex(param);
+          flat.win64Position = win64 ? arg + win64Shift : -1;
           if (gpr < gprLimit) {
             ++gpr;
           } else {
@@ -812,8 +943,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             // larger one (16 bytes included) is a pointer to a caller-owned
             // copy. Either way it occupies one argument position.
             entry.bufOffset = nextBufOffset;
-            nextBufOffset += std::max<std::int64_t>(
-                16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+            nextBufOffset +=
+                std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
             AotThunkParam flat;
             flat.cls = ffi::ParamClass::Int;
             flat.argIndex = arg;
@@ -845,14 +976,18 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             int needGpr = 0;
             int needSse = 0;
             for (int e = 0; e < layout.eightbyteCount; ++e) {
-              if (layout.eightbyte[e] == 'S') ++needSse; else ++needGpr;
+              if (layout.eightbyte[e] == 'S')
+                ++needSse;
+              else
+                ++needGpr;
             }
             if (gpr + needGpr <= gprLimit && sse + needSse <= sseLimit) {
               entry.bufSlot = nextBufSlot++;
               entry.bufOffset = 16LL * entry.bufSlot;
               for (int e = 0; e < layout.eightbyteCount; ++e) {
                 AotThunkParam flat;
-                flat.cls = layout.eightbyte[e] == 'S' ? ffi::ParamClass::Double : ffi::ParamClass::Int;
+                flat.cls =
+                    layout.eightbyte[e] == 'S' ? ffi::ParamClass::Double : ffi::ParamClass::Int;
                 flat.argIndex = arg;
                 flat.eightbyte = e;
                 flat.structIndex = index;
@@ -1075,7 +1210,8 @@ GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
   }
   for (const std::string& name : hostBindings) {
     if (builtins.find(name) != builtins.end()) continue;  // has a stub
-    if (resolvedExterns.find(name) != resolvedExterns.end()) continue;  // a linker-resolved scalar thunk
+    if (resolvedExterns.find(name) != resolvedExterns.end())
+      continue;  // a linker-resolved scalar thunk
     const bool used = usedNatives.find(name) != usedNatives.end();
     if (!used && reads[name] <= declarations[name]) continue;  // declared but unused
     if (externNames.find(name) != externNames.end()) {
@@ -1139,6 +1275,9 @@ struct FrameInfo {
   // PHASE 7g.3: the hidden global the current source line is published in, or
   // -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
+  // True when the body promotes a loop, so rbx/r12 hold a local's payload and
+  // the prologue/epilogue save and restore them in the frame (PHASE 14.2).
+  bool savesLoopRegs = false;
   std::unordered_set<int> capturedSlots;
 };
 
@@ -1155,6 +1294,1065 @@ std::unordered_set<int> capturedLocalSlots(const Bytecode& proto) {
     }
   }
   return captured;
+}
+
+// PHASE 14.2: loop register promotion.
+//
+// A slot is 16 bytes -- a tag and a payload -- and a physical register is 8, so
+// a slot can only live in a register when its tag is known: the promotion is
+// typed. Only an integer slot qualifies, and the promoted `loadValue` supplies
+// the Int tag itself.
+//
+// A loop qualifies only when its body can reach a slot through nothing but the
+// arithmetic: no call (which can raise, and let a handler in the same frame read
+// the slot), no allocation, no collection operation and no jump out of the
+// range. That is what makes the promotion correct by construction rather than
+// correct by remembering to publish at every exit. It is the Goose rule -- a
+// value stays put for the life of its scope -- with the loop as the scope: there
+// is no collector to scan the frame and no second thread to observe it, so the
+// only observer of a local is code in the same frame, and the body admits none.
+struct PromotedLoop {
+  std::size_t head = 0;                    // the condition, which is also the back-edge target
+  std::size_t end = 0;                     // the back-edge `JMP`
+  std::unordered_map<int, X64Reg> locals;  // local slot -> register
+  std::unordered_map<int, X64Reg> values;  // virtual register -> register
+  std::vector<X64Reg> used;                // every register it holds, in order
+};
+
+const PromotedLoop* promotedLoopEntering(const std::vector<PromotedLoop>& loops, std::size_t i) {
+  for (const PromotedLoop& loop : loops) {
+    if (loop.head == i) return &loop;
+  }
+  return nullptr;
+}
+
+const PromotedLoop* promotedLoopLeaving(const std::vector<PromotedLoop>& loops, std::size_t i) {
+  for (const PromotedLoop& loop : loops) {
+    if (loop.end + 1 == i) return &loop;
+  }
+  return nullptr;
+}
+
+// The registers a promoted body may hold a value in. The body makes no call, so
+// the caller-saved ones are free for its whole life; rbx and r12 come last
+// because using either costs the prologue a save (the root already pushes
+// them). rbp is the file base, rsp the stack and r13-r15 the arena cursor/end
+// and the global table, so none of those is in the pool.
+constexpr X64Reg kPromotedPool[] = {X64Reg::Rax, X64Reg::Rcx, X64Reg::Rdx, X64Reg::Rsi,
+                                    X64Reg::Rdi, X64Reg::R8,  X64Reg::R9,  X64Reg::R10,
+                                    X64Reg::R11, X64Reg::Rbx, X64Reg::R12};
+constexpr std::size_t kPromotedPoolSize = sizeof(kPromotedPool) / sizeof(kPromotedPool[0]);
+
+void emitPromotedLoad(CodeGen& cg, const PromotedLoop& loop, const FrameInfo& frame) {
+  for (const auto& entry : loop.locals) {
+    cg.movFromMem(entry.second, kFileBase, localSlotOffset(frame.fileRegisters, entry.first) + 8);
+  }
+  for (const auto& entry : loop.values) {
+    cg.movFromMem(entry.second, kFileBase, slotOffset(entry.first) + 8);
+  }
+}
+
+void emitPromotedPublish(CodeGen& cg, const PromotedLoop& loop, const FrameInfo& frame) {
+  for (const auto& entry : loop.locals) {
+    const std::int64_t off = localSlotOffset(frame.fileRegisters, entry.first);
+    cg.movImmToMem(kFileBase, off, static_cast<std::int64_t>(AotTag::Int));
+    cg.movToMem(kFileBase, off + 8, entry.second);
+  }
+  for (const auto& entry : loop.values) {
+    const std::int64_t off = slotOffset(entry.first);
+    cg.movImmToMem(kFileBase, off, static_cast<std::int64_t>(AotTag::Int));
+    cg.movToMem(kFileBase, off + 8, entry.second);
+  }
+}
+
+bool promotedOpcode(OpCode op) {
+  switch (op) {
+    case OpCode::LOADK:
+    case OpCode::MOVE:
+    case OpCode::ADD:
+    case OpCode::SUB:
+    case OpCode::MUL:
+    case OpCode::LT:
+    case OpCode::LTE:
+    case OpCode::GT:
+    case OpCode::GTE:
+    case OpCode::EQ:
+    case OpCode::NEQ:
+    case OpCode::GETLOCAL:
+    case OpCode::SETLOCAL:
+    case OpCode::DECLLOCAL:
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isCompareOp(OpCode op) {
+  return op == OpCode::LT || op == OpCode::LTE || op == OpCode::GT || op == OpCode::GTE ||
+         op == OpCode::EQ || op == OpCode::NEQ;
+}
+
+// Whether `in` reads R[reg]. A field that could be a register answers yes, so
+// the only "no" is an instruction that cannot mention `reg` at all.
+bool instrReadsReg(const Instruction& in, int reg) {
+  switch (in.op) {
+    case OpCode::LOADK:
+      return false;
+    case OpCode::MOVE:
+      return in.b == reg;
+    case OpCode::GETLOCAL:
+      return false;  // `b` is a local index, not a register
+    case OpCode::SETLOCAL:
+    case OpCode::DECLLOCAL:
+      return in.a == reg;
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+      return in.a == reg;
+    case OpCode::CALL:
+      return reg >= in.a && reg <= in.a + in.b;
+    case OpCode::JMP:
+    case OpCode::HALT:
+      return false;
+    default:
+      return in.a == reg || in.b == reg || in.c == reg;
+  }
+}
+
+bool instrWritesReg(const Instruction& in, int reg) {
+  switch (in.op) {
+    case OpCode::LOADK:
+    case OpCode::MOVE:
+    case OpCode::ADD:
+    case OpCode::SUB:
+    case OpCode::MUL:
+    case OpCode::LT:
+    case OpCode::LTE:
+    case OpCode::GT:
+    case OpCode::GTE:
+    case OpCode::EQ:
+    case OpCode::NEQ:
+    case OpCode::GETLOCAL:
+    case OpCode::CALL:
+      return in.a == reg;
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+    case OpCode::SETLOCAL:
+    case OpCode::DECLLOCAL:
+    case OpCode::HALT:
+      return false;
+    default:
+      return false;
+  }
+}
+
+Jcc negateJcc(Jcc cond) {
+  switch (cond) {
+    case Jcc::Eq:
+      return Jcc::Ne;
+    case Jcc::Ne:
+      return Jcc::Eq;
+    case Jcc::Lt:
+      return Jcc::Ge;
+    case Jcc::Le:
+      return Jcc::Gt;
+    case Jcc::Gt:
+      return Jcc::Le;
+    case Jcc::Ge:
+      return Jcc::Lt;
+    default:
+      return cond;
+  }
+}
+
+// The condition with its two operands swapped: `a < b` is `b > a`.
+Jcc swapJcc(Jcc cond) {
+  switch (cond) {
+    case Jcc::Lt:
+      return Jcc::Gt;
+    case Jcc::Le:
+      return Jcc::Ge;
+    case Jcc::Gt:
+      return Jcc::Lt;
+    case Jcc::Ge:
+      return Jcc::Le;
+    default:
+      return cond;
+  }
+}
+
+Jcc compareCond(OpCode op) {
+  switch (op) {
+    case OpCode::EQ:
+      return Jcc::Eq;
+    case OpCode::NEQ:
+      return Jcc::Ne;
+    case OpCode::LT:
+      return Jcc::Lt;
+    case OpCode::LTE:
+      return Jcc::Le;
+    case OpCode::GT:
+      return Jcc::Gt;
+    default:
+      return Jcc::Ge;
+  }
+}
+
+// Emits `dst = lhs op rhs` from the registers the body already holds, folding a
+// constant operand into the instruction. The compiler's own shape (`dst == lhs`)
+// needs one instruction; anything else costs one move first.
+void emitPromotedArith(CodeGen& cg, const Instruction& in, const PromotedLoop& loop,
+                       std::unordered_map<int, std::int64_t>& consts) {
+  const auto bi = consts.find(in.b);
+  const auto ci = consts.find(in.c);
+  const bool bConst = bi != consts.end();
+  const bool cConst = ci != consts.end();
+  if (bConst && cConst) {
+    const std::int64_t folded = in.op == OpCode::ADD   ? bi->second + ci->second
+                                : in.op == OpCode::SUB ? bi->second - ci->second
+                                                       : bi->second * ci->second;
+    consts[in.a] = folded;
+    return;
+  }
+  consts.erase(in.a);
+  // `lhs` is the operand that can stay in the destination register.
+  const bool cIsLhs = in.a == in.c && in.a != in.b;
+  const int lhs = cIsLhs ? in.c : in.b;
+  const int rhs = cIsLhs ? in.b : in.c;
+  const bool lhsConst = cIsLhs ? cConst : bConst;
+  const std::int64_t lhsVal = cIsLhs ? (cConst ? ci->second : 0) : (bConst ? bi->second : 0);
+  const bool rhsConst = cIsLhs ? bConst : cConst;
+  const std::int64_t rhsVal = cIsLhs ? (bConst ? bi->second : 0) : (cConst ? ci->second : 0);
+  const X64Reg dst = loop.values.at(in.a);
+  if (in.a != lhs) {
+    if (lhsConst) {
+      cg.movImm(dst, lhsVal);
+    } else {
+      cg.movReg(dst, loop.values.at(lhs));
+    }
+  }
+  if (in.op == OpCode::MUL) {
+    if (rhsConst) {
+      cg.imulImm32(dst, dst, static_cast<std::int32_t>(rhsVal));
+    } else {
+      cg.imulReg(dst, loop.values.at(rhs));
+    }
+  } else if (in.op == OpCode::ADD) {
+    if (rhsConst) {
+      cg.addImm32(dst, static_cast<std::int32_t>(rhsVal));
+    } else {
+      cg.addReg(dst, loop.values.at(rhs));
+    }
+  } else {
+    if (rhsConst) {
+      cg.subRegImm32(dst, static_cast<std::int32_t>(rhsVal));
+    } else {
+      cg.subReg(dst, loop.values.at(rhs));
+    }
+  }
+}
+
+// Emits the comparison and the branch it feeds as one `cmp` plus one `jcc`.
+void emitPromotedCompare(CodeGen& cg, const Instruction& cmp, const Instruction& branch,
+                         const PromotedLoop& loop,
+                         const std::unordered_map<int, std::int64_t>& consts,
+                         const std::vector<CodeGen::Label>& labels) {
+  const Jcc cond = compareCond(cmp.op);
+  const bool jumpIfTrue = branch.op == OpCode::JMP_IF_TRUE;
+  const CodeGen::Label target = labels[static_cast<std::size_t>(branch.jump)];
+  const auto bi = consts.find(cmp.b);
+  const auto ci = consts.find(cmp.c);
+  const bool bConst = bi != consts.end();
+  const bool cConst = ci != consts.end();
+  if (bConst && cConst) {
+    const std::int64_t l = bi->second;
+    const std::int64_t r = ci->second;
+    const bool truth = cmp.op == OpCode::EQ    ? l == r
+                       : cmp.op == OpCode::NEQ ? l != r
+                       : cmp.op == OpCode::LT  ? l < r
+                       : cmp.op == OpCode::LTE ? l <= r
+                       : cmp.op == OpCode::GT  ? l > r
+                                               : l >= r;
+    if (truth == jumpIfTrue) cg.jmp(target);
+    return;
+  }
+  Jcc take = jumpIfTrue ? cond : negateJcc(cond);
+  if (cConst) {
+    cg.cmpImm32(loop.values.at(cmp.b), static_cast<std::int32_t>(ci->second));
+  } else if (bConst) {
+    // `cmp rC, immB` leaves the flags of `c - b`, so the condition swaps.
+    cg.cmpImm32(loop.values.at(cmp.c), static_cast<std::int32_t>(bi->second));
+    take = swapJcc(take);
+  } else {
+    cg.cmpReg(loop.values.at(cmp.b), loop.values.at(cmp.c));
+  }
+  cg.jcc(take, target);
+}
+
+// Walks the body emitting it against registers: no operand ever touches its
+// 16-byte slot. Constants are folded where they are used, so `s + i * 2` is
+// `imul` + `add` rather than six slot moves.
+// A value in a promoted body: one definition of a register or a local. The
+// compiler reuses a register for several values (`R0` holds `i`, then `s`, then
+// `i` again), so a value -- not a register -- is what gets a physical register.
+// Renaming per definition is what lets a local's value stay in the register the
+// write produced, instead of being copied out of the temporary.
+struct PromotedValue {
+  X64Reg phys = X64Reg::Rax;
+  std::size_t lastUse = 0;
+  std::size_t definedAt = 0;
+  int reuseOf = -1;  // the value this one overwrites, whose register it may take
+  bool free = true;
+};
+
+// A range with no branch inside it: every jump leaves the range or is the back
+// edge. The renaming below walks the range once, so a merge point would need
+// phis; a loop with one keeps the per-register emitter.
+bool promotedStraightLine(const Bytecode& proto, const PromotedLoop& loop) {
+  for (std::size_t i = loop.head; i <= loop.end; ++i) {
+    const Instruction& in = proto.code[i];
+    if (in.op != OpCode::JMP && in.op != OpCode::JMP_IF_FALSE && in.op != OpCode::JMP_IF_TRUE) {
+      continue;
+    }
+    if (in.op == OpCode::JMP && i == loop.end && in.jump == static_cast<int>(loop.head)) continue;
+    if (in.jump == static_cast<int>(loop.end) + 1) continue;
+    return false;
+  }
+  return true;
+}
+
+// Emits a straight-line promoted body with one register per value. Returns false
+// when the pool cannot hold every value alive at some point, in which case the
+// caller falls back to the per-register emitter.
+bool emitPromotedRenamed(CodeGen& cg, const Bytecode& proto, const PromotedLoop& loop,
+                         const std::vector<CodeGen::Label>& labels) {
+  std::unordered_set<int> reserved;
+  for (const auto& entry : loop.locals) reserved.insert(static_cast<int>(entry.second));
+  for (const auto& entry : loop.values) reserved.insert(static_cast<int>(entry.second));
+  std::vector<X64Reg> temporaries;
+  for (std::size_t n = 0; n < kPromotedPoolSize; ++n) {
+    if (reserved.count(static_cast<int>(kPromotedPool[n])) == 0) {
+      temporaries.push_back(kPromotedPool[n]);
+    }
+  }
+
+  std::vector<PromotedValue> values;
+  std::unordered_map<int, int> valueOfReg;
+  std::unordered_map<int, int> valueOfLocal;
+  std::unordered_map<int, int> initialReg;
+  std::unordered_map<int, int> initialLocal;
+  std::unordered_map<std::size_t, int> definedValue;
+  std::unordered_map<int, std::int64_t> consts;
+
+  auto newValue = [&](std::size_t lastUse, std::size_t at, int reuseOf) {
+    PromotedValue value;
+    value.lastUse = lastUse;
+    value.definedAt = at;
+    value.reuseOf = reuseOf;
+    values.push_back(value);
+    return static_cast<int>(values.size()) - 1;
+  };
+  auto currentValue = [&](int reg) {
+    const auto it = valueOfReg.find(reg);
+    return it == valueOfReg.end() ? -1 : it->second;
+  };
+  auto noteUse = [&](int reg, std::size_t at) {
+    const auto it = valueOfReg.find(reg);
+    if (it != valueOfReg.end() && it->second >= 0) {
+      values[static_cast<std::size_t>(it->second)].lastUse =
+          std::max(values[static_cast<std::size_t>(it->second)].lastUse, at);
+    }
+  };
+  // The values the range starts with: each local and each register that comes
+  // from before the loop. `emitPromotedLoad` already filled their registers.
+  for (const auto& entry : loop.locals) {
+    const int value = newValue(loop.head, loop.head, -1);
+    values[static_cast<std::size_t>(value)].phys = entry.second;
+    values[static_cast<std::size_t>(value)].free = false;
+    valueOfLocal[entry.first] = value;
+    initialLocal[entry.first] = value;
+  }
+  for (const auto& entry : loop.values) {
+    const int value = newValue(loop.head, loop.head, -1);
+    values[static_cast<std::size_t>(value)].phys = entry.second;
+    values[static_cast<std::size_t>(value)].free = false;
+    valueOfReg[entry.first] = value;
+    initialReg[entry.first] = value;
+  }
+
+  // Pass 1: rename. A write to a register creates a value unless the write is a
+  // `GETLOCAL`, in which case the register simply *is* the local's value.
+  for (std::size_t i = loop.head; i <= loop.end; ++i) {
+    const Instruction& in = proto.code[i];
+    switch (in.op) {
+      case OpCode::LOADK:
+        consts[in.a] = proto.constants.at(static_cast<std::size_t>(in.b)).asInt();
+        valueOfReg.erase(in.a);
+        break;
+      case OpCode::MOVE: {
+        const auto it = consts.find(in.b);
+        if (it != consts.end()) {
+          consts[in.a] = it->second;
+          valueOfReg.erase(in.a);
+          break;
+        }
+        noteUse(in.b, i);
+        consts.erase(in.a);
+        valueOfReg[in.a] = newValue(i, i, currentValue(in.a));
+        definedValue[i] = valueOfReg[in.a];
+        break;
+      }
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL: {
+        const bool bConst = consts.count(in.b) != 0;
+        const bool cConst = consts.count(in.c) != 0;
+        if (bConst && cConst) {
+          const std::int64_t folded = in.op == OpCode::ADD   ? consts[in.b] + consts[in.c]
+                                      : in.op == OpCode::SUB ? consts[in.b] - consts[in.c]
+                                                             : consts[in.b] * consts[in.c];
+          consts[in.a] = folded;
+          valueOfReg.erase(in.a);
+          break;
+        }
+        if (!bConst) noteUse(in.b, i);
+        if (!cConst) noteUse(in.c, i);
+        consts.erase(in.a);
+        const int reuse = in.a == in.b && !bConst   ? currentValue(in.b)
+                          : in.a == in.c && !cConst ? currentValue(in.c)
+                                                    : -1;
+        valueOfReg[in.a] = newValue(i, i, reuse);
+        definedValue[i] = valueOfReg[in.a];
+        break;
+      }
+      case OpCode::LT:
+      case OpCode::LTE:
+      case OpCode::GT:
+      case OpCode::GTE:
+      case OpCode::EQ:
+      case OpCode::NEQ:
+        // The pair is one `cmp; jcc`; the boolean never becomes a value.
+        if (consts.count(in.b) == 0) noteUse(in.b, i);
+        if (consts.count(in.c) == 0) noteUse(in.c, i);
+        valueOfReg.erase(in.a);
+        consts.erase(in.a);
+        break;
+      case OpCode::GETLOCAL: {
+        const auto it = valueOfLocal.find(in.b);
+        if (it != valueOfLocal.end() && it->second >= 0) {
+          valueOfReg[in.a] = it->second;
+        } else {
+          valueOfReg.erase(in.a);
+        }
+        consts.erase(in.a);
+        break;
+      }
+      case OpCode::SETLOCAL:
+      case OpCode::DECLLOCAL: {
+        const auto it = valueOfReg.find(in.a);
+        if (it != valueOfReg.end() && it->second >= 0) {
+          valueOfLocal[in.b] = it->second;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  // A local's value survives the range: it is published on exit.
+  for (const auto& entry : loop.locals) {
+    const auto it = valueOfLocal.find(entry.first);
+    if (it != valueOfLocal.end() && it->second >= 0) {
+      values[static_cast<std::size_t>(it->second)].lastUse = loop.end;
+    }
+  }
+  for (const auto& entry : loop.values) {
+    const auto it = valueOfReg.find(entry.first);
+    if (it != valueOfReg.end() && it->second >= 0) {
+      values[static_cast<std::size_t>(it->second)].lastUse = loop.end;
+    }
+  }
+
+  // Pass 2: assign. A local's value and a register that outlives the range keep
+  // their own register; everything else takes a temporary, reused as soon as
+  // the value that held it is dead.
+  // A value that overwrites a value already dead here takes its register: the
+  // instruction writes in place, which is what removes the copy a `SETLOCAL`
+  // would otherwise need.
+  for (PromotedValue& value : values) {
+    if (value.reuseOf < 0 || value.free == false) continue;
+    PromotedValue& dead = values[static_cast<std::size_t>(value.reuseOf)];
+    if (dead.lastUse != value.definedAt) continue;
+    value.phys = dead.phys;
+    value.free = false;
+    dead.lastUse = 0;
+  }
+  for (std::size_t i = loop.head; i <= loop.end; ++i) {
+    auto take = [&](std::size_t at) -> bool {
+      const auto it = definedValue.find(at);
+      if (it == definedValue.end() || it->second < 0) return true;
+      PromotedValue& value = values[static_cast<std::size_t>(it->second)];
+      if (!value.free) return true;  // pinned to its own register
+      for (X64Reg candidate : temporaries) {
+        bool busy = false;
+        for (const PromotedValue& other : values) {
+          if (&other != &value && !other.free && other.phys == candidate && other.lastUse >= i) {
+            busy = true;
+            break;
+          }
+        }
+        if (!busy) {
+          value.phys = candidate;
+          value.free = false;
+          return true;
+        }
+      }
+      return false;
+    };
+    if (!take(i)) return false;
+  }
+
+  // Pass 3: emit, tracking which value each register holds at this point. The
+  // rename above is the final state; an instruction must read the value that is
+  // live *there*, not the one the register ends up holding.
+  std::unordered_map<int, int> curReg = initialReg;
+  std::unordered_map<int, int> curLocal = initialLocal;
+  auto defined = [&](std::size_t at) {
+    const auto it = definedValue.find(at);
+    return it == definedValue.end() ? -1 : it->second;
+  };
+  auto physValue = [&](int value) -> X64Reg {
+    if (value < 0) return X64Reg::Rax;
+    return values[static_cast<std::size_t>(value)].phys;
+  };
+  auto physReg = [&](int reg) -> X64Reg {
+    const auto it = curReg.find(reg);
+    return physValue(it == curReg.end() ? -1 : it->second);
+  };
+  std::unordered_map<int, std::int64_t> live;
+  for (std::size_t i = loop.head; i <= loop.end; ++i) {
+    cg.bind(labels[i]);
+    const Instruction& in = proto.code[i];
+    switch (in.op) {
+      case OpCode::LOADK:
+        live[in.a] = proto.constants.at(static_cast<std::size_t>(in.b)).asInt();
+        curReg.erase(in.a);
+        break;
+      case OpCode::MOVE: {
+        const auto it = live.find(in.b);
+        if (it != live.end()) {
+          live[in.a] = it->second;
+          curReg.erase(in.a);
+          break;
+        }
+        live.erase(in.a);
+        cg.movReg(physValue(defined(i)), physReg(in.b));
+        curReg[in.a] = defined(i);
+        break;
+      }
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL: {
+        const auto bi = live.find(in.b);
+        const auto ci = live.find(in.c);
+        const bool bConst = bi != live.end();
+        const bool cConst = ci != live.end();
+        if (bConst && cConst) {
+          live[in.a] = in.op == OpCode::ADD   ? bi->second + ci->second
+                       : in.op == OpCode::SUB ? bi->second - ci->second
+                                              : bi->second * ci->second;
+          curReg.erase(in.a);
+          break;
+        }
+        live.erase(in.a);
+        const bool cIsLhs = in.a == in.c && in.a != in.b;
+        const int lhs = cIsLhs ? in.c : in.b;
+        const int rhs = cIsLhs ? in.b : in.c;
+        const bool lhsConst = cIsLhs ? cConst : bConst;
+        const std::int64_t lhsVal = lhsConst ? (cIsLhs ? ci->second : bi->second) : 0;
+        const bool rhsConst = cIsLhs ? bConst : cConst;
+        const std::int64_t rhsVal = rhsConst ? (cIsLhs ? bi->second : ci->second) : 0;
+        const X64Reg dst = physValue(defined(i));
+        if (dst != physReg(lhs)) {
+          if (lhsConst) {
+            cg.movImm(dst, lhsVal);
+          } else {
+            cg.movReg(dst, physReg(lhs));
+          }
+        }
+        if (in.op == OpCode::MUL) {
+          if (rhsConst) {
+            cg.imulImm32(dst, dst, static_cast<std::int32_t>(rhsVal));
+          } else {
+            cg.imulReg(dst, physReg(rhs));
+          }
+        } else if (in.op == OpCode::ADD) {
+          if (rhsConst) {
+            cg.addImm32(dst, static_cast<std::int32_t>(rhsVal));
+          } else {
+            cg.addReg(dst, physReg(rhs));
+          }
+        } else {
+          if (rhsConst) {
+            cg.subRegImm32(dst, static_cast<std::int32_t>(rhsVal));
+          } else {
+            cg.subReg(dst, physReg(rhs));
+          }
+        }
+        curReg[in.a] = defined(i);
+        break;
+      }
+      case OpCode::LT:
+      case OpCode::LTE:
+      case OpCode::GT:
+      case OpCode::GTE:
+      case OpCode::EQ:
+      case OpCode::NEQ: {
+        const Instruction& branch = proto.code[i + 1];
+        const Jcc cond = compareCond(in.op);
+        const bool jumpIfTrue = branch.op == OpCode::JMP_IF_TRUE;
+        const CodeGen::Label target = labels[static_cast<std::size_t>(branch.jump)];
+        const auto bi = live.find(in.b);
+        const auto ci = live.find(in.c);
+        const bool bConst = bi != live.end();
+        const bool cConst = ci != live.end();
+        if (bConst && cConst) {
+          const std::int64_t l = bi->second;
+          const std::int64_t r = ci->second;
+          const bool truth = in.op == OpCode::EQ    ? l == r
+                             : in.op == OpCode::NEQ ? l != r
+                             : in.op == OpCode::LT  ? l < r
+                             : in.op == OpCode::LTE ? l <= r
+                             : in.op == OpCode::GT  ? l > r
+                                                    : l >= r;
+          if (truth == jumpIfTrue) cg.jmp(target);
+        } else {
+          Jcc take = jumpIfTrue ? cond : negateJcc(cond);
+          if (cConst) {
+            cg.cmpImm32(physReg(in.b), static_cast<std::int32_t>(ci->second));
+          } else if (bConst) {
+            cg.cmpImm32(physReg(in.c), static_cast<std::int32_t>(bi->second));
+            take = swapJcc(take);
+          } else {
+            cg.cmpReg(physReg(in.b), physReg(in.c));
+          }
+          cg.jcc(take, target);
+        }
+        curReg.erase(in.a);
+        cg.bind(labels[i + 1]);
+        ++i;
+        live.clear();
+        break;
+      }
+      case OpCode::JMP:
+        cg.jmp(labels[static_cast<std::size_t>(in.jump)]);
+        live.clear();
+        break;
+      case OpCode::GETLOCAL: {
+        const auto it = curLocal.find(in.b);
+        if (it != curLocal.end() && it->second >= 0) {
+          curReg[in.a] = it->second;
+        } else {
+          curReg.erase(in.a);
+        }
+        break;
+      }
+      case OpCode::SETLOCAL:
+      case OpCode::DECLLOCAL: {
+        const auto it = curReg.find(in.a);
+        const X64Reg from = physValue(it == curReg.end() ? -1 : it->second);
+        const X64Reg to = loop.locals.at(in.b);
+        if (from != to) cg.movReg(to, from);
+        if (it != curReg.end()) curLocal[in.b] = it->second;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  // Publish: a value that did not end in the register the rest of the function
+  // reads has to be copied back before the range ends.
+  for (const auto& entry : loop.locals) {
+    const auto it = valueOfLocal.find(entry.first);
+    if (it == valueOfLocal.end() || it->second < 0) continue;
+    const X64Reg from = values[static_cast<std::size_t>(it->second)].phys;
+    if (from != entry.second) cg.movReg(entry.second, from);
+  }
+  for (const auto& entry : loop.values) {
+    const auto it = valueOfReg.find(entry.first);
+    if (it == valueOfReg.end() || it->second < 0) continue;
+    const X64Reg from = values[static_cast<std::size_t>(it->second)].phys;
+    if (from != entry.second) cg.movReg(entry.second, from);
+  }
+  return true;
+}
+
+void emitPromotedLoop(CodeGen& cg, const Bytecode& proto, const PromotedLoop& loop,
+                      const std::vector<CodeGen::Label>& labels,
+                      const std::unordered_set<std::size_t>& jumpTargets) {
+  std::unordered_map<int, std::int64_t> consts;
+  for (std::size_t i = loop.head; i <= loop.end; ++i) {
+    // A merge point can be reached with different constants on each path, so the
+    // table starts over there; a LOADK inside the body repopulates it.
+    if (jumpTargets.count(i) != 0) consts.clear();
+    cg.bind(labels[i]);
+    const Instruction& in = proto.code[i];
+    switch (in.op) {
+      case OpCode::LOADK:
+        consts[in.a] = proto.constants.at(static_cast<std::size_t>(in.b)).asInt();
+        break;
+      case OpCode::MOVE: {
+        const auto it = consts.find(in.b);
+        if (it != consts.end()) {
+          consts[in.a] = it->second;
+        } else {
+          consts.erase(in.a);
+          cg.movReg(loop.values.at(in.a), loop.values.at(in.b));
+        }
+        break;
+      }
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL:
+        emitPromotedArith(cg, in, loop, consts);
+        break;
+      case OpCode::LT:
+      case OpCode::LTE:
+      case OpCode::GT:
+      case OpCode::GTE:
+      case OpCode::EQ:
+      case OpCode::NEQ: {
+        const Instruction& branch = proto.code[i + 1];
+        emitPromotedCompare(cg, in, branch, loop, consts, labels);
+        cg.bind(labels[i + 1]);
+        ++i;
+        consts.clear();
+        break;
+      }
+      case OpCode::JMP:
+        cg.jmp(labels[static_cast<std::size_t>(in.jump)]);
+        consts.clear();
+        break;
+      case OpCode::GETLOCAL:
+        consts.erase(in.a);
+        cg.movReg(loop.values.at(in.a), loop.locals.at(in.b));
+        break;
+      case OpCode::SETLOCAL:
+      case OpCode::DECLLOCAL:
+        cg.movReg(loop.locals.at(in.b), loop.values.at(in.a));
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+// The type a slot provably holds at a program point, for the loop promotion.
+// `Unknown` means no path has produced a value yet and `Other` means at least
+// one path produced something that is not an int, so only `Int` is promotable.
+// The analysis is the AOT counterpart of the JIT's dataflow pass, which is the
+// reference for this rule: the source is typed, but the backend still proves
+// the value rather than trusting an annotation (`any`, a union and a `nil`
+// initialiser all reach the same slot).
+enum class SlotTy : std::uint8_t { Unknown, Int, Other };
+
+SlotTy joinTy(SlotTy a, SlotTy b) {
+  if (a == b) return a;
+  if (a == SlotTy::Unknown) return b;
+  if (b == SlotTy::Unknown) return a;
+  return SlotTy::Other;
+}
+
+// Type of every register and local on entry to each instruction. Index
+// `numRegisters + l` is local `l`.
+std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
+  const std::size_t size = proto.code.size();
+  // The backend reserves at least one register slot per frame, so the analysis
+  // indexes the file the same way the emitter does.
+  const int regs = proto.numRegisters > 0 ? proto.numRegisters : 1;
+  const int total = regs + proto.numLocals;
+  std::vector<std::vector<SlotTy>> state(
+      size, std::vector<SlotTy>(static_cast<std::size_t>(total), SlotTy::Unknown));
+  if (size == 0) return state;
+  for (int i = 0; i < proto.numParams && i < static_cast<int>(proto.paramTypes.size()); ++i) {
+    if (i >= regs) break;
+    const TypeDesc& declared = proto.paramTypes[static_cast<std::size_t>(i)];
+    const bool plain = !declared.nullable && declared.alternatives.empty();
+    state[0][static_cast<std::size_t>(i)] =
+        plain && declared.name == "int" ? SlotTy::Int : SlotTy::Other;
+  }
+
+  auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
+    return s[static_cast<std::size_t>(slot)];
+  };
+  auto read = [&](const std::vector<SlotTy>& s, int slot) {
+    if (slot < 0 || slot >= total) return SlotTy::Other;
+    return s[static_cast<std::size_t>(slot)];
+  };
+
+  std::vector<bool> queued(size, false);
+  std::vector<std::size_t> work;
+  work.push_back(0);
+  queued[0] = true;
+  while (!work.empty()) {
+    const std::size_t i = work.back();
+    work.pop_back();
+    queued[i] = false;
+    std::vector<SlotTy> out = state[i];
+    const Instruction& in = proto.code[i];
+    switch (in.op) {
+      case OpCode::LOADK:
+        if (in.a >= 0 && in.a < regs) {
+          const bool isInt = in.b >= 0 && in.b < static_cast<int>(proto.constants.size()) &&
+                             proto.constants[static_cast<std::size_t>(in.b)].isInt();
+          at(out, in.a) = isInt ? SlotTy::Int : SlotTy::Other;
+        }
+        break;
+      case OpCode::MOVE:
+        if (in.a >= 0 && in.a < regs) at(out, in.a) = read(state[i], in.b);
+        break;
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL:
+        if (in.a >= 0 && in.a < regs) {
+          at(out, in.a) = read(state[i], in.b) == SlotTy::Int && read(state[i], in.c) == SlotTy::Int
+                              ? SlotTy::Int
+                              : SlotTy::Other;
+        }
+        break;
+      case OpCode::GETLOCAL:
+        if (in.a >= 0 && in.a < regs) {
+          at(out, in.a) = read(state[i], regs + in.b);
+        }
+        break;
+      case OpCode::SETLOCAL:
+        if (in.b >= 0 && in.b < proto.numLocals) {
+          at(out, regs + in.b) = read(state[i], in.a);
+        }
+        break;
+      case OpCode::DECLLOCAL:
+        // `DECLLOCAL a, b` declares local `b` holding the value in R[a]; it is
+        // an initialisation, not a reset to nil.
+        if (in.b >= 0 && in.b < proto.numLocals) {
+          at(out, regs + in.b) = read(state[i], in.a);
+        }
+        break;
+      default:
+        // Every other opcode the promotion admits (a comparison, a jump) only
+        // defines a non-int result or none at all; a definition it makes is
+        // Other, which is the conservative direction.
+        if (in.a >= 0 && in.a < regs &&
+            (in.op == OpCode::LT || in.op == OpCode::LTE || in.op == OpCode::GT ||
+             in.op == OpCode::GTE || in.op == OpCode::EQ || in.op == OpCode::NEQ)) {
+          at(out, in.a) = SlotTy::Other;
+        }
+        break;
+    }
+    auto push = [&](std::size_t target) {
+      if (target >= size) return;
+      std::vector<SlotTy>& into = state[target];
+      bool changed = false;
+      for (std::size_t s = 0; s < into.size(); ++s) {
+        const SlotTy merged = joinTy(into[s], out[s]);
+        if (merged != into[s]) {
+          into[s] = merged;
+          changed = true;
+        }
+      }
+      if (changed && !queued[target]) {
+        queued[target] = true;
+        work.push_back(target);
+      }
+    };
+    switch (in.op) {
+      case OpCode::JMP:
+        if (in.jump >= 0) push(static_cast<std::size_t>(in.jump));
+        break;
+      case OpCode::JMP_IF_FALSE:
+      case OpCode::JMP_IF_TRUE:
+        if (in.jump >= 0) push(static_cast<std::size_t>(in.jump));
+        if (i + 1 < size) push(i + 1);
+        break;
+      case OpCode::RETURN:
+      case OpCode::HALT:
+        break;
+      default:
+        if (i + 1 < size) push(i + 1);
+        break;
+    }
+  }
+  return state;
+}
+
+// True when the body defines `v` only through `LOADK` and nothing outside the
+// range reads it, so the value can be folded into its uses instead of living in
+// a register.
+bool isPureConstant(const Bytecode& proto, int v, std::size_t head, std::size_t end) {
+  bool definedInside = false;
+  for (std::size_t k = 0; k < proto.code.size(); ++k) {
+    const Instruction& in = proto.code[k];
+    const bool inside = k >= head && k <= end;
+    if (inside) {
+      if (instrWritesReg(in, v)) {
+        if (in.op != OpCode::LOADK) return false;
+        definedInside = true;
+      }
+    } else if (instrReadsReg(in, v)) {
+      return false;
+    }
+  }
+  return definedInside;
+}
+
+std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& frame,
+                                        const std::unordered_set<std::size_t>& jumpTargets) {
+  std::vector<PromotedLoop> loops;
+  const std::vector<Instruction>& code = proto.code;
+  const std::vector<std::vector<SlotTy>> types = slotTypes(proto);
+  const int regs = proto.numRegisters > 0 ? proto.numRegisters : 1;
+  const std::size_t localBase = static_cast<std::size_t>(regs);
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    if (code[i].op != OpCode::JMP || code[i].jump < 0) continue;
+    const std::size_t head = static_cast<std::size_t>(code[i].jump);
+    if (head >= i) continue;             // not a back edge
+    if (i + 1 >= code.size()) continue;  // no instruction to publish before
+    const std::size_t end = i;
+    bool ok = true;
+
+    // Only the arithmetic subset, every jump stays inside the range and every
+    // local it touches is a plain slot (a captured one lives in a shared cell).
+    for (std::size_t k = head; k <= end && ok; ++k) {
+      const Instruction& in = code[k];
+      if (!promotedOpcode(in.op)) {
+        ok = false;
+        break;
+      }
+      if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) {
+        const std::size_t target = static_cast<std::size_t>(in.jump);
+        if (target < head || target > end + 1) ok = false;  // leaves the range
+      }
+      if (in.op == OpCode::LOADK) {
+        const bool isInt = in.b >= 0 && in.b < static_cast<int>(proto.constants.size()) &&
+                           proto.constants[static_cast<std::size_t>(in.b)].isInt();
+        if (!isInt) ok = false;
+      }
+      if (in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL) {
+        if (frame.capturedSlots.count(in.b) != 0) ok = false;
+      }
+    }
+    if (!ok) continue;
+
+    // Every comparison must feed the branch right after it: the body emits the
+    // pair as `cmp; jcc`, and a boolean that survived as a value would have to
+    // be a tagged Bool, which the register form does not produce.
+    for (std::size_t k = head; k <= end && ok; ++k) {
+      if (!isCompareOp(code[k].op)) continue;
+      if (k + 1 > end) {
+        ok = false;
+        break;
+      }
+      const Instruction& branch = code[k + 1];
+      if ((branch.op != OpCode::JMP_IF_FALSE && branch.op != OpCode::JMP_IF_TRUE) ||
+          branch.a != code[k].a) {
+        ok = false;
+        break;
+      }
+      if (jumpTargets.count(k + 1) != 0) {  // a fused branch emits nothing
+        ok = false;
+        break;
+      }
+      ++k;
+    }
+    if (!ok) continue;
+
+    // Every value the body reads is an int on entry, and every local it touches
+    // is an int throughout -- the AOT counterpart of the JIT's dataflow rule.
+    auto isFusedBranchAt = [&](std::size_t k) {
+      return k > head && isCompareOp(code[k - 1].op) && code[k - 1].a == code[k].a &&
+             (code[k].op == OpCode::JMP_IF_FALSE || code[k].op == OpCode::JMP_IF_TRUE);
+    };
+    for (std::size_t k = head; k <= end + 1 && ok && k < code.size(); ++k) {
+      // A fused branch only reads the boolean, and the boolean is never
+      // materialized: the pair is one `cmp; jcc`.
+      if (isFusedBranchAt(k)) continue;
+      for (int v = 0; v < regs; ++v) {
+        if (instrReadsReg(code[k], v) && types[k][static_cast<std::size_t>(v)] != SlotTy::Int) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) break;
+      for (int l = 0; l < proto.numLocals; ++l) {
+        if (types[k][localBase + static_cast<std::size_t>(l)] != SlotTy::Int) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (!ok) continue;
+
+    PromotedLoop loop;
+    loop.head = head;
+    loop.end = end;
+    std::size_t next = 0;
+    auto alloc = [&](X64Reg& out) {
+      if (next >= kPromotedPoolSize) return false;
+      out = kPromotedPool[next++];
+      loop.used.push_back(out);
+      return true;
+    };
+    for (std::size_t k = head; k <= end && ok; ++k) {
+      const Instruction& in = code[k];
+      if ((in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL) &&
+          loop.locals.count(in.b) == 0) {
+        X64Reg reg;
+        if (!alloc(reg)) {
+          ok = false;
+          break;
+        }
+        loop.locals[in.b] = reg;
+      }
+    }
+    if (!ok) continue;
+    for (std::size_t k = head; k <= end && ok; ++k) {
+      const Instruction& in = code[k];
+      if (isFusedBranchAt(k)) continue;
+      for (int v = 0; v < regs; ++v) {
+        if (!instrReadsReg(in, v) && !instrWritesReg(in, v)) continue;
+        if (loop.values.count(v) != 0) continue;
+        if (isCompareOp(in.op) && v == in.a) continue;  // the boolean never lands
+        if (instrWritesReg(in, v) && in.op == OpCode::LOADK &&
+            isPureConstant(proto, v, head, end)) {
+          continue;
+        }
+        X64Reg reg;
+        if (!alloc(reg)) {
+          ok = false;
+          break;
+        }
+        loop.values[v] = reg;
+      }
+    }
+    if (!ok) continue;
+    loops.push_back(loop);
+  }
+  // Two overlapping ranges would each claim the same registers. Keep the first
+  // of a pair and drop the other; nested loops are a later step.
+  std::vector<PromotedLoop> disjoint;
+  for (const PromotedLoop& loop : loops) {
+    bool overlaps = false;
+    for (const PromotedLoop& kept : disjoint) {
+      if (!(loop.end < kept.head || loop.head > kept.end)) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) disjoint.push_back(loop);
+  }
+  return disjoint;
 }
 
 // The `GETGLOBAL` indices of `proto` whose read can observe a slot nothing has
@@ -1202,8 +2400,7 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     if (proto.code[i].op != OpCode::GETGLOBAL) return false;
     if (proto.code[i + 1].op != OpCode::SETGLOBAL) return false;
     const std::string& name = nameOf(proto.code[i].b);
-    return nameOf(proto.code[i + 1].b) == name &&
-           globals.hostBindings.count(name) != 0;
+    return nameOf(proto.code[i + 1].b) == name && globals.hostBindings.count(name) != 0;
   };
 
   std::vector<std::unordered_set<std::string>> mayUnset(size);
@@ -1220,7 +2417,10 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     if (!reachable[target]) {
       reachable[target] = true;
       mayUnset[target] = out;
-      if (!queued[target]) { queued[target] = true; work.push_back(target); }
+      if (!queued[target]) {
+        queued[target] = true;
+        work.push_back(target);
+      }
       return;
     }
     // Union: a name stays "may be unset" when any incoming path leaves it so.
@@ -1228,7 +2428,10 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     for (const std::string& name : out) {
       if (mayUnset[target].insert(name).second) grew = true;
     }
-    if (grew && !queued[target]) { queued[target] = true; work.push_back(target); }
+    if (grew && !queued[target]) {
+      queued[target] = true;
+      work.push_back(target);
+    }
   };
 
   while (!work.empty()) {
@@ -1240,8 +2443,7 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     // A `SETGLOBAL` assigns, except when it stores the value its own preceding
     // `GETGLOBAL` just read: that is the compiler's host-binding resolution,
     // which assigns nothing the program can rely on.
-    const bool resolvesHostBinding =
-        i > 0 && isHostBindingDeclaration(i - 1);
+    const bool resolvesHostBinding = i > 0 && isHostBindingDeclaration(i - 1);
     if (instr.op == OpCode::SETGLOBAL && !resolvesHostBinding) {
       out.erase(nameOf(instr.b));
     }
@@ -1280,7 +2482,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& displayOf,
                       std::vector<StringConstant>& stringConstants,
                       const std::unordered_set<std::size_t>& checkedReads, int& lastPublishedLine,
-                      bool isJumpTarget, const std::vector<int>& fusedMembers) {
+                      bool isJumpTarget, const std::vector<int>& fusedMembers,
+                      const std::vector<const Bytecode*>& directCall) {
   const int fileRegisters = frame.fileRegisters;
   // At a jump target the previous instruction emitted may belong to a
   // different path, so a deduplicated store could leave a stale line behind
@@ -1354,10 +2557,10 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // The selector is the third argument, so it goes in r8 (after the two
       // `AotValue`s occupy rdi:rsi and rdx:rcx). AotBitwiseOp matches the
       // hosted operator one-to-one.
-      const AotBitwiseOp op = instr.op == OpCode::BAND
-                                  ? AotBitwiseOp::And
-                                  : (instr.op == OpCode::BOR ? AotBitwiseOp::Or
-                                                             : AotBitwiseOp::Xor);
+      const AotBitwiseOp op =
+          instr.op == OpCode::BAND
+              ? AotBitwiseOp::And
+              : (instr.op == OpCode::BOR ? AotBitwiseOp::Or : AotBitwiseOp::Xor);
       callBinaryWithSelector(cg, rt.bitwiseValues, instr.b, instr.c, instr.a,
                              static_cast<std::int64_t>(op));
       break;
@@ -1375,8 +2578,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           callUnary(cg, rt.bitNotValue, instr.b, instr.a);
           break;
         default:
-          throw LoweringError("lowering: invalid UNOP selector " +
-                              std::to_string(instr.c));
+          throw LoweringError("lowering: invalid UNOP selector " + std::to_string(instr.c));
       }
       break;
     }
@@ -1392,12 +2594,24 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // comparison to its `AotCompareOp`.
       AotCompareOp op;
       switch (instr.op) {
-        case OpCode::EQ: op = AotCompareOp::Eq; break;
-        case OpCode::NEQ: op = AotCompareOp::Ne; break;
-        case OpCode::LT: op = AotCompareOp::Lt; break;
-        case OpCode::LTE: op = AotCompareOp::Le; break;
-        case OpCode::GT: op = AotCompareOp::Gt; break;
-        default: op = AotCompareOp::Ge; break;
+        case OpCode::EQ:
+          op = AotCompareOp::Eq;
+          break;
+        case OpCode::NEQ:
+          op = AotCompareOp::Ne;
+          break;
+        case OpCode::LT:
+          op = AotCompareOp::Lt;
+          break;
+        case OpCode::LTE:
+          op = AotCompareOp::Le;
+          break;
+        case OpCode::GT:
+          op = AotCompareOp::Gt;
+          break;
+        default:
+          op = AotCompareOp::Ge;
+          break;
       }
       const Jcc cond = instr.op == OpCode::EQ    ? Jcc::Eq
                        : instr.op == OpCode::NEQ ? Jcc::Ne
@@ -1475,8 +2689,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // The hosted engine fails this read with `undefined variable '<name>'`
         // (exit 70); the check reproduces it. The message is built here, where
         // the name is known, so the image carries the exact wording.
-        StringConstant message{cg.newLabel(),
-                               "undefined variable '" + name + "'"};
+        StringConstant message{cg.newLabel(), "undefined variable '" + name + "'"};
         cg.leaRipLabel(X64Reg::Rsi, message.label);
         stringConstants.push_back(std::move(message));
         cg.callLabel(rt.globalGetChecked);
@@ -1558,6 +2771,18 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         break;
       }
+      if (index < directCall.size() && directCall[index] != nullptr) {
+        // The global was built from a proto of this chunk and assigned once, so
+        // the callee's code is known here: call it with the lowering's function
+        // convention instead of dispatching through `oskel_call`. The payload
+        // in R[a] is the closure the callee reads its upvalues from.
+        cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(instr.a) + 8);
+        cg.movImm(X64Reg::Rsi, instr.b);
+        cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.a + 1));
+        cg.callLabel(protoEntry.at(directCall[index]));
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
       cg.movImm(X64Reg::Rdx, instr.b);
       cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(instr.a + 1));
@@ -1573,7 +2798,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // one. The process entry discards the chunk result and exits 0.
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       if (frame.hasSelf) {
-        emitFunctionEpilogue(cg, frame.arenaMark);
+        emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
+                             frame.savesLoopRegs);
       } else {
         emitRootEpilogue(cg, frame.callbackStateSlot);
       }
@@ -1598,15 +2824,16 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // upvalues (re-exported), exactly as `resolveFromFrame` decided.
       for (std::size_t i = 0; i < child->upvalues.size(); ++i) {
         const UpvalDesc& desc = child->upvalues[i];
-        const std::int64_t cellSlot = static_cast<std::int64_t>(kAotClosureHeaderSize) +
-                                      static_cast<std::int64_t>(i) * 8;
+        const std::int64_t cellSlot =
+            static_cast<std::int64_t>(kAotClosureHeaderSize) + static_cast<std::int64_t>(i) * 8;
         if (desc.inParentLocal) {
           // This frame's local slot holds the cell pointer (it is captured, so
           // it is a cell slot by construction).
           cg.movFromMem(X64Reg::Rcx, kFileBase, localSlotOffset(fileRegisters, desc.index));
         } else {
           if (!frame.hasSelf) {
-            throw LoweringError("lowering: CLOSURE re-exports an upvalue but the frame has no self");
+            throw LoweringError(
+                "lowering: CLOSURE re-exports an upvalue but the frame has no self");
           }
           cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
           cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
@@ -1755,6 +2982,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
   }
 
+  // Top-level functions the chunk assigns exactly once, so a `CALL` through
+  // their global can go straight to the entry instead of `oskel_call`.
+  std::unordered_map<std::string, int> functionWrites;
+  const std::unordered_map<std::string, const Bytecode*> knownFunctions =
+      singleAssignmentFunctions(proto, protos, functionWrites);
+
   // The text `repr`/`str` render for each function value, one data island per
   // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
   // closure built from the proto points its `display` field here, so the render
@@ -1876,8 +3109,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   //     Windows image and bare metal have no command line, so `args` stays
   //     unseeded there.
   const bool hasFiles = target.os != Os::Freestanding || mode == LinkMode::Hosted;
-  const bool hasArgv = mode == LinkMode::Hosted ||
-                       (target.os == Os::Linux && target.arch == Arch::X86_64);
+  const bool hasArgv =
+      mode == LinkMode::Hosted || (target.os == Os::Linux && target.arch == Arch::X86_64);
   if (hasFiles) {
     builtins.emplace("readFile", rt.readFileBuiltin);
     builtins.emplace("writeFile", rt.writeFileBuiltin);
@@ -1939,10 +3172,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
 
   // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
   // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
-  // a value across the thread boundary. The synchronization surface is still
-  // PHASE 15.2b/15.2c, so those names are seeded as explicit unsupported stubs
-  // -- the module builds and the base API works, while calling a Mutex or
-  // Channel reports the phase instead of pretending it is implemented. A
+  // a value across the thread boundary. `Mutex` is a real OS mutex (PHASE
+  // 15.2b); the channel surface is still PHASE 15.2c, so those names are
+  // seeded as explicit unsupported stubs -- the module builds and the rest
+  // works, while calling a Channel reports the phase instead of pretending it
+  // is implemented. A
   // freestanding or WASM image has no host, so a read of any thread name there
   // is the dedicated error, not the generic "read but never assigned" a typo
   // produces. A user binding with the same name shadows the builtin and is
@@ -2003,15 +3237,24 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // The file and directory builtins need the prelude's file-system handles,
   // which a bare-metal image has no file system for.
   if (!hasFiles) {
-    for (const char* name : {"readFile", "writeFile", "fileExists", "fsOpen",
-                             "fsRead", "fsWrite", "fsSeek", "fsClose",
-                             "fsRemove", "fsRename", "fsMkdir", "fsRmdir",
-                             "fsList", "fsStat", "fsCwd", "fsChdir"}) {
+    for (const char* name :
+         {"readFile", "writeFile", "fileExists", "fsOpen", "fsRead", "fsWrite", "fsSeek", "fsClose",
+          "fsRemove", "fsRename", "fsMkdir", "fsRmdir", "fsList", "fsStat", "fsCwd", "fsChdir"}) {
       if (!unassignedRead(name)) continue;
       throw LoweringError(std::string("lowering: ") + name +
                           "() needs a file system, which the bare-metal target "
                           "does not have");
     }
+  }
+  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
+  // native image has none: its C symbols are link-time relocations resolved by
+  // the linker, which is exactly what an `extern "C"` declaration produces. The
+  // three names are rejected on every target, hosted included, so the failure
+  // points at the missing feature instead of the generic "read but never
+  // assigned" a typo produces.
+  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    if (!unassignedRead(name)) continue;
+    throw LoweringError(dynamicFfiRefusal(name));
   }
 
   // The scalar `extern "C"` surface, hosted only (PHASE 7f.5): each symbol gets
@@ -2025,8 +3268,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   std::vector<AotCallbackSignature> callbackSignatures;
   std::unordered_set<std::string> resolvedExterns;
   if (mode == LinkMode::Hosted) {
-    externThunks =
-        collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi);
+    externThunks = collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi);
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
   }
 
@@ -2089,6 +3331,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotRandomStateGlobal] = randomStateSlot;
   }
 
+  // `Mutex` (PHASE 15.2b) keeps its handle table behind a hidden global for the
+  // same reason as the random state: no writable data segment. `collectGlobals`
+  // pre-assigns `mutexCreate`'s slot only when the program reads it, so a
+  // program with no mutex keeps its image byte for byte.
+  int mutexTableSlot = -1;
+  if (globals.slotOfName.count("mutexCreate") != 0) {
+    mutexTableSlot = globals.count++;
+    globals.slotOfName[kAotMutexTableGlobal] = mutexTableSlot;
+  }
+
   // `pcall` needs the same treatment for a different reason: the error sink has
   // to find the innermost handler from a plain call, so the handler's address
   // lives in a hidden global the sink reads. `collectGlobals` pre-assigns
@@ -2097,9 +3349,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // never calls `pcall` byte for byte what it was -- the sink carries no
   // handler check and the builtin body is not emitted.
   int pcallHandlerSlot = -1;
+  int pcallKeySlot = -1;
   if (globals.slotOfName.count("pcall") != 0) {
-    pcallHandlerSlot = globals.count++;
-    globals.slotOfName[kAotPcallHandlerGlobal] = pcallHandlerSlot;
+    if (mode == LinkMode::Hosted) {
+      // `Mutex.with` calls `pcall`, so two workers would otherwise overwrite one
+      // shared handler. A hosted image keeps the handler in a host TLS key; the
+      // freestanding image has no threads and keeps the hidden global.
+      pcallKeySlot = globals.count++;
+      globals.slotOfName[kAotPcallKeyGlobal] = pcallKeySlot;
+    } else {
+      pcallHandlerSlot = globals.count++;
+      globals.slotOfName[kAotPcallHandlerGlobal] = pcallHandlerSlot;
+    }
   }
 
   // `clock()` subtracts the origin captured at entry (BACKLOG §6 item 25), so
@@ -2140,9 +3401,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   // The hidden runtime slots are seeded by the chunk entry too.
-  for (const char* name : {kAotRandomStateGlobal, kAotPcallHandlerGlobal,
-                           kAotClockOriginGlobal, kAotArgsGlobal,
-                           kAotCallbackStateGlobal}) {
+  for (const char* name :
+       {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal, kAotClockOriginGlobal,
+        kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -2189,6 +3450,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.callLabel(entry.initArena);
   cg.movImm(X64Reg::Rdi, globals.count);
   cg.callLabel(rt.initGlobals);
+  if (pcallKeySlot >= 0) {
+    cg.leaMem(X64Reg::Rdi, kAotGlobalBase, 16LL * pcallKeySlot + 8);
+    cg.callLabel(entry.tlsInit);
+  }
 
   // `clock()` reads the monotonic counter and subtracts this origin, so what it
   // reports is elapsed time rather than an absolute counter (BACKLOG §6 item
@@ -2278,11 +3543,28 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
+    const std::vector<const Bytecode*> rootDirect =
+        directCalls(proto, knownFunctions, functionWrites);
+    const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame, jumpTargets);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
+      const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
+      const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
+      // The load sits *before* the head label so the back edge skips it; the
+      // publish sits *after* the exit label so every jump into it publishes.
+      if (entering != nullptr) {
+        emitPromotedLoad(cg, *entering, frame);
+        if (!promotedStraightLine(proto, *entering) ||
+            !emitPromotedRenamed(cg, proto, *entering, labels)) {
+          emitPromotedLoop(cg, proto, *entering, labels, jumpTargets);
+        }
+        i = entering->end;
+        continue;
+      }
       cg.bind(labels[i]);
+      if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine,
-                       jumpTargets.count(i) != 0, rootFusedMembers);
+                       jumpTargets.count(i) != 0, rootFusedMembers, rootDirect);
     }
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
@@ -2290,9 +3572,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rdx, 0);
     emitRootEpilogue(cg, frame.callbackStateSlot);
     unwind.push_back(
-        {rootStart, cg.code().size(),
-         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8), 16,
-         true});
+        {rootStart,
+         cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8),
+         16,
+         true,
+         {3, 12, 13, 14, 15},
+         {2, 3, 4, 5, 6}});
   }
 
   // Every child proto: a function with the lowering's own convention
@@ -2309,7 +3595,17 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const std::int64_t arenaMark =
         protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
     const std::size_t fnStart = cg.code().size();
-    emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark);
+    const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(fn);
+    FrameInfo frame;
+    frame.fileRegisters = fnRegisters;
+    frame.fileLocals = fnLocals;
+    frame.hasSelf = true;
+    frame.arenaMark = arenaMark;
+    frame.sourceLineSlot = sourceLineSlot;
+    frame.capturedSlots = capturedLocalSlots(fn);
+    const std::vector<PromotedLoop> promoted = promotedLoops(fn, frame, jumpTargets);
+    frame.savesLoopRegs = !promoted.empty();
+    emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark, frame.savesLoopRegs);
 
     // Save the closure this frame was entered with (`self`, in rdx) just below
     // the locals. `GETUPVAL`/`SETUPVAL` and a nested `CLOSURE` read the captured
@@ -2339,7 +3635,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
                                    (fixedParams == 1 ? " argument" : " arguments") +
                                    (fn.variadic ? " or more" : "");
       StringConstant message{cg.newLabel(), fn.name + "() expects " + expected};
-      cg.movReg(X64Reg::Rdx, X64Reg::Rsi);   // argc, before rsi is reloaded
+      cg.movReg(X64Reg::Rdx, X64Reg::Rsi);  // argc, before rsi is reloaded
       cg.leaRipLabel(X64Reg::Rdi, message.label);
       // The constant's label points at its `AotString` header; the bytes start
       // after the 8-byte length.
@@ -2349,14 +3645,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.callLabel(rt.arityFail);
       cg.bind(arityOk);
     }
-
-    FrameInfo frame;
-    frame.fileRegisters = fnRegisters;
-    frame.fileLocals = fnLocals;
-    frame.hasSelf = true;
-    frame.arenaMark = arenaMark;
-    frame.sourceLineSlot = sourceLineSlot;
-    frame.capturedSlots = capturedLocalSlots(fn);
 
     // Copy the fixed arguments into the register file. `args` points at the
     // caller's R[a+1]; the file grows *down*, so consecutive registers sit 16
@@ -2388,23 +3676,40 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         checkedGlobalReads(fn, globals, unsetCandidates);
     if (!checked.empty()) needsGlobalGetChecked = true;
     int lastPublishedLine = 0;
-    const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(fn);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
+    const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
+      const PromotedLoop* entering = promotedLoopEntering(promoted, i);
+      const PromotedLoop* leaving = promotedLoopLeaving(promoted, i);
+      if (entering != nullptr) {
+        emitPromotedLoad(cg, *entering, frame);
+        if (!promotedStraightLine(fn, *entering) ||
+            !emitPromotedRenamed(cg, fn, *entering, labels)) {
+          emitPromotedLoop(cg, fn, *entering, labels, jumpTargets);
+        }
+        i = entering->end;
+        continue;
+      }
       cg.bind(labels[i]);
+      if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
-                       fnFusedMembers);
+                       fnFusedMembers, fnDirect);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
-    emitFunctionEpilogue(cg, arenaMark);
+    emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs);
     unwind.push_back(
-        {fnStart, cg.code().size(),
-         static_cast<std::uint32_t>(frameBytes(fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1))),
-         11, false});
+        {fnStart,
+         cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(
+             fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1) + (frame.savesLoopRegs ? 2 : 0))),
+         11,
+         false,
+         {},
+         {}});
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -2433,7 +3738,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
   // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
-  unwind.push_back({mainStart, cg.code().size(), 0, 4, false});
+  unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});
 
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,
@@ -2463,16 +3768,19 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.hasFiles = hasFiles;
   extras.callbackStateSlot = callbackStateSlot;
   extras.abi = target.abi;
+  extras.os = target.os;
   extras.platformName = osName(target.os);
   extras.archName = archName(target.arch);
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
   extras.threads = needsThreadRuntime;
+  extras.mutexTableSlot = mutexTableSlot;
+  setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
-                 mode == LinkMode::Hosted, hasInput,
-                 target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
-                 extras, &callbackSignatures);
+                 mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,
+                 pcallHandlerSlot, extras, &callbackSignatures, pcallKeySlot);
+  setRuntimeUnwind(nullptr);
   // The `asm fn` bodies are local functions called by their thunks. They are
   // emitted after the runtime so no path falls into them; their labels are
   // forward references from the thunks and are patched by `finalize`.

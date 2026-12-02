@@ -157,6 +157,7 @@ fn run(title, root, width, height, maxFrames): int {
 
   var running = true;
   var frames = 0;
+  var wasComposing = false;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
     while (sdl.SDL_PollEvent(event)) {
       let kind = sdl.eventType(event);
@@ -189,12 +190,71 @@ fn run(title, root, width, height, maxFrames): int {
           if (ui.deleteFocused(root)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_A) {
+          if (ui.selectAllFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_C) {
+          let copied = ui.copyFocused(root);
+          if (copied != "") {
+            _ = sdl.setClipboardText(copied);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_X) {
+          let cut = ui.cutFocused(root);
+          if (cut != "") {
+            _ = sdl.setClipboardText(cut);
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_V) {
+          if (ui.pasteFocused(root, sdl.clipboardText())) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_HOME) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectHomeFocused(root);
+          } else {
+            changed = ui.homeFocused(root);
+          }
+          if (changed) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_END) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectEndFocused(root);
+          } else {
+            changed = ui.endFocused(root);
+          }
+          if (changed) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_PAGEUP) {
+          if (ui.pageFocused(root, -1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_PAGEDOWN) {
+          if (ui.pageFocused(root, 1)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
         } else if (key == sdl.SDLK_LEFT) {
-          if (ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.extendCaretFocused(root, -1);
+          } else {
+            changed = ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_RIGHT) {
-          if (ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.extendCaretFocused(root, 1);
+          } else {
+            changed = ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_UP) {
@@ -207,8 +267,15 @@ fn run(title, root, width, height, maxFrames): int {
           }
         }
       }
+      if (kind == sdl.SDL_EVENT_TEXT_EDITING) {
+        if (ui.composeFocused(root, sdl.textEditing(event),
+                              sdl.textEditingStart(event),
+                              sdl.textEditingLength(event))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
+      }
       if (kind == sdl.SDL_EVENT_TEXT_INPUT) {
-        if (ui.insertText(root, sdl.textInput(event))) {
+        if (!sdl.textInputBlocked() && ui.insertText(root, sdl.textInput(event))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }
@@ -232,6 +299,10 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
           kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
         _ = ui.pointerCancel(root);
+      }
+      if (kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST &&
+          ui.cancelCompositionFocused(root)) {
+        ui.layoutWith(root, viewWidth, viewHeight, measure);
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
         _ = ui.pointerMove(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
@@ -263,8 +334,24 @@ fn run(title, root, width, height, maxFrames): int {
       }
     }
 
+    // A caret move, a pointer press or a lost focus can cancel the composition
+    // inside the field; tell SDL too, or the IME keeps its candidate window
+    // open over a field that no longer shows it.
+    let composingNow = ui.composing(root);
+    if (wasComposing && !composingNow) {
+      _ = sdl.clearComposition(window);
+    }
+    wasComposing = composingNow;
+
     if (!running) {
       break;
+    }
+    let inputArea = ui.textInputArea(root);
+    if (len(inputArea) == 5) {
+      _ = sdl.setTextInputArea(window, inputArea[0], inputArea[1], inputArea[2],
+                               inputArea[3], inputArea[4]);
+    } else {
+      _ = sdl.clearTextInputArea(window);
     }
     if (!target.frame(root)) {
       panic("Skia/SDL: could not present a frame");

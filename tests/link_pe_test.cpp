@@ -591,16 +591,17 @@ void testContainerStructure() {
 void testAotUnwind() {
   const std::vector<std::uint8_t> text(32, 0x90);
   const std::vector<FunctionUnwind> functions = {
-      {0, 16, 8, 16, true},     // the root: six pushes + mov + sub rsp, 8
-      {16, 32, 16, 11, false},  // a function: push + mov + sub rsp, 16
-      {32, 48, 0, 4, false},    // the main wrapper: push + mov, no sub
+      {0, 16, 8, 16, true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}},
+      {16, 32, 16, 11, false, {}, {}},   // a function: push + mov + sub rsp, 16
+      {32, 48, 0, 4, false, {}, {}},     // the main wrapper: push + mov, no sub
+      {48, 64, 16, 9, false, {3}, {5}},  // push rbx after the mov, then sub rsp, 16
   };
   const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
   const std::size_t oh = 0x44 + 20;
   const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
   const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
   check(exceptionRva != 0, "the AOT image has an exception directory");
-  check(exceptionSize == 36, "the exception directory covers three functions");
+  check(exceptionSize == 48, "the exception directory covers four functions");
   const std::size_t rdata = findSection(pe, ".rdata");
   const std::size_t textSection = findSection(pe, ".text");
   check(rdata != 0 && textSection != 0, "the AOT image has .rdata and .text");
@@ -612,7 +613,7 @@ void testAotUnwind() {
     check(read32(pe, rdataRaw) == textRva, "the root begins at the .text base");
     check(read32(pe, rdataRaw + 4) == textRva + 16, "the root ends at +16");
     const std::uint32_t unwindRva = read32(pe, rdataRaw + 8);
-    check(unwindRva == rdataRva + 36, "the root unwind info follows .pdata");
+    check(unwindRva == rdataRva + 48, "the root unwind info follows .pdata");
     const std::uint32_t unwindAt = rdataRaw + (unwindRva - rdataRva);
     check((pe[unwindAt] & 0x07) == 1, "UNWIND_INFO version 1");
     check(pe[unwindAt + 1] == 16, "the root prologue is 16 bytes");
@@ -631,6 +632,17 @@ void testAotUnwind() {
     check(pe[mainAt + 1] == 4, "the main prologue is 4 bytes");
     check((pe[mainAt + 2] & 0x0F) == 2, "the main has two unwind codes");
     check((pe[mainAt + 5] & 0x0F) == 3, "the main sets the frame register");
+    // The root's codes are in reverse prologue order: after the allocation the
+    // pushes run r15 down to rbx, then the `mov`, then the `push rbp`.
+    check((pe[unwindAt + 7] >> 4) == 15, "the second code is push r15");
+    // The chain function pushes rbx after `mov rbp, rsp`; its first code is the
+    // allocation, the second the rbx push, then the mov and the rbp.
+    const std::uint32_t chainRva = read32(pe, rdataRaw + 36 + 8);
+    const std::uint32_t chainAt = rdataRaw + (chainRva - rdataRva);
+    check(pe[chainAt + 1] == 9, "the chain prologue is 9 bytes");
+    check((pe[chainAt + 2] & 0x0F) == 4, "the chain has four unwind codes");
+    check((pe[chainAt + 7] & 0x0F) == 0 && (pe[chainAt + 7] >> 4) == 3,
+          "the chain's second code is push rbx");
   }
 }
 

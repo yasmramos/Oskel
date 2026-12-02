@@ -8,6 +8,7 @@
 
 #include "ffi_types.h"
 #include "native/codegen.h"
+#include "native/pe.h"
 #include "native/entry.h"
 #include "native/value.h"
 
@@ -612,12 +613,17 @@ struct AotCallbackParam {
   int gpr = -1;                    // 0..5, or -1 when it is in an SSE register/stack
   int sse = -1;                    // 0..7, or -1
   std::int64_t stackOffset = -1;   // >= 0 when it is on the incoming stack
+  // Win64 passes a struct larger than eight bytes by reference: the slot holds
+  // a pointer to the caller's copy rather than the struct bytes.
+  bool win64ByRef = false;
 };
 
 // One callback signature in an `extern "C"` declaration. The C function pointer
 // the thunk passes is a small runtime-created stub that loads the closure and
 // jumps to `body`, a shared machine-code function emitted once per signature.
 struct AotCallbackSignature {
+  // The ABI the body follows: System V AMD64 or Microsoft x64.
+  bool win64 = false;
   // The declared parameter count (the argument window size). `params` is
   // flattened to eightbytes, so it can be longer when a struct is involved.
   std::size_t arity = 0;
@@ -746,6 +752,9 @@ struct AotRuntimeExtras {
   // Windows hosted image gets the Microsoft x64 register file and 32 bytes of
   // shadow space. The default keeps every existing caller on System V.
   Abi abi = Abi::SysV;
+  // The target OS, used by the callback trampoline's POSIX page mapping:
+  // `MAP_ANONYMOUS` is 0x20 on Linux and 0x1000 on macOS.
+  Os os = Os::Linux;
   // The compile-time target names `platform()` and `arch()` return. A null
   // field keeps the builtin's string `"unknown"`, which is what a direct
   // `emitAotRuntime` caller without a target gets.
@@ -765,12 +774,19 @@ struct AotRuntimeExtras {
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;
+  // The hidden global holding the `Mutex` handle table (PHASE 15.2b), or -1
+  // when the program never creates a mutex. The image has no writable data
+  // segment, so the table pointer lives in a global slot the chunk entry zeroes.
+  int mutexTableSlot = -1;
 };
 
-void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,
-                    const RuntimeHandles& entry,
-                    const std::vector<AotExternThunk>* externThunks = nullptr,
-                    bool hosted = false, bool hasInput = false, bool bareMetal = false,
-                    int randomStateSlot = -1, int pcallHandlerSlot = -1,
-                    const AotRuntimeExtras& extras = AotRuntimeExtras{},
-                    const std::vector<AotCallbackSignature>* callbacks = nullptr);
+void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                    const std::vector<AotExternThunk>* externThunks = nullptr, bool hosted = false,
+                    bool hasInput = false, bool bareMetal = false, int randomStateSlot = -1,
+                    int pcallHandlerSlot = -1, const AotRuntimeExtras& extras = AotRuntimeExtras{},
+                    const std::vector<AotCallbackSignature>* callbacks = nullptr,
+                    int pcallKeySlot = -1);
+
+// Records every runtime helper that uses the shared `prologue`/`epilogue`
+// into `unwind` (the Windows `.pdata`/`.xdata`), or stops recording with null.
+void setRuntimeUnwind(std::vector<FunctionUnwind>* unwind);

@@ -1,0 +1,71 @@
+// std.thread Mutex on the hosted AOT backend (PHASE 15.2b).
+//
+// `Mutex` is a real OS mutex -- `pthread_mutex_t` on Linux and macOS, an
+// `SRWLOCK` on Windows -- with the same non-recursive semantics as the VM's
+// `std::mutex`, so a critical section serializes the same way on both engines.
+// Every assertion is deterministic: the counter reaches its total whatever
+// order the workers interleave, so the VM and the compiled image print the
+// same lines.
+
+import std.thread;
+
+var counter = 0;
+let guard = thread.Mutex();
+
+fn main(): void {
+  // The plain lock/unlock pair, and `with` returning the body's value.
+  guard.lock();
+  print("locked");
+  guard.unlock();
+  print(guard.with(() => 7));
+
+  // Four workers sharing one mutex. Without it the read-modify-write below
+  // loses updates and the total is short; with it the total is exact.
+  let workers = [];
+  var i = 0;
+  while (i < 4) {
+    workers.push(thread.start(() => {
+      var k = 0;
+      while (k < 250) {
+        guard.with(() => {
+          counter = counter + 1;
+        });
+        k = k + 1;
+      }
+      return k;
+    }));
+    i = i + 1;
+  }
+
+  var j = 0;
+  while (j < len(workers)) {
+    print(workers[j].join());
+    j = j + 1;
+  }
+  print(counter);
+
+  // A worker creates and uses a mutex of its own: the record lives in that
+  // worker's arena and outlives it, so a later join still sees the result.
+  let local = thread.start(() => {
+    let own = thread.Mutex();
+    own.lock();
+    let value = 41;
+    own.unlock();
+    return value + 1;
+  });
+  print(local.join());
+
+  // Wrong argument counts word the failure identically on both engines. A
+  // forged id or a non-integer id is a clean error too -- the VM names the id
+  // in its message, so only the fact of the failure is comparable.
+  print(pcall(() => mutexCreate(1)).error.message);
+  print(pcall(() => mutexLock()).error.message);
+  print(pcall(() => mutexUnlock()).error.message);
+  print(pcall(() => mutexLock("nope")).ok);
+  print(pcall(() => mutexLock(-1)).ok);
+  print(pcall(() => mutexUnlock(99)).ok);
+
+  print("std.thread mutex aot ok");
+}
+
+main();

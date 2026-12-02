@@ -1,0 +1,53 @@
+// PHASE 9.10: the WebAssembly backend builds the same runtime messages as the
+// VM for the errors `pcall` makes observable. The message is assembled at run
+// time from the static prefix, `typeName`, `fmtInt` and `concat`, so it carries
+// the actual type, index, length or field name instead of a fixed sentence.
+
+fn expectError(result: any, expected: string): void {
+  assert(!result.ok, "expected a runtime error");
+  assertEq(result.error.message, expected);
+}
+
+// A non-number argument names the builtin and the type it received.
+expectError(pcall(() => floor("x")), "floor() expects a number argument, got 'string'");
+expectError(pcall(() => ceil("x")), "ceil() expects a number argument, got 'string'");
+expectError(pcall(() => round("x")), "round() expects a number argument, got 'string'");
+expectError(pcall(() => sqrt("x")), "sqrt() expects a number argument, got 'string'");
+expectError(pcall(() => pow("x", 2)), "pow() expects a number argument, got 'string'");
+expectError(pcall(() => pow(2, "x")), "pow() expects a number argument, got 'string'");
+expectError(pcall(() => sin("x")), "sin() expects a number argument, got 'string'");
+expectError(pcall(() => cos("x")), "cos() expects a number argument, got 'string'");
+expectError(pcall(() => tan("x")), "tan() expects a number argument, got 'string'");
+expectError(pcall(() => log("x")), "log() expects a number argument, got 'string'");
+expectError(pcall(() => exp("x")), "exp() expects a number argument, got 'string'");
+
+// An out-of-range index reports the index the program wrote and the length.
+let xs = [1, 2];
+expectError(pcall(() => xs[9]), "array index 9 out of range (length 2)");
+expectError(pcall(() => xs[-9]), "array index -9 out of range (length 2)");
+
+fn setOutOfRange(): int {
+  let local = [1, 2];
+  local[9] = 3;
+  return 0;
+}
+expectError(pcall(setOutOfRange), "array index 9 out of range (length 2)");
+
+// A class instance is closed over its declared fields.
+class Counter {
+  count: int;
+  fn init(): void { self.count = 0; }
+}
+fn setUnknownField(): int {
+  let counter = Counter();
+  counter.cont = 5;
+  return 0;
+}
+expectError(pcall(setUnknownField), "class 'Counter' has no field 'cont'");
+
+// The type in a math error is the VM's `Value::typeName`, so a class instance
+// reports its class and a cstring reports its handle kind.
+expectError(pcall(() => sin(Counter())), "sin() expects a number argument, got 'Counter'");
+expectError(pcall(() => sin(cstring("x"))), "sin() expects a number argument, got 'cstring'");
+
+print("wasm error messages ok");

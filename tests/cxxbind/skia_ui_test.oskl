@@ -1,15 +1,14 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
 
-fn assertEq(actual: int, expected: int) {
+fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }
 }
 
-fn assertEqStr(actual: string, expected: string) {
+fn assertEqStr(actual: string, expected: string): void {
   if (actual != expected) {
     panic("expected '" + expected + "', got '" + actual + "'");
   }
@@ -51,7 +50,7 @@ surface.close();
 
 // A checkbox paints its box in every pointer state and fills it when checked.
 let control = ui.Window("Check", 120, 24,
-  ui.Checkbox("Accept", false, (checked) => nil));
+  ui.Checkbox("Accept", false, (checked: any) => nil));
 ui.layout(control, 120, 24);
 let controlSurface = skia.Surfaces.raster(120, 24);
 let controlCanvas = controlSurface.getCanvas();
@@ -82,7 +81,7 @@ controlSurface.close();
 
 // A Slider paints its track, the filled range and the thumb. The thumb
 // darkens on hover and while pressed.
-let slider = ui.Slider(0, 100, 50, (value) => nil);
+let slider = ui.Slider(0, 100, 50, (value: any) => nil);
 let sliderRoot = ui.Window("Slider", 120, 24, slider);
 ui.layout(sliderRoot, 120, 24);
 let sliderSurface = skia.Surfaces.raster(120, 24);
@@ -111,7 +110,7 @@ sliderSurface.close();
 
 // A List paints each row and gives the selected row its own background; a
 // click moves the selection to the row under the pointer.
-let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index) => nil);
+let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index: any) => nil);
 let listRoot = ui.Window("List", 120, 100, list);
 ui.layout(listRoot, 120, 100);
 let listSurface = skia.Surfaces.raster(120, 100);
@@ -143,7 +142,7 @@ listSurface.close();
 // A Menu moves its single active-row background with the pointer; only the
 // click that activates a row runs the callback.
 var menuPicks = 0;
-let menu = ui.Menu(["Cut", "Copy", "Paste"], (index) => {
+let menu = ui.Menu(["Cut", "Copy", "Paste"], (index: any) => {
   menuPicks = menuPicks + 1;
 });
 let menuRoot = ui.Window("Menu", 120, 100, menu);
@@ -194,6 +193,40 @@ assertEq(skia.imagePixel(pictureImage, 15, 15), 0xFFFFFFFF);
 pictureImage.close();
 pictureCanvas.close();
 pictureSurface.close();
+
+// Contain preserves the 2x2 ratio in a wide box: the image occupies the
+// centered 10x10 area and the sides stay background white.
+let containedPicture = ui.Window("Picture", 20, 10,
+  ui.Image("pixel.png", 20, 10).withFit("contain"));
+ui.layout(containedPicture, 20, 10);
+let containedSurface = skia.Surfaces.raster(20, 10);
+let containedCanvas = containedSurface.getCanvas();
+skia_ui.render(ui.commands(containedPicture), containedCanvas);
+let containedImage = containedSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(containedImage, 2, 5), 0xFFFFFFFF);
+assertEq(skia.imagePixel(containedImage, 6, 2), 0xFFFF0000);
+assertEq(skia.imagePixel(containedImage, 13, 2), 0xFF00FF00);
+assertEq(skia.imagePixel(containedImage, 6, 7), 0xFF0000FF);
+assertEq(skia.imagePixel(containedImage, 17, 5), 0xFFFFFFFF);
+containedImage.close();
+containedCanvas.close();
+containedSurface.close();
+
+// Cover fills the wide box and clips the vertical overflow.
+let coveredPicture = ui.Window("Picture", 20, 10,
+  ui.Image("pixel.png", 20, 10).withFit("cover"));
+ui.layout(coveredPicture, 20, 10);
+let coveredSurface = skia.Surfaces.raster(20, 10);
+let coveredCanvas = coveredSurface.getCanvas();
+skia_ui.render(ui.commands(coveredPicture), coveredCanvas);
+let coveredImage = coveredSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(coveredImage, 2, 2), 0xFFFF0000);
+assertEq(skia.imagePixel(coveredImage, 17, 2), 0xFF00FF00);
+assertEq(skia.imagePixel(coveredImage, 2, 7), 0xFF0000FF);
+assertEq(skia.imagePixel(coveredImage, 17, 7), 0xFFFFFFFF);
+coveredImage.close();
+coveredCanvas.close();
+coveredSurface.close();
 skia_ui.clearCache();
 
 // A Scroll clips its child: the button below the 10px viewport stays white,

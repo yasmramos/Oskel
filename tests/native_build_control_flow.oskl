@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the control-flow and
 // data-shape constructs the AOT backend lowers but no earlier fixture
 // exercised -- `switch` (int, string and range cases), `defer` (LIFO order
@@ -33,7 +32,7 @@ fn origin(): Point {
   return Point { x: 0, y: 0 };
 }
 
-fn trace() {
+fn trace(): void {
   defer { print("defer outer"); }
   print("body outer");
   {

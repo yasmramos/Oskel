@@ -1,7 +1,6 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 import std.internal.skia as skia;
 
-fn assertEq(actual: int, expected: int) {
+fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }
@@ -10,6 +9,13 @@ fn assertEq(actual: int, expected: int) {
 let surface = skia.Surfaces.raster(8, 8);
 assert(surface.valid());
 let canvas = surface.getCanvas();
+
+// The UI backend reads the decoded size to fit an image into its box.
+let image = skia.Images.load("pixel.png");
+assert(image.valid());
+assertEq(image.width(), 2);
+assertEq(image.height(), 2);
+image.close();
 
 canvas.clear(0xFFFF0000);
 let red = surface.makeImageSnapshot();

@@ -1,0 +1,28 @@
+extern "C" {
+  fn callback_pool_register(cb: fn(int32): int32): int32;
+  fn callback_pool_count(): int32;
+  fn callback_pool_pages(): int32;
+  fn callback_pool_call(index: int32, value: int32): int32;
+}
+
+fn double_it(x: int32): int32 {
+  return x * 2;
+}
+
+// Twelve registrations cross the eight-slot page boundary. They must share at
+// most two executable pages, and both the first and the last stub must still
+// work after the page was made writable, filled and executable again.
+var i = 0;
+while (i < 12) {
+  callback_pool_register(double_it);
+  i = i + 1;
+}
+
+assertEq(callback_pool_count(), 12);
+assertEq(callback_pool_pages() > 0, true);
+assertEq(callback_pool_pages() <= 2, true);
+assertEq(callback_pool_call(0, 21), 42);
+assertEq(callback_pool_call(7, 21), 42);
+assertEq(callback_pool_call(8, 21), 42);
+assertEq(callback_pool_call(11, 21), 42);
+print("callback pool ok");

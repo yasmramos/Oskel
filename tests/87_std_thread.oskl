@@ -1,17 +1,17 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.thread (PHASE 15.1): OS threads over a shared heap.
 //
 // The VM is the reference engine for the Java-style model: workers share the
 // heap and the global table, `Mutex` serializes a critical section and
 // `Channel` passes values. Every assertion is deterministic. The hosted AOT
-// backend covers the base thread surface in `native_build_thread.oskl`; Mutex
-// and Channel are still VM-only (PHASE 15.2b/15.2c).
+// backend covers the base thread surface in `native_build_thread.oskl` and the
+// mutex in `native_build_thread_mutex.oskl`; `Channel` is still VM-only
+// (PHASE 15.2c).
 
 import std.thread;
 
 // --- a local closure captured by four workers -------------------------------
 
-fn sharedCounter() {
+fn sharedCounter(): void {
   let counter = { n: 0 };
   let mutex = thread.Mutex();
   let workers = [];
@@ -57,7 +57,7 @@ assertEq(total, 1);
 
 // --- arguments, return value and thread identity ----------------------------
 
-let sum = thread.startWith((a, b) => a + b, [20, 22]);
+let sum = thread.startWith((a: any, b: any) => a + b, [20, 22]);
 assertEq(sum.id() > 0, true);
 assertEq(sum.join(), 42);
 assertEq(sum.isAlive(), false);

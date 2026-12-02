@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): `extends`/`super` under
 // the AOT backend, including an imported parent, an interface default and a
 // class module. Inheritance is parser desugaring over maps and closures, so the
@@ -7,7 +6,7 @@ import { Animal, Named } from modules.inheritance_animal;
 import modules.InheritanceDog;
 
 class LocalDog extends Animal {
-  fn init(label: string) { super(label); }
+  fn init(label: string): void { super(label); }
   fn speak(): string { return "local"; }
   fn parentSpeak(): string { return super.speak(); }
 }
