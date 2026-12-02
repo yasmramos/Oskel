@@ -634,8 +634,12 @@ oskelp build --manifest-path examples/ledger/oskel.toml    # target/ledger
 The demo prints a trial balance, an income statement and a balance sheet. The
 commands add accounts, post balanced entries, import and export CSV, and
 persist the ledger as JSON; `examples/ledger/README.md` documents them. The
+same project has a second manifest, `oskel.ui.toml`, for the windowed dashboard
+(`oskelp run --manifest-path examples/ledger/oskel.ui.toml`); the CLI manifest
+never imports SDL or Skia, so the freestanding build is unchanged. The
 `oskelp.example_ledger` CTest drives the real binary through the same workflow
-and compares the VM and native trial balances byte for byte.
+and compares the VM and native trial balances byte for byte; it also checks
+that both manifests compile.
 
 ## Environment variables
 
