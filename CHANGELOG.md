@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Pooled FFI callback stubs (PHASE 7f.15).** A callback registration no
+  longer maps a private page. The shared callback state now points at a page
+  with eight 512-byte stub slots, and each registration copies its closure
+  stub into the next slot. The page is writable only while that slot is copied
+  and executable again immediately afterwards, so it stays W^X; a full page is
+  kept because C may already store its callbacks, and the next registration
+  gets a fresh page. The VM's `CallbackStubPool` and the AOT
+  `oskel_callback_create` share the slot size from `include/ffi_types.h`.
+  `tests/native_build_extern_callback_pool.oskl` registers twelve callbacks,
+  checks that they occupy at most two pages, and invokes the first and last.
 - **FFI callbacks on Windows and x86-64 macOS (PHASE 7f.14).** A callback
   (`fn(...): R` parameter) now crosses the C boundary on every hosted x86-64
   target, not only Linux. The Microsoft x64 closure stub saves the four integer

@@ -261,16 +261,6 @@ a section is a closed item.
     `tests/native_build_double_format.oskl` pin the supported surface against
     the VM byte for byte.
 
-29. **[P2]** A callback stub is one `mmap` page per registration and lives
-    until the process exits. Freeing it when the extern call returns is not
-    safe: C may store the function pointer (a stored callback, including an
-    `atexit` handler), and Oskel has no reference count for the C side. A pool
-    of stubs (one page per N registrations) or an explicit release contract
-    would bound the memory of a long-running program. The page is W^X today:
-    read+write while the stub is written, then `mprotect`ed to read+execute;
-    `tests/native_build_extern_callback_wx.oskl` asserts the final mapping is
-    not writable. The VM retains the same objects for the same reason.
-
 30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b) closes one or more x86-64
     Linux objects (and System V/GNU `ar` archives) into a dynamic ELF, and `-r`
     combines them into a new `ET_REL`. It loads `.text*`, `.rodata*`, `.data*`
@@ -884,6 +874,7 @@ git history. Item numbers are stable and never reused.
 - #25 — The fourteen host-dependent builtins were seeded in AOT; no builtin is VM-only. (closed).
 - #27 — A callback stored by C for a later call worked in AOT but not in the VM. (closed).
 - #28 — A callback returning a struct by value was supported by the VM (the descriptor/closure stub) and rejected by the AOT backend. (closed).
+- #29 — A callback stub occupied one `mmap` page per registration. Both engines now fill 512-byte slots in a shared page (eight per 4096-byte page), make the page writable only while a slot is copied, and keep it executable afterwards; the page still lives for the process lifetime because C may store the pointer. `tests/native_build_extern_callback_pool.oskl` checks that twelve registrations share at most two pages and that the first and last callbacks still run. (closed).
 - #31 — VM/AOT divergence in reading a global before it is assigned: the VM fails with `runtime error: undefined variable '<name>'` and exit 70, while the... (decision).
 - #33 — The emitted arena was one fixed 1 MiB region, mapped at entry and never grown, so a program that allocated more -- 10 000 `arr.push` calls, a 20... (closed).
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).

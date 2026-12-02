@@ -391,11 +391,11 @@ struct CallbackParam {
 };
 
 // The state behind one Oskel function passed to C as a callback. The closure
-// stub embeds a pointer to this object; the object owns the executable page,
-// so the C function pointer stays valid for the process lifetime. C may store
-// the pointer and invoke it after the extern call returns (an `atexit`
-// handler), so the engine retains the object instead of releasing it with the
-// call (BACKLOG §6 item 27).
+// stub embeds a pointer to this object; the pool owns the executable page, so
+// the C function pointer stays valid for the process lifetime. C may store the
+// pointer and invoke it after the extern call returns (an `atexit` handler),
+// so the engine retains the object instead of releasing it with the call
+// (BACKLOG §6 item 27).
 struct CallbackObj : RefCounted {
   Runtime* runtime = nullptr;
   Value function;
@@ -414,7 +414,7 @@ struct CallbackObj : RefCounted {
   std::uint32_t gprCount = 0;
   std::uint32_t sseCount = 0;
   std::uint32_t stackBytes = 0;
-  ExecutableBuffer code;
+  std::uint8_t* stub = nullptr;
   // A RuntimeError raised inside the Oskel callback cannot unwind through the C
   // frame that called the stub, so the body stores it here and the extern call
   // re-raises it once C returns.
@@ -786,7 +786,8 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
   layout.body = reinterpret_cast<const void*>(&oskelVmCallbackBody);
 
   std::vector<std::uint8_t> bytes;
-  if (!emitCallbackStub(layout, bytes) || !callback->code.assign(bytes)) {
+  if (!emitCallbackStub(layout, bytes) ||
+      (callback->stub = callbackStubPool().add(bytes)) == nullptr) {
     rt.fail("cannot build a callback for '" + name + "'");
   }
   return callback;
@@ -944,7 +945,7 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
                   "' must be a function or nil, got '" + args[i].typeName() + "'");
         }
         auto callback = makeCallback(rt, name, spec, args[i]);
-        code = reinterpret_cast<std::int64_t>(callback->code.entry());
+        code = reinterpret_cast<std::int64_t>(callback->stub);
         callbacks.push_back(std::move(callback));
       }
       assign(i + win64Shift, ParamClass::Int, static_cast<std::uint64_t>(code), false);
@@ -1019,9 +1020,8 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
       rt.fail(callback->pendingMessage, callback->pendingLine, callback->pendingCol);
     }
     // C may keep the function pointer and call it after this extern call
-    // returns, so the stub outlives the call. The engine owns it for the
-    // process lifetime, exactly like the AOT backend's stub page
-    // (BACKLOG §6 item 27).
+    // returns, so the stub outlives the call. The pool owns it for the process
+    // lifetime, exactly like the AOT backend's stub page (BACKLOG §6 item 27).
     rt.retainHostObject(std::move(callback));
   }
 
@@ -1208,7 +1208,7 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
                     "' must be a function or nil, got '" + args[i].typeName() + "'");
           }
           auto callback = makeCallback(in, name, spec, args[i]);
-          code = reinterpret_cast<std::int64_t>(callback->code.entry());
+          code = reinterpret_cast<std::int64_t>(callback->stub);
           callbacks.push_back(std::move(callback));
         }
         classes.push_back(ParamClass::Int);

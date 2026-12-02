@@ -2,7 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <vector>
+
+#include "ffi_types.h"
 
 // Runtime trampolines for the development engine's `extern "C"` FFI.
 //
@@ -99,6 +103,42 @@ class ExecutableBuffer {
   std::size_t size_ = 0;
   void* entry_ = nullptr;
 };
+
+// A pool of callback stubs. Each executable page carries a block of
+// `kCallbackStubSlotSize`-byte slots; a registration fills the next slot. The
+// page is made writable only while that slot is copied and executable again
+// immediately afterwards, so it is never W+X. Pages live for the process
+// lifetime because C may store a callback pointer.
+class CallbackStubPool {
+ public:
+  CallbackStubPool() = default;
+  ~CallbackStubPool();
+
+  CallbackStubPool(const CallbackStubPool&) = delete;
+  CallbackStubPool& operator=(const CallbackStubPool&) = delete;
+
+  // Returns the entry point for one registration, or nullptr when executable
+  // memory is unavailable or the stub does not fit a slot.
+  std::uint8_t* add(const std::vector<std::uint8_t>& bytes);
+
+ private:
+  struct Page {
+    void* mapping = nullptr;
+    std::size_t span = 0;
+    std::size_t slots = 0;
+    std::size_t used = 0;
+  };
+
+  Page* newPageLocked();
+
+  std::mutex mutex_;
+  std::vector<std::unique_ptr<Page>> pages_;
+  Page* current_ = nullptr;
+};
+
+// The process-wide pool. It is intentionally never destroyed: a callback C
+// stored may run from an `atexit` handler after static destruction.
+CallbackStubPool& callbackStubPool();
 
 #if OSKEL_FFI_TRAMPOLINE
 using CallStub = void (*)(CallDescriptor*);

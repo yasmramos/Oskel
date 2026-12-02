@@ -15829,15 +15829,23 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label mmapFailed = cg.newLabel();
   CodeGen::Label protectFailed = cg.newLabel();
+  CodeGen::Label writeProtectFailed = cg.newLabel();
   CodeGen::Label haveState = cg.newLabel();
+  CodeGen::Label newPage = cg.newLabel();
+  CodeGen::Label havePage = cg.newLabel();
+  CodeGen::Label gotPage = cg.newLabel();
   const bool win64 = abi == Abi::Win64;
+  static_assert(ffi::kCallbackStubSlotSize == 512,
+                "the emitted slot shift assumes a 512-byte callback stub slot");
 
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
-  // [rbp-24] the closure tag, [rbp-32] its payload, [rbp-40] the body address.
+  cg.subRegImm32(Rsp, 96);
+  // [rbp-24] the closure tag, [rbp-32] its payload, [rbp-40] the body address,
+  // [rbp-48] the current stub page, [rbp-56] the slot, [rbp-64] a new-page
+  // flag and [rbp-72] the old protection VirtualProtect reports.
   cg.movToMem(Rbp, -24, Rsi);
   cg.movToMem(Rbp, -32, Rdx);
   cg.movToMem(Rbp, -40, Rdi);
@@ -15856,26 +15864,41 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   // The shared arena state is created once and pointed at by every registration,
   // so a callback that allocates advances the cursor the next callback sees.
   // The global table is an array of 16-byte `AotValue` slots; the pointer is
-  // the slot's payload (the tag stays nil, since no Oskel code reads it).
+  // the slot's payload (the tag stays nil, since no Oskel code reads it). The
+  // block also carries the stub pool: [16] is the current page and [24] the
+  // number of slots already filled.
   cg.movFromMem(R10, R15, 16 * stateSlot + 8);
   cg.testReg(R10);
   cg.jcc(Jcc::Ne, haveState);
-  cg.movImm(Rdi, 16);
+  cg.movImm(Rdi, 32);
   cg.callLabel(allocLabel);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
   cg.movReg(R10, Rax);
+  cg.xorReg(R11, R11);
+  cg.movToMem(R10, 16, R11);
+  cg.movToMem(R10, 24, R11);
   cg.movToMem(R15, 16 * stateSlot + 8, R10);
   cg.bind(haveState);
+  cg.movReg(Rbx, R10);  // the shared state
   cg.movToMem(R12, 24, R10);
   // Every allocation above advanced r13/r14; the state starts from the current
   // arena, not from a snapshot taken before the context existed.
   cg.movToMem(R10, 0, R13);
   cg.movToMem(R10, 8, R14);
 
-  // Reserve one private page for the stub. POSIX uses mmap/mprotect; Windows
-  // uses VirtualAlloc/VirtualProtect and flushes the instruction cache. The
-  // page is writable only while the stub is copied in, never W+X.
+  // Pick the next slot in the current stub page, or reserve a new page when the
+  // current one is full. The page is writable only while the slot is copied and
+  // executable again immediately afterwards, so it is never W+X. POSIX uses
+  // mmap/mprotect; Windows uses VirtualAlloc/VirtualProtect and flushes the
+  // instruction cache.
+  cg.movFromMem(R10, Rbx, 16);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, newPage);
+  cg.movFromMem(R11, Rbx, 24);
+  cg.cmpImm32(R11, static_cast<std::int32_t>(ffi::kCallbackStubsPerPage));
+  cg.jcc(Jcc::B, havePage);
+  cg.bind(newPage);
   if (win64) {
     cg.xorReg(Rcx, Rcx);          // lpAddress = NULL
     cg.movImm(Rdx, 4096);         // dwSize
@@ -15884,7 +15907,6 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.callExternal("VirtualAlloc");
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, mmapFailed);
-    cg.movReg(Rbx, Rax);  // the stub page
   } else {
     // mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0).
     // MAP_ANONYMOUS is 0x20 on Linux and MAP_ANON is 0x1000 on macOS; using
@@ -15899,28 +15921,66 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.callExternal("mmap");
     cg.cmpImm32(Rax, -1);
     cg.jcc(Jcc::Eq, mmapFailed);
-    cg.movReg(Rbx, Rax);  // the stub page
+  }
+  cg.movToMem(Rbx, 16, Rax);
+  cg.xorReg(R11, R11);
+  cg.movToMem(Rbx, 24, R11);
+  cg.movToMem(Rbp, -48, Rax);
+  cg.movImmToMem32(Rbp, -64, 1);
+  cg.jmp(gotPage);
+
+  cg.bind(havePage);
+  cg.movToMem(Rbp, -48, R10);
+  cg.movImmToMem32(Rbp, -64, 0);
+  if (win64) {
+    cg.movReg(Rcx, R10);
+    cg.movImm(Rdx, 4096);
+    cg.movImm(R8, 0x04);  // PAGE_READWRITE
+    cg.leaMem(R9, Rbp, -72);
+    cg.callExternal("VirtualProtect");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, writeProtectFailed);
+  } else {
+    cg.movReg(Rdi, R10);
+    cg.movImm(Rsi, 4096);
+    cg.movImm(Rdx, 3);
+    cg.callExternal("mprotect");
+    cg.cmpImm32(Rax, -1);
+    cg.jcc(Jcc::Eq, writeProtectFailed);
   }
 
-  cg.movImmByteToMem(Rbx, 0, 0x49);   // movabs r10, ...
-  cg.movImmByteToMem(Rbx, 1, 0xBA);
-  cg.movToMem(Rbx, 2, R12);           // the context
-  cg.movImmByteToMem(Rbx, 10, 0x49);  // movabs r11, ...
-  cg.movImmByteToMem(Rbx, 11, 0xBB);
-  cg.movFromMem(R10, Rbp, -40);
-  cg.movToMem(Rbx, 12, R10);          // the body
-  cg.movImmByteToMem(Rbx, 20, 0x41);  // jmp r11
-  cg.movImmByteToMem(Rbx, 21, 0xFF);
-  cg.movImmByteToMem(Rbx, 22, 0xE3);
+  cg.bind(gotPage);
+  // slot = page + used * kCallbackStubSlotSize.
+  cg.movFromMem(R10, Rbp, -48);
+  cg.movFromMem(R11, Rbx, 24);
+  cg.movReg(Rax, R11);
+  cg.shlImm8(Rax, 9);  // kCallbackStubSlotSize is 512
+  cg.addReg(Rax, R10);
+  cg.movToMem(Rbp, -56, Rax);
 
-  // Drop write permission now that the stub is complete. A failure releases
-  // the page and reports a clean build error; a stub that is still writable
-  // must never reach C.
+  cg.movImmByteToMem(Rax, 0, 0x49);   // movabs r10, ...
+  cg.movImmByteToMem(Rax, 1, 0xBA);
+  cg.movToMem(Rax, 2, R12);           // the context
+  cg.movImmByteToMem(Rax, 10, 0x49);  // movabs r11, ...
+  cg.movImmByteToMem(Rax, 11, 0xBB);
+  cg.movFromMem(R10, Rbp, -40);
+  cg.movToMem(Rax, 12, R10);          // the body
+  cg.movImmByteToMem(Rax, 20, 0x41);  // jmp r11
+  cg.movImmByteToMem(Rax, 21, 0xFF);
+  cg.movImmByteToMem(Rax, 22, 0xE3);
+
+  cg.movFromMem(R11, Rbx, 24);
+  cg.addImm32(R11, 1);
+  cg.movToMem(Rbx, 24, R11);
+
+  // Drop write permission now that the slot is complete. A failure on a fresh
+  // page releases it; a page that already holds callbacks is kept.
+  cg.movFromMem(R10, Rbp, -48);
   if (win64) {
-    cg.movReg(Rcx, Rbx);
+    cg.movReg(Rcx, R10);
     cg.movImm(Rdx, 4096);
     cg.movImm(R8, 0x20);  // PAGE_EXECUTE_READ
-    cg.leaMem(R9, Rbp, -48);
+    cg.leaMem(R9, Rbp, -72);
     cg.callExternal("VirtualProtect");
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, protectFailed);
@@ -15928,11 +15988,11 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     // the stub. GetCurrentProcess() returns the pseudo-handle in rax.
     cg.callExternal("GetCurrentProcess");
     cg.movReg(Rcx, Rax);
-    cg.movReg(Rdx, Rbx);
+    cg.movFromMem(Rdx, Rbp, -48);
     cg.movImm(R8, 4096);
     cg.callExternal("FlushInstructionCache");
   } else {
-    cg.movReg(Rdi, Rbx);
+    cg.movReg(Rdi, R10);
     cg.movImm(Rsi, 4096);
     cg.movImm(Rdx, 5);
     cg.callExternal("mprotect");
@@ -15944,9 +16004,8 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   // pointer for a later call (a stored callback, including an `atexit`
   // handler), and Oskel has no way to learn when C is done with it; freeing
   // it here would break that contract. The OS reclaims the mapping at exit.
-  // BACKLOG §6 item 29 tracks pooling or an explicit release contract.
-  cg.movReg(Rax, Rbx);
-  cg.addImm32(Rsp, 32);
+  cg.movFromMem(Rax, Rbp, -56);
+  cg.addImm32(Rsp, 96);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -15955,20 +16014,29 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   emitFailCall(cg, fail, msgOom);
   cg.bind(mmapFailed);
   emitFailCall(cg, fail, msgCallback);
+  cg.bind(writeProtectFailed);
+  emitFailCall(cg, fail, msgCallback);
   cg.bind(protectFailed);
-  // The stub was written but could not be made executable; release the page
-  // before reporting so a failed registration does not leave a writable page
-  // behind.
+  // Only a page that never held a callback can be released safely; an older
+  // page may already be stored by C, so it stays mapped.
+  cg.movFromMem(R10, Rbp, -64);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, writeProtectFailed);
   if (win64) {
-    cg.movReg(Rcx, Rbx);
+    cg.movFromMem(Rcx, Rbp, -48);
     cg.xorReg(Rdx, Rdx);
     cg.movImm(R8, 0x8000);  // MEM_RELEASE
     cg.callExternal("VirtualFree");
   } else {
-    cg.movReg(Rdi, Rbx);
+    cg.movFromMem(Rdi, Rbp, -48);
     cg.movImm(Rsi, 4096);
     cg.callExternal("munmap");
   }
+  // The page is gone: clear the pool so a later registration maps a new one
+  // instead of trying to write into freed memory.
+  cg.xorReg(R10, R10);
+  cg.movToMem(Rbx, 16, R10);
+  cg.movToMem(Rbx, 24, R10);
   emitFailCall(cg, fail, msgCallback);
 }
 

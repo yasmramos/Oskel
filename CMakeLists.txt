@@ -265,6 +265,19 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_VM_PRELOAD=ON"
       ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+  # Twelve registrations fill two 4096-byte pages (eight 512-byte slots each).
+  # The fixture checks that the stubs share pages and that the first and last
+  # callbacks still run after the page was made writable and executable again.
+  add_test(NAME oskel.build_hosted_extern_callback_pool
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_callback_pool"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_pool.oskl"
+      "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_pool_helper.c"
+      "-DOSKEL_EXPECTED_OUTPUT=callback pool ok"
+      "-DOSKEL_VM_PRELOAD=ON"
+      ${extra}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
 endfunction()
 
 # A struct larger than 16 bytes is class MEMORY on System V (passed on the stack,
@@ -3747,7 +3760,8 @@ if(BUILD_TESTING)
        name STREQUAL "native_build_extern_callback_many_args" OR
        name STREQUAL "native_build_extern_callback_returns" OR
        name STREQUAL "native_build_extern_callback_struct" OR
-       name STREQUAL "native_build_extern_callback_struct_param")
+       name STREQUAL "native_build_extern_callback_struct_param" OR
+       name STREQUAL "native_build_extern_callback_pool")
       continue()
     endif()
     # The qsort callback fixture needs the x86-64 closure stub in the

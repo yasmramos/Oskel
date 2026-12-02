@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <mutex>
 #include <utility>
 
@@ -34,6 +35,35 @@ std::size_t roundToPage(std::size_t bytes) {
   std::size_t span = page;
   while (span < bytes) span += page;
   return span;
+}
+
+void* mapWritable(std::size_t span) {
+#if defined(_WIN32)
+  return VirtualAlloc(nullptr, span, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+  void* memory = mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  return memory == MAP_FAILED ? nullptr : memory;
+#endif
+}
+
+bool makeExecutable(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  DWORD previous = 0;
+  if (VirtualProtect(memory, span, PAGE_EXECUTE_READ, &previous) == 0) return false;
+  FlushInstructionCache(GetCurrentProcess(), memory, span);
+  return true;
+#else
+  return mprotect(memory, span, PROT_READ | PROT_EXEC) == 0;
+#endif
+}
+
+void releaseMapping(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  (void)span;
+  if (memory != nullptr) VirtualFree(memory, 0, MEM_RELEASE);
+#else
+  if (memory != nullptr) munmap(memory, span);
+#endif
 }
 
 #if OSKEL_FFI_TRAMPOLINE
@@ -349,5 +379,79 @@ bool emitCallbackStub(const CallbackStubLayout& layout, std::vector<std::uint8_t
   }
 }
 #endif
+
+CallbackStubPool::~CallbackStubPool() {
+  for (std::unique_ptr<Page>& page : pages_) {
+    releaseMapping(page->mapping, page->span);
+  }
+}
+
+bool makeWritable(void* memory, std::size_t span) {
+#if defined(_WIN32)
+  DWORD previous = 0;
+  return VirtualProtect(memory, span, PAGE_READWRITE, &previous) != 0;
+#else
+  return mprotect(memory, span, PROT_READ | PROT_WRITE) == 0;
+#endif
+}
+
+CallbackStubPool::Page* CallbackStubPool::newPageLocked() {
+  const std::size_t pageBytes = pageSize();
+  const std::size_t slots = pageBytes / kCallbackStubSlotSize;
+  if (slots == 0) return nullptr;
+
+  void* mapping = mapWritable(pageBytes);
+  if (mapping == nullptr) return nullptr;
+
+  std::unique_ptr<Page> page(new (std::nothrow) Page());
+  if (page == nullptr) {
+    releaseMapping(mapping, pageBytes);
+    return nullptr;
+  }
+  page->mapping = mapping;
+  page->span = pageBytes;
+  page->slots = slots;
+  Page* raw = page.get();
+  pages_.push_back(std::move(page));
+  return raw;
+}
+
+std::uint8_t* CallbackStubPool::add(const std::vector<std::uint8_t>& bytes) {
+  if (bytes.empty() || bytes.size() > kCallbackStubSlotSize) return nullptr;
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool fresh = current_ == nullptr || current_->used >= current_->slots;
+  if (fresh) {
+    current_ = newPageLocked();
+    if (current_ == nullptr) return nullptr;
+  } else if (!makeWritable(current_->mapping, current_->span)) {
+    return nullptr;
+  }
+
+  Page& page = *current_;
+  std::uint8_t* slot = static_cast<std::uint8_t*>(page.mapping) +
+                       kCallbackStubSlotSize * page.used;
+  std::memcpy(slot, bytes.data(), bytes.size());
+
+  if (!makeExecutable(page.mapping, page.span)) {
+    // A page that never held a stub is safe to discard. A page with earlier
+    // stubs is kept: those callbacks may already be stored by C.
+    if (fresh && page.used == 0) {
+      releaseMapping(page.mapping, page.span);
+      page.mapping = nullptr;
+      page.span = 0;
+      current_ = nullptr;
+    }
+    return nullptr;
+  }
+
+  ++page.used;
+  return slot;
+}
+
+CallbackStubPool& callbackStubPool() {
+  static CallbackStubPool* pool = new CallbackStubPool();
+  return *pool;
+}
 
 }  // namespace ffi

@@ -1949,15 +1949,15 @@ binary prints byte for byte what the VM prints).
       current cursor/end before the call and reloads it afterwards, and the root
       epilogue publishes the final state, so a callback C stores for a later
       call (`atexit`, a setter/invoker pair) resumes from the program's current
-      arena. The page is mapped read+write while the stub is copied in, then
-      `mprotect`ed to read+execute (W^X); it is never W+X. It is
-      process-lifetime: C may store the pointer, so freeing it when the extern
-      call returns would break a stored callback (BACKLOG §6 item 29). The
-      development engine now follows the same contract: `Runtime` retains each
-      `CallbackObj` and the CLI's `VM` lives until the process exits, so a
-      stored callback and an `atexit` handler work on both engines (item 27). A
-      C variadic is lowered separately (7f.10), and a struct *parameter* is
-      supported on both engines since 7f.13. Covered by
+      arena. Stubs are pooled (7f.15): a page holds eight 512-byte slots, and
+      it is mapped read+write only while a slot is copied, then `mprotect`ed to
+      read+execute (W^X); it is never W+X. The page is process-lifetime: C may
+      store the pointer, so freeing it when the extern call returns would break
+      a stored callback. The development engine now follows the same contract:
+      `Runtime` retains each `CallbackObj` and the CLI's `VM` lives until the
+      process exits, so a stored callback and an `atexit` handler work on both
+      engines (item 27). A C variadic is lowered separately (7f.10), and a
+      struct *parameter* is supported on both engines since 7f.13. Covered by
       `tests/native_build_extern_callback.oskl` (`qsort`,
       VM parity), `tests/native_build_extern_callback_stored.oskl`,
       `..._exit.oskl` (an `atexit` handler after the chunk returns),
@@ -2095,6 +2095,17 @@ binary prints byte for byte what the VM prints).
       cross-compiled for x86-64 and the run is skipped. Covered by
       `tests/native_build_extern_callback*.oskl` under Wine on Windows and by
       the same fixtures on Intel macOS.
+    - **7f.15** (done) — pooled callback stubs. A registration no longer maps
+      a private page: the shared callback state block points at a page of eight
+      512-byte slots, and each registration copies its closure stub into the
+      next slot. The page is writable only while that slot is copied and
+      executable again immediately afterwards, so the W^X invariant holds; a
+      full page is kept (C may already store its callbacks) and a fresh one is
+      mapped for the next registration. The VM's `CallbackStubPool` and the
+      AOT `oskel_callback_create` share the 512-byte slot constant from
+      `include/ffi_types.h`. `tests/native_build_extern_callback_pool.oskl`
+      registers twelve callbacks, asserts they occupy at most two pages, and invokes
+      the first and last after both pages have been made executable.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2984,7 +2995,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.14 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux, Windows and Intel macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic and a callback on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.15 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux, Windows and Intel macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic and a callback on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)

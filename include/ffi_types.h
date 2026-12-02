@@ -56,6 +56,12 @@ enum class ReturnClass {
 // keeping the template at a few thousand instantiations.
 constexpr std::size_t kMaxExternArgs = 8;
 
+// Callback stubs are pooled: one executable page holds this many fixed slots.
+// A slot is large enough for the largest generated closure stub, and the page
+// is made writable only while a slot is filled, then executable again.
+constexpr std::size_t kCallbackStubSlotSize = 512;
+constexpr std::size_t kCallbackStubsPerPage = 4096 / kCallbackStubSlotSize;
+
 // Whether a `struct` may cross the C boundary by value. System V passes a
 // struct of up to 16 bytes in registers as up to two eightbytes; Microsoft x64
 // passes a 1/2/4/8-byte aggregate in one integer register and every other size

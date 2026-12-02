@@ -686,16 +686,17 @@ it as a caveat:
   The VM callback stub copies the stack argument area by its address
   (`lea rsi, [rbp+16]`), not by loading the first eightbyte as a pointer; that
   load crashed on a MEMORY struct whose first field was a small integer. The
-  callback stub page is
-  process-lifetime: C may store the pointer (a stored callback, including an
-  `atexit` handler), so freeing it when the extern call returns would break
-  that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
-  contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr` field of a
-  returned struct) is retained by the `CallbackObj` in `returnedValues`, because
-  C may keep the pointer after the callback returns; the AOT backend returns a
-  pointer into its arena. The Win64 body reads a struct return's hidden pointer
-  from `rcx` and assigns every parameter by position (four GPRs, four xmm
-  registers, 32 bytes of shadow space); an extern thunk whose own return is
+  callback stubs share 512-byte slots in a pool page (eight per 4096-byte
+  page), and the page is writable only while a slot is copied; it is
+  process-lifetime because C may store the pointer (a stored callback,
+  including an `atexit` handler), so freeing it when the extern call returns
+  would break that contract. A returned `cstring`/`ptr` (and a `cstring`/`ptr`
+  field of a returned struct) is retained by the `CallbackObj` in
+  `returnedValues`, because C may keep the pointer after the callback returns;
+  the AOT backend returns a pointer into its arena. The Win64 body reads a
+  struct return's hidden pointer from `rcx` and assigns every parameter by
+  position (four GPRs, four xmm registers, 32 bytes of shadow space); an extern
+  thunk whose own return is
   by-reference must shift a callback argument by the same `rcx` position, or
   the callback lands in the `sret` slot and C calls null. The POSIX stub maps
   its page with `MAP_ANON` = `0x1000` on macOS, not Linux's `0x20`.
@@ -707,8 +708,9 @@ it as a caveat:
   `tests/native_build_extern_callback_struct_param.oskl` (register, SSE,
   MEMORY and `cstring` struct parameters, VM parity through the preloaded
   helper),
-  `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
-  (`tests/hosted/*_helper.c`; stored, exit and struct also compare the VM) and
+  `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns,pool}.oskl`
+  (`tests/hosted/*_helper.c`; stored, exit, pool and struct also compare the
+  VM) and
   `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
   rejected with the layout message).
 - An `extern "C"` return class has a *box* per class, and adding one means
