@@ -692,21 +692,37 @@ a section is a closed item.
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
 
-46. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
-    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
-    at run time, and a native image has none — its C symbols are link-time
-    relocations, which is what an `extern "C"` declaration produces. The AOT
-    and WebAssembly lowerers reject the three names with a dedicated message
-    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
-    "global 'X' is read but never assigned" a typo produces, and
-    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
-    trapping stub would only move the failure to the first call; the link-time
-    declaration is the correct answer for a native image. `std.ffi` is the
-    named layer over the three names and inherits the limit by construction:
-    the module captures `dlopen` when it loads, so `import std.ffi;` reaches
-    the same refusal (`tests/native_build_std_ffi.oskl`, registered for the
-    freestanding, hosted and WASM destinations), while
-    `tests/91_std_ffi.oskl` pins the calls and both failure policies on the VM.
+46. **[P1] (decision changed) The dynamic-FFI builtins are VM-only today, and
+    that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
+    §20 item 10) ask the host for a loader at run time, and a freestanding image
+    has none — its C symbols are link-time relocations, which is what an
+    `extern "C"` declaration produces. Today the AOT and WebAssembly lowerers
+    reject the three names with a dedicated message (`dynamicFfiRefusal` in
+    `include/native/lower.h`) instead of the generic "global 'X' is read but
+    never assigned" a typo produces, and `tests/check_builtin_parity.cmake`
+    lists them in `vm_only`. `std.ffi` is the named layer over the three and
+    inherits the limit by construction, because it captures them when it loads
+    (`tests/native_build_std_ffi.oskl`).
+
+    A **hosted** image does have a loader, so the limit shrinks in two
+    increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
+    the refusal: neither has a loader to ask.
+
+    1. **The loader.** `dlopen`/`dlsym` become AOT builtins in the hosted mode
+       on Linux, macOS x86-64 and Windows (`dlopen`/`dlsym` from libc,
+       `LoadLibraryA`/`GetProcAddress` on Windows; `dlopen(nil)` is the process).
+       The failure text stays the VM's (`cannot open '<path>'`,
+       `cannot resolve '<name>'`), so `pcall` and the parity fixtures see the
+       same thing. `cfn` keeps a refusal of its own that says why.
+
+    2. **`cfn` with a literal signature.** `cfn(addr, "double(double)")` names
+       its prototype in a constant, so the lowering can emit the same thunk
+       `extern "C"` uses and hand it the address through the closure's upvalue
+       (`call rax` instead of a link-time relocation). A signature computed at
+       run time stays rejected, with the message pointing at `extern "C"`.
+
+    Both increments are the AOT backend's work alone: the bytecode, the VM and
+    `std.ffi`'s source do not change.
 
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
