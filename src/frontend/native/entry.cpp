@@ -2001,6 +2001,41 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
+  // `pthread_key_create` stores the key in the hidden slot the lowering
+  // reserved; every `pcall` and the error sink then use that thread's value, so
+  // two workers can catch errors at the same time.
+  code.bind(handles.tlsInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot, across the call
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);        // destructor = NULL
+  code.callExternal("pthread_key_create");
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsGet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rdi, 0);  // key
+  code.callExternal("pthread_getspecific");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsSet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rdi, 0);  // key
+  code.callExternal("pthread_setspecific");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // The program's entry becomes the C `main` the C runtime calls: the lowering
   // already gives it the `int main(void)` shape (no arguments, an `int`
   // result), so no thunk is needed. `_start` -- which crt1.o defines -- reaches
@@ -2738,6 +2773,48 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rcx, X64Reg::Rdi);
   code.callExternal("ReleaseSRWLockExclusive");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
+  // `TlsAlloc` returns the process-wide index the lowering stores in its hidden
+  // slot; `TlsGetValue`/`TlsSetValue` then address the calling thread's handler.
+  // The generated code reaches these thunks with System V arguments (rdi/rsi),
+  // so each one moves them to the Microsoft x64 registers before the call.
+  code.bind(handles.tlsInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot
+  code.callExternal("TlsAlloc");
+  code.andImm32(X64Reg::Rax, -1);  // zero-extend the DWORD index
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsGet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.callExternal("TlsGetValue");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsSet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);         // value
+  code.callExternal("TlsSetValue");
   code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);

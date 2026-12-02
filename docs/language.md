@@ -12,9 +12,9 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6c) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer and descriptor readiness | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
@@ -688,11 +688,11 @@ qsort(data, 4, 1, ascending);
 ```
 
 In the development engine the callback is an x86-64 closure stub (System V
-AMD64, so Linux and x86-64 macOS; Windows and arm64 reject a callback
-declaration): the stub re-enters the VM with the C arguments boxed as Oskel
-values and writes the Oskel result back in the declared C type. The callback
-runs while the C function is on the stack, so the stub is alive for the whole
-call. The engine keeps the closure stub alive for the process lifetime, so a
+AMD64 on Linux and x86-64 macOS, Microsoft x64 on Windows; arm64 rejects a
+callback declaration): the stub re-enters the VM with the C arguments boxed as
+Oskel values and writes the Oskel result back in the declared C type. The
+callback runs while the C function is on the stack, so the stub is alive for the
+whole call. The engine keeps the closure stub alive for the process lifetime, so a
 callback C stores for a later call -- including one invoked from an `atexit`
 handler after the chunk returns -- works in both the development engine and a
 compiled binary (BACKLOG §6). The executable stub page is W^X (read+execute,
@@ -1657,11 +1657,13 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 ```
 
 `awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
-reports whether it became ready; `-1` waits without a bound. A regular file is
-always readable, so it returns at once. The wait is bounded by the resolution of
-`clock()`, which is the platform's: Windows counts milliseconds with a tick
-coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
-two short deadlines inside one tick may wake in either order.
+reports whether it became ready; `-1` waits without a bound. `f` is a file
+handle or a raw POSIX descriptor (an `int`), so a socket from
+`std.internal.net` can use the same hook. A regular file is always readable, so
+it returns at once. The wait is bounded by the resolution of `clock()`, which is
+the platform's: Windows counts milliseconds with a tick coarser than a
+millisecond, so a sub-tick sleep rounds up to the next tick and two short
+deadlines inside one tick may wake in either order.
 
 A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
 spin on their monotonic clock for the timer and report a descriptor set as a
@@ -3253,10 +3255,14 @@ The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex` (PHASE
 `yieldNow` run on real OS threads, each worker gets its own arena and the
 global table stays shared, and a `Mutex` is a real OS mutex (a
 `pthread_mutex_t` on Linux and macOS, an `SRWLOCK` on Windows) with the VM's
-non-recursive semantics. `Channel` is still PHASE 15.2c work; the module
-builds, but calling one reports the phase instead of returning a wrong value. A
-freestanding or WASM image rejects the module with a dedicated message and exit
-65. The VM remains the reference engine for the channel surface.
+non-recursive semantics. Because `Mutex.with` catches a raised body with
+`pcall`, a hosted image keeps the `pcall` handler in a host thread-local key (a
+`pthread_key_t` on Linux and macOS, a `TlsAlloc` slot on Windows), so two
+workers can catch their own errors at the same time. `Channel` is still PHASE
+15.2c work; the module builds, but calling one reports the phase instead of
+returning a wrong value. A freestanding or WASM image rejects the module with a
+dedicated message and exit 65. The VM remains the reference engine for the
+channel surface.
 
 ### 12.8.3 `std.clib` — the C error surface
 
@@ -4425,6 +4431,7 @@ BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
 | `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
 | `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
 | `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `recvSome(fd, maxBytes)` | One `recv`: up to `maxBytes`, or `""` on EOF or a failed read. |
 | `closeSocket(fd)` | Half-close both directions and release the descriptor. |
 
 ```oskl
@@ -4448,6 +4455,57 @@ on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
 is deterministic.
 
+### 12.28.2 Asynchronous socket reads
+
+`std.internal.net_async` is the asynchronous half of the socket binding. It is
+internal and hosted POSIX-only, like `std.internal.net`: `recvSome` and
+`recvExact` are `async fn`s, so a read parks the task in the event loop
+(PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
+blocking the process. The scheduler is single-threaded, so no other task can
+consume the socket between the wake-up and `recv`.
+
+| Function | Description |
+| --- | --- |
+| `recvSome(fd, maxBytes, timeoutMs)` | Wait for readability, then one `recv`. Returns `{ok, data, error}`. |
+| `recvExact(fd, count, timeoutMs)` | Wait until `count` bytes arrive; a partial read is kept when a later wait fails. |
+
+`error` is `"timeout"` when the wait expires and `"closed"` when the peer closes
+or the read fails; it is `nil` on success. `timeoutMs` applies to each wait, so
+a slow but steady peer can take longer than one timeout in total; `-1` waits
+without a bound.
+
+```oskl
+import std.internal.net as net;
+import std.internal.net_async as async_net;
+
+async fn reply(fd: int): void {
+  await sleep(10);
+  net.sendAll(fd, "hello");
+}
+
+async fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let client = net.tcpSocket();
+  net.connectIPv4(client, "127.0.0.1", server.port);
+  let peer = net.accept(server.fd, nil, nil);
+
+  let sender = spawn reply(peer);
+  let result = await async_net.recvExact(client, 5, 1000);
+  print(result.ok ? result.data : result.error);
+  await sender;
+
+  net.closeSocket(peer);
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+}
+
+main();
+```
+
+`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+spawned sender writes the reply in two pieces while `recvExact` awaits each
+piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary;
+Windows, freestanding and WebAssembly have no POSIX socket binding.
 
 ### 12.29 Testing
 
@@ -4734,7 +4792,9 @@ a caller bug, not a catchable error, and fails loudly.
 
 `pcall` works the same way in a native binary (`oskel build`): the AOT runtime
 reports a raised error by jumping back into the innermost active `pcall`, so the
-program keeps control exactly as it does on the VM. The one difference is the
+program keeps control exactly as it does on the VM. A hosted image stores the
+handler in a host thread-local key, so workers started with `std.thread` each
+catch their own error rather than sharing one handler. The one difference is the
 message: it is the bare text (`division by zero`), not the CLI's
 `file:line:col: runtime error: ` decoration, which belongs to the process sink
 that a caught error never reaches. A WebAssembly module gets the same shape
@@ -5091,8 +5151,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
-- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.13 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar or struct parameter crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). A nested struct parameter is rejected by both engines with the compiler's layout message.
+- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A nested struct parameter is rejected by both engines with the compiler's layout message.
 - `std.thread` has a hosted AOT thread base (PHASE 15.2a) and a hosted AOT
   `Mutex` (PHASE 15.2b): real OS threads share the heap and global table, and
   `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
@@ -5436,10 +5496,9 @@ the destination lacks, naming it:
 oskelc: app.oskc: the bytecode needs FFI support this target lacks: structs by value
 ```
 
-That is what makes an image portable in a meaningful sense: a chunk built on
-Linux that passes a callback is refused by the Windows build, because the
-Microsoft x64 thunk does not carry one — instead of being lowered into code that
-would marshal the wrong registers.
+That is what makes an image portable in a meaningful sense: a chunk that passes a callback is accepted by both x86-64 hosted targets, while
+an arm64 or WebAssembly destination still refuses it instead of lowering code
+that would marshal the wrong registers.
 
 **Requirement bits**: bit 0 needs SDL3, bit 1 needs the Skia shim. They record
 what the chunk needs from the UI backend, which the chunk alone cannot say: the

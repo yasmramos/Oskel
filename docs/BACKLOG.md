@@ -41,8 +41,9 @@ a section is a closed item.
 
 ## 2. Parser (`src/frontend/parser.cpp`)
 
-6. **[P2]** `warn` in `foldConstant` does a linear scan of `warnings_` per
-   warning (O(n²) with many overflowing consts). Use a set.
+6. **[P2] [done]** `warn` deduped its warnings with a linear scan of
+   `warnings_` per warning (O(n²) with many overflowing consts). A
+   `warningKeys_` set now dedupes in O(log n) and the output order is unchanged.
 
 7. **[P2]** The unary overflow warning uses `expr.line/col` while the binary
     case uses `opLine/opCol`. Make them consistent.
@@ -98,8 +99,8 @@ a section is a closed item.
     shape) while the comment can be read as iterating the literal's entries.
     Clarify the comment.
 
-16. **[P3]** `compileReplEntry` does not handle a comment-only entry (empty
-    block, emits `HALT`); add a test.
+16. **[P3] [done]** `compileReplEntry` handles a comment-only entry (empty
+    block, emits `HALT`); `repl_test`'s `testCommentOnlyEntry` pins it.
 
 17. **[P3]** `compileExpression` (REPL) does not handle an entry that is a
     `let`/`fn`; the statement/expression split relies on the heuristic
@@ -149,20 +150,25 @@ a section is a closed item.
    common), `CALL`, `GETGLOBAL`/`SETGLOBAL` or `NEWTABLE`/`GETTABLE`/`SETTABLE`;
    any function using a builtin or a collection is not compiled.
 
-8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals + 1)`
-   with no overflow check; `subRegImm32` would wrap.
+8. **[P2] [done]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
+   1)` and `subRegImm32` takes a signed 32-bit immediate. `analyze` now rejects a
+   proto whose frame would not fit, so the interpreter runs it instead of a body
+   with a wrapped displacement; `jit_test`'s `testFrameOverflowIsRejected` pins it.
 
-9. **[P2]** `analyze` does not verify `numParams <= numRegisters`; correct by
-   accident via `numRegs = max(...)`, but make it explicit.
+9. **[P2] [done]** `analyze` keeps `numParams <= numRegisters` via
+   `numRegs = max(numRegisters, numParams)`; the site now states that invariant
+   explicitly instead of leaving it to look accidental.
 
 10. **[P2]** `successors` adds `in.jump` even when it is negative or beyond the
     end; filtered later in the fixpoint, but fragile.
 
-11. **[P2]** `emitProto` for `LOADK` with `Ty::Top` falls through to
-    `tagOf(Ty::Int)`; the verifier rejects it first, but add an assert.
+11. **[P2] [done]** `emitProto` for `LOADK` with `Ty::Top` would fall through to
+    `tagOf(Ty::Int)`; the verifier rejects it first, and the LOADK case now
+    asserts the invariant.
 
-12. **[P3]** `copySlot` does not touch refcounts; correct for the current
-    types, but assert it stays that way.
+12. **[P3] [done]** `copySlot` copies only the payload word and the tag byte,
+    never a refcount; `copySlotValueAt` now asserts the source kind is scalar so
+    a refcounted value cannot silently reach it.
 
 ---
 
@@ -267,16 +273,6 @@ a section is a closed item.
     `tests/native_build_wasm_pcall.oskl` and
     `tests/native_build_double_format.oskl` pin the supported surface against
     the VM byte for byte.
-
-29. **[P2]** A callback stub is one `mmap` page per registration and lives
-    until the process exits. Freeing it when the extern call returns is not
-    safe: C may store the function pointer (a stored callback, including an
-    `atexit` handler), and Oskel has no reference count for the C side. A pool
-    of stubs (one page per N registrations) or an explicit release contract
-    would bound the memory of a long-running program. The page is W^X today:
-    read+write while the stub is written, then `mprotect`ed to read+execute;
-    `tests/native_build_extern_callback_wx.oskl` asserts the final mapping is
-    not writable. The VM retains the same objects for the same reason.
 
 30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b) closes one or more x86-64
     Linux objects (and System V/GNU `ar` archives) into a dynamic ELF, and `-r`
@@ -402,20 +398,22 @@ a section is a closed item.
     itself is the kernel's. The hook is one call for both halves of the wait:
     an empty descriptor set is the timer and a non-empty one is I/O readiness,
     which is why `awaitReady(f, timeoutMs)` (a descriptor becomes readable)
-    shares it. `$wait` is compiler-private and the prelude is its only caller;
-    it answers a bool ("something became ready"), so the AOT backend does not
-    have to allocate a result array in the middle of a park. Remaining gaps,
-    all recorded here rather than hidden: a freestanding or hosted **Linux**
-    image parks in `poll(2)`, while Windows and bare metal spin on their
-    monotonic clock for the timer and report a descriptor set as unsupported
-    (exit 70, `waiting on file descriptors is not supported on this target`),
-    and a **wasm** module has neither a host sleep nor descriptors, so its
-    `$wait` answers false and the prelude's own `clock()` loop spins -- the
-    behaviour every engine had before the hook existed. A real `epoll`/
-    `WaitForMultipleObjects`/`oskel.sleep` binding per target is the next
-    slice; `std.internal.net` (11.2.6b) already gives the hosted POSIX host a
-    socket descriptor, so the remaining work is registering it with the loop
-    rather than opening one. PHASE 11.2.1 makes the type checker enforce opacity
+    shares it. `f` is a file handle or a raw `int` descriptor, so a socket from
+    `std.internal.net` uses the same hook. `$wait` is compiler-private and the
+    prelude is its only caller; it answers a bool ("something became ready"),
+    so the AOT backend does not have to allocate a result array in the middle
+    of a park. PHASE 11.2.6d builds `std.internal.net_async` on top:
+    `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
+    longer blocks the task (`tests/72_net_async.oskl`). Remaining gaps, all
+    recorded here rather than hidden: a freestanding or hosted **Linux** image
+    parks in `poll(2)`, while Windows and bare metal spin on their monotonic
+    clock for the timer and report a descriptor set as unsupported (exit 70,
+    `waiting on file descriptors is not supported on this target`), and a
+    **wasm** module has neither a host sleep nor descriptors, so its `$wait`
+    answers false and the prelude's own `clock()` loop spins -- the behaviour
+    every engine had before the hook existed. A real `epoll`/
+    `WaitForMultipleObjects`/`oskel.sleep` binding per target, plus a Windows
+    socket binding, is the next slice. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -424,6 +422,7 @@ a section is a closed item.
     `tests/71_async_scheduler.oskl`, `tests/71_async_suspend.oskl`,
     `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
     `tests/72_async_top_level.oskl`, `tests/73_async_event_loop.oskl`,
+    `tests/71_net_sockets.oskl`, `tests/72_net_async.oskl`,
     `tests/native_build_async_scheduler.oskl`,
     `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
@@ -478,7 +477,9 @@ a section is a closed item.
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
     `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
-    dedicated refusal landed too: the module is a recorded host requirement, so
+    asynchronous half is `std.internal.net_async`: `recvSome`/`recvExact` await
+    descriptor readiness through the event loop instead of blocking
+    (`tests/72_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
     `--mode freestanding`, WebAssembly and a Windows destination each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm,windows}_error`,
@@ -589,6 +590,19 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
+44. **[P1]** A Windows freestanding image that raises a runtime error from inside
+    an async step exits with an access violation (`0xC0000005`) instead of the
+    documented 70, *after* printing the message with its source position.
+    `tests/73_async_event_loop.oskl` reaches it through `awaitReady` on a file
+    handle: the Windows AOT runtime binds `$wait` to the timer only and reports
+    "waiting on file descriptors is not supported on this target", then the
+    process faults instead of leaving through the entry prelude. Every other
+    runtime-error fixture exits 70 on that target, so the difference is the
+    callback frame: `oskel_call` reaches the step and the fail path runs under
+    it. That is why the fixture is not in `oskel_aot_parity_fixtures` yet; the
+    reproduction needs a Windows runner (the development container has no
+    Wine), and the Windows job of PR #583 is the evidence
+    (`oskel.build_binary_73_async_event_loop`, run 46931540499).
 45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
@@ -606,6 +620,18 @@ a section is a closed item.
     the x86-64 AOT ABI on every host; a slice that lifts the gap must flip the
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
+
+46. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
+    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
+    at run time, and a native image has none — its C symbols are link-time
+    relocations, which is what an `extern "C"` declaration produces. The AOT
+    and WebAssembly lowerers reject the three names with a dedicated message
+    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
+    "global 'X' is read but never assigned" a typo produces, and
+    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
+    trapping stub would only move the failure to the first call; the link-time
+    declaration is the correct answer for a native image.
+
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
@@ -652,19 +678,7 @@ a section is a closed item.
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
     VM and every AOT target together.
 
-44. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
-    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
-    at run time, and a native image has none — its C symbols are link-time
-    relocations, which is what an `extern "C"` declaration produces. The AOT
-    and WebAssembly lowerers reject the three names with a dedicated message
-    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
-    "global 'X' is read but never assigned" a typo produces, and
-    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
-    trapping stub would only move the failure to the first call; the link-time
-    declaration is the correct answer for a native image.
-
 ---
-
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
 ---
@@ -840,14 +854,15 @@ a section is a closed item.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input, Home/End caret
-   movement, Shift selection, mouse click/drag selection and Ctrl+A/C/X/V
-   clipboard editing, window-resize handling, a clipped vertical `Scroll` with
-   a draggable scrollbar, an `Image` widget, and `Slider`, `List` and `Menu`
-   widgets (Home/End/PageUp/PageDown page a focused list or menu); still
-   pending are IME composition, keyboard paging of a `Scroll` viewport,
-   aspect-ratio image fitting and a dirty-region redraw.
-   See `docs/sdl.md` and `docs/ui.md`.
+   focus, a single-line `TextField` with SDL text input, inline IME composition
+   (with selection, commit, cancel, candidate-window placement and focus-loss
+   handling), Home/End caret movement, Shift selection, mouse click/drag
+   selection and Ctrl+A/C/X/V clipboard editing, window-resize handling, a
+   clipped vertical `Scroll` with a draggable scrollbar, an `Image` widget, and
+   `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page a focused
+   list or menu, and PageUp/PageDown page the enclosing `Scroll` when a
+   descendant has focus); still pending are aspect-ratio image fitting and a
+   dirty-region redraw. See `docs/sdl.md` and `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
@@ -909,7 +924,7 @@ git history. Item numbers are stable and never reused.
 - #10 — `emitIterNext` for `str` allocates a string per character — same as item 7, and blocked on the same arena limit. (closed).
 - #11 — `collectGlobals` does not detect name-resolution cycles: a `GETGLOBAL` of a name assigned only inside a never-called function is accepted and... (closed).
 - #12 — `collectGlobals` pre-assigns builtin slots in first-read order; a `var print` then overwrites the builtin. (closed).
-- #19 — AOT FFI landed for scalars, `cstring`, `ptr`, structs by value and callbacks; a Windows callback remains a platform limitation. (closed).
+- #19 — AOT FFI landed for scalars, `cstring`, `ptr`, structs by value and callbacks; callbacks now also cross the boundary on Windows (Microsoft x64) and x86-64 macOS (System V), in both engines. (closed).
 - #20 — VM/AOT divergence in string iteration: `emitIterNext`'s `str` branch built the character but fell through into the `range` block, which overwrote... (closed).
 - #21 — VM/AOT divergence in negative string indexing: `"abc"[-1]` is `"c"` in the VM (`ops::normalizeIndex` rebases a negative index against the... (closed).
 - #22 — VM/AOT divergence in a function's text representation: `repr`/`str` of a named function is `<fn name>` in the VM (`<native fn name>` for a host... (closed).
@@ -918,6 +933,7 @@ git history. Item numbers are stable and never reused.
 - #25 — The fourteen host-dependent builtins were seeded in AOT; no builtin is VM-only. (closed).
 - #27 — A callback stored by C for a later call worked in AOT but not in the VM. (closed).
 - #28 — A callback returning a struct by value was supported by the VM (the descriptor/closure stub) and rejected by the AOT backend. (closed).
+- #29 — A callback stub occupied one `mmap` page per registration. Both engines now fill 512-byte slots in a shared page (eight per 4096-byte page), make the page writable only while a slot is copied, and keep it executable afterwards; the page still lives for the process lifetime because C may store the pointer. `tests/native_build_extern_callback_pool.oskl` checks that twelve registrations share at most two pages and that the first and last callbacks still run. (closed).
 - #31 — VM/AOT divergence in reading a global before it is assigned: the VM fails with `runtime error: undefined variable '<name>'` and exit 70, while the... (decision).
 - #33 — The emitted arena was one fixed 1 MiB region, mapped at entry and never grown, so a program that allocated more -- 10 000 `arr.push` calls, a 20... (closed).
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
@@ -1037,7 +1053,7 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed and the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The twelve scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_http_client_roundtrip` and `87_std_thread` import modules that need a hosted binary; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. (closed).
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and 95 of the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The fourteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`; and `73_async_event_loop` waits on a descriptor set, which the AOT Windows runtime reports as "not supported on this target" because it binds the timer only, so the fixture stays a VM test until the descriptor half exists there (and a Windows binary that reaches that path exits with an access violation instead of 70 -- BACKLOG §6 item 44). (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).

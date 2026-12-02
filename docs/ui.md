@@ -109,8 +109,9 @@ a headless test can drive the same state:
 | `selectHomeFocused(root)` / `selectEndFocused(root)` | extend the focused field's selection to the first or last character |
 | `copyFocused(root)` / `cutFocused(root)` | the focused field's selected text; `cut` also deletes it |
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
+| `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
-| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down) |
+| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), or page the nearest enclosing `Scroll` when the focused widget has no page action left |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
@@ -137,8 +138,8 @@ they are not part of the public API and are not documented for users.
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
-| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
+| `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it. PageUp/PageDown page it while a descendant has focus |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
 A widget is a class extending `Component`, which implements the `Widget`
@@ -174,9 +175,10 @@ The window loop maps
 Tab (Shift+Tab goes backwards), Return, Space, Backspace, Delete and the arrow
 keys to these helpers; left and right move a text field's caret or adjust a
 focused slider, while up and down move a focused list's selection or a menu's
-highlight. Shift+Left/Right and Shift+Home/End extend a field selection;
-Ctrl+A selects all and Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL
-clipboard.
+highlight. PageUp/PageDown page a focused list/menu, or the nearest enclosing
+`Scroll` when the focused widget has no page action left. Shift+Left/Right and
+Shift+Home/End extend a field selection; Ctrl+A selects all and
+Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
 
 ## Layout
 
@@ -254,18 +256,21 @@ build.
 
 ## Limits
 
-- A `TextField` is single-line and has no horizontal scrolling or IME
-  composition handling yet; the caret is clamped to the right edge when the
-  text is wider than the field. A click places the caret and a drag selects;
-  the keyboard also selects with Shift+arrows, Shift+Home/End and Ctrl+A. Text
-  input arrives through SDL3's `SDL_EVENT_TEXT_INPUT`, so a real window accepts
-  UTF-8.
+- A `TextField` is single-line and has no horizontal scrolling yet; the caret
+  is clamped to the right edge when the text is wider than the field. A click
+  places the caret and a drag selects; the keyboard also selects with
+  Shift+arrows, Shift+Home/End and Ctrl+A. Text input arrives through SDL3's
+  `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8. IME composition
+  arrives through `SDL_EVENT_TEXT_EDITING`, is rendered inline with an
+  underline and its selected range, and is committed by the final text-input
+  event; the candidate window is owned by SDL and the platform IME.
 - There is no alignment, border or animation beyond the window's per-frame
   redraw. `Image` loads from a file path, always scales into its box (no
   aspect-ratio fit) and silently draws nothing when the renderer cannot decode
-  the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
-  keyboard paging of the viewport are still missing (a focused `List` or `Menu`
-  pages its own selection). `Slider` is horizontal and integer-only;
+  the file. `Scroll` has a vertical scrollbar only; a horizontal scroller is
+  still missing. PageUp/PageDown page the enclosing `Scroll` when a descendant
+  has focus, while a focused `List` or `Menu` pages its own selection first.
+  `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
@@ -286,7 +291,11 @@ build.
   `selectionStart`/`selectionEnd` are the ordered pair and the selection is
   empty when it equals `caret`. `selectionX`, `selectionW` and `selectionColor`
   are the painted range and its colour; `charX` caches the measured x of every
-  character boundary for pointer hit testing. The window loop updates the state
+  character boundary for pointer hit testing. `composition`,
+  `compositionStart`/`compositionLength` hold the IME string and the range the
+  IME will replace; `compositionX`/`compositionW` are its painted position and
+  width. The composition is drawn after the value prefix with an underline and
+  is not committed until the final text input. The window loop updates the state
   from mouse and keyboard events, runs the button handler, toggles the
   checkbox on release or Space, changes the slider on press, drag or arrow key,
   selects a list row on click, arrow or page key, highlights a menu row on
@@ -307,7 +316,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing and keyboard/mouse selection, slider dragging, list selection, menu highlighting and activation, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |

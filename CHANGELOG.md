@@ -28,6 +28,40 @@ may change between minor versions.
   target with a message pointing at `extern "C"`, because a native image
   resolves its C symbols at link time. `tests/90_dyn_ffi.oskl` covers the calls,
   the variadic tail and every rejection.
+- **Asynchronous socket reads (PHASE 11.2.6d).** `std.internal.net_async` adds
+  `recvSome(fd, maxBytes, timeoutMs)` and `recvExact(fd, count, timeoutMs)`.
+  Both are `async fn`s over `std.internal.net`: they await descriptor
+  readiness through the PHASE 11.2.6c event loop, then call `recv`, so an idle
+  socket parks the task instead of blocking the process. The result map is
+  `{ok, data, error}` (`"timeout"` or `"closed"`), and a partial read is kept
+  when a later wait fails. `$wait` now accepts a raw `int` descriptor as well
+  as a file handle, so the socket and the file path share the same host hook on
+  the VM and the hosted image. Covered by `tests/72_net_async.oskl`, which
+  times out on an idle socket, collects a two-piece reply and checks EOF on the
+  VM and as a hosted AOT binary.
+- **Pooled FFI callback stubs (PHASE 7f.16).** A callback registration no
+  longer maps a private page. The shared callback state now points at a page
+  with eight 512-byte stub slots, and each registration copies its closure
+  stub into the next slot. The page is writable only while that slot is copied
+  and executable again immediately afterwards, so it stays W^X; a full page is
+  kept because C may already store its callbacks, and the next registration
+  gets a fresh page. The VM's `CallbackStubPool` and the AOT
+  `oskel_callback_create` share the slot size from `include/ffi_types.h`.
+  `tests/native_build_extern_callback_pool.oskl` registers twelve callbacks,
+  checks that they occupy at most two pages, and invokes the first and last.
+- **FFI callbacks on Windows and x86-64 macOS (PHASE 7f.15).** A callback
+  (`fn(...): R` parameter) now crosses the C boundary on every hosted x86-64
+  target, not only Linux. The Microsoft x64 closure stub saves the four integer
+  and four SSE argument registers, reads a struct return's hidden `sret` pointer
+  from `rcx`, passes a 1/2/4/8-byte struct in one GPR and a larger one by
+  reference, and reserves the 32-byte shadow space. The POSIX stub maps its
+  executable page with `MAP_ANON` (`0x1000`) on macOS instead of Linux's
+  `MAP_ANONYMOUS` (`0x20`). The extern thunk also shifts a callback parameter
+  past a by-reference return, so a callback that returns a class-MEMORY struct
+  no longer lands in the `sret` slot. `oskel_add_hosted_callback_tests()` now
+  registers the callback fixtures on Linux, Windows and Intel macOS; the
+  Windows VM and AOT both pass the struct-parameter and struct-return fixtures
+  under Wine, and the arm64 engine keeps rejecting the declaration.
 - **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
   gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
   64-entry handle table and returns a 1-based `int` id, exactly like the VM's
@@ -55,6 +89,21 @@ may change between minor versions.
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
 
+- **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
+  lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
+  object, `-r` keeps the locals ahead of the extdefs, and the executable
+  rebuilds the ULEB128 start table and the `LC_DYSYMTAB` local/extdef/undef
+  ranges from them. The table cannot live in the object: its `__text` `addr` is
+  0, so the first function's delta would be 0, which is the terminator.
+  `link_macho_test`'s `testFunctionStarts` decodes the table and checks the
+  `LC_DYSYMTAB` shift; `oskelld` end to end emits three starts for a
+  one-function program (the chunk, the function and the `main` wrapper).
+- **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
+  integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
+  Python, Node and Lua, so the suite measures the cost of the loop itself
+  rather than a call or an allocation. It is the one row where the JIT beats
+  the freestanding image (13.9 ms against 173.8 ms), which
+  `docs/BACKLOG.md` §6 item 42 records.
 
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
@@ -211,11 +260,24 @@ may change between minor versions.
   program's global table and returns its result through the thread record;
   POSIX uses `pthread_create` and Windows `CreateThread`. The argument array
   is snapshotted at start, a worker-created value survives the join, and a
-  worker can start another worker. `Mutex` and `Channel` are explicit
-  unsupported stubs until PHASE 15.2b/15.2c, so importing the module builds the
-  base API without pretending the synchronization surface exists. Covered by
-  `tests/native_build_thread.oskl`, which compares the hosted binary with the
-  VM byte for byte.
+  worker can start another worker. At that slice `Mutex` and `Channel` were
+  explicit unsupported stubs (Mutex landed in 15.2b, Channel remains 15.2c), so
+  importing the module built the base API without pretending the
+  synchronization surface existed. Covered by `tests/native_build_thread.oskl`,
+  which compares the hosted binary with the VM byte for byte.
+- **`std.thread` hosted AOT `Mutex` (PHASE 15.2b).** `oskel build --mode
+  hosted` now backs `mutexCreate`, `mutexLock` and `mutexUnlock` with a host
+  primitive (`pthread_mutex_t` on POSIX, an `SRWLOCK` on Windows), so
+  `Mutex.lock`, `unlock` and `with` serialize workers exactly as the VM does.
+  Because `Mutex.with` catches a raised body through `pcall`, the hosted
+  `pcall` handler moved from a shared hidden global to a thread-local key
+  (`pthread_key_create`/`TlsAlloc`); two workers can catch errors concurrently
+  without overwriting each other's handler. A forged mutex id is rejected
+  against the record's magic word instead of dereferenced. `Channel` remains
+  the PHASE 15.2c stub. Covered by `tests/native_build_thread_mutex.oskl`,
+  which compares the hosted binary with the VM byte for byte, and by
+  `tests/native_build_thread_pcall.oskl`, where four workers raise and catch at
+  the same time.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
@@ -613,10 +675,14 @@ may change between minor versions.
   two engines word it identically.
 - **The AOT parity list covered a fraction of the suite.** A sweep of the 108
   scripts that no CMake target named found 96 that already agreed with the VM
-  (and the three divergences above). They are now registered through
+  (and the three divergences above). 95 of them are now registered through
   `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is
-  gated on both engines. The eleven that are deliberately absent are named in
-  `docs/BACKLOG.md` §19 #1.
+  gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
+  Linux and not on Windows -- it waits on a descriptor set, which the Windows
+  AOT runtime reports as unsupported because it binds the timer only -- so it
+  stays a VM test until that half exists (and reaching the path in a Windows
+  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
   The VM's callback stub copied the caller's stack argument area with

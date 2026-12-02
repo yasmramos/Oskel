@@ -34,12 +34,13 @@ fn checkLoopback(): void {
   assertEq(peer >= 0, true);
 
   assertEq(net.sendAll(client, "hello"), 5);
-  assertEq(net.recvExact(peer, 5), "hello");
+  assertEq(net.recvSome(peer, 5), "hello");
   assertEq(net.sendAll(peer, "world"), 5);
   assertEq(net.recvExact(client, 5), "world");
 
   // Empty transfers do not touch the socket.
   assertEq(net.sendAll(client, ""), 0);
+  assertEq(net.recvSome(client, 0), "");
   assertEq(net.recvExact(client, 0), "");
 
   // A closed descriptor is an error, not a panic.

@@ -8,9 +8,9 @@ typedef struct {
 } Point;
 
 typedef struct {
-  long a;
-  long b;
-  long c;
+  long long a;
+  long long b;
+  long long c;
 } Big;
 
 typedef struct {

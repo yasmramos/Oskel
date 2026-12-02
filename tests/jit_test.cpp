@@ -196,7 +196,19 @@ static void fuzzDifferential(Rng& rng, int rounds) {
   check(compiled == rounds, "every random integer leaf function was compiled");
 }
 
+static void testFrameOverflowIsRejected() {
+  // `emitProto` reserves 16*(regs+locals+1) bytes with `sub rsp, imm32`. A proto
+  // whose frame does not fit the signed 32-bit immediate must be rejected so the
+  // interpreter runs it, never a body with a wrapped displacement.
+  Bytecode proto;
+  proto.numRegisters = 1 << 28;  // 16 * 2^28 == 2^32, past INT32_MAX
+  proto.code.push_back(Instruction{OpCode::HALT});
+  check(jitCompile(proto) == nullptr,
+        "a proto whose frame overflows int32 is rejected");
+}
+
 int main() {
+  testFrameOverflowIsRejected();
   // --- Arithmetic and locals -------------------------------------------------
   const char* arith =
       "fn add(a, b) { return a + b; }\n"

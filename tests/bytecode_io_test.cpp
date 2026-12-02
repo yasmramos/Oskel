@@ -295,31 +295,31 @@ void testAbiSatisfiesIsMonotonic() {
 }
 
 void testTargetCapabilitiesMatchBackends() {
-  // System V has the whole surface; Win64 has the scalar and variadic surface
-  // but not structs by value or callbacks; WebAssembly has nothing.
+  // System V and Win64 have the whole surface; WebAssembly has nothing.
   const ffi::AbiCapabilities sysv = targetAbiCapabilities(Target::linuxX64());
   check(sysv.structByValue && sysv.memoryStructs && sysv.variadic && sysv.callbacks,
         "System V must support the full FFI surface");
 
   const ffi::AbiCapabilities win = targetAbiCapabilities(Target::winX64());
-  check(!win.structByValue && !win.memoryStructs && !win.callbacks,
-        "Win64 must not claim structs by value, memory structs or callbacks");
-  check(win.variadic, "Win64 must support a C variadic");
+  check(win.structByValue && win.memoryStructs && win.variadic && win.callbacks,
+        "Win64 must support the full FFI surface");
 
   const ffi::AbiCapabilities wasm = targetAbiCapabilities(Target::wasm32());
   check(!wasm.structByValue && !wasm.memoryStructs && !wasm.variadic &&
             !wasm.callbacks,
         "WebAssembly must claim no FFI capability");
 
-  // A struct-bearing chunk is accepted by System V and refused by Win64: the
-  // portability guarantee, checked at the level the loader uses.
+  // A struct-bearing chunk is accepted by both x86-64 hosted targets and
+  // refused by WebAssembly: the portability guarantee, checked at the level the
+  // loader uses.
   const Bytecode chunk = compileToChunk(
       "struct Pair { a: int32; b: int32; }\n"
       "extern \"C\" { fn f(p: Pair): int32; }\n",
       "ffi.oskl");
   const ffi::AbiCapabilities needs = requiredAbiCapabilities(chunk);
   check(abiSatisfies(sysv, needs), "System V must accept a struct-bearing chunk");
-  check(!abiSatisfies(win, needs), "Win64 must refuse a struct-bearing chunk");
+  check(abiSatisfies(win, needs), "Win64 must accept a struct-bearing chunk");
+  check(!abiSatisfies(wasm, needs), "WebAssembly must refuse a struct-bearing chunk");
 }
 
 void expectLoadFailure(const std::vector<std::uint8_t>& image,
