@@ -758,7 +758,8 @@ previous one.
   `extern "C"` function* is rejected at compile
   time, as is a callback parameter that is neither scalar nor a declarable
   struct. In the development engine the
-  callback is an x86-64 closure stub (System V AMD64 only):
+  callback is an x86-64 closure stub (System V AMD64 on Linux/macOS, Microsoft
+  x64 on Windows):
   the stub re-enters the VM through `Runtime::call`, boxing the C
   arguments as Oskel values and writing the result back in the declared C type
   (a struct return is serialised field by field into the return storage using
@@ -2001,8 +2002,9 @@ binary prints byte for byte what the VM prints).
       outgoing stack area. The scalar, `cstring`, `ptr`, C variadic and struct
       classes are supported on Windows: a struct is passed and returned by
       reference unless it is 1/2/4/8 bytes, which travels in one integer
-      register (and `rax` on return); a callback is rejected with a dedicated
-      message, and the C variadic is lowered positionally (7f.10). macOS uses
+      register (and `rax` on return); a callback is lowered by the Microsoft
+      x64 closure stub (7f.14), and the C variadic is lowered positionally
+      (7f.10). macOS uses
       System V, so it shares the existing thunk unchanged. Two Windows details
       are easy to miss: the UCRT opens stdout and stderr in text mode, so
       `oskel_init_arena` calls `_setmode(1/2, _O_BINARY)` before the first
@@ -2080,6 +2082,19 @@ binary prints byte for byte what the VM prints).
       callback instead of skipping it. Covered by
       `tests/native_build_extern_callback_struct_param.oskl` (INTEGER,
       INTEGER+SSE, MEMORY and a `cstring` field, VM and hosted compared).
+    - **7f.14** (done) — callbacks on Windows and Intel macOS. The Microsoft
+      x64 body saves the four integer and four SSE argument registers, reads a
+      struct return's hidden `sret` pointer from `rcx`, passes a 1/2/4/8-byte
+      struct in one GPR and a larger one by reference, and reserves the 32-byte
+      shadow space. An extern thunk whose own return is by-reference shifts a
+      callback argument past the `sret` slot. The POSIX body maps its page with
+      `MAP_ANON` on macOS instead of Linux's `MAP_ANONYMOUS`. `capabilitiesForAbi`
+      and `targetAbiCapabilities` advertise the full surface on Win64, and
+      `bindgen` emits callbacks for `--target llp64`. The callback fixtures run
+      on Linux, Windows and Intel macOS; on an arm64 macOS host the helper is
+      cross-compiled for x86-64 and the run is skipped. Covered by
+      `tests/native_build_extern_callback*.oskl` under Wine on Windows and by
+      the same fixtures on Intel macOS.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2969,7 +2984,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.13 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.14 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux, Windows and Intel macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic and a callback on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
