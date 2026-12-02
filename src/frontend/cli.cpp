@@ -199,8 +199,11 @@ class EnumScannerImpl {
               }
             }
           }
-        } catch (const CompileError &) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // The compiler reports the module's real error when it loads it, but
+          // a type annotation in the importing file is checked first: keep the
+          // failure so the parser can name it instead of "unknown type name".
+          recordFailure(file, error);
         }
       }
     }
@@ -209,7 +212,15 @@ class EnumScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::InterfaceScanner interfaceScanner_;
   Parser::ClassScanner classScanner_;
@@ -251,8 +262,11 @@ class InterfaceScannerImpl {
           parser.setClassScanner(classScanner_);
           parser.parseProgram();
           result = parser.declaredInterfaces();
-        } catch (const CompileError &) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // The compiler reports the module's real error when it loads it, but
+          // a type annotation in the importing file is checked first: keep the
+          // failure so the parser can name it instead of "unknown type name".
+          recordFailure(file, error);
         }
       }
     }
@@ -261,7 +275,15 @@ class InterfaceScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::ClassScanner classScanner_;
@@ -302,8 +324,10 @@ class ClassScannerImpl {
           parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
           parser.parseProgram();
           result = parser.effectiveClassInfos();
-        } catch (const CompileError&) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // See `EnumScannerImpl`: the failure is kept for the parser's
+          // unknown-type diagnostic.
+          recordFailure(file, error);
         }
       }
     }
@@ -312,7 +336,15 @@ class ClassScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::InterfaceScanner interfaceScanner_;
@@ -324,6 +356,12 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   auto enums = std::make_shared<EnumScannerImpl>(resolver);
   auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
   auto classes = std::make_shared<ClassScannerImpl>(resolver);
+  // One log for the three probes: a module is parsed once per probe kind, and
+  // the first failure is the one worth reporting.
+  auto failures = std::make_shared<std::vector<std::string>>();
+  enums->setFailureLog(failures);
+  interfaces->setFailureLog(failures);
+  classes->setFailureLog(failures);
 
   Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
   Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
@@ -364,7 +402,15 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
     auto scanner = weakInterfaces.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
   });
-  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner)};
+  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner),
+          std::move(failures)};
+}
+
+void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
+  parser.setEnumScanner(scanners.enums);
+  parser.setInterfaceScanner(scanners.interfaces);
+  parser.setClassScanner(scanners.classes);
+  parser.setImportScanLog(scanners.failures);
 }
 
 // Builds the module loader the compiler uses for `import` declarations. It
@@ -391,9 +437,7 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
         }
         try {
           Parser parser(lex(moduleSource), file);
-          parser.setEnumScanner(scanners.enums);
-          parser.setInterfaceScanner(scanners.interfaces);
-          parser.setClassScanner(scanners.classes);
+          installModuleProbes(parser, scanners);
           StmtPtr program = parser.parseProgram();
           for (const Warning& warning : parser.warnings())
             printCompileWarning(file, moduleSource, warning, platformPosix());
@@ -1088,9 +1132,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -1241,9 +1283,7 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -1400,9 +1440,7 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), file);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
   } catch (const CompileError& error) {
     printCompileError(file, source, error, platformPosix());
