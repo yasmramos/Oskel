@@ -4078,6 +4078,30 @@ void Compiler::rejectUnionForFfi(const TypeRef& type, const std::string& positio
 // decision lives in `ffi_types.h`.
 ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
   ffi::TypeSpec spec;
+  // Resolves a struct body recursively, so a field may name another struct by
+  // value. `stack` catches a cycle: a struct that contains itself has no finite
+  // C layout, so it is rejected instead of recursing until the compiler dies.
+  auto resolveFields = [&](auto&& self, const std::string& name,
+                           std::vector<ffi::FfiField>& out, std::vector<std::string>& stack) -> void {
+    auto definition = structDefs_.find(name);
+    if (definition == structDefs_.end()) return;
+    if (std::find(stack.begin(), stack.end(), name) != stack.end()) {
+      fail("struct '" + name +
+               "' contains itself by value and cannot cross the C boundary",
+           currentLine_, currentCol_);
+    }
+    stack.push_back(name);
+    for (const StructField& field : definition->second) {
+      ffi::FfiField resolved;
+      resolved.name = field.name;
+      resolved.type = field.type.name;
+      if (structDefs_.find(resolved.type) != structDefs_.end()) {
+        self(self, resolved.type, resolved.fields, stack);
+      }
+      out.push_back(std::move(resolved));
+    }
+    stack.pop_back();
+  };
   if (type.isCallback()) {
     spec.isCallback = true;
     spec.callbackParams = type.callbackParams;
@@ -4089,9 +4113,8 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
       auto paramDef = structDefs_.find(paramName);
       if (!paramName.empty() && paramDef != structDefs_.end()) {
         param.isStruct = true;
-        for (const StructField& field : paramDef->second) {
-          param.fields.push_back(ffi::FfiField{field.name, field.type.name});
-        }
+        std::vector<std::string> stack;
+        resolveFields(resolveFields, paramName, param.fields, stack);
       } else {
         param.scalarType = paramName;
       }
@@ -4104,9 +4127,8 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
     auto returnDef = structDefs_.find(returnName);
     if (!returnName.empty() && returnName != "void" && returnDef != structDefs_.end()) {
       spec.callbackReturnsStruct = true;
-      for (const StructField& field : returnDef->second) {
-        spec.callbackReturnFields.push_back(ffi::FfiField{field.name, field.type.name});
-      }
+      std::vector<std::string> stack;
+      resolveFields(resolveFields, returnName, spec.callbackReturnFields, stack);
     } else {
       spec.callbackReturn = returnName.empty() ? "void" : returnName;
     }
@@ -4119,9 +4141,8 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
     return spec;
   }
   spec.isStruct = true;
-  for (const StructField& field : definition->second) {
-    spec.fields.push_back(ffi::FfiField{field.name, field.type.name});
-  }
+  std::vector<std::string> stack;
+  resolveFields(resolveFields, typeName, spec.fields, stack);
   return spec;
 }
 

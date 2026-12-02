@@ -467,6 +467,10 @@ bool parseTargetName(const std::string &name, Target &out) {
     out = Target::macX64();
     return true;
   }
+  if (name == targetName(Target::macArm64())) {
+    out = Target::macArm64();
+    return true;
+  }
   if (name == targetName(Target::bareMetalX64())) {
     out = Target::bareMetalX64();
     return true;
@@ -1658,8 +1662,9 @@ int runBuildCommand(const std::vector<std::string> &arguments,
     }
     if (!isOwnLinkerTarget(buildTarget)) {
       std::cerr << tool << ": '--linker own' supports "
-                << targetName(Target::linuxX64()) << " and "
-                << targetName(Target::winX64()) << " (PHASE 10.1/10.3)\n";
+                << targetName(Target::linuxX64()) << ", "
+                << targetName(Target::winX64()) << " and "
+                << targetName(Target::macX64()) << " (PHASE 10.1/10.3)\n";
       return 64;
     }
   }

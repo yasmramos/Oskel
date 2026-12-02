@@ -1,0 +1,14 @@
+// Fixture for the `oskel build` rejection of `std.ffi` (BACKLOG §6 item 46).
+//
+// The module wraps `dlopen`, `dlsym` and `cfn`, which bind a C symbol at run
+// time and need a host loader. A native image has none: its C symbols are
+// link-time relocations, which is what an `extern "C"` block produces. The
+// build must fail with the dedicated message on every target, hosted included,
+// and a WebAssembly module has no loader to ask either.
+//
+// The development engine runs the same file as an ordinary program, so the VM
+// half of the same shape is exercised here too.
+import std.ffi;
+
+let self = ffi.process();
+print(ffi.has(self, "strlen"));

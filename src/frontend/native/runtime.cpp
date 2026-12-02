@@ -14646,10 +14646,22 @@ void normalizeIntegerReturn(CodeGen& cg, const std::string& type) {
 // like `obj.field`, so the read matches the VM's. A missing field yields nil,
 // which the width stores turn into zero bytes, the same zero-fill the hosted
 // `writeStructBytes` starts from.
+// How many nested maps a struct needs while its bytes are staged. Each level
+// borrows one 16-byte slot in the thunk frame, because a nested field's map must
+// survive the recursive call that reads its own fields.
+int structNestingDepth(const AotStructLayout& arg) {
+  int depth = 0;
+  for (const AotStructLayout& child : arg.nested) {
+    if (child.layout.fields.empty()) continue;
+    depth = std::max(depth, 1 + structNestingDepth(child));
+  }
+  return depth;
+}
+
 void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t argSlot,
                         X64Reg bufBase, std::int64_t bufDisp, CodeGen::Label memberGet,
                         CodeGen::Label oom, CodeGen::Label allocLabel, CodeGen::Label fail,
-                        const DataBlob& msgType) {
+                        const DataBlob& msgType, std::int64_t scratchBase, int depth = 0) {
   // Zero the buffer first: the padding a C compiler leaves between fields is
   // part of the value the callee may copy. A class-MEMORY struct is larger than
   // the 16-byte register-class buffers, so the span comes from the layout.
@@ -14676,6 +14688,22 @@ void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t ar
       cg.jcc(Jcc::Ne, present);
       emitFailCall(cg, fail, msgType);
       cg.bind(present);
+    }
+    if (!arg.nested[k].layout.fields.empty()) {
+      // A nested struct field is a map of its own. Stage it in this level's
+      // frame slot, then recurse; the slot is below the parent's, so the parent
+      // map stays readable while the child is written.
+      CodeGen::Label isMap = cg.newLabel();
+      cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagMap));
+      cg.jcc(Jcc::Eq, isMap);
+      emitFailCall(cg, fail, msgType);
+      cg.bind(isMap);
+      const std::int64_t slot = scratchBase - 16LL * (depth + 1);
+      cg.movImmToMem(Rbx, slot, kTagMap);
+      cg.movToMem(Rbx, slot + 8, Rdx);
+      emitStructArgBytes(cg, arg.nested[k], slot, bufBase, bufDisp + fieldOffset, memberGet, oom,
+                         allocLabel, fail, msgType, scratchBase, depth + 1);
+      continue;
     }
     // The field's boxed value is in rax (tag) / rdx (payload). Store its bytes
     // at the field's offset and width. A `float` field is boxed as binary64, so
@@ -14856,40 +14884,16 @@ void emitVoidPtrBox(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
   epilogue(cg);
 }
 
-// Rebuilds the `AotMap` of a struct returned by value. The eightbytes come back
-// in the registers their class assigns: an INTEGER eightbyte in `rax` then
-// `rdx`, an SSE one in `xmm0` then `xmm1`. They are stashed in a stack buffer
-// first, then each field is read at its offset, boxed exactly as the hosted
-// `readStructField` does, and written into a fresh map.
-void emitStructReturn(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufDisp,
-                      CodeGen::Label tableNew, CodeGen::Label memberSet,
-                      CodeGen::Label oom, CodeGen::Label allocLabel, CodeGen::Label fail,
-                      const DataBlob& msgCStringTooLong, bool win64Inline = false,
-                      bool fromMemory = false) {
+// Rebuilds one `AotMap` from the C bytes of a struct at `bufDisp`. A nested
+// field is another map, built recursively from its own offset; `scratchBase`
+// holds one saved parent map per nesting level, because `memberSet` and the
+// recursive call both use `r12`. Returns the map in `rax:rdx`.
+void emitStructMapFromBytes(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufDisp,
+                            CodeGen::Label tableNew, CodeGen::Label memberSet,
+                            CodeGen::Label oom, CodeGen::Label allocLabel, CodeGen::Label fail,
+                            const DataBlob& msgCStringTooLong, std::int64_t scratchBase,
+                            int depth = 0) {
   const ffi::StructLayout& layout = ret.layout;
-  if (win64Inline) {
-    // A Win64 1/2/4/8-byte aggregate comes back in `rax`; its low bytes are the
-    // struct. Park it in the buffer the field loop below reads.
-    cg.movToMem(Rbp, bufDisp, Rax);
-  } else if (fromMemory) {
-    // A class-MEMORY or Win64 by-reference return was written by the callee into
-    // the `sret` buffer; the return registers carry only its address.
-  } else {
-    int intReg = 0;
-    int sseReg = 0;
-    for (int e = 0; e < layout.eightbyteCount; ++e) {
-      const std::int64_t off = bufDisp + 8LL * e;
-      if (layout.eightbyte[e] == 'S') {
-        cg.movqFromXmm(R11, kXmmBase + sseReg);
-        cg.movToMem(Rbp, off, R11);
-        ++sseReg;
-      } else {
-        cg.movToMem(Rbp, off, intReg == 0 ? Rax : Rdx);
-        ++intReg;
-      }
-    }
-  }
-
   cg.movImm(Rdi, 1);  // a map, not an array
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);  // the AotMap*, kept across the memberSet calls
@@ -14900,7 +14904,13 @@ void emitStructReturn(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufD
     const std::size_t size = layout.sizes[k];
     const ffi::ParamClass cls = layout.classes[k];
 
-    if (cls == ffi::ParamClass::Float) {
+    if (!ret.nested[k].layout.fields.empty()) {
+      const std::int64_t slot = scratchBase - 16LL * (depth + 1);
+      cg.movToMem(Rbp, slot, R12);
+      emitStructMapFromBytes(cg, ret.nested[k], fieldOffset, tableNew, memberSet, oom, allocLabel,
+                             fail, msgCStringTooLong, scratchBase, depth + 1);
+      cg.movFromMem(R12, Rbp, slot);
+    } else if (cls == ffi::ParamClass::Float) {
       cg.movFromMem32(Rax, Rbp, fieldOffset);
       cg.movqToXmm(XmmScratch, Rax);
       cg.cvtss2sd(XmmScratch, XmmScratch);  // binary32 -> binary64
@@ -14913,8 +14923,11 @@ void emitStructReturn(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufD
       // A `cstring` field is a `const char *`: the hosted engine copies it into
       // a Oskel string (NULL becomes nil), so the AOT backend must too. A raw
       // address here would be a silently wrong value, not a representation.
+      const std::int64_t slot = scratchBase - 16LL * (depth + 1);
+      cg.movToMem(Rbp, slot, R12);
       cg.movFromMem(Rax, Rbp, fieldOffset);
       emitCStringBox(cg, Rax, oom, allocLabel, fail, msgCStringTooLong);
+      cg.movFromMem(R12, Rbp, slot);
     } else if (cls == ffi::ParamClass::Pointer) {
       // A pointer field has no AOT representation of its own, so a NULL (the
       // only value a program can construct, since the backend lowers no `ptr`
@@ -14973,6 +14986,43 @@ void emitStructReturn(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufD
 
   cg.movImm(Rax, kTagMap);
   cg.movReg(Rdx, R12);
+}
+
+// Rebuilds the `AotMap` of a struct returned by value. The eightbytes come back
+// in the registers their class assigns: an INTEGER eightbyte in `rax` then
+// `rdx`, an SSE one in `xmm0` then `xmm1`. They are stashed in a stack buffer
+// first, then `emitStructMapFromBytes` boxes each field.
+void emitStructReturn(CodeGen& cg, const AotStructLayout& ret, std::int64_t bufDisp,
+                      CodeGen::Label tableNew, CodeGen::Label memberSet,
+                      CodeGen::Label oom, CodeGen::Label allocLabel, CodeGen::Label fail,
+                      const DataBlob& msgCStringTooLong, std::int64_t scratchBase,
+                      bool win64Inline = false, bool fromMemory = false) {
+  const ffi::StructLayout& layout = ret.layout;
+  if (win64Inline) {
+    // A Win64 1/2/4/8-byte aggregate comes back in `rax`; its low bytes are the
+    // struct. Park it in the buffer the field loop below reads.
+    cg.movToMem(Rbp, bufDisp, Rax);
+  } else if (fromMemory) {
+    // A class-MEMORY or Win64 by-reference return was written by the callee into
+    // the `sret` buffer; the return registers carry only its address.
+  } else {
+    int intReg = 0;
+    int sseReg = 0;
+    for (int e = 0; e < layout.eightbyteCount; ++e) {
+      const std::int64_t off = bufDisp + 8LL * e;
+      if (layout.eightbyte[e] == 'S') {
+        cg.movqFromXmm(R11, kXmmBase + sseReg);
+        cg.movToMem(Rbp, off, R11);
+        ++sseReg;
+      } else {
+        cg.movToMem(Rbp, off, intReg == 0 ? Rax : Rdx);
+        ++intReg;
+      }
+    }
+  }
+
+  emitStructMapFromBytes(cg, ret, bufDisp, tableNew, memberSet, oom, allocLabel, fail,
+                         msgCStringTooLong, scratchBase);
 }
 
 // Emits the marshalling thunk for one `extern "C"` symbol (PHASE 7f.5, 7f.7).
@@ -15034,9 +15084,16 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   // `rbp`-relative, so the two never overlap.
   constexpr std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kArgStageBytes);
   const std::int64_t kStructBufBase = kStageBase - kStructBufBytes;
+  int maxStructNesting = 0;
+  for (const AotStructLayout& layout : thunk.structs) {
+    maxStructNesting = std::max(maxStructNesting, structNestingDepth(layout));
+  }
+  const std::int64_t kStructScratchBytes =
+      maxStructNesting > 0 ? 16LL * (maxStructNesting + 1) : 0;
+  const std::int64_t kStructScratchBase = kStructBufBase - kStructScratchBytes;
   const std::int64_t sretBytes =
       thunk.returnMemoryBytes > 0 ? (thunk.returnMemoryBytes + 15) / 16 * 16 : 0;
-  const std::int64_t sretBase = kStructBufBase - sretBytes;
+  const std::int64_t sretBase = kStructScratchBase - 16LL * maxStructNesting - sretBytes;
   // A Win64 variadic thunk reserves the outgoing area itself: the 32-byte
   // shadow space, the fixed stack arguments (positions four and later) and the
   // variable tail. The fixed stack arguments are already in `thunk.params`.
@@ -15061,7 +15118,9 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   const std::int64_t kVarSse = varBase + 56;         // next free SSE index
   const std::int64_t stackArgsBytes = (thunk.stackArgBytes + 15) / 16 * 16;
   // A multiple of 16 in every term, so `rsp` stays 16-byte aligned at the call.
-  const std::int64_t frameBytes = kArgStageBytes + kStructBufBytes + sretBytes +
+  const std::int64_t scratchSlotBytes = 16LL * maxStructNesting;
+  const std::int64_t frameBytes = kArgStageBytes + kStructBufBytes + kStructScratchBytes +
+                                  scratchSlotBytes + sretBytes +
                                   (thunk.variadic ? kVarSlotBytes : 0) + stackArgsBytes;
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(frameBytes));
   cg.movReg(Rbx, Rdi);  // args base; argument i lives at [rbx - 16*i]
@@ -15318,7 +15377,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
       const AotStructLayout& arg = thunk.structs[static_cast<std::size_t>(param.structIndex)];
       emitStructArgBytes(cg, arg, -16LL * param.argIndex, Rbp,
                          kStructBufBase + arg.bufOffset, memberGet, oom, allocLabel,
-                         fail, msgType);
+                         fail, msgType, kStructScratchBase);
     }
   }
   // A class-MEMORY argument is written straight into the outgoing stack area,
@@ -15326,7 +15385,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   for (const AotStackArg& stacked : thunk.stackArgs) {
     emitStructArgBytes(cg, thunk.structs[static_cast<std::size_t>(stacked.structIndex)],
                        -16LL * stacked.argIndex, Rsp, stacked.offset, memberGet, oom, allocLabel,
-                       fail, msgType);
+                       fail, msgType, kStructScratchBase);
   }
 
   // A class-MEMORY return consumes `rdi` for the hidden buffer pointer, so the
@@ -15867,7 +15926,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     // written by the callee into the `sret` buffer.
     emitStructReturn(cg, thunk.structs[static_cast<std::size_t>(thunk.returnStructIndex)],
                      thunk.returnMemoryBytes > 0 ? sretBase : kStructBufBase, tableNew,
-                     memberSet, oom, allocLabel, fail, msgCStringTooLong,
+                     memberSet, oom, allocLabel, fail, msgCStringTooLong, kStructScratchBase,
                      win64 && thunk.returnMemoryBytes == 0,
                      thunk.returnMemoryBytes > 0);
     restoreFrame();
@@ -16195,12 +16254,23 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
         paramSpan,
         layout.bufOffset + (static_cast<std::int64_t>(layout.layout.size) + 15) / 16 * 16);
   }
+  int maxStructNesting = 0;
+  for (const AotStructLayout& layout : sig.structs) {
+    maxStructNesting = std::max(maxStructNesting, structNestingDepth(layout));
+  }
+  if (sig.returnsStruct) {
+    maxStructNesting = std::max(maxStructNesting, structNestingDepth(sig.returnStruct));
+  }
+  const std::int64_t scratchBytes =
+      maxStructNesting > 0 ? 16LL * (maxStructNesting + 1) : 0;
   const std::int64_t kStructValue = kStageBase - 16LL * arity - 16;
   const std::int64_t kSretSlot = kStructValue - 8;
   const std::int64_t kReturnBuf = kSretSlot - returnSpan;
   const std::int64_t kParamBuf = kReturnBuf - paramSpan;
-  const std::int64_t kContextSlot = kParamBuf - 8;
-  const std::int64_t extra = ((32 + returnSpan + paramSpan + 15) / 16) * 16;
+  const std::int64_t kStructScratchBase = kParamBuf - scratchBytes;
+  const std::int64_t kContextSlot = kStructScratchBase - scratchBytes - 8;
+  const std::int64_t extra =
+      ((40 + returnSpan + paramSpan + 2 * scratchBytes + 15) / 16) * 16;
   const std::int32_t frameBytes =
       kStageBytes + 16 * arity + static_cast<std::int32_t>(extra);
   CodeGen::Label oom = cg.newLabel();
@@ -16296,7 +16366,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
       // context and reload it afterwards, exactly like the struct-return path.
       cg.movToMem(Rbp, kContextSlot, R12);
       emitStructReturn(cg, layout, kParamBuf + layout.bufOffset, tableNew, memberSet, oom,
-                       allocLabel, fail, msgCStringTooLong,
+                       allocLabel, fail, msgCStringTooLong, kStructScratchBase,
                        /*win64Inline=*/false, /*fromMemory=*/true);
       cg.movFromMem(R12, Rbp, kContextSlot);
       cg.movToMem(Rbp, slot, Rax);
@@ -16512,7 +16582,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
       cg.movToMem(Rbp, kContextSlot, R12);
       cg.movReg(Rbx, Rbp);
       emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kReturnBuf, memberGet, oom,
-                         allocLabel, fail, msgStructField);
+                         allocLabel, fail, msgStructField, kStructScratchBase);
       cg.movFromMem(R12, Rbp, kContextSlot);
       if (sig.returnMemory) {
         cg.movFromMem(Rdi, Rbp, kSretSlot);
@@ -20752,17 +20822,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // (PHASE 7f.7), each a raw `AotString` the thunk uses as a map key. They are
   // emitted here, with the other data islands, because the thunk's `lea` fixups
   // were emitted long before.
+  auto emitFieldIslands = [&](auto&& self, const AotStructLayout& layout) -> void {
+    for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
+      cg.bind(layout.fieldNameLabels[k]);
+      const std::uint64_t length = layout.layout.fields[k].name.size();
+      cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
+      cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
+                   layout.layout.fields[k].name.size());
+    }
+    for (const AotStructLayout& child : layout.nested) {
+      if (!child.layout.fields.empty()) self(self, child);
+    }
+  };
   if (externThunks != nullptr) {
     for (const AotExternThunk& thunk : *externThunks) {
-      for (const AotStructLayout& layout : thunk.structs) {
-        for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
-          cg.bind(layout.fieldNameLabels[k]);
-          const std::uint64_t length = layout.layout.fields[k].name.size();
-          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
-          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
-                       layout.layout.fields[k].name.size());
-        }
-      }
+      for (const AotStructLayout& layout : thunk.structs) emitFieldIslands(emitFieldIslands, layout);
     }
   }
   // The same name islands for a struct returned by a callback: the body reads
@@ -20770,23 +20844,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (callbacks != nullptr) {
     for (const AotCallbackSignature& signature : *callbacks) {
       for (const AotStructLayout& layout : signature.structs) {
-        for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
-          cg.bind(layout.fieldNameLabels[k]);
-          const std::uint64_t length = layout.layout.fields[k].name.size();
-          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
-          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
-                       layout.layout.fields[k].name.size());
-        }
+        emitFieldIslands(emitFieldIslands, layout);
       }
       if (!signature.returnsStruct) continue;
-      const AotStructLayout& layout = signature.returnStruct;
-      for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
-        cg.bind(layout.fieldNameLabels[k]);
-        const std::uint64_t length = layout.layout.fields[k].name.size();
-        cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
-        cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
-                     layout.layout.fields[k].name.size());
-      }
+      emitFieldIslands(emitFieldIslands, signature.returnStruct);
     }
   }
 

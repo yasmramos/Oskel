@@ -81,6 +81,12 @@ const char* importName(PeImport import) {
       return "QueryPerformanceCounter";
     case PeImport::QueryPerformanceFrequency:
       return "QueryPerformanceFrequency";
+    case PeImport::GetFileType:
+      return "GetFileType";
+    case PeImport::WaitForMultipleObjects:
+      return "WaitForMultipleObjects";
+    case PeImport::Sleep:
+      return "Sleep";
     case PeImport::Count:
       break;
   }

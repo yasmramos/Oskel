@@ -1,0 +1,83 @@
+// std.ffi: the named layer over `dlopen`, `dlsym` and `cfn`
+// (language.md §12.8.4).
+//
+// The module is a development-engine tool: a native image has no loader, so
+// `oskel build` rejects the three builtins on every target and
+// `tests/native_build_std_ffi.oskl` pins that refusal. This fixture is the VM
+// half -- the calls, the two failure policies (`raise` and `*OrNil`) and the
+// pointer helpers.
+//
+// It only uses symbols every hosted engine has: `dlopen(nil)` is the running
+// process, which reaches the C library and `libm`, and the library name follows
+// `platform()` like `tests/90_dyn_ffi.oskl` does.
+import std.ffi;
+
+fn libmName(): string {
+  if (platform() == "windows") { return "msvcrt.dll"; }
+  if (platform() == "macos") { return "libm.dylib"; }
+  return "libm.so.6";
+}
+
+// --- the process handle ----------------------------------------------------
+
+let self = ffi.process();
+assertEq(type(self), "ptr");
+assertEq(ffi.isNull(self), false);
+assertEq(ffi.address(self) != 0, true);
+
+let strlen = ffi.resolve(self, "strlen", "size_t(cstring)");
+assertEq(type(strlen), "function");
+assertEq(strlen("hello"), 5);
+assertEq(strlen(""), 0);
+
+// --- bind and bindNamed over an address resolved by hand -------------------
+
+let absAddress = ffi.symbol(self, "abs");
+assertEq(ffi.isNull(absAddress), false);
+let abs = ffi.bind(absAddress, "int(int)");
+assertEq(abs(-7), 7);
+assertEq(abs(7), 7);
+let absNamed = ffi.bindNamed(absAddress, "abs", "int(int)");
+assertEq(absNamed(-7), 7);
+
+// --- the probing forms -----------------------------------------------------
+
+assertEq(ffi.has(self, "strlen"), true);
+assertEq(ffi.has(self, "oskel_no_such_symbol"), false);
+assertEq(ffi.symbolOrNil(self, "oskel_no_such_symbol"), nil);
+assertEq(ffi.openOrNil("/nonexistent/liboskel.so"), nil);
+
+// --- pointer helpers -------------------------------------------------------
+
+assertEq(ffi.pointer(0), nil);
+assertEq(ffi.isNull(ffi.pointer(0)), true);
+assertEq(ffi.isNull(nil), true);
+let roundTrip = ffi.pointer(ffi.address(self));
+assertEq(ffi.isNull(roundTrip), false);
+assertEq(ffi.address(roundTrip) == ffi.address(self), true);
+
+// --- a library that is not the process itself ------------------------------
+
+let libm = ffi.open(libmName());
+assertEq(ffi.isNull(libm), false);
+assertEq(ffi.has(libm, "cos"), true);
+let cos = ffi.resolve(libm, "cos", "double(double)");
+assertEq(cos(0.0), 1.0);
+
+// --- every failure names what failed ---------------------------------------
+
+let missingSymbol = pcall(() => ffi.symbol(self, "oskel_no_such_symbol"));
+assertEq(missingSymbol.ok, false);
+assertEq(missingSymbol.error.message.contains("cannot resolve 'oskel_no_such_symbol'"), true);
+
+let missingLibrary = pcall(() => ffi.open("/nonexistent/liboskel.so"));
+assertEq(missingLibrary.ok, false);
+assertEq(missingLibrary.error.message.contains("cannot open '/nonexistent/liboskel.so'"), true);
+
+// A signature the compiler cannot read fails before the address is used, so a
+// typo never becomes a call with the wrong argument classes.
+let badSignature = pcall(() => ffi.bind(absAddress, "int"));
+assertEq(badSignature.ok, false);
+assertEq(badSignature.error.message.contains("is not valid"), true);
+
+print("std.ffi ok");

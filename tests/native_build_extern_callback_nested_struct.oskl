@@ -1,0 +1,33 @@
+// A callback whose parameter or return is a struct with a nested struct field
+// (PHASE 7f.18). The C side builds an `Outer` from an `Inner` and calls back;
+// the callback body must box the nested map, and the return path must rebuild
+// it field by field.
+
+struct Inner {
+  value: int32;
+}
+struct Outer {
+  inner: Inner;
+  x: int32;
+}
+
+extern "C" {
+  fn oskelTestNestedCallStruct(cb: fn(Outer): int32, seed: int32): int32;
+  fn oskelTestNestedCallbackReturn(cb: fn(int32): Outer, seed: int32): Outer;
+}
+
+fn take(outer: Outer): int32 {
+  return outer.inner.value + outer.x;
+}
+
+fn make(seed: int32): Outer {
+  return Outer { inner: Inner { value: seed }, x: seed + 1 };
+}
+
+assertEq(oskelTestNestedCallStruct(take, 10), 21);
+
+let made = oskelTestNestedCallbackReturn(make, 40);
+assertEq(made.inner.value, 40);
+assertEq(made.x, 41);
+
+print("ffi nested struct ok");

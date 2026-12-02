@@ -336,6 +336,8 @@ namespace {
 constexpr std::uint32_t kMachMagic64 = 0xFEEDFACF;
 constexpr std::uint32_t kCpuTypeX86_64 = 0x01000007;
 constexpr std::uint32_t kCpuSubtypeX86_64All = 3;
+constexpr std::uint32_t kCpuTypeArm64 = 0x0100000C;
+constexpr std::uint32_t kCpuSubtypeArm64All = 0;
 constexpr std::uint32_t kMachHeaderObject = 1;
 constexpr std::uint32_t kMachSubsectionsViaSymbols = 0x2000;
 constexpr std::uint32_t kLcSegment64 = 0x19;
@@ -352,6 +354,12 @@ constexpr std::uint8_t kMachNSect = 0x0E;
 
 constexpr std::uint8_t kX86_64RelocSigned = 1;
 constexpr std::uint8_t kX86_64RelocBranch = 2;
+
+// ARM64 relocation types (mach-o/arm64/reloc.h).
+constexpr std::uint8_t kArm64RelocUnsigned = 0;
+constexpr std::uint8_t kArm64RelocBranch26 = 2;
+constexpr std::uint8_t kArm64RelocPage21 = 3;
+constexpr std::uint8_t kArm64RelocPageOff12 = 4;
 
 constexpr std::uint32_t kTextAttributes =
     0x80000400;  // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
@@ -385,7 +393,8 @@ static std::vector<std::uint8_t> buildMachOObject(
     const std::vector<ExternalRef>& externals,
     const std::vector<ExportedSymbol>& exports,
     const std::vector<FunctionUnwind>& functions) {
-  requireSupportedTarget(target);
+  const bool arm64 = target.arch == Arch::Aarch64;
+  if (!arm64) requireSupportedTarget(target);
 
   // The symbol table always starts with the null entry. Defined symbols come
   // from the exports; undefined ones from the external references. Mach-O
@@ -445,10 +454,38 @@ static std::vector<std::uint8_t> buildMachOObject(
   for (const ExternalRef& ref : externals) {
     write32(relocs, static_cast<std::uint32_t>(ref.patchAt));
     const std::uint32_t symbol = symbolIndex.at(ref.symbol);
-    const std::uint32_t type = ref.call ? kX86_64RelocBranch : kX86_64RelocSigned;
-    // r_symbolnum:24, r_pcrel:1, r_length:2 (four bytes), r_extern:1, r_type:4.
-    const std::uint32_t word =
-        symbol | (1u << 24) | (2u << 25) | (1u << 27) | (type << 28);
+    std::uint32_t word = 0;
+    if (arm64) {
+      std::uint32_t type = 0;
+      std::uint32_t pcrel = 0;
+      std::uint32_t length = 2;  // four-byte instruction or field
+      switch (ref.kind) {
+        case RelocKind::Branch26:
+          type = kArm64RelocBranch26;
+          pcrel = 1;
+          break;
+        case RelocKind::Page21:
+          type = kArm64RelocPage21;
+          pcrel = 1;
+          break;
+        case RelocKind::PageOff12:
+          type = kArm64RelocPageOff12;
+          break;
+        case RelocKind::Unsigned:
+          type = kArm64RelocUnsigned;
+          length = 3;  // eight bytes
+          break;
+        case RelocKind::PcRel32:
+          throw std::invalid_argument(
+              "native/object: arm64 object needs an AArch64 relocation kind");
+      }
+      // r_symbolnum:24, r_pcrel:1, r_length:2, r_extern:1, r_type:4.
+      word = symbol | (pcrel << 24) | (length << 25) | (1u << 27) | (type << 28);
+    } else {
+      const std::uint32_t type = ref.call ? kX86_64RelocBranch : kX86_64RelocSigned;
+      // r_symbolnum:24, r_pcrel:1, r_length:2 (four bytes), r_extern:1, r_type:4.
+      word = symbol | (1u << 24) | (2u << 25) | (1u << 27) | (type << 28);
+    }
     write32(relocs, word);
   }
 
@@ -466,7 +503,9 @@ static std::vector<std::uint8_t> buildMachOObject(
     std::uint32_t length;
   };
   std::vector<CompactEntry> compact;
-  for (std::size_t i = 0; i < functions.size(); ++i) {
+  // arm64 compact unwind (UNWIND_ARM64_MODE_*) is a later step, so an arm64
+  // object carries no __compact_unwind yet.
+  for (std::size_t i = 0; !arm64 && i < functions.size(); ++i) {
     const FunctionUnwind& f = functions[i];
     if (f.root || !f.pushed.empty() || f.end <= f.start) continue;
     compact.push_back({static_cast<std::uint32_t>(1 + i), f.start,
@@ -523,8 +562,8 @@ static std::vector<std::uint8_t> buildMachOObject(
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.data.size()));
 
   write32(out, kMachMagic64);
-  write32(out, kCpuTypeX86_64);
-  write32(out, kCpuSubtypeX86_64All);
+  write32(out, arm64 ? kCpuTypeArm64 : kCpuTypeX86_64);
+  write32(out, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   write32(out, kMachHeaderObject);
   write32(out, 3);  // ncmds: segment, build version, symtab
   write32(out, sizeofcmds);
@@ -790,6 +829,12 @@ std::vector<std::uint8_t> buildRelocatableObject(
     const std::vector<ExternalRef>& externals,
     const std::vector<ExportedSymbol>& exports,
     const std::vector<FunctionUnwind>& functions) {
+  if (target.arch == Arch::Aarch64) {
+    if (target.os != Os::MacOs || target.abi != Abi::Aapcs64) {
+      throw std::invalid_argument("native/object: arm64 objects are Mach-O only");
+    }
+    return buildMachOObject(target, text, rodata, externals, exports, functions);
+  }
   requireSupportedTarget(target);
   (void)functions;  // only the Mach-O container records function starts
   if (target.os == Os::MacOs) {
