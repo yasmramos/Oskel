@@ -132,6 +132,7 @@ they are not part of the public API and are not documented for users.
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `Padding(all, child)` | inset one child |
+| `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Spacer(height)` | empty vertical space |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
@@ -189,6 +190,7 @@ Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
 - A column gives each child the full width and stacks it by its measured height.
 - A row gives each child its measured width and the full height.
 - Padding insets its child by `all` on every side.
+- A `Panel` fills its frame, insets its child by `padding` and, when `width` or `height` is non-zero, reports that fixed dimension instead of the measured one.
 - A `Scroll` gives its child the full width and the child's measured height,
   places it at `y - offset`, and reports its `viewport` as its own height.
   `scrollBy` clamps `offset` to `[0, contentHeight - viewport]`. The scrollbar

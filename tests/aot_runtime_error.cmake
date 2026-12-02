@@ -37,17 +37,8 @@ if(NOT build_exit EQUAL 0)
     "--- stderr ---\n${build_stderr}")
 endif()
 
-# The reference is the development VM: same stderr text, same exit code. A
-# caller whose program hits a *capability gap* passes `OSKEL_VM_EXIT`, because
-# the VM performs the operation the image reports as unsupported; then stdout
-# and the reported position are not compared either, since the VM never reaches
-# the failure.
+# The reference is the development VM: same stderr text, same exit code.
 set(vm_expected "${OSKEL_EXPECTED_EXIT}")
-set(vm_differs FALSE)
-if(DEFINED OSKEL_VM_EXIT AND NOT "${OSKEL_VM_EXIT}" STREQUAL "${OSKEL_EXPECTED_EXIT}")
-  set(vm_expected "${OSKEL_VM_EXIT}")
-  set(vm_differs TRUE)
-endif()
 execute_process(
   COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}"
   RESULT_VARIABLE vm_exit
@@ -69,7 +60,7 @@ if(NOT run_exit EQUAL OSKEL_EXPECTED_EXIT)
     "the generated binary exited ${run_exit}, expected ${OSKEL_EXPECTED_EXIT}\n"
     "--- stdout ---\n${run_stdout}\n--- stderr ---\n${run_stderr}")
 endif()
-if(NOT vm_differs AND NOT run_stdout STREQUAL vm_stdout)
+if(NOT run_stdout STREQUAL vm_stdout)
   message(FATAL_ERROR
     "the generated binary disagrees with the VM on stdout\n"
     "--- vm ---\n${vm_stdout}\n--- binary ---\n${run_stdout}")
@@ -91,7 +82,7 @@ endif()
 # runtime error is locatable without a debugger. The reference is the VM's own
 # report, which the harness already ran: `FILE:LINE:` there, `oskel: FILE:LINE:`
 # here.
-if(NOT vm_differs AND NOT vm_stderr STREQUAL "")
+if(NOT vm_stderr STREQUAL "")
   string(REGEX MATCH "^[:\n]*([^:\n]*):([0-9]+):" vm_position "${vm_stderr}")
   if(vm_position)
     set(vm_line "${CMAKE_MATCH_2}")

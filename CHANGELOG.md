@@ -21,6 +21,46 @@ may change between minor versions.
   with no damage is not presented, `run` counts only presented frames, and a
   window expose forces a full repaint. `tests/native_build_ui.oskl` and
   `tests/cxxbind/skia_ui_test.oskl` pin the rectangle and the untouched pixels.
+- **`oskelp metadata`, a stable JSON view of the project.** The command prints
+  the workspace root, target directory, workspace members, every package with
+  its dependencies and `bin`/`test`/`bench` targets, and the resolved dependency
+  graph. `--no-deps` stops at the manifests (no registry access, no lockfile
+  change, no `.oskel/deps`), `--package` narrows the package list to one member
+  and its closure, and `--format-version` accepts `1`. Paths use forward
+  slashes on every platform, and the full form resolves dependencies and
+  refreshes `oskel.lock` without materialising `.oskel/deps`. The schema is
+  documented in `docs/oskelp.md`; `tests/run_oskelp_case.cmake` drives the
+  workspace, `--package`, `--no-deps` and format-version cases.
+
+- **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
+  pointer builtins now report the VM's `want*` wording instead of a fixed
+  sentence: a wrong type carries the actual type (`cstring() expects a string
+  argument, got 'int'`, and the same shape for `buffer`, `cstr`, `byteLen`,
+  `loadByte`, `storeByte`, `intToPtr`, `ptrToInt` and `free`), and an arity
+  error carries the argument count the program passed (`storeByte() expects 3
+  arguments, got 2`). The bounds and freed-handle messages keep their VM
+  values. `tests/native_build_wasm_errors.oskl` pins every family on the Node
+  and WASI hosts.
+- **Windows descriptor wait (PHASE 11.2.6c parity).** A freestanding or hosted
+  Windows image now waits on real file descriptors instead of rejecting them.
+  `WaitForMultipleObjects` parks on the kernel handles, `GetFileType` answers a
+  disk handle immediately (the API refuses one), and hosted mode maps the CRT
+  descriptor with `_get_osfhandle` first. The timer half is `Sleep`, so a
+  sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
+  now runs its `awaitReady` file-handle check on Windows too, and
+  `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
+- **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
+  padding, child)` fills its frame and insets one child; `withSize(width,
+  height)` pins either dimension (0 leaves it measured), so a row of cards can
+  share one width. It forwards hit testing, hover/pressed state and focus
+  traversal, and `std.ui` treats it as a container beside `Window` and
+  `Padding`. `examples/ledger` gains a second, windowed entry point
+  (`ui.oskl`, `ui_main.oskl`, `oskel.ui.toml`) with four pages: an overview of
+  KPI cards, the trial balance, recent entries and the balance sheet; the
+  journal; the chart of accounts; and the three text reports. The CLI stays
+  freestanding and never imports SDL or Skia. `examples/ledger/screenshots/`
+  holds the four pages, and `examples/ledger/tests/ui_test.oskl` lays all four
+  out without a window.
 - **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
   errors `pcall` makes observable now carry the same detail as the VM: a math
   argument of the wrong type reports `sin() expects a number argument, got
@@ -40,7 +80,6 @@ may change between minor versions.
   directly would return the wrong answer, and
   `tests/native_build_direct_call.oskl` pins each one against the VM. `fib`
   drops from 29 ms to 26 ms and a 20M-call loop from 262 ms to 234 ms.
-
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
@@ -176,7 +215,6 @@ may change between minor versions.
   lines with `fd_read`. End of input is `nil`, an empty line is `""`. Covered
   by `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
-
 - **`memSize()` in the WebAssembly backend.** The module imports
   `oskel.memSize()`, so a program compiled with
   `oskel build --target wasm32-freestanding-wasm` reads the host's total
@@ -405,7 +443,6 @@ may change between minor versions.
   unsupported and are documented as such. The loopback fixture
   `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
   external network or thread.
-
 
 - **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
   `clock()`: a task publishes its deadline (`sleep`) or the descriptor it is
@@ -704,6 +741,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **Skia text drew nothing on modern releases.** A default-constructed
+  `SkFont` has no typeface, so every `std.ui` text command produced no pixels
+  and `measureText` returned zero. `skia_facade.h` now installs the platform
+  default family once (DirectWrite, CoreText or fontconfig/FreeType) on every
+  `Font` and in `measureText`; `tests/cxxbind/skia_test.oskl` asserts a positive
+  advance and dark pixels from `drawText`.
 - **The GC stress job timed out on an AOT parity fixture.** `build_binary.cmake`
   runs the script in the VM first, to capture the output the native image must
   reproduce, so `oskel.build_binary_11_cycles` and
@@ -718,12 +761,11 @@ may change between minor versions.
   refusal itself printed, then the fail sink's `ExitProcess` faulted inside
   kernel32 (`0xC0000005`, exit 1): an access violation where the documented
   runtime-error exit is 70. The frame is 528 bytes now, the smallest multiple of
-  16 that holds the 512-byte buffer at its 8-byte offset, and
-  `tests/aot_wait_unsupported.oskl` pins the clean failure on Windows. The same
-  audit found `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a
-  40-byte frame and the same defect; it is 48 bytes now. `tests/73_async_event_loop.oskl`
-  now exits 70 on Windows instead of crashing (it stays a VM test, because the
-  VM answers a disk handle there and the image cannot: BACKLOG §6 item 44).
+  16 that holds the 512-byte buffer at its 8-byte offset. The same audit found
+  `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a 40-byte
+  frame and the same defect; it is 48 bytes now. The descriptor gap itself is
+  closed by the Windows wait binding above: `tests/73_async_event_loop.oskl`
+  passes on Windows and is registered in `oskel_aot_parity_fixtures`.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
@@ -809,6 +851,7 @@ may change between minor versions.
   printed `deadline order false` on Windows while the VM, parked in `poll(2)`,
   was exact. Both now read `QueryPerformanceCounter`, so the park and the
   deadline comparison share one high-resolution tick.
+
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,
   so with deadlines spawned in descending order every wake-up burned a step on
@@ -2184,7 +2227,6 @@ may change between minor versions.
   `tests/bare_metal_test.cpp` (a `-m 256M` boot asserting 255 MiB),
   `tests/lower_test.cpp` and `tests/vm_test.cpp`.
 
-
 - **`bindgen` reads function-pointer declarators and calling conventions.**
   Three shapes a sweep over real headers (glibc, Windows-style SDK headers)
   turned up. A **calling convention** (`__stdcall`, `__cdecl`, `__fastcall`,
@@ -2263,7 +2305,6 @@ may change between minor versions.
   against it, at compile time, so the AOT backend inherits the same diagnostics.
   An unannotated field, a key the class never declared and a compound assignment
   stay unchecked. `class` is now a reserved word.
-
 
 - **`std.path`: filesystem paths.** A new standard-library module for joining,
   splitting and normalising filesystem paths. A path is an ordinary string, not
@@ -2661,7 +2702,6 @@ may change between minor versions.
   The differential suite (including the fuzz corpus) still proves the compiled
   body identical to the interpreter.
 
-
 - The development-engine JIT keeps each scalar slot in a physical CPU register
   instead of its 16-byte stack slot. The bytecode contract is untouched (no new
   opcode, no superinstruction, no runtime specialization): the JIT still lowers
@@ -2763,7 +2803,6 @@ may change between minor versions.
   list (PHASE 7f.5). `oskel.build_hosted_extern_memory_struct` now passes with
   no libffi installed.
 
-
 - **The VS Code grammar highlighted syntax the language does not have and
   missed three real builtins.** `0x10`, `0b1010` and `0o17` were split into `0`
   and a name, because the decimal rule ran first; the lexer accepts all three
@@ -2800,7 +2839,6 @@ may change between minor versions.
   ABI-aware, so the suite is green on both a System V and a Microsoft x64
   build; the end-to-end test still feeds the generated module to `oskel -c`,
   which is the property that actually failed.
-
 
 - **`bindgen` no longer drops a declaration in silence.** A function returning
   a function pointer (`int (*signal(int, void (*)(int)))(int);`) vanished

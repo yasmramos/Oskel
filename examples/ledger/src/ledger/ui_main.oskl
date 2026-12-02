@@ -1,0 +1,55 @@
+// The ledger desktop entry point.
+//
+// `ledger` itself stays a CLI, so its freestanding build never imports SDL or
+// Skia. This file is the windowed program:
+//
+//   OSKEL_MODULE_ROOT=examples/ledger/src \
+//     oskel examples/ledger/src/ledger/ui_main.oskl
+//
+// It reads the same demo ledger as `ledger demo`; `--data <path>` loads a saved
+// book instead, and `--page <name>` starts on `overview`, `journal`, `accounts`
+// or `reports`. `--frames <n>` bounds the loop for a headless run.
+
+import std.ui.window as ui_window;
+import ledger.ui as ledger_ui;
+import ledger.demo;
+import ledger.storage;
+
+fn _pageIndex(name: string): int {
+  if (name == "journal") {
+    return 1;
+  }
+  if (name == "accounts") {
+    return 2;
+  }
+  if (name == "reports") {
+    return 3;
+  }
+  return 0;
+}
+
+let argv = args();
+var page = 0;
+var frames = 0;
+var dataPath = "";
+var index = 0;
+while (index < len(argv)) {
+  if (argv[index] == "--page" && index + 1 < len(argv)) {
+    page = _pageIndex(argv[index + 1]);
+    index = index + 2;
+  } else if (argv[index] == "--frames" && index + 1 < len(argv)) {
+    frames = int(argv[index + 1]);
+    index = index + 2;
+  } else if (argv[index] == "--data" && index + 1 < len(argv)) {
+    dataPath = argv[index + 1];
+    index = index + 2;
+  } else {
+    index = index + 1;
+  }
+}
+
+let book = dataPath == "" ? demo.book() : storage.load(dataPath);
+let root = ledger_ui.build(book, page);
+let presented = ui_window.run("Ledger — Consulting Co.", root,
+                              ledger_ui.WIDTH, ledger_ui.HEIGHT, frames);
+print("ledger ui: presented " + str(presented) + " frame(s)");

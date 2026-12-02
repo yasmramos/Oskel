@@ -40,6 +40,26 @@ if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
     message(FATAL_ERROR "the image is not ad-hoc signed:\n${infoErr}")
   endif()
 
+  # `__unwind_info` (PHASE 10.3e): the linker synthesises the compact unwind
+  # table from the object's `__compact_unwind`. `otool -l` names the section in
+  # the finished image, and `unwinddump` decodes it when the tool is present --
+  # the check a structural parse on Linux cannot make.
+  execute_process(
+    COMMAND otool -l "${image}"
+    RESULT_VARIABLE otoolResult OUTPUT_VARIABLE otoolOut ERROR_VARIABLE otoolErr)
+  if(NOT otoolResult EQUAL 0 OR NOT otoolOut MATCHES "__unwind_info")
+    message(FATAL_ERROR "the image has no __unwind_info section: ${otoolErr}${otoolOut}")
+  endif()
+  find_program(UNWINDDUMP_EXE unwinddump)
+  if(UNWINDDUMP_EXE)
+    execute_process(
+      COMMAND "${UNWINDDUMP_EXE}" "${image}"
+      RESULT_VARIABLE unwindResult OUTPUT_VARIABLE unwindOut ERROR_VARIABLE unwindErr)
+    if(NOT unwindResult EQUAL 0)
+      message(FATAL_ERROR "unwinddump could not decode __unwind_info (${unwindResult}): ${unwindErr}")
+    endif()
+  endif()
+
   execute_process(
     COMMAND "${image}"
     RESULT_VARIABLE runResult OUTPUT_VARIABLE runOut ERROR_VARIABLE runErr)

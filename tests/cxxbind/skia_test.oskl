@@ -55,6 +55,35 @@ let green = surface.makeImageSnapshot();
 assertEq(skia.imagePixel(green, 4, 4), 0xFF00FF00);
 green.close();
 
+// A default-constructed Skia font has no typeface on modern releases, so a
+// drawString call would silently draw nothing. Both the advance and the pixels
+// must be non-empty.
+assert(skia.measureText("A", 24.0) > 0.0);
+let textSurface = skia.Surfaces.raster(32, 32);
+let textCanvas = textSurface.getCanvas();
+textCanvas.clear(0xFFFFFFFF);
+let textFont = skia.Font();
+textFont.setSize(24.0);
+let ink = skia.Paint();
+ink.setAntiAlias(true);
+ink.setColor(0xFF000000);
+skia.drawText(textCanvas, "A", 2.0, 24.0, textFont, ink);
+let textImage = textSurface.makeImageSnapshot();
+var dark = false;
+for y in 0..32 {
+  for x in 0..32 {
+    if ((skia.imagePixel(textImage, x, y) & 0xFF) < 0x80) {
+      dark = true;
+    }
+  }
+}
+assert(dark);
+textImage.close();
+ink.close();
+textFont.close();
+textCanvas.close();
+textSurface.close();
+
 paint.close();
 canvas.close();
 surface.close();

@@ -206,7 +206,10 @@ int main() {
                             "FindClose",
                             "GetFileAttributesExA",
                             "QueryPerformanceCounter",
-                            "QueryPerformanceFrequency"};
+                            "QueryPerformanceFrequency",
+                            "GetFileType",
+                            "WaitForMultipleObjects",
+                            "Sleep"};
   static_assert(sizeof(expected) / sizeof(expected[0]) ==
                     static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its name here");

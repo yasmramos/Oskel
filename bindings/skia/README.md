@@ -46,7 +46,10 @@ drawing text, measuring a text advance, and an image snapshot with pixel
 readback. `SkCanvas` is borrowed
 from its `SkSurface`; `SkSurface` and `SkImage` are refcounted (`unref`).
 `SkRect` is a value type allocated once by the bridge so it can cross as an
-opaque handle; `SkPaint` and `SkFont` have public constructors.
+opaque handle; `SkPaint` and `SkFont` have public constructors. A
+default-constructed `SkFont` has no typeface on modern Skia, so the facade's
+`Font` wrapper installs the platform default family once and shares it with
+`measureText`; without it a text command draws nothing.
 
 `std/internal/skia_ui.oskl` renders the `std.ui` commands (`rect`, `text`,
 `focus`, `image`, `clip`, `clipEnd`) and exposes `measure`, the same
@@ -68,6 +71,7 @@ it actually presented. `std.ui.window` is its public wrapper.
 ## Tests
 
 `tests/cxxbind/skia_test.oskl` clears a surface, draws a rectangle and a circle,
+checks that a text advance is positive and that `drawText` leaves dark pixels,
 and reads pixels back in bulk and in a rectangle. `tests/cxxbind/skia_ui_test.oskl`
 builds a small `std.ui` tree, renders it, checks the window and button pixels,
 decodes `tests/cxxbind/pixel.png`, proves a `Scroll` clips its child, and

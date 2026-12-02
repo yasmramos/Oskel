@@ -62,7 +62,7 @@ class Paint {
 }
 
 class Font {
-  cpp "SkFont"
+  cpp "skia_bridge::Font"
   ctor()
   dtor
   method setSize(size: float): void
