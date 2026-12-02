@@ -17,10 +17,11 @@
 // encoder.
 //
 // The emitted module imports the `oskel` namespace: `write`, `exit`, `fail`,
-// `time`, `clock`, `input`, `argc`, `arg`, `pcall` and the transcendental
-// `pow`, `sin`, `cos`, `tan`, `log` and `exp`. A browser, an edge runtime, a
-// WASI adapter or a test harness supplies them. `_start`, `memory`, `__oskel_invoke` (the `pcall`
-// trampoline) and `__oskel_alloc` (a host scratch allocator) are exported.
+// `time`, `clock`, `memSize`, `input`, `argc`, `arg`, `pcall` and the
+// transcendental `pow`, `sin`, `cos`, `tan`, `log` and `exp`. A browser, an
+// edge runtime, a WASI adapter or a test harness supplies them. `_start`,
+// `memory`, `__oskel_invoke` (the `pcall` trampoline) and `__oskel_alloc` (a
+// host scratch allocator) are exported.
 //
 // `hosts/wasm/oskel_host.mjs` is the portable JavaScript host;
 // `hosts/wasm/browser.html` and `hosts/wasm/wasi.mjs` are the browser and WASI

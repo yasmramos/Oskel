@@ -77,6 +77,16 @@ may change between minor versions.
   by `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
 
+- **`memSize()` in the WebAssembly backend.** The module imports
+  `oskel.memSize()`, so a program compiled with
+  `oskel build --target wasm32-freestanding-wasm` reads the host's total
+  physical memory like the VM. The Node runner reports `os.totalmem()`, the
+  browser demo uses `navigator.deviceMemory`, and the WASI adapter reports 0
+  because WASI has no physical-memory query, the same value the VM returns when
+  the platform cannot see the machine. `tests/native_build_wasm_memsize.oskl`
+  covers both hosts, `native_build_wasm_memsize_host.oskl` pins the positive
+  Node value, and the shared fixture also covers the zero-argument arity.
+
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
   highlight with the arrow keys while focused; a click, Return or Space runs
@@ -581,6 +591,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
+  landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
+  aggregate initializers in `lower.cpp` and the two link tests still supplied
+  only five members, so GCC rejected them with
+  `-Werror=missing-field-initializers`. They now initialize both vectors
+  explicitly.
 - **`len(range)` overflowed where `.length` saturated.** The AOT `len` builtin
   took the exclusive branch straight to the result, skipping the saturation
   check, so `len(-9223372036854775807..9223372036854775807)` returned `-2` in a

@@ -2367,7 +2367,8 @@ backend but none of its emission code:
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.memSize() -> i64`, `oskel.input(promptPtr, promptLen) -> i32`,
+  `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and the six
   transcendental functions (`pow`, `sin`, `cos`, `tan`, `log`, `exp`). It
   exports `_start`, `memory`,
@@ -2390,7 +2391,7 @@ an array), and the builtins `print`, `write`, `eprint`, `len`, `type`, `str`,
 `$str`, `repr`, `int`, `float`, `double`, `bool`, `chr`, `ord`, `floor`,
 `ceil`, `round`, `sqrt`, `assert`, `assertEq`, `panic`, `error`, `isError`,
 `$isError`, `$nonNull`, `range`, `$range`, `$slice`, `time`, `clock`,
-`exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
+`memSize`, `exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
 `intToPtr`, `ptrToInt` and `free`. Every array method is bound as a
 receiver-capturing closure:
 `push`, `pop`, `shift`, `unshift`, `insert`, `removeAt`, `contains`, `indexOf`,
@@ -2442,7 +2443,12 @@ Still open, and each reported rather than mis-compiled:
   `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` cover both hosts, including an argument
   with a space, an empty line and end of input.
-- `memSize` and the file builtins still have no WASM body.
+- `memSize` is a host import: `oskel.memSize()` returns the total physical
+  memory in bytes, or 0 when the host cannot see the machine (the WASI adapter
+  reports 0). `tests/native_build_wasm_memsize.oskl` pins the type, the
+  non-negative value and the zero-argument arity through `pcall`;
+  `tests/native_build_wasm_memsize_host.oskl` pins the positive Node value.
+- The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
   *declares* `native fn input` still builds, while a call to it reports the gap.
