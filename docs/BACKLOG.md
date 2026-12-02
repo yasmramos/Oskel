@@ -229,7 +229,11 @@ a section is a closed item.
       instead of the VM's `sin() expects a number argument, got 'string'`, and
       an out-of-range array index omits the index and length. The fixtures
       assert `.ok` or the messages that already match; per-message parity is
-      open.
+      open. An unknown class field is the same shape: the module still reports
+      the fixed `class instance has no such field` where the VM (and, since the
+      parity sweep, the AOT backend) words `class '<Type>' has no field
+      '<name>'`; the WASM backend has no run-time message builder yet, so the
+      fix is the builder, not one more blob.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -727,12 +731,6 @@ a section is a closed item.
 
 ## 19. Tests
 
-1. **[P0]** Widen the curated AOT parity list. `tests/build_binary.cmake`
-   runs each `tests/native_build_*.oskl` fixture on both engines and compares
-   stdout and exit code, but the list is curated; scripts that already agree
-   with the VM but are not registered are not covered. Sweep `tests/*.oskl`,
-   register every agreeing script and fix or document the rest.
-
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
     body once".
 
@@ -937,6 +935,7 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
+- #1 — Widen the curated AOT parity list. A sweep of the 109 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed and the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The eleven scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_http_client_roundtrip` and `87_std_thread` import modules that need a hosted binary; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).
