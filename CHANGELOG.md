@@ -9,6 +9,16 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Windows installer.** The setup now offers a per-user install for accounts
+  that cannot elevate, records whether it added the PATH entry and removes only
+  that entry on uninstall, rebuilds PATH entry by entry instead of deleting a
+  fixed slice (the old code could remove the preceding entry or leave a broken
+  trailing entry), notifies the shell after changing the `.oskl` association,
+  adds an optional desktop shortcut, ships every staged `bin\*.exe` and
+  `bin\*.dll`, and sets the Product/Text version metadata.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added
