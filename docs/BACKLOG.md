@@ -524,7 +524,7 @@ a section is a closed item.
     `std` modules carry one (46 are typed), and all four are the UI stack
     (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
     `std.internal.skia_window`), which cannot be compiled without the native
-    SDL3/Skia runtime; 45 of the 587 `.oskl` files in the repo carry one. No
+    SDL3/Skia runtime; 45 of the 591 `.oskl` files in the repo carry one. No
     suite of the legacy corpus is left: the 500-odd suites and modules outside
     `std` now spell out their signatures, including every `native_build_*`
     parity fixture, the class/interface suites and the `tests/ns` and
