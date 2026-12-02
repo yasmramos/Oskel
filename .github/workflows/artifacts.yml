@@ -120,7 +120,11 @@ jobs:
         # `cmake --install` produces the same layout as `make install`:
         # stage/bin/oskel, stage/bin/oskelc, stage/bin/oskelld,
         # stage/bin/oskelp, stage/bin/bindgen and stage/bin/oskelint plus
-        # stage/share/oskel/std/*.oskl. The engine finds the library through
+        # stage/share/oskel/std/*.oskl. On Windows it also writes
+        # stage/bin/oskel.ico, which the installer uses for the wizard, the
+        # Start-menu entries, the uninstaller and the `.oskl` association; every
+        # executable already carries the same image as a resource. The engine
+        # finds the library through
         # `../share/oskel/std` relative to the executable, so the staged tree is
         # self-contained and runs after unpacking.
         run: cmake --install build --config Release --prefix stage

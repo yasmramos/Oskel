@@ -544,6 +544,29 @@ install(TARGETS oskelint RUNTIME DESTINATION bin)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/std" DESTINATION share/oskel
   FILES_MATCHING PATTERN "*.oskl")
 
+# --------------------------------------------------------------------------- icons
+# `assets/make-icons.py` is the single source of every icon (PNG, `.ico`,
+# `.icns`, SVG); `tests/check_icons.cmake` re-renders and fails on a stale file.
+# Windows embeds the `.ico` in each shipped executable, so Explorer, the taskbar
+# and the `.oskl` association show the mark without a separate resource, and
+# installs it beside the binaries for the installer to reference.
+if(WIN32)
+  set(OSKEL_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/oskel.ico")
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/oskel.rc.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/oskel.rc" @ONLY)
+  # The script names the icon by path, which CMake cannot see: without this the
+  # resource would keep the previous image after the generator re-rendered it.
+  set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/oskel.rc" PROPERTIES
+                              OBJECT_DEPENDS "${OSKEL_ICON_PATH}")
+  foreach(_oskel_icon_target oskel oskelc oskelld oskelp bindgen oskelint)
+    if(TARGET ${_oskel_icon_target})
+      target_sources(${_oskel_icon_target} PRIVATE
+                     "${CMAKE_CURRENT_BINARY_DIR}/oskel.rc")
+    endif()
+  endforeach()
+  install(FILES "${OSKEL_ICON_PATH}" DESTINATION bin)
+endif()
+
 # --------------------------------------------------------------------------- tests
 include(CTest)
 
@@ -876,6 +899,18 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_diagnostics.cmake")
+
+  # --- The icons match their generator, and every package ships them ---
+  # `assets/make-icons.py` renders the PNGs, the Windows `.ico`, the macOS
+  # `.icns` and the editor's SVGs from one piece of geometry. An asset edited by
+  # hand, or a packaging script that stops installing it, is invisible until the
+  # platform that builds it fails, so the check re-renders and also reads the
+  # installer, the Linux/macOS scripts and the editor manifest. It needs Python 3
+  # and reads the repository only, so it runs on every runner.
+  add_test(NAME icons
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_icons.cmake")
 
   # --- `oskelc` links no interpreter ---
   # The include graph is checked above; this one checks the *archive* `oskelc`

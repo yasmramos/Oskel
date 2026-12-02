@@ -1,0 +1,16 @@
+{
+  "iconDefinitions": {
+    "oskel": { "iconPath": "../icons/oskel.svg" },
+    "oskel-file": { "iconPath": "../icons/oskel-file.svg" }
+  },
+  "fileExtensions": {
+    "oskl": "oskel-file"
+  },
+  "languageIds": {
+    "oskel": "oskel-file"
+  },
+  "fileNames": {},
+  "folderNames": {},
+  "folder": "oskel",
+  "file": "oskel"
+}

@@ -71,6 +71,11 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# The icon lives beside the standard library so it travels with the install:
+# a CLI has no app bundle to carry it, and the `.icns` is what a user drags onto
+# a Dock alias or a Finder favourite. `assets/make-icons.py` renders it.
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
 # A fresh payload root: `pkgbuild` refuses to build from a directory that
 # already holds package metadata from a previous run.
 payload="$work/payload"
@@ -84,6 +89,8 @@ install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$payload/usr/local/bin/oskelint"
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
+install -m 0644 "$repo_root/assets/oskel.icns" \
+  "$payload/usr/local/share/oskel/oskel.icns"
 
 # ---------------------------------------------------------------------- .pkg
 pkg_root="$work/pkg"
@@ -134,6 +141,7 @@ install -m 0755 "$stage/bin/bindgen" "$dmg_src/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$dmg_src/oskelint"
 cp -a "$stage/share" "$dmg_src/share"
 cp -a "$stage/lib" "$dmg_src/lib"
+install -m 0644 "$repo_root/assets/oskel.icns" "$dmg_src/share/oskel/oskel.icns"
 ln -s /usr/local "$dmg_src/usr-local"
 
 hdiutil create \
