@@ -10292,7 +10292,7 @@ void emitLenBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
   CodeGen::Label rangeAsc = cg.newLabel();
   CodeGen::Label rangeSat = cg.newLabel();
   CodeGen::Label rangeUse = cg.newLabel();
-  CodeGen::Label rangeMax = cg.newLabel();
+  CodeGen::Label rangeSatCheck = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
@@ -10348,12 +10348,15 @@ void emitLenBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
   cg.bind(rangeSat);
   cg.movFromMem(R8, R12, kRangeInclusiveOffset);
   cg.testReg(R8);
-  cg.jcc(Jcc::Eq, rangeUse);
+  // An exclusive range keeps the distance as-is, but it still has to pass the
+  // saturation check: a span wider than INT64_MAX overflows either way, and
+  // `len(huge)` read as -2 while `.length` saturated.
+  cg.jcc(Jcc::Eq, rangeSatCheck);
   cg.movImm(R11, -1);
   cg.cmpReg(R10, R11);
-  cg.jcc(Jcc::Eq, rangeMax);    // distance == UINT64_MAX: saturate
+  cg.jcc(Jcc::Eq, rangeSatCheck);  // distance == UINT64_MAX: saturate
   cg.addImm32(R10, 1);
-  cg.bind(rangeMax);
+  cg.bind(rangeSatCheck);
   cg.movImm(R11, -1);
   cg.shrImm8(R11, 1);           // INT64_MAX
   cg.cmpReg(R10, R11);
