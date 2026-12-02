@@ -41,8 +41,9 @@ a section is a closed item.
 
 ## 2. Parser (`src/frontend/parser.cpp`)
 
-6. **[P2]** `warn` in `foldConstant` does a linear scan of `warnings_` per
-   warning (O(n²) with many overflowing consts). Use a set.
+6. **[P2] [done]** `warn` deduped its warnings with a linear scan of
+   `warnings_` per warning (O(n²) with many overflowing consts). A
+   `warningKeys_` set now dedupes in O(log n) and the output order is unchanged.
 
 7. **[P2]** The unary overflow warning uses `expr.line/col` while the binary
     case uses `opLine/opCol`. Make them consistent.
