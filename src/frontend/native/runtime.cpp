@@ -12320,12 +12320,10 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 // `handlerSlot` is the hidden `$pcallHandler` global's index; the caller emits
 // this body only when the program actually calls `pcall`.
 void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabel,
-                      CodeGen::Label tableNew, CodeGen::Label memberSet,
-                      CodeGen::Label allocLabel, CodeGen::Label fail,
-                      CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
-                      const DataBlob& msgOom, CodeGen::Label okConst,
-                      CodeGen::Label valueConst, CodeGen::Label errorConst,
-                      int handlerSlot, CodeGen::Label tlsGet = {},
+                      CodeGen::Label tableNew, CodeGen::Label memberSet, CodeGen::Label allocLabel,
+                      CodeGen::Label fail, CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
+                      const DataBlob& msgOom, CodeGen::Label okConst, CodeGen::Label valueConst,
+                      CodeGen::Label errorConst, int handlerSlot, CodeGen::Label tlsGet = {},
                       CodeGen::Label tlsSet = {}, int keySlot = -1) {
   constexpr std::int64_t kPrev = -144;
   constexpr std::int64_t kSavedRsp = -136;
@@ -18947,13 +18945,11 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                      msgMutexTableFull, mutexTableSlot, msgUnsupported);
 }
 
-void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
-                    const RuntimeHandles& entry,
-                    const std::vector<AotExternThunk>* externThunks, bool hosted,
-                    bool hasInput, bool bareMetal, int randomStateSlot,
-                    int pcallHandlerSlot, const AotRuntimeExtras& extras,
-                    const std::vector<AotCallbackSignature>* callbacks,
-                    int pcallKeySlot) {
+void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                    const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
+                    bool bareMetal, int randomStateSlot, int pcallHandlerSlot,
+                    const AotRuntimeExtras& extras,
+                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot) {
   // Constant text, bound after all code so nothing falls through into it.
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
@@ -20222,8 +20218,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     debugSink.tail = addText(": ");
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
-                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet,
-                  entry.tlsSet, pcallKeySlot);
+                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet, entry.tlsSet,
+                  pcallKeySlot);
   emitLenBuiltin(cg, handles.lenBuiltin, env, msgLenType, msgLenArgc);
   emitTypeBuiltin(cg, handles.typeBuiltin, handles.alloc, fail, msgOom, typeNameNil,
                   typeNameBool, typeNameInt, typeNameFloat, typeNameDouble, typeNameStr,
@@ -20350,10 +20346,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   // the sink only carries that check when `pcallHandlerSlot` or `pcallKeySlot`
   // is set.
   if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
-    emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew,
-                     handles.memberSet, handles.alloc, fail, failDynamic, msgPcallNotFunc,
-                     msgOom, okConst, valueConst, errorConst, pcallHandlerSlot, entry.tlsGet,
-                     entry.tlsSet, pcallKeySlot);
+    emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew, handles.memberSet,
+                     handles.alloc, fail, failDynamic, msgPcallNotFunc, msgOom, okConst, valueConst,
+                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
   dtoa::emitDtoa(cg, dtoaHandles);

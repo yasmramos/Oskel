@@ -2852,9 +2852,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   // The hidden runtime slots are seeded by the chunk entry too.
-  for (const char* name : {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal,
-                           kAotClockOriginGlobal, kAotArgsGlobal, kAotMutexTableGlobal,
-                           kAotCallbackStateGlobal}) {
+  for (const char* name :
+       {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal, kAotClockOriginGlobal,
+        kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -3216,9 +3216,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.mutexTableSlot = mutexTableSlot;
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
-                 mode == LinkMode::Hosted, hasInput,
-                 target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
-                 extras, &callbackSignatures, pcallKeySlot);
+                 mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,
+                 pcallHandlerSlot, extras, &callbackSignatures, pcallKeySlot);
   setRuntimeUnwind(nullptr);
   // The `asm fn` bodies are local functions called by their thunks. They are
   // emitted after the runtime so no path falls into them; their labels are

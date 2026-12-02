@@ -2813,7 +2813,7 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
   code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
-  code.movReg(X64Reg::Rdx, X64Reg::Rsi);          // value
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);         // value
   code.callExternal("TlsSetValue");
   code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
