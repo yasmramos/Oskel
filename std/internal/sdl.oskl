@@ -78,6 +78,8 @@ extern "C" {
   fn SDL_StartTextInput(window: ptr): bool;
   fn SDL_StopTextInput(window: ptr): bool;
   fn SDL_GetModState(): int32;
+  fn SDL_GetClipboardText(): cstring;
+  fn SDL_SetClipboardText(text: cstring): bool;
   fn SDL_GetTicks(): uint64;
   fn SDL_Delay(ms: uint32): void;
 }
@@ -126,6 +128,10 @@ const SDLK_TAB = 9;
 const SDLK_RETURN = 13;
 const SDLK_ESCAPE = 27;
 const SDLK_SPACE = 32;
+const SDLK_A = 97;
+const SDLK_C = 99;
+const SDLK_V = 118;
+const SDLK_X = 120;
 const SDLK_DELETE = 127;
 const SDLK_HOME = 1073741898;
 const SDLK_PAGEUP = 1073741899;
@@ -136,6 +142,7 @@ const SDLK_LEFT = 1073741904;
 const SDLK_DOWN = 1073741905;
 const SDLK_UP = 1073741906;
 const SDL_KMOD_SHIFT = 3;
+const SDL_KMOD_CTRL = 192;
 
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
 const SDL_EVENT_BYTES = 128;
@@ -318,6 +325,26 @@ fn stopTextInput(window: ptr): bool {
 
 fn shiftDown(): bool {
   return (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+}
+
+fn ctrlDown(): bool {
+  return (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+}
+
+// SDL returns an allocation the caller owns. The VM exposes a returned
+// `cstring` as an owned copy, not the original address, so there is no handle
+// to pass to `SDL_free`; the allocation is released with the process. This is
+// recorded in BACKLOG §6 with the FFI ownership work.
+fn clipboardText(): string {
+  let raw = SDL_GetClipboardText();
+  if (raw == nil) {
+    return "";
+  }
+  return cstr(raw);
+}
+
+fn setClipboardText(text: string): bool {
+  return SDL_SetClipboardText(text);
 }
 
 fn quit(): void {

@@ -40,6 +40,8 @@ let renderer = std.internal.sdl.SDL_CreateRenderer(window, nil);
 assert(renderer != nil);
 assertEq(std.internal.sdl.startTextInput(window), true);
 assertEq(std.internal.sdl.stopTextInput(window), true);
+assertEq(std.internal.sdl.setClipboardText("oskel clipboard"), true);
+assertEq(std.internal.sdl.clipboardText(), "oskel clipboard");
 
 // `SDL_FRect` is four binary32 values. These are the exact bit patterns, so
 // the test pins the pure-Oskel IEEE 754 encoder rather than only the

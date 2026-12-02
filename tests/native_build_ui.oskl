@@ -325,6 +325,13 @@ assert(ui.focusNext(noFocus) == nil);
 assertEq(ui.homeFocused(noFocus), false);
 assertEq(ui.endFocused(noFocus), false);
 assertEq(ui.pageFocused(noFocus, 1), false);
+assertEq(ui.selectAllFocused(noFocus), false);
+assertEq(ui.extendCaretFocused(noFocus, 1), false);
+assertEq(ui.selectHomeFocused(noFocus), false);
+assertEq(ui.selectEndFocused(noFocus), false);
+assertEq(ui.copyFocused(noFocus), "");
+assertEq(ui.cutFocused(noFocus), "");
+assertEq(ui.pasteFocused(noFocus, "x"), false);
 assertEq(ui.activateFocused(noFocus), false);
 
 
@@ -367,6 +374,50 @@ assertEq(ui.endFocused(form), true);
 assertEq(field.caret, 2);
 assertEq(ui.endFocused(form), false);
 assertEq(ui.pageFocused(form, 1), false);
+
+// Shift+Left/Right and Shift+Home/End extend a selection; Ctrl+A/C/X/V are
+// the portable operations the window loop binds to the SDL clipboard.
+assertEq(ui.extendCaretFocused(form, -1), true);
+assertEq(field.caret, 1);
+assertEq(field.selectedText(), "X");
+assertEq(ui.copyFocused(form), "X");
+ui.layout(form, 160, 30);
+let selectedCommands = ui.commands(form);
+assertEq(selectedCommands[2].kind, "rect");
+assertEq(selectedCommands[2].color, 0xFFDBEAFE);
+assert(selectedCommands[2].w > 0);
+assertEq(selectedCommands[3].text, "aX");
+assertEq(ui.insertText(form, "Y"), true);
+assertEq(field.value, "aY");
+assertEq(field.caret, 2);
+assert(!field.hasSelection());
+assertEq(typed, "aY");
+assertEq(ui.selectAllFocused(form), true);
+assertEq(field.selectedText(), "aY");
+assertEq(ui.cutFocused(form), "aY");
+assertEq(field.value, "");
+assertEq(typed, "");
+assertEq(ui.cutFocused(form), "");
+assertEq(ui.selectAllFocused(form), false);
+assertEq(ui.pasteFocused(form, "hi"), true);
+assertEq(field.value, "hi");
+assertEq(field.caret, 2);
+assertEq(typed, "hi");
+assertEq(ui.selectHomeFocused(form), true);
+assertEq(field.caret, 0);
+assertEq(field.selectedText(), "hi");
+assertEq(ui.selectEndFocused(form), true);
+assert(!field.hasSelection());
+assertEq(field.caret, 2);
+assertEq(ui.selectAllFocused(form), true);
+assertEq(ui.backspaceFocused(form), true);
+assertEq(field.value, "");
+assertEq(typed, "");
+assertEq(ui.pasteFocused(form, "abc"), true);
+assertEq(ui.selectAllFocused(form), true);
+assertEq(ui.deleteFocused(form), true);
+assertEq(field.value, "");
+assertEq(typed, "");
 
 // An empty field shows the placeholder, and a click focuses it.
 var placeholderField = ui.TextField("", "Name", (value) => nil);
