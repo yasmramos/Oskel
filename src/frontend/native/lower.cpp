@@ -1727,6 +1727,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // relocations.
   RuntimeHandles entry = newRuntimeHandles(cg);
   AotRuntimeHandles rt = newAotRuntimeHandles(cg);
+  bool needsThreadRuntime = false;
   CodeGen::Label chunkEntry = cg.newLabel();
   CodeGen::Label mainEntry = cg.newLabel();
   std::vector<StringConstant> stringConstants;
@@ -1934,20 +1935,42 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
-  // `std.thread` (PHASE 15.1) is backed by the development VM's OS-thread
-  // runtime. The AOT backend has no thread entry, shared arena or synchronization
-  // primitives yet, so name the module instead of leaving the generic
-  // "read but never assigned" message a typo would produce. A user binding with
-  // the same name shadows the builtin and is left to the ordinary global path.
+  // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
+  // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
+  // a value across the thread boundary. The synchronization surface is still
+  // PHASE 15.2b/15.2c, so those names are seeded as explicit unsupported stubs
+  // -- the module builds and the base API works, while calling a Mutex or
+  // Channel reports the phase instead of pretending it is implemented. A
+  // freestanding or WASM image has no host, so a read of any thread name there
+  // is the dedicated error, not the generic "read but never assigned" a typo
+  // produces. A user binding with the same name shadows the builtin and is
+  // left to the ordinary global path.
+  bool readsThreadBuiltin = false;
   for (const char* name :
        {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
         "threadCurrentId", "mutexCreate", "mutexLock", "mutexUnlock", "channelCreate",
         "channelSend", "channelReceive", "channelClose"}) {
-    if (unassignedRead(name)) {
+    if (unassignedRead(name)) readsThreadBuiltin = true;
+  }
+  if (readsThreadBuiltin) {
+    if (mode != LinkMode::Hosted) {
       throw LoweringError(
-          "lowering: std.thread requires the development VM; the AOT backend has no thread "
-          "runtime (PHASE 15.2)");
+          "lowering: std.thread requires a hosted binary; add '--mode hosted' (PHASE 15.2)");
     }
+    needsThreadRuntime = true;
+    builtins.emplace("threadStart", rt.threadStartBuiltin);
+    builtins.emplace("threadJoin", rt.threadJoinBuiltin);
+    builtins.emplace("threadIsAlive", rt.threadIsAliveBuiltin);
+    builtins.emplace("threadYield", rt.threadYieldBuiltin);
+    builtins.emplace("threadSleep", rt.threadSleepBuiltin);
+    builtins.emplace("threadCurrentId", rt.threadCurrentIdBuiltin);
+    builtins.emplace("mutexCreate", rt.mutexCreateBuiltin);
+    builtins.emplace("mutexLock", rt.mutexLockBuiltin);
+    builtins.emplace("mutexUnlock", rt.mutexUnlockBuiltin);
+    builtins.emplace("channelCreate", rt.channelCreateBuiltin);
+    builtins.emplace("channelSend", rt.channelSendBuiltin);
+    builtins.emplace("channelReceive", rt.channelReceiveBuiltin);
+    builtins.emplace("channelClose", rt.channelCloseBuiltin);
   }
 
   // `memSize()` is bare metal only: its value comes from the multiboot map, and
@@ -2429,6 +2452,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
+  extras.threads = needsThreadRuntime;
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput,
                  target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,

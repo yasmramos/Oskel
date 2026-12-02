@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.1 across modules: an imported async function returns a future and
 // the importer awaits it, both qualified and through an alias.
 import modules.async_geom;

@@ -32,8 +32,9 @@ for language in languages {
 - **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
   OS thread that shares the program's heap and global table, with `Mutex` and
   `Channel` for synchronization. The VM has no global interpreter lock, so
-  workers execute in parallel; the AOT backend rejects the module until
-  PHASE 15.2 grows a thread entry.
+  workers execute in parallel. The hosted AOT backend has the start/join base
+  (PHASE 15.2a); `Mutex` and `Channel` are still VM-only there, and a
+  freestanding or WASM image rejects the module.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
@@ -63,7 +64,8 @@ for language in languages {
 - **WebAssembly target (experimental)**: `oskel build --target
   wasm32-freestanding-wasm` emits a `.wasm` module that runs in a browser, an
   edge runtime or Node. The module imports the `oskel` host namespace
-  (`write`, `exit`, `fail`, `time`, `clock`, `pcall` and the transcendentals);
+  (`write`, `exit`, `fail`, `time`, `clock`, `input`, `argc`, `arg`, `pcall`
+  and the transcendentals);
   see [WebAssembly](#webassembly-experimental).
 - Diagnostics with file, line, column, code snippet and stack trace.
 
@@ -576,6 +578,9 @@ The module imports one host namespace, `oskel`:
 (import "oskel" "fail"  (func (param i32 i32)))                   ;; runtime error
 (import "oskel" "time"  (func (result i64)))                      ;; epoch second
 (import "oskel" "clock" (func (result f64)))                      ;; monotonic second
+(import "oskel" "input" (func (param i32 i32) (result i32)))     ;; prompt, line
+(import "oskel" "argc"  (func (result i32)))                     ;; argument count
+(import "oskel" "arg"   (func (param i32) (result i32)))         ;; argument string
 (import "oskel" "pcall" (func (param i32 i32 i32 i32 i32 i32) (result i32)))
 (import "oskel" "pow"   (func (param f64 f64) (result f64)))
 ;; sin, cos, tan, log and exp have the same (f64) -> f64 shape.
@@ -592,9 +597,12 @@ node tests/run_wasm.cjs hello.wasm
 
 `hosts/wasm/browser.html` runs the same module in a browser, and
 `hosts/wasm/wasi.mjs` implements the streams and clocks through
-`wasi_snapshot_preview1`. `pcall` is a host trampoline: the host calls the
-exported `__oskel_invoke` inside a `try`, and `fail` throws the runtime error
-back to it, so only the tried call unwinds.
+`wasi_snapshot_preview1`. `input` and `args` are host imports too: the host
+returns a string block allocated through `__oskel_alloc`, and `readLine`
+reports end of input as `nil`; the WASI adapter reads stdin with `fd_read`.
+`pcall` is a host trampoline: the host calls the exported `__oskel_invoke`
+inside a `try`, and `fail` throws the runtime error back to it, so only the
+tried call unwinds.
 
 The value model is the AOT one — a `(tag, payload)` pair of `i64` per register —
 so tags, string layout, closure layout and the semantics of every operator
@@ -605,7 +613,7 @@ array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
 `std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
-byte (`std/thread` is VM-only until PHASE 15.2), and `double` printing is the
+byte (`std/thread` is VM-only under WASM), and `double` printing is the
 same shortest round-trip form. A builtin with no WASM body is seeded as a
 closure that raises a clear runtime error when called. The remaining gaps are
 listed in

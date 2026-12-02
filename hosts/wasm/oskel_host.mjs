@@ -4,6 +4,7 @@
 //
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
 //   time() -> i64                clock() -> f64
+//   input(promptPtr, promptLen) -> i32   argc() -> i32   arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
 //
@@ -40,11 +41,27 @@ export function createOskelImports(options = {}) {
   const time = options.time ?? (() => BigInt(Math.floor(Date.now() / 1000)));
   const clock = options.clock ?? (() => performance.now() / 1000);
   const math = options.math ?? Math;
+  const args = options.args ?? [];
+  const readLine = options.readLine ?? ((prompt) => {
+    if (typeof globalThis.prompt === 'function') return globalThis.prompt(prompt);
+    return null;
+  });
   const onRuntimeError = options.onRuntimeError ??
     ((message) => write(2, encoder.encode(`runtime error: ${message}\n`)));
 
   let instance = null;
   let pcallDepth = 0;
+
+  // The host allocates the string block through the module's scratch allocator,
+  // so the runtime can use the returned pointer as a `str` payload directly.
+  function storeString(text) {
+    const bytes = encoder.encode(String(text));
+    const ptr = instance.exports.__oskel_alloc(8 + bytes.length) >>> 0;
+    const view = new DataView(instance.exports.memory.buffer);
+    view.setBigUint64(ptr, BigInt(bytes.length), true);
+    new Uint8Array(instance.exports.memory.buffer, ptr + 8, bytes.length).set(bytes);
+    return ptr;
+  }
 
   const imports = {
     oskel: {
@@ -61,6 +78,21 @@ export function createOskelImports(options = {}) {
       },
       clock() {
         return Number(clock());
+      },
+      input(promptPtr, promptLen) {
+        const prompt = promptLen
+          ? decoder.decode(new Uint8Array(instance.exports.memory.buffer,
+                                          promptPtr >>> 0, promptLen >>> 0))
+          : '';
+        const line = readLine(prompt);
+        return line === null || line === undefined ? 0 : storeString(line);
+      },
+      argc() {
+        return args.length;
+      },
+      arg(index) {
+        const value = args[index >>> 0];
+        return value === undefined ? 0 : storeString(value);
       },
       fail(ptr, len) {
         const bytes = new Uint8Array(instance.exports.memory.buffer, ptr >>> 0, len >>> 0);

@@ -1,11 +1,10 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The cycle collector runs on its own during a long program. These tests build
 // plenty of garbage cycles and check that everything still reachable keeps
 // working across the collections that happen in between.
 
 // Long-lived state created before the garbage: a closure with a captured
 // counter, an array that contains itself and a map with a back reference.
-fn makeCounter() {
+fn makeCounter(): function {
   var count = 0;
   return () => {
     count += 1;
@@ -23,17 +22,17 @@ let child = {name: "child", up: parent};
 parent.down = child;
 
 // Declared functions in the global scope and recursion keep working too.
-fn fib(n) => n < 2 ? n : fib(n - 1) + fib(n - 2);
+fn fib(n: int): int => n < 2 ? n : fib(n - 1) + fib(n - 2);
 
 // Garbage: every call leaves a function bound in the scope it closes over, an
 // array that contains itself and a mutually recursive pair behind.
-fn churn(n) {
-  fn helper(k) => k + n;
-  let local = x => helper(x) * 2;
+fn churn(n: int): int {
+  fn helper(k: int): int => k + n;
+  let local = x: any => helper(x) * 2;
   let loop = [];
   loop.push(loop);
-  fn isEven(k) { return k == 0 ? true : isOdd(k - 1); }
-  fn isOdd(k) { return k == 0 ? false : isEven(k - 1); }
+  fn isEven(k: int): bool { return k == 0 ? true : isOdd(k - 1); }
+  fn isOdd(k: int): bool { return k == 0 ? false : isEven(k - 1); }
   return local(1) + (isEven(4) ? 1 : 0) + loop.length;
 }
 
@@ -54,7 +53,7 @@ assertEq(parent.down.name, "child");
 assertEq(child.up.down.up.name, "parent");
 assertEq(fib(15), 610);
 
-fn makeBoundCycle() {
+fn makeBoundCycle(): any {
   let arr = [1, 2, 3];
   arr[0] = arr.push;
   arr[1] = arr.pop;

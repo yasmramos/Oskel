@@ -2329,8 +2329,10 @@ backend but none of its emission code:
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.pcall(...) -> i32` and the six transcendental functions (`pow`, `sin`,
-  `cos`, `tan`, `log`, `exp`). It exports `_start`, `memory`,
+  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and the six
+  transcendental functions (`pow`, `sin`, `cos`, `tan`, `log`, `exp`). It
+  exports `_start`, `memory`,
   `__oskel_invoke` (the host trampoline entry) and `__oskel_alloc` (a scratch
   allocator for a host that needs an iovec). `hosts/wasm/oskel_host.mjs` is the
   portable host; `tests/run_wasm.cjs` is the Node CLI and `hosts/wasm/wasi.mjs`
@@ -2394,7 +2396,15 @@ Still open, and each reported rather than mis-compiled:
   exactly like the VM. `tests/native_build_wasm_pcall.oskl` covers the success
   path, nested calls, the strong sort guarantee and a deep unwind;
   `tests/native_build_wasm_pcall_fatal.oskl` pins the non-function error.
-- `input`, `args`, `memSize` and the file builtins still have no WASM body.
+- `input` and `args` are host imports: `oskel.input` writes the prompt and
+  returns a string block allocated through `__oskel_alloc` (0 at end of input,
+  which the runtime maps to `nil`), and `oskel.argc`/`oskel.arg` build the
+  vector `args()` returns. The Node CLI passes the same vector and stdin to the
+  VM and the module; the WASI adapter reads lines with `fd_read`.
+  `tests/native_build_wasm_input.oskl` and
+  `tests/native_build_wasm_args.oskl` cover both hosts, including an argument
+  with a space, an empty line and end of input.
+- `memSize` and the file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
   *declares* `native fn input` still builds, while a call to it reports the gap.
@@ -2940,7 +2950,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; AOT rejects the module until 15.2)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; AOT Mutex/Channel and freestanding/WASM remain 15.2b/c)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3159,12 +3169,16 @@ the heap and the global table, with no GIL.
   shared array/map/global remain the programmer's responsibility, as in Java;
   the runtime guarantees ownership transfer and a safe collector, not
   synchronization. Tests: `tests/87_std_thread.oskl` (VM).
-- **15.2 (future) — AOT thread entry.** `oskel build` rejects the thread
-  builtins with a dedicated message and exit 65 (`tests/aot/thread_requires_vm.oskl`
-  via `tests/build_error.cmake`). A hosted thread entry needs a per-thread
-  arena/global-table setup, a `pthread_create`/`CreateThread` thunk and a
-  synchronization surface in the emitted runtime; freestanding and WASM will
-  keep rejecting the module.
+- **15.2a (done) — hosted AOT thread base.** `oskel build --mode hosted` seeds
+  `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
+  `threadYield`. A worker gets its own arena, keeps the program's global table
+  and returns its result through the thread record; POSIX uses `pthread_create`
+  and Windows `CreateThread`. `import std.thread` builds on a hosted image;
+  `Mutex` and `Channel` are explicit unsupported stubs until 15.2b/15.2c.
+  Freestanding and WASM keep rejecting the module with a dedicated message and
+  exit 65 (`tests/aot/thread_requires_vm.oskl`). Test:
+  `tests/native_build_thread.oskl` (VM parity, including shared globals, a
+  worker-created array and a worker that starts a worker).
 - **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
   `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 

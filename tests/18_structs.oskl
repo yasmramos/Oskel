@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: `struct` declarations and literals.
 //
 // A struct is a data-only type: no methods, no inheritance. It is compile-time
@@ -40,7 +39,7 @@ let typed: Point = Point { x: 3, y: 4 };
 assertEq(typed.x, 3);
 
 // A struct declared later in the file is visible earlier (like a hoisted `fn`).
-fn origin() {
+fn origin(): Later {
   return Later { n: 7 };
 }
 struct Later { n: int; }
