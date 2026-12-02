@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Windows descriptor wait (PHASE 11.2.6c parity).** A freestanding or hosted
+  Windows image now waits on real file descriptors instead of rejecting them.
+  `WaitForMultipleObjects` parks on the kernel handles, `GetFileType` answers a
+  disk handle immediately (the API refuses one), and hosted mode maps the CRT
+  descriptor with `_get_osfhandle` first. The timer half is `Sleep`, so a
+  sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
+  now runs its `awaitReady` file-handle check on Windows too, and
+  `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
 - **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
   padding, child)` fills its frame and insets one child; `withSize(width,
   height)` pins either dimension (0 leaves it measured), so a row of cards can
@@ -42,7 +50,6 @@ may change between minor versions.
   directly would return the wrong answer, and
   `tests/native_build_direct_call.oskl` pins each one against the VM. `fib`
   drops from 29 ms to 26 ms and a 20M-call loop from 262 ms to 234 ms.
-
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
@@ -724,12 +731,11 @@ may change between minor versions.
   refusal itself printed, then the fail sink's `ExitProcess` faulted inside
   kernel32 (`0xC0000005`, exit 1): an access violation where the documented
   runtime-error exit is 70. The frame is 528 bytes now, the smallest multiple of
-  16 that holds the 512-byte buffer at its 8-byte offset, and
-  `tests/aot_wait_unsupported.oskl` pins the clean failure on Windows. The same
-  audit found `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a
-  40-byte frame and the same defect; it is 48 bytes now. `tests/73_async_event_loop.oskl`
-  now exits 70 on Windows instead of crashing (it stays a VM test, because the
-  VM answers a disk handle there and the image cannot: BACKLOG §6 item 44).
+  16 that holds the 512-byte buffer at its 8-byte offset. The same audit found
+  `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a 40-byte
+  frame and the same defect; it is 48 bytes now. The descriptor gap itself is
+  closed by the Windows wait binding above: `tests/73_async_event_loop.oskl`
+  passes on Windows and is registered in `oskel_aot_parity_fixtures`.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
