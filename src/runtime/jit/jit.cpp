@@ -1683,6 +1683,11 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   // `kind` is the scalar kind of the source at this point, needed when the
   // destination is a stack slot (to pick its tag).
   auto copySlotValueAt = [&](int i, int dstSlot, Ty kind, int srcSlot) {
+    // `copySlot` copies the payload word and the tag byte only; it never touches
+    // a refcount. That is correct because the JIT subset is scalar, so a
+    // refcounted value never reaches a slot copy. Pin the invariant here.
+    assert(isScalar(kind) &&
+           "copySlotValueAt is scalar-only; a refcounted value needs RC handling");
     const int sr = readRegOf(i, srcSlot);
     const int dr = writeRegOf(i, dstSlot);
     if (sr >= 0 && dr >= 0) {

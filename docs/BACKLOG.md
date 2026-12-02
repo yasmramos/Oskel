@@ -165,8 +165,9 @@ a section is a closed item.
     `tagOf(Ty::Int)`; the verifier rejects it first, and the LOADK case now
     asserts the invariant.
 
-12. **[P3]** `copySlot` does not touch refcounts; correct for the current
-    types, but assert it stays that way.
+12. **[P3] [done]** `copySlot` copies only the payload word and the tag byte,
+    never a refcount; `copySlotValueAt` now asserts the source kind is scalar so
+    a refcounted value cannot silently reach it.
 
 ---
 
