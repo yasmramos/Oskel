@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake).
 //
 // Only constructs the AOT backend lowers are used (functions, recursion,
@@ -6,7 +5,7 @@
 // the development VM (as an ordinary script test) and compiles to a native
 // binary. The output is asserted byte for byte by the CMake script.
 
-fn fib(n) {
+fn fib(n: int): int {
   if (n < 2) { return n; }
   return fib(n - 1) + fib(n - 2);
 }
@@ -127,7 +126,7 @@ print("exp/log =", exp(log(5)), log(exp(3)));
 // Variadic parameters (PHASE 7c.6): a trailing `rest...` parameter binds an
 // array of the extras. The AOT prologue binds the fixed parameters and calls
 // `oskel_pack_rest` to build the array, so the VM and the binary agree.
-fn vsum(first, rest...) {
+fn vsum(first: int, rest: int...): int {
   var sum = first;
   for x in rest {
     sum = sum + x;
@@ -136,10 +135,10 @@ fn vsum(first, rest...) {
 }
 print("variadic =", vsum(1), vsum(1, 2), vsum(1, 2, 3, 4, 5));
 
-fn countRest(rest...) { return len(rest); }
+fn countRest(rest: int...): int { return len(rest); }
 print("variadic len =", countRest(), countRest(7), countRest(1, 2, 3));
 
-fn joinWith(sep, parts...) {
+fn joinWith(sep: string, parts: string...): string {
   var out = "";
   var first = true;
   for p in parts {
@@ -155,6 +154,6 @@ fn joinWith(sep, parts...) {
 print("variadic join =", joinWith(","), joinWith(",", "a"), joinWith(",", "a", "b", "c"));
 
 // The packed array is an ordinary array: index it, measure it, interpolate it.
-let spread = (first, rest...) => first + len(rest);
+let spread = (first: any, rest: any...) => first + len(rest);
 print("variadic lambda =", spread(10, 1, 2, 3));
 print("variadic value =", vsum(2, 3, 4));

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 2: errors are a distinct runtime type.
 //
 // `error(message, code?)` builds an error value; `isError(value)` detects it;
@@ -40,7 +39,7 @@ assertEq(errors[1].message, "b");
 assertEq(errors[0].code, 0);
 
 // Returned from a function.
-fn find(n) {
+fn find(n: int): int|error {
   if (n < 0) {
     return error("negative", 1);
   }

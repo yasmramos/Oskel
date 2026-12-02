@@ -229,7 +229,11 @@ a section is a closed item.
       instead of the VM's `sin() expects a number argument, got 'string'`, and
       an out-of-range array index omits the index and length. The fixtures
       assert `.ok` or the messages that already match; per-message parity is
-      open.
+      open. An unknown class field is the same shape: the module still reports
+      the fixed `class instance has no such field` where the VM (and, since the
+      parity sweep, the AOT backend) words `class '<Type>' has no field
+      '<name>'`; the WASM backend has no run-time message builder yet, so the
+      fix is the builder, not one more blob.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -291,10 +295,13 @@ a section is a closed item.
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
     9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
     concatenated in name order between `__xl_a` and `__xl_z`. The AOT image
-    emits a `.pdata`/`.xdata` for the lowered chunk functions and the `main`
-    wrapper; the runtime helpers are a follow-up. The macOS own linker
+    emits a `.pdata`/`.xdata` for the lowered chunk functions, the `main`
+    wrapper and every runtime helper that uses the shared `prologue`/`epilogue`.
+    The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
-    libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
+    libSystem imports, `-r` combines Mach-O objects into a new `MH_OBJECT`, and
+    the image carries `LC_FUNCTION_STARTS` rebuilt from the local `__text`
+    `N_SECT` symbols with matching `LC_DYSYMTAB` ranges;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
     `SET_SEGMENT_AND_OFFSET_ULEB`, which is `SET_DYLIB_SPECIAL_IMM`; the low
     nibble of `0x70|segment` carries the segment index, so the correct byte for
@@ -512,6 +519,42 @@ a section is a closed item.
     an `any` invalidates falls back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
+    PHASE 14.2 landed the consumer, the verification and the register
+    allocation together, for one shape: a canonical integer loop. Every local
+    and every live temporary of the body lives in a physical register, a
+    constant the body defines is folded into its use, and a comparison that
+    only feeds the next branch is one `cmp; jcc`. `arith` goes from 173.8 ms to
+    14 ms -- the VM's JIT is 16 ms, and C is 8 ms when the bound keeps the
+    compiler from folding the loop away (`arith.c` at `-O2` prints the constant
+    and measures 2 ms). The gap that is left is the copies the compiler's
+    register reuse forces: it writes `R0` from two different locals in the same
+    body, so sharing a local's register needs liveness and renaming, not a
+    per-slot alias. That is the next step, together with the parameter prologue.
+
+    What the earlier per-local promotion measured, kept for the record: A forward dataflow over the proto proves
+    each local is `int` on entry to every instruction of the body -- per program
+    point, so a slot reused by sibling scopes needs no `slot -> type` table --
+    and the backend keeps the payload in `rbx`/`r12` for the body, publishing it
+    after the exit label. A slot that starts as a `double`, is written with a
+    non-int or is captured by a closure stays in the frame. The line is
+    published once at the head instead of per instruction, since nothing in the
+    body can raise. `arith` goes from 173.8 ms to 138 ms; the remaining cost is
+    the virtual register file (every
+    operand still round-trips through a 16-byte slot, so the body is ~30
+    instructions where C needs four), which needs the whole-body register
+    allocation the JIT does, not a per-local promotion. Items (a) and (b) stay
+    open for parameters and whole bodies.
+
+    Fusing a comparison into the branch it feeds (`LT; JMP_IF_FALSE` -> `cmp;
+    jcc`) was tried and reverted. The boolean's register is still read at the
+    branch target -- a `&&` chain does exactly that -- so a linear liveness walk
+    either rejects the fusion on the loop that matters or, worse, accepts it and
+    mis-compiles: it shipped a wrong `code >= 0xD800 && code <= 0xDFFF` before
+    the target was checked too. It needs the JIT's real liveness, and even then
+    `arith` measured 128 ms either way, because the boolean was dead only on one
+    path. The next real step is the JIT's whole-body register allocation, not
+    more peepholes over the virtual register file.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -524,16 +567,14 @@ a section is a closed item.
     `std` modules carry one (46 are typed), and all four are the UI stack
     (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
     `std.internal.skia_window`), which cannot be compiled without the native
-    SDL3/Skia runtime; 115 of the 587 `.oskl` files in the repo carry one.
-    They break down as 70 suites of the legacy corpus, which still need a
-    signature-by-signature pass (the mechanical part is done, and those suites
-    also compile loose through `compileLoose`/`setStrictTypes(false)`; the
-    first fifteen language suites -- functions, collections, operators, scope,
-    constants, lambdas, closures, cycles, switch, defer, types, nullability,
-    structs, natives, variadics -- are typed and marker-free), 34
-    `tests/errors` fixtures plus the `tests/check` and `strict_types` fixtures,
-    which are loose on purpose, 4 `std` UI modules and 3 `examples` that need
-    the SDL3/Skia runtime to compile at all; (b) the same
+    SDL3/Skia runtime; 42 of the 591 `.oskl` files in the repo carry one. No
+    suite of the legacy corpus is left: the 500-odd suites and modules outside
+    `std` now spell out their signatures, including every `native_build_*`
+    parity fixture, the class/interface suites and the `tests/ns` and
+    `tests/packages` trees. The 45 are 34 `tests/errors` fixtures plus the three
+    `tests/check` fixtures and `strict_types`, which are loose on purpose, 4
+    `std` UI modules and 3 `examples` that need the SDL3/Skia runtime to compile
+    at all; (b) the same
     rule for *locals*, which needs the scope-aware slot table of item 42 first;
     (c) a mode that also rejects an implicit `any` where the checker can prove
     a narrower type (the "no silent dynamic" half); (d) decide whether `any`
@@ -541,7 +582,7 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-44. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
+45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
     nothing is mis-compiled, but the shape `void f(struct P p, ...)` cannot be
@@ -594,6 +635,15 @@ a section is a closed item.
     `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
     `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
     `tests/check/asm_*.oskl` pin the slice.
+
+27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
+    handle, and the original pointer is lost. There is no way to release an
+    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
+    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
+    copy instead). The clipboard allocation is therefore released with the
+    process. Closing this needs an ownership distinction on the handle
+    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
+    VM and every AOT target together.
 
 ---
 
@@ -745,12 +795,6 @@ a section is a closed item.
 
 ## 19. Tests
 
-1. **[P0]** Widen the curated AOT parity list. `tests/build_binary.cmake`
-   runs each `tests/native_build_*.oskl` fixture on both engines and compares
-   stdout and exit code, but the list is curated; scripts that already agree
-   with the VM but are not registered are not covered. Sweep `tests/*.oskl`,
-   register every agreeing script and fix or document the rest.
-
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
     body once".
 
@@ -778,11 +822,13 @@ a section is a closed item.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input, window-resize
-   handling, a clipped vertical `Scroll` with a draggable scrollbar and an
-   `Image` widget; still pending are selection/clipboard/IME editing, further
-   input widgets (slider, list, menu), aspect-ratio image fitting and a
-   dirty-region redraw.
+   focus, a single-line `TextField` with SDL text input, Home/End caret
+   movement, Shift selection, mouse click/drag selection and Ctrl+A/C/X/V
+   clipboard editing, window-resize handling, a clipped vertical `Scroll` with
+   a draggable scrollbar, an `Image` widget, and `Slider`, `List` and `Menu`
+   widgets (Home/End/PageUp/PageDown page a focused list or menu); still
+   pending are IME composition, keyboard paging of a `Scroll` viewport,
+   aspect-ratio image fitting and a dirty-region redraw.
    See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
@@ -869,6 +915,21 @@ git history. Item numbers are stable and never reused.
   calling one reports the phase. Freestanding and WASM keep rejecting the
   module with exit 65. The VM-side GC is quiescent while workers run, so
   worker-created cycles are reclaimed after the last join. (open: 15.2b/c).
+- #42 — the AOT register file lives in the frame, so a pure integer loop
+  reloads and stores every operand per operation. `arith` (20 000 000
+  iterations of `s = s + i * 2`, no allocation) takes 173.8 ms in the
+  freestanding image against 13.9 ms in the VM with the JIT and 47.8 ms on
+  Node, the one row of the suite where the JIT beats the binary. `emitIntArith`
+  already inlines the `int op int` case, so the gap is the memory traffic and
+  the tag checks per operation, not a helper call; `fib`, `arrays` and
+  `strings` stay ahead of the JIT because their per-item cost is a call or an
+  allocation, which dominates. The loop itself is the cost: a variant that
+  only increments `i` still takes 125.1 ms (6.3 ns per iteration, ~19 cycles),
+  and `s = s + i` adds 24.7 ms. The emitted loop moves every operand through
+  16-byte frame slots -- load into `-0x10`, compare, store the `Bool` result,
+  reload it, convert to truthiness -- so each iteration is a chain of
+  store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
+  register. (open: register allocation for hot loops).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -955,6 +1016,7 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed and the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The twelve scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_http_client_roundtrip` and `87_std_thread` import modules that need a hosted binary; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).

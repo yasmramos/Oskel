@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // VM/AOT/WASM parity for `std.cli`.
 import std.cli.*;
 import std.cli as cli;
@@ -19,7 +18,7 @@ let spec = {
   ],
 };
 
-fn show(label, args) {
+fn show(label: string, args: array): void {
   let r = parse(args, spec);
   print(label, "ok =", r.ok, "help =", r.help);
   print(label, "options =", r.options);
