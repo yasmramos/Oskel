@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1155,6 +1157,104 @@ std::unordered_set<int> capturedLocalSlots(const Bytecode& proto) {
   return captured;
 }
 
+// PHASE 14.2: loop register promotion.
+//
+// A slot is 16 bytes -- a tag and a payload -- and a physical register is 8, so
+// a slot can only live in a register when its tag is known: the promotion is
+// typed. Only an integer slot qualifies, and the promoted `loadValue` supplies
+// the Int tag itself.
+//
+// A loop qualifies only when its body can reach a slot through nothing but the
+// arithmetic: no call (which can raise, and let a handler in the same frame read
+// the slot), no allocation, no collection operation and no jump out of the
+// range. That is what makes the promotion correct by construction rather than
+// correct by remembering to publish at every exit. It is the Goose rule -- a
+// value stays put for the life of its scope -- with the loop as the scope: there
+// is no collector to scan the frame and no second thread to observe it, so the
+// only observer of a local is code in the same frame, and the body admits none.
+struct PromotedLoop {
+  std::size_t head = 0;  // the condition, which is also the back-edge target
+  std::size_t end = 0;   // the back-edge `JMP`
+  std::vector<std::pair<int, X64Reg>> slots;  // local slot -> payload register
+};
+
+bool promotedOpcode(OpCode op) {
+  switch (op) {
+    case OpCode::LOADK:
+    case OpCode::MOVE:
+    case OpCode::ADD:
+    case OpCode::SUB:
+    case OpCode::MUL:
+    case OpCode::LT:
+    case OpCode::LTE:
+    case OpCode::GT:
+    case OpCode::GTE:
+    case OpCode::EQ:
+    case OpCode::NEQ:
+    case OpCode::GETLOCAL:
+    case OpCode::SETLOCAL:
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& frame) {
+  std::vector<PromotedLoop> loops;
+  const std::vector<Instruction>& code = proto.code;
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    if (code[i].op != OpCode::JMP || code[i].jump < 0) continue;
+    const std::size_t head = static_cast<std::size_t>(code[i].jump);
+    if (head >= i) continue;  // not a back edge
+    const std::size_t end = i;
+    bool ok = true;
+    std::vector<int> touched;
+    for (std::size_t k = head; k <= end && ok; ++k) {
+      const Instruction& in = code[k];
+      if (!promotedOpcode(in.op)) {
+        ok = false;
+        break;
+      }
+      if (in.op == OpCode::LOADK && !proto.constants[in.b].isInt()) ok = false;
+      if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
+          in.op == OpCode::JMP_IF_TRUE) {
+        const std::size_t target = static_cast<std::size_t>(in.jump);
+        if (target < head || target > end + 1) ok = false;  // leaves the range
+      }
+      if (in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL) {
+        if (frame.capturedSlots.count(in.b) != 0) ok = false;  // a shared cell
+        if (std::find(touched.begin(), touched.end(), in.b) == touched.end()) {
+          touched.push_back(in.b);
+        }
+      }
+    }
+    if (!ok || touched.empty() || touched.size() > 2) continue;
+    PromotedLoop loop;
+    loop.head = head;
+    loop.end = end;
+    for (std::size_t n = 0; n < touched.size(); ++n) {
+      loop.slots.emplace_back(touched[n], n == 0 ? X64Reg::Rbx : X64Reg::R12);
+    }
+    loops.push_back(loop);
+  }
+  return loops;
+}
+
+void dumpPromotedLoops(const Bytecode& proto, const FrameInfo& frame) {
+  if (std::getenv("OSKEL_DEBUG_PROMOTE") == nullptr) return;
+  const std::vector<PromotedLoop> loops = promotedLoops(proto, frame);
+  std::fprintf(stderr, "promote %s: %zu loop(s)\n",
+               proto.name.empty() ? "<chunk>" : proto.name.c_str(), loops.size());
+  for (const PromotedLoop& loop : loops) {
+    std::fprintf(stderr, "  [%zu..%zu]", loop.head, loop.end);
+    for (const auto& slot : loop.slots) std::fprintf(stderr, " slot%d", slot.first);
+    std::fprintf(stderr, "\n");
+  }
+}
+
 // The `GETGLOBAL` indices of `proto` whose read can observe a slot nothing has
 // assigned, so the lowering must route them through `oskel_global_get_checked`.
 //
@@ -2276,6 +2376,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
+    dumpPromotedLoops(proto, frame);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       cg.bind(labels[i]);
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
@@ -2388,6 +2489,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(fn);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
+    dumpPromotedLoops(fn, frame);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
       cg.bind(labels[i]);
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
