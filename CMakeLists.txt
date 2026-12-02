@@ -181,11 +181,13 @@ endif()
 # Linux/macOS x86-64, Microsoft x64 on Windows). `qsort` invokes the comparator
 # from libc, so the VM is the reference where it can run the fixture.
 function(oskel_add_hosted_callback_tests)
+  set(extra ${ARGN})
   add_test(NAME oskel.build_hosted_extern_callback
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_callback"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback.oskl"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
   # Registration and invocation are separate extern calls, so the callback
   # runs after the program has allocated again: the body must resume from
@@ -198,6 +200,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=stored callback ok"
       "-DOSKEL_VM_PRELOAD=ON"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
   # Seven arguments fill the six GPRs and the first stack slot; eight reach
   # the second. The body reads both from its caller's frame. Win64 uses the
@@ -209,6 +212,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_many_args.oskl"
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_many_args_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=many args callback ok"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
   # C invokes this callback from an `atexit` handler after the chunk
   # returns; the root epilogue publishes the final arena state for it.
@@ -220,6 +224,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_exit_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=late callback 1"
       "-DOSKEL_VM_PRELOAD=ON"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
   # Every scalar return class the marshalling supports, including a
   # `cstring` (a copy in the arena) and an opaque `ptr`.
@@ -230,6 +235,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_returns.oskl"
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_returns_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=callback returns ok"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
   # A callback may return a struct by value: the register class (8- and
   # 16-byte structs, INTEGER and SSE eightbytes) and class MEMORY (through
@@ -244,6 +250,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_struct_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=callback struct return ok"
       "-DOSKEL_VM_PRELOAD=ON"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
   # A callback may take a struct by value (PHASE 7f.13): the register class
   # (8- and 16-byte structs, INTEGER/SSE eightbytes, a `cstring` field) and
@@ -256,6 +263,7 @@ function(oskel_add_hosted_callback_tests)
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_struct_param_helper.c"
       "-DOSKEL_EXPECTED_OUTPUT=callback struct param ok"
       "-DOSKEL_VM_PRELOAD=ON"
+      ${extra}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
 endfunction()
 
@@ -1990,7 +1998,9 @@ if(BUILD_TESTING)
       # development engine still rejects the declaration, so the fixtures are
       # registered only where the stub exists.
       if(OSKEL_FFI_CALLBACKS)
-        oskel_add_hosted_callback_tests()
+        oskel_add_hosted_callback_tests(
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}")
       endif()
     endif()
 
