@@ -2268,6 +2268,15 @@ fn cancelCompositionFocused(root): bool {
   return node.clearComposition();
 }
 
+// Whether the focused text field is showing an IME composition.
+fn composing(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.composing();
+}
+
 // Window-coordinate rectangle of the focused text field and the caret offset
 // from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
 fn textInputArea(root): array {
