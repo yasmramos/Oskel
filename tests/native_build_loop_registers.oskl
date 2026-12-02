@@ -1,0 +1,101 @@
+// Fixture for `oskel build` (tests/build_binary.cmake): the loop register
+// promotion (PHASE 14.2).
+//
+// A loop whose integer locals the dataflow proves are ints keeps their payload
+// in a physical register for the whole body, so the 16-byte slot is neither
+// read nor written inside the range. The fixture covers the shapes that must
+// still agree with the VM: a plain counter, a mixed int/double body (only the
+// counter is promoted), a counter captured by a closure (a cell, never
+// promoted), a loop with break/continue (a jump out of the range) and a
+// nested loop (two overlapping ranges).
+
+fn plain(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = s + i * 2;
+    i = i + 1;
+  }
+  return s;
+}
+
+fn mixed(n: int): double {
+  var s = 0.5;
+  var i = 0;
+  while (i < n) {
+    s = s + 0.5;
+    i = i + 1;
+  }
+  return s + double(i);
+}
+
+fn captured(n: int): int {
+  var i = 0;
+  let bump = () => {
+    i = i + 1;
+    return i;
+  };
+  while (i < n) {
+    bump();
+  }
+  return i;
+}
+
+fn breaking(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    i = i + 1;
+    if (i % 3 == 0) { continue; }
+    if (i > 20) { break; }
+    s = s + i;
+  }
+  return s;
+}
+
+fn nested(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    var j = 0;
+    while (j < 3) {
+      s = s + i * j;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return s;
+}
+
+// An `if` inside the body: two comparisons, one of them jumping forward past
+// the assignment.
+fn inner(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    if (i < 3) { s = s + i; }
+    i = i + 1;
+  }
+  return s;
+}
+
+// Two accumulators, so the body needs more than one live register.
+fn two(n: int): int {
+  var a = 0;
+  var b = 0;
+  var i = 0;
+  while (i < n) {
+    a = a + i;
+    b = b + a;
+    i = i + 1;
+  }
+  return a * 100 + b;
+}
+
+print("plain", plain(1000));
+print("mixed", mixed(1000));
+print("captured", captured(1000));
+print("breaking", breaking(1000));
+print("nested", nested(10));
+print("inner", inner(1000));
+print("two", two(1000));
