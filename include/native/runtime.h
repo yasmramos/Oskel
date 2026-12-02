@@ -445,6 +445,25 @@ struct AotRuntimeHandles {
   // `void oskel_build_args(long argc, char** argv, long slot)` builds the
   // `$args` array at entry from the vector the prelude handed `main`.
   CodeGen::Label buildArgs;        // void oskel_build_args(long argc, char** argv, long slot)
+  // The OS-thread builtins (PHASE 15.2a). `threadStart`/`threadJoin`/
+  // `threadIsAlive`/`threadYield`/`threadSleep`/`threadCurrentId` are emitted
+  // only for a hosted image; a freestanding or WASM build still rejects the
+  // module. `Mutex` and `Channel` are seeded as explicit unsupported stubs
+  // until PHASE 15.2b/15.2c, so `import std.thread` builds for the base API
+  // without pretending the synchronization surface exists.
+  CodeGen::Label threadStartBuiltin;
+  CodeGen::Label threadJoinBuiltin;
+  CodeGen::Label threadIsAliveBuiltin;
+  CodeGen::Label threadYieldBuiltin;
+  CodeGen::Label threadSleepBuiltin;
+  CodeGen::Label threadCurrentIdBuiltin;
+  CodeGen::Label mutexCreateBuiltin;
+  CodeGen::Label mutexLockBuiltin;
+  CodeGen::Label mutexUnlockBuiltin;
+  CodeGen::Label channelCreateBuiltin;
+  CodeGen::Label channelSendBuiltin;
+  CodeGen::Label channelReceiveBuiltin;
+  CodeGen::Label channelCloseBuiltin;
 };
 
 template <std::size_t... I>
@@ -575,13 +594,21 @@ struct AotStackArg {
   std::int64_t offset = 0;
 };
 
-// One scalar parameter of a C callback, classified by the System V ABI from
-// the C side: the body reads it from a GPR, an SSE register, or the incoming
-// stack area (`stackOffset` bytes past `[rbp+16]`). `type` is the Oskel FFI
-// name the body boxes it as.
+// One flattened parameter of a C callback, classified by the System V ABI from
+// the C side. A scalar is one entry and reads from a GPR, an SSE register or the
+// incoming stack area (`stackOffset` bytes past `[rbp+16]`). A struct is one
+// entry per eightbyte (`eightbyte` >= 0), or one entry with `memory` set when
+// it is class MEMORY / does not fit the remaining registers; `structIndex`
+// names its layout in `AotCallbackSignature::structs`. `argIndex` is the
+// declared parameter the entry belongs to (several entries share it for a
+// struct). `type` is the Oskel FFI name a scalar is boxed as.
 struct AotCallbackParam {
   ffi::ParamClass cls = ffi::ParamClass::Int;
   std::string type;
+  int argIndex = 0;
+  int eightbyte = -1;
+  int structIndex = -1;
+  bool memory = false;
   int gpr = -1;                    // 0..5, or -1 when it is in an SSE register/stack
   int sse = -1;                    // 0..7, or -1
   std::int64_t stackOffset = -1;   // >= 0 when it is on the incoming stack
@@ -591,7 +618,13 @@ struct AotCallbackParam {
 // the thunk passes is a small runtime-created stub that loads the closure and
 // jumps to `body`, a shared machine-code function emitted once per signature.
 struct AotCallbackSignature {
+  // The declared parameter count (the argument window size). `params` is
+  // flattened to eightbytes, so it can be longer when a struct is involved.
+  std::size_t arity = 0;
   std::vector<AotCallbackParam> params;
+  // One by-value struct parameter's layout and field-name islands, indexed by
+  // `AotCallbackParam::structIndex`.
+  std::vector<AotStructLayout> structs;
   std::string returnType;              // Oskel FFI name, "void" for none
   ffi::ReturnClass returns = ffi::ReturnClass::Int;
   // A struct returned by value. `returnMemory` means the C caller passes the
@@ -729,6 +762,9 @@ struct AotRuntimeExtras {
   // The hidden global the lowering publishes the current source line into, or
   // -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
+  // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
+  // one of the thread builtins sets it, so an unrelated image keeps its bytes.
+  bool threads = false;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,

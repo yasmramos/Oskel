@@ -843,8 +843,9 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
   if (!match(Tok::Colon)) return TypeRef{};
   // A callback signature (PHASE 6.6): `fn(int, int): int`. `fn` is a keyword,
   // so it cannot be read as an ordinary type name; the parameter and return
-  // types are scalar FFI names (a nested callback or a struct is rejected by
-  // the FFI signature validation, not here).
+  // types are FFI type names. A struct parameter is resolved from its name
+  // later; a nested callback is rejected by the FFI signature validation, not
+  // here.
   if (match(Tok::Fn)) {
     TypeRef type;
     type.name = "fn";

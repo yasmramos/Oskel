@@ -102,6 +102,18 @@ struct RuntimeHandles {
   // 11.2.6c); the descriptors are file handles the program opened, so the same
   // handle later grows to sockets.
   CodeGen::Label wait;
+  // The OS-thread entry the hosted AOT backend needs (PHASE 15.2a). The shared
+  // runtime owns the thread record and the value hand-off; these handles cross
+  // the host ABI, so the POSIX prelude wraps pthreads and the Windows prelude
+  // wraps `CreateThread`/kernel32. `threadCreate` takes the lowering's
+  // System V entry point and its argument in rdi/rsi and returns an opaque
+  // non-zero handle, or 0 when the OS refused the thread. `threadJoin` blocks
+  // on that handle and returns 0 on success. `threadSleep` takes milliseconds.
+  CodeGen::Label threadCreate;     // long oskel_thread_create(void* entry, void* arg)
+  CodeGen::Label threadJoin;       // long oskel_thread_join(long handle)
+  CodeGen::Label threadYield;      // void oskel_thread_yield(void)
+  CodeGen::Label threadSleep;      // void oskel_thread_sleep(long ms)
+  CodeGen::Label threadCurrentId;  // long oskel_thread_current_id(void)
 };
 
 template <std::size_t... I>

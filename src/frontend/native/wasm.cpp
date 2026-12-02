@@ -822,10 +822,10 @@ struct Runtime {
   StaticPool& pool;
 
   std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0, tMathUnary = 0,
-                tMathBinary = 0, tValue = 0, tMethod = 0, tMember = 0, tStart = 0, tBin = 0,
-                tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0,
-                tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0, tArraySet = 0,
-                tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
+                tMathBinary = 0, tInput = 0, tArgc = 0, tArg = 0, tValue = 0, tMethod = 0,
+                tMember = 0, tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0,
+                tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
+                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
                 tToStrDepth = 0, tInvoke = 0, tBindMethod = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
@@ -835,7 +835,7 @@ struct Runtime {
 
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
-                logImport = 0, expImport = 0;
+                logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0;
 
   // Static strings the helpers and the builtins share.
   std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
@@ -944,6 +944,9 @@ struct Runtime {
     tPcall = m.typeFor({kI32, kI32, kI32, kI32, kI32, kI32}, {kI32});
     tMathUnary = m.typeFor({kF64}, {kF64});
     tMathBinary = m.typeFor({kF64, kF64}, {kF64});
+    tInput = m.typeFor({kI32, kI32}, {kI32});
+    tArgc = m.typeFor({}, {kI32});
+    tArg = m.typeFor({kI32}, {kI32});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -992,6 +995,9 @@ struct Runtime {
     tanImport = m.addImport("oskel", "tan", tMathUnary);
     logImport = m.addImport("oskel", "log", tMathUnary);
     expImport = m.addImport("oskel", "exp", tMathUnary);
+    inputImport = m.addImport("oskel", "input", tInput);
+    argcImport = m.addImport("oskel", "argc", tArgc);
+    argImport = m.addImport("oskel", "arg", tArg);
   }
 
   void addStaticStrings() {
@@ -14569,6 +14575,99 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "input") {
+    arityBetween(0, 1);
+    std::uint32_t promptBlock = f.addLocal(kI32), promptPtr = f.addLocal(kI32),
+                  promptLen = f.addLocal(kI32), result = f.addLocal(kI32);
+    f.i32c(0);
+    f.lset(promptPtr);
+    f.i32c(0);
+    f.lset(promptLen);
+    f.lget(1);
+    f.i32c(1);
+    f.i32Eq();
+    f.if_();
+    argTag(0);
+    argPayload(0);
+    f.call(toStr);
+    f.lset(promptBlock);
+    f.lget(promptBlock);
+    f.i32c(8);
+    f.i32Add();
+    f.lset(promptPtr);
+    f.lget(promptBlock);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.lset(promptLen);
+    f.end();
+    f.lget(promptPtr);
+    f.lget(promptLen);
+    f.call(inputImport);
+    f.lset(result);
+    // The host returns 0 at end of input; the VM returns nil there and an
+    // empty string for an empty line.
+    f.lget(result);
+    f.i32Eqz();
+    f.if_();
+    retNil();
+    f.ret();
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kStr));
+    f.lget(result);
+    f.i64ExtendI32U();
+    return index;
+  }
+
+  if (name == "args") {
+    arity(0);
+    std::uint32_t count = f.addLocal(kI32), i = f.addLocal(kI32), arrTag = f.addLocal(kI64),
+                  arrHeader = f.addLocal(kI32), item = f.addLocal(kI32);
+    f.call(argcImport);
+    f.lset(count);
+    f.lget(count);
+    f.i64ExtendI32U();
+    f.call(newArray);
+    f.i32WrapI64();
+    f.lset(arrHeader);
+    f.lset(arrTag);
+    f.i32c(0);
+    f.lset(i);
+    f.block();
+    f.loop();
+    f.lget(i);
+    f.lget(count);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(i);
+    f.call(argImport);
+    f.lset(item);
+    f.lget(item);
+    f.i32Eqz();
+    f.if_();
+    f.lget(arrHeader);
+    f.i64c(static_cast<std::int64_t>(kNil));
+    f.i64c(0);
+    f.call(arrayPush);
+    f.else_();
+    f.lget(arrHeader);
+    f.i64c(static_cast<std::int64_t>(kStr));
+    f.lget(item);
+    f.i64ExtendI32U();
+    f.call(arrayPush);
+    f.end();
+    f.lget(i);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(i);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(arrTag);
+    f.lget(arrHeader);
+    f.i64ExtendI32U();
+    return index;
+  }
+
   if (name == "arch") {
     arity(0);
     f.i64c(static_cast<std::int64_t>(kStr));
@@ -15173,14 +15272,14 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",     "eprint",   "len",      "type",   "str",      "$str",
-      "repr",      "int",       "float",    "double",   "bool",   "chr",      "ord",
-      "floor",     "ceil",      "round",    "sqrt",     "pow",    "sin",      "cos",
-      "tan",       "log",       "exp",      "pcall",    "assert", "assertEq", "panic",
-      "error",     "isError",   "$isError", "$nonNull", "$range", "range",    "exit",
-      "$slice",    "$setClass", "$wait",    "time",     "clock",  "platform", "arch",
-      "random",    "seed",      "cstring",  "buffer",   "cstr",   "byteLen",  "loadByte",
-      "storeByte", "intToPtr",  "ptrToInt", "free",
+      "print",    "write",    "eprint",    "len",       "type",     "str",      "$str",
+      "repr",     "int",      "float",     "double",    "bool",     "chr",      "ord",
+      "floor",    "ceil",     "round",     "sqrt",      "pow",      "sin",      "cos",
+      "tan",      "log",      "exp",       "pcall",     "assert",   "assertEq", "panic",
+      "input",    "args",     "error",     "isError",   "$isError", "$nonNull", "$range",
+      "range",    "exit",     "$slice",    "$setClass", "$wait",    "time",     "clock",
+      "platform", "arch",     "random",    "seed",      "cstring",  "buffer",   "cstr",
+      "byteLen",  "loadByte", "storeByte", "intToPtr",  "ptrToInt", "free",
   };
   return names;
 }
