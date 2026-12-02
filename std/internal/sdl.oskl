@@ -78,6 +78,7 @@ extern "C" {
   fn SDL_StartTextInput(window: ptr): bool;
   fn SDL_StopTextInput(window: ptr): bool;
   fn SDL_SetTextInputArea(window: ptr, rect: ptr, cursor: int32): bool;
+  fn SDL_ClearComposition(window: ptr): bool;
   fn SDL_GetModState(): int32;
   fn SDL_GetClipboardText(): cstring;
   fn SDL_SetClipboardText(text: cstring): bool;
@@ -367,6 +368,10 @@ fn setTextInputArea(window: ptr, x: int, y: int, w: int, h: int,
 
 fn clearTextInputArea(window: ptr): bool {
   return SDL_SetTextInputArea(window, nil, 0);
+}
+
+fn clearComposition(window: ptr): bool {
+  return SDL_ClearComposition(window);
 }
 
 fn shiftDown(): bool {
