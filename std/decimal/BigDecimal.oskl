@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: arbitrary-precision decimal arithmetic.
 //
 // `std.decimal.BigDecimal` is a class module: its PascalCase file name is the
@@ -28,7 +27,7 @@ class BigDecimal {
   // Java-style constructor. A string is the exact form; an int is exact; a
   // float/double uses the shortest round-tripping decimal text (the same idea
   // as `BigDecimal.valueOf(double)`), and another BigDecimal is copied.
-  fn init(value) {
+  fn init(value: any): void {
     if (type(value) == "string") {
       let parsed = _parseDecimal(value);
       self._sign = parsed.sign;
@@ -69,11 +68,11 @@ class BigDecimal {
     return self._sign;
   }
 
-  fn negate() {
+  fn negate(): BigDecimal {
     return _make(_neg(self._big()), self._scale);
   }
 
-  fn abs() {
+  fn abs(): BigDecimal {
     if (self._sign < 0) {
       return self.negate();
     }
@@ -81,7 +80,7 @@ class BigDecimal {
   }
 
   // Exact sum, with the larger of the two scales.
-  fn add(other) {
+  fn add(other: any): BigDecimal {
     let rhs = _coerce(other);
     let scale = self._scale > rhs._scale ? self._scale : rhs._scale;
     let left = self._scale < scale ? _shiftUp(self._big(), scale - self._scale) : self._big();
@@ -90,13 +89,13 @@ class BigDecimal {
   }
 
   // Exact difference, with the larger of the two scales.
-  fn subtract(other) {
+  fn subtract(other: any): BigDecimal {
     let rhs = _coerce(other);
     return self.add(rhs.negate());
   }
 
   // Exact product; the resulting scale is the sum of the operand scales.
-  fn multiply(other) {
+  fn multiply(other: any): BigDecimal {
     let rhs = _coerce(other);
     return _make(_mul(self._big(), rhs._big()), self._scale + rhs._scale);
   }
@@ -105,7 +104,7 @@ class BigDecimal {
   // must be exact. With one extra argument, it is a rounding mode and the
   // result uses this value's scale. With two, they are the target scale and
   // the rounding mode.
-  fn divide(divisor, rest...) {
+  fn divide(divisor: any, rest: any...): BigDecimal {
     let rhs = _coerce(divisor);
     if (_isZero(rhs._big())) {
       panic("BigDecimal.divide: division by zero");
@@ -123,7 +122,7 @@ class BigDecimal {
   }
 
   // Truncates toward zero to an integer-valued BigDecimal with scale 0.
-  fn divideToIntegralValue(divisor) {
+  fn divideToIntegralValue(divisor: any): BigDecimal {
     let rhs = _coerce(divisor);
     if (_isZero(rhs._big())) {
       panic("BigDecimal.divideToIntegralValue: division by zero");
@@ -155,7 +154,7 @@ class BigDecimal {
   }
 
   // The exact remainder `self - divideToIntegralValue(divisor) * divisor`.
-  fn remainder(divisor) {
+  fn remainder(divisor: any): BigDecimal {
     let rhs = _coerce(divisor);
     let quotient = self.divideToIntegralValue(rhs);
     return self.subtract(quotient.multiply(rhs));
@@ -163,7 +162,7 @@ class BigDecimal {
 
   // Java's `setScale(int)` when no rounding mode is supplied: it raises when
   // digits would be discarded. `setScale(scale, mode)` rounds instead.
-  fn setScale(targetScale, rest...) {
+  fn setScale(targetScale: int, rest: any...): BigDecimal {
     if (len(rest) > 1) {
       panic("BigDecimal.setScale: expected scale, optionally followed by a rounding mode");
     }
@@ -186,12 +185,12 @@ class BigDecimal {
   }
 
   // Alias for `setScale(scale, mode)`, matching the common Java call shape.
-  fn round(targetScale, mode) {
+  fn round(targetScale: int, mode: any): BigDecimal {
     return self.setScale(targetScale, mode);
   }
 
   // Removes trailing zeros from the unscaled value and lowers the scale.
-  fn stripTrailingZeros() {
+  fn stripTrailingZeros(): BigDecimal {
     if (self._sign == 0) {
       return _make(_zero(), 0);
     }
@@ -205,7 +204,7 @@ class BigDecimal {
   }
 
   // Java's `compareTo`: numeric comparison, ignoring the scale.
-  fn compareTo(other) {
+  fn compareTo(other: any): int {
     let rhs = _coerce(other);
     let scale = self._scale > rhs._scale ? self._scale : rhs._scale;
     let left = self._scale < scale ? _shiftUp(self._big(), scale - self._scale) : self._big();
@@ -214,7 +213,7 @@ class BigDecimal {
   }
 
   // Java's `equals`: both the numeric value and the scale must match.
-  fn equals(other) {
+  fn equals(other: any): bool {
     if (type(other) != "BigDecimal" || other._digits == nil || other._scale == nil) {
       return false;
     }
@@ -222,7 +221,7 @@ class BigDecimal {
   }
 
   // A non-negative exponent; the scale is multiplied by the exponent.
-  fn pow(exponent) {
+  fn pow(exponent: any): BigDecimal {
     if (type(exponent) != "int" || exponent < 0) {
       panic("BigDecimal.pow: exponent must be a non-negative int");
     }
@@ -293,7 +292,7 @@ class BigDecimal {
     return self.toPlainString();
   }
 
-  fn _big() {
+  fn _big(): map {
     return { sign: self._sign, digits: self._digits };
   }
 }
@@ -302,7 +301,7 @@ class BigDecimal {
 // BigDecimal construction and coercion
 // ---------------------------------------------------------------------------
 
-fn _make(big, scale) {
+fn _make(big: map, scale: int): BigDecimal {
   let out = BigDecimal(0);
   out._sign = big.sign;
   out._digits = big.digits;
@@ -310,7 +309,7 @@ fn _make(big, scale) {
   return out;
 }
 
-fn _coerce(value) {
+fn _coerce(value: any): BigDecimal {
   if (type(value) == "BigDecimal" && value._digits != nil && value._scale != nil) {
     return value;
   }
@@ -321,11 +320,11 @@ fn _coerce(value) {
 // Big integer: sign and base-10 limbs, little-endian
 // ---------------------------------------------------------------------------
 
-fn _zero() {
+fn _zero(): map {
   return { sign: 0, digits: [] };
 }
 
-fn _fromLittle(sign, digits) {
+fn _fromLittle(sign: int, digits: array): map {
   var end = len(digits);
   while (end > 0 && digits[end - 1] == 0) {
     end = end - 1;
@@ -342,7 +341,7 @@ fn _fromLittle(sign, digits) {
   return { sign: sign < 0 ? -1 : 1, digits: out };
 }
 
-fn _fromMsd(sign, digits) {
+fn _fromMsd(sign: int, digits: array): map {
   var little = [];
   var i = len(digits) - 1;
   while (i >= 0) {
@@ -352,7 +351,7 @@ fn _fromMsd(sign, digits) {
   return _fromLittle(sign, little);
 }
 
-fn _fromText(text) {
+fn _fromText(text: string): map {
   if (len(text) == 0) {
     panic("BigDecimal: empty integer");
   }
@@ -379,7 +378,7 @@ fn _fromText(text) {
   return _fromMsd(sign, digits);
 }
 
-fn _toText(big) {
+fn _toText(big: map): string {
   if (big.sign == 0) {
     return "0";
   }
@@ -392,29 +391,29 @@ fn _toText(big) {
   return big.sign < 0 ? "-" + out : out;
 }
 
-fn _precision(big) {
+fn _precision(big: map): int {
   if (big.sign == 0) {
     return 1;
   }
   return len(big.digits);
 }
 
-fn _isZero(big) {
+fn _isZero(big: map): bool {
   return big.sign == 0;
 }
 
-fn _isOdd(big) {
+fn _isOdd(big: map): bool {
   return big.sign != 0 && big.digits[0] % 2 == 1;
 }
 
-fn _neg(big) {
+fn _neg(big: map): map {
   if (big.sign == 0) {
     return _zero();
   }
   return { sign: -big.sign, digits: big.digits };
 }
 
-fn _cmpAbs(a, b) {
+fn _cmpAbs(a: map, b: map): int {
   if (len(a.digits) != len(b.digits)) {
     return len(a.digits) < len(b.digits) ? -1 : 1;
   }
@@ -428,7 +427,7 @@ fn _cmpAbs(a, b) {
   return 0;
 }
 
-fn _compare(a, b) {
+fn _compare(a: map, b: map): int {
   if (a.sign != b.sign) {
     return a.sign < b.sign ? -1 : 1;
   }
@@ -439,7 +438,7 @@ fn _compare(a, b) {
   return a.sign > 0 ? magnitude : -magnitude;
 }
 
-fn _addAbs(a, b) {
+fn _addAbs(a: array, b: array): array {
   var out = [];
   var carry = 0;
   var i = 0;
@@ -459,7 +458,7 @@ fn _addAbs(a, b) {
 }
 
 // Requires the magnitude of `a` to be at least the magnitude of `b`.
-fn _subAbs(a, b) {
+fn _subAbs(a: array, b: array): array {
   var out = [];
   var borrow = 0;
   var i = 0;
@@ -478,7 +477,7 @@ fn _subAbs(a, b) {
   return out;
 }
 
-fn _add(a, b) {
+fn _add(a: map, b: map): map {
   if (a.sign == 0) {
     return b;
   }
@@ -498,11 +497,11 @@ fn _add(a, b) {
   return _fromLittle(b.sign, _subAbs(b.digits, a.digits));
 }
 
-fn _sub(a, b) {
+fn _sub(a: map, b: map): map {
   return _add(a, _neg(b));
 }
 
-fn _mulSmall(big, factor) {
+fn _mulSmall(big: map, factor: int): map {
   if (big.sign == 0 || factor == 0) {
     return _zero();
   }
@@ -522,11 +521,11 @@ fn _mulSmall(big, factor) {
   return _fromLittle(big.sign, out);
 }
 
-fn _addSmall(big, value) {
+fn _addSmall(big: map, value: int): map {
   return _add(big, _fromText(str(value)));
 }
 
-fn _mul(a, b) {
+fn _mul(a: map, b: map): map {
   if (a.sign == 0 || b.sign == 0) {
     return _zero();
   }
@@ -560,7 +559,7 @@ fn _mul(a, b) {
   return _fromLittle(a.sign * b.sign, out);
 }
 
-fn _shiftUp(big, places) {
+fn _shiftUp(big: map, places: int): map {
   if (big.sign == 0 || places == 0) {
     return big;
   }
@@ -576,7 +575,7 @@ fn _shiftUp(big, places) {
   return _fromLittle(big.sign, out);
 }
 
-fn _shiftDown(big, places) {
+fn _shiftDown(big: map, places: int): map {
   if (big.sign == 0 || places == 0) {
     return big;
   }
@@ -586,7 +585,7 @@ fn _shiftDown(big, places) {
   return _fromLittle(big.sign, big.digits[places:len(big.digits)]);
 }
 
-fn _pow10(exponent) {
+fn _pow10(exponent: int): map {
   var digits = [];
   var i = 0;
   while (i < exponent) {
@@ -599,7 +598,7 @@ fn _pow10(exponent) {
 
 // Long division of two non-negative magnitudes. The quotient and remainder
 // are little-endian magnitudes; the caller applies the signs.
-fn _divModAbs(a, b) {
+fn _divModAbs(a: map, b: map): map {
   if (b.sign == 0) {
     panic("BigDecimal: division by zero");
   }
@@ -634,7 +633,7 @@ fn _divModAbs(a, b) {
   return { q: _fromLittle(1, little), r: remainder };
 }
 
-fn _divMod(a, b) {
+fn _divMod(a: map, b: map): map {
   if (b.sign == 0) {
     panic("BigDecimal: division by zero");
   }
@@ -652,7 +651,7 @@ fn _divMod(a, b) {
 // Decimal parsing and formatting
 // ---------------------------------------------------------------------------
 
-fn _parseDecimal(text) {
+fn _parseDecimal(text: string): map {
   if (len(text) == 0) {
     panic("BigDecimal: empty string");
   }
@@ -727,7 +726,7 @@ fn _parseDecimal(text) {
   return { sign: big.sign, digits: big.digits, scale: fraction - exponent };
 }
 
-fn _zeros(count) {
+fn _zeros(count: int): string {
   var out = "";
   var i = 0;
   while (i < count) {
@@ -737,7 +736,7 @@ fn _zeros(count) {
   return out;
 }
 
-fn _scientific(magnitude, adjusted) {
+fn _scientific(magnitude: string, adjusted: int): string {
   var text = magnitude[0];
   if (len(magnitude) > 1) {
     text = text + "." + magnitude[1:len(magnitude)];
@@ -746,7 +745,7 @@ fn _scientific(magnitude, adjusted) {
   return text + "E" + exponent;
 }
 
-fn _plain(sign, digits, scale) {
+fn _plain(sign: int, digits: array, scale: int): string {
   if (sign == 0) {
     if (scale <= 0) {
       return "0";
@@ -769,11 +768,11 @@ fn _plain(sign, digits, scale) {
 // Exact division
 // ---------------------------------------------------------------------------
 
-fn _isOne(big) {
+fn _isOne(big: map): bool {
   return big.sign == 1 && len(big.digits) == 1 && big.digits[0] == 1;
 }
 
-fn _gcd(a, b) {
+fn _gcd(a: map, b: map): map {
   var x = _fromLittle(1, a.digits);
   var y = _fromLittle(1, b.digits);
   while (!_isZero(y)) {
@@ -786,7 +785,7 @@ fn _gcd(a, b) {
 
 // Divides a non-negative magnitude by 2 or 5. The quotient is a magnitude and
 // the remainder is a single digit.
-fn _divModSmall(big, divisor) {
+fn _divModSmall(big: map, divisor: int): map {
   var msd = [];
   var remainder = 0;
   var i = len(big.digits) - 1;
@@ -808,7 +807,7 @@ fn _divModSmall(big, divisor) {
 // Java's exact `divide(BigDecimal)`: the result has the smallest scale that
 // represents the quotient exactly. A reduced denominator with a prime factor
 // other than 2 or 5 has no terminating decimal expansion and raises.
-fn _divideExact(numerator, numeratorScale, denominator, denominatorScale) {
+fn _divideExact(numerator: map, numeratorScale: int, denominator: map, denominatorScale: int): BigDecimal {
   if (_isZero(denominator)) {
     panic("BigDecimal.divide: division by zero");
   }
@@ -854,7 +853,7 @@ fn _divideExact(numerator, numeratorScale, denominator, denominatorScale) {
 // Division with a target scale and Java rounding modes
 // ---------------------------------------------------------------------------
 
-fn _divideToScale(numerator, numeratorScale, denominator, denominatorScale, targetScale, mode) {
+fn _divideToScale(numerator: map, numeratorScale: int, denominator: map, denominatorScale: int, targetScale: int, mode: any): BigDecimal {
   var num = numerator;
   var den = denominator;
   let shift = denominatorScale - numeratorScale + targetScale;
@@ -871,7 +870,7 @@ fn _divideToScale(numerator, numeratorScale, denominator, denominatorScale, targ
   return _make(quotient, targetScale);
 }
 
-fn _round(quotient, remainder, divisor, mode, exactSign) {
+fn _round(quotient: map, remainder: map, divisor: map, mode: any, exactSign: int): map {
   if (_isZero(remainder)) {
     return quotient;
   }

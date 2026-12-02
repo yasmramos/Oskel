@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: SQLite3.
 //
 // Imported as `import std.sqlite;` (qualified: `sqlite.Database`),
@@ -61,7 +60,7 @@ let _TRANSIENT = intToPtr(-1);
 
 // Reads the 64-bit pointer a C out-parameter wrote into an 8-byte buffer.
 // Little-endian on every target the AOT backend supports.
-fn _loadPtr(slot) {
+fn _loadPtr(slot: ptr): any {
   var value = 0;
   var i = 0;
   while (i < 8) {
@@ -74,7 +73,7 @@ fn _loadPtr(slot) {
   return intToPtr(value);
 }
 
-fn _open(path: string, flags: int) {
+fn _open(path: string, flags: int): any {
   let slot = buffer(8);
   let code = sqlite3.sqlite3_open_v2(cstring(path), slot, flags, intToPtr(0));
   let handle = _loadPtr(slot);
@@ -98,7 +97,7 @@ class Database {
   handle: ptr;
   path: string;
 
-  fn init(options) {
+  fn init(options: any) {
     var path = options;
     var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
     if (type(options) == "map") {
@@ -124,7 +123,7 @@ class Database {
 
   // Runs one or more statements and returns the number of changed rows. Use
   // `query` for a SELECT; `exec` discards every row.
-  fn exec(sql: string) {
+  fn exec(sql: string): int {
     if (self.handle == nil) {
       panic("sqlite: exec on a closed database");
     }
@@ -137,12 +136,12 @@ class Database {
   }
 
   // Prepares a statement. The caller owns it and must call `finalize`.
-  fn prepare(sql: string) {
+  fn prepare(sql: string): any {
     return Statement(self, sql);
   }
 
   // Runs a statement that produces rows and returns every row as a map.
-  fn query(sql: string, params...) {
+  fn query(sql: string, params...): array {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
     stmt.bind(params);
@@ -161,7 +160,7 @@ class Database {
   }
 
   // Runs a statement that produces no rows and returns the change summary.
-  fn run(sql: string, params...) {
+  fn run(sql: string, params...): map {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
     stmt.bind(params);
@@ -173,7 +172,7 @@ class Database {
   }
 
   // Runs `body` inside BEGIN/COMMIT; a panic rolls back and is re-raised.
-  fn transaction(body) {
+  fn transaction(body: function): any {
     self.exec("BEGIN");
     let result = pcall(body);
     if (result.ok) {
@@ -211,7 +210,7 @@ class Database {
     return sqlite3.sqlite3_libversion_number();
   }
 
-  fn busyTimeout(ms: int) {
+  fn busyTimeout(ms: int): int {
     return sqlite3.sqlite3_busy_timeout(self.handle, ms);
   }
 
@@ -227,13 +226,13 @@ class Database {
     return sqlite3.sqlite3_extended_errcode(self.handle);
   }
 
-  fn extendedResultCodes(on: bool) {
+  fn extendedResultCodes(on: bool): int {
     return sqlite3.sqlite3_extended_result_codes(self.handle, on ? 1 : 0);
   }
 
   // Closes the connection. Every statement must be finalized first; SQLite
   // reports BUSY otherwise and the wrapper leaves the handle open.
-  fn close() {
+  fn close(): void {
     if (self.handle == nil) {
       return;
     }
@@ -252,7 +251,7 @@ class Statement {
   handle: ptr;
   sql: string;
 
-  fn init(db, sql: string) {
+  fn init(db: Database, sql: string) {
     if (db.handle == nil) {
       panic("sqlite: prepare on a closed database");
     }
@@ -269,7 +268,7 @@ class Statement {
     }
   }
 
-  fn finalize() {
+  fn finalize(): void {
     if (self.handle != nil) {
       sqlite3.sqlite3_finalize(self.handle);
       self.handle = nil;
@@ -293,7 +292,7 @@ class Statement {
   }
 
   // Binds the array positionally: `stmt.bind([1, "a"])` fills `?1`, `?2`.
-  fn bind(params) {
+  fn bind(params: array): any {
     if (type(params) != "array") {
       panic("sqlite: bind() expects an array of values");
     }
@@ -305,7 +304,7 @@ class Statement {
     return self;
   }
 
-  fn _bindOne(index: int, value) {
+  fn _bindOne(index: int, value: any): void {
     let kind = type(value);
     var code = sqlite3.SQLITE_OK;
     if (value == nil) {
@@ -342,7 +341,7 @@ class Statement {
   }
 
   // The current row as a map from column name to value.
-  fn row() {
+  fn row(): map {
     var result = {};
     let count = self.columnCount();
     var i = 0;
@@ -355,7 +354,7 @@ class Statement {
   }
 
   // The column names, in select order.
-  fn columns() {
+  fn columns(): array {
     var names = [];
     let count = self.columnCount();
     var i = 0;
@@ -367,7 +366,7 @@ class Statement {
   }
 
   // One column of the current row: int, double, string, byte array or nil.
-  fn value(index: int) {
+  fn value(index: int): any {
     let kind = sqlite3.sqlite3_column_type(self.handle, index);
     if (kind == sqlite3.SQLITE_INTEGER) {
       return sqlite3.sqlite3_column_int64(self.handle, index);
@@ -385,7 +384,7 @@ class Statement {
   }
 
   // Copies the column's bytes into an owned buffer, or nil for an empty value.
-  fn _bytes(index: int) {
+  fn _bytes(index: int): any {
     let n = sqlite3.sqlite3_column_bytes(self.handle, index);
     if (n <= 0) {
       return nil;
@@ -395,7 +394,7 @@ class Statement {
     return data;
   }
 
-  fn _text(index: int) {
+  fn _text(index: int): string {
     let data = self._bytes(index);
     if (data == nil) {
       return "";
@@ -403,7 +402,7 @@ class Statement {
     return cstr(data);
   }
 
-  fn _blob(index: int) {
+  fn _blob(index: int): array {
     let data = self._bytes(index);
     if (data == nil) {
       return [];
@@ -419,11 +418,11 @@ class Statement {
 }
 
 // Convenience constructors and the library version without a connection.
-fn open(path: string) {
+fn open(path: string): Database {
   return Database(path);
 }
 
-fn openReadOnly(path: string) {
+fn openReadOnly(path: string): Database {
   return Database({path: path, flags: sqlite3.SQLITE_OPEN_READONLY});
 }
 
