@@ -123,6 +123,29 @@ std::unordered_map<std::string, const Bytecode*> singleAssignmentFunctions(
   return functions;
 }
 
+// A proto whose whole signature is a plain `int`: every parameter and the
+// return value. Such a function can take its arguments in machine registers and
+// return the payload in one, so the caller builds no window and the callee
+// copies no tagged pair.
+bool isPlainIntType(const TypeDesc& type) {
+  return !type.nullable && type.alternatives.empty() && type.name == "int";
+}
+
+bool scalarSignature(const Bytecode& fn) {
+  if (fn.variadic) return false;
+  if (fn.numParams > 6 || fn.numParams != static_cast<int>(fn.paramTypes.size())) return false;
+  if (!fn.upvalues.empty()) return false;
+  if (!isPlainIntType(fn.returnType)) return false;
+  for (const TypeDesc& param : fn.paramTypes) {
+    if (!isPlainIntType(param)) return false;
+  }
+  return true;
+}
+
+// The six integer argument registers, in order.
+const X64Reg kScalarArgRegs[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
+                                  X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
+
 // The `CALL` sites of one proto that can go straight to a known entry.
 std::vector<const Bytecode*> directCalls(
     const Bytecode& fn, const std::unordered_map<std::string, const Bytecode*>& functions,
@@ -2483,7 +2506,9 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       std::vector<StringConstant>& stringConstants,
                       const std::unordered_set<std::size_t>& checkedReads, int& lastPublishedLine,
                       bool isJumpTarget, const std::vector<int>& fusedMembers,
-                      const std::vector<const Bytecode*>& directCall) {
+                      const std::vector<const Bytecode*>& directCall,
+                      const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
+                      const std::vector<std::vector<SlotTy>>& types) {
   const int fileRegisters = frame.fileRegisters;
   // At a jump target the previous instruction emitted may belong to a
   // different path, so a deduplicated store could leave a stale line behind
@@ -2740,6 +2765,14 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::GETLOCAL: {
+      // `DECLLOCAL L, R` leaves the value in R as well as in the new cell, so a
+      // `GETLOCAL R, L` right after it reloads what R already holds. The
+      // compiler emits the pair for every parameter (`let n = n`), so this is
+      // the prologue of every function, not a rare shape.
+      if (index > 0 && !isJumpTarget) {
+        const Instruction& prev = proto.code[index - 1];
+        if (prev.op == OpCode::DECLLOCAL && prev.a == instr.a && prev.b == instr.b) break;
+      }
       const std::int64_t off = localSlotOffset(fileRegisters, instr.b);
       if (frame.capturedSlots.count(instr.b) != 0) {
         cg.movFromMem(X64Reg::Rcx, kFileBase, off);  // rcx = cell
@@ -2770,6 +2803,34 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.callLabel(rt.boundCall);
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         break;
+      }
+      if (index < directCall.size() && directCall[index] != nullptr) {
+        const Bytecode* target = directCall[index];
+        const auto scalar = scalarEntry.find(target);
+        // The scalar entry takes bare payloads, so every argument must be a
+        // proven `int` at this point: passing a value of another type would drop
+        // its tag. `slotTypes` is the proof, and it is the same analysis the
+        // promoted loop relies on.
+        bool scalarArgs =
+            scalar != scalarEntry.end() && instr.b == target->numParams && index < types.size();
+        for (int i = 0; scalarArgs && i < instr.b; ++i) {
+          const int slot = instr.a + 1 + i;
+          if (slot < 0 || static_cast<std::size_t>(slot) >= types[index].size() ||
+              types[index][static_cast<std::size_t>(slot)] != SlotTy::Int) {
+            scalarArgs = false;
+          }
+        }
+        if (scalarArgs) {
+          for (int i = 0; i < instr.b; ++i) {
+            cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(instr.a + 1 + i) + 8);
+          }
+          cg.callLabel(scalar->second);
+          // The signature says the result is an `int`; the callee left its
+          // payload in rdx.
+          cg.movImmToMem(kFileBase, slotOffset(instr.a), static_cast<std::int64_t>(AotTag::Int));
+          cg.movToMem(kFileBase, slotOffset(instr.a) + 8, X64Reg::Rdx);
+          break;
+        }
       }
       if (index < directCall.size() && directCall[index] != nullptr) {
         // The global was built from a proto of this chunk and assigned once, so
@@ -2978,8 +3039,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   std::vector<const Bytecode*> protos;
   collectProtos(proto, protos);
   std::unordered_map<const Bytecode*, CodeGen::Label> protoEntry;
+  // A proto whose signature is all `int` also gets an entry that takes its
+  // arguments in registers (PHASE 14.5). The chunk root is never called.
+  std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
   for (const Bytecode* p : protos) {
     protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
+    if (p != &proto && scalarSignature(*p)) protoScalarEntry[p] = cg.newLabel();
   }
 
   // Top-level functions the chunk assigns exactly once, so a `CALL` through
@@ -3542,6 +3607,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // not what this frame published, so the first instruction always stores.
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
+    const std::vector<std::vector<SlotTy>> rootTypes = slotTypes(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
     const std::vector<const Bytecode*> rootDirect =
         directCalls(proto, knownFunctions, functionWrites);
@@ -3564,7 +3630,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine,
-                       jumpTargets.count(i) != 0, rootFusedMembers, rootDirect);
+                       jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
+                       rootTypes);
     }
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
@@ -3589,6 +3656,27 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   for (const Bytecode* p : protos) {
     if (p == &proto) continue;
     const Bytecode& fn = *p;
+    const CodeGen::Label scalarBody = cg.newLabel();
+    const auto scalarIt = protoScalarEntry.find(p);
+    if (scalarIt != protoScalarEntry.end()) {
+      // The scalar entry: the arguments arrive in rdi, rsi, rdx, rcx, r8, r9 as
+      // bare payloads, so each one becomes an `int` in its register slot. It
+      // joins the ordinary path right where that one has finished binding its
+      // arguments, so both share one body.
+      cg.bind(scalarIt->second);
+      const int scalarLocals = fn.numLocals > 0 ? fn.numLocals : 0;
+      const std::int64_t scalarMark =
+          protoReleasesArena(fn)
+              ? arenaMarkOffset(fn.numRegisters > 0 ? fn.numRegisters : 1, scalarLocals)
+              : 0;
+      emitFunctionPrologue(cg, fn.numRegisters > 0 ? fn.numRegisters : 1, scalarLocals, scalarMark);
+      for (int i = 0; i < fn.numParams; ++i) {
+        cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(AotTag::Int));
+        cg.movToMem(kFileBase, slotOffset(i) + 8, kScalarArgRegs[i]);
+      }
+      cg.jmp(scalarBody);
+    }
+
     cg.bind(protoEntry[p]);
     const int fnRegisters = fn.numRegisters > 0 ? fn.numRegisters : 1;
     const int fnLocals = fn.numLocals > 0 ? fn.numLocals : 0;
@@ -3668,6 +3756,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       storeValue(cg, fixedParams, X64Reg::Rax, X64Reg::Rdx);
     }
 
+    cg.bind(scalarBody);
+
     std::vector<CodeGen::Label> labels;
     labels.reserve(fn.code.size() + 1);
     for (std::size_t i = 0; i < fn.code.size(); ++i) labels.push_back(cg.newLabel());
@@ -3676,6 +3766,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         checkedGlobalReads(fn, globals, unsetCandidates);
     if (!checked.empty()) needsGlobalGetChecked = true;
     int lastPublishedLine = 0;
+    const std::vector<std::vector<SlotTy>> fnTypes = slotTypes(fn);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
@@ -3694,7 +3785,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
-                       fnFusedMembers, fnDirect);
+                       fnFusedMembers, fnDirect, protoScalarEntry, fnTypes);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
