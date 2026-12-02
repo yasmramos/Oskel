@@ -23,7 +23,8 @@
     const response = await fetch(moduleUrl);
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     const bytes = await response.arrayBuffer();
-    const code = await runOskel(bytes, { write });
+    const memSize = () => BigInt((navigator.deviceMemory ?? 0) * 1024 ** 3);
+    const code = await runOskel(bytes, { write, memSize });
     output.textContent += `\n[exit ${code}]\n`;
   } catch (error) {
     output.textContent += `\n${error.stack ?? error}\n`;

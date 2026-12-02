@@ -3,7 +3,7 @@
 // The module imports the `oskel` namespace:
 //
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
-//   time() -> i64                clock() -> f64
+//   time() -> i64                clock() -> f64   memSize() -> i64
 //   input(promptPtr, promptLen) -> i32   argc() -> i32   arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
@@ -40,6 +40,7 @@ export function createOskelImports(options = {}) {
   const exit = options.exit ?? ((code) => { throw new ExitSignal(code); });
   const time = options.time ?? (() => BigInt(Math.floor(Date.now() / 1000)));
   const clock = options.clock ?? (() => performance.now() / 1000);
+  const memSize = options.memSize ?? (() => 0);
   const math = options.math ?? Math;
   const args = options.args ?? [];
   const readLine = options.readLine ?? ((prompt) => {
@@ -78,6 +79,9 @@ export function createOskelImports(options = {}) {
       },
       clock() {
         return Number(clock());
+      },
+      memSize() {
+        return BigInt(memSize());
       },
       input(promptPtr, promptLen) {
         const prompt = promptLen

@@ -33,6 +33,16 @@ may change between minor versions.
   by `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
 
+- **`memSize()` in the WebAssembly backend.** The module imports
+  `oskel.memSize()`, so a program compiled with
+  `oskel build --target wasm32-freestanding-wasm` reads the host's total
+  physical memory like the VM. The Node runner reports `os.totalmem()`, the
+  browser demo uses `navigator.deviceMemory`, and the WASI adapter reports 0
+  because WASI has no physical-memory query, the same value the VM returns when
+  the platform cannot see the machine. `tests/native_build_wasm_memsize.oskl`
+  covers both hosts, `native_build_wasm_memsize_host.oskl` pins the positive
+  Node value, and the shared fixture also covers the zero-argument arity.
+
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
   highlight with the arrow keys while focused; a click, Return or Space runs

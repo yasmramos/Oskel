@@ -197,8 +197,15 @@ a section is a closed item.
     `std::to_chars`. What is still open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
-      complement of `supportedBuiltins()`; `memSize` and the file builtins are
-      in that set today.
+      complement of `supportedBuiltins()`; the file builtins are in that set
+      today.
+    - `memSize` is a host import. `oskel.memSize()` returns the total physical
+      memory in bytes, or 0 when the host has no view of the machine; the Node
+      runner reports `os.totalmem()`, the browser demo uses
+      `navigator.deviceMemory`, and the WASI adapter reports 0.
+      `tests/native_build_wasm_memsize.oskl` pins the type, the non-negative
+      value and the zero-argument arity; `native_build_wasm_memsize_host.oskl`
+      pins the positive Node value.
     - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
       are host imports, because WebAssembly has no such instructions. The host
       supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
