@@ -552,7 +552,7 @@ tools. The schema is deliberately small:
           "version": "0.1.0",
           "path": "/work/ws/alpha",
           "requirement": null,
-          "source": "path+../alpha"
+          "source": "path+alpha"
         }
       ],
       "targets": [
@@ -563,7 +563,7 @@ tools. The schema is deliberately small:
     }
   ],
   "resolve": {
-    "root": null,
+    "root": "beta",
     "nodes": [
       {"name": "alpha", "version": "0.1.0", "dependencies": []},
       {"name": "beta", "version": "0.1.0", "dependencies": ["alpha"]}
@@ -572,9 +572,13 @@ tools. The schema is deliberately small:
 }
 ```
 
+The example is `oskelp metadata --package beta`; `packages` shows only
+`beta` for brevity, and the real array also contains `alpha`, its dependency.
 Every path uses forward slashes, so the output is the same shape on Linux,
-Windows and macOS. `source` is `null` for a workspace member, `path+...` for a
-path dependency and `registry+<name>@<version>` for a registry package. A
+Windows and macOS. `source` is `null` for a workspace member; with resolution
+enabled it is `path+<path relative to the workspace root>` for a path
+dependency and `registry+<name>@<version>` for a registry package.
+`--no-deps` leaves dependency sources `null` because it does not resolve. A
 `test` or `bench` target's `name` is its path under `tests/` or `benches/`
 without `.oskl`; `bin` uses the package name.
 
