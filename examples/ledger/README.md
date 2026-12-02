@@ -53,6 +53,53 @@ On Windows the freestanding image has no process argument vector, so
 Windows path for this project; `oskelp build --mode hosted` with a C toolchain
 also works.
 
+## Desktop UI
+
+The project also has a complete windowed dashboard. The CLI stays the
+freestanding entry point, so `ledger` never links SDL or Skia; the window is a
+second entry point, `src/ledger/ui_main.oskl`, over the same accounting core.
+The widget tree is pure `std.ui`, and `std.ui.window` adds the SDL3/Skia loop.
+
+![Ledger overview](screenshots/overview.png)
+
+| Journal | Accounts |
+| --- | --- |
+| ![Ledger journal](screenshots/journal.png) | ![Ledger accounts](screenshots/accounts.png) |
+
+![Ledger reports](screenshots/reports.png)
+
+The four pages are an overview with KPI cards, a trial balance, recent entries
+and the balance sheet; the journal; the chart of accounts with a zero-balance
+toggle; and the three text reports. A sidebar selects the page and keeps the
+active row highlighted. The window is 1180 by 860 pixels, and the display list
+is deterministic, so the screenshots are reproducible from the same widget
+tree.
+
+Run it from the project directory:
+
+```sh
+cd examples/ledger
+OSKEL_MODULE_ROOT=src oskel src/ledger/ui_main.oskl
+```
+
+`oskelp` can run the window through the alternate manifest:
+
+```sh
+oskelp run --manifest-path examples/ledger/oskel.ui.toml
+```
+
+The UI needs the engine's native runtime (SDL3 and the Skia shim). An engine
+built without it reports that `std.ui` is installed without its native
+runtime; `OSKEL_UI_LIBDIR` points at the directory that contains both. The
+dashboard reads the demo ledger by default; `--data <path>` loads a saved book
+and `--page overview|journal|accounts|reports` starts on a page. `--frames <n>`
+bounds the loop for a headless smoke test.
+
+The dashboard is a VM/window path, not an `oskel build` target: the accounting
+core and `std.ui` are portable, while `std.ui.window` owns the platform loop.
+`tests/ui_test.oskl` lays out all four pages without SDL or Skia and checks the
+titles, the footer and the sidebar selection.
+
 ## Commands
 
 | Command | Meaning |
@@ -98,6 +145,8 @@ ledger/
   src/ledger/
     main.oskl                `exit(cli.run(args()))`
     cli.oskl                 std.cli spec, dispatch and exit codes
+    ui.oskl                  the four dashboard pages over std.ui
+    ui_main.oskl             the SDL3/Skia window entry point
     money.oskl               exact cents: parse, format, sum, compare
     account.oskl             AccountType enum, chart and validation
     journal.oskl             lines, entries, balance check, JSON shape
@@ -105,7 +154,9 @@ ledger/
     reports.oskl             ReportBuilder and the text reports
     storage.oskl             JSON persistence and CSV import/export
     demo.oskl                the fixed sample business
+  oskel.ui.toml              the window entry point manifest
   tests/                     `oskelp test` runs every test
+  screenshots/               the four dashboard pages as PNG
   samples/journal.csv        a CSV the import command accepts
   data/                      the default data directory (JSON is ignored)
 ```
@@ -160,7 +211,7 @@ the entry is posted.
 - **Standard library:** `std.decimal`, `std.csv`, `std.json`, `std.fs`,
   `std.fs.dir`, `std.path`, `std.cli`, `std.log`, `std.semver`,
   `std.terminal`, `std.uuid`, `std.hash`, `std.datetime`, `std.collections`,
-  `std.strings` and `std.io`.
+  `std.strings`, `std.io` and, for the window, `std.ui` and `std.ui.window`.
 - **Language:** classes and methods (`ReportBuilder`), an enum
   (`AccountType`), maps and arrays, closures, `switch`, `defer`, variadic
   parameters, `@MustUse`, string methods (`padStart`, `padEnd`, `split`,
@@ -169,6 +220,8 @@ the entry is posted.
   The demo and the file-backed trial balance are compared byte for byte by the
   `oskelp.example_ledger` CTest. The accounting core is portable to
   WebAssembly; the CLI's file commands are the part that needs a file system.
+  The dashboard is a VM/window entry point: `std.ui` is portable and tested
+  headlessly, while `std.ui.window` owns the SDL3/Skia loop.
 
 ## The accounting model
 

@@ -1003,6 +1003,51 @@ require_contains("oskelp tree in a workspace" "${run_out}" "workspace ")
 require_contains("oskelp tree in a workspace" "${run_out}" "alpha v0.1.0")
 require_contains("oskelp tree in a workspace" "${run_out}" "beta v0.1.0")
 
+# --- 15c. `metadata` prints the workspace graph as JSON ---------------------
+file(REMOVE_RECURSE "${WORK_DIR}/ws/.oskel/deps")
+run_oskelp("${WORK_DIR}/ws" metadata)
+require_success("oskelp metadata in a workspace")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"version\": 1")
+require_contains("oskelp metadata in a workspace" "${run_out}"
+                 "\"workspace_root\":")
+require_contains("oskelp metadata in a workspace" "${run_out}"
+                 "\"target_directory\":")
+require_contains("oskelp metadata in a workspace" "${run_out}"
+                 "\"workspace_members\": [\"alpha\", \"beta\"]")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"name\": \"alpha\"")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"name\": \"beta\"")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"kind\": \"bin\"")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"kind\": \"test\"")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"kind\": \"bench\"")
+require_contains("oskelp metadata in a workspace" "${run_out}" "\"name\": \"utils\"")
+require_contains("oskelp metadata in a workspace" "${run_out}"
+                 "\"source\": \"registry+utils@0.1.0\"")
+require_contains("oskelp metadata in a workspace" "${run_out}"
+                 "\"resolve\": {\n    \"root\": null,")
+if(EXISTS "${WORK_DIR}/ws/.oskel/deps")
+  message(FATAL_ERROR "oskelp metadata materialised .oskel/deps")
+endif()
+
+run_oskelp("${WORK_DIR}/ws" metadata --package alpha)
+require_success("oskelp metadata --package")
+require_contains("oskelp metadata --package" "${run_out}" "\"root\": \"alpha\"")
+require_not_contains("oskelp metadata --package" "${run_out}" "\"name\": \"beta\"")
+
+run_oskelp("${WORK_DIR}/ws" metadata --no-deps)
+require_success("oskelp metadata --no-deps")
+require_contains("oskelp metadata --no-deps" "${run_out}" "\"resolve\": null")
+require_not_contains("oskelp metadata --no-deps" "${run_out}" "registry+utils")
+if(EXISTS "${WORK_DIR}/ws/.oskel/deps")
+  message(FATAL_ERROR "oskelp metadata --no-deps materialised .oskel/deps")
+endif()
+
+run_oskelp("${WORK_DIR}/ws" metadata --no-deps --format-version 1)
+require_success("oskelp metadata --format-version 1")
+run_oskelp("${WORK_DIR}/ws" metadata --format-version 2)
+require_failure("oskelp metadata rejects an unknown format version" "64")
+require_contains("oskelp metadata rejects an unknown format version" "${run_err}"
+                 "unsupported --format-version")
+
 # The invoked member wins when the command runs inside it.
 run_oskelp("${WORK_DIR}/ws/alpha" build)
 require_success("oskelp build from a member")

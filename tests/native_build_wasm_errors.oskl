@@ -1,7 +1,8 @@
-// PHASE 9.10: the WebAssembly backend builds the same runtime messages as the
-// VM for the errors `pcall` makes observable. The message is assembled at run
-// time from the static prefix, `typeName`, `fmtInt` and `concat`, so it carries
-// the actual type, index, length or field name instead of a fixed sentence.
+// PHASE 9.10/9.11: the WebAssembly backend builds the same runtime messages as
+// the VM for the errors `pcall` makes observable. The message is assembled at
+// run time from the static prefix, `typeName`, `fmtInt` and `concat`, so it
+// carries the actual type, argument count, index, length or field name instead
+// of a fixed sentence.
 
 fn expectError(result: any, expected: string): void {
   assert(!result.ok, "expected a runtime error");
@@ -49,5 +50,71 @@ expectError(pcall(setUnknownField), "class 'Counter' has no field 'cont'");
 // reports its class and a cstring reports its handle kind.
 expectError(pcall(() => sin(Counter())), "sin() expects a number argument, got 'Counter'");
 expectError(pcall(() => sin(cstring("x"))), "sin() expects a number argument, got 'cstring'");
+
+// Pointer builtins report the VM's arity (with the actual count) and type.
+expectError(pcall(() => cstring()), "cstring() expects 1 argument, got 0");
+expectError(pcall(() => cstring("a", "b")), "cstring() expects 1 argument, got 2");
+expectError(pcall(() => buffer()), "buffer() expects 1 argument, got 0");
+expectError(pcall(() => loadByte(buffer(1))), "loadByte() expects 2 arguments, got 1");
+expectError(pcall(() => storeByte(buffer(1), 0)), "storeByte() expects 3 arguments, got 2");
+expectError(pcall(() => free()), "free() expects 1 argument, got 0");
+
+expectError(pcall(() => cstring(1)), "cstring() expects a string argument, got 'int'");
+expectError(pcall(() => buffer("x")), "buffer() expects an integer size, got 'string'");
+expectError(pcall(() => cstr(1)), "cstr() expects a pointer argument, got 'int'");
+expectError(pcall(() => byteLen("x")), "byteLen() expects a pointer argument, got 'string'");
+expectError(pcall(() => loadByte(1, 0)), "loadByte() expects a pointer value, got 'int'");
+expectError(pcall(() => loadByte(buffer(1), "x")), "loadByte() expects an integer index, got 'string'");
+expectError(pcall(() => storeByte(1, 0, 0)), "storeByte() expects a pointer value, got 'int'");
+expectError(pcall(() => storeByte(buffer(1), "x", 0)), "storeByte() expects an integer index, got 'string'");
+expectError(pcall(() => storeByte(buffer(1), 0, "x")), "storeByte() expects an integer byte, got 'string'");
+expectError(pcall(() => intToPtr("x")), "intToPtr() expects an integer token, got 'string'");
+expectError(pcall(() => ptrToInt("x")), "ptrToInt() expects a pointer argument, got 'string'");
+expectError(pcall(() => free(1)), "free() expects a pointer, got 'int'");
+expectError(pcall(() => cstring(Counter())), "cstring() expects a string argument, got 'Counter'");
+
+// The pointer bounds keep the VM's values, not a generic sentence.
+expectError(pcall(() => buffer(-1)), "buffer() size must not be negative");
+expectError(pcall(() => loadByte(buffer(1), 5)), "loadByte() index 5 is out of range");
+expectError(pcall(() => storeByte(buffer(1), 5, 0)), "storeByte() index 5 is out of range");
+expectError(pcall(() => storeByte(buffer(1), 0, 300)), "storeByte() byte must be in 0..255");
+
+// A released handle is rejected by every reader and by a second free.
+fn freedCstr(): string {
+  let p = buffer(4);
+  free(p);
+  return cstr(p);
+}
+fn freedByteLen(): int {
+  let p = buffer(4);
+  free(p);
+  return byteLen(p);
+}
+fn freedLoad(): int {
+  let p = buffer(4);
+  free(p);
+  return loadByte(p, 0);
+}
+fn freedStore(): void {
+  let p = buffer(4);
+  free(p);
+  storeByte(p, 0, 1);
+}
+fn freedPtrToInt(): int {
+  let p = buffer(4);
+  free(p);
+  return ptrToInt(p);
+}
+fn doubleFree(): void {
+  let p = buffer(4);
+  free(p);
+  free(p);
+}
+expectError(pcall(freedCstr), "cstr() used a pointer after it was freed");
+expectError(pcall(freedByteLen), "byteLen() used a pointer after it was freed");
+expectError(pcall(freedLoad), "loadByte() used a pointer after it was freed");
+expectError(pcall(freedStore), "storeByte() used a pointer after it was freed");
+expectError(pcall(freedPtrToInt), "ptrToInt() used a pointer after it was freed");
+expectError(pcall(doubleFree), "free() used a pointer after it was freed");
 
 print("wasm error messages ok");

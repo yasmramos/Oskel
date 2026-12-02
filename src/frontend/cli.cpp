@@ -467,6 +467,10 @@ bool parseTargetName(const std::string &name, Target &out) {
     out = Target::macX64();
     return true;
   }
+  if (name == targetName(Target::macArm64())) {
+    out = Target::macArm64();
+    return true;
+  }
   if (name == targetName(Target::bareMetalX64())) {
     out = Target::bareMetalX64();
     return true;
