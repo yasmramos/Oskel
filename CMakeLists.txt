@@ -3117,6 +3117,28 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # The errors `pcall` can observe are assembled at run time, so they carry
+    # the same type, index, length and field name as the VM.
+    add_test(NAME oskel.build_wasm_errors
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_errors"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_errors.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_errors_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_errors_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_errors.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `memSize()` is a host import: the Node runner reports the machine's total
     # physical memory, while WASI has no such query and reports 0.
     add_test(NAME oskel.build_wasm_memsize
@@ -3741,6 +3763,7 @@ if(BUILD_TESTING)
       oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
+      oskel.build_wasm_errors oskel.build_wasm_errors_wasi
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
       oskel.build_wasm_args oskel.build_wasm_input
       oskel.build_wasm_args_wasi oskel.build_wasm_input_wasi

@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
+  errors `pcall` makes observable now carry the same detail as the VM: a math
+  argument of the wrong type reports `sin() expects a number argument, got
+  'string'` (and the same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`,
+  `cos`, `tan`, `log` and `exp`), an out-of-range array index reports
+  `array index <index> out of range (length <length>)`, and an unknown class
+  field reports `class '<Type>' has no field '<name>'`. The module assembles
+  each message at run time from `concat`, `fmtInt` and `typeName`, so it no
+  longer falls back to the shorter static sentences. Covered by
+  `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts.
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
@@ -108,6 +118,7 @@ may change between minor versions.
   constant result). `tests/native_build_loop_registers.oskl` covers a mixed
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
+
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
