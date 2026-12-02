@@ -827,7 +827,7 @@ struct Runtime {
                 tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
                 tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
                 tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0;
+                tBindMethod = 0, tSleep = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -837,7 +837,7 @@ struct Runtime {
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
                 logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
-                memSizeImport = 0;
+                memSizeImport = 0, sleepImport = 0;
 
   // Static strings the helpers and the builtins share.
   std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
@@ -857,7 +857,8 @@ struct Runtime {
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
-                sLenType = 0, sWaitFds = 0, sMemSizeArgc = 0, sApostrophe = 0,
+                sLenType = 0, sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0,
+                sMemSizeArgc = 0, sApostrophe = 0,
                 sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
                 sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0,
                 sNumberArgCos = 0, sNumberArgTan = 0, sNumberArgLog = 0,
@@ -955,6 +956,7 @@ struct Runtime {
     tArgc = m.typeFor({}, {kI32});
     tArg = m.typeFor({kI32}, {kI32});
     tMemSize = m.typeFor({}, {kI64});
+    tSleep = m.typeFor({kI64}, {});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -1007,6 +1009,7 @@ struct Runtime {
     argcImport = m.addImport("oskel", "argc", tArgc);
     argImport = m.addImport("oskel", "arg", tArg);
     memSizeImport = m.addImport("oskel", "memSize", tMemSize);
+    sleepImport = m.addImport("oskel", "sleep", tSleep);
   }
 
   void addStaticStrings() {
@@ -1126,6 +1129,8 @@ struct Runtime {
     sPanic = pool.addString("panic");
     sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
+    sWaitArray = pool.addString("$wait() expects an array of file handles");
+    sWaitTimeout = pool.addString("$wait() expects an integer timeout");
     sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
     sApostrophe = pool.addString("'");
     sNumberArgFloor = pool.addString("floor() expects a number argument, got '");
@@ -14560,15 +14565,38 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "$wait") {
     arity(2);
-    // A module has no host sleep and no descriptors: an empty set answers
-    // "nothing became ready" and leaves the prelude's own `clock()` loop to
-    // spin, exactly as it did before the event loop existed, and a descriptor
-    // set is a clean failure rather than a park on nothing (BACKLOG §6).
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kArray));
+    f.i64Eq();
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sWaitArray);
+    f.end();
+    argTag(1);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sWaitTimeout);
+    f.end();
+    // An empty descriptor set is the timer: park the host for the requested
+    // timeout. A descriptor set still has no host binding, so it fails cleanly
+    // instead of parking on nothing (BACKLOG §6).
     argPayload(0);
     f.i32WrapI64();
     f.i64Load(0);
     f.i64Eqz();
     f.if_();
+    argPayload(1);
+    f.i64c(0);
+    f.i64GtS();
+    f.if_();
+    argPayload(1);
+    f.call(sleepImport);
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(1);
+    f.ret();
+    f.end();
     f.i64c(static_cast<std::int64_t>(kBool));
     f.i64c(0);
     f.ret();
@@ -15579,6 +15607,20 @@ void Lowering::planGlobals() {
       if (instr.op != OpCode::SETGLOBAL) continue;
       if (isHostBindingShape(*proto, i)) continue;
       assign(wasmNameOf(*proto, instr.b));
+    }
+  }
+  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
+  // WebAssembly module's only imports are the fixed host surface. Naming the
+  // builtin keeps the failure apart from a typo, and a program that assigns the
+  // name itself (`fn dlopen()`) has a slot by now and keeps the ordinary path.
+  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    if (globalSlot.find(name) != globalSlot.end()) continue;
+    for (const Bytecode* proto : protos) {
+      for (const Instruction& instr : proto->code) {
+        if (instr.op != OpCode::GETGLOBAL) continue;
+        if (wasmNameOf(*proto, instr.b) != name) continue;
+        throw LoweringError(dynamicFfiRefusal(name));
+      }
     }
   }
   for (const Bytecode* proto : protos) {

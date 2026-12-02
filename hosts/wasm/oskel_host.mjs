@@ -4,7 +4,8 @@
 //
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
 //   time() -> i64                clock() -> f64   memSize() -> i64
-//   input(promptPtr, promptLen) -> i32   argc() -> i32   arg(index) -> i32
+//   sleep(ms)                    input(promptPtr, promptLen) -> i32
+//   argc() -> i32                arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
 //
@@ -35,11 +36,34 @@ function defaultWrite(fd, bytes) {
   else console.log(text);
 }
 
+// A WASM module runs `_start` synchronously, so the timer cannot await a
+// promise. Node blocks the thread in `Atomics.wait`; a browser main thread
+// refuses that call, so it falls back to a clock loop. Either way the Oskel
+// scheduler runs one step per wake-up instead of spinning on `clock()`.
+function defaultSleep(ms) {
+  if (!(ms > 0)) return;
+  if (typeof SharedArrayBuffer === 'function' && typeof Atomics !== 'undefined' &&
+      typeof Atomics.wait === 'function') {
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      return;
+    } catch (error) {
+      // A browser main thread rejects `Atomics.wait`; use the loop below.
+    }
+  }
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // Synchronous fallback for hosts that cannot block.
+  }
+}
+
 export function createOskelImports(options = {}) {
   const write = options.write ?? defaultWrite;
   const exit = options.exit ?? ((code) => { throw new ExitSignal(code); });
   const time = options.time ?? (() => BigInt(Math.floor(Date.now() / 1000)));
   const clock = options.clock ?? (() => performance.now() / 1000);
+  const sleep = options.sleep ?? defaultSleep;
+  const onSleep = options.onSleep;
   const memSize = options.memSize ?? (() => 0);
   const math = options.math ?? Math;
   const args = options.args ?? [];
@@ -79,6 +103,11 @@ export function createOskelImports(options = {}) {
       },
       clock() {
         return Number(clock());
+      },
+      sleep(ms) {
+        const value = Number(ms);
+        if (onSleep) onSleep(value);
+        sleep(value);
       },
       memSize() {
         return BigInt(memSize());

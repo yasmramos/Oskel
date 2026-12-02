@@ -77,6 +77,8 @@ extern "C" {
   fn SDL_PushEvent(event: ptr): bool;
   fn SDL_StartTextInput(window: ptr): bool;
   fn SDL_StopTextInput(window: ptr): bool;
+  fn SDL_SetTextInputArea(window: ptr, rect: ptr, cursor: int32): bool;
+  fn SDL_ClearComposition(window: ptr): bool;
   fn SDL_GetModState(): int32;
   fn SDL_GetClipboardText(): cstring;
   fn SDL_SetClipboardText(text: cstring): bool;
@@ -116,6 +118,7 @@ const SDL_EVENT_WINDOW_MOUSE_LEAVE = 0x0000020D;
 const SDL_EVENT_WINDOW_FOCUS_LOST = 0x0000020F;
 const SDL_EVENT_KEY_DOWN = 0x00000300;
 const SDL_EVENT_KEY_UP = 0x00000301;
+const SDL_EVENT_TEXT_EDITING = 0x00000302;
 const SDL_EVENT_TEXT_INPUT = 0x00000303;
 const SDL_EVENT_MOUSE_MOTION = 0x00000400;
 const SDL_EVENT_MOUSE_BUTTON_DOWN = 0x00000401;
@@ -149,6 +152,7 @@ const SDL_KMOD_MODE = 16384;
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
 const SDL_EVENT_BYTES = 128;
 const SDL_FRECT_BYTES = 16;
+const SDL_RECT_BYTES = 16;
 const SDL_EVENT_TYPE_OFFSET = 0;
 const SDL_EVENT_SCANCODE_OFFSET = 24;
 const SDL_EVENT_KEY_OFFSET = 28;
@@ -159,6 +163,8 @@ const SDL_EVENT_BUTTON_DOWN_OFFSET = 25;
 const SDL_EVENT_BUTTON_X_OFFSET = 28;
 const SDL_EVENT_BUTTON_Y_OFFSET = 32;
 const SDL_EVENT_TEXT_OFFSET = 24;
+const SDL_EVENT_TEXT_START_OFFSET = 32;
+const SDL_EVENT_TEXT_LENGTH_OFFSET = 36;
 const SDL_EVENT_WHEEL_X_OFFSET = 24;
 const SDL_EVENT_WHEEL_Y_OFFSET = 28;
 const SDL_EVENT_WHEEL_MOUSE_X_OFFSET = 36;
@@ -177,6 +183,15 @@ fn storeU32(buffer: ptr, offset: int, value: int): void {
   storeByte(buffer, offset + 1, (value >> 8) & 255);
   storeByte(buffer, offset + 2, (value >> 16) & 255);
   storeByte(buffer, offset + 3, (value >> 24) & 255);
+}
+
+// SDL uses Sint32 for the text-editing selection and -1 for "not set".
+fn loadS32(buffer: ptr, offset: int): int {
+  let value = loadU32(buffer, offset);
+  if ((value & 0x80000000) != 0) {
+    return value - 0x100000000;
+  }
+  return value;
 }
 
 // IEEE 754 binary32, encoded in Oskel so the AOT backend and the VM share one
@@ -311,6 +326,20 @@ fn textInput(event: ptr): string {
   return cstrAt(event, SDL_EVENT_TEXT_OFFSET);
 }
 
+// `SDL_TextEditingEvent` shares the text pointer offset with the input event
+// and follows it with the selected range inside the composing string.
+fn textEditing(event: ptr): string {
+  return cstrAt(event, SDL_EVENT_TEXT_OFFSET);
+}
+
+fn textEditingStart(event: ptr): int {
+  return loadS32(event, SDL_EVENT_TEXT_START_OFFSET);
+}
+
+fn textEditingLength(event: ptr): int {
+  return loadS32(event, SDL_EVENT_TEXT_LENGTH_OFFSET);
+}
+
 // Thin wrappers that keep the call sites readable and convert the integer
 // coordinates a UI works with to the floats SDL3 expects.
 fn initVideo(): bool {
@@ -323,6 +352,26 @@ fn startTextInput(window: ptr): bool {
 
 fn stopTextInput(window: ptr): bool {
   return SDL_StopTextInput(window);
+}
+
+// `SDL_Rect` is four `int`s; the cursor is an offset from the rectangle's left
+// edge in window coordinates, not a byte index into the text.
+fn setTextInputArea(window: ptr, x: int, y: int, w: int, h: int,
+                    cursor: int): bool {
+  let rect = buffer(SDL_RECT_BYTES);
+  storeU32(rect, 0, x);
+  storeU32(rect, 4, y);
+  storeU32(rect, 8, w);
+  storeU32(rect, 12, h);
+  return SDL_SetTextInputArea(window, rect, cursor);
+}
+
+fn clearTextInputArea(window: ptr): bool {
+  return SDL_SetTextInputArea(window, nil, 0);
+}
+
+fn clearComposition(window: ptr): bool {
+  return SDL_ClearComposition(window);
 }
 
 fn shiftDown(): bool {

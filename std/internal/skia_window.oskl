@@ -157,6 +157,7 @@ fn run(title, root, width, height, maxFrames): int {
 
   var running = true;
   var frames = 0;
+  var wasComposing = false;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
     while (sdl.SDL_PollEvent(event)) {
       let kind = sdl.eventType(event);
@@ -266,6 +267,13 @@ fn run(title, root, width, height, maxFrames): int {
           }
         }
       }
+      if (kind == sdl.SDL_EVENT_TEXT_EDITING) {
+        if (ui.composeFocused(root, sdl.textEditing(event),
+                              sdl.textEditingStart(event),
+                              sdl.textEditingLength(event))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
+      }
       if (kind == sdl.SDL_EVENT_TEXT_INPUT) {
         if (!sdl.textInputBlocked() && ui.insertText(root, sdl.textInput(event))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
@@ -291,6 +299,10 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
           kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
         _ = ui.pointerCancel(root);
+      }
+      if (kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST &&
+          ui.cancelCompositionFocused(root)) {
+        ui.layoutWith(root, viewWidth, viewHeight, measure);
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
         _ = ui.pointerMove(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
@@ -322,8 +334,24 @@ fn run(title, root, width, height, maxFrames): int {
       }
     }
 
+    // A caret move, a pointer press or a lost focus can cancel the composition
+    // inside the field; tell SDL too, or the IME keeps its candidate window
+    // open over a field that no longer shows it.
+    let composingNow = ui.composing(root);
+    if (wasComposing && !composingNow) {
+      _ = sdl.clearComposition(window);
+    }
+    wasComposing = composingNow;
+
     if (!running) {
       break;
+    }
+    let inputArea = ui.textInputArea(root);
+    if (len(inputArea) == 5) {
+      _ = sdl.setTextInputArea(window, inputArea[0], inputArea[1], inputArea[2],
+                               inputArea[3], inputArea[4]);
+    } else {
+      _ = sdl.clearTextInputArea(window);
     }
     if (!target.frame(root)) {
       panic("Skia/SDL: could not present a frame");

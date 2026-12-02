@@ -162,10 +162,10 @@ bool abiSatisfies(const ffi::AbiCapabilities& destination,
 //
 //  - System V x86-64 (Linux, macOS, bare metal): the full surface. Register and
 //    class-MEMORY structs, C variadics and callbacks all have a thunk.
-//  - Microsoft x64 (Windows): scalars and pointers, including a C variadic. A
-//    struct crosses by reference there and the thunk does not build it, and a
-//    callback needs the System V trampoline, so both are refused -- exactly the
-//    shapes `collectExternThunks` rejects.
+//  - Microsoft x64 (Windows): the full surface too. A 1/2/4/8-byte struct
+//    travels in one GPR, a larger one by reference with an `sret` return, and a
+//    callback uses the Win64 closure stub -- exactly the shapes
+//    `collectExternThunks` lowers.
 //  - WebAssembly: the module has no C FFI at all, so it needs nothing and
 //    marshals nothing.
 //

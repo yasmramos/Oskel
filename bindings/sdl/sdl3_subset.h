@@ -80,6 +80,8 @@ bool SDL_PollEvent(SDL_Event *event);
 bool SDL_PushEvent(SDL_Event *event);
 bool SDL_StartTextInput(SDL_Window* window);
 bool SDL_StopTextInput(SDL_Window* window);
+bool SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect, int cursor);
+bool SDL_ClearComposition(SDL_Window *window);
 int SDL_GetModState(void);
 char *SDL_GetClipboardText(void);
 bool SDL_SetClipboardText(const char *text);
