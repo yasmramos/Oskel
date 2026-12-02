@@ -649,8 +649,7 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
   std::size_t sse = 0;
   std::size_t stack = 0;
   const std::size_t paramCount =
-      spec.callbackParamSpecs.empty() ? spec.callbackParams.size()
-                                      : spec.callbackParamSpecs.size();
+      spec.callbackParamSpecs.empty() ? spec.callbackParams.size() : spec.callbackParamSpecs.size();
   callback->params.reserve(paramCount);
   for (std::size_t i = 0; i < paramCount; ++i) {
     CallbackParam param;
@@ -666,7 +665,10 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
       int needGpr = 0;
       int needSse = 0;
       for (int e = 0; e < layout.eightbyteCount; ++e) {
-        if (layout.eightbyte[e] == 'S') ++needSse; else ++needGpr;
+        if (layout.eightbyte[e] == 'S')
+          ++needSse;
+        else
+          ++needGpr;
       }
       if (layout.isMemory || gpr + static_cast<std::size_t>(needGpr) > 6 ||
           sse + static_cast<std::size_t>(needSse) > 8) {
