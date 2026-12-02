@@ -390,11 +390,16 @@ may change between minor versions.
   `// oskel: loose-types` marker, and neither do the suites whose signatures
   were already typed except for their callbacks -- `map`/`filter`/`sorted`
   lambdas now say `x: any`, which is what a generic callback takes. The marker
-  count fell from 243 files to 130: what is left is 85 legacy suites that still
-  need a signature-by-signature pass, the `tests/errors`, `tests/check` and
-  `strict_types` fixtures (loose on purpose), and the UI stack, which needs the
-  SDL3/Skia runtime to compile. `examples/calc.oskl` also gained a real fix on
-  the way: `power` takes the `double` exponent the parser produces and
+  count fell from 243 files to 115, including the fifteen core language suites
+  (`functions`, `collections`, `operators`, `scope`, `constants`, `lambdas`,
+  `closure_scopes`, `cycles`, `switch`, `defer`, `types`, `nullability`,
+  `structs`, `native_fn`, `variadic`), whose signatures now say what their
+  bodies prove -- `fact` and `fib` return `int`, `sign` and `classify` return
+  `string`, a closure factory returns `function` or `map`. What is left is 70
+  legacy suites that still need a signature-by-signature pass, the
+  `tests/errors`, `tests/check` and `strict_types` fixtures (loose on purpose),
+  and the UI stack, which needs the SDL3/Skia runtime to compile.
+  `examples/calc.oskl` also gained a real fix on the way: `power` takes the `double` exponent the parser produces and
   `applyBinary` rejects a fractional one instead of truncating it silently.
 
 - **The AOT arena is handed back when a frame cannot leak it.** The arena the
