@@ -150,8 +150,10 @@ a section is a closed item.
    common), `CALL`, `GETGLOBAL`/`SETGLOBAL` or `NEWTABLE`/`GETTABLE`/`SETTABLE`;
    any function using a builtin or a collection is not compiled.
 
-8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals + 1)`
-   with no overflow check; `subRegImm32` would wrap.
+8. **[P2] [done]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
+   1)` and `subRegImm32` takes a signed 32-bit immediate. `analyze` now rejects a
+   proto whose frame would not fit, so the interpreter runs it instead of a body
+   with a wrapped displacement; `jit_test`'s `testFrameOverflowIsRejected` pins it.
 
 9. **[P2]** `analyze` does not verify `numParams <= numRegisters`; correct by
    accident via `numRegs = max(...)`, but make it explicit.
