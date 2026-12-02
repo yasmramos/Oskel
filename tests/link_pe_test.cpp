@@ -592,8 +592,8 @@ void testAotUnwind() {
   const std::vector<std::uint8_t> text(32, 0x90);
   const std::vector<FunctionUnwind> functions = {
       {0, 16, 8, 16, true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}},
-      {16, 32, 16, 11, false},  // a function: push + mov + sub rsp, 16
-      {32, 48, 0, 4, false},    // the main wrapper: push + mov, no sub
+      {16, 32, 16, 11, false, {}, {}},   // a function: push + mov + sub rsp, 16
+      {32, 48, 0, 4, false, {}, {}},     // the main wrapper: push + mov, no sub
       {48, 64, 16, 9, false, {3}, {5}},  // push rbx after the mov, then sub rsp, 16
   };
   const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);

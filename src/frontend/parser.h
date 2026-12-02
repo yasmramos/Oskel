@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -211,11 +213,11 @@ class Parser {
   size_t pos_ = 0;
   std::string where_;
   // Records a fold-time warning, ignoring an exact duplicate so a const that
-  // `resolveTopLevelConsts` retries does not report the same site twice.
+  // `resolveTopLevelConsts` retries does not report the same site twice. The
+  // seen-set keeps this O(log n) per warning instead of the linear rescan that
+  // went quadratic with many overflowing constants.
   void warn(const std::string& message, int line, int col) const {
-    for (const Warning& existing : warnings_) {
-      if (existing.line == line && existing.col == col && existing.message == message) return;
-    }
+    if (!warningKeys_.emplace(line, col, message).second) return;
     warnings_.push_back(Warning{message, line, col});
   }
 
@@ -225,6 +227,7 @@ class Parser {
   void rejectEnumNameAsBinding(const Token& name) const;
   // Fold-time warnings (see `warn`). `mutable` because `foldConstant` is const.
   mutable std::vector<Warning> warnings_;
+  mutable std::set<std::tuple<int, int, std::string>> warningKeys_;
   // Folded values of `const` declarations seen so far, used by the parser to
   // evaluate constant expressions at parse time (see foldConstant).
   std::unordered_map<std::string, Value> constValues_;

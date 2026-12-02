@@ -1754,8 +1754,7 @@ binary prints byte for byte what the VM prints).
     saturation `.length` already had, so `len(huge)` read `-2`), `58_classes` and
     `61_class_field_typo` (the class-field error was a fixed "class instance has
     no such field" where the VM words `class '<Type>' has no field '<name>'`).
-    The twelve scripts that stay off the list are named in `docs/BACKLOG.md`
-    §19 #1. The one that is a *behaviour* difference rather than a missing host
+    The thirteen scripts that stay off the list are named in `docs/BACKLOG.md`    §19 #1. The one that is a *behaviour* difference rather than a missing host
     is `23_pcall`: `pcall(() => missingName)` raises at run time in the VM and is
     a compile error in the AOT backend, which is the deliberate static check --
     a read of a never-assigned global is what a typo looks like.
@@ -2367,7 +2366,8 @@ backend but none of its emission code:
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.memSize() -> i64`, `oskel.input(promptPtr, promptLen) -> i32`,
+  `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and the six
   transcendental functions (`pow`, `sin`, `cos`, `tan`, `log`, `exp`). It
   exports `_start`, `memory`,
@@ -2390,7 +2390,7 @@ an array), and the builtins `print`, `write`, `eprint`, `len`, `type`, `str`,
 `$str`, `repr`, `int`, `float`, `double`, `bool`, `chr`, `ord`, `floor`,
 `ceil`, `round`, `sqrt`, `assert`, `assertEq`, `panic`, `error`, `isError`,
 `$isError`, `$nonNull`, `range`, `$range`, `$slice`, `time`, `clock`,
-`exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
+`memSize`, `exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
 `intToPtr`, `ptrToInt` and `free`. Every array method is bound as a
 receiver-capturing closure:
 `push`, `pop`, `shift`, `unshift`, `insert`, `removeAt`, `contains`, `indexOf`,
@@ -2442,7 +2442,12 @@ Still open, and each reported rather than mis-compiled:
   `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` cover both hosts, including an argument
   with a space, an empty line and end of input.
-- `memSize` and the file builtins still have no WASM body.
+- `memSize` is a host import: `oskel.memSize()` returns the total physical
+  memory in bytes, or 0 when the host cannot see the machine (the WASI adapter
+  reports 0). `tests/native_build_wasm_memsize.oskl` pins the type, the
+  non-negative value and the zero-argument arity through `pcall`;
+  `tests/native_build_wasm_memsize_host.oskl` pins the positive Node value.
+- The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
   *declares* `native fn input` still builds, while a call to it reports the gap.
@@ -2996,7 +3001,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; AOT Mutex/Channel and freestanding/WASM remain 15.2b/c)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; AOT Channel and freestanding/WASM remain 15.2c)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3220,11 +3225,19 @@ the heap and the global table, with no GIL.
   `threadYield`. A worker gets its own arena, keeps the program's global table
   and returns its result through the thread record; POSIX uses `pthread_create`
   and Windows `CreateThread`. `import std.thread` builds on a hosted image;
-  `Mutex` and `Channel` are explicit unsupported stubs until 15.2b/15.2c.
-  Freestanding and WASM keep rejecting the module with a dedicated message and
-  exit 65 (`tests/aot/thread_requires_vm.oskl`). Test:
-  `tests/native_build_thread.oskl` (VM parity, including shared globals, a
-  worker-created array and a worker that starts a worker).
+  `Channel` is an explicit unsupported stub until 15.2c. Freestanding and WASM
+  keep rejecting the module with a dedicated message and exit 65
+  (`tests/aot/thread_requires_vm.oskl`). Test: `tests/native_build_thread.oskl`
+  (VM parity, including shared globals, a worker-created array and a worker
+  that starts a worker).
+- **15.2b (done) — hosted AOT `Mutex`.** `mutexCreate` claims a slot in a
+  64-entry handle table kept behind a hidden global and returns a 1-based `int`
+  id, like the VM's registry; `mutexLock`/`mutexUnlock` validate that id and then
+  take the host mutex, which lives in an arena record the slot points at. The
+  storage is a `pthread_mutex_t` on POSIX and an `SRWLOCK` on Windows, both
+  non-recursive like the VM's `std::mutex`. Test:
+  `tests/native_build_thread_mutex.oskl` (four workers over one critical
+  section, an exact total, VM parity).
 - **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
   `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 

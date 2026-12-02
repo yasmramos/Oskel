@@ -436,12 +436,25 @@ static void testDeferReplChunk() {
         "defer at the REPL runs the deferred block after the body");
 }
 
+static void testCommentOnlyEntry() {
+  // A comment-only or blank entry compiles to a bare HALT: it returns nil and
+  // must leave the session untouched, so an accidental empty line in the REPL
+  // never drops earlier bindings.
+  ReplSession session;
+  session.entry("let x = 7;");
+  check(session.entry("// nothing to do here").isNil(),
+        "a comment-only entry returns nil");
+  check(session.entry("").isNil(), "an empty entry returns nil");
+  check(session.globalInt("x") == 7, "the session survives a comment-only entry");
+}
+
 int main() {
   testLoadPreservesGlobals();
   testClearForgetsGlobals();
   testSwitchReplChunk();
   testDeferReplChunk();
   testSessionImmutabilityPersists();
+  testCommentOnlyEntry();
   testSessionTypePersists();
   testSessionRedefinitionStillWorks();
   testSessionStructPersists();

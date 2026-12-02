@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
+  gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
+  64-entry handle table and returns a 1-based `int` id, exactly like the VM's
+  registry, and `mutexLock`/`mutexUnlock` validate the id (range, table, slot,
+  magic word) before taking the host lock, so a forged id is a clean error
+  rather than a wild read. The storage is a
+  `pthread_mutex_t` on Linux and macOS and an `SRWLOCK` on Windows, both
+  non-recursive like the VM's `std::mutex`, so `mutex.with(...)` serializes the
+  same critical section on both engines and a body that raises still unlocks.
+  `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
+  `tests/native_build_thread_mutex.oskl`, which runs four workers over one
+  critical section and asserts the exact total on the VM and the hosted image.
 - **Register allocation for a promoted loop (PHASE 14.2).** A canonical
   integer loop now keeps every local and every live temporary in a physical
   register for the whole body, so an operand never touches its 16-byte slot. A
@@ -26,6 +38,7 @@ may change between minor versions.
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
 
+>>>>>>> 058c14be4cb6947c195eb3b62f190581012f7352
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
@@ -63,6 +76,16 @@ may change between minor versions.
   lines with `fd_read`. End of input is `nil`, an empty line is `""`. Covered
   by `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
+
+- **`memSize()` in the WebAssembly backend.** The module imports
+  `oskel.memSize()`, so a program compiled with
+  `oskel build --target wasm32-freestanding-wasm` reads the host's total
+  physical memory like the VM. The Node runner reports `os.totalmem()`, the
+  browser demo uses `navigator.deviceMemory`, and the WASI adapter reports 0
+  because WASI has no physical-memory query, the same value the VM returns when
+  the platform cannot see the machine. `tests/native_build_wasm_memsize.oskl`
+  covers both hosts, `native_build_wasm_memsize_host.oskl` pins the positive
+  Node value, and the shared fixture also covers the zero-argument arity.
 
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
@@ -568,6 +591,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
+  landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
+  aggregate initializers in `lower.cpp` and the two link tests still supplied
+  only five members, so GCC rejected them with
+  `-Werror=missing-field-initializers`. They now initialize both vectors
+  explicitly.
 - **`len(range)` overflowed where `.length` saturated.** The AOT `len` builtin
   took the exclusive branch straight to the result, skipping the saturation
   check, so `len(-9223372036854775807..9223372036854775807)` returned `-2` in a
@@ -583,10 +612,14 @@ may change between minor versions.
   two engines word it identically.
 - **The AOT parity list covered a fraction of the suite.** A sweep of the 108
   scripts that no CMake target named found 96 that already agreed with the VM
-  (and the three divergences above). They are now registered through
+  (and the three divergences above). 95 of them are now registered through
   `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is
-  gated on both engines. The eleven that are deliberately absent are named in
-  `docs/BACKLOG.md` §19 #1.
+  gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
+  Linux and not on Windows -- it waits on a descriptor set, which the Windows
+  AOT runtime reports as unsupported because it binds the timer only -- so it
+  stays a VM test until that half exists (and reaching the path in a Windows
+  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
   The VM's callback stub copied the caller's stack argument area with
