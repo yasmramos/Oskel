@@ -20,6 +20,7 @@ oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
 oskelp test [<filter>]  run the tests under tests/
 oskelp bench [<filter>] time the programs under benches/
+oskelp metadata         print the project graph as JSON
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
 ```
@@ -104,6 +105,9 @@ is rejected: the workspace copy is the one the build uses.
 - At a virtual workspace root (no `[package]`), `build`, `check`, `test` and
   `bench` cover every member. Inside a member they cover that member, and
   `--package <name>` (`-p <name>`) selects a named one.
+- `metadata` always describes the whole workspace; `--package` narrows the
+  package list to one member and its dependency closure, and `--no-deps`
+  skips resolution.
 - `run`, `add`, `remove` and `publish` need exactly one member. They use
   `--package`, then the member the command was invoked from, then the only
   member; an ambiguous virtual root asks for `--package` instead of picking
@@ -524,6 +528,66 @@ case-sensitive substring of the file path, like `oskelp test`; a filter that
 matches nothing exits `0` and the summary reports `N filtered out`. At a
 virtual workspace root the command covers every member; `--package` narrows it
 to one.
+
+### `oskelp metadata [--no-deps] [--format-version 1] [--locked] [--package <name>]`
+
+Prints a stable JSON description of the project for editors, scripts and other
+tools. The schema is deliberately small:
+
+```json
+{
+  "version": 1,
+  "workspace_root": "/work/ws",
+  "target_directory": "/work/ws/target",
+  "workspace_members": ["alpha", "beta"],
+  "packages": [
+    {
+      "name": "beta",
+      "version": "0.1.0",
+      "manifest_path": "/work/ws/beta/oskel.toml",
+      "source": null,
+      "dependencies": [
+        {
+          "name": "alpha",
+          "version": "0.1.0",
+          "path": "/work/ws/alpha",
+          "requirement": null,
+          "source": "path+../alpha"
+        }
+      ],
+      "targets": [
+        {"kind": "bin", "name": "beta", "src_path": "/work/ws/beta/src/beta/main.oskl"},
+        {"kind": "test", "name": "smoke", "src_path": "/work/ws/beta/tests/smoke.oskl"},
+        {"kind": "bench", "name": "arrays", "src_path": "/work/ws/beta/benches/arrays.oskl"}
+      ]
+    }
+  ],
+  "resolve": {
+    "root": null,
+    "nodes": [
+      {"name": "alpha", "version": "0.1.0", "dependencies": []},
+      {"name": "beta", "version": "0.1.0", "dependencies": ["alpha"]}
+    ]
+  }
+}
+```
+
+Every path uses forward slashes, so the output is the same shape on Linux,
+Windows and macOS. `source` is `null` for a workspace member, `path+...` for a
+path dependency and `registry+<name>@<version>` for a registry package. A
+`test` or `bench` target's `name` is its path under `tests/` or `benches/`
+without `.oskl`; `bin` uses the package name.
+
+Without `--no-deps`, the command resolves the dependency graph, writes
+`oskel.lock` when needed and never materialises `.oskel/deps`. `--locked`
+verifies the lockfile instead of writing it. With `--no-deps` it only reads
+the manifests: no registry access, no lockfile change, no `.oskel/deps`, and
+`resolve` is `null`. With resolution enabled, `--package` keeps the named
+member and its dependency closure in `packages` and sets `resolve.root` to it
+(with `--no-deps`, just the named member); `workspace_members` still lists
+every member. `--format-version` currently accepts only `1`; another
+value is a usage error (`64`). A manifest or lockfile that cannot be read is
+`66`, and an unresolved dependency is `1`.
 
 ### `oskelp clean`
 
