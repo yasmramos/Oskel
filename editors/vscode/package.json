@@ -14,16 +14,37 @@
     "vscode": "^1.60.0"
   },
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:oskel"],
-  "categories": ["Programming Languages", "Linters"],
-  "keywords": ["oskel", "language", "syntax", "highlighting", "snippets", "diagnostics"],
+  "activationEvents": [
+    "onLanguage:oskel"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "oskel",
+    "language",
+    "syntax",
+    "highlighting",
+    "snippets",
+    "diagnostics"
+  ],
   "contributes": {
     "languages": [
       {
         "id": "oskel",
-        "aliases": ["Oskel", "oskel"],
-        "extensions": [".oskl"],
-        "configuration": "./language-configuration.json"
+        "aliases": [
+          "Oskel",
+          "oskel"
+        ],
+        "extensions": [
+          ".oskl"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/oskel.svg",
+          "dark": "./icons/oskel.svg"
+        }
       }
     ],
     "grammars": [
@@ -91,6 +112,14 @@
           "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. 'oskelc' has no check mode."
         }
       }
-    }
-  }
+    },
+    "fileIconTheme": [
+      {
+        "id": "oskel-icons",
+        "label": "Oskel Icons",
+        "path": "./fileicons/oskel-icon-theme.json"
+      }
+    ]
+  },
+  "icon": "icons/oskel.png"
 }
