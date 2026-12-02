@@ -336,6 +336,13 @@ fn run(title, root, width, height, maxFrames): int {
     if (!running) {
       break;
     }
+    let inputArea = ui.textInputArea(root);
+    if (len(inputArea) == 5) {
+      _ = sdl.setTextInputArea(window, inputArea[0], inputArea[1], inputArea[2],
+                               inputArea[3], inputArea[4]);
+    } else {
+      _ = sdl.clearTextInputArea(window);
+    }
     if (!target.frame(root)) {
       panic("Skia/SDL: could not present a frame");
     }

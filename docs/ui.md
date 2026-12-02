@@ -109,6 +109,7 @@ a headless test can drive the same state:
 | `selectHomeFocused(root)` / `selectEndFocused(root)` | extend the focused field's selection to the first or last character |
 | `copyFocused(root)` / `cutFocused(root)` | the focused field's selected text; `cut` also deletes it |
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
+| `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), or page the nearest enclosing `Scroll` when the focused widget has no page action left |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
