@@ -584,6 +584,23 @@ a section is a closed item.
     name the register the very next instruction was about to overwrite, which
     squared the counter instead of the product and hung the nested loop.
 
+    The call path is the other half of the gap, and it is now measured: 20M
+    calls to a function whose body is `return n;` cost 262 ms, and the same
+    loop without the call costs 6 ms, so a call is ~13 ns -- ~40 cycles for a
+    body that is four bytecode instructions. The cost is fixed, not
+    proportional to the body. Two of its pieces are gone: `oskel_call`
+    dispatched every call through a runtime function that checked the callee's
+    tag and reordered four registers, and a call through a global the chunk
+    assigns exactly once now goes straight to the entry (`fib` 29 -> 26 ms,
+    the 20M-call loop 262 -> 234 ms, PHASE 14.4). The rest is the boxed frame:
+    the arguments land in a 16-byte slot window, the callee copies each one
+    into its own register file, and the result comes back through two more
+    slots. Removing it needs the unboxed prologue of (b) -- parameters and the
+    return in machine registers, and a body that keeps `int` locals there --
+    which is the same whole-body allocation item (a) names, applied to a
+    function instead of a loop. Until then a call stays ~11 ns whatever the
+    body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
