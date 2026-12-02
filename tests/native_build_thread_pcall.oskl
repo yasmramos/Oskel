@@ -1,0 +1,65 @@
+// std.thread pcall on the hosted AOT backend (PHASE 15.2b).
+//
+// `Mutex.with` catches a raised body through `pcall`. Two workers doing that at
+// the same time must not share one handler: a hosted image keeps it in a host
+// TLS key, so each worker catches its own error. The VM uses the same shape, so
+// the hosted binary and the interpreter print the same lines.
+
+import std.thread;
+
+let gate = thread.Mutex();
+
+fn main(): void {
+  // Four workers each raise and catch in a loop, with a nested pcall. A shared
+  // handler would let one worker's error reach another worker's frame, so the
+  // returned id would not match and the sum would be short.
+  let workers = [];
+  var i = 0;
+  while (i < 4) {
+    let id = i;
+    workers.push(thread.start(() => {
+      var j = 0;
+      while (j < 50) {
+        let caught = pcall(() => {
+          panic("worker " + str(id));
+        });
+        if (caught.ok || !caught.error.message.contains("worker " + str(id))) {
+          return -1;
+        }
+        let nested = pcall(() => {
+          let inner = pcall(() => {
+            panic("inner " + str(id));
+          });
+          if (inner.ok) return -2;
+          panic("outer " + str(id));
+        });
+        if (nested.ok || !nested.error.message.contains("outer " + str(id))) {
+          return -3;
+        }
+        j = j + 1;
+      }
+      return id;
+    }));
+    i = i + 1;
+  }
+
+  var sum = 0;
+  var k = 0;
+  while (k < len(workers)) {
+    sum = sum + workers[k].join();
+    k = k + 1;
+  }
+  print(sum);
+
+  // `Mutex.with` releases the lock before it re-raises, so the next lock works.
+  let caught = pcall(() => gate.with(() => {
+    panic("inside mutex");
+  }));
+  print(caught.ok);
+  print(caught.error.message);
+  print(gate.with(() => 42));
+
+  print("std.thread pcall aot ok");
+}
+
+main();

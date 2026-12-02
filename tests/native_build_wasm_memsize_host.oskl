@@ -1,0 +1,6 @@
+// PHASE 9.9: the Node host reports the machine's total physical memory, so the
+// value is a positive integer. The WASI adapter has no such query and is
+// covered by `native_build_wasm_memsize.oskl` instead.
+print(type(memSize()));
+print(memSize() > 0);
+print(memSize() >= 1024 * 1024);

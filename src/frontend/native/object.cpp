@@ -1,5 +1,6 @@
 #include "native/object.h"
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -355,6 +356,9 @@ constexpr std::uint8_t kX86_64RelocBranch = 2;
 constexpr std::uint32_t kTextAttributes =
     0x80000400;  // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
 constexpr std::uint32_t kConstAttributes = 0;  // S_REGULAR
+// x86-64 compact unwind encoding for `push rbp; mov rbp, rsp[; sub rsp, N]`
+// with no callee-saved pushes (UNWIND_X86_64_MODE_RBP_FRAME).
+constexpr std::uint32_t kCompactUnwindRbpFrame = 0x01000000;
 
 // A Mach-O name field is 16 bytes, NUL-padded and not necessarily NUL-
 // terminated when it fills the field.
@@ -368,6 +372,8 @@ void appendFixedName(std::vector<std::uint8_t>& out, const std::string& name,
 struct MachSymbol {
   std::string name;  // raw name, without the leading underscore
   bool defined = false;
+  bool local = false;      // N_EXT clear: a file-local symbol (a function)
+  std::uint8_t section = 0;  // n_sect; 1 is __text
   std::uint64_t value = 0;
 };
 
@@ -377,7 +383,8 @@ static std::vector<std::uint8_t> buildMachOObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
     const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports) {
+    const std::vector<ExportedSymbol>& exports,
+    const std::vector<FunctionUnwind>& functions) {
   requireSupportedTarget(target);
 
   // The symbol table always starts with the null entry. Defined symbols come
@@ -387,11 +394,25 @@ static std::vector<std::uint8_t> buildMachOObject(
   std::vector<MachSymbol> symbols;
   symbols.push_back(MachSymbol{});  // index 0: the null symbol
   std::unordered_map<std::string, std::uint32_t> symbolIndex;
+  // Every lowered function becomes a local __text symbol so the executable can
+  // rebuild LC_FUNCTION_STARTS from the symbol table (the object has no
+  // __TEXT-relative address of its own to describe the first function).
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    MachSymbol symbol;
+    symbol.name = "oskel_fn" + std::to_string(i);
+    symbol.defined = true;
+    symbol.local = true;
+    symbol.section = 1;
+    symbol.value = functions[i].start;
+    symbolIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
+    symbols.push_back(std::move(symbol));
+  }
   for (const ExportedSymbol& exported : exports) {
     if (symbolIndex.count(exported.name) != 0) continue;
     MachSymbol symbol;
     symbol.name = exported.name;
     symbol.defined = true;
+    symbol.section = 1;
     symbol.value = exported.offset;
     symbolIndex.emplace(exported.name, static_cast<std::uint32_t>(symbols.size()));
     symbols.push_back(std::move(symbol));
@@ -412,8 +433,10 @@ static std::vector<std::uint8_t> buildMachOObject(
         symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
     write32(symtab, nameOffset);
     write8(symtab, static_cast<std::uint8_t>(
-                       symbol.defined ? (kMachNSect | kMachNExt) : kMachNUndf | kMachNExt));
-    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? 1 : 0));
+                       symbol.defined
+                           ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
+                           : (kMachNUndf | kMachNExt)));
+    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? symbol.section : 0));
     write16(symtab, 0);  // n_desc
     write64(symtab, symbol.defined ? symbol.value : 0);
   }
@@ -429,19 +452,72 @@ static std::vector<std::uint8_t> buildMachOObject(
     write32(relocs, word);
   }
 
+  // `__LD,__compact_unwind` (PHASE 10.3e.1): the input form a linker reads to
+  // build the output-only `__unwind_info`. Only the shapes a `RBP_FRAME`
+  // encoding describes exactly are listed -- a body whose prologue is
+  // `push rbp; mov rbp, rsp[; sub rsp, N]` with no callee-saved pushes. The
+  // root chunk pushes rbx/r12-r15 before `mov rbp, rsp`, and a helper that
+  // saves registers needs the register bits, so both are left out rather than
+  // described wrongly. Each entry's `functionAddress` is a local relocation to
+  // the function's `oskel_fnN` symbol, which the linker resolves.
+  struct CompactEntry {
+    std::uint32_t symbolIndex;
+    std::uint64_t start;
+    std::uint32_t length;
+  };
+  std::vector<CompactEntry> compact;
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    const FunctionUnwind& f = functions[i];
+    if (f.root || !f.pushed.empty() || f.end <= f.start) continue;
+    compact.push_back({static_cast<std::uint32_t>(1 + i), f.start,
+                       static_cast<std::uint32_t>(f.end - f.start)});
+  }
+  std::sort(compact.begin(), compact.end(),
+            [](const CompactEntry& a, const CompactEntry& b) { return a.start < b.start; });
+
+  std::vector<std::uint8_t> compactData;
+  std::vector<std::uint8_t> compactRelocs;
+  for (std::size_t e = 0; e < compact.size(); ++e) {
+    const CompactEntry& entry = compact[e];
+    write64(compactData, 0);  // functionAddress: filled by the relocation
+    write32(compactData, entry.length);
+    write32(compactData, kCompactUnwindRbpFrame);
+    write64(compactData, 0);  // personality
+    write64(compactData, 0);  // lsda
+    // A local relocation: r_symbolnum = symbol index, r_pcrel = 0,
+    // r_length = 3 (eight bytes), r_extern = 0, r_type = X86_64_RELOC_UNSIGNED.
+    write32(compactRelocs, static_cast<std::uint32_t>(e * 32));
+    write32(compactRelocs, entry.symbolIndex | (3u << 25));
+  }
+
   const bool hasConst = !rodata.empty();
-  const std::uint32_t sectionCount = hasConst ? 2u : 1u;
+  const bool hasCompact = !compact.empty();
+  const std::uint32_t sectionCount =
+      1u + (hasConst ? 1u : 0u) + (hasCompact ? 1u : 0u);
   const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
   const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
 
   std::uint64_t textOffset = 32u + sizeofcmds;
   textOffset = (textOffset + 15u) / 16u * 16u;
-  std::uint64_t constOffset = (textOffset + text.size() + 7u) / 8u * 8u;
-  std::uint64_t relocOffset = (constOffset + rodata.size() + 7u) / 8u * 8u;
-  std::uint64_t symtabOffset = (relocOffset + relocs.size() + 7u) / 8u * 8u;
+  std::uint64_t cursor = textOffset + text.size();
+  std::uint64_t constOffset = 0;
+  if (hasConst) {
+    constOffset = (cursor + 7u) / 8u * 8u;
+    cursor = constOffset + rodata.size();
+  }
+  std::uint64_t compactOffset = 0;
+  if (hasCompact) {
+    compactOffset = (cursor + 7u) / 8u * 8u;
+    cursor = compactOffset + compactData.size();
+  }
+  const std::uint64_t sectionEnd = cursor;
+  const std::uint64_t relocOffset = (sectionEnd + 7u) / 8u * 8u;
+  const std::uint64_t compactRelocOffset = (relocOffset + relocs.size() + 7u) / 8u * 8u;
+  const std::uint64_t symtabOffset =
+      (compactRelocOffset + compactRelocs.size() + 7u) / 8u * 8u;
   const std::uint64_t strtabOffset = symtabOffset + symtab.size();
 
-  const std::uint64_t sectionBytes = constOffset + rodata.size() - textOffset;
+  const std::uint64_t sectionBytes = sectionEnd - textOffset;
 
   std::vector<std::uint8_t> out;
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.data.size()));
@@ -498,6 +574,21 @@ static std::vector<std::uint8_t> buildMachOObject(
     write32(out, 0);
   }
 
+  if (hasCompact) {
+    appendFixedName(out, "__compact_unwind", 16);
+    appendFixedName(out, "__LD", 16);
+    write64(out, compactOffset - textOffset);  // addr relative to the segment
+    write64(out, compactData.size());
+    write32(out, static_cast<std::uint32_t>(compactOffset));
+    write32(out, 3);  // align: 2^3
+    write32(out, static_cast<std::uint32_t>(compactRelocOffset));
+    write32(out, static_cast<std::uint32_t>(compact.size()));
+    write32(out, 0);  // flags
+    write32(out, 0);
+    write32(out, 0);
+    write32(out, 0);
+  }
+
   // LC_BUILD_VERSION: macOS, 10.15. The object itself is platform-tagged so a
   // linker does not have to infer the platform from the host.
   write32(out, kLcBuildVersion);
@@ -520,9 +611,13 @@ static std::vector<std::uint8_t> buildMachOObject(
   }
   out.insert(out.end(), text.begin(), text.end());
   padTo(out, 8);
-  out.insert(out.end(), rodata.begin(), rodata.end());
+  if (hasConst) out.insert(out.end(), rodata.begin(), rodata.end());
+  padTo(out, 8);
+  if (hasCompact) out.insert(out.end(), compactData.begin(), compactData.end());
   padTo(out, 8);
   out.insert(out.end(), relocs.begin(), relocs.end());
+  padTo(out, 8);
+  if (hasCompact) out.insert(out.end(), compactRelocs.begin(), compactRelocs.end());
   padTo(out, 8);
   out.insert(out.end(), symtab.begin(), symtab.end());
   out.insert(out.end(), strtab.data.begin(), strtab.data.end());
@@ -693,10 +788,12 @@ std::vector<std::uint8_t> buildRelocatableObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
     const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports) {
+    const std::vector<ExportedSymbol>& exports,
+    const std::vector<FunctionUnwind>& functions) {
   requireSupportedTarget(target);
+  (void)functions;  // only the Mach-O container records function starts
   if (target.os == Os::MacOs) {
-    return buildMachOObject(target, text, rodata, externals, exports);
+    return buildMachOObject(target, text, rodata, externals, exports, functions);
   }
   if (target.os == Os::Windows) {
     return buildCoffObject(target, text, rodata, externals, exports);

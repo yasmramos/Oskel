@@ -89,6 +89,11 @@ export async function instantiateWasiOskel(bytes, options = {}) {
     clock() {
       return Number(clock(1)) / 1e9;
     },
+    // WASI has no physical-memory query; the VM reports 0 when the platform
+    // cannot see the machine, so the adapter does the same.
+    memSize() {
+      return 0n;
+    },
   });
 
   const { instance: wasmInstance } = await WebAssembly.instantiate(bytes, {

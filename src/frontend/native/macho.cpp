@@ -20,6 +20,7 @@ constexpr std::uint32_t kFileTypeObject = 1;
 constexpr std::uint32_t kFileTypeExecute = 2;
 constexpr std::uint32_t kSegment64 = 0x19;
 constexpr std::uint32_t kSymtab = 0x2;
+constexpr std::uint32_t kLcFunctionStarts = 0x26;
 constexpr std::uint32_t kDysymtab = 0xB;
 constexpr std::uint32_t kLoadDylib = 0xC;
 constexpr std::uint32_t kLoadDylinker = 0xE;
@@ -136,6 +137,7 @@ struct MachReloc {
 struct MachSymbol {
   std::string name;
   bool defined = false;
+  bool local = false;
   std::uint8_t section = 0;
   std::uint64_t value = 0;
 };
@@ -220,6 +222,7 @@ MachObject parseMachObject(const LinkInput& input) {
     MachSymbol symbol;
     symbol.name = std::move(name);
     symbol.defined = (type & kNSect) != 0;
+    symbol.local = (type & kNExt) == 0;
     symbol.section = section;
     symbol.value = value;
     object.symbols.push_back(symbol);
@@ -260,6 +263,15 @@ MachObject parseMachObject(const LinkInput& input) {
 
 }  // namespace
 
+static void appendUleb(std::vector<std::uint8_t>& out, std::uint64_t value) {
+  do {
+    std::uint8_t byte = static_cast<std::uint8_t>(value & 0x7F);
+    value >>= 7;
+    if (value != 0) byte |= 0x80;
+    out.push_back(byte);
+  } while (value != 0);
+}
+
 std::vector<std::uint8_t> linkMachOExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
@@ -285,7 +297,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint32_t sizeofcmds =
       kSegmentCommandSize + (kSegmentCommandSize + kSectionSize * textSections) +
       (kSegmentCommandSize + kSectionSize * dataSections) + kSegmentCommandSize + 24 +
-      dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48 + kLinkeditDataCommandSize;
+      dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48 + 16 + kLinkeditDataCommandSize;
 
   const std::uint64_t textFileOffset = alignUp(kHeaderSize + sizeofcmds, 16);
   const std::uint64_t constFileOffset =
@@ -322,8 +334,30 @@ std::vector<std::uint8_t> linkMachOExecutable(
     std::uint16_t desc;
     std::uint64_t value;
   };
+  std::vector<const MachSymbol*> locals;
+  for (const MachSymbol& symbol : object.symbols) {
+    if (symbol.defined && symbol.local && symbol.section == 1 && !symbol.name.empty()) {
+      locals.push_back(&symbol);
+    }
+  }
+  std::sort(locals.begin(), locals.end(),
+            [](const MachSymbol* a, const MachSymbol* b) { return a->value < b->value; });
+  std::vector<std::uint8_t> functionStarts;
+  {
+    std::uint64_t previous = 0;
+    for (const MachSymbol* symbol : locals) {
+      const std::uint64_t address = textFileOffset + symbol->value;
+      appendUleb(functionStarts, address - previous);
+      previous = address;
+    }
+    appendUleb(functionStarts, 0);
+  }
   std::vector<Sym> symbols;
   symbols.push_back(Sym{0, 0, 0, 0, 0});
+  for (const MachSymbol* symbol : locals) {
+    symbols.push_back(Sym{addName("_" + symbol->name), kNSect, 1, 0,
+                          kTextVmaddr + textFileOffset + symbol->value});
+  }
   symbols.push_back(Sym{addName("__mh_execute_header"), kNExt | kNSect, 1, 0, kTextVmaddr});
   symbols.push_back(Sym{addName("_main"), kNExt | kNSect, 1, 0,
                         kTextVmaddr + textFileOffset + object.entryOffset});
@@ -342,7 +376,8 @@ std::vector<std::uint8_t> linkMachOExecutable(
 
   std::vector<std::uint8_t> indirect(imports.size() * 8, 0);
   for (std::size_t i = 0; i < imports.size(); ++i) {
-    const std::uint32_t symbolIndex = static_cast<std::uint32_t>(3 + i);
+    const std::uint32_t symbolIndex =
+        static_cast<std::uint32_t>(3 + locals.size() + i);
     put32(indirect, i * 4, symbolIndex);
     put32(indirect, (imports.size() + i) * 4, symbolIndex);
   }
@@ -435,7 +470,9 @@ std::vector<std::uint8_t> linkMachOExecutable(
   // the offset is known before the signature is built and the slot count
   // follows from it. That is the fixed point, and it settles in one step
   // because nothing below the signature depends on its size.
-  const std::uint64_t signatureOffset = codesign::alignSignatureOffset(bindoff + bind.size());
+  const std::uint64_t functionStartsOffset = bindoff + bind.size();
+  const std::uint64_t signatureOffset =
+      codesign::alignSignatureOffset(functionStartsOffset + functionStarts.size());
   const std::uint32_t signatureSlots = codesign::codeSlots(signatureOffset);
   const std::uint64_t signatureBytes =
       codesign::signatureSize(kSignatureIdentifier, signatureSlots);
@@ -447,7 +484,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, 4, kCpuX86_64);
   put32(out, 8, kCpuSubtypeX86_64All);
   put32(out, 12, kFileTypeExecute);
-  put32(out, 16, 13);  // ncmds
+  put32(out, 16, 14);  // ncmds
   put32(out, 20, sizeofcmds);
   put32(out, 24, kMhFlags);
   put32(out, 28, 0);
@@ -572,11 +609,11 @@ std::vector<std::uint8_t> linkMachOExecutable(
   cmd += 24;
   put32(out, cmd, kDysymtab);
   put32(out, cmd + 4, 80);
-  put32(out, cmd + 8, 0);   // ilocalsym
-  put32(out, cmd + 12, 0);  // nlocalsym
-  put32(out, cmd + 16, 1);  // iextdefsym
+  put32(out, cmd + 8, 1);   // ilocalsym
+  put32(out, cmd + 12, static_cast<std::uint32_t>(locals.size()));  // nlocalsym
+  put32(out, cmd + 16, static_cast<std::uint32_t>(1 + locals.size()));  // iextdefsym
   put32(out, cmd + 20, 2);  // nextdefsym
-  put32(out, cmd + 24, 3);  // iundefsym
+  put32(out, cmd + 24, static_cast<std::uint32_t>(3 + locals.size()));  // iundefsym
   put32(out, cmd + 28, static_cast<std::uint32_t>(imports.size()));
   put32(out, cmd + 32, 0);
   put32(out, cmd + 36, 0);
@@ -604,6 +641,11 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, cmd + 40, 0);
   put32(out, cmd + 44, 0);
   cmd += 48;
+  put32(out, cmd, kLcFunctionStarts);
+  put32(out, cmd + 4, 16);
+  put32(out, cmd + 8, static_cast<std::uint32_t>(functionStartsOffset));
+  put32(out, cmd + 12, static_cast<std::uint32_t>(functionStarts.size()));
+  cmd += 16;
   put32(out, cmd, kCodeSignature);
   put32(out, cmd + 4, kLinkeditDataCommandSize);
   put32(out, cmd + 8, static_cast<std::uint32_t>(signatureOffset));
@@ -618,6 +660,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   std::memcpy(out.data() + stroff, strtab.data(), strtab.size());
   if (!indirect.empty()) std::memcpy(out.data() + indirectsymoff, indirect.data(), indirect.size());
   if (!bind.empty()) std::memcpy(out.data() + bindoff, bind.data(), bind.size());
+  std::memcpy(out.data() + functionStartsOffset, functionStarts.data(), functionStarts.size());
 
   // The header, every load command and every table above are final, so the
   // pages can be hashed. `code` is the image up to the signature, with its
@@ -665,6 +708,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   struct OutSymbol {
     std::string name;
     bool defined = false;
+    bool local = false;
     std::uint8_t section = 0;
     std::uint64_t value = 0;
   };
@@ -688,7 +732,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(
         throw LinkError("'" + symbol.name + "' is not in __text or __const");
       }
       definedIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
-      symbols.push_back(OutSymbol{symbol.name, true, symbol.section, value});
+      symbols.push_back(OutSymbol{symbol.name, true, symbol.local, symbol.section, value});
     }
   }
   std::unordered_map<std::string, std::uint32_t> undefinedIndex;
@@ -699,7 +743,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(
         continue;
       }
       undefinedIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
-      symbols.push_back(OutSymbol{symbol.name, false, 0, 0});
+      symbols.push_back(OutSymbol{symbol.name, false, false, 0, 0});
     }
   }
 
@@ -752,7 +796,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
     }
     push32(symtab, nameOffset);
     push8(symtab, static_cast<std::uint8_t>(
-                       symbol.defined ? (kNSect | kNExt) : (kNUndef | kNExt)));
+                       symbol.defined ? (kNSect | (symbol.local ? 0 : kNExt))
+                                      : (kNUndef | kNExt)));
     push8(symtab, symbol.defined ? symbol.section : 0);
     push16(symtab, 0);
     push64(symtab, symbol.value);

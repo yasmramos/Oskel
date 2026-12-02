@@ -525,6 +525,19 @@ class Scroll extends Component {
     return true;
   }
 
+  // Moves the content by one viewport. A zero-height frame falls back to one
+  // wheel step so a headless Scroll still pages.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var step = self.h;
+    if (step <= 0) {
+      step = self.step;
+    }
+    return self.scrollBy(delta * step);
+  }
+
   fn _trackX(): int {
     return self.x + self.w - self.barWidth - self.barMargin;
   }
@@ -723,18 +736,28 @@ class Scroll extends Component {
   }
 }
 
-// A bitmap loaded from `source` by the renderer, scaled to `width` by
-// `height`. The widget itself only carries the path and the box, so it stays
-// on the portable surface and a headless test can inspect the command.
+// A bitmap loaded from `source` by the renderer and drawn into a `width` by
+// `height` box. The widget itself only carries the path, the box and the fit
+// mode, so it stays on the portable surface and a headless test can inspect the
+// command.
 class Image extends Component {
   source: string;
   width: int;
   height: int;
+  fit: string = "fill";
 
   fn init(source: string, width: int, height: int) {
     self.source = source;
     self.width = width;
     self.height = height;
+  }
+
+  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
+  // source aspect ratio and centers it; `"cover"` fills the box and clips the
+  // overflow. An unknown mode behaves like `"fill"`.
+  fn withFit(fit: string) {
+    self.fit = fit;
+    return self;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -747,7 +770,8 @@ class Image extends Component {
   }
 
   fn collect(out: array) {
-    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
+          _imageFitCode(self.fit));
   }
 
   fn hitTest(x: int, y: int) {
@@ -1264,6 +1288,29 @@ class List extends Component implements Interactive {
     return self.select(index);
   }
 
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.items) - 1);
+  }
+
+  // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
+  // a standalone list pages by what is visible; an empty frame falls back to
+  // one row.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
   fn select(index: int): bool {
     if (len(self.items) == 0) {
       return false;
@@ -1387,12 +1434,28 @@ class TextField extends Component {
   focusWidth: int = 2;
   caret: int = 0;
   caretX: int = 0;
+  anchor: int = 0;
+  selectionX: int = 0;
+  selectionW: int = 0;
+  selectionColor: int = 0xFFDBEAFE;
+  composition: string = "";
+  compositionStart: int = 0;
+  compositionLength: int = 0;
+  compositionX: int = 0;
+  compositionW: int = 0;
+  dragging: bool = false;
+  charX: array;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
     self.placeholder = placeholder;
     self.onChange = onChange;
     self.caret = len(value);
+    self.anchor = self.caret;
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
+    self.charX = [];
   }
 
   fn withSubmit(callback: function) {
@@ -1409,18 +1472,84 @@ class TextField extends Component {
     return self;
   }
 
+  fn composing(): bool {
+    return self.composition != "";
+  }
+
+  fn displayText(): string {
+    if (!self.composing()) {
+      return self.value;
+    }
+    let start = self.selectionStart();
+    let end = self.selectionEnd();
+    return self.value[0:start] + self.composition + self.value[end:len(self.value)];
+  }
+
   fn measure(maxWidth: int, measure: function): array {
-    let shown = self.value == "" ? self.placeholder : self.value;
+    var shown = self.displayText();
+    if (shown == "") {
+      shown = self.placeholder;
+    }
     return [measure(shown, self.size) + self.padding * 2,
             int(self.size * 1.4) + 16];
   }
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
-    self.caretX = x + self.padding + measure(self.value[0:self.caret], self.size);
+    self.charX = [];
+    var i = 0;
+    while (i <= len(self.value)) {
+      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
+      i = i + 1;
+    }
+    let shown = self.displayText();
+    let minX = x + self.padding;
     let maxX = x + w - self.padding;
+    var caretIndex = self.caret;
+    self.compositionW = 0;
+    if (self.composing()) {
+      let start = self.selectionStart();
+      caretIndex = start + self.compositionStart + self.compositionLength;
+      self.compositionX = minX + measure(self.value[0:start], self.size);
+      self.compositionW = measure(self.composition, self.size);
+    }
+    self.caretX = minX + measure(shown[0:caretIndex], self.size);
     if (self.caretX > maxX) {
       self.caretX = maxX;
+    }
+    self.selectionW = 0;
+    if (self.composing()) {
+      if (self.compositionLength > 0) {
+        let start = self.selectionStart();
+        var left = minX + measure(shown[0:start + self.compositionStart],
+                                  self.size);
+        var right = minX + measure(
+          shown[0:start + self.compositionStart + self.compositionLength],
+          self.size);
+        if (left < minX) {
+          left = minX;
+        }
+        if (right > maxX) {
+          right = maxX;
+        }
+        if (right > left) {
+          self.selectionX = left;
+          self.selectionW = right - left;
+        }
+      }
+    } else if (self.hasSelection()) {
+      var left = self.charX[self.selectionStart()];
+      var right = self.charX[self.selectionEnd()];
+      if (left < minX) {
+        left = minX;
+      }
+      if (right > maxX) {
+        right = maxX;
+      }
+      if (right > left) {
+        self.selectionX = left;
+        self.selectionW = right - left;
+      }
     }
     return self;
   }
@@ -1435,11 +1564,25 @@ class TextField extends Component {
       fill = self.hoverBackground;
     }
     _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
-    let shown = self.value == "" ? self.placeholder : self.value;
-    let shownColor = self.value == "" ? self.placeholderColor : self.color;
+    if (self.selectionW > 0) {
+      _push(out, "rect", self.selectionX,
+            self.y + int((self.h - self.size) / 2), self.selectionW,
+            self.size, self.selectionColor, "", 0);
+    }
+    var shown = self.displayText();
+    let placeholderShown = shown == "";
+    if (placeholderShown) {
+      shown = self.placeholder;
+    }
+    let shownColor = placeholderShown ? self.placeholderColor : self.color;
     _push(out, "text", self.x + self.padding,
           self.y + int((self.h + self.size) / 2),
           self.w - self.padding * 2, self.size, shownColor, shown, self.size);
+    if (self.compositionW > 0) {
+      _push(out, "rect", self.compositionX,
+            self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
+            self.color, "", 0);
+    }
     if (self.focus) {
       _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
             self.size, self.color, "", 0);
@@ -1454,56 +1597,264 @@ class TextField extends Component {
     return false;
   }
 
-  fn insert(text: string): bool {
-    if (text == "") {
+  fn setPressed(x: int, y: int): bool {
+    let over = self.contains(x, y);
+    var changed = self.clearComposition();
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    if (!over) {
+      if (self.dragging) {
+        self.dragging = false;
+        changed = true;
+      }
+      return changed;
+    }
+    self.dragging = true;
+    if (self.caretTo(self._indexAt(x))) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
       return false;
     }
-    let before = self.value[0:self.caret];
-    let after = self.value[self.caret:len(self.value)];
-    self.value = before + text + after;
-    self.caret = self.caret + len(text);
+    return self.selectTo(self._indexAt(x));
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The character boundary nearest to `x`, clamped to the field's text area.
+  fn _indexAt(x: int): int {
+    if (len(self.charX) == 0) {
+      return self.caret;
+    }
+    let left = self.x + self.padding;
+    let right = self.x + self.w - self.padding;
+    if (x <= left) {
+      return 0;
+    }
+    if (x >= right) {
+      return len(self.value);
+    }
+    var best = 0;
+    var bestDistance = self.charX[0] - x;
+    if (bestDistance < 0) {
+      bestDistance = -bestDistance;
+    }
+    var i = 1;
+    while (i < len(self.charX)) {
+      var distance = self.charX[i] - x;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return best;
+  }
+
+  fn selectionStart(): int {
+    if (self.anchor < self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn selectionEnd(): int {
+    if (self.anchor > self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn hasSelection(): bool {
+    return self.anchor != self.caret;
+  }
+
+  // `text` is SDL's composing string; `start`/`length` select the part the IME
+  // will replace. SDL uses -1 for "not set", so both map to a caret at the end
+  // of the composition.
+  fn setComposition(text: string, start: int, length: int): bool {
+    if (text == "") {
+      return self.clearComposition();
+    }
+    var nextStart = start;
+    var nextLength = length;
+    if (nextStart < 0) {
+      nextStart = len(text);
+    }
+    if (nextLength < 0) {
+      nextLength = 0;
+    }
+    if (nextStart > len(text)) {
+      nextStart = len(text);
+    }
+    if (nextStart + nextLength > len(text)) {
+      nextLength = len(text) - nextStart;
+    }
+    if (self.composition == text && self.compositionStart == nextStart &&
+        self.compositionLength == nextLength) {
+      return false;
+    }
+    self.composition = text;
+    self.compositionStart = nextStart;
+    self.compositionLength = nextLength;
+    return true;
+  }
+
+  fn clearComposition(): bool {
+    if (!self.composing() && self.compositionStart == 0 &&
+        self.compositionLength == 0) {
+      return false;
+    }
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
+    self.compositionW = 0;
+    return true;
+  }
+
+  fn selectedText(): string {
+    if (!self.hasSelection()) {
+      return "";
+    }
+    return self.value[self.selectionStart():self.selectionEnd()];
+  }
+
+  fn _replaceRange(start: int, end: int, text: string): bool {
+    var changed = self.clearComposition();
+    if (start == end && text == "") {
+      return changed;
+    }
+    self.value = self.value[0:start] + text + self.value[end:len(self.value)];
+    self.caret = start + len(text);
+    self.anchor = self.caret;
     if (self.onChange != nil) {
       self.onChange(self.value);
     }
     return true;
+  }
+
+  fn insert(text: string): bool {
+    if (text == "") {
+      return self.clearComposition();
+    }
+    return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
   }
 
   fn backspace(): bool {
+    if (self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
     if (self.caret <= 0) {
       return false;
     }
-    self.value = self.value[0:self.caret - 1] + self.value[self.caret:len(self.value)];
-    self.caret = self.caret - 1;
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
+    return self._replaceRange(self.caret - 1, self.caret, "");
   }
 
   fn deleteForward(): bool {
+    if (self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
     if (self.caret >= len(self.value)) {
       return false;
     }
-    self.value = self.value[0:self.caret] + self.value[self.caret + 1:len(self.value)];
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
+    return self._replaceRange(self.caret, self.caret + 1, "");
   }
 
-  fn moveCaret(delta: int): bool {
-    var next = self.caret + delta;
+  fn setCaret(index: int, extend: bool): bool {
+    var changed = self.clearComposition();
+    var next = index;
     if (next < 0) {
       next = 0;
     }
     if (next > len(self.value)) {
       next = len(self.value);
     }
+    if (!extend) {
+      if (next == self.caret && self.anchor == next) {
+        return changed;
+      }
+      self.caret = next;
+      self.anchor = next;
+      return true;
+    }
     if (next == self.caret) {
-      return false;
+      return changed;
     }
     self.caret = next;
     return true;
+  }
+
+  fn caretTo(index: int): bool {
+    return self.setCaret(index, false);
+  }
+
+  fn selectTo(index: int): bool {
+    return self.setCaret(index, true);
+  }
+
+  fn moveCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, false);
+  }
+
+  fn extendCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, true);
+  }
+
+  fn selectAll(): bool {
+    var changed = self.clearComposition();
+    if (len(self.value) == 0) {
+      return changed;
+    }
+    if (self.anchor == 0 && self.caret == len(self.value)) {
+      return changed;
+    }
+    self.anchor = 0;
+    self.caret = len(self.value);
+    return true;
+  }
+
+  fn copy(): string {
+    return self.selectedText();
+  }
+
+  fn cut(): string {
+    let text = self.selectedText();
+    if (text == "") {
+      _ = self.clearComposition();
+      return "";
+    }
+    _ = self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    return text;
+  }
+
+  fn paste(text: string): bool {
+    return self.insert(text);
   }
 
   fn submit(): bool {
@@ -1607,6 +1958,9 @@ fn _collectFocusable(node, out) {
 fn _focusAt(list, index) {
   var i = 0;
   while (i < len(list)) {
+    if (i != index && list[i].focus && type(list[i]) == "TextField") {
+      _ = list[i].clearComposition();
+    }
     list[i].focus = i == index;
     i = i + 1;
   }
@@ -1685,9 +2039,9 @@ fn _scrollHit(node, x, y) {
   return nil;
 }
 
-// The `Scroll` or `Slider` whose drag is active, or nil. A drag continues
-// after the pointer leaves the widget, so this walks the whole tree instead of
-// asking the hit test.
+// The `Scroll`, `Slider` or `TextField` whose drag is active, or nil. A drag
+// continues after the pointer leaves the widget, so this walks the whole tree
+// instead of asking the hit test.
 fn _draggingControl(node) {
   let kind = type(node);
   if (kind == "Scroll") {
@@ -1696,7 +2050,7 @@ fn _draggingControl(node) {
     }
     return _draggingControl(node.child);
   }
-  if (kind == "Slider") {
+  if (kind == "Slider" || kind == "TextField") {
     if (node.dragging) {
       return node;
     }
@@ -1714,6 +2068,88 @@ fn _draggingControl(node) {
     }
   }
   return nil;
+}
+
+fn _containsNode(node, target): bool {
+  if (node == target) {
+    return true;
+  }
+  let kind = type(node);
+  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+    return _containsNode(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      if (_containsNode(child, target)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
+// their parent, so PageUp/PageDown move the viewport the focused widget lives
+// in rather than the outer one.
+fn _scrollAncestor(node, target) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    let inner = _scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (_containsNode(node.child, target)) {
+      return node;
+    }
+    return nil;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _scrollAncestor(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _scrollAncestor(child, target);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+fn _imageFitCode(fit: string): int {
+  if (fit == "contain") {
+    return 1;
+  }
+  if (fit == "cover") {
+    return 2;
+  }
+  return 0;
+}
+
+// Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
+// `"contain"` fits the whole image and centers it; `"cover"` fills the box and
+// overflows, so the renderer clips it. Any other mode returns the box.
+fn imageRect(x: int, y: int, w: int, h: int,
+             naturalWidth: int, naturalHeight: int, fit: string): array {
+  if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
+      naturalWidth <= 0 || naturalHeight <= 0) {
+    return [x, y, w, h];
+  }
+  let scaleX = float(w) / float(naturalWidth);
+  let scaleY = float(h) / float(naturalHeight);
+  var scale = scaleX;
+  if (fit == "contain") {
+    if (scaleY < scaleX) {
+      scale = scaleY;
+    }
+  } else if (scaleY > scaleX) {
+    scale = scaleY;
+  }
+  let fittedWidth = int(float(naturalWidth) * scale + 0.5);
+  let fittedHeight = int(float(naturalHeight) * scale + 0.5);
+  return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
+          fittedWidth, fittedHeight];
 }
 
 fn _push(out, kind, x, y, w, h, color, content, size) {
@@ -1803,6 +2239,9 @@ fn clearFocus(root): bool {
   var changed = false;
   for node in list {
     if (node.focus) {
+      if (type(node) == "TextField") {
+        _ = node.clearComposition();
+      }
       node.focus = false;
       changed = true;
     }
@@ -1855,6 +2294,45 @@ fn insertText(root, text): bool {
   return node.insert(text);
 }
 
+// SDL's text-editing event carries the composing string and the range the IME
+// will replace; the value is untouched until the final text-input event.
+@MustUse
+fn composeFocused(root, text, start, length): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.setComposition(text, start, length);
+}
+
+@MustUse
+fn cancelCompositionFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.clearComposition();
+}
+
+// Whether the focused text field is showing an IME composition.
+fn composing(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.composing();
+}
+
+// Window-coordinate rectangle of the focused text field and the caret offset
+// from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
+fn textInputArea(root): array {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return [];
+  }
+  return [node.x, node.y, node.w, node.h, node.caretX - node.x];
+}
+
 @MustUse
 fn backspaceFocused(root): bool {
   let node = _focusedNode(root);
@@ -1880,6 +2358,126 @@ fn moveCaretFocused(root, delta): bool {
     return false;
   }
   return node.moveCaret(delta);
+}
+
+// Home moves a text field's caret to the start or selects the first row of a
+// list/menu; End does the same at the other end.
+@MustUse
+fn homeFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(0);
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectFirst();
+  }
+  return false;
+}
+
+@MustUse
+fn endFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(len(node.value));
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectLast();
+  }
+  return false;
+}
+
+@MustUse
+fn selectAllFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectAll();
+}
+
+@MustUse
+fn extendCaretFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.extendCaret(delta);
+}
+
+@MustUse
+fn selectHomeFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectTo(0);
+}
+
+@MustUse
+fn selectEndFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectTo(len(node.value));
+}
+
+@MustUse
+fn copyFocused(root): string {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return "";
+  }
+  return node.copy();
+}
+
+@MustUse
+fn cutFocused(root): string {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return "";
+  }
+  return node.cut();
+}
+
+@MustUse
+fn pasteFocused(root, text): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.paste(text);
+}
+
+// PageUp/PageDown move the focused list or menu by one viewport. When that
+// widget has no page action left (or the focus is a button, checkbox, field or
+// slider), the nearest enclosing Scroll pages instead; a text field is
+// single-line, so the keys do not move its caret.
+@MustUse
+fn pageFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "List" || kind == "Menu") {
+    if (node.page(delta)) {
+      return true;
+    }
+  }
+  let scroll = _scrollAncestor(root, node);
+  if (scroll == nil) {
+    return false;
+  }
+  return scroll.page(delta);
 }
 
 @MustUse
