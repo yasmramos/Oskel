@@ -569,6 +569,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **The async event-loop fixture failed the Windows AOT job.** `$wait` has no
+  descriptor path on that target, so `oskel build` correctly rejects
+  `tests/73_async_event_loop.oskl` with "waiting on file descriptors is not
+  supported on this target" while the VM runs it. The fixture is registered as
+  an AOT parity case only where the descriptor path exists; the VM suite still
+  covers it on Windows.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
