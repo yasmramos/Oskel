@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
 // (tests/wasm_case.cmake): `std.mem` on a compiled target.
 //
@@ -9,7 +8,7 @@
 
 import std.mem;
 
-fn main() {
+fn main(): void {
   let b = mem.Buffer(32);
   b.setU16LE(0, 0x1234);
   b.setU16BE(2, 0x1234);

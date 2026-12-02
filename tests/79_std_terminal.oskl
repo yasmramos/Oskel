@@ -1,10 +1,9 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.terminal`: SGR codes, 24-bit colours, hyperlinks, stripping and
 // the visible length, with the rejected names and channels.
 import std.terminal.*;
 import std.bytes as b;
 
-fn hex(s) { return b.hexEncode(b.fromString(s)); }
+fn hex(s: string): string { return b.hexEncode(b.fromString(s)); }
 
 print("code red =", code("red"), code("bgRed"), code("brightWhite"), code("bgBrightBlack"));
 print("code styles =", code("bold"), code("dim"), code("italic"), code("underline"), code("blink"), code("reverse"), code("hidden"), code("strike"));

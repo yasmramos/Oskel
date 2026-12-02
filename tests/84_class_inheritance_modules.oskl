@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1: inheritance across modules.
 //
 // A parent class, its interface and a class module are imported, then extended
@@ -11,7 +10,7 @@ import modules.inheritance_animal as zoo;
 import modules.InheritanceDog;
 
 class LocalDog extends Animal {
-  fn init(label: string) { super(label); }
+  fn init(label: string): void { super(label); }
   fn speak(): string { return "local"; }
 }
 

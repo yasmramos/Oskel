@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1: `extends` and `super`.
 //
 // A child inherits its parent's fields and methods. `super(...)` runs the
@@ -8,13 +7,13 @@
 
 class Animal {
   label: string;
-  fn init(label: string) { self.label = label; }
+  fn init(label: string): void { self.label = label; }
   fn speak(): string { return "..."; }
   fn describe(): string { return self.label + ":" + self.speak(); }
 }
 
 class Dog extends Animal {
-  fn init(label: string) { super(label); }
+  fn init(label: string): void { super(label); }
   fn speak(): string { return "woof"; }
 }
 
@@ -35,7 +34,7 @@ assertEq(type(Puppy("Bit")), "Puppy");
 class Defaults {
   n: int = 4;
   m: int = 6;
-  fn init() { self.m = self.m + 1; }
+  fn init(): void { self.m = self.m + 1; }
 }
 class ChildDefaults extends Defaults {
   extra: int = 10;
