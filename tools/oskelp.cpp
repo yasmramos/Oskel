@@ -2296,8 +2296,8 @@ bool writeLockfile(const Manifest& manifest, const Resolution& resolution,
 // and materialises the dependencies. Returns an exit code; `error` is set on
 // failure.
 int prepareProject(const std::string& manifestPath, const BuildOptions& options,
-                   Workspace& workspace, Resolution& resolution,
-                   std::string& error) {
+                   Workspace& workspace, Resolution& resolution, std::string& error,
+                   bool materialize = true) {
   if (!loadWorkspace(manifestPath, workspace, error)) return kIoError;
   for (const Manifest& member : workspace.members) printWarnings(member);
 
@@ -2332,8 +2332,8 @@ int prepareProject(const std::string& manifestPath, const BuildOptions& options,
     return kIoError;
   }
 
-  if (!materializeDependencies(workspace.root, resolution, error,
-                               workspace.rootDir)) {
+  if (materialize &&
+      !materializeDependencies(workspace.root, resolution, error, workspace.rootDir)) {
     return kFailure;
   }
   return kOk;
@@ -3851,6 +3851,302 @@ int commandBench(const std::string& manifestPath, const BuildOptions& options, b
   if (filtered > 0) std::cout << "; " << filtered << " filtered out";
   std::cout << "\n";
   return failed == 0 ? kOk : kTestsFailed;
+}
+
+namespace {
+
+std::string jsonEscape(const std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  for (unsigned char c : text) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          char buffer[7];
+          std::snprintf(buffer, sizeof buffer, "\\u%04x", c);
+          out += buffer;
+        } else {
+          out += static_cast<char>(c);
+        }
+    }
+  }
+  return out;
+}
+
+std::string jsonString(const std::string& text) { return "\"" + jsonEscape(text) + "\""; }
+
+std::string jsonNullable(const std::string& text) {
+  return text.empty() ? "null" : jsonString(text);
+}
+
+struct MetadataPackage {
+  std::string name;
+  std::string version;
+  std::string manifestPath;
+  std::string source;
+  std::string dir;
+  Manifest manifest;
+};
+
+struct MetadataTarget {
+  std::string kind;
+  std::string name;
+  std::string path;
+};
+
+std::string metadataTargetName(const fs::path& base, const fs::path& file) {
+  std::string name = relativeDisplay(base, file);
+  const std::string suffix = ".oskl";
+  if (name.size() >= suffix.size() &&
+      name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
+    name.resize(name.size() - suffix.size());
+  }
+  return name;
+}
+
+std::string metadataDependencyJson(const Dependency& dependency, const MetadataPackage& package,
+                                   const Resolution& resolution, bool noDeps) {
+  const ResolvedPackage* resolved = noDeps ? nullptr : resolution.find(dependency.name);
+  const std::string version = resolved != nullptr ? resolved->version : dependency.version;
+  const std::string source = resolved != nullptr ? resolved->source : "";
+  std::string path;
+  if (!dependency.isRegistry()) {
+    path = normalizeSlashes(absolutePath((fs::path(package.dir) / dependency.path).string()));
+  }
+  std::ostringstream out;
+  out << "        {\n";
+  out << "          \"name\": " << jsonString(dependency.name) << ",\n";
+  out << "          \"version\": " << jsonNullable(version) << ",\n";
+  out << "          \"path\": " << (path.empty() ? "null" : jsonString(path)) << ",\n";
+  out << "          \"requirement\": " << jsonNullable(dependency.requirement) << ",\n";
+  out << "          \"source\": " << jsonNullable(source) << "\n";
+  out << "        }";
+  return out.str();
+}
+
+std::string metadataTargetsJson(const MetadataPackage& package) {
+  std::vector<MetadataTarget> targets;
+  if (!package.manifest.package.entry.empty()) {
+    fs::path entry = fs::path(package.dir) / package.manifest.package.entry;
+    targets.push_back({"bin", package.name, normalizeSlashes(absolutePath(entry.string()))});
+  }
+  const std::pair<const char*, const char*> collections[] = {
+      {"test", "tests"},
+      {"bench", "benches"},
+  };
+  for (const auto& [kind, directoryName] : collections) {
+    fs::path directory = fs::path(package.dir) / directoryName;
+    for (const std::string& file : listSourceFiles(directory.string())) {
+      targets.push_back(
+          {kind, metadataTargetName(directory, file), normalizeSlashes(absolutePath(file))});
+    }
+  }
+
+  std::ostringstream out;
+  out << "      \"targets\": [";
+  for (size_t i = 0; i < targets.size(); ++i) {
+    if (i != 0) out << ",";
+    out << "\n        {\n";
+    out << "          \"kind\": " << jsonString(targets[i].kind) << ",\n";
+    out << "          \"name\": " << jsonString(targets[i].name) << ",\n";
+    out << "          \"src_path\": " << jsonString(targets[i].path) << "\n";
+    out << "        }";
+  }
+  if (!targets.empty()) out << "\n      ";
+  out << "]";
+  return out.str();
+}
+
+std::string metadataPackageJson(const MetadataPackage& package, const Resolution& resolution,
+                                bool noDeps) {
+  std::ostringstream out;
+  out << "    {\n";
+  out << "      \"name\": " << jsonString(package.name) << ",\n";
+  out << "      \"version\": " << jsonString(package.version) << ",\n";
+  out << "      \"manifest_path\": " << jsonString(normalizeSlashes(package.manifestPath)) << ",\n";
+  out << "      \"source\": " << jsonNullable(package.source) << ",\n";
+  out << "      \"dependencies\": [";
+  bool first = true;
+  for (const auto& [name, dependency] : package.manifest.package.dependencies) {
+    (void)name;
+    if (!first) out << ",";
+    out << "\n" << metadataDependencyJson(dependency, package, resolution, noDeps);
+    first = false;
+  }
+  if (!first) out << "\n      ";
+  out << "],\n";
+  out << metadataTargetsJson(package) << "\n";
+  out << "    }";
+  return out.str();
+}
+
+}  // namespace
+
+int commandMetadata(const std::string& manifestPath, const BuildOptions& options, bool noDeps,
+                    int formatVersion, const std::string& argv0) {
+  (void)argv0;
+  Workspace workspace;
+  Resolution resolution;
+  std::string error;
+  if (noDeps) {
+    if (!loadWorkspace(manifestPath, workspace, error)) {
+      reportError(error);
+      return kIoError;
+    }
+    for (const Manifest& member : workspace.members) printWarnings(member);
+  } else {
+    const int status = prepareProject(manifestPath, options, workspace, resolution, error, false);
+    if (status != kOk) {
+      reportError(error);
+      return status;
+    }
+  }
+
+  std::vector<std::string> selected;
+  if (!options.package.empty()) {
+    if (workspace.memberNames.count(options.package) == 0) {
+      reportError("the workspace has no member named '" + options.package + "'");
+      return kFailure;
+    }
+    selected.push_back(options.package);
+  } else {
+    for (const Manifest& member : workspace.members) {
+      selected.push_back(member.package.name);
+    }
+  }
+
+  std::map<std::string, MetadataPackage> packages;
+  for (const Manifest& member : workspace.members) {
+    MetadataPackage package;
+    package.name = member.package.name;
+    package.version = member.package.version;
+    package.manifestPath = member.path;
+    package.dir = member.dir;
+    package.manifest = member;
+    packages[package.name] = std::move(package);
+  }
+  if (!noDeps) {
+    for (const ResolvedPackage& resolved : resolution.packages) {
+      if (resolved.root && resolved.name == "__oskelp_workspace__") continue;
+      if (packages.count(resolved.name) != 0) continue;
+      MetadataPackage package;
+      package.name = resolved.name;
+      package.version = resolved.version;
+      package.dir = resolved.dir;
+      package.source = resolved.source;
+      package.manifestPath = (fs::path(resolved.dir) / "oskel.toml").string();
+      if (!loadManifest(package.manifestPath, package.manifest, error)) {
+        reportError(error);
+        return kIoError;
+      }
+      packages[package.name] = std::move(package);
+    }
+  }
+
+  std::set<std::string> included;
+  if (noDeps) {
+    for (const std::string& name : selected) included.insert(name);
+  } else {
+    std::function<void(const std::string&)> addClosure = [&](const std::string& name) {
+      if (!included.insert(name).second) return;
+      auto package = packages.find(name);
+      if (package == packages.end()) return;
+      for (const auto& [dependency, value] : package->second.manifest.package.dependencies) {
+        (void)value;
+        addClosure(dependency);
+      }
+    };
+    for (const std::string& name : selected) addClosure(name);
+  }
+
+  std::string root;
+  if (!options.package.empty()) {
+    root = options.package;
+  } else {
+    for (const Manifest& member : workspace.members) {
+      if (samePath(member.path, workspace.manifestPath)) {
+        root = member.package.name;
+        break;
+      }
+    }
+  }
+
+  std::ostringstream out;
+  out << "{\n";
+  out << "  \"version\": " << formatVersion << ",\n";
+  out << "  \"workspace_root\": " << jsonString(normalizeSlashes(workspace.rootDir)) << ",\n";
+  out << "  \"target_directory\": "
+      << jsonString(normalizeSlashes((fs::path(workspace.rootDir) / "target").string())) << ",\n";
+  out << "  \"workspace_members\": [";
+  for (size_t i = 0; i < workspace.members.size(); ++i) {
+    if (i != 0) out << ", ";
+    out << jsonString(workspace.members[i].package.name);
+  }
+  out << "],\n";
+  out << "  \"packages\": [";
+  bool firstPackage = true;
+  for (const auto& [name, package] : packages) {
+    if (included.count(name) == 0) continue;
+    if (!firstPackage) out << ",";
+    out << "\n" << metadataPackageJson(package, resolution, noDeps);
+    firstPackage = false;
+  }
+  if (!firstPackage) out << "\n  ";
+  out << "],\n";
+  if (noDeps) {
+    out << "  \"resolve\": null\n";
+  } else {
+    out << "  \"resolve\": {\n";
+    out << "    \"root\": " << jsonNullable(root) << ",\n";
+    out << "    \"nodes\": [";
+    bool firstNode = true;
+    for (const auto& [name, package] : packages) {
+      if (included.count(name) == 0) continue;
+      if (!firstNode) out << ",";
+      out << "\n      {\n";
+      out << "        \"name\": " << jsonString(package.name) << ",\n";
+      out << "        \"version\": " << jsonString(package.version) << ",\n";
+      out << "        \"dependencies\": [";
+      bool firstDependency = true;
+      for (const auto& [dependency, value] : package.manifest.package.dependencies) {
+        (void)value;
+        if (included.count(dependency) == 0) continue;
+        if (!firstDependency) out << ", ";
+        out << jsonString(dependency);
+        firstDependency = false;
+      }
+      out << "]\n";
+      out << "      }";
+      firstNode = false;
+    }
+    if (!firstNode) out << "\n    ";
+    out << "]\n";
+    out << "  }\n";
+  }
+  out << "}\n";
+  std::cout << out.str();
+  return kOk;
 }
 
 int commandClean(const std::string& manifestPath, const std::string& argv0) {

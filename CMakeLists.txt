@@ -1200,6 +1200,18 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
+  # PHASE 10.3f: the arm64 macOS target is named but has no code emitter yet, so
+  # `oskel build --target aarch64-macos-aapcs64` must fail with a dedicated
+  # message and exit 65, never emit an x86-64 image under an arm64 name.
+  add_test(NAME oskel.build_rejects_arm64
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_rejects_arm64"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
+      "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+      "-DEXPECTED_MESSAGE=target aarch64-macos-aapcs64 has no code emitter yet"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
   # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
   # image still has no host, so a used thread builtin must fail with a dedicated
   # message and exit 65, never emit a half-working image.
@@ -3712,8 +3724,8 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # Pointer handles (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
-    # `storeByte`, `intToPtr`, `ptrToInt`, `free`) in linear memory. The error
-    # cases stay in the AOT fixture because `pcall` is VM-only.
+    # `storeByte`, `intToPtr`, `ptrToInt`, `free`) in linear memory. The happy
+    # paths live here; the error paths are pinned by `build_wasm_errors`.
     add_test(NAME oskel.build_wasm_pointers
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_pointers"

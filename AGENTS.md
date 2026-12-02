@@ -133,6 +133,16 @@ it as a caveat:
   member, and `--package` narrows it. `tests/run_oskelp_case.cmake` covers the
   filter, the iteration count, the failure path, the native path and the
   workspace.
+- `oskelp metadata` prints the project graph as JSON: the workspace root, the
+  target directory, every package with its dependencies and `bin`/`test`/`bench`
+  targets, and the `resolve` nodes. `--no-deps` reads only the manifests (no
+  registry, lockfile or `.oskel/deps` side effect) and emits `"resolve": null`;
+  `--package` narrows `packages` to one member and its closure while
+  `workspace_members` stays whole; `--format-version` accepts only `1`. The full
+  form resolves and refreshes `oskel.lock` but must not materialise
+  `.oskel/deps` (`prepareProject(..., materialize=false)`). Paths are normalized
+  to forward slashes, and the schema is documented in `docs/oskelp.md`; keep the
+  e2e assertions in `tests/run_oskelp_case.cmake` in step with it.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -1175,9 +1185,10 @@ corpus are clean.
   and `typeName`, not stored as fixed sentences: a math argument of the wrong
   type names the builtin and the actual type, an array index error carries the
   index and length, and an unknown class field carries the class and field
-  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
-  Node and WASI hosts. Do not replace one with a static blob; the shorter
-  sentence is exactly the divergence that fixture catches.
+  names. A pointer builtin's type error carries the actual type, and its arity
+  error carries the count the program passed. `tests/native_build_wasm_errors.oskl`
+  pins every family on the Node and WASI hosts. Do not replace one with a static
+  blob; the shorter sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
@@ -1245,9 +1256,12 @@ corpus are clean.
   inspect the kind and report `cstring` for a CString handle, not `ptr`; `str`
   renders a `cstring` as its text and every other handle as `<ptr>`, and `repr`
   quotes the text but not `<ptr>`. `free` only sets `released`, because the
-  arena never reclaims, and every read checks it first. The error paths use the
-  AOT prefixes; the WASM fixture covers the happy paths because `pcall` is
-  VM-only. **`emitBuiltin`'s `index` is the function index.** A branch that
+  arena never reclaims, and every read checks it first. The error paths match
+  the VM's `want*` wording: `cstring() expects a string argument, got 'int'`,
+  an arity error includes `, got N`, and every reader rejects a freed handle.
+  `tests/native_build_wasm_pointers.oskl` covers the happy paths and
+  `tests/native_build_wasm_errors.oskl` pins the errors on Node and WASI.
+  **`emitBuiltin`'s `index` is the function index.** A branch that
   declares a local named `index` (the byte offset) shadows it, so `return
   index` returns the WASM local number: `loadByte`/`storeByte` shipped that way
   and their table slots pointed at function 5, which trapped on first use. Name
@@ -2021,9 +2035,11 @@ corpus are clean.
   `oskelc` (falling back to `oskel build`), `oskelp run` uses the VM unless
   `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
-  and exits 101 when one fails, and `oskelp bench [<filter>]` times
-  `benches/**/*.oskl` the same way. `tests/run_oskelp_case.cmake` drives the real
-  binary through the whole workflow, including publish/consume, `add` without
+  and exits 101 when one fails, `oskelp bench [<filter>]` times
+  `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
+  for tooling without materialising `.oskel/deps`.
+  `tests/run_oskelp_case.cmake` drives the real binary through the whole
+  workflow, including publish/consume, `add` without
   `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
   a `[workspace]`, so a change to the manifest, the lockfile or a command must
   keep that test green. A `[workspace]` root owns one `oskel.lock`,

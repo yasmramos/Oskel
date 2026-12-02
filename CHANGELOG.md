@@ -11,6 +11,26 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelp metadata`, a stable JSON view of the project.** The command prints
+  the workspace root, target directory, workspace members, every package with
+  its dependencies and `bin`/`test`/`bench` targets, and the resolved dependency
+  graph. `--no-deps` stops at the manifests (no registry access, no lockfile
+  change, no `.oskel/deps`), `--package` narrows the package list to one member
+  and its closure, and `--format-version` accepts `1`. Paths use forward
+  slashes on every platform, and the full form resolves dependencies and
+  refreshes `oskel.lock` without materialising `.oskel/deps`. The schema is
+  documented in `docs/oskelp.md`; `tests/run_oskelp_case.cmake` drives the
+  workspace, `--package`, `--no-deps` and format-version cases.
+
+- **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
+  pointer builtins now report the VM's `want*` wording instead of a fixed
+  sentence: a wrong type carries the actual type (`cstring() expects a string
+  argument, got 'int'`, and the same shape for `buffer`, `cstr`, `byteLen`,
+  `loadByte`, `storeByte`, `intToPtr`, `ptrToInt` and `free`), and an arity
+  error carries the argument count the program passed (`storeByte() expects 3
+  arguments, got 2`). The bounds and freed-handle messages keep their VM
+  values. `tests/native_build_wasm_errors.oskl` pins every family on the Node
+  and WASI hosts.
 - **Windows descriptor wait (PHASE 11.2.6c parity).** A freestanding or hosted
   Windows image now waits on real file descriptors instead of rejecting them.
   `WaitForMultipleObjects` parks on the kernel handles, `GetFileType` answers a

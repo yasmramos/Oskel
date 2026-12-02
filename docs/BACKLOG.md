@@ -246,8 +246,12 @@ a section is a closed item.
       class field reports `class '<Type>' has no field '<name>'`. The messages
       are built at run time from `concat`, `fmtInt` and `typeName`, and
       `tests/native_build_wasm_errors.oskl` pins them on the Node and WASI
-      hosts. A message that still uses a fixed sentence is the remaining
-      per-message parity gap.
+      hosts. The pointer builtins are pinned there too (PHASE 9.11): a wrong
+      type reports `<fn>() expects <what>, got '<type>'`, an arity error
+      carries the actual count, and a released handle is rejected by every
+      reader. A message that still uses a fixed sentence is the remaining
+      per-message parity gap; the generic `sBadArity` sentence used by the
+      non-pointer builtins and the method helpers is the largest one left.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -255,8 +259,9 @@ a section is a closed item.
       CString handle, `str`/`repr` render a `cstring` as its text (quoted for
       `repr`) and every other handle as `<ptr>`, and `free` marks the handle
       released without reclaiming the arena. `tests/native_build_wasm_pointers.oskl`
-      covers the happy paths; the error paths stay in the AOT fixture until
-      their per-message parity is pinned. A `buffer` size is bounded by the 32-bit address
+      covers the happy paths; the error paths are pinned by
+      `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts. A
+      `buffer` size is bounded by the 32-bit address
       space: a larger request fails with `buffer() size is too large`, and
       `alloc` reports `out of memory` on a wrapped cursor or a failed
       `memory.grow`. The VM has no such cap, so it is a WASM-only bound.
@@ -384,7 +389,9 @@ a section is a closed item.
     NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
     reads section names with a bounded `fixedString`. Still open here: ARM64,
     which needs its own slice before any of this can be exercised on an Apple
-    Silicon host.
+    Silicon host; the plan is in `docs/phase10-arm64-design.md`, and the
+    `aarch64-macos-aapcs64` target fails with a dedicated message (exit 65, no
+    output) until the emitter exists.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
@@ -1150,3 +1157,4 @@ git history. Item numbers are stable and never reused.
   `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
   messages and the import that works. `installModuleProbes` installs the probes
   and their failure log in one call. (closed).
+- #30 — `oskelp metadata` landed: a stable JSON view of the workspace root, target directory, packages, `bin`/`test`/`bench` targets and resolved graph. `--no-deps` reads only manifests, `--package` narrows to one member and its closure, `--format-version` accepts `1`, and the full form refreshes `oskel.lock` without materialising `.oskel/deps`. (closed).

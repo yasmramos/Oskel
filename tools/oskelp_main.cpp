@@ -41,6 +41,8 @@ const char* kUsage =
     "  oskelp bench [<filter>] [--native] [--target <name>] [--mode <name>]\n"
     "               [--iterations <n>] [--locked] [--package <name>]\n"
     "               [--manifest-path <file>]\n"
+    "  oskelp metadata [--no-deps] [--format-version 1] [--locked]\n"
+    "                  [--package <name>] [--manifest-path <file>]\n"
     "  oskelp clean [--manifest-path <file>]\n"
     "  oskelp tree [--package <name>] [--manifest-path <file>]\n"
     "\n"
@@ -63,6 +65,8 @@ const char* kUsage =
     "dependencies in oskel.toml and materialise them under .oskel/deps.\n"
     "`oskelp bench` runs the programs under benches/ and reports their best\n"
     "wall-clock time; --iterations repeats each one before the best is kept.\n"
+    "`oskelp metadata` prints the workspace, packages, targets and resolved\n"
+    "dependencies as JSON; --no-deps skips dependency resolution.\n"
     "A [workspace] in oskel.toml shares one oskel.lock, one .oskel/deps and\n"
     "one target/ across its members; --package/-p selects one member when a\n"
     "command would otherwise be ambiguous.\n";
@@ -392,15 +396,19 @@ int commandOutdated(const std::vector<std::string>& arguments) {
   return oskelp::commandOutdated(manifest);
 }
 
-// Parses the options shared by build/run/check/test/bench. `allowArguments`
-// lets `run` collect the program's own arguments; `test` and `bench` accept one
-// positional filter, and every other command rejects a positional argument.
+// Parses the options shared by build/run/check/test/bench/metadata.
+// `allowArguments` lets `run` collect the program's own arguments; `test` and
+// `bench` accept one positional filter, and every other command rejects a
+// positional argument.
 int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArguments,
                         oskelp::BuildOptions& options, std::string& manifestPath, bool& native,
                         std::vector<std::string>& programArguments, std::string& filter,
-                        int& iterations, const std::string& command) {
+                        int& iterations, bool& noDeps, int& formatVersion,
+                        const std::string& command) {
   native = false;
   iterations = 1;
+  noDeps = false;
+  formatVersion = 1;
   bool afterSeparator = false;
   for (size_t i = 1; i < arguments.size(); ++i) {
     const std::string& arg = arguments[i];
@@ -440,6 +448,29 @@ int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArg
         std::cerr << "oskelp bench: --iterations expects a positive integer\n";
         return oskelp::kUsage;
       }
+      continue;
+    }
+    if (arg == "--no-deps") {
+      if (command != "metadata") {
+        std::cerr << "oskelp " << command << ": unknown option '" << arg << "'\n";
+        return oskelp::kUsage;
+      }
+      noDeps = true;
+      continue;
+    }
+    if (arg == "--format-version") {
+      if (command != "metadata") {
+        std::cerr << "oskelp " << command << ": unknown option '" << arg << "'\n";
+        return oskelp::kUsage;
+      }
+      std::string value;
+      if (!takeValue(arguments, i, arg, value)) return oskelp::kUsage;
+      int requested = 0;
+      if (!parsePositiveInt(value, requested) || requested != 1) {
+        std::cerr << "oskelp metadata: unsupported --format-version '" << value << "'\n";
+        return oskelp::kUsage;
+      }
+      formatVersion = requested;
       continue;
     }
     if (arg == "--locked") {
@@ -518,14 +549,17 @@ int main(int argc, char** argv) {
   std::string filter;
   int iterations = 1;
   bool native = false;
+  bool noDeps = false;
+  int formatVersion = 1;
   std::vector<std::string> programArguments;
   const bool allowArguments = command == "run";
-  int status = parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
-                                   programArguments, filter, iterations, command);
+  int status =
+      parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
+                          programArguments, filter, iterations, noDeps, formatVersion, command);
   if (status != oskelp::kOk) return status;
 
   if (command != "build" && command != "run" && command != "check" && command != "test" &&
-      command != "bench" && command != "clean" && command != "tree") {
+      command != "bench" && command != "metadata" && command != "clean" && command != "tree") {
     std::cerr << "oskelp: unknown command '" << command << "'\n\n" << kUsage;
     return oskelp::kUsage;
   }
@@ -548,6 +582,9 @@ int main(int argc, char** argv) {
   }
   if (command == "bench") {
     return oskelp::commandBench(path, options, native, filter, iterations, argv[0]);
+  }
+  if (command == "metadata") {
+    return oskelp::commandMetadata(path, options, noDeps, formatVersion, argv[0]);
   }
   if (command == "clean") {
     return oskelp::commandClean(path, argv[0]);
