@@ -147,11 +147,13 @@ inline RuntimeHandles newRuntimeHandles(CodeGen& code) {
   return makeRuntimeHandles(code, std::make_index_sequence<kHandles>{});
 }
 
-// The two shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with
-// `poll` builds the `pollfd` array in the frame and parks there; a target
-// without one reports a descriptor set as unsupported (-1) and spins on the
+// The shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with `poll`
+// builds the `pollfd` array in the frame and parks there; Windows waits on
+// kernel handles with `WaitForMultipleObjects` and sleeps the timer; a target
+// with neither reports a descriptor set as unsupported (-1) and spins on the
 // monotonic handle for the timer.
 void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall);
+void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted);
 void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic);
 
 // The generated binary's bump arena (PHASE 7c.1c). `_start` maps a region and

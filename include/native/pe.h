@@ -54,6 +54,9 @@ enum class PeImport : int {
   GetFileAttributesExA,
   QueryPerformanceCounter,
   QueryPerformanceFrequency,
+  GetFileType,
+  WaitForMultipleObjects,
+  Sleep,
   Count,
 };
 
