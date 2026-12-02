@@ -1122,6 +1122,37 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # Every example must also compile for the native target, not only run on the
+    # VM: `examples.<name>` runs the interpreter, so an example that relies on a
+    # construct the AOT backend rejects shipped unnoticed (`full.oskl` read a
+    # never-assigned global from a closure). `tui_editor.oskl` is excluded: it
+    # reads the terminal through `extern "C"`, so it is a hosted-only program and
+    # its VM test is the only portable coverage.
+    #
+    # `full.oskl` calls `args()`, which the freestanding Windows image cannot back
+    # -- it has no command line (PHASE 10.3b) -- so there the guard pins the
+    # documented refusal instead of building it, and fails once the argument
+    # vector lands so the exception cannot outlive the gap.
+    file(GLOB oskel_aot_examples CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.oskl")
+    list(FILTER oskel_aot_examples EXCLUDE REGEX "tui_editor[.]oskl$")
+    if(WIN32)
+      add_test(NAME oskel.build_examples
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+          "-DOSKEL_ARGV_EXAMPLES=full"
+          "-DOSKEL_EXPECT_NO_ARGV=ON"
+          "-DOSKEL_NO_ARGV_MESSAGE=args[(][)] needs a process argument vector"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
+    else()
+      add_test(NAME oskel.build_examples
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
+    endif()
+
     # `std.test` is ordinary Oskel, so the framework itself must compile and
     # agree with the VM. The fixture covers suites, hooks, `pcall`-based
     # failures and the assertions, without comparing an error string whose

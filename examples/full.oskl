@@ -293,8 +293,12 @@ assertEq(readsGlobal(), "Hello, Oskel!");
 // 11. Cycle collector (closures that capture each other)
 // ------------------------------------------------------------
 fn makeCycle(i: int): int {
+  // `b` is declared first so that `a` captures its cell; the assignment below
+  // then closes the `a -> b -> a` cycle. Declaring `a` first would leave `b` an
+  // unassigned global read, which the AOT backend rejects at build time.
+  var b = nil;
   var a = () => b();
-  var b = () => a();
+  b = () => a();
   return i;
 }
 var cycleTotal = 0;
