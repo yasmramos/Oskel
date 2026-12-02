@@ -108,7 +108,7 @@ void testHello() {
   check(read32(pe, 0) == 0xFEEDFACF, "MH_MAGIC_64");
   check(read32(pe, 4) == 0x01000007, "x86-64");
   check(read32(pe, 12) == 2, "MH_EXECUTE");
-  check(read32(pe, 16) == 13, "thirteen load commands");
+  check(read32(pe, 16) == 14, "fourteen load commands");
   check(contains(pe, 0, pe.size(), "libSystem.B.dylib"), "imports libSystem");
   check(contains(pe, 0, pe.size(), "/usr/lib/dyld"), "uses dyld");
   check(contains(pe, 0, pe.size(), "__mh_execute_header"), "exports __mh_execute_header");
@@ -563,11 +563,64 @@ void testCodeSignature() {
 
 }  // namespace
 
+void testFunctionStarts() {
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3, 0xC3, 0xC3};
+  const std::vector<FunctionUnwind> functions = {{0, 4, 0, 4, false, {}, {}},
+                                                 {4, 8, 0, 4, false, {}, {}}};
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macX64(), text, {}, {{1, "write", true}}, {{"main", 0}}, functions);
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"fs.obj", object}}, options);
+
+  const std::uint32_t commandCount = read32(pe, 16);
+  std::size_t command = 0x20;
+  std::uint32_t dataoff = 0;
+  std::uint32_t datasize = 0;
+  bool found = false;
+  for (std::uint32_t i = 0; i < commandCount; ++i) {
+    const std::uint32_t cmd = read32(pe, command);
+    const std::uint32_t size = read32(pe, command + 4);
+    if (cmd == 0x26) {
+      dataoff = read32(pe, command + 8);
+      datasize = read32(pe, command + 12);
+      found = true;
+    }
+    command += size;
+  }
+  check(found, "the image carries LC_FUNCTION_STARTS");
+  if (!found) return;
+  std::vector<std::uint64_t> starts;
+  std::uint64_t address = 0;
+  std::size_t p = dataoff;
+  const std::size_t end = static_cast<std::size_t>(dataoff) + datasize;
+  while (p < end) {
+    std::uint64_t delta = 0;
+    int shift = 0;
+    std::uint8_t byte = 0;
+    do {
+      byte = pe[p++];
+      delta |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
+      shift += 7;
+    } while ((byte & 0x80) != 0 && p < end);
+    if (delta == 0) break;
+    address += delta;
+    starts.push_back(address);
+  }
+  const MachSection textSection = findSection(pe, "__text");
+  check(starts.size() == 2, "two function starts");
+  check(textSection.found && starts.size() == 2 && starts[0] == textSection.offset &&
+            starts[1] == textSection.offset + 4,
+        "the starts are the __TEXT-relative offsets");
+}
+
 int main() {
   testHello();
   testDataImport();
   testRelocatable();
   testContainerStructure();
+  testFunctionStarts();
   testSha256();
   testCodeSignature();
   return failures == 0 ? 0 : 1;

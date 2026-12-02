@@ -144,6 +144,15 @@ it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- Every `tests/*.oskl` script the AOT backend can compile belongs to
+  `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
+  `tests/build_binary.cmake` for each one (build with `oskel build`, run both
+  engines, compare stdout and exit code). A new fixture that is not on that list
+  is invisible to the backend: a sweep of the unregistered scripts found three
+  divergences (`44_range_length`, `58_classes`, `61_class_field_typo`) that the
+  suite was green on. The scripts that stay off it are named with their reason
+  in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
+  of dropping a fixture silently.
 - The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
   shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
@@ -454,21 +463,48 @@ it as a caveat:
   stores a `pthread_t` behind an opaque handle and the Windows prelude uses
   `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
   the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
-  nonvolatile. `Mutex` (PHASE 15.2b) is a record in the caller's arena whose
-  host primitive starts at offset 8: `pthread_mutex_t` on POSIX, an `SRWLOCK`
-  on Windows, reached through `mutexInit`/`mutexLock`/`mutexUnlock`; the record's
-  magic word rejects a forged id. Because `Mutex.with` calls `pcall`, a hosted
-  `pcall` handler lives in a thread-local key (`pthread_key_create` on POSIX,
-  `TlsAlloc` on Windows) rather than the freestanding hidden global, so two
-  workers can catch errors at the same time; the error sink restores the
-  previous handler before it resumes. `Channel` remains the explicit 15.2c
-  stub, so `import std.thread` builds for the rest of the module without
-  pretending the channel surface exists. The POSIX hosted link adds `-pthread`
-  because glibc before 2.34 keeps the symbols in libpthread. Tests:
-  `tests/native_build_thread.oskl` (VM parity, shared globals, a worker-created
-  array and nested `threadStart`) and
-  `tests/native_build_thread_mutex.oskl` (four workers over one lock, a raised
-  body that still unlocks, and concurrent worker `pcall` handlers).
+  nonvolatile. `Channel` is an explicit unsupported stub until 15.2c, so
+  `import std.thread` builds without pretending the whole synchronization
+  surface exists. The POSIX hosted link adds `-pthread` because glibc before
+  2.34 keeps the symbols in libpthread. Test:
+  `tests/native_build_thread.oskl` (VM parity, shared globals, a
+  worker-created array and nested `threadStart`).
+- `Mutex` (PHASE 15.2b) is a real OS mutex in the hosted backend. The id is a
+  **1-based index into a fixed 64-slot handle table**, not an address: a forged
+  id must be a clean error, and dereferencing a wild address would be a crash.
+  The table pointer lives in the hidden `$mutexTable` global (`mutexTableSlot`),
+  because the image has no writable data segment, and the slot is reserved only
+  when the program reads `mutexCreate`, so a program with no mutex keeps its
+  image byte for byte. A slot holds an 80-byte arena record -- a magic word,
+  then the storage -- which is never freed, so a mutex outlives the thread that
+  created it. The storage is a `pthread_mutex_t` on POSIX (40 bytes on glibc, 64
+  on macOS, so the record is sized for the larger and the allocator's 8-byte
+  alignment is what `pthread_mutex_init` requires) and an `SRWLOCK` on Windows,
+  whose `SRWLOCK_INIT` is all zero, so `mutexInit` is one store and the two calls
+  are `AcquireSRWLockExclusive`/`ReleaseSRWLockExclusive` (kernel32 imports the
+  own PE linker must know by name). Both are non-recursive, like the VM's
+  `std::mutex`. Every id is validated -- range, table, slot, magic -- *before*
+  the host call, because a lock blocks and cannot report afterwards. The VM
+  serializes its registry with a lock; the image scans the table without one, so
+  two threads calling `Mutex()` for the first time at the same instant can race
+  (create mutexes before starting workers; BACKLOG §6 item 41). Fixture:
+  `tests/native_build_thread_mutex.oskl` -- four workers over one critical
+  section with an exact total (without the mutex the same program loses
+  updates, so a broken lock fails the fixture), a worker-created mutex, the
+  arity messages word for word and the forged-id errors.
+- `Mutex.with` catches a raised body with `pcall`, so a hosted image cannot keep
+  the `pcall` handler in the shared global table: two workers would overwrite
+  each other's handler and a caught error would resume the wrong frame. The
+  hosted backend reserves a hidden `$pcallKey` slot instead and keeps the
+  handler in a host thread-local key (`pthread_key_t` on POSIX, `TlsAlloc` on
+  Windows), created once by `tlsInit` at entry. `emitFailDynamic` reads and
+  restores the per-thread value, and the restore is a *call* (`tlsSet`), so the
+  saved `rsp`/`rbp`/resume words are parked on the stack across it. The
+  freestanding backend has no threads and keeps `$pcallHandler`; both slots are
+  seeded only when the program mentions `pcall`, so an image without it stays
+  byte for byte. Fixture: `tests/native_build_thread_pcall.oskl` -- four workers
+  raise and catch in a loop with a nested `pcall`, and `Mutex.with` re-raises
+  after it unlocks.
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -487,9 +523,11 @@ it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct through a C variadic
-  is still PHASE 7f work; the callback and variadic surfaces themselves are
-  done.
+  to a callback is rejected by both engines, and a struct in the *fixed prefix*
+  of a C variadic is unimplemented -- `validateSignature` refuses it with a
+  dedicated message on both engines rather than mis-compiling the call (PHASE
+  7f.14, BACKLOG §6 item 45); a scalar prefix and a struct in the tail walker's
+  own paths are done.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**
@@ -1026,17 +1064,31 @@ corpus are clean.
   frame size and prologue size, and `buildStaticPe` writes the
   `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
   the optional header's exception directory (index 3) at it. The `main`
-  wrapper is recorded too (its prologue has no `sub rsp`); the runtime helpers
-  are not yet.
+  wrapper is recorded too (its prologue has no `sub rsp`), and so is every
+  runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes `push rbp; mov rbp, rsp[, push ...][, sub rsp, N]` and records the
+  frame and the saved registers. The `UNWIND_INFO` codes are emitted in reverse
+  prologue order (the allocation, the pushes last-first, the `mov`, the
+  `push rbp`); a helper with a different prologue is left out rather than
+  described wrongly, and a `push` that happens after the `sub` (mid-body) is
+  not part of the prologue.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
-  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
-  `__const`, and a `__stubs` + non-lazy `__got` bind per call import. The first
-  slice takes one object and rejects a data import; the `-r` Mach-O link, an
-  ad-hoc signature (the `macos-15-intel` e2e runs `codesign -s -` first) and
-  ARM64 are later. `link_macho_test` is structural on all hosts;
-  `oskel.build_hosted_own_macos` runs on `macos-15-intel` and only checks the
-  `file` type on the arm64 runner.
+  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/
+  `LC_FUNCTION_STARTS`, `__const`, and a `__stubs` + non-lazy `__got` bind per
+  call import. A data import reaches its `__got` pointer through
+  `X86_64_RELOC_SIGNED` (`testDataImport`), `-r` combines the objects
+  (`linkRelocatableMachO`) and the ad-hoc signature is emitted by
+  `native/codesign.h` (PHASE 10.3d.3). `LC_FUNCTION_STARTS` is built from
+  symbols, not from an object-level table: every lowered function becomes a
+  local `__text` `N_SECT` symbol in the object (`oskel_fnN`), `-r` keeps the
+  locals first, and the executable rebuilds the ULEB128 start table and the
+  `LC_DYSYMTAB` local/extdef/undef ranges from them -- an object's `__text`
+  `addr` is 0, so an object-level table could not name the first function (a
+  zero delta is the terminator). ARM64 is the remaining. `link_macho_test` is
+  structural on all hosts (`testFunctionStarts` decodes the table and checks
+  the `LC_DYSYMTAB` shift); `oskel.build_hosted_own_macos` runs on
+  `macos-15-intel` and only checks the `file` type on the arm64 runner.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1243,13 +1295,13 @@ corpus are clean.
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
 - The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
-  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b)
-  and keeps `Channel` as an explicit unsupported stub, while a freestanding or
-  WASM destination rejects the module by name with a dedicated message and exit
-  65.
+  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b),
+  keeps `Channel` an explicit unsupported stub, while a freestanding or WASM
+  destination rejects the module by name with a dedicated message and exit 65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl` and `tests/native_build_thread_mutex.oskl`
-  (hosted AOT parity) and `tests/aot/thread_requires_vm.oskl` through
+  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl` and
+  `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
+  `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
@@ -1730,9 +1782,9 @@ corpus are clean.
   read but never assigned". The names that are VM-only on purpose live in a list
   in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list is empty today: PHASE 15.2a/15.2b seed the hosted thread base and
-  `Mutex`, and the `Channel` stub is still seeded for 15.2c, so every name
-  `addNative` registers is seeded by the AOT backend on at least one target
+  The list is empty today: PHASE 15.2a seeds the hosted thread base and the
+  `Mutex`/`Channel` stubs, so every name `addNative` registers is seeded by the
+  AOT backend on at least one target
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with

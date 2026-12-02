@@ -8,6 +8,7 @@
 
 #include "ffi_types.h"
 #include "native/codegen.h"
+#include "native/pe.h"
 #include "native/entry.h"
 #include "native/value.h"
 
@@ -765,6 +766,10 @@ struct AotRuntimeExtras {
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;
+  // The hidden global holding the `Mutex` handle table (PHASE 15.2b), or -1
+  // when the program never creates a mutex. The image has no writable data
+  // segment, so the table pointer lives in a global slot the chunk entry zeroes.
+  int mutexTableSlot = -1;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,
@@ -775,3 +780,7 @@ void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,
                     const AotRuntimeExtras& extras = AotRuntimeExtras{},
                     const std::vector<AotCallbackSignature>* callbacks = nullptr,
                     int pcallKeySlot = -1);
+
+// Records every runtime helper that uses the shared `prologue`/`epilogue`
+// into `unwind` (the Windows `.pdata`/`.xdata`), or stops recording with null.
+void setRuntimeUnwind(std::vector<FunctionUnwind>* unwind);

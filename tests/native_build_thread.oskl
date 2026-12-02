@@ -1,17 +1,17 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.thread on the hosted AOT backend (PHASE 15.2a).
 //
 // The base surface -- start, startWith, join, isAlive, currentId, pause and
-// yieldNow -- must agree with the VM. `Mutex` is covered by
-// native_build_thread_mutex.oskl; `Channel` is PHASE 15.2c. A raised worker
-// error still leaves through the AOT process, not through an error value.
+// yieldNow -- must agree with the VM. The fixture avoids Channel and a failing
+// worker: the channel surface is PHASE 15.2c, and a raised worker error still
+// leaves through the AOT process, not through an error value. `Mutex` has its
+// own fixture (`native_build_thread_mutex.oskl`).
 
 import std.thread;
 
 var shared = 0;
 
-fn main() {
-  let sum = thread.startWith((a, b) => a + b, [20, 22]);
+fn main(): void {
+  let sum = thread.startWith((a: any, b: any) => a + b, [20, 22]);
   print(sum.id() > 0);
   print(sum.join());
   print(sum.isAlive());

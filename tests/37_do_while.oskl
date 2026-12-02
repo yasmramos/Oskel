@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `do { ... } while (cond);` — a post-test loop (PHASE 6.5).
 //
 // The body runs before the condition is tested, so it always runs at least
@@ -69,7 +68,7 @@ assertEq(m, 4);
 
 // --- `defer` runs on fall-through and on `break` ---------------------------
 
-fn runBreaks() {
+fn runBreaks(): array {
   var log = [];
   var x = 0;
   do {
@@ -83,7 +82,7 @@ assertEq(runBreaks(), [1, 2]);
 
 // --- `defer` runs on `continue` too ---------------------------------------
 
-fn runContinues() {
+fn runContinues(): array {
   var log = [];
   var x = 0;
   do {
@@ -98,7 +97,7 @@ assertEq(runContinues(), [1, 2, 3]);
 
 // --- `return` from inside a `do` body -------------------------------------
 
-fn firstOver(limit) {
+fn firstOver(limit: int): int {
   var x = 0;
   do {
     x += 1;
@@ -133,7 +132,7 @@ assertEq(outside, 42);
 
 // --- closures in the body capture a fresh binding per iteration -----------
 
-fn makeGetters() {
+fn makeGetters(): array {
   var getters = [];
   var t = 0;
   do {

@@ -144,9 +144,7 @@ void CodeGen::finalize() {
   // that were never bound remain and throw below.
   resolveFixups();
   if (!fixups_.empty()) {
-    throw std::logic_error("codegen: finalize with unbound label references (label " +
-                           std::to_string(fixups_.front().labelId) + " at " +
-                           std::to_string(fixups_.front().patchAt) + ")");
+    throw std::logic_error("codegen: finalize with unbound label references");
   }
 }
 

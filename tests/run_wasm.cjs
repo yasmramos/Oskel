@@ -3,6 +3,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 
 async function main() {
   const file = process.argv[2];
@@ -48,6 +49,7 @@ async function main() {
     },
     args,
     readLine,
+    memSize: () => BigInt(os.totalmem()),
   });
 }
 

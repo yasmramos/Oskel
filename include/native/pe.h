@@ -92,6 +92,10 @@ struct FunctionUnwind {
   std::uint32_t frameSize = 0;
   std::uint8_t prologueSize = 0;
   bool root = false;
+  // Registers pushed after `mov rbp, rsp`, in prologue order, and the code
+  // offset just past each push. The unwind codes are emitted in reverse.
+  std::vector<std::uint8_t> pushed;
+  std::vector<std::uint8_t> pushOffsets;
 };
 
 std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,

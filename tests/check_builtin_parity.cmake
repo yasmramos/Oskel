@@ -82,11 +82,11 @@ endif()
 # --- the documented exceptions ---------------------------------------------
 # Each name here is a builtin that exists on one side only *on purpose*. The
 # value is the side it lives on, so a name that moves engines also fails.
-# The thread builtins are seeded on the hosted AOT target (PHASE 15.2a), so
-# they are no longer VM-only. Mutex and Channel are explicit unsupported stubs
-# there until 15.2b/15.2c, but the name still exists in both registries. The
-# list is kept so a future divergence has a documented place instead of a
-# silent gap.
+# The thread builtins are seeded on the hosted AOT target (PHASE 15.2a), and
+# `Mutex` works there too (PHASE 15.2b), so they are not VM-only. The Channel
+# names are explicit unsupported stubs there until 15.2c, but the name still
+# exists in both registries. The list is kept so a future divergence has a
+# documented place instead of a silent gap.
 set(vm_only "")
 set(aot_only "")
 

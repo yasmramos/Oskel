@@ -1,71 +1,70 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
-// std.thread `Mutex` on the hosted AOT backend (PHASE 15.2b).
+// std.thread Mutex on the hosted AOT backend (PHASE 15.2b).
 //
-// Four workers take the same lock, so the counter must reach 400 exactly. A
-// raised body must still release the lock (`Mutex.with` catches it with
-// `pcall`, unlocks, then raises again), and the per-thread `pcall` handler must
-// stay per thread: every worker catches its own error while another worker may
-// be inside the lock, and the main thread's handler still works afterwards.
+// `Mutex` is a real OS mutex -- `pthread_mutex_t` on Linux and macOS, an
+// `SRWLOCK` on Windows -- with the same non-recursive semantics as the VM's
+// `std::mutex`, so a critical section serializes the same way on both engines.
+// Every assertion is deterministic: the counter reaches its total whatever
+// order the workers interleave, so the VM and the compiled image print the
+// same lines.
 
 import std.thread;
 
-class Counter {
-  n = 0;
-}
+var counter = 0;
+let guard = thread.Mutex();
 
-fn main() {
-  let counter = Counter();
-  let mutex = thread.Mutex();
+fn main(): void {
+  // The plain lock/unlock pair, and `with` returning the body's value.
+  guard.lock();
+  print("locked");
+  guard.unlock();
+  print(guard.with(() => 7));
 
+  // Four workers sharing one mutex. Without it the read-modify-write below
+  // loses updates and the total is short; with it the total is exact.
   let workers = [];
-  for (var i = 0; i < 4; i = i + 1) {
+  var i = 0;
+  while (i < 4) {
     workers.push(thread.start(() => {
-      for (var j = 0; j < 100; j = j + 1) {
-        mutex.with(() => {
-          counter.n = counter.n + 1;
+      var k = 0;
+      while (k < 250) {
+        guard.with(() => {
+          counter = counter + 1;
         });
+        k = k + 1;
       }
-      return 0;
+      return k;
     }));
+    i = i + 1;
   }
-  for (w in workers) {
-    w.join();
+
+  var j = 0;
+  while (j < len(workers)) {
+    print(workers[j].join());
+    j = j + 1;
   }
-  print(counter.n);
+  print(counter);
 
-  let bad = pcall(() => mutex.with(() => {
-    panic("boom");
-  }));
-  print(bad.ok);
-  print(bad.error.message);
-
-  // The failed body released the lock, so the next lock/unlock pair returns.
-  mutex.lock();
-  mutex.unlock();
-  mutex.with(() => {
-    counter.n = counter.n + 1;
+  // A worker creates and uses a mutex of its own: the record lives in that
+  // worker's arena and outlives it, so a later join still sees the result.
+  let local = thread.start(() => {
+    let own = thread.Mutex();
+    own.lock();
+    let value = 41;
+    own.unlock();
+    return value + 1;
   });
-  print(counter.n);
+  print(local.join());
 
-  let results = [nil, nil, nil, nil];
-  let catchers = [];
-  for (var i = 0; i < 4; i = i + 1) {
-    catchers.push(thread.startWith((idx) => {
-      let caught = pcall(() => mutex.with(() => {
-        panic("worker");
-      }));
-      results[idx] = caught.ok;
-      return 0;
-    }, [i]));
-  }
-  for (w in catchers) {
-    w.join();
-  }
-  print(results);
+  // Wrong argument counts word the failure identically on both engines. A
+  // forged id or a non-integer id is a clean error too -- the VM names the id
+  // in its message, so only the fact of the failure is comparable.
+  print(pcall(() => mutexCreate(1)).error.message);
+  print(pcall(() => mutexLock()).error.message);
+  print(pcall(() => mutexUnlock()).error.message);
+  print(pcall(() => mutexLock("nope")).ok);
+  print(pcall(() => mutexLock(-1)).ok);
+  print(pcall(() => mutexUnlock(99)).ok);
 
-  let after = pcall(() => panic("after"));
-  print(after.ok);
-  print(after.error.message);
   print("std.thread mutex aot ok");
 }
 

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 70
 // The runtime tag makes a Future opaque even after an `any` erasure: indexing
 // it is the same class-instance error as indexing any other instance.

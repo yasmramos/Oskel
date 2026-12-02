@@ -1971,17 +1971,49 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
-  // --- per-thread pcall handler and the mutex surface (PHASE 15.2b) ---
+  // --- the mutex surface (PHASE 15.2b) ---
+  // The runtime owns the record, the magic word and the id; the storage it
+  // points at is a `pthread_mutex_t` (40 bytes on glibc, 64 on macOS), which
+  // the runtime sizes and 8-byte-aligns. The default attributes are the
+  // non-recursive kind, matching the VM's `std::mutex`.
+  code.bind(handles.mutexInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // attr = NULL
+  code.callExternal("pthread_mutex_init");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.mutexLock);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("pthread_mutex_lock");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.mutexUnlock);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("pthread_mutex_unlock");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
   // `pthread_key_create` stores the key in the hidden slot the lowering
   // reserved; every `pcall` and the error sink then use that thread's value, so
-  // two workers can catch errors at the same time. The mutex thunks are the
-  // only place `pthread_mutex_t` appears: the runtime owns the record and the
-  // magic word, and the host primitive lives at `ptr`.
+  // two workers can catch errors at the same time.
   code.bind(handles.tlsInit);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // destructor = NULL
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot, across the call
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);        // destructor = NULL
   code.callExternal("pthread_key_create");
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2000,32 +2032,6 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
   code.movFromMem(X64Reg::Rdi, X64Reg::Rdi, 0);  // key
   code.callExternal("pthread_setspecific");
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
-  code.bind(handles.mutexInit);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // attr = NULL
-  code.callExternal("pthread_mutex_init");
-  code.andImm32(X64Reg::Rax, -1);  // pthread_mutex_init returns int; clear the upper half
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
-  code.bind(handles.mutexLock);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.callExternal("pthread_mutex_lock");
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
-  code.bind(handles.mutexUnlock);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.callExternal("pthread_mutex_unlock");
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2741,67 +2747,22 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
-  // --- per-thread pcall handler and the mutex surface (PHASE 15.2b) ---
-  // `TlsAlloc` returns the process-wide index the lowering stores in its hidden
-  // slot; `TlsGetValue`/`TlsSetValue` then address the calling thread's handler.
-  // The mutex is an `SRWLOCK`: zero-initialized, non-recursive (the VM's
-  // `std::mutex` is non-recursive too) and reached through kernel32.
-  code.bind(handles.tlsInit);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
-  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rcx);  // key slot
-  code.callExternal("TlsAlloc");
-  code.andImm32(X64Reg::Rax, -1);  // zero-extend the DWORD index
-  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
-  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
-  code.addImm32(X64Reg::Rsp, 32);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
-  code.bind(handles.tlsGet);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
-  code.movFromMem(X64Reg::Rcx, X64Reg::Rcx, 0);  // key
-  code.callExternal("TlsGetValue");
-  code.addImm32(X64Reg::Rsp, 32);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
-  code.bind(handles.tlsSet);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
-  code.movFromMem(X64Reg::Rcx, X64Reg::Rcx, 0);  // key
-  code.movReg(X64Reg::Rdx, X64Reg::Rsi);          // value
-  code.callExternal("TlsSetValue");
-  code.addImm32(X64Reg::Rsp, 32);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
-  code.retInsn();
-
+  // --- the mutex surface (PHASE 15.2b) ---
+  // Windows has no `pthread_mutex_t`; the storage is an `SRWLOCK`, which is
+  // eight bytes and starts life all zero (`SRWLOCK_INIT`), so `mutexInit` is a
+  // single store and no kernel32 call. Both lock calls are the exclusive
+  // variants: the VM's `std::mutex` is non-recursive, and an SRW lock is too.
   code.bind(handles.mutexInit);
-  code.push(X64Reg::Rbp);
-  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
   code.movImmToMem(X64Reg::Rdi, 0, 0);
-  code.movImmToMem(X64Reg::Rdi, 8, 0);
-  code.xorReg(X64Reg::Rax, X64Reg::Rax);
-  code.addImm32(X64Reg::Rsp, 32);
-  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  code.pop(X64Reg::Rbp);
   code.retInsn();
 
   code.bind(handles.mutexLock);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
-  code.movReg(X64Reg::Rcx, X64Reg::Rdi);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);  // the one argument is the storage
   code.callExternal("AcquireSRWLockExclusive");
-  code.addImm32(X64Reg::Rsp, 32);
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2809,10 +2770,52 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.bind(handles.mutexUnlock);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 32);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rcx, X64Reg::Rdi);
   code.callExternal("ReleaseSRWLockExclusive");
-  code.addImm32(X64Reg::Rsp, 32);
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
+  // `TlsAlloc` returns the process-wide index the lowering stores in its hidden
+  // slot; `TlsGetValue`/`TlsSetValue` then address the calling thread's handler.
+  // The generated code reaches these thunks with System V arguments (rdi/rsi),
+  // so each one moves them to the Microsoft x64 registers before the call.
+  code.bind(handles.tlsInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot
+  code.callExternal("TlsAlloc");
+  code.andImm32(X64Reg::Rax, -1);  // zero-extend the DWORD index
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsGet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.callExternal("TlsGetValue");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsSet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);          // value
+  code.callExternal("TlsSetValue");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
