@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Direct calls (PHASE 14.4).** A `CALL` whose callee is a top-level function
+  the chunk assigns exactly once no longer goes through `oskel_call`: the
+  global holds a closure the chunk itself built, so the lowering calls the
+  known entry with its own convention. The analysis counts `SETGLOBAL` writes
+  across every proto, so a reassigned global, a function held in a local and a
+  value that is not a function all keep the generic dispatch -- calling those
+  directly would return the wrong answer, and
+  `tests/native_build_direct_call.oskl` pins each one against the VM. `fib`
+  drops from 29 ms to 26 ms and a 20M-call loop from 262 ms to 234 ms.
+
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no

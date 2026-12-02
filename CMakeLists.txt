@@ -2188,6 +2188,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
+    # exactly once goes to the function's entry instead of `oskel_call`; the
+    # fixture pins the cases that must keep the generic path (a reassigned
+    # global, a function held in a local) against the VM.
+    add_test(NAME oskel.build_binary_direct_call
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_direct_call"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_direct_call.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The application stdlib modules -- hashing, UUIDs, URLs, network
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must

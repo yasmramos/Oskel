@@ -88,6 +88,69 @@ static bool protoReleasesArena(const Bytecode& fn) {
   return true;
 }
 
+// A `CALL` whose callee is a top-level function of this chunk can skip
+// `oskel_call`: the global holds a closure the chunk itself built, exactly
+// once, so the target proto is known at compile time. The test is the same
+// backward walk `protoReleasesArena` uses, plus a count of the `SETGLOBAL`
+// writes across every proto -- a name assigned twice may hold something else
+// when the call runs, and then the generic path must dispatch.
+std::unordered_map<std::string, const Bytecode*> singleAssignmentFunctions(
+    const Bytecode& chunk, const std::vector<const Bytecode*>& protos,
+    std::unordered_map<std::string, int>& writeCount) {
+  std::unordered_map<std::string, const Bytecode*> functions;
+  for (const Bytecode* p : protos) {
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& ins = p->code[i];
+      if (ins.op != OpCode::SETGLOBAL || ins.b < 0 ||
+          static_cast<std::size_t>(ins.b) >= p->constants.size()) {
+        continue;
+      }
+      const Value& name = p->constants[static_cast<std::size_t>(ins.b)];
+      if (!name.isStr()) continue;
+      ++writeCount[name.asStr()];
+      if (p != &chunk) continue;
+      for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+        const Instruction& writer = p->code[j];
+        if (!writesRegister(writer, ins.a)) continue;
+        if (writer.op == OpCode::CLOSURE && writer.b >= 0 &&
+            static_cast<std::size_t>(writer.b) < p->children.size()) {
+          functions[name.asStr()] = p->children[static_cast<std::size_t>(writer.b)].get();
+        }
+        break;
+      }
+    }
+  }
+  return functions;
+}
+
+// The `CALL` sites of one proto that can go straight to a known entry.
+std::vector<const Bytecode*> directCalls(
+    const Bytecode& fn, const std::unordered_map<std::string, const Bytecode*>& functions,
+    const std::unordered_map<std::string, int>& writeCount) {
+  std::vector<const Bytecode*> direct(fn.code.size() + 1, nullptr);
+  for (std::size_t i = 0; i < fn.code.size(); ++i) {
+    const Instruction& ins = fn.code[i];
+    if (ins.op != OpCode::CALL) continue;
+    for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+      const Instruction& writer = fn.code[j];
+      if (!writesRegister(writer, ins.a)) continue;
+      if (writer.op == OpCode::GETGLOBAL && writer.b >= 0 &&
+          static_cast<std::size_t>(writer.b) < fn.constants.size()) {
+        const Value& name = fn.constants[static_cast<std::size_t>(writer.b)];
+        if (name.isStr()) {
+          const auto it = functions.find(name.asStr());
+          const auto writes = writeCount.find(name.asStr());
+          if (it != functions.end() && writes != writeCount.end() && writes->second == 1) {
+            direct[i] = it->second;
+          }
+        }
+      }
+      break;
+    }
+  }
+  return direct;
+}
+
 // The shared bound-method fusion analysis; `include/native/lower.h` documents
 // the contract. `lowerInstruction` parks the receiver in R[a] instead of
 // building a closure and hands it to `oskel_bound_call`.
@@ -2419,7 +2482,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& displayOf,
                       std::vector<StringConstant>& stringConstants,
                       const std::unordered_set<std::size_t>& checkedReads, int& lastPublishedLine,
-                      bool isJumpTarget, const std::vector<int>& fusedMembers) {
+                      bool isJumpTarget, const std::vector<int>& fusedMembers,
+                      const std::vector<const Bytecode*>& directCall) {
   const int fileRegisters = frame.fileRegisters;
   // At a jump target the previous instruction emitted may belong to a
   // different path, so a deduplicated store could leave a stale line behind
@@ -2707,6 +2771,18 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         break;
       }
+      if (index < directCall.size() && directCall[index] != nullptr) {
+        // The global was built from a proto of this chunk and assigned once, so
+        // the callee's code is known here: call it with the lowering's function
+        // convention instead of dispatching through `oskel_call`. The payload
+        // in R[a] is the closure the callee reads its upvalues from.
+        cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(instr.a) + 8);
+        cg.movImm(X64Reg::Rsi, instr.b);
+        cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.a + 1));
+        cg.callLabel(protoEntry.at(directCall[index]));
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
       cg.movImm(X64Reg::Rdx, instr.b);
       cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(instr.a + 1));
@@ -2905,6 +2981,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   for (const Bytecode* p : protos) {
     protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
   }
+
+  // Top-level functions the chunk assigns exactly once, so a `CALL` through
+  // their global can go straight to the entry instead of `oskel_call`.
+  std::unordered_map<std::string, int> functionWrites;
+  const std::unordered_map<std::string, const Bytecode*> knownFunctions =
+      singleAssignmentFunctions(proto, protos, functionWrites);
 
   // The text `repr`/`str` render for each function value, one data island per
   // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
@@ -3461,6 +3543,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
+    const std::vector<const Bytecode*> rootDirect =
+        directCalls(proto, knownFunctions, functionWrites);
     const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame, jumpTargets);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
@@ -3480,7 +3564,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine,
-                       jumpTargets.count(i) != 0, rootFusedMembers);
+                       jumpTargets.count(i) != 0, rootFusedMembers, rootDirect);
     }
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
@@ -3593,6 +3677,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     if (!checked.empty()) needsGlobalGetChecked = true;
     int lastPublishedLine = 0;
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
+    const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(promoted, i);
       const PromotedLoop* leaving = promotedLoopLeaving(promoted, i);
@@ -3609,7 +3694,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
-                       fnFusedMembers);
+                       fnFusedMembers, fnDirect);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
