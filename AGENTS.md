@@ -1431,7 +1431,7 @@ corpus are clean.
   `Channel` (15.2c), while a freestanding or WASM destination rejects the module
   by name with a dedicated message and exit 65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl` and
+  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl`,
   `tests/native_build_thread_channel.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
