@@ -433,12 +433,21 @@ it as a caveat:
   stores a `pthread_t` behind an opaque handle and the Windows prelude uses
   `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
   the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
-  nonvolatile. `Mutex` and `Channel` are explicit unsupported stubs until
-  15.2b/15.2c, so `import std.thread` builds for the base API without pretending
-  the synchronization surface exists. The POSIX hosted link adds `-pthread`
-  because glibc before 2.34 keeps the symbols in libpthread. Test:
-  `tests/native_build_thread.oskl` (VM parity, shared globals, a
-  worker-created array and nested `threadStart`).
+  nonvolatile. `Mutex` (PHASE 15.2b) is a record in the caller's arena whose
+  host primitive starts at offset 8: `pthread_mutex_t` on POSIX, an `SRWLOCK`
+  on Windows, reached through `mutexInit`/`mutexLock`/`mutexUnlock`; the record's
+  magic word rejects a forged id. Because `Mutex.with` calls `pcall`, a hosted
+  `pcall` handler lives in a thread-local key (`pthread_key_create` on POSIX,
+  `TlsAlloc` on Windows) rather than the freestanding hidden global, so two
+  workers can catch errors at the same time; the error sink restores the
+  previous handler before it resumes. `Channel` remains the explicit 15.2c
+  stub, so `import std.thread` builds for the rest of the module without
+  pretending the channel surface exists. The POSIX hosted link adds `-pthread`
+  because glibc before 2.34 keeps the symbols in libpthread. Tests:
+  `tests/native_build_thread.oskl` (VM parity, shared globals, a worker-created
+  array and nested `threadStart`) and
+  `tests/native_build_thread_mutex.oskl` (four workers over one lock, a raised
+  body that still unlocks, and concurrent worker `pcall` handlers).
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -1195,13 +1204,14 @@ corpus are clean.
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
 - The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
-  AOT backend seeds the base surface (PHASE 15.2a) and keeps `Mutex`/`Channel`
-  as explicit unsupported stubs, while a freestanding or WASM destination
-  rejects the module by name with a dedicated message and exit 65.
+  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b)
+  and keeps `Channel` as an explicit unsupported stub, while a freestanding or
+  WASM destination rejects the module by name with a dedicated message and exit
+  65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl` (hosted AOT parity) and
-  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake`
-  (freestanding rejection). The grammar check requires every new builtin in
+  `tests/native_build_thread.oskl` and `tests/native_build_thread_mutex.oskl`
+  (hosted AOT parity) and `tests/aot/thread_requires_vm.oskl` through
+  `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)
@@ -1679,9 +1689,9 @@ corpus are clean.
   read but never assigned". The names that are VM-only on purpose live in a list
   in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list is empty today: PHASE 15.2a seeds the hosted thread base and the
-  `Mutex`/`Channel` stubs, so every name `addNative` registers is seeded by the
-  AOT backend on at least one target
+  The list is empty today: PHASE 15.2a/15.2b seed the hosted thread base and
+  `Mutex`, and the `Channel` stub is still seeded for 15.2c, so every name
+  `addNative` registers is seeded by the AOT backend on at least one target
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with

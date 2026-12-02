@@ -119,11 +119,22 @@ may change between minor versions.
   program's global table and returns its result through the thread record;
   POSIX uses `pthread_create` and Windows `CreateThread`. The argument array
   is snapshotted at start, a worker-created value survives the join, and a
-  worker can start another worker. `Mutex` and `Channel` are explicit
-  unsupported stubs until PHASE 15.2b/15.2c, so importing the module builds the
-  base API without pretending the synchronization surface exists. Covered by
-  `tests/native_build_thread.oskl`, which compares the hosted binary with the
-  VM byte for byte.
+  worker can start another worker. At that slice `Mutex` and `Channel` were
+  explicit unsupported stubs (Mutex landed in 15.2b, Channel remains 15.2c), so
+  importing the module built the base API without pretending the
+  synchronization surface existed. Covered by `tests/native_build_thread.oskl`,
+  which compares the hosted binary with the VM byte for byte.
+- **`std.thread` hosted AOT `Mutex` (PHASE 15.2b).** `oskel build --mode
+  hosted` now backs `mutexCreate`, `mutexLock` and `mutexUnlock` with a host
+  primitive (`pthread_mutex_t` on POSIX, an `SRWLOCK` on Windows), so
+  `Mutex.lock`, `unlock` and `with` serialize workers exactly as the VM does.
+  Because `Mutex.with` catches a raised body through `pcall`, the hosted
+  `pcall` handler moved from a shared hidden global to a thread-local key
+  (`pthread_key_create`/`TlsAlloc`); two workers can catch errors concurrently
+  without overwriting each other's handler. A forged mutex id is rejected
+  against the record's magic word instead of dereferenced. `Channel` remains
+  the PHASE 15.2c stub. Covered by `tests/native_build_thread_mutex.oskl`,
+  which compares the hosted binary with the VM byte for byte.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a

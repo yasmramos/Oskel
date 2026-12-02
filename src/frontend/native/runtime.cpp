@@ -12021,7 +12021,8 @@ struct DebugSink {
 // 4). A program that never calls `pcall` keeps a sink with no handler check.
 void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, CodeGen::Label exit,
                      const DataBlob& prefix, const DataBlob& newline, int handlerSlot,
-                     const DebugSink* debug = nullptr) {
+                     const DebugSink* debug = nullptr, CodeGen::Label tlsGet = {},
+                     CodeGen::Label tlsSet = {}, int keySlot = -1) {
   CodeGen::Label toHandler = cg.newLabel();
 
   cg.bind(label);
@@ -12031,7 +12032,12 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.movReg(Rbx, Rdi);          // message bytes
   cg.movReg(R12, Rsi);          // message length
 
-  if (handlerSlot >= 0) {
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsGet);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Ne, toHandler);
+  } else if (handlerSlot >= 0) {
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
     cg.testReg(Rax);
     cg.jcc(Jcc::Ne, toHandler);
@@ -12077,20 +12083,38 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.callLabel(exit);
   cg.ud2();
 
-  if (handlerSlot < 0) return;
+  if (handlerSlot < 0 && keySlot < 0) return;
 
   // A `pcall` is active: hand it the message and leave. The record is the one
   // `oskel_builtin_pcall` built in its own frame:
   //   +0 previous handler, +8 saved rsp, +16 saved rbp, +24 resume address,
   //   +32 message bytes, +40 message length.
   cg.bind(toHandler);
+  if (keySlot >= 0) {
+    // Restore the previous handler in this thread before leaving. The record,
+    // the message bytes and the length are the three values the call cannot
+    // preserve, so they go in a small frame of their own.
+    cg.subRegImm32(Rsp, 32);
+    cg.movToMem(Rsp, 0, Rax);   // record
+    cg.movToMem(Rsp, 8, Rbx);   // message bytes
+    cg.movToMem(Rsp, 16, R12);  // message length
+    cg.movFromMem(Rsi, Rax, 0); // previous handler
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsSet);
+    cg.movFromMem(Rax, Rsp, 0);
+    cg.movFromMem(Rbx, Rsp, 8);
+    cg.movFromMem(R12, Rsp, 16);
+    cg.addImm32(Rsp, 32);
+  }
   cg.movFromMem(Rcx, Rax, 0);   // previous handler
   cg.movFromMem(Rdx, Rax, 8);   // saved rsp
   cg.movFromMem(R8, Rax, 16);   // saved rbp
   cg.movFromMem(R9, Rax, 24);   // resume address
   cg.movToMem(Rax, 32, Rbx);    // message bytes
   cg.movToMem(Rax, 40, R12);    // message length
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+  if (handlerSlot >= 0) {
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+  }
   cg.movReg(Rsp, Rdx);
   cg.movReg(Rbp, R8);
   cg.jmpReg(R9);
@@ -12202,7 +12226,8 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
                       CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
                       const DataBlob& msgOom, CodeGen::Label okConst,
                       CodeGen::Label valueConst, CodeGen::Label errorConst,
-                      int handlerSlot) {
+                      int handlerSlot, CodeGen::Label tlsGet = {},
+                      CodeGen::Label tlsSet = {}, int keySlot = -1) {
   constexpr std::int64_t kPrev = -144;
   constexpr std::int64_t kSavedRsp = -136;
   constexpr std::int64_t kSavedRbp = -128;
@@ -12250,18 +12275,31 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.movFromMem(Rax, Rdi, 8);   // args[0].payload (AotClosure*)
   cg.movToMem(Rbp, kCallee, Rax);
 
-  // Install the handler record and publish it in the hidden global. The sink
-  // only reads the payload word, so the slot's tag stays nil.
-  cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
-  cg.movToMem(Rbp, kPrev, Rax);
+  // Install the handler record and publish it. The freestanding target uses
+  // the hidden global; hosted uses the calling thread's TLS slot, because a
+  // worker can be inside `Mutex.with` at the same time as another.
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsGet);
+    cg.movToMem(Rbp, kPrev, Rax);
+  } else {
+    cg.movFromMem(Rax, kAotGlobalBase, 16LL * handlerSlot + 8);
+    cg.movToMem(Rbp, kPrev, Rax);
+  }
   cg.movToMem(Rbp, kSavedRsp, Rsp);
   cg.movToMem(Rbp, kSavedRbp, Rbp);
   cg.leaRipLabel(Rax, resume);
   cg.movToMem(Rbp, kResume, Rax);
   cg.movImmToMem(Rbp, kMsgBytes, 0);
   cg.movImmToMem(Rbp, kMsgLength, 0);
-  cg.leaMem(Rax, Rbp, kPrev);
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rax);
+  if (keySlot >= 0) {
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.leaMem(Rsi, Rbp, kPrev);
+    cg.callLabel(tlsSet);
+  } else {
+    cg.leaMem(Rax, Rbp, kPrev);
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rax);
+  }
 
   // Call the callee with the remaining arguments. The argument window grows
   // down, so `args[1]` sits 16 bytes below `args[0]`.
@@ -12273,11 +12311,21 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.subRegImm32(Rcx, 16);
   cg.callLabel(callLabel);
 
-  // Normal return: restore the previous handler and keep the result.
-  cg.movFromMem(Rcx, Rbp, kPrev);
-  cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
-  cg.movToMem(Rbp, kValueTag, Rax);
-  cg.movToMem(Rbp, kValuePayload, Rdx);
+  // Normal return: restore the previous handler and keep the result. The
+  // thread-local restore is a host call, so it runs after the result is parked
+  // in the frame; the freestanding global restore keeps its original order.
+  if (keySlot >= 0) {
+    cg.movToMem(Rbp, kValueTag, Rax);
+    cg.movToMem(Rbp, kValuePayload, Rdx);
+    cg.movFromMem(Rsi, Rbp, kPrev);
+    cg.leaMem(Rdi, kAotGlobalBase, 16LL * keySlot + 8);
+    cg.callLabel(tlsSet);
+  } else {
+    cg.movFromMem(Rcx, Rbp, kPrev);
+    cg.movToMem(kAotGlobalBase, 16LL * handlerSlot + 8, Rcx);
+    cg.movToMem(Rbp, kValueTag, Rax);
+    cg.movToMem(Rbp, kValuePayload, Rdx);
+  }
   cg.movImmToMem(Rbp, kStatus, 0);
   cg.movImmToMem(Rbp, kErrorTag, static_cast<std::int64_t>(kTagNil));
   cg.movImmToMem(Rbp, kErrorPayload, 0);
@@ -18179,6 +18227,15 @@ constexpr std::int64_t kThreadResultPayloadOffset = 72;
 constexpr std::int64_t kThreadDoneOffset = 80;
 constexpr std::int64_t kThreadJoinedOffset = 88;
 
+// The mutex record (PHASE 15.2b). The header is a magic word so a forged id is
+// rejected instead of dereferenced; the host primitive starts at offset 8 and
+// needs at most 64 bytes on the supported hosts (glibc's `pthread_mutex_t` is
+// 40, macOS' is 64, Windows' `SRWLOCK` is 8), so 120 bytes of storage cover
+// every target without an ifdef in the emitter.
+constexpr std::int64_t kMutexRecordMagic = 0x4F534B454C4D5458;  // "OSKELMTX"
+constexpr std::int64_t kMutexRecordSize = 128;
+constexpr std::int64_t kMutexStorageOffset = 8;
+
 // The worker's C entry. POSIX passes the record in rdi; the Windows prelude's
 // adapter does the same after switching from the Microsoft ABI, so this body is
 // one System V function for both hosts. It saves the registers the C caller
@@ -18269,7 +18326,10 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
                         const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc,
                         const DataBlob& msgYieldArgc, const DataBlob& msgSleepArgc,
                         const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
-                        const DataBlob& msgUnsupported) {
+                        const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexCreateFail,
+                        const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexUnlockArgc,
+                        const DataBlob& msgMutexId, const DataBlob& msgMutexUnlockId,
+                        const DataBlob& msgMutexInvalid, const DataBlob& msgUnsupported) {
   // threadStart(fn, args)
   {
     CodeGen::Label arityOk = cg.newLabel();
@@ -18541,12 +18601,100 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     epilogue(cg);
   }
 
-  // The synchronization surface is PHASE 15.2b/15.2c. Seeding these names keeps
-  // `import std.thread` buildable for the base API; calling one reports the
-  // phase instead of returning a plausible but wrong value.
+  // mutexCreate()
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label oom = cg.newLabel();
+    CodeGen::Label initFailed = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.mutexCreateBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 32);
+    cg.testReg(Rsi);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgMutexCreateArgc);
+    cg.bind(arityOk);
+    cg.movImm(Rdi, kMutexRecordSize);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movReg(R12, Rax);
+    cg.movImm(R10, kMutexRecordMagic);
+    cg.movToMem(R12, 0, R10);
+    cg.leaMem(Rdi, R12, kMutexStorageOffset);
+    cg.callLabel(entry.mutexInit);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Ne, initFailed);
+    cg.movImm(Rax, kTagInt);
+    cg.movReg(Rdx, R12);
+    cg.jmp(done);
+
+    cg.bind(initFailed);
+    emitFailCall(cg, fail, msgMutexCreateFail);
+    cg.bind(oom);
+    emitFailCall(cg, fail, msgOom);
+    cg.bind(done);
+    cg.addImm32(Rsp, 32);
+    cg.pop(R12);
+    cg.pop(Rbx);
+    epilogue(cg);
+  }
+
+  // mutexLock(id) and mutexUnlock(id) share the id check; only the host call
+  // and the type message differ.
+  for (bool lock : {true, false}) {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label recordOk = cg.newLabel();
+    CodeGen::Label invalid = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(lock ? handles.mutexLockBuiltin : handles.mutexUnlockBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 32);
+    cg.movReg(Rbx, Rdi);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, lock ? msgMutexLockArgc : msgMutexUnlockArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rbx, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    emitFailCall(cg, fail, lock ? msgMutexId : msgMutexUnlockId);
+    cg.bind(idOk);
+    cg.movFromMem(R12, Rbx, 8);
+    cg.testReg(R12);
+    cg.jcc(Jcc::Eq, invalid);
+    cg.movFromMem(R10, R12, 0);
+    cg.movImm(R11, kMutexRecordMagic);
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Eq, recordOk);
+    emitFailCall(cg, fail, msgMutexInvalid);
+    cg.bind(recordOk);
+    cg.leaMem(Rdi, R12, kMutexStorageOffset);
+    cg.callLabel(lock ? entry.mutexLock : entry.mutexUnlock);
+    cg.movImm(Rax, kTagNil);
+    cg.xorReg(Rdx, Rdx);
+    cg.jmp(done);
+    cg.bind(invalid);
+    emitFailCall(cg, fail, msgMutexInvalid);
+    cg.bind(done);
+    cg.addImm32(Rsp, 32);
+    cg.pop(R12);
+    cg.pop(Rbx);
+    epilogue(cg);
+  }
+
+  // The channel surface is PHASE 15.2c. Seeding these names keeps
+  // `import std.thread` buildable for the rest of the module; calling one
+  // reports the phase instead of returning a plausible but wrong value.
   for (CodeGen::Label label :
-       {handles.mutexCreateBuiltin, handles.mutexLockBuiltin, handles.mutexUnlockBuiltin,
-        handles.channelCreateBuiltin, handles.channelSendBuiltin, handles.channelReceiveBuiltin,
+       {handles.channelCreateBuiltin, handles.channelSendBuiltin, handles.channelReceiveBuiltin,
         handles.channelCloseBuiltin}) {
     cg.bind(label);
     prologue(cg);
@@ -18562,13 +18710,19 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                        const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
                        const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
                        const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
-                       const DataBlob& msgCurrentArgc, const DataBlob& msgUnsupported) {
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+                       const DataBlob& msgMutexCreateFail, const DataBlob& msgMutexLockArgc,
+                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexId,
+                       const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
+                       const DataBlob& msgUnsupported) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
   emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
                      msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
                      msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
-                     msgSleepId, msgCurrentArgc, msgUnsupported);
+                     msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexCreateFail,
+                     msgMutexLockArgc, msgMutexUnlockArgc, msgMutexId, msgMutexUnlockId,
+                     msgMutexInvalid, msgUnsupported);
 }
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
@@ -18576,7 +18730,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                     const std::vector<AotExternThunk>* externThunks, bool hosted,
                     bool hasInput, bool bareMetal, int randomStateSlot,
                     int pcallHandlerSlot, const AotRuntimeExtras& extras,
-                    const std::vector<AotCallbackSignature>* callbacks) {
+                    const std::vector<AotCallbackSignature>* callbacks,
+                    int pcallKeySlot) {
   // Constant text, bound after all code so nothing falls through into it.
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
@@ -18602,6 +18757,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   // before this function runs; the guards reach it through this file-scope copy
   // because none of them receives the handles.
   gArityFailLabel = handles.arityFail;
+  const bool pcallEnabled = pcallHandlerSlot >= 0 || pcallKeySlot >= 0;
   // Copy the blobs out so later `data.push_back` reallocations cannot
   // invalidate a reference held by an emit helper below.
   DataBlob msgTypes = addText("unsupported operand types");
@@ -18625,23 +18781,54 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgCompare = addText("cannot compare");
   DataBlob msgPrint = addText("cannot print this value");
   DataBlob msgOom = addText("out of memory");
-  DataBlob msgThreadStartArgc = addText("threadStart() expects 2 arguments");
-  DataBlob msgThreadStartFunc = addText("threadStart() expects a function");
-  DataBlob msgThreadStartArgs = addText("threadStart() expects an argument array");
-  DataBlob msgThreadCreateFail = addText("threadStart() could not create the OS thread");
-  DataBlob msgThreadJoinArgc = addText("threadJoin() expects 1 argument");
-  DataBlob msgThreadJoinId = addText("threadJoin() expects an integer thread id");
-  DataBlob msgThreadJoinInvalid = addText("thread id is not running");
-  DataBlob msgThreadJoinJoined = addText("thread was already joined");
-  DataBlob msgThreadJoinFail = addText("threadJoin() failed to join the OS thread");
-  DataBlob msgThreadIsAliveArgc = addText("threadIsAlive() expects 1 argument");
-  DataBlob msgThreadYieldArgc = addText("threadYield() expects 0 arguments");
-  DataBlob msgThreadSleepArgc = addText("threadSleep() expects 1 argument");
-  DataBlob msgThreadSleepId = addText("threadSleep() expects an integer number of milliseconds");
-  DataBlob msgThreadCurrentArgc = addText("threadCurrentId() expects 0 arguments");
-  DataBlob msgThreadUnsupported = addText(
-      "std.thread Mutex and Channel are PHASE 15.2b/15.2c work; this image has only "
-      "the thread start/join surface");
+  DataBlob msgThreadStartArgc;
+  DataBlob msgThreadStartFunc;
+  DataBlob msgThreadStartArgs;
+  DataBlob msgThreadCreateFail;
+  DataBlob msgThreadJoinArgc;
+  DataBlob msgThreadJoinId;
+  DataBlob msgThreadJoinInvalid;
+  DataBlob msgThreadJoinJoined;
+  DataBlob msgThreadJoinFail;
+  DataBlob msgThreadIsAliveArgc;
+  DataBlob msgThreadYieldArgc;
+  DataBlob msgThreadSleepArgc;
+  DataBlob msgThreadSleepId;
+  DataBlob msgThreadCurrentArgc;
+  DataBlob msgMutexCreateArgc;
+  DataBlob msgMutexCreateFail;
+  DataBlob msgMutexLockArgc;
+  DataBlob msgMutexUnlockArgc;
+  DataBlob msgMutexId;
+  DataBlob msgMutexUnlockId;
+  DataBlob msgMutexInvalid;
+  DataBlob msgThreadUnsupported;
+  if (extras.threads) {
+    msgThreadStartArgc = addText("threadStart() expects 2 arguments");
+    msgThreadStartFunc = addText("threadStart() expects a function");
+    msgThreadStartArgs = addText("threadStart() expects an argument array");
+    msgThreadCreateFail = addText("threadStart() could not create the OS thread");
+    msgThreadJoinArgc = addText("threadJoin() expects 1 argument");
+    msgThreadJoinId = addText("threadJoin() expects an integer thread id");
+    msgThreadJoinInvalid = addText("thread id is not running");
+    msgThreadJoinJoined = addText("thread was already joined");
+    msgThreadJoinFail = addText("threadJoin() failed to join the OS thread");
+    msgThreadIsAliveArgc = addText("threadIsAlive() expects 1 argument");
+    msgThreadYieldArgc = addText("threadYield() expects 0 arguments");
+    msgThreadSleepArgc = addText("threadSleep() expects 1 argument");
+    msgThreadSleepId = addText("threadSleep() expects an integer number of milliseconds");
+    msgThreadCurrentArgc = addText("threadCurrentId() expects 0 arguments");
+    msgMutexCreateArgc = addText("mutexCreate() expects 0 arguments");
+    msgMutexCreateFail = addText("mutexCreate() could not initialize the mutex");
+    msgMutexLockArgc = addText("mutexLock() expects 1 argument");
+    msgMutexUnlockArgc = addText("mutexUnlock() expects 1 argument");
+    msgMutexId = addText("mutexLock() expects an integer mutex id");
+    msgMutexUnlockId = addText("mutexUnlock() expects an integer mutex id");
+    msgMutexInvalid = addText("mutex id does not exist");
+    msgThreadUnsupported = addText(
+        "std.thread Channel is PHASE 15.2c work; this image has only the thread and "
+        "mutex surface");
+  }
   DataBlob msgCallNonFunc = addText("cannot call a value of type");
   DataBlob msgArity = addText("wrong number of arguments");
   DataBlob msgArrayIndexType = addText("array index must be an integer");
@@ -19059,7 +19246,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     msgSeedArgc = addText("seed() expects 1 argument");
     msgSeedType = addText("seed() expects an integer argument");
   }
-  if (pcallHandlerSlot >= 0) {
+  if (pcallEnabled) {
     msgPcallNotFunc = addText("pcall() expects a function as its first argument");
   }
   // The scalar `extern "C"` thunks (PHASE 7f.5). A direct call is arity- and
@@ -19585,7 +19772,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                       msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
                       msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
                       msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
-                      msgThreadSleepId, msgThreadCurrentArgc, msgThreadUnsupported);
+                      msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc,
+                      msgMutexCreateFail, msgMutexLockArgc, msgMutexUnlockArgc, msgMutexId,
+                      msgMutexUnlockId, msgMutexInvalid, msgThreadUnsupported);
   }
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with
@@ -19823,7 +20012,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     debugSink.tail = addText(": ");
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
-                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr);
+                  pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet,
+                  entry.tlsSet, pcallKeySlot);
   emitLenBuiltin(cg, handles.lenBuiltin, env, msgLenType, msgLenArgc);
   emitTypeBuiltin(cg, handles.typeBuiltin, handles.alloc, fail, msgOom, typeNameNil,
                   typeNameBool, typeNameInt, typeNameFloat, typeNameDouble, typeNameStr,
@@ -19947,11 +20137,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   }
   // `pcall(fn, args...)` (BACKLOG §6 item 4). Emitted only when the program
   // calls it: the body installs a handler the error sink jumps back into, and
-  // the sink only carries that check when `pcallHandlerSlot` is set.
-  if (pcallHandlerSlot >= 0) {
+  // the sink only carries that check when a handler slot (freestanding) or a
+  // TLS key (hosted) is set.
+  if (pcallEnabled) {
     emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew,
                      handles.memberSet, handles.alloc, fail, failDynamic, msgPcallNotFunc,
-                     msgOom, okConst, valueConst, errorConst, pcallHandlerSlot);
+                     msgOom, okConst, valueConst, errorConst, pcallHandlerSlot, entry.tlsGet,
+                     entry.tlsSet, pcallKeySlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
   dtoa::emitDtoa(cg, dtoaHandles);
@@ -20100,7 +20292,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x07\x00\x00\x00\x00\x00\x00\x00" "message"), 15);
   cg.bind(env.codeConst);
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x04\x00\x00\x00\x00\x00\x00\x00" "code"), 12);
-  if (pcallHandlerSlot >= 0) {
+  if (pcallEnabled) {
     cg.bind(okConst);
     cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x02\x00\x00\x00\x00\x00\x00\x00" "ok"), 10);
     cg.bind(valueConst);

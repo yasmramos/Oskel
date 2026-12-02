@@ -114,6 +114,21 @@ struct RuntimeHandles {
   CodeGen::Label threadYield;      // void oskel_thread_yield(void)
   CodeGen::Label threadSleep;      // void oskel_thread_sleep(long ms)
   CodeGen::Label threadCurrentId;  // long oskel_thread_current_id(void)
+  // The hosted `pcall` handler is per thread (PHASE 15.2b), because a worker
+  // may run `Mutex.with` -- which calls `pcall` -- at the same time as another
+  // worker. `tlsInit` creates the host TLS key/index in the slot it is given,
+  // `tlsGet` returns this thread's handler and `tlsSet` replaces it. The
+  // freestanding target keeps the old hidden-global handler: it has no threads.
+  CodeGen::Label tlsInit;  // void oskel_tls_init(long* keySlot)
+  CodeGen::Label tlsGet;   // void* oskel_tls_get(long* keySlot)
+  CodeGen::Label tlsSet;   // void oskel_tls_set(long* keySlot, void* value)
+  // The OS mutex behind `std.thread.Mutex` (PHASE 15.2b). The runtime owns the
+  // record and its magic word; these thunks initialize, lock and unlock the
+  // host primitive at `ptr`. POSIX uses a `pthread_mutex_t`, Windows an
+  // `SRWLOCK` (non-recursive, like `std::mutex`).
+  CodeGen::Label mutexInit;    // long oskel_mutex_init(void* ptr)
+  CodeGen::Label mutexLock;    // void oskel_mutex_lock(void* ptr)
+  CodeGen::Label mutexUnlock;  // void oskel_mutex_unlock(void* ptr)
 };
 
 template <std::size_t... I>

@@ -1,0 +1,72 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
+// std.thread `Mutex` on the hosted AOT backend (PHASE 15.2b).
+//
+// Four workers take the same lock, so the counter must reach 400 exactly. A
+// raised body must still release the lock (`Mutex.with` catches it with
+// `pcall`, unlocks, then raises again), and the per-thread `pcall` handler must
+// stay per thread: every worker catches its own error while another worker may
+// be inside the lock, and the main thread's handler still works afterwards.
+
+import std.thread;
+
+class Counter {
+  n = 0;
+}
+
+fn main() {
+  let counter = Counter();
+  let mutex = thread.Mutex();
+
+  let workers = [];
+  for (var i = 0; i < 4; i = i + 1) {
+    workers.push(thread.start(() => {
+      for (var j = 0; j < 100; j = j + 1) {
+        mutex.with(() => {
+          counter.n = counter.n + 1;
+        });
+      }
+      return 0;
+    }));
+  }
+  for (w in workers) {
+    w.join();
+  }
+  print(counter.n);
+
+  let bad = pcall(() => mutex.with(() => {
+    panic("boom");
+  }));
+  print(bad.ok);
+  print(bad.error.message);
+
+  // The failed body released the lock, so the next lock/unlock pair returns.
+  mutex.lock();
+  mutex.unlock();
+  mutex.with(() => {
+    counter.n = counter.n + 1;
+  });
+  print(counter.n);
+
+  let results = [nil, nil, nil, nil];
+  let catchers = [];
+  for (var i = 0; i < 4; i = i + 1) {
+    catchers.push(thread.startWith((idx) => {
+      let caught = pcall(() => mutex.with(() => {
+        panic("worker");
+      }));
+      results[idx] = caught.ok;
+      return 0;
+    }, [i]));
+  }
+  for (w in catchers) {
+    w.join();
+  }
+  print(results);
+
+  let after = pcall(() => panic("after"));
+  print(after.ok);
+  print(after.error.message);
+  print("std.thread mutex aot ok");
+}
+
+main();

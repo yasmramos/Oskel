@@ -3241,13 +3241,18 @@ forever, as they do in Java. `Channel.receive` after `close` drains the queued
 values and then returns an `error` value; `send` after `close` is a runtime
 error.
 
-The hosted AOT backend has the thread base (PHASE 15.2a): `start`, `startWith`,
-`join`, `isAlive`, `currentId`, `pause` and `yieldNow` run on real OS threads,
-each worker gets its own arena and the global table stays shared. `Mutex` and
-`Channel` are still PHASE 15.2b/15.2c work; the module builds, but calling one
-reports the phase instead of returning a wrong value. A freestanding or WASM
-image rejects the module with a dedicated message and exit 65. The VM remains
-the reference engine for the synchronization surface.
+The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex` (PHASE
+15.2b): `start`, `startWith`, `join`, `isAlive`, `currentId`, `pause`,
+`yieldNow`, `lock`, `unlock` and `with` run on real OS threads, each worker gets
+its own arena and the global table stays shared. A mutex is an OS primitive
+(`pthread_mutex_t` on POSIX, an `SRWLOCK` on Windows), so it serializes workers
+exactly as the VM's `std::mutex` does. The `pcall` handler that `Mutex.with`
+uses is thread-local in a hosted image, so two workers can catch an error at the
+same time without overwriting each other's handler. `Channel` is still PHASE
+15.2c work; the module builds, but calling one reports the phase instead of
+returning a wrong value. A freestanding or WASM image rejects the module with a
+dedicated message and exit 65. The VM remains the reference engine for the
+channel surface.
 
 ### 12.8.3 `std.clib` — the C error surface
 
@@ -5033,11 +5038,14 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (its `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.11 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar parameter or return crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11). A struct parameter is rejected by both engines with a dedicated message.
-- `std.thread` has a hosted AOT thread base (PHASE 15.2a): real OS threads share
-  the heap and global table, and `threadStart`/`threadJoin`/`threadIsAlive`/
-  `threadCurrentId`/`threadSleep`/`threadYield` are seeded for a hosted image.
-  `Mutex` and `Channel` are explicit unsupported stubs until PHASE 15.2b/15.2c;
-  freestanding and WASM reject the module with a dedicated message and exit 65.
+- `std.thread` has a hosted AOT thread base (PHASE 15.2a) and `Mutex` (PHASE
+  15.2b): real OS threads share the heap and global table, and
+  `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
+  `threadYield` plus `mutexCreate`/`mutexLock`/`mutexUnlock` are seeded for a
+  hosted image. The `pcall` handler is thread-local there, so concurrent
+  `Mutex.with` calls do not share it. `Channel` remains an explicit unsupported
+  stub until PHASE 15.2c; freestanding and WASM reject the module with a
+  dedicated message and exit 65.
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a

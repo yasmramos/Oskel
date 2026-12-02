@@ -827,14 +827,17 @@ git history. Item numbers are stable and never reused.
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
 - #36 — `join` is linear in AOT and WASM. (closed).
 - #37 — The WASM host harness truncated a linear-memory address above 2 GiB: the JS API passes an `i32` parameter as a *signed* number, so the `ptr` the... (closed).
-- #41 — `std.thread` (PHASE 15.2a) has a hosted AOT thread entry:
+- #41 — `std.thread` (PHASE 15.2a/15.2b) has a hosted AOT thread entry:
   `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
   `threadYield` run on real OS threads, each worker gets its own arena and the
-  global table stays shared. `Mutex` and `Channel` are seeded as explicit
-  unsupported stubs until PHASE 15.2b/15.2c, so `import std.thread` builds but
-  calling one reports the phase. Freestanding and WASM keep rejecting the
-  module with exit 65. The VM-side GC is quiescent while workers run, so
-  worker-created cycles are reclaimed after the last join. (open: 15.2b/c).
+  global table stays shared. `Mutex` is backed by the host primitive
+  (`pthread_mutex_t` on POSIX, `SRWLOCK` on Windows), and the `pcall` handler is
+  thread-local, so concurrent `Mutex.with` calls do not overwrite each other.
+  `Channel` remains an explicit unsupported stub until PHASE 15.2c, so
+  `import std.thread` builds but calling one reports the phase. Freestanding
+  and WASM keep rejecting the module with exit 65. The VM-side GC is quiescent
+  while workers run, so worker-created cycles are reclaimed after the last join.
+  (open: 15.2c).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
