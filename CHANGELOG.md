@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Asynchronous socket reads (PHASE 11.2.6d).** `std.internal.net_async` adds
+  `recvSome(fd, maxBytes, timeoutMs)` and `recvExact(fd, count, timeoutMs)`.
+  Both are `async fn`s over `std.internal.net`: they await descriptor
+  readiness through the PHASE 11.2.6c event loop, then call `recv`, so an idle
+  socket parks the task instead of blocking the process. The result map is
+  `{ok, data, error}` (`"timeout"` or `"closed"`), and a partial read is kept
+  when a later wait fails. `$wait` now accepts a raw `int` descriptor as well
+  as a file handle, so the socket and the file path share the same host hook on
+  the VM and the hosted image. Covered by `tests/72_net_async.oskl`, which
+  times out on an idle socket, collects a two-piece reply and checks EOF on the
+  VM and as a hosted AOT binary.
 - **Pooled FFI callback stubs (PHASE 7f.16).** A callback registration no
   longer maps a private page. The shared callback state now points at a page
   with eight 512-byte stub slots, and each registration copies its closure

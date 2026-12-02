@@ -1,0 +1,47 @@
+// Internal standard library: asynchronous socket reads.
+//
+// Hosted POSIX only, like `std.internal.net`. The compiler's event loop owns
+// `awaitReady`: it parks the task in `poll(2)` until the descriptor is readable,
+// so a read waits without burning a step. The scheduler is single-threaded, so
+// no other task can consume the socket between the wake-up and `recv`; a
+// blocking `recv` after readiness therefore returns promptly.
+//
+// The result map is `{ok, data, error}`. `error` is `"timeout"` when the wait
+// expires, `"closed"` when the peer closes or the read fails, and nil on
+// success. `recvExact` keeps the bytes it already read when a later wait fails.
+
+import std.internal.net as net;
+
+// Wait for `fd` to be readable, then read up to `maxBytes`.
+async fn recvSome(fd: int, maxBytes: int, timeoutMs: int): map {
+  if (maxBytes <= 0) {
+    return {ok: true, data: "", error: nil};
+  }
+  let ready = await awaitReady(fd, timeoutMs);
+  if (!ready) {
+    return {ok: false, data: "", error: "timeout"};
+  }
+  let data = net.recvSome(fd, maxBytes);
+  if (data == "") {
+    return {ok: false, data: "", error: "closed"};
+  }
+  return {ok: true, data: data, error: nil};
+}
+
+// Wait until `count` bytes have arrived, or report why the read stopped.
+// `timeoutMs` applies to each wait, so a slow but steady peer can take longer
+// than one timeout in total.
+async fn recvExact(fd: int, count: int, timeoutMs: int): map {
+  if (count <= 0) {
+    return {ok: true, data: "", error: nil};
+  }
+  var data = "";
+  while (len(data) < count) {
+    let part = await recvSome(fd, count - len(data), timeoutMs);
+    if (!part.ok) {
+      return {ok: false, data: data, error: part.error};
+    }
+    data = data + part.data;
+  }
+  return {ok: true, data: data, error: nil};
+}

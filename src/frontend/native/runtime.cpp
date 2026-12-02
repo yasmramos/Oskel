@@ -18256,7 +18256,9 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label call = cg.newLabel();
   CodeGen::Label handleOk = cg.newLabel();
+  CodeGen::Label descriptorOk = cg.newLabel();
   CodeGen::Label notReleased = cg.newLabel();
+  CodeGen::Label next = cg.newLabel();
   CodeGen::Label supported = cg.newLabel();
 
   cg.bind(label);
@@ -18296,13 +18298,20 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.testReg(Rcx);
   cg.jcc(Jcc::Eq, call);
 
-  // Each item is a `ptr` handle: `data` is the descriptor and a released
-  // handle is refused before the kernel sees the number.
+  // Each item is a `ptr` handle or a raw int descriptor. A handle's `data` is
+  // the descriptor; a released handle is refused before the kernel sees it.
   cg.bind(loop);
   cg.movFromMem(R10, R8, 0);
   cg.cmpImm32(R10, static_cast<std::int32_t>(kTagPtr));
   cg.jcc(Jcc::Eq, handleOk);
+  cg.cmpImm32(R10, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, descriptorOk);
   emitFailCall(cg, fail, msgHandle);
+
+  cg.bind(descriptorOk);
+  cg.movFromMem(R11, R8, 8);  // the int value
+  cg.movToMem(R9, 0, R11);
+  cg.jmp(next);
 
   cg.bind(handleOk);
   cg.movFromMem(R10, R8, 8);    // AotPtr*
@@ -18314,6 +18323,8 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.bind(notReleased);
   cg.movFromMem(R11, R10, 8);  // data: the descriptor
   cg.movToMem(R9, 0, R11);
+
+  cg.bind(next);
   cg.addImm32(R8, 16);
   cg.addImm32(R9, 8);
   cg.subRegImm32(Rcx, 1);
@@ -20411,10 +20422,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitTimeBuiltin(cg, handles.timeBuiltin, entry.now, msgTimeArgc);
   {
     DataBlob msgWaitArgc = addText("$wait() expects 2 arguments");
-    DataBlob msgWaitFds = addText("$wait() expects an array of file handles");
+    DataBlob msgWaitFds = addText("$wait() expects an array of file handles or descriptors");
     DataBlob msgWaitMany = addText("wait() cannot wait on more than 64 descriptors");
     DataBlob msgWaitTimeout = addText("$wait() expects an integer timeout");
-    DataBlob msgWaitHandle = addText("$wait() expects open file handles");
+    DataBlob msgWaitHandle = addText("$wait() expects open file handles or integer descriptors");
     DataBlob msgWaitUnsupported =
         addText("waiting on file descriptors is not supported on this target");
     emitWaitBuiltin(cg, handles.waitBuiltin, entry.wait, fail, msgWaitArgc, msgWaitFds, msgWaitMany,
