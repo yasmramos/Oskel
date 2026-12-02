@@ -1019,8 +1019,12 @@ corpus are clean.
   the optional header's exception directory (index 3) at it. The `main`
   wrapper is recorded too (its prologue has no `sub rsp`), and so is every
   runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
-  decodes `push rbp; mov rbp, rsp[, sub rsp, N]` and records the frame. A helper
-  with a different prologue is left out rather than described wrongly.
+  decodes `push rbp; mov rbp, rsp[, push ...][, sub rsp, N]` and records the
+  frame and the saved registers. The `UNWIND_INFO` codes are emitted in reverse
+  prologue order (the allocation, the pushes last-first, the `mov`, the
+  `push rbp`); a helper with a different prologue is left out rather than
+  described wrongly, and a `push` that happens after the `sub` (mid-body) is
+  not part of the prologue.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,

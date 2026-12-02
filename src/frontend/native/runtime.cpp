@@ -163,19 +163,40 @@ void epilogue(CodeGen& cg) {
     return;
   }
   p += 4;
+  std::vector<std::uint8_t> pushed;
+  std::vector<std::uint8_t> pushOffsets;
+  while (p < code.size()) {
+    std::uint8_t reg;
+    std::size_t len;
+    if (code[p] >= 0x50 && code[p] <= 0x57) {
+      reg = static_cast<std::uint8_t>(code[p] - 0x50);
+      len = 1;
+    } else if (code[p] == 0x41 && p + 1 < code.size() && code[p + 1] >= 0x50 &&
+               code[p + 1] <= 0x57) {
+      reg = static_cast<std::uint8_t>(code[p + 1] - 0x50);
+      len = 2;
+    } else {
+      break;
+    }
+    if (reg == 5) return;
+    p += len;
+    pushed.push_back(reg);
+    pushOffsets.push_back(static_cast<std::uint8_t>(p));
+  }
   std::uint32_t frame = 0;
-  std::uint8_t prologueSize = 4;
+  std::uint8_t prologueSize = static_cast<std::uint8_t>(p);
   if (p + 4 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x83 &&
       code[p + 2] == 0xEC) {
     frame = code[p + 3];
-    prologueSize = 8;
+    prologueSize = static_cast<std::uint8_t>(p + 4);
   } else if (p + 7 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x81 &&
              code[p + 2] == 0xEC) {
     frame = code[p + 3] | (code[p + 4] << 8) | (code[p + 5] << 16) |
             (static_cast<std::uint32_t>(code[p + 6]) << 24);
-    prologueSize = 11;
+    prologueSize = static_cast<std::uint8_t>(p + 7);
   }
-  const FunctionUnwind entry{g_helperStart, code.size(), frame, prologueSize, false};
+  const FunctionUnwind entry{g_helperStart, code.size(), frame, prologueSize, false,
+                             pushed, pushOffsets};
   if (!g_runtimeUnwind->empty() && g_runtimeUnwind->back().start == g_helperStart) {
     g_runtimeUnwind->back() = entry;
   } else {

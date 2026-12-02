@@ -2292,7 +2292,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     unwind.push_back(
         {rootStart, cg.code().size(),
          static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8), 16,
-         true});
+         true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}});
   }
 
   // Every child proto: a function with the lowering's own convention

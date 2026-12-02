@@ -71,7 +71,8 @@ may change between minor versions.
   Windows stack walk can cross the Oskel frames. The runtime helpers and the
   `main` wrapper is recorded too (its prologue has no `sub rsp`), and so is
   every runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
-  decodes the prologue and records the frame. `link_pe_test` pins the
+  decodes the prologue, including the `push` chain after `mov rbp, rsp`, and the
+  `UNWIND_INFO` codes are emitted in reverse prologue order. `link_pe_test` pins the
   directory, the `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes,
   and `oskel.aot_unwind` checks that a one-function program still records the
   runtime helpers.
