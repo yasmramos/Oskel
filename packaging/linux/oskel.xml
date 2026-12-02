@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  shared-mime-info entry for `.oskl` sources: it gives the file type a name, an
+  icon and a parent, so a file manager shows the Oskel document icon and a
+  "Oskel source file" description instead of a generic text file. The icon is
+  installed as `text-x-oskel.png` in the hicolor theme (see
+  `packaging/linux/package-linux.sh`); the artwork comes from
+  `assets/make-icons.py`, the same source the Windows `.ico` and the macOS
+  `.icns` are rendered from.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-oskel">
+    <comment>Oskel source file</comment>
+    <comment xml:lang="es">Archivo fuente de Oskel</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.oskl"/>
+    <icon name="text-x-oskel"/>
+  </mime-type>
+</mime-info>

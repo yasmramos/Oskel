@@ -1560,6 +1560,46 @@ corpus are clean.
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
   tag releases; branch pushes and pull requests stop at the artifacts.
+- **The icon is generated, never edited.** `assets/make-icons.py` (standard
+  library only, no dependency) renders one piece of geometry into the PNG set,
+  `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the
+  editor's `editors/vscode/icons/*`, and `python3 assets/make-icons.py --check`
+  re-renders and compares. CTest `icons`
+  (`tests/check_icons.cmake`) runs that check and also reads the installer, the
+  Linux/macOS scripts and the editor manifest, so an asset that drifted from the
+  generator *or* a package that stopped shipping it fails on every runner --
+  otherwise the gap only appears on the one platform that builds the artifact.
+  Change the colour or the geometry in the script and re-run it; never touch a
+  `.png`, `.ico` or `.icns` by hand.
+  - Windows: `packaging/windows/oskel.rc.in` is configured by CMake into the
+    build directory with an absolute icon path (`rc.exe`/`windres` resolve an
+    `ICON` filename against the working directory, not the script's own), and
+    every shipped executable compiles it, so Explorer, the taskbar and the
+    association show the mark. Resource **id 1** is the lowest id, which is the
+    one Explorer and the shell pick. The `.ico` keeps DIB frames up to 128 px and
+    a PNG frame at 256: Inno Setup's `SetupIconFile`, `rc.exe` and `windres` all
+    read that layout, and the PNG frame is what Explorer needs for the
+    large-icon views. CMake installs the `.ico` to `bin` because
+    `oskel.iss` uses the file for the wizard, the Start-menu entries, the
+    uninstaller and `Software\Classes\Oskel.Source\DefaultIcon` -- an
+    association that names `oskel.exe,0` instead breaks the moment the
+    executable is rebuilt without the resource.
+  - Linux: the `.deb`/`.rpm` install `oskel.png` (apps) and `text-x-oskel.png`
+    (mimetypes) at seven hicolor sizes plus `packaging/linux/oskel.xml`, which
+    declares `text/x-oskel` with a `*.oskl` glob. The `.deb` carries the
+    `update-mime-database` and `gtk-update-icon-cache` triggers in
+    `DEBIAN/triggers`: `dpkg-deb` only unpacks files, so without them a
+    hand-built package leaves both caches stale until something else refreshes
+    them. `rpmbuild` runs `%install` in its own shell, so the icon lines are
+    generated with the repository path already expanded and pasted into the
+    spec -- a function call there would not exist.
+  - macOS: a CLI has no app bundle to carry an icon, so `oskel.icns` ships at
+    `/usr/local/share/oskel/oskel.icns` in the `.pkg` payload and in the `.dmg`.
+  - The editor: `icons/oskel.png` is the marketplace icon (it refuses SVG),
+    `icons/oskel.svg` is `languages[].icon`, and
+    `fileicons/oskel-icon-theme.json` maps the `.oskl` extension and the `oskel`
+    language id to `icons/oskel-file.svg` -- the theme is what puts the mark on
+    a file in the explorer, the language icon only marks the language.
 - The engine ships as `bin/oskel` + `share/oskel/std/*.oskl`; `standardLibraryDir`
   finds the standard library through `../share/oskel/std` relative to the
   executable, so `import std.math` resolves from any unpacked archive with no
