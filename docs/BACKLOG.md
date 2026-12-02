@@ -585,6 +585,19 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
+44. **[P1]** A Windows freestanding image that raises a runtime error from inside
+    an async step exits with an access violation (`0xC0000005`) instead of the
+    documented 70, *after* printing the message with its source position.
+    `tests/73_async_event_loop.oskl` reaches it through `awaitReady` on a file
+    handle: the Windows AOT runtime binds `$wait` to the timer only and reports
+    "waiting on file descriptors is not supported on this target", then the
+    process faults instead of leaving through the entry prelude. Every other
+    runtime-error fixture exits 70 on that target, so the difference is the
+    callback frame: `oskel_call` reaches the step and the fail path runs under
+    it. That is why the fixture is not in `oskel_aot_parity_fixtures` yet; the
+    reproduction needs a Windows runner (the development container has no
+    Wine), and the Windows job of PR #583 is the evidence
+    (`oskel.build_binary_73_async_event_loop`, run 46931540499).
 45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
@@ -649,21 +662,6 @@ a section is a closed item.
     VM and every AOT target together.
 
 ---
-
-44. **[P1]** A Windows freestanding image that raises a runtime error from inside
-    an async step exits with an access violation (`0xC0000005`) instead of the
-    documented 70, *after* printing the message with its source position.
-    `tests/73_async_event_loop.oskl` reaches it through `awaitReady` on a file
-    handle: the Windows AOT runtime binds `$wait` to the timer only and reports
-    "waiting on file descriptors is not supported on this target", then the
-    process faults instead of leaving through the entry prelude. Every other
-    runtime-error fixture exits 70 on that target, so the difference is the
-    callback frame: `oskel_call` reaches the step and the fail path runs under
-    it. That is why the fixture is not in `oskel_aot_parity_fixtures` yet; the
-    reproduction needs a Windows runner (the development container has no
-    Wine), and the Windows job of PR #583 is the evidence
-    (`oskel.build_binary_73_async_event_loop`, run 46931540499).
-
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
 ---
