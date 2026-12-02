@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **Scalar function entry (PHASE 14.5).** A function whose whole signature is
+  `int` -- every parameter and the return value -- now has a second entry that
+  takes the arguments in machine registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`,
+  `r9`) and returns the payload in one, so the caller builds no 16-byte window
+  and the callee copies no tagged pair. Both entries share one body: the scalar
+  one binds its arguments and jumps into the ordinary one past its argument
+  copy. The call site only uses it when `slotTypes` proves every argument is an
+  `int` there, so a value of another type keeps the generic path. `fib` drops
+  from 26 ms to 22 ms.
+- **Redundant parameter reload (PHASE 14.5).** The compiler emits
+  `DECLLOCAL L, R` followed by `GETLOCAL R, L` for every parameter, and the
+  second instruction reloads what the first one left in `R`. It is skipped when
+  it is not a jump target. `fib` drops from 26 ms to 23 ms.
+
 - **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
   errors `pcall` makes observable now carry the same detail as the VM: a math
   argument of the wrong type reports `sin() expects a number argument, got

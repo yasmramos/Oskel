@@ -1,0 +1,45 @@
+// PHASE 14.5: a function whose whole signature is `int` takes its arguments in
+// machine registers and returns the payload in one. The analysis proves each
+// argument is an `int` at the call site (`slotTypes`), so a value of another
+// type keeps the generic path -- the contrast cases at the bottom pin that.
+
+fn add(a: int, b: int): int {
+  return a + b;
+}
+
+fn six(a: int, b: int, c: int, d: int, e: int, f: int): int {
+  return a + b + c + d + e + f;
+}
+
+fn fib(n: int): int {
+  if (n < 2) { return n; }
+  return fib(n - 1) + fib(n - 2);
+}
+
+// Not scalar: `double` parameters and return.
+fn mix(a: double, b: double): double {
+  return a * b;
+}
+
+// Not scalar: `any` in the signature.
+fn pick(a: any): any {
+  return a;
+}
+
+print("add ${add(2, 3)}");
+print("six ${six(1, 2, 3, 4, 5, 6)}");
+print("fib ${fib(15)}");
+print("mix ${mix(1.5, 4.0)}");
+print("pick ${pick(7)} ${pick("s")}");
+
+// A scalar function called with a value the analysis cannot prove is an int
+// takes the generic path and still answers correctly.
+fn ident(a: int): int {
+  return a;
+}
+var loose: any = 9;
+print("loose ${ident(int(loose))}");
+
+// The scalar result feeds an expression and a nested call.
+print("nested ${add(add(1, 2), add(3, 4))}");
+print("mixed ${add(fib(6), add(1, 1))}");
