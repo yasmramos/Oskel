@@ -207,11 +207,7 @@ std::vector<Diagnostic> lint(const std::string& source, const std::string& where
   std::vector<Diagnostic> diagnostics;
   try {
     Parser parser(lex(source), where);
-    if (scanners != nullptr) {
-      parser.setEnumScanner(scanners->enums);
-      parser.setInterfaceScanner(scanners->interfaces);
-      parser.setClassScanner(scanners->classes);
-    }
+    if (scanners != nullptr) installModuleProbes(parser, *scanners);
     StmtPtr program = parser.parseProgram();
     ShadowWalker walker(builtinNames(), diagnostics);
     walker.walkProgram(program);

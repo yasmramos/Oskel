@@ -758,18 +758,6 @@ a section is a closed item.
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.
 
-17. **[P2] A name an import should have provided is reported as an unknown
-    type.** `import mod.Dog;` names a module, so it binds nothing, and
-    `fn pet(d: Dog)` then fails with `unknown type name, found 'Dog'` -- the
-    annotation error, not the real one (`module 'mod.Dog' not found`). The
-    parse-time type check runs before the import is resolved, so the message
-    names the symptom and hides the cause. Two changes would fix it: the
-    parser records the paths its pre-scan probed and the message lists them
-    (`this file imports: mod.Dog`), and the three module probes keep the
-    `CompileError` they swallow today, so a type that a *broken* module should
-    have provided is reported with that module's own file and line instead of
-    `unknown type name`.
-
 ---
 
 ## Closed items
@@ -949,3 +937,10 @@ git history. Item numbers are stable and never reused.
 - #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).
 - #17 — `oskelp test <filter>` landed: a case-sensitive substring selects tests by file path or `@Test` name, the summary counts the filtered-out tests, a no-match filter succeeds, and `--native` follows the same selection. (closed).
 - #18 — `oskelp bench [<filter>]` landed: the ordinary programs under `benches/` are timed over `--iterations` runs, the filter selects by path, `--native` times the compiled binary, a failure exits `101`, and the workspace root covers every member. There is no `@Bench` annotation and no compiler change. (closed).
+- #19 — An unknown type name names what the import pre-scan probed
+  (`this file imports: mod.Dog`), and the three module probes keep the
+  `CompileError` they used to swallow, so a type a *broken* module should have
+  declared is reported with that module's own file, line and reason instead of
+  `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
+  messages and the import that works. `installModuleProbes` installs the probes
+  and their failure log in one call. (closed).

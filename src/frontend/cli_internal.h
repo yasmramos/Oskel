@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -41,12 +42,23 @@ struct ModuleScanners {
   Parser::EnumScanner enums;
   Parser::InterfaceScanner interfaces;
   Parser::ClassScanner classes;
+  // "<path>:<line>: <error>" for every module a probe could not parse, in the
+  // order the probes hit them. A probe swallows the error because the compiler
+  // reports it when it loads the module; the parser names the first one when an
+  // annotation fails before that, so the user sees the cause, not
+  // "unknown type name".
+  std::shared_ptr<std::vector<std::string>> failures;
 };
 
 // Builds the three module probes over one shared resolver. They are wired to
 // each other, so a probe parsing a module that mixes enums, interfaces and
 // class inheritance still sees every imported declaration.
 ModuleScanners makeModuleScanners(ModuleResolver resolver);
+
+// Installs the probes and their failure log on a parser, so a type annotation
+// written before its `import` is resolved and a probe failure is reported with
+// the annotation error.
+void installModuleProbes(Parser& parser, const ModuleScanners& scanners);
 
 // The AOT target `--target` names, and the host's own target.
 bool parseTargetName(const std::string& name, Target& out);
