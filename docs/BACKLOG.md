@@ -566,7 +566,7 @@ a section is a closed item.
       (exit 65). A body is x86-64 machine code, so neither can execute it; the
       VM could only grow an interpreter for the same instruction list, which is
       not planned.
-    - The `.oskc` format is version 3; an older image is rejected rather
+    - The `.oskc` format is version 5; an older image is rejected rather
       than decoded with a missing section. There is no compatibility reader for
       older images (the format is still pre-1.0).
     Each unsupported shape fails with the instruction's source position and
@@ -880,6 +880,10 @@ git history. Item numbers are stable and never reused.
   temporary `Value` the callback returned; C could keep it after the callback
   returned. The development engine now retains the value in the `CallbackObj`,
   matching the AOT arena. (closed).
+- #22 — A callback with a struct parameter was rejected by both engines. The
+  VM and the AOT backend now rebuild the map from the register eightbytes or
+  the incoming stack area (class MEMORY), and `bindgen` emits the declaration
+  instead of skipping it. A nested struct parameter remains rejected. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 

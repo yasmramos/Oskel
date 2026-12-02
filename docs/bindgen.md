@@ -124,14 +124,12 @@ and `cb_t *pcb` are all an opaque `ptr`, because the engine passes them through
 without ever calling them.
 
 The engine's vocabulary bounds a callback: it may only be a **parameter** (a
-function *returning* a callback is skipped), its parameters must be scalars (a
-callback that takes another callback is skipped) and it may not be variadic. A
-callback that returns a struct by value is skipped as well.
-
-A callback *parameter* may take a struct by value only if that struct is itself
-declarable, for the same reason a function signature may: the layout has to be
-known. The engine's callback vocabulary accepts only scalars, so such a
-declaration is skipped (the compiler's own reason is quoted).
+function *returning* a callback is skipped), it may not be variadic, and a
+callback parameter may not itself be a callback. A callback may take or return
+a **struct by value** if that struct is itself declarable: the layout has to be
+known, and the engine rebuilds the map from the C eightbytes (or the incoming
+stack area for a class-MEMORY struct). A nested struct is still skipped for the
+same reason a function signature skips it.
 
 ### Structs
 
@@ -252,8 +250,9 @@ as active code. The current skips are:
   decoration, so the tool reports the declaration instead of guessing. Run the
   header through `cc -E` first to translate it.
 - a callback used where the engine does not accept one: **returned** by a
-  function (`R (*f(...))(P...)`), **taking another callback**, **variadic**, or
-  **returning a struct by value**. A callback *parameter* is generated.
+  function (`R (*f(...))(P...)`), **taking another callback**, or **variadic**.
+  A callback *parameter* is generated, including one whose signature uses a
+  struct by value when that struct is declarable.
 - a signature passing more than **eight register-sized values** (the
   `kMaxExternArgs` bound the FFI thunks enforce). The bound counts *eightbytes*,
   not parameters, so a 16-byte struct spends two of the eight; counting

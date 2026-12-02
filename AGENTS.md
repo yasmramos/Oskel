@@ -669,8 +669,13 @@ it as a caveat:
   backend both keep a callback alive past the extern call now: `Runtime`
   retains the `CallbackObj` and the CLI's `VM` is process-lifetime, because an
   `atexit` handler runs after the chunk returns (BACKLOG §6 item 27). A struct
-  passed to a callback is rejected by both engines with a dedicated message, a
-  shared limitation rather than a divergence. The stub page is
+  parameter is supported too (PHASE 7f.13): a register-class struct is rebuilt
+  from its eightbytes in the C register file and a class-MEMORY struct from the
+  incoming stack area, then boxed into the same map shape a struct return uses.
+  The VM callback stub copies the stack argument area by its address
+  (`lea rsi, [rbp+16]`), not by loading the first eightbyte as a pointer; that
+  load crashed on a MEMORY struct whose first field was a small integer. The
+  callback stub page is
   process-lifetime: C may store the pointer (a stored callback, including an
   `atexit` handler), so freeing it when the extern call returns would break
   that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
@@ -682,9 +687,13 @@ it as a caveat:
   invocation. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
   parity), `tests/native_build_extern_callback_struct.oskl` (register and
   MEMORY returns, VM parity through the preloaded helper),
+  `tests/native_build_extern_callback_struct_param.oskl` (register, SSE,
+  MEMORY and `cstring` struct parameters, VM parity through the preloaded
+  helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
   (`tests/hosted/*_helper.c`; stored, exit and struct also compare the VM) and
-  `tests/errors/callback_struct_param.oskl`.
+  `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
+  rejected with the layout message).
 - An `extern "C"` return class has a *box* per class, and adding one means
   adding its box: the thunk calls a helper that turns the raw register contents
   into an `AotValue`. `cstring` had one (`emitCStringBox`) and `ptr` did not, so
@@ -1380,7 +1389,9 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+- `.oskc` is version 5: version 4 added the proto parameter/return types and
+  version 5 the resolved callback parameter shapes; version 3 carries the
+  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1762,6 +1773,10 @@ corpus are clean.
   `--target llp64` implies `win64`. The destination is asked through
   `ffi::capabilitiesForAbi`, never through the host that runs the tool, so a
   module generated on Linux for Windows does not emit a struct Windows rejects.
+  A callback may take or return a struct by value now (PHASE 7f.13): the
+  generated signature carries the struct name and its resolved fields, so the
+  compiler validates the layout instead of the tool skipping the declaration.
+  A nested struct is still skipped, because the engine cannot lay it out.
   Its stdout is byte for byte the same module as its `-o` file, so it is set to
   binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
   stdout would turn every `\n` into `\r\n` and the piped module would differ

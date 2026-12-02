@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+
 # End-to-end guard: every example in `examples/` must compile with `oskel build`.
 #
 # The suite runs each example on the VM (`examples.<name>`, registered by
