@@ -1143,7 +1143,16 @@ corpus are clean.
   `buildRelocatableObject(Target::macArm64(), ...)` emits `CPU_TYPE_ARM64` and
   the four AArch64 relocation shapes (`BRANCH26`, `PAGE21`, `PAGEOFF12`,
   `UNSIGNED`) through `ExternalRef::kind`; `arm64_object_test` pins them. An
-  arm64 object carries no `__compact_unwind` yet.
+  arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
+  `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
+  stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
+  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
+  the emitter needs them. `link_macho_arm64_test` pins the image structure; it
+  is not executed because there is no arm64 code emitter yet. The lowering
+  starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
+  record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
+  `MH_OBJECT` and a structural `MH_EXECUTE`. The CLI still rejects the target;
+  the opcode lowering is the next piece.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1340,6 +1349,30 @@ corpus are clean.
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. A new accessor needs a value in both fixtures.
+
+## Dynamic FFI (`std/ffi.oskl`)
+
+- `std.ffi` is the **named layer** over `dlopen`/`dlsym`/`cfn`: `process`,
+  `open`, `openOrNil`, `has`, `symbol`, `symbolOrNil`, `bind`, `bindNamed`,
+  `resolve`, and the pointer helpers `isNull`, `address`, `pointer`. The module
+  captures the three builtins when it loads (the same namespace rule `std.mem`
+  follows), so `import std.ffi;` inherits their refusal **by construction**: the
+  AOT and WASM lowerers reject it with `dynamicFfiRefusal` (exit 65) on every
+  target, hosted included. Do not "fix" that by seeding a stub — the correct
+  answer for a native image is an `extern "C"` declaration (BACKLOG §6 item 46).
+- Two failure policies, and they are the point of the module: `open`, `symbol`,
+  `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
+  path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`
+  answer `nil`/`false`, so a version probe costs no `pcall`. `pointer(0)` is
+  `nil` because `intToPtr(0)` is `nil` in this engine, which is why `isNull`
+  takes `ptr?` rather than `ptr`.
+- Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+  policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
+  registered for the freestanding, hosted and WASM destinations through
+  `tests/build_error.cmake`, and the VM runs the same file as an ordinary
+  program. The VM fixture must keep to symbols every hosted engine exports
+  (`strlen`/`abs`/`cos` through `dlopen(nil)`, the library name from
+  `platform()`), or it fails on the Windows and macOS runners.
 
 ## Real threads (`std/thread.oskl`, PHASE 15)
 

@@ -25,6 +25,15 @@ model and standard library are unchanged.
   emits `CPU_TYPE_ARM64` and the four AArch64 relocation shapes (`BRANCH26`,
   `PAGE21`, `PAGEOFF12`, `UNSIGNED`) through `ExternalRef::kind`, pinned by
   `arm64_object_test` on every host.
+- The lowering starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`):
+  a frame record, a zero return value and `ret`. `arm64_lower_test` wraps it in
+  an `MH_OBJECT` and links a structural `MH_EXECUTE`, fixing the entry
+  convention before any opcode is ported.
+- The executable half is done structurally: `linkMachOExecutable` accepts
+  `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
+  `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
+  relocations (`link_macho_arm64_test`). `PAGE21`/`PAGEOFF12`, arm64 compact
+  unwind and arm64 `-r` are rejected until the emitter needs them.
 - `macho.cpp`: an `MH_EXECUTE` with `CPU_TYPE_ARM64` / `CPU_SUBTYPE_ARM64_ALL`,
   `LC_BUILD_VERSION` (platform macOS), `LC_MAIN`, `LC_LOAD_DYLINKER`,
   `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`/`LC_DYSYMTAB`, `LC_DYLD_INFO_ONLY`,
@@ -83,9 +92,9 @@ model and standard library are unchanged.
 ## Order of work (each its own PR)
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
-2. (object half done) arm64 Mach-O container plus structural tests (still not
-   executable).
-3. arm64 runtime prelude and entry; hello-world end to end on `macos-latest`.
+2. (done) arm64 Mach-O container plus structural tests (still not executable).
+3. (entry skeleton done) arm64 runtime prelude and entry; hello-world end to
+   end on `macos-latest`.
 4. Builtins/operators/collections parity fixtures.
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
 6. Unwind and function starts for arm64.

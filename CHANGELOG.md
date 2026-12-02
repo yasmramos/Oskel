@@ -25,6 +25,23 @@ may change between minor versions.
   including the growth boundary, the negative index, the length bump and
   `push` returning its receiver.
 
+- **`std.ffi` — the named dynamic-FFI layer.** `import std.ffi;` wraps the
+  three builtins (`dlopen`, `dlsym`, `cfn`) in functions that say what they do:
+  `process()` for the running process, `open`/`openOrNil` for a library,
+  `symbol`/`symbolOrNil`/`has` for a name, `bind`/`bindNamed` for an address and
+  `resolve(lib, name, signature)` for the whole two-step call. The plain forms
+  raise the loader's runtime error naming the path, the symbol or the signature,
+  and the `*OrNil` forms answer `nil`, so a version probe is a one-liner. The
+  pointer helpers (`isNull`, `address`, `pointer`) round-trip a handle through
+  an integer, with `pointer(0)` mapped to `nil` because `intToPtr(0)` is `nil`
+  in this engine. The module is a **development-engine** tool like the builtins
+  it wraps: `oskel build` rejects it on every target, hosted included, and a
+  WASM module has no loader either — a binary declares its symbols in an
+  `extern "C"` block instead (BACKLOG §6 item 46).
+  `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+  policies) and `tests/native_build_std_ffi.oskl` pins the refusal on the three
+  destinations.
+
 - **Nested struct fields across the FFI (PHASE 7f.18).** A struct field may now
   itself be a struct, in both directions and on both engines. The compiler
   resolves the field recursively, the bytecode serialises it (format version

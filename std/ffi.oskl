@@ -1,0 +1,134 @@
+// Standard library: the dynamic FFI surface.
+//
+// `import std.ffi;` (qualified: `std.ffi.open`), `import std.ffi.*;`
+// (unqualified: `open`), `import std.ffi as ffi;` or
+// `import { open, resolve } from std.ffi;`.
+//
+// The three builtins are the primitive (language.md §12.8.4): `dlopen` returns
+// an opaque library handle, `dlsym` an address and `cfn` a callable bound to a C
+// prototype. This module names those steps and gives the two failure policies
+// one home: the plain form raises the builtin's runtime error (naming the
+// library, the symbol or the signature, so `pcall` can recover), and the
+// `*OrNil` form answers `nil` so a probe costs no `pcall` at the call site.
+//
+//   import std.ffi;
+//
+//   let libm = ffi.open("libm.so.6");
+//   let cos = ffi.resolve(libm, "cos", "double(double)");
+//   print(cos(0.0));                            // 1
+//
+//   // The process's own symbols need no library name.
+//   let strlen = ffi.resolve(ffi.process(), "strlen", "size_t(cstring)");
+//   print(strlen("hello"));                     // 5
+//
+//   if (ffi.has(libm, "pow")) { ... }
+//
+// The signature is the same C prototype an `extern "C"` declaration spells
+// (`"double(double,double)"`, `"(int)"` for a `void` return, `"int(void)"` for
+// no parameters, a trailing `...` for a C variadic), and the call goes through
+// the same marshalling, so a dynamic call is not a second, weaker ABI.
+//
+// Development engine only. `oskel build` rejects `dlopen`, `dlsym` and `cfn` on
+// every target, hosted included, because a native image has no loader: its C
+// symbols are link-time relocations, which is exactly what an `extern "C"`
+// block produces. WebAssembly rejects it for the same reason. A program that
+// must run as a binary therefore declares its symbols instead of importing this
+// module (BACKLOG §6 item 46).
+//
+// A library is never unloaded: a bound function keeps its code mapped for the
+// life of the process, so there is no `close` here. C's `dlclose` would leave
+// every callable that came from it pointing at unmapped code.
+//
+// On Windows only an *exported* symbol of a loaded module can be found, so
+// `process()` walks the process image, `kernel32.dll`, the CRT and every loaded
+// module; a name the CRT keeps internal has no export to resolve, and the C89
+// spelling of the same function usually works where the C99 one does not
+// (`sprintf` for `snprintf`).
+
+// Captured when the module loads: a program-level global named `dlopen`,
+// `dlsym` or `cfn` would otherwise shadow the builtin inside the module,
+// because builtins and globals share one namespace.
+let _dlopen = dlopen;
+let _dlsym = dlsym;
+let _cfn = cfn;
+let _ptrToInt = ptrToInt;
+let _intToPtr = intToPtr;
+
+// The running process as a library handle: C's `dlopen(NULL)`. It reaches the
+// C library, `libm` and every symbol the host exports, which is the set an
+// `extern "C"` declaration in the same program resolves against.
+fn process(): ptr {
+  return _dlopen(nil);
+}
+
+// Opens `path` and returns its handle. Raises the loader's runtime error when
+// the library is missing, so the message names the path.
+fn open(path: string): ptr {
+  return _dlopen(path);
+}
+
+// The `nil`-answering form of `open`: a probe for an optional library.
+fn openOrNil(path: string): ptr? {
+  let attempt = pcall(() => _dlopen(path));
+  if (attempt.ok) { return attempt.value; }
+  return nil;
+}
+
+// Whether `lib` exports `name`. A symbol that is missing is an answer here, not
+// an error, which is what makes a version probe a one-liner.
+fn has(lib: ptr, name: string): bool {
+  let attempt = pcall(() => _dlsym(lib, name));
+  return attempt.ok;
+}
+
+// The address of `name` in `lib`. Raises the loader's runtime error when the
+// symbol is missing, so the message names the symbol.
+fn symbol(lib: ptr, name: string): ptr {
+  return _dlsym(lib, name);
+}
+
+// The `nil`-answering form of `symbol`.
+fn symbolOrNil(lib: ptr, name: string): ptr? {
+  let attempt = pcall(() => _dlsym(lib, name));
+  if (attempt.ok) { return attempt.value; }
+  return nil;
+}
+
+// Binds an address to the C prototype in `signature` and returns the callable.
+// The signature is validated before the address is used, so a typo raises
+// instead of producing a call with the wrong argument classes.
+fn bind(addr: ptr, signature: string): function {
+  return _cfn(addr, signature);
+}
+
+// `bind` with a name: the name only labels the value in errors and `repr`.
+fn bindNamed(addr: ptr, name: string, signature: string): function {
+  return _cfn(addr, signature, name);
+}
+
+// Resolves `name` in `lib` and binds it, which is the whole two-step call in
+// one line: `resolve(libm, "cos", "double(double)")`.
+fn resolve(lib: ptr, name: string, signature: string): function {
+  return _cfn(_dlsym(lib, name), signature, name);
+}
+
+// Whether a handle is the null pointer. `intToPtr(0)` is `nil` in this engine
+// rather than a handle of address zero, so the nullable parameter is the one
+// shape that accepts both spellings.
+fn isNull(value: ptr?): bool {
+  if (value == nil) { return true; }
+  return _ptrToInt(value) == 0;
+}
+
+// The integer address of a handle, which is what a C API that stores an
+// `intptr_t` expects, and what `pointer` turns back into a handle.
+fn address(value: ptr): int {
+  return _ptrToInt(value);
+}
+
+// A handle for an integer address. Address zero is the null pointer, which is
+// `nil` here, so the result is nullable.
+fn pointer(value: int): ptr? {
+  if (value == 0) { return nil; }
+  return _intToPtr(value);
+}

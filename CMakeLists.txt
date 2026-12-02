@@ -735,6 +735,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(elf_test)
   oskel_add_cpp_test(arm64_codegen_test)
   oskel_add_cpp_test(arm64_object_test)
+  oskel_add_cpp_test(arm64_lower_test)
   oskel_add_cpp_test(object_test)
   oskel_add_cpp_test(link_test)
   oskel_add_cpp_test(link_pe_test)
@@ -744,6 +745,7 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_aot_unwind.cmake"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
+  oskel_add_cpp_test(link_macho_arm64_test)
   if(APPLE)
     add_test(NAME oskel.build_hosted_own_macos
       COMMAND ${CMAKE_COMMAND}
@@ -2746,6 +2748,36 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_cfn.oskl"
         "-DEXPECTED_MESSAGE=cfn\\(\\) needs a host dynamic loader"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    # `std.ffi` is the named layer over those three builtins, so it inherits
+    # the same limit: a program that imports it is a development-engine
+    # program. The fixture pins the refusal on every target and on WASM, so a
+    # user meets the dedicated message instead of the generic "read but never
+    # assigned" a typo produces.
+    foreach(std_ffi_mode "" "hosted")
+      set(std_ffi_suffix "")
+      set(std_ffi_args "")
+      if(NOT std_ffi_mode STREQUAL "")
+        set(std_ffi_suffix "_${std_ffi_mode}")
+        set(std_ffi_args "-DOSKEL_BUILD_MODE=${std_ffi_mode}")
+      endif()
+      add_test(NAME "oskel.build_std_ffi${std_ffi_suffix}_error"
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_std_ffi${std_ffi_suffix}_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+          ${std_ffi_args}
+          "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    endforeach()
+    add_test(NAME oskel.build_std_ffi_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_std_ffi_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     # The field-type check runs in the compiler, so `oskel build` rejects a
