@@ -1346,6 +1346,30 @@ corpus are clean.
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. A new accessor needs a value in both fixtures.
 
+## Dynamic FFI (`std/ffi.oskl`)
+
+- `std.ffi` is the **named layer** over `dlopen`/`dlsym`/`cfn`: `process`,
+  `open`, `openOrNil`, `has`, `symbol`, `symbolOrNil`, `bind`, `bindNamed`,
+  `resolve`, and the pointer helpers `isNull`, `address`, `pointer`. The module
+  captures the three builtins when it loads (the same namespace rule `std.mem`
+  follows), so `import std.ffi;` inherits their refusal **by construction**: the
+  AOT and WASM lowerers reject it with `dynamicFfiRefusal` (exit 65) on every
+  target, hosted included. Do not "fix" that by seeding a stub — the correct
+  answer for a native image is an `extern "C"` declaration (BACKLOG §6 item 46).
+- Two failure policies, and they are the point of the module: `open`, `symbol`,
+  `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
+  path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`
+  answer `nil`/`false`, so a version probe costs no `pcall`. `pointer(0)` is
+  `nil` because `intToPtr(0)` is `nil` in this engine, which is why `isNull`
+  takes `ptr?` rather than `ptr`.
+- Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+  policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
+  registered for the freestanding, hosted and WASM destinations through
+  `tests/build_error.cmake`, and the VM runs the same file as an ordinary
+  program. The VM fixture must keep to symbols every hosted engine exports
+  (`strlen`/`abs`/`cos` through `dlopen(nil)`, the library name from
+  `platform()`), or it fails on the Windows and macOS runners.
+
 ## Real threads (`std/thread.oskl`, PHASE 15)
 
 - `std.thread` is the **Java-style** layer: real OS threads, a shared heap and
