@@ -141,7 +141,8 @@ they are not part of the public API and are not documented for users.
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it. PageUp/PageDown page it while a descendant has focus |
-| `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
+| `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
+| `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
 
 A widget is a class extending `Component`, which implements the `Widget`
 contract. `Component` owns the frame (`x`, `y`, `w`, `h`), the pointer/focus
@@ -266,11 +267,13 @@ build.
   underline and its selected range, and is committed by the final text-input
   event; the candidate window is owned by SDL and the platform IME.
 - There is no alignment, border or animation beyond the window's per-frame
-  redraw. `Image` loads from a file path, always scales into its box (no
-  aspect-ratio fit) and silently draws nothing when the renderer cannot decode
-  the file. `Scroll` has a vertical scrollbar only; a horizontal scroller is
-  still missing. PageUp/PageDown page the enclosing `Scroll` when a descendant
-  has focus, while a focused `List` or `Menu` pages its own selection first.
+  redraw. `Image` loads from a file path, scales into its box and silently draws
+  nothing when the renderer cannot decode the file; `withFit("contain")` and
+  `withFit("cover")` preserve the source ratio once the renderer knows the
+  decoded dimensions. `Scroll` has a vertical scrollbar only; a horizontal
+  scroller is still missing. PageUp/PageDown page the enclosing `Scroll` when a
+  descendant has focus, while a focused `List` or `Menu` pages its own selection
+  first.
   `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;

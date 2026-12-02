@@ -19,6 +19,25 @@ may change between minor versions.
   sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
   now runs its `awaitReady` file-handle check on Windows too, and
   `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
+- **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
+  errors `pcall` makes observable now carry the same detail as the VM: a math
+  argument of the wrong type reports `sin() expects a number argument, got
+  'string'` (and the same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`,
+  `cos`, `tan`, `log` and `exp`), an out-of-range array index reports
+  `array index <index> out of range (length <length>)`, and an unknown class
+  field reports `class '<Type>' has no field '<name>'`. The module assembles
+  each message at run time from `concat`, `fmtInt` and `typeName`, so it no
+  longer falls back to the shorter static sentences. Covered by
+  `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts.
+- **Direct calls (PHASE 14.4).** A `CALL` whose callee is a top-level function
+  the chunk assigns exactly once no longer goes through `oskel_call`: the
+  global holds a closure the chunk itself built, so the lowering calls the
+  known entry with its own convention. The analysis counts `SETGLOBAL` writes
+  across every proto, so a reassigned global, a function held in a local and a
+  value that is not a function all keep the generic dispatch -- calling those
+  directly would return the wrong answer, and
+  `tests/native_build_direct_call.oskl` pins each one against the VM. `fib`
+  drops from 29 ms to 26 ms and a 20M-call loop from 262 ms to 234 ms.
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
@@ -116,6 +135,7 @@ may change between minor versions.
   constant result). `tests/native_build_loop_registers.oskl` covers a mixed
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
+
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
@@ -681,6 +701,25 @@ may change between minor versions.
 
 ### Fixed
 
+- **The GC stress job timed out on an AOT parity fixture.** `build_binary.cmake`
+  runs the script in the VM first, to capture the output the native image must
+  reproduce, so `oskel.build_binary_11_cycles` and
+  `oskel.build_binary_47_deep_container_teardown` are as quadratic under
+  `OSKEL_GC_STRESS` as the VM tests the label was added for. Only the VM
+  variants carried `gc-stress-slow`, so the job ran the `47` build and stopped
+  at its 1500 s timeout; both build variants now carry the label too.
+- **A Windows image faulted instead of exiting 70 when `$wait` refused a
+  descriptor set.** The builtin collects up to 64 descriptors in a stack frame
+  before it calls the wait helper, and that frame was 536 bytes -- 8 mod 16 --
+  so every call it made ran with `rsp` misaligned by 8 for the Win64 ABI. The
+  refusal itself printed, then the fail sink's `ExitProcess` faulted inside
+  kernel32 (`0xC0000005`, exit 1): an access violation where the documented
+  runtime-error exit is 70. The frame is 528 bytes now, the smallest multiple of
+  16 that holds the 512-byte buffer at its 8-byte offset. The same audit found
+  `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a 40-byte
+  frame and the same defect; it is 48 bytes now. The descriptor gap itself is
+  closed by the Windows wait binding above: `tests/73_async_event_loop.oskl`
+  passes on Windows and is registered in `oskel_aot_parity_fixtures`.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
@@ -707,8 +746,9 @@ may change between minor versions.
   gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
   Linux and not on Windows -- it waits on a descriptor set, which the Windows
   AOT runtime reports as unsupported because it binds the timer only -- so it
-  stays a VM test until that half exists (and reaching the path in a Windows
-  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  stays a VM test until that half exists (a Windows image reaching the path now
+  exits 70 and reports the gap instead of faulting, but it still cannot print
+  the answer the VM prints: BACKLOG §6 item 44). The
   thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**

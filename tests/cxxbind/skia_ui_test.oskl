@@ -193,6 +193,40 @@ assertEq(skia.imagePixel(pictureImage, 15, 15), 0xFFFFFFFF);
 pictureImage.close();
 pictureCanvas.close();
 pictureSurface.close();
+
+// Contain preserves the 2x2 ratio in a wide box: the image occupies the
+// centered 10x10 area and the sides stay background white.
+let containedPicture = ui.Window("Picture", 20, 10,
+  ui.Image("pixel.png", 20, 10).withFit("contain"));
+ui.layout(containedPicture, 20, 10);
+let containedSurface = skia.Surfaces.raster(20, 10);
+let containedCanvas = containedSurface.getCanvas();
+skia_ui.render(ui.commands(containedPicture), containedCanvas);
+let containedImage = containedSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(containedImage, 2, 5), 0xFFFFFFFF);
+assertEq(skia.imagePixel(containedImage, 6, 2), 0xFFFF0000);
+assertEq(skia.imagePixel(containedImage, 13, 2), 0xFF00FF00);
+assertEq(skia.imagePixel(containedImage, 6, 7), 0xFF0000FF);
+assertEq(skia.imagePixel(containedImage, 17, 5), 0xFFFFFFFF);
+containedImage.close();
+containedCanvas.close();
+containedSurface.close();
+
+// Cover fills the wide box and clips the vertical overflow.
+let coveredPicture = ui.Window("Picture", 20, 10,
+  ui.Image("pixel.png", 20, 10).withFit("cover"));
+ui.layout(coveredPicture, 20, 10);
+let coveredSurface = skia.Surfaces.raster(20, 10);
+let coveredCanvas = coveredSurface.getCanvas();
+skia_ui.render(ui.commands(coveredPicture), coveredCanvas);
+let coveredImage = coveredSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(coveredImage, 2, 2), 0xFFFF0000);
+assertEq(skia.imagePixel(coveredImage, 17, 2), 0xFF00FF00);
+assertEq(skia.imagePixel(coveredImage, 2, 7), 0xFF0000FF);
+assertEq(skia.imagePixel(coveredImage, 17, 7), 0xFFFFFFFF);
+coveredImage.close();
+coveredCanvas.close();
+coveredSurface.close();
 skia_ui.clearCache();
 
 // A Scroll clips its child: the button below the 10px viewport stays white,

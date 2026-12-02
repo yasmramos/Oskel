@@ -615,12 +615,53 @@ void testFunctionStarts() {
         "the starts are the __TEXT-relative offsets");
 }
 
+void testUnwindInfo() {
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3, 0xC3, 0xC3};
+  const std::vector<FunctionUnwind> functions = {{0, 4, 0, 4, false, {}, {}},
+                                                 {4, 8, 0, 4, false, {}, {}}};
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macX64(), text, {}, {{1, "write", true}}, {{"main", 0}}, functions);
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"uw.obj", object}}, options);
+
+  const MachSection section = findSection(image, "__unwind_info");
+  check(section.found, "the image carries __unwind_info");
+  if (!section.found) return;
+  const std::uint32_t base = section.offset;
+  check(read32(image, base + 0) == 1, "unwind_info version is 1");
+  check(read32(image, base + 8) == 0, "no common encodings");
+  check(read32(image, base + 16) == 0, "no personality routines");
+  check(read32(image, base + 24) == 2, "two index entries (page + sentinel)");
+  const std::uint32_t indexOffset = read32(image, base + 20);
+  const std::uint32_t pageOffset = read32(image, base + indexOffset + 4);
+  check(read32(image, base + indexOffset + 0) == 0, "the first page maps from address 0");
+  check(read32(image, base + indexOffset + 8) == 0, "no LSDA array");
+  check(read32(image, base + pageOffset) == 2, "the page is a regular second-level page");
+  const std::uint16_t entryPageOffset = static_cast<std::uint16_t>(
+      image[base + pageOffset + 4] | (image[base + pageOffset + 5] << 8));
+  const std::uint16_t entryCount = static_cast<std::uint16_t>(
+      image[base + pageOffset + 6] | (image[base + pageOffset + 7] << 8));
+  check(entryCount == 2, "two entries, one per function");
+  const MachSection textSection = findSection(image, "__text");
+  const std::uint32_t entry = base + pageOffset + entryPageOffset;
+  check(read32(image, entry) == textSection.offset, "entry 0 is the first function");
+  check(read32(image, entry + 4) == 0x01000000, "entry 0 is RBP_FRAME");
+  check(read32(image, entry + 8) == textSection.offset + 4, "entry 1 is the second function");
+  check(read32(image, entry + 12) == 0x01000000, "entry 1 is RBP_FRAME");
+  const std::uint32_t sentinel = read32(image, base + indexOffset + 12);
+  check(sentinel == textSection.offset + 8, "the sentinel is one past the last function");
+  check(read32(image, base + indexOffset + 16) == 0, "the sentinel has no page");
+}
+
 int main() {
   testHello();
   testDataImport();
   testRelocatable();
   testContainerStructure();
   testFunctionStarts();
+  testUnwindInfo();
   testSha256();
   testCodeSignature();
   return failures == 0 ? 0 : 1;

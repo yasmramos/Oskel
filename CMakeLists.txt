@@ -2188,6 +2188,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
+    # exactly once goes to the function's entry instead of `oskel_call`; the
+    # fixture pins the cases that must keep the generic path (a reassigned
+    # global, a function held in a local) against the VM.
+    add_test(NAME oskel.build_binary_direct_call
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_direct_call"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_direct_call.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The application stdlib modules -- hashing, UUIDs, URLs, network
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must
@@ -3132,6 +3143,28 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # The errors `pcall` can observe are assembled at run time, so they carry
+    # the same type, index, length and field name as the VM.
+    add_test(NAME oskel.build_wasm_errors
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_errors"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_errors.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_errors_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_errors_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_errors.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `memSize()` is a host import: the Node runner reports the machine's total
     # physical memory, while WASI has no such query and reports 0.
     add_test(NAME oskel.build_wasm_memsize
@@ -3756,6 +3789,7 @@ if(BUILD_TESTING)
       oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
+      oskel.build_wasm_errors oskel.build_wasm_errors_wasi
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
       oskel.build_wasm_args oskel.build_wasm_input
       oskel.build_wasm_args_wasi oskel.build_wasm_input_wasi
@@ -4092,5 +4126,17 @@ if(BUILD_TESTING)
   # stress job.
   set_tests_properties(oskel.11_cycles oskel.47_deep_container_teardown
     PROPERTIES LABELS "gc-stress-slow")
+
+  # The AOT parity run of the same two fixtures is quadratic for the same
+  # reason: `build_binary.cmake` executes the script in the VM first, to capture
+  # the output the native image must reproduce. Only the VM variants carried the
+  # label, so the stress job timed out on the `47` build at 1500 s. They exist
+  # only where the AOT backend does, hence the guard.
+  foreach(gc_stress_slow_fixture IN ITEMS 11_cycles 47_deep_container_teardown)
+    if(TEST "oskel.build_binary_${gc_stress_slow_fixture}")
+      set_tests_properties("oskel.build_binary_${gc_stress_slow_fixture}"
+        PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
 
 endif()

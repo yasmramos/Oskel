@@ -321,7 +321,15 @@ it as a caveat:
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
   call, and an odd number of saved registers otherwise crashes under `cl` and
-  kernel32.
+  kernel32. The same rule sizes every fixed frame, from the other side: a
+  helper whose prologue is `push rbp; mov rbp, rsp` plus an even number of
+  `push`es is 16-byte aligned, so its `sub rsp, N` must be a multiple of 16 or
+  every call it makes is off by 8 and the callee's `movaps` faults. `$wait`
+  shipped with `kFrameBytes = 536` and `sbAppendEscaped` with 40; both printed
+  their message and then died inside kernel32 on Windows -- an access violation
+  and exit 1 where a runtime error must exit 70. The `$wait` descriptor path is
+  the one frame that allocates and then fails; the Windows wait binding now
+  makes it succeed, so no fixture reaches that refusal there any more.
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`
@@ -1141,6 +1149,13 @@ corpus are clean.
   tried call unwinds; `exit()` still leaves the process. The error message is
   written by the host into a string header in the message buffer, not as raw
   bytes: the error value stores the header address.
+- The errors `pcall` can observe are built at run time from `concat`, `fmtInt`
+  and `typeName`, not stored as fixed sentences: a math argument of the wrong
+  type names the builtin and the actual type, an array index error carries the
+  index and length, and an unknown class field carries the class and field
+  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
+  Node and WASI hosts. Do not replace one with a static blob; the shorter
+  sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.

@@ -237,16 +237,17 @@ a section is a closed item.
       `hosts/wasm/wasi.mjs` maps the streams and clocks onto
       `wasi_snapshot_preview1`. `oskel.build_wasm_wasi_host` and
       `oskel.build_wasm_pcall_wasi` run the same fixtures through the adapter.
-    - `pcall` makes the shorter WASM runtime messages observable. A math
-      argument of the wrong type reports `unsupported operand types for`
-      instead of the VM's `sin() expects a number argument, got 'string'`, and
-      an out-of-range array index omits the index and length. The fixtures
-      assert `.ok` or the messages that already match; per-message parity is
-      open. An unknown class field is the same shape: the module still reports
-      the fixed `class instance has no such field` where the VM (and, since the
-      parity sweep, the AOT backend) words `class '<Type>' has no field
-      '<name>'`; the WASM backend has no run-time message builder yet, so the
-      fix is the builder, not one more blob.
+    - `pcall` makes the WASM runtime messages observable. The three families
+      that used to be shorter now match the VM: a math argument of the wrong
+      type reports `sin() expects a number argument, got 'string'` (and the
+      same shape for `floor`, `ceil`, `round`, `sqrt`, `pow`, `cos`, `tan`,
+      `log` and `exp`), an out-of-range array index reports
+      `array index <index> out of range (length <length>)`, and an unknown
+      class field reports `class '<Type>' has no field '<name>'`. The messages
+      are built at run time from `concat`, `fmtInt` and `typeName`, and
+      `tests/native_build_wasm_errors.oskl` pins them on the Node and WASI
+      hosts. A message that still uses a fixed sentence is the remaining
+      per-message parity gap.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -270,6 +271,7 @@ a section is a closed item.
     `tests/native_build_wasm_range_methods.oskl`,
     `tests/native_build_wasm_pointers.oskl`,
     `tests/native_build_wasm_math_builtins.oskl`,
+    `tests/native_build_wasm_errors.oskl`,
     `tests/native_build_wasm_pcall.oskl` and
     `tests/native_build_double_format.oskl` pin the supported surface against
     the VM byte for byte.
@@ -584,6 +586,23 @@ a section is a closed item.
     name the register the very next instruction was about to overwrite, which
     squared the counter instead of the product and hung the nested loop.
 
+    The call path is the other half of the gap, and it is now measured: 20M
+    calls to a function whose body is `return n;` cost 262 ms, and the same
+    loop without the call costs 6 ms, so a call is ~13 ns -- ~40 cycles for a
+    body that is four bytecode instructions. The cost is fixed, not
+    proportional to the body. Two of its pieces are gone: `oskel_call`
+    dispatched every call through a runtime function that checked the callee's
+    tag and reordered four registers, and a call through a global the chunk
+    assigns exactly once now goes straight to the entry (`fib` 29 -> 26 ms,
+    the 20M-call loop 262 -> 234 ms, PHASE 14.4). The rest is the boxed frame:
+    the arguments land in a 16-byte slot window, the callee copies each one
+    into its own register file, and the result comes back through two more
+    slots. Removing it needs the unboxed prologue of (b) -- parameters and the
+    return in machine registers, and a body that keeps `int` locals there --
+    which is the same whole-body allocation item (a) names, applied to a
+    function instead of a loop. Until then a call stays ~11 ns whatever the
+    body does, which is why `fib` (2.69M calls) sits at 26 ms against C's 5.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -611,18 +630,6 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-44. **[P1]** A Windows freestanding image that raises a runtime error from inside
-    an async step exits with an access violation (`0xC0000005`) instead of the
-    documented 70, *after* printing the message with its source position.
-    `tests/73_async_event_loop.oskl` used to reach it through `awaitReady` on a
-    file handle: the Windows AOT runtime bound `$wait` to the timer only and
-    reported "waiting on file descriptors is not supported on this target", so
-    the fail path ran under the `oskel_call` callback frame. The descriptor
-    binding (item 32) removes that reproducer, but the crash path itself is
-    still unverified: every other runtime-error fixture exits 70 on that
-    target, and the reproduction needs a Windows runner (the development
-    container has no Wine). The Windows job of PR #583 is the original
-    evidence (`oskel.build_binary_73_async_event_loop`, run 46931540499).
 45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
@@ -881,8 +888,9 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); still pending are aspect-ratio image fitting and a
-   dirty-region redraw. See `docs/sdl.md` and `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
+   and a dirty-region redraw is still pending. See `docs/sdl.md` and
+   `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
@@ -987,6 +995,16 @@ git history. Item numbers are stable and never reused.
   reload it, convert to truthiness -- so each iteration is a chain of
   store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
   register. (open: register allocation for hot loops).
+- #44 — A Windows freestanding image that raised a runtime error from inside an
+  async step exited with an access violation (`0xC0000005`) instead of 70. The
+  `$wait` builtin's descriptor frame was 536 bytes (8 mod 16), so its calls ran
+  misaligned for the Win64 ABI and the fail sink's `ExitProcess` faulted inside
+  kernel32; the frame is 528 bytes and `sbAppendEscaped` is 48. The reproducer
+  was `awaitReady` on a file handle, which the Windows prelude refused; the
+  Windows descriptor binding (item 32) now waits on kernel handles, so
+  `tests/73_async_event_loop.oskl` passes there and is registered in
+  `oskel_aot_parity_fixtures`. Bare metal still has no descriptor source;
+  item 32 tracks that capability gap. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
