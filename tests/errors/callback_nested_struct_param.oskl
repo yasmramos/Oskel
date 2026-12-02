@@ -1,0 +1,22 @@
+// A callback struct parameter is one level of scalar fields. The compiler's
+// struct layout cannot express a nested field, so it rejects the declaration
+// instead of marshalling it wrongly.
+struct Inner {
+  value: int32;
+}
+
+struct Outer {
+  inner: Inner;
+  x: int32;
+}
+
+extern "C" {
+  fn call_struct(cb: fn(Outer): int32): int32;
+}
+
+fn take(p: Outer): int32 {
+  return p.x;
+}
+
+let r = call_struct(take);
+print(r);

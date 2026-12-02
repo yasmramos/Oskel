@@ -371,8 +371,20 @@ Value dispatch(void* address, ReturnClass rc, StructShape shape, const StructLay
 
 // Where one callback argument lives in the buffer the closure stub fills: a
 // GPR slot, an SSE slot, or the stack area after the 112-byte register block.
+// A struct contributes one slot per eightbyte, or a single slot for a class
+// MEMORY value (the whole struct at that offset).
 struct CallbackArgSlot {
   std::size_t offset = 0;
+};
+
+// One declared callback parameter, resolved to the shape the closure stub and
+// the body share. A scalar is one register/stack slot; a struct carries its
+// layout and the slots its eightbytes (or its whole MEMORY block) occupy.
+struct CallbackParam {
+  TypeSpec spec;
+  StructLayout layout;
+  std::vector<CallbackArgSlot> slots;
+  bool memory = false;
 };
 
 // The state behind one Oskel function passed to C as a callback. The closure
@@ -385,13 +397,12 @@ struct CallbackObj : RefCounted {
   Runtime* runtime = nullptr;
   Value function;
   std::string name;
-  std::vector<std::string> paramTypes;
+  std::vector<CallbackParam> params;
   std::string returnType;  // "void" for no result
   bool returnsStruct = false;
   bool memoryReturn = false;
   StructLayout returnLayout;
   StructShape returnShape = StructShape::None;
-  std::vector<CallbackArgSlot> argSlots;
   // Values whose bytes a callback returned to C through a `cstring`/`ptr`
   // return or a struct field. C may keep the pointer after the callback
   // returns, so the backing storage must outlive the invocation; the AOT
@@ -411,9 +422,27 @@ struct CallbackObj : RefCounted {
 };
 
 // Reads one callback argument from the buffer the closure stub filled and boxes
-// it as a Oskel value, using the declared width so a narrow C `int` is not read
-// as 64 bits.
-Value readCallbackArg(Runtime& rt, const std::string& typeName, const std::uint8_t* slot) {
+// it as a Oskel value. A scalar uses the declared width so a narrow C `int` is
+// not read as 64 bits; a struct gathers its eightbytes (or its whole MEMORY
+// block) into a byte buffer and rebuilds the map with `boxStructResult`, which
+// is the same path a struct returned by C takes.
+Value readCallbackArg(Runtime& rt, const CallbackParam& param, const std::uint8_t* args) {
+  if (param.spec.isStruct) {
+    const StructLayout& layout = param.layout;
+    std::vector<char> bytes(layout.size, 0);
+    if (param.memory) {
+      std::memcpy(bytes.data(), args + param.slots.front().offset, layout.size);
+    } else {
+      for (std::size_t e = 0; e < param.slots.size(); ++e) {
+        const std::size_t offset = 8 * e;
+        const std::size_t size = std::min<std::size_t>(8, layout.size - offset);
+        std::memcpy(bytes.data() + offset, args + param.slots[e].offset, size);
+      }
+    }
+    return boxStructResult(rt, layout, bytes.data());
+  }
+  const std::string& typeName = param.spec.scalarType;
+  const std::uint8_t* slot = args + param.slots.front().offset;
   if (typeName == "float") {
     float f = 0;
     std::memcpy(&f, slot, sizeof(f));
@@ -435,7 +464,7 @@ Value readCallbackArg(Runtime& rt, const std::string& typeName, const std::uint8
   ParamClass cls = ParamClass::Int;
   scalarFieldLayout(typeName, size, alignment, cls);
   std::memcpy(&raw, slot, size);
-  return wrapInteger(rt, typeName, raw);
+  return wrapInteger(rt, typeName.empty() ? "int32" : typeName, raw);
 }
 
 // Writes the Oskel callback's result into the raw return storage in the declared
@@ -531,10 +560,9 @@ extern "C" void oskelVmCallbackBody(void* context, std::uint8_t* args, std::uint
     return;
   }
   std::vector<Value> oskelArgs;
-  oskelArgs.reserve(callback->paramTypes.size());
-  for (std::size_t i = 0; i < callback->paramTypes.size(); ++i) {
-    oskelArgs.push_back(
-        readCallbackArg(*callback->runtime, callback->paramTypes[i], args + callback->argSlots[i].offset));
+  oskelArgs.reserve(callback->params.size());
+  for (const CallbackParam& param : callback->params) {
+    oskelArgs.push_back(readCallbackArg(*callback->runtime, param, args));
   }
   Value result;
   try {
@@ -599,7 +627,6 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
   callback->runtime = &rt;
   callback->function = function;
   callback->name = name;
-  callback->paramTypes = spec.callbackParams;
   callback->returnType = spec.callbackReturn.empty() ? "void" : spec.callbackReturn;
   callback->returnsStruct = spec.callbackReturnsStruct;
   if (callback->returnsStruct) {
@@ -615,13 +642,64 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
 
   // The System V argument assignment the closure stub and the body share. A
   // MEMORY struct return consumes rdi as the hidden sret pointer, so the first
-  // declared parameter starts in rsi.
+  // declared parameter starts in rsi. A struct parameter occupies one slot per
+  // eightbyte, or one whole block when it is class MEMORY or does not fit the
+  // remaining registers.
   std::size_t gpr = callback->memoryReturn ? 1 : 0;
   std::size_t sse = 0;
   std::size_t stack = 0;
-  for (const std::string& type : callback->paramTypes) {
+  const std::size_t paramCount =
+      spec.callbackParamSpecs.empty() ? spec.callbackParams.size() : spec.callbackParamSpecs.size();
+  callback->params.reserve(paramCount);
+  for (std::size_t i = 0; i < paramCount; ++i) {
+    CallbackParam param;
+    if (i < spec.callbackParamSpecs.size()) {
+      param.spec = spec.callbackParamSpecs[i];
+    } else {
+      param.spec.scalarType = spec.callbackParams[i];
+    }
+    if (param.spec.isStruct) {
+      std::string reason;
+      if (!buildStructLayout(param.spec.fields, param.layout, reason)) rt.fail(reason);
+      const StructLayout& layout = param.layout;
+      int needGpr = 0;
+      int needSse = 0;
+      for (int e = 0; e < layout.eightbyteCount; ++e) {
+        if (layout.eightbyte[e] == 'S')
+          ++needSse;
+        else
+          ++needGpr;
+      }
+      if (layout.isMemory || gpr + static_cast<std::size_t>(needGpr) > 6 ||
+          sse + static_cast<std::size_t>(needSse) > 8) {
+        param.memory = true;
+        stack = (stack + 7) / 8 * 8;
+        CallbackArgSlot slot;
+        slot.offset = 112 + stack;
+        param.slots.push_back(slot);
+        stack += (layout.size + 7) / 8 * 8;
+      } else {
+        for (int e = 0; e < layout.eightbyteCount; ++e) {
+          CallbackArgSlot slot;
+          if (layout.eightbyte[e] == 'S') {
+            slot.offset = 48 + 8 * sse;
+            ++sse;
+          } else {
+            slot.offset = 8 * gpr;
+            ++gpr;
+          }
+          param.slots.push_back(slot);
+        }
+      }
+      callback->params.push_back(std::move(param));
+      continue;
+    }
     ParamClass cls = ParamClass::Int;
-    classifyParam(type, cls);
+    if (!classifyParam(param.spec.scalarType, cls)) {
+      rt.fail("callback parameter type '" +
+              (param.spec.scalarType.empty() ? "unannotated" : param.spec.scalarType) +
+              "' cannot cross the C boundary");
+    }
     CallbackArgSlot slot;
     const bool floating = cls == ParamClass::Float || cls == ParamClass::Double;
     if (floating) {
@@ -641,7 +719,8 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
         stack += 8;
       }
     }
-    callback->argSlots.push_back(slot);
+    param.slots.push_back(slot);
+    callback->params.push_back(std::move(param));
   }
   callback->gprCount = static_cast<std::uint32_t>(gpr);
   callback->sseCount = static_cast<std::uint32_t>(sse);

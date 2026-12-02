@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Pointer builtins in the AOT backend (BACKLOG §6 item 25).
 //
 // `ptr`/`cstring` are opaque handles (PHASE 6.6). The VM keeps them in a

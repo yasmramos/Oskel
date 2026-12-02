@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.csv: RFC 4180 parsing, serialization and the header/map helpers.
 //
 // The module is pure Oskel over the portable primitive surface, so every

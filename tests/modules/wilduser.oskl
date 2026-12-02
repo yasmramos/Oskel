@@ -1,10 +1,9 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: a module that wildcard-imports another module. `helper` is
 // visible to this module's own functions but must not leak into the importing
 // program (docs/language.md §18.2).
 
 import modules.helper.*;
 
-fn viaWild() {
+fn viaWild(): int {
   return helper();
 }

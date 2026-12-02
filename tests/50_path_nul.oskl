@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A filesystem path reaches the OS as a NUL-terminated C string, so a string
 // with an embedded NUL would silently truncate: `readFile("a\0b")` would open
 // `a` instead of failing. The file builtins now reject such a path.

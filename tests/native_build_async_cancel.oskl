@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.5b: cancellation and the cooperative timer, VM/AOT/WASM parity.
 //
 // Everything here is ordinary Oskel over the scheduler prelude, so the three

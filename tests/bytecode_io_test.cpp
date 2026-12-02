@@ -261,6 +261,17 @@ void testVariadicFfiNeedsVariadicCapability() {
         "a C variadic must require the variadic capability");
 }
 
+void testCallbackStructParamRoundTrip() {
+  const Bytecode chunk = compileToChunk(
+      "struct Point { x: int32; y: int32; }\n"
+      "extern \"C\" { fn apply(cb: fn(Point): int32): int32; }\n",
+      "callback_struct.oskl");
+  const ffi::AbiCapabilities needs = requiredAbiCapabilities(chunk);
+  check(needs.callbacks, "a callback parameter must require callbacks");
+  check(needs.structByValue, "a struct callback parameter must require structByValue");
+  checkSameChunk(chunk, roundTrip(chunk), "callback struct parameter");
+}
+
 void testAbiSatisfiesIsMonotonic() {
   ffi::AbiCapabilities nothing;
   nothing.structByValue = false;
@@ -556,6 +567,7 @@ int main() {
   testNoFfiNeedsNoCapability();
   testStructFfiNeedsStructCapability();
   testVariadicFfiNeedsVariadicCapability();
+  testCallbackStructParamRoundTrip();
   testAbiSatisfiesIsMonotonic();
   testTargetCapabilitiesMatchBackends();
   testRejectsBadMagic();

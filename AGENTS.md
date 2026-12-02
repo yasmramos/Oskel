@@ -69,6 +69,17 @@ it as a caveat:
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
+- The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
+  weilnetz's **date-stamped snapshots**, not releases: the pinned `2026.8.11`
+  reports `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the
+  `2026.12.1` snapshot that followed it never returns from `isa-debug-exit`, so
+  `bare_metal_test` hung until the CTest timeout and turned every Windows job
+  red for a reason outside the tree. The same image boots in ~10 s with the
+  macOS runners' 11.1.0 release. The step pins `--version=2026.8.11` and prints
+  the version it installed, so a failure names the emulator; unpin for a
+  **release**, not for a newer snapshot. `bare_metal_test` also carries its own
+  `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
+  the whole job.
 
 ## Build and tests
 
@@ -76,6 +87,16 @@ it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- An example is a **program, not a snippet**: `examples.<name>` runs it on the VM
+  and `oskel.build_examples` builds it for the native target, so an example that
+  the AOT backend rejects (a closure reading a local declared later resolves to a
+  never-assigned global, which `oskel build` refuses) fails the suite. It does
+  not *run* the images -- several examples are interactive -- so the VM output is
+  the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
+  terminal through `extern "C"`, so it is a hosted-only program. On Windows the
+  guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
+  command line, PHASE 10.3b) instead of skipping it, and fails once the argument
+  vector lands, so the exception cannot outlive the gap.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
@@ -657,8 +678,13 @@ it as a caveat:
   backend both keep a callback alive past the extern call now: `Runtime`
   retains the `CallbackObj` and the CLI's `VM` is process-lifetime, because an
   `atexit` handler runs after the chunk returns (BACKLOG §6 item 27). A struct
-  passed to a callback is rejected by both engines with a dedicated message, a
-  shared limitation rather than a divergence. The stub page is
+  parameter is supported too (PHASE 7f.13): a register-class struct is rebuilt
+  from its eightbytes in the C register file and a class-MEMORY struct from the
+  incoming stack area, then boxed into the same map shape a struct return uses.
+  The VM callback stub copies the stack argument area by its address
+  (`lea rsi, [rbp+16]`), not by loading the first eightbyte as a pointer; that
+  load crashed on a MEMORY struct whose first field was a small integer. The
+  callback stub page is
   process-lifetime: C may store the pointer (a stored callback, including an
   `atexit` handler), so freeing it when the extern call returns would break
   that contract; BACKLOG §6 item 29 tracks a pool or an explicit release
@@ -670,9 +696,13 @@ it as a caveat:
   invocation. Tests: `tests/native_build_extern_callback.oskl` (`qsort`, VM
   parity), `tests/native_build_extern_callback_struct.oskl` (register and
   MEMORY returns, VM parity through the preloaded helper),
+  `tests/native_build_extern_callback_struct_param.oskl` (register, SSE,
+  MEMORY and `cstring` struct parameters, VM parity through the preloaded
+  helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns}.oskl`
   (`tests/hosted/*_helper.c`; stored, exit and struct also compare the VM) and
-  `tests/errors/callback_struct_param.oskl`.
+  `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
+  rejected with the layout message).
 - An `extern "C"` return class has a *box* per class, and adding one means
   adding its box: the thunk calls a helper that turns the raw register contents
   into an `AotValue`. `cstring` had one (`emitCStringBox`) and `ptr` did not, so
@@ -991,8 +1021,13 @@ corpus are clean.
   ordinary `ADDR64` relocations. The `.CRT$XL*` callback sections are
   concatenated in name order into the `.rdata` and bounded by the
   linker-defined `__xl_a`/`__xl_z`, so a `_tls_used`'s AddressOfCallBacks
-  resolves; emitting the AOT's own `.pdata`/`.xdata` is still future container
-  work.
+  resolves. The AOT image itself carries a `.pdata`/`.xdata`:
+  `LoweredChunk::functions` records each lowered function's `.text` range,
+  frame size and prologue size, and `buildStaticPe` writes the
+  `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
+  the optional header's exception directory (index 3) at it. The `main`
+  wrapper is recorded too (its prologue has no `sub rsp`); the runtime helpers
+  are not yet.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
@@ -1026,8 +1061,12 @@ corpus are clean.
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.pcall(...) -> i32` and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports
-  `_start`, `memory`, `__oskel_invoke` and `__oskel_alloc`.
+  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and
+  `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
+  `__oskel_invoke` and `__oskel_alloc`. `input` and `args` allocate their
+  string blocks through `__oskel_alloc`; 0 from `input` is end of input, which
+  the runtime maps to `nil`, while an empty line is `""`.
   `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
   Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
   `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
@@ -1365,7 +1404,9 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 3 because it carries the bodies (version 2 added `sourcePath`). `oskelc -c` writes them
+- `.oskc` is version 5: version 4 added the proto parameter/return types and
+  version 5 the resolved callback parameter shapes; version 3 carries the
+  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1747,6 +1788,10 @@ corpus are clean.
   `--target llp64` implies `win64`. The destination is asked through
   `ffi::capabilitiesForAbi`, never through the host that runs the tool, so a
   module generated on Linux for Windows does not emit a struct Windows rejects.
+  A callback may take or return a struct by value now (PHASE 7f.13): the
+  generated signature carries the struct name and its resolved fields, so the
+  compiler validates the layout instead of the tool skipping the declaration.
+  A nested struct is still skipped, because the engine cannot lay it out.
   Its stdout is byte for byte the same module as its `-o` file, so it is set to
   binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
   stdout would turn every `\n` into `\r\n` and the piped module would differ

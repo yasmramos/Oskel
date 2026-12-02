@@ -169,7 +169,10 @@ struct Base {
   // `fn(P...): R`. `callbackParams`/`callbackReturn` hold the Oskel FFI names.
   bool isCallback = false;
   std::vector<std::string> callbackParams;
+  std::vector<ffi::TypeSpec> callbackParamSpecs;
   std::string callbackReturn;  // "void" for a callback that returns nothing
+  bool callbackReturnsStruct = false;
+  std::vector<ffi::FfiField> callbackReturnFields;
 
   // A struct by value: the name the Oskel `struct` declaration gets, and its
   // fields. `oskel` carries that name, so a parameter/return spells it like any
@@ -191,7 +194,10 @@ ffi::TypeSpec specOf(const Base& base, const char* fallback) {
   if (base.isCallback) {
     spec.isCallback = true;
     spec.callbackParams = base.callbackParams;
+    spec.callbackParamSpecs = base.callbackParamSpecs;
     spec.callbackReturn = base.callbackReturn;
+    spec.callbackReturnsStruct = base.callbackReturnsStruct;
+    spec.callbackReturnFields = base.callbackReturnFields;
     return spec;
   }
   if (base.kind == Base::Kind::Struct) {
@@ -1256,8 +1262,14 @@ class Bindgen {
     } else if (returnBase.kind == Base::Kind::Void) {
       cb.callbackReturn = "void";
     } else if (returnBase.kind == Base::Kind::Struct) {
-      cb.ok = false;
-      cb.reason = "a callback returning a struct by value is not generated yet";
+      if (returnBase.anonymousStruct) {
+        cb.ok = false;
+        cb.reason = "an anonymous 'struct' has no name to spell in a signature";
+      } else {
+        cb.callbackReturn = returnBase.oskel;
+        cb.callbackReturnsStruct = true;
+        cb.callbackReturnFields = returnBase.fields;
+      }
     } else {
       cb.callbackReturn = returnBase.oskel.empty() ? "int32" : returnBase.oskel;
     }
@@ -1297,13 +1309,20 @@ class Bindgen {
           p.oskel = "ptr";
         }
         if (check(TokKind::Ident)) advance();  // an optional parameter name
+        if (p.anonymousStruct && cb.ok) {
+          cb.ok = false;
+          cb.reason = "an anonymous 'struct' has no name to spell in a signature";
+        }
         if (!p.ok && cb.ok) {
           cb.ok = false;
           cb.reason = p.reason.empty()
                           ? std::string("a callback parameter type is not expressible in the FFI vocabulary")
                           : p.reason;
         }
-        if (cb.ok) cb.callbackParams.push_back(p.oskel.empty() ? "int32" : p.oskel);
+        if (cb.ok) {
+          cb.callbackParams.push_back(p.oskel.empty() ? "int32" : p.oskel);
+          cb.callbackParamSpecs.push_back(specOf(p, "int32"));
+        }
         if (!matchPunct(",")) break;
       }
     }

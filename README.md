@@ -64,7 +64,8 @@ for language in languages {
 - **WebAssembly target (experimental)**: `oskel build --target
   wasm32-freestanding-wasm` emits a `.wasm` module that runs in a browser, an
   edge runtime or Node. The module imports the `oskel` host namespace
-  (`write`, `exit`, `fail`, `time`, `clock`, `pcall` and the transcendentals);
+  (`write`, `exit`, `fail`, `time`, `clock`, `input`, `argc`, `arg`, `pcall`
+  and the transcendentals);
   see [WebAssembly](#webassembly-experimental).
 - Diagnostics with file, line, column, code snippet and stack trace.
 
@@ -577,6 +578,9 @@ The module imports one host namespace, `oskel`:
 (import "oskel" "fail"  (func (param i32 i32)))                   ;; runtime error
 (import "oskel" "time"  (func (result i64)))                      ;; epoch second
 (import "oskel" "clock" (func (result f64)))                      ;; monotonic second
+(import "oskel" "input" (func (param i32 i32) (result i32)))     ;; prompt, line
+(import "oskel" "argc"  (func (result i32)))                     ;; argument count
+(import "oskel" "arg"   (func (param i32) (result i32)))         ;; argument string
 (import "oskel" "pcall" (func (param i32 i32 i32 i32 i32 i32) (result i32)))
 (import "oskel" "pow"   (func (param f64 f64) (result f64)))
 ;; sin, cos, tan, log and exp have the same (f64) -> f64 shape.
@@ -593,9 +597,12 @@ node tests/run_wasm.cjs hello.wasm
 
 `hosts/wasm/browser.html` runs the same module in a browser, and
 `hosts/wasm/wasi.mjs` implements the streams and clocks through
-`wasi_snapshot_preview1`. `pcall` is a host trampoline: the host calls the
-exported `__oskel_invoke` inside a `try`, and `fail` throws the runtime error
-back to it, so only the tried call unwinds.
+`wasi_snapshot_preview1`. `input` and `args` are host imports too: the host
+returns a string block allocated through `__oskel_alloc`, and `readLine`
+reports end of input as `nil`; the WASI adapter reads stdin with `fd_read`.
+`pcall` is a host trampoline: the host calls the exported `__oskel_invoke`
+inside a `try`, and `fail` throws the runtime error back to it, so only the
+tried call unwinds.
 
 The value model is the AOT one — a `(tag, payload)` pair of `i64` per register —
 so tags, string layout, closure layout and the semantics of every operator

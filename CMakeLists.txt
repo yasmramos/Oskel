@@ -674,6 +674,10 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(bytecode_io_test)
   oskel_add_cpp_test(freestanding_test)
   oskel_add_cpp_test(bare_metal_test)
+  # The boot cases finish in 6-11 s on every runner. A hung emulator used to
+  # burn the 1500 s default and turn one QEMU regression into a 25-minute job,
+  # so the test carries its own ceiling.
+  set_tests_properties(bare_metal_test PROPERTIES TIMEOUT 300)
 
   # `lookupSymbol` must find a DLL loaded after startup on Windows and a symbol
   # the executable itself defines on POSIX. The Windows path loads the DLL CMake
@@ -1125,6 +1129,37 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # Every example must also compile for the native target, not only run on the
+    # VM: `examples.<name>` runs the interpreter, so an example that relies on a
+    # construct the AOT backend rejects shipped unnoticed (`full.oskl` read a
+    # never-assigned global from a closure). `tui_editor.oskl` is excluded: it
+    # reads the terminal through `extern "C"`, so it is a hosted-only program and
+    # its VM test is the only portable coverage.
+    #
+    # `full.oskl` calls `args()`, which the freestanding Windows image cannot back
+    # -- it has no command line (PHASE 10.3b) -- so there the guard pins the
+    # documented refusal instead of building it, and fails once the argument
+    # vector lands so the exception cannot outlive the gap.
+    file(GLOB oskel_aot_examples CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.oskl")
+    list(FILTER oskel_aot_examples EXCLUDE REGEX "tui_editor[.]oskl$")
+    if(WIN32)
+      add_test(NAME oskel.build_examples
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+          "-DOSKEL_ARGV_EXAMPLES=full"
+          "-DOSKEL_EXPECT_NO_ARGV=ON"
+          "-DOSKEL_NO_ARGV_MESSAGE=args[(][)] needs a process argument vector"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
+    else()
+      add_test(NAME oskel.build_examples
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
+    endif()
 
     # `std.test` is ordinary Oskel, so the framework itself must compile and
     # agree with the VM. The fixture covers suites, hooks, `pcall`-based
@@ -1852,13 +1887,25 @@ if(BUILD_TESTING)
           "-DOSKEL_EXPECTED_OUTPUT=callback struct return ok"
           "-DOSKEL_VM_PRELOAD=ON"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
-      add_test(NAME oskel.build_hosted_callback_struct_param_error
+      # A callback may take a struct by value (PHASE 7f.13): the register class
+      # (8- and 16-byte structs, INTEGER/SSE eightbytes, a `cstring` field) and
+      # class MEMORY on the incoming stack. The VM runs the same helper preloaded.
+      add_test(NAME oskel.build_hosted_extern_callback_struct_param
         COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_hosted_callback_struct_param_error"
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_callback_struct_param"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/callback_struct_param.oskl"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_struct_param.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/callback_struct_param_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=callback struct param ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      add_test(NAME oskel.build_hosted_callback_nested_struct_param_error
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_callback_nested_struct_param_error"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/callback_nested_struct_param.oskl"
           "-DOSKEL_BUILD_MODE=hosted"
-          "-DEXPECTED_MESSAGE=callback parameter type 'Point' cannot cross the C boundary"
+          "-DEXPECTED_MESSAGE=field 'inner' has type 'Inner', which cannot cross the C boundary"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
       # A C variadic is walked at run time by the thunk (PHASE 7f.5): the tail
       # continues the GPR/SSE allocation after the fixed prefix, spills to the
@@ -2761,7 +2808,7 @@ if(BUILD_TESTING)
           "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_expected.txt"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
 
-      # The same fixture through `.oskc` (version 3 carries the bodies): write
+      # The same fixture through `.oskc` (the current version carries the bodies): write
       # the image, build from it, and run it against the same golden output.
       add_test(NAME oskel.build_asm_oskc
         COMMAND ${CMAKE_COMMAND}
@@ -2905,6 +2952,54 @@ if(BUILD_TESTING)
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # `input` and `args` are host imports: the runner feeds the same argument
+    # vector and stdin to the VM and the module.
+    add_test(NAME oskel.build_wasm_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_args"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_args.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_ARGS=one;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_input.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_input.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The same two modules through the WASI adapter: `args` comes from the
+    # adapter's argument vector and `input` reads `wasi_snapshot_preview1` fd 0.
+    add_test(NAME oskel.build_wasm_args_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_args_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_args.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_ARGS=one;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_input_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_input_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_input.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_input.txt"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # `pcall` catches a runtime error through the host's `oskel.fail` import.
@@ -3437,6 +3532,8 @@ if(BUILD_TESTING)
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
+      oskel.build_wasm_args oskel.build_wasm_input
+      oskel.build_wasm_args_wasi oskel.build_wasm_input_wasi
       oskel.build_wasm_wasi_host oskel.build_wasm_pcall_wasi
       PROPERTIES TIMEOUT 120)
   endif()
@@ -3451,6 +3548,11 @@ if(BUILD_TESTING)
     # registered above with its own runner, and skipped when the build has no
     # SDL3.
     if(name STREQUAL "sdl_bindings")
+      continue()
+    endif()
+    # `native_build_wasm_input` reads stdin; the plain VM runner has no input
+    # file, so the WASM harness runs both engines with `WASM_STDIN` instead.
+    if(name STREQUAL "native_build_wasm_input")
       continue()
     endif()
     # `std.sqlite` needs SQLite3 linked into the development engine; a build
@@ -3572,7 +3674,8 @@ if(BUILD_TESTING)
        name STREQUAL "native_build_extern_callback_wx" OR
        name STREQUAL "native_build_extern_callback_many_args" OR
        name STREQUAL "native_build_extern_callback_returns" OR
-       name STREQUAL "native_build_extern_callback_struct")
+       name STREQUAL "native_build_extern_callback_struct" OR
+       name STREQUAL "native_build_extern_callback_struct_param")
       continue()
     endif()
     # The qsort callback fixture needs the x86-64 closure stub in the
@@ -3700,9 +3803,9 @@ if(BUILD_TESTING)
       continue()
     endif()
     # This one is a `oskel build --mode hosted` rejection input, not a VM
-    # script: the struct-param declaration does not compile. Its coverage is
-    # `oskel.build_hosted_callback_struct_param_error`.
-    if(name STREQUAL "callback_struct_param")
+    # script: the nested-struct parameter declaration does not compile. Its
+    # coverage is `oskel.build_hosted_callback_nested_struct_param_error`.
+    if(name STREQUAL "callback_nested_struct_param")
       continue()
     endif()
     # The limit fixture opens a real loopback socket through `std.internal.net`,

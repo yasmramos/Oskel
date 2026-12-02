@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The explicit runner in `std.test`: registration, nested suites, hooks and
 // assertions. A file without `@Test` is a normal program, so `oskelp test`
 // runs it whole and the framework owns the per-case report.

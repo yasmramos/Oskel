@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.decimal: arbitrary-precision decimal arithmetic, Java BigDecimal style.
 //
 // The module is pure Oskel over arrays, strings, loops and closures, so every

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5 §18: Java-style imports, module resolution and conflict detection.
 //
 // Fixtures live in tests/modules/ and resolve relative to this file's

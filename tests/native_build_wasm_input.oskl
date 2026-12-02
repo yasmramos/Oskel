@@ -1,0 +1,6 @@
+// PHASE 9.8: `input()` is a host import in the WebAssembly backend. The host
+// writes the prompt and returns the next line; end of input is nil, exactly as
+// in the VM, while an empty line is an empty string.
+print("first =", input("name? "));
+print("second =", input());
+print("eof =", input());

@@ -17,7 +17,8 @@
 //   - .text (machine code)
 //
 // This is a minimal PE generator: it has no relocations, resources or TLS. It
-// is *not* position independent, so the COFF header carries
+// carries the `.pdata`/`.xdata` exception tables when the chunk records its
+// functions. It is *not* position independent, so the COFF header carries
 // IMAGE_FILE_RELOCS_STRIPPED and the loader maps the image at its preferred
 // base. The import table is the only dynamic dependency: the prelude reaches
 // the Windows API (WriteFile, GetStdHandle, ExitProcess, VirtualAlloc) through
@@ -81,7 +82,19 @@ constexpr std::uint64_t kPeImageBase = 0x140000000;
 constexpr std::uint64_t kPeStackReserve = 8ull * 1024 * 1024;
 constexpr std::uint64_t kPeStackCommit = 0x1000;
 
-std::vector<std::uint8_t> buildStaticPe(const Target& target,
-                                        const std::vector<std::uint8_t>& text,
+// One lowered function's prologue, for the `.pdata`/`.xdata` exception tables.
+// `start`/`end` are `.text` offsets (end exclusive), `frameSize` is the stack
+// the prologue allocates and `prologueSize` its byte length; `root` selects the
+// chunk's six-register prologue instead of a function's one-register prologue.
+struct FunctionUnwind {
+  std::uint64_t start = 0;
+  std::uint64_t end = 0;
+  std::uint32_t frameSize = 0;
+  std::uint8_t prologueSize = 0;
+  bool root = false;
+};
+
+std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,
                                         const std::vector<std::uint8_t>& rdata,
-                                        std::uint64_t entryOffset);
+                                        std::uint64_t entryOffset,
+                                        const std::vector<FunctionUnwind>& functions = {});
