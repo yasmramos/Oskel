@@ -511,13 +511,13 @@ a section is a closed item.
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- 42 of the 49
-    `std` modules carry one, and 267 of the 583 `.oskl` files in the repo (the
-    legacy corpus, whose suites also compile loose through
-    `compileLoose`/`setStrictTypes(false)`); (b) the same rule for
-    *locals*, which needs the scope-aware slot table of item 42 first; (c) a
-    mode that also rejects an implicit `any` where the checker can prove a
-    narrower type (the "no silent dynamic" half); (d) decide whether `any`
+    count what is left. Still open: (a) remove the last markers -- 21 of the 50
+    `std` modules carry one (29 are typed), and 281 of the 587 `.oskl` files in
+    the repo, the other 260 of them in the legacy corpus, whose suites also
+    compile loose through `compileLoose`/`setStrictTypes(false)`; (b) the same
+    rule for *locals*, which needs the scope-aware slot table of item 42 first;
+    (c) a mode that also rejects an implicit `any` where the checker can prove
+    a narrower type (the "no silent dynamic" half); (d) decide whether `any`
     keeps its current unchecked behaviour or gains a checked downcast at the
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
