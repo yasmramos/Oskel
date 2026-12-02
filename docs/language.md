@@ -1660,16 +1660,16 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 reports whether it became ready; `-1` waits without a bound. `f` is a file
 handle or a raw POSIX descriptor (an `int`), so a socket from
 `std.internal.net` can use the same hook. A regular file is always readable, so
-it returns at once. The wait is bounded by the resolution of `clock()`, which is
-the platform's: Windows counts milliseconds with a tick coarser than a
-millisecond, so a sub-tick sleep rounds up to the next tick and two short
-deadlines inside one tick may wake in either order.
+it returns at once. The wait is bounded by the platform's timer resolution, so
+a very short sleep may round up to the next tick and two short deadlines inside
+one tick may wake in either order.
 
-A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
-spin on their monotonic clock for the timer and report a descriptor set as a
-runtime error, and a WebAssembly module has neither a host sleep nor
-descriptors, so it keeps the prelude's `clock()` loop -- `docs/BACKLOG.md` §6
-item 32 tracks the per-target bindings.
+A freestanding or hosted Linux image parks in `poll(2)`. A Windows image waits
+on kernel handles with `WaitForMultipleObjects` and parks its timer in `Sleep`.
+Bare metal has no descriptor source, so it spins on its monotonic clock for the
+timer and reports a descriptor set as a runtime error. A WebAssembly module
+parks its timer in the host's `oskel.sleep` import and reports a descriptor set
+as unsupported -- `docs/BACKLOG.md` §6 item 32 tracks the remaining bindings.
 
 ```oskel
 async fn ticker(): void {

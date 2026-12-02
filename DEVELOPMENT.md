@@ -2796,9 +2796,10 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   descriptor set is the timer -- and answers a bool, so the AOT backend never
   allocates a result array inside a park. The host hook is
   `Platform::waitReadable` in the VM and `entry.wait` in the generated image:
-  `poll(2)` on Linux in both modes, a monotonic spin for the timer on Windows
-  and bare metal (a descriptor set is a dedicated runtime error there), and
-  `false` on WASM, where the prelude's `clock()` loop keeps its old shape. The
+  `poll(2)` on Linux in both modes, `WaitForMultipleObjects` for descriptors and
+  `Sleep` for the timer on Windows, a monotonic spin on bare metal (a
+  descriptor set is a dedicated runtime error there), and the host's
+  `oskel.sleep` on WASM (a descriptor set fails cleanly there). The
   step count (`__oskel_async_steps`) is the observable proof that the loop
   parked: `tests/73_async_event_loop.oskl` bounds it, and
   `tests/native_build_async_event_loop.oskl` runs the same scheduler under
@@ -2814,8 +2815,8 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `error` is `"timeout"` or `"closed"`, and `recvExact` keeps a partial read
   when a later wait fails. `tests/72_net_async.oskl` covers the timeout, a reply
   written in two pieces and EOF, on the VM and as a hosted AOT binary. The
-  Windows, bare-metal and WebAssembly descriptor bindings remain open
-  (BACKLOG §6 item 32).
+  bare-metal and WebAssembly descriptor bindings remain open (BACKLOG §6 item
+  32); Windows waits on kernel handles in both link modes.
 - **Opaque at compile time (11.2.1) and at run time (11.2.5).** The compiler
   rejects indexing, slicing, iteration and member access (read or write) on a
   `Future`-typed value, so the `$state`/`$value`/`$error` protocol is not
@@ -2893,8 +2894,8 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   all three engines, and the ordinary `state`/`value`/`error` members are absent
   (the scheduler methods `cancel`, `then` and `catch` are the members a future
   exposes). 11.2.5b adds cancellation and a cooperative `sleep(ms)`. The
-  Windows, bare-metal and WebAssembly descriptor bindings remain open
-  (BACKLOG §6 item 32).
+  bare-metal and WebAssembly descriptor bindings remain open (BACKLOG §6 item
+  32); Windows waits on kernel handles in both link modes.
 
 ### Post-1.0 — UI library
 
@@ -3039,7 +3040,7 @@ Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalli
 Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E`, 6.7.5 `@MustUse` and 6.7.6 user-defined annotations done)
 Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no new opcode, and identical on the VM and the AOT backend; single inheritance landed in PHASE 12.3)
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
-Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the Windows/bare-metal/wasm descriptor bindings remain optional)
+Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
@@ -3116,7 +3117,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the Windows/bare-metal/wasm descriptor bindings remain optional. |
+| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static

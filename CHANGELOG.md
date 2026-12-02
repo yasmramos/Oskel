@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Windows descriptor wait (PHASE 11.2.6c parity).** A freestanding or hosted
+  Windows image now waits on real file descriptors instead of rejecting them.
+  `WaitForMultipleObjects` parks on the kernel handles, `GetFileType` answers a
+  disk handle immediately (the API refuses one), and hosted mode maps the CRT
+  descriptor with `_get_osfhandle` first. The timer half is `Sleep`, so a
+  sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
+  now runs its `awaitReady` file-handle check on Windows too, and
+  `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
 - **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
   `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
   blocks in it instead of spinning on `clock()`, so a sleeping task costs no
