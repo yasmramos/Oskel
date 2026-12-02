@@ -1202,6 +1202,106 @@ ui.layout(noBarRoot, 80, 40);
 assert(!noBar.hasScrollbar());
 assertEq(len(ui.commands(noBarRoot)), 4);
 
+// Horizontal scrolling is opt-in: the Row keeps its measured width, the
+// viewport clips it and a bottom scrollbar appears only when it overflows.
+let hRow = ui.Row(8, [
+  ui.Button("A", () => nil),
+  ui.Button("B", () => nil),
+  ui.Button("C", () => nil),
+]);
+let hScroll = ui.Scroll(40, hRow).withHorizontal(true);
+let hRoot = ui.Window("Horizontal", 60, 40, hScroll);
+ui.layout(hRoot, 60, 40);
+assertEq(hScroll.contentWidth, 112);
+assertEq(hScroll.maxOffsetX(), 52);
+assert(hScroll.hasScrollbarX());
+assert(!hScroll.hasScrollbar());
+assertEq(hScroll.offsetX, 0);
+assertEq(hScroll.hTrackRect()[0], 2);
+assertEq(hScroll.hTrackRect()[1], 32);
+assertEq(hScroll.hTrackRect()[2], 56);
+assertEq(hScroll.hTrackRect()[3], 6);
+assertEq(hScroll.hThumbRect()[2], 30);
+let hCommands = ui.commands(hRoot);
+assertEq(len(hCommands), 11);
+assertEq(hCommands[8].kind, "rect");
+assertEq(hCommands[8].color, 0xFFE5E7EB);
+assertEq(hCommands[9].kind, "rect");
+assertEq(hCommands[9].color, 0xFF9CA3AF);
+assertEq(hCommands[10].kind, "clipEnd");
+
+assertEq(ui.wheelX(hRoot, 5, 5, 20), true);
+assertEq(hScroll.offsetX, 20);
+ui.layout(hRoot, 60, 40);
+assertEq(hRow.x, -20);
+assertEq(type(ui.hitTest(hRoot, 5, 5)), "Button");
+assertEq(ui.wheelX(hRoot, 5, 5, 100), true);
+assertEq(hScroll.offsetX, 52);
+assertEq(ui.wheelX(hRoot, 5, 5, 100), false);
+assertEq(hScroll.scrollToX(0), true);
+assertEq(hScroll.offsetX, 0);
+assertEq(hScroll.scrollToX(0), false);
+
+// The horizontal thumb hovers, pages on a track click and drags like the
+// vertical one.
+assert(ui.pointerMove(hRoot, 10, 34));
+assertEq(ui.commands(hRoot)[9].color, 0xFF6B7280);
+assert(!ui.pointerMove(hRoot, 10, 34));
+_ = ui.pointerMove(hRoot, 5, 5);
+assertEq(ui.commands(hRoot)[9].color, 0xFF9CA3AF);
+assert(ui.pointerDown(hRoot, 50, 34));
+assertEq(hScroll.offsetX, 52);
+assert(hScroll.pressedX);
+assertEq(ui.commands(hRoot)[9].color, 0xFF4B5563);
+assertEq(ui.pointerUp(hRoot, 50, 34), false);
+assert(!hScroll.pressedX);
+assert(ui.pointerDown(hRoot, 5, 34));
+assertEq(hScroll.offsetX, 0);
+assertEq(ui.pointerUp(hRoot, 5, 34), false);
+assertEq(ui.pointerDrag(hRoot, 10, 34), false);
+assert(ui.pointerDown(hRoot, 10, 34));
+assert(hScroll.draggingX);
+assert(ui.pointerDrag(hRoot, 50, 34));
+assertEq(hScroll.offsetX, 52);
+assertEq(ui.pointerDrag(hRoot, 100, 34), false);
+assertEq(hScroll.offsetX, 52);
+_ = ui.pointerUp(hRoot, 100, 34);
+assert(!hScroll.draggingX);
+
+// Both axes can overflow at once. The horizontal track stops before the
+// vertical bar, and the two offsets move independently.
+let bothScroll = ui.Scroll(20,
+  ui.Column(0, [
+    ui.Row(8, [
+      ui.Button("A", () => nil),
+      ui.Button("B", () => nil),
+      ui.Button("C", () => nil),
+    ]),
+    ui.Text("D", 10),
+    ui.Text("E", 10),
+    ui.Text("F", 10),
+    ui.Text("G", 10),
+  ])).withHorizontal(true);
+let bothRoot = ui.Window("Both", 60, 30, bothScroll);
+ui.layout(bothRoot, 60, 30);
+assertEq(bothScroll.contentWidth, 112);
+assertEq(bothScroll.contentHeight, 91);
+assert(bothScroll.hasScrollbar());
+assert(bothScroll.hasScrollbarX());
+assertEq(bothScroll.hTrackRect()[2], 48);
+assertEq(len(ui.commands(bothRoot)), 17);
+assertEq(ui.wheel(bothRoot, 5, 5, 10), true);
+assertEq(bothScroll.offset, 10);
+assertEq(ui.wheelX(bothRoot, 5, 5, 10), true);
+assertEq(bothScroll.offsetX, 10);
+assertEq(bothScroll.offset, 10);
+
+// A vertical bar press must not light the horizontal thumb.
+assert(ui.pointerDown(bothRoot, 55, 5));
+assertEq(ui.commands(bothRoot)[13].color, 0xFF4B5563);
+assertEq(ui.commands(bothRoot)[15].color, 0xFF9CA3AF);
+assertEq(ui.pointerUp(bothRoot, 55, 5), false);
+
 // A List inside a Scroll uses content coordinates for hit testing, so a click
 // after a wheel scroll lands on the row under the pointer.
 let longList = ui.List(

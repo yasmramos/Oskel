@@ -943,7 +943,8 @@ a section is a closed item.
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
    mouse click/drag selection and Ctrl+A/C/X/V clipboard editing, window-resize
-   handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
+   handling, a clipped `Scroll` with vertical and opt-in horizontal scrolling
+   and draggable scrollbars, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
