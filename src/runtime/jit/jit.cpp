@@ -945,6 +945,9 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
 // rejected rather than miscompiled.
 Analysis analyze(const Bytecode& proto) {
   Analysis result;
+  // `numRegs >= numParams` by construction: the max keeps every parameter in a
+  // register slot even when the compiler under-reported `numRegisters`, so the
+  // entry-state loop below and the emitter's argument copy always find a slot.
   result.numRegs = std::max(proto.numRegisters, proto.numParams);
   result.numLocals = std::max(proto.numLocals, 0);
   const int total = result.numRegs + result.numLocals;
