@@ -9,6 +9,8 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Added
 
 - **Horizontal scrolling for `std.ui.TextField`.** A value wider than the field
@@ -3217,7 +3219,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/yasmramos/Oskel/compare/v0.1.0...v0.2.0
