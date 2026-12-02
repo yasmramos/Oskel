@@ -792,6 +792,27 @@ assertEq(scroll.offset, 0);
 assertEq(scroll.scrollTo(0), false);
 assertEq(type(ui.focusNext(scrollRoot)), "Button");
 
+// PageUp/PageDown page the Scroll around the focused widget by one viewport,
+// and clamp at both ends.
+assertEq(ui.pageFocused(scrollRoot, 1), true);
+assertEq(scroll.offset, 10);
+assertEq(ui.pageFocused(scrollRoot, 1), true);
+assertEq(scroll.offset, 20);
+assertEq(ui.pageFocused(scrollRoot, 1), true);
+assertEq(scroll.offset, 30);
+assertEq(ui.pageFocused(scrollRoot, 1), true);
+assertEq(scroll.offset, 39);
+assertEq(ui.pageFocused(scrollRoot, 1), false);
+assertEq(ui.pageFocused(scrollRoot, -1), true);
+assertEq(scroll.offset, 29);
+assertEq(ui.pageFocused(scrollRoot, -1), true);
+assertEq(scroll.offset, 19);
+assertEq(ui.pageFocused(scrollRoot, -1), true);
+assertEq(scroll.offset, 9);
+assertEq(ui.pageFocused(scrollRoot, -1), true);
+assertEq(scroll.offset, 0);
+assertEq(ui.pageFocused(scrollRoot, -1), false);
+
 // A scrollbar press keeps the keyboard focus where it was.
 assert(ui.pointerDown(scrollRoot, 95, 5));
 assert(scrollButton.focus);
@@ -884,6 +905,17 @@ assertEq(longList.selected, 4);
 assertEq(lastPick, 4);
 assertEq(pickCount, 8);
 assertEq(ui.pointerUp(listScrollRoot, 20, 20), false);
+
+// A list already at its last row has no page action left, so PageDown pages
+// the enclosing Scroll instead.
+assertEq(longList.selectLast(), true);
+assertEq(ui.pageFocused(listScrollRoot, 1), true);
+assertEq(listScroll.offset, 148);
+assertEq(ui.pageFocused(listScrollRoot, 1), true);
+assertEq(listScroll.offset, 196);
+assertEq(ui.pageFocused(listScrollRoot, 1), true);
+assertEq(listScroll.offset, 208);
+assertEq(ui.pageFocused(listScrollRoot, 1), false);
 
 // An Image is a portable display-list command; the renderer resolves the path.
 let image = ui.Image("logo.png", 20, 10);
