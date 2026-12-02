@@ -110,6 +110,12 @@ run_oskelp(check)
 require_success("oskelp check")
 require_contains("oskelp check" "${run_out}" "checked src/ledger/main.oskl")
 
+# The window entry point is a second manifest; checking it keeps the UI
+# sources compiling on platforms whose CI job has no SDL/Skia runtime.
+run_oskelp(check --manifest-path oskel.ui.toml)
+require_success("oskelp check ui")
+require_contains("oskelp check ui" "${run_out}" "checked src/ledger/ui_main.oskl")
+
 # --- 2. the demo is the default command ------------------------------------
 run_oskelp(run)
 require_success("oskelp run")
@@ -122,7 +128,7 @@ set(vm_demo "${run_out}")
 # --- 3. the project's own test suite ---------------------------------------
 run_oskelp(test)
 require_success("oskelp test")
-require_contains("tests" "${run_out}" "test result: ok. 5 passed")
+require_contains("tests" "${run_out}" "test result: ok. 6 passed")
 
 # --- 4. the file-backed workflow on the VM ---------------------------------
 run_oskelp(run -- --data data/vm.json init)
