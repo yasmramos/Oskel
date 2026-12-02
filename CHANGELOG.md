@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **Horizontal scrolling for `std.ui.TextField`.** A value wider than the field
+  now scrolls so the caret stays visible instead of being clamped at the right
+  edge. The text, selection, IME composition underline and caret are clipped to
+  the padding box, and a click maps to the nearest visible character. The VM and
+  `oskel build` share the implementation, and `tests/native_build_ui.oskl` pins
+  the scroll offset, clipping, caret bounds and hit testing.
+
 - **`Channel` on the hosted AOT backend (PHASE 15.2c).** `import std.thread` now
   gives a compiled binary a real OS channel: `channelCreate` claims a slot in a
   64-entry handle table and returns a 1-based `int` id, and the record holds the
