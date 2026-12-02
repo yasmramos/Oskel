@@ -39,7 +39,7 @@ assertEq(loadByte(data, 5), 90);
 // A closure that captures state works too: the trampoline re-enters the VM, so
 // the callback sees its captured variables.
 let sign = -1;
-let descending = (a, b) => sign * memcmp(a, b, 1);
+let descending = (a: any, b: any) => sign * memcmp(a, b, 1);
 qsort(data, 6, 1, descending);
 assertEq(loadByte(data, 0), 90);
 assertEq(loadByte(data, 5), 10);

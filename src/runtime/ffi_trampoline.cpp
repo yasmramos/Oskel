@@ -50,12 +50,17 @@ constexpr std::int64_t kCallbackArgsBytes = kCallbackGprBytes + kCallbackSseByte
 std::vector<std::uint8_t> emitCallStub(bool win64) {
   CodeGen cg(win64 ? Target::winX64() : Target::linuxX64());
 
-  // rsp is 8 mod 16 on entry. Three pushes make it 0 mod 16; the outgoing
+  // rsp is 8 mod 16 on entry. Five pushes make it 0 mod 16; the outgoing
   // area is a multiple of 16, so the call sees the alignment the ABI wants.
+  // rdi and rsi are nonvolatile in the Microsoft x64 ABI and the stack-argument
+  // copy below uses them, so the stub must restore them before returning to
+  // C++ code that keeps live values there.
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.push(X64Reg::Rbx);
   cg.push(X64Reg::R12);
+  cg.push(X64Reg::Rdi);
+  cg.push(X64Reg::Rsi);
   cg.movReg(X64Reg::Rbx, win64 ? X64Reg::Rcx : X64Reg::Rdi);
 
   // The outgoing area is the stack arguments (plus the Win64 shadow space),
@@ -111,7 +116,9 @@ std::vector<std::uint8_t> emitCallStub(bool win64) {
   cg.movsdFromXmm(X64Reg::R12, 16, kXmmBase + 0);
   cg.movsdFromXmm(X64Reg::R12, 24, kXmmBase + 1);
 
-  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
+  cg.pop(X64Reg::Rsi);
+  cg.pop(X64Reg::Rdi);
   cg.pop(X64Reg::R12);
   cg.pop(X64Reg::Rbx);
   cg.pop(X64Reg::Rbp);
@@ -145,8 +152,12 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
   }
 
   // Copy the stack arguments the C caller placed after the return address.
+  // `[rbp+16]` is the argument area itself, so the source is its address: a
+  // struct passed by value starts there, and a spilled scalar is its first
+  // eightbyte. Loading the qword at `[rbp+16]` would treat the value as a
+  // pointer and copy from a wild address.
   if (layout.stackBytes != 0) {
-    cg.movFromMem(X64Reg::Rsi, X64Reg::Rbp, 16);
+    cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, 16);
     cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, kCallbackArgsBytes);
     cg.movImm(X64Reg::Rcx, layout.stackBytes);
     cg.cld();

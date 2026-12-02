@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Structural equality of arrays and maps must terminate on cyclic
 // (self-referential) values. Before the fix `Value::equals` recursed forever
 // and the process died with a stack overflow; a self-referential array compared

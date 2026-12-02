@@ -1,0 +1,9 @@
+// expect-exit: 65
+// expect-message: needs a type annotation in strict mode
+// Strict typing is the default (BACKLOG item 43), so a signature that leaves a
+// type out fails with no flag at all. `any` is the escape; the file-level
+// marker (`oskel: loose-types`) is the migration escape, and this fixture
+// deliberately does not carry it.
+fn add(a, b) { return a + b; }
+
+print(add(1, 2));

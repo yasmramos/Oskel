@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.8.1: hardening of `class` declarations.
 //
 // A class stays sugar over the map-plus-closures idiom (no AST node, no opcode,

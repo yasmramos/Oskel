@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal Skia backend for the display list produced by `std.ui`.
 //
 // `std.ui.window` reaches this module through `std.internal.skia_window`; it

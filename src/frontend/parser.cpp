@@ -277,6 +277,34 @@ void Parser::rejectMalformedTypeDeclarations() const {
   }
 }
 
+void Parser::noteProbedModule(const std::string& path) {
+  if (std::find(probedModules_.begin(), probedModules_.end(), path) != probedModules_.end()) {
+    return;
+  }
+  probedModules_.push_back(path);
+}
+
+std::string Parser::unknownTypeHint() const {
+  const bool hasImports = !probedModules_.empty();
+  const bool hasFailure = importScanLog_ != nullptr && !importScanLog_->empty();
+  if (!hasImports && !hasFailure) return "";
+  std::string hint = " (";
+  if (hasImports) {
+    hint += "this file imports: ";
+    const std::size_t shown = std::min<std::size_t>(probedModules_.size(), 3);
+    for (std::size_t i = 0; i < shown; ++i) {
+      if (i != 0) hint += ", ";
+      hint += probedModules_[i];
+    }
+    if (probedModules_.size() > shown) hint += ", ...";
+  }
+  if (hasFailure) {
+    if (hasImports) hint += "; ";
+    hint += "probing the import failed at " + importScanLog_->front();
+  }
+  return hint + ")";
+}
+
 void Parser::prescanImportedEnums() {
   if (!enumScanner_ && !interfaceScanner_ && !classScanner_) return;
   // Imports are top-level only, so the scan ignores everything inside braces.
@@ -320,6 +348,7 @@ void Parser::prescanImportedEnums() {
           }
         }
         if (!path.empty()) {
+          noteProbedModule(path);
           seedImportedEnums(path, names, "", false);
           seedImportedInterfaces(path, names, "", false);
           seedImportedClasses(path, names, "", false);
@@ -341,12 +370,14 @@ void Parser::prescanImportedEnums() {
     }
     if (j + 1 < tokens_.size() && tokens_[j].type == Tok::Dot &&
         tokens_[j + 1].type == Tok::Star) {
+      noteProbedModule(path);
       seedImportedEnums(path, {}, "", true);
       seedImportedInterfaces(path, {}, "", true);
       seedImportedClasses(path, {}, "", true);
       i = j + 1;
       continue;
     }
+    noteProbedModule(path);
     std::string alias;
     if (j + 1 < tokens_.size() && tokens_[j].type == Tok::Ident &&
         tokens_[j].lexeme == "as" && tokens_[j + 1].type == Tok::Ident) {
@@ -812,8 +843,9 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
   if (!match(Tok::Colon)) return TypeRef{};
   // A callback signature (PHASE 6.6): `fn(int, int): int`. `fn` is a keyword,
   // so it cannot be read as an ordinary type name; the parameter and return
-  // types are scalar FFI names (a nested callback or a struct is rejected by
-  // the FFI signature validation, not here).
+  // types are FFI type names. A struct parameter is resolved from its name
+  // later; a nested callback is rejected by the FFI signature validation, not
+  // here.
   if (match(Tok::Fn)) {
     TypeRef type;
     type.name = "fn";
@@ -885,7 +917,10 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
   // annotation readable and lets the compiler reject mixing two enums.
   if (!isKnownTypeName(type.name) && structNames_.count(type.name) == 0 &&
       classNames_.count(type.name) == 0 && enumNames_.count(type.name) == 0) {
-    error(typeName, "unknown type name");
+    // Spelled out rather than through `error`, which appends ", found ...": the
+    // hint belongs after the name it explains.
+    throw CompileError{"unknown type name, found '" + type.name + "'" + unknownTypeHint(),
+                       typeName.line, typeName.col};
   }
   if (match(Tok::Question)) type.nullable = true;
   if (type.name == "void" && type.nullable) {
@@ -2766,8 +2801,28 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   return makeStmt(std::move(constructor), keyword.line, keyword.col);
 }
 
+// Skips the `: type` of a lambda parameter, if there is one, and reports
+// whether what follows is a type the annotation can hold. Shared by the
+// single-parameter and the parenthesized forms so the two cannot disagree on
+// what a lambda looks like.
+bool Parser::skipLambdaAnnotation(std::size_t& index) const {
+  if (peek(index).type != Tok::Colon) return true;
+  ++index;
+  if (peek(index).type != Tok::Ident) return false;
+  ++index;
+  if (peek(index).type == Tok::Question) ++index;
+  return true;
+}
+
 bool Parser::atLambda(std::size_t offset) const {
-  if (peek(offset).type == Tok::Ident) return peek(offset + 1).type == Tok::Arrow;
+  if (peek(offset).type == Tok::Ident) {
+    // A single parameter needs no parentheses, and it may carry a type:
+    // `x => ...`, `x: int => ...` and `rest... => ...` are all lambdas.
+    std::size_t i = offset + 1;
+    if (!skipLambdaAnnotation(i)) return false;
+    if (peek(i).type == Tok::Ellipsis) ++i;
+    return peek(i).type == Tok::Arrow;
+  }
   if (peek(offset).type != Tok::LParen) return false;
   // `(` [ident [':' type] {, ident [':' type]} [,]] `)` `=>`. Parameters are
   // plain identifiers (with an optional type annotation), so this cannot be
@@ -2775,13 +2830,7 @@ bool Parser::atLambda(std::size_t offset) const {
   size_t i = offset + 1;
   while (peek(i).type == Tok::Ident) {
     ++i;
-    if (peek(i).type == Tok::Colon) {
-      // Skip `: type` (and its optional trailing `?`).
-      ++i;
-      if (peek(i).type != Tok::Ident) return false;
-      ++i;
-      if (peek(i).type == Tok::Question) ++i;
-    }
+    if (!skipLambdaAnnotation(i)) return false;
     // A trailing `...` marks a variadic parameter; it must end the list.
     if (peek(i).type == Tok::Ellipsis) {
       ++i;

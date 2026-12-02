@@ -66,7 +66,7 @@ function boot(config) {
 test('publishes an error at the line and column the compiler named', { skip }, async () => {
   const dir = tempDir();
   const file = path.join(dir, 'bad.oskl');
-  fs.writeFileSync(file, 'fn main() {\n  var x: int = "no";\n}\n');
+  fs.writeFileSync(file, 'fn main(): void {\n  var x: int = "no";\n}\n');
   const { vscode, state, command } = boot({});
 
   vscode.window.activeTextEditor = { document: documentFor(file) };
@@ -91,7 +91,7 @@ test('publishes a warning as a warning on a run that exits 0', { skip }, async (
   const file = path.join(dir, 'warn.oskl');
   // The overflow warning is emitted for a top-level `const` only; a `const`
   // inside a function is folded without it.
-  fs.writeFileSync(file, 'const N = 9223372036854775807 + 1;\nfn main() {\n  print(N);\n}\n');
+  fs.writeFileSync(file, 'const N = 9223372036854775807 + 1;\nfn main(): void {\n  print(N);\n}\n');
   const { vscode, state, command } = boot({});
 
   vscode.window.activeTextEditor = { document: documentFor(file) };
@@ -107,7 +107,7 @@ test('publishes a warning as a warning on a run that exits 0', { skip }, async (
 test('publishes an empty list for a clean file', { skip }, async () => {
   const dir = tempDir();
   const file = path.join(dir, 'clean.oskl');
-  fs.writeFileSync(file, 'fn main() {\n  print("hi");\n}\n');
+  fs.writeFileSync(file, 'fn main(): void {\n  print("hi");\n}\n');
   const { vscode, state, command } = boot({});
 
   vscode.window.activeTextEditor = { document: documentFor(file) };

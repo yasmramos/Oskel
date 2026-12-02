@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the arena mark of
 // PHASE 14.1. A proto that cannot publish anything hands the arena cursor back
 // on return, so a handler that builds and discards temporaries keeps the arena

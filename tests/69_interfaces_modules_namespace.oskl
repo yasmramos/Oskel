@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.2: a qualified import exposes an interface as `alias.Interface`,
 // the same shape as a qualified enum. The interface still has no runtime table
 // entry; only `implements` sees it.

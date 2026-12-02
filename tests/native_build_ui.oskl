@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.ui` is pure Oskel over the portable primitive surface: layout, display
 // list and hit testing must agree on the VM and under `oskel build`.
 import std.ui as ui;

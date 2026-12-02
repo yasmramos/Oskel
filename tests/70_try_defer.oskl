@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `try` propagation and `defer` (BACKLOG, compiler item 6).
 //
 // `try e` returns the error from the enclosing function when `e` is an error,

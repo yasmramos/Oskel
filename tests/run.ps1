@@ -135,8 +135,8 @@ if (Test-Path $errorDir) {
     $errorTests = @(Get-ChildItem -Path $errorDir -Filter "*.oskl" | Sort-Object Name)
     foreach ($test in $errorTests) {
         $name = $test.BaseName
-        # AOT-only rejection inputs: the VM accepts these shapes.
-        if ($name -eq "callback_struct_param" -or $name -eq "callback_struct_return") { continue }
+        # AOT-only rejection input: the VM has no symbol to resolve.
+        if ($name -eq "callback_nested_struct_param") { continue }
         # A class-MEMORY struct is rejected only where the descriptor stub is absent.
         if ($name -eq "extern_struct_too_large" -and (Test-Capability "x86-64-system-v")) { continue }
         $expected = Get-DeclaredExit $test.FullName

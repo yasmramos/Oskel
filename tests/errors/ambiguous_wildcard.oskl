@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // Two wildcard imports export `sqrt`, so the compiler must report the exact
 // ambiguity error instead of silently picking one.

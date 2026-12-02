@@ -20,7 +20,7 @@
 
 // The palette, from an early escape (bright) to a late one (dark). Indexing a
 // string by code point is how a single character is picked out.
-fn rampChar(iteration, maxIter) {
+fn rampChar(iteration: int, maxIter: int): string {
   if (iteration >= maxIter) {
     return " ";
   }
@@ -31,7 +31,7 @@ fn rampChar(iteration, maxIter) {
 // The escape-time iteration count for the point (cx, cy): iterate z = z^2 + c
 // from z = 0 until |z| exceeds 2 or `maxIter` steps pass. Points that never
 // escape are "inside" the set and return `maxIter`.
-fn mandelbrot(cx, cy, maxIter) {
+fn mandelbrot(cx: double, cy: double, maxIter: int): int {
   var x = 0.0;
   var y = 0.0;
   var i = 0;
@@ -52,7 +52,7 @@ fn mandelbrot(cx, cy, maxIter) {
 
 // Renders one row of the image: maps each column to a complex point inside the
 // viewing window and appends the shaded character.
-fn renderRow(row, rows, cols, maxIter) {
+fn renderRow(row: int, rows: int, cols: int, maxIter: int): string {
   var line = "";
   var x = 0;
   while (x < cols) {

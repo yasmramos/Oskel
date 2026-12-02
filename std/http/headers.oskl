@@ -16,7 +16,7 @@
 // and WebAssembly agree.
 
 // `c` lowercased when it is ASCII A-Z, unchanged otherwise.
-fn _lowerChar(c) {
+fn _lowerChar(c: string): string {
   if (c >= "A" && c <= "Z") {
     return chr(ord(c) + 32);
   }
@@ -24,7 +24,7 @@ fn _lowerChar(c) {
 }
 
 // `text` with every ASCII A-Z lowercased; field names compare through it.
-fn _lower(text) {
+fn _lower(text: string): string {
   var out = "";
   for c in text {
     out = out + _lowerChar(c);
@@ -33,7 +33,7 @@ fn _lower(text) {
 }
 
 // True when `c` may appear in a field name: the RFC 9110 `tchar` set.
-fn _isTokenChar(c) {
+fn _isTokenChar(c: string): bool {
   if (c >= "a" && c <= "z") { return true; }
   if (c >= "A" && c <= "Z") { return true; }
   if (c >= "0" && c <= "9") { return true; }
@@ -43,7 +43,7 @@ fn _isTokenChar(c) {
 }
 
 // True when `name` is a non-empty field name.
-fn isValidName(name) {
+fn isValidName(name: any): bool {
   if (type(name) != "string" || len(name) == 0) {
     return false;
   }
@@ -56,7 +56,7 @@ fn isValidName(name) {
 }
 
 // The index of the first entry named `name`, or -1.
-fn indexOf(headers, name) {
+fn indexOf(headers: array, name: string): int {
   var i = 0;
   while (i < len(headers)) {
     if (_lower(headers[i].name) == _lower(name)) {
@@ -68,7 +68,7 @@ fn indexOf(headers, name) {
 }
 
 // The value of the first entry named `name`, or nil.
-fn get(headers, name) {
+fn get(headers: array, name: string): string? {
   let i = indexOf(headers, name);
   if (i < 0) {
     return nil;
@@ -77,7 +77,7 @@ fn get(headers, name) {
 }
 
 // Every value named `name`, in wire order; an empty array when there is none.
-fn getAll(headers, name) {
+fn getAll(headers: array, name: string): array {
   var out = [];
   for h in headers {
     if (_lower(h.name) == _lower(name)) {
@@ -88,12 +88,12 @@ fn getAll(headers, name) {
 }
 
 // True when at least one entry is named `name`.
-fn has(headers, name) {
+fn has(headers: array, name: string): bool {
   return indexOf(headers, name) >= 0;
 }
 
 // The entry names in wire order, duplicates included.
-fn names(headers) {
+fn names(headers: array): array {
   var out = [];
   for h in headers {
     out.push(h.name);
@@ -104,7 +104,7 @@ fn names(headers) {
 // Sets `name` to `value`: the first matching entry is replaced in place, so the
 // order is kept, and any further duplicate is left alone. A name that is not
 // there is appended. Returns the list.
-fn set(headers, name, value) {
+fn set(headers: array, name: string, value: string): array {
   let i = indexOf(headers, name);
   if (i < 0) {
     headers.push({name: name, value: value});
@@ -116,13 +116,13 @@ fn set(headers, name, value) {
 
 // Appends `name: value` even when the name is already there, which is how a
 // repeatable field (`Set-Cookie`) is built. Returns the list.
-fn append(headers, name, value) {
+fn append(headers: array, name: string, value: string): array {
   headers.push({name: name, value: value});
   return headers;
 }
 
 // Removes every entry named `name` and returns how many were removed.
-fn remove(headers, name) {
+fn remove(headers: array, name: string): int {
   var removed = 0;
   var i = len(headers) - 1;
   while (i >= 0) {
@@ -136,7 +136,7 @@ fn remove(headers, name) {
 }
 
 // `text` with leading and trailing spaces and tabs removed (the RFC's OWS).
-fn _trimOws(text) {
+fn _trimOws(text: string): string {
   var start = 0;
   while (start < len(text) && (text[start] == " " || text[start] == "\t")) {
     start = start + 1;
@@ -151,7 +151,7 @@ fn _trimOws(text) {
 // The field lines of a header block, without panicking. `who` names the caller
 // in the error text. A line with no colon, an invalid field name and an
 // obsolete line fold (`obs-fold`) are each reported.
-fn tryParseLines(lines, who) {
+fn tryParseLines(lines: array, who: string): map {
   var out = [];
   for line in lines {
     if (line == "") {
@@ -175,7 +175,7 @@ fn tryParseLines(lines, who) {
 }
 
 // The field lines of a header block, raising on a malformed one.
-fn parseLines(lines, who) {
+fn parseLines(lines: array, who: string): array {
   let result = tryParseLines(lines, who);
   if (!result.ok) {
     panic(result.error);
@@ -186,7 +186,7 @@ fn parseLines(lines, who) {
 // The wire text of a header list: one `Name: value\r\n` per entry. The blank
 // line that ends the block is the caller's, because a request and a response
 // both add it themselves.
-fn text(headers) {
+fn text(headers: array): string {
   var out = "";
   for h in headers {
     out = out + h.name + ": " + h.value + "\r\n";
@@ -195,7 +195,7 @@ fn text(headers) {
 }
 
 // The index of the first `ch` in `text`, or -1.
-fn _indexOfChar(text, ch) {
+fn _indexOfChar(text: string, ch: string): int {
   var i = 0;
   while (i < len(text)) {
     if (text[i] == ch) {

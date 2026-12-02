@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // An async method must be replaced by an async function, or `await obj.m()`
 // would await a payload instead of a future.

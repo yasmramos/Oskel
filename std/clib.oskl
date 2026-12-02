@@ -1,0 +1,132 @@
+// Standard library: the C error surface.
+//
+// `import std.clib;` (qualified: `std.clib.errno`), `import std.clib.*;`
+// (unqualified: `errno`), `import std.clib as clib;` or
+// `import { errno, errorText } from std.clib;`.
+//
+// C reports failure out of band: a call returns -1 or NULL and the reason lands
+// in `errno`, a per-thread integer the C library owns. Reading it is the one
+// thing a plain `extern "C"` binding cannot express, because `errno` is
+// `#define errno (*__errno_location ())` rather than a symbol: there is nothing
+// to declare and nothing to link. This module is that missing piece.
+//
+//   extern "C" { fn open(path: cstring, flags: int32, mode: int32): int32; }
+//   let fd = open(cstring("/nope"), 0, 0);
+//   if fd < 0 { print(clib.errorText(clib.errno())); }
+//
+// Read `errno()` immediately after the call that failed. C sets it only on
+// failure and never clears it, so a successful call leaves the previous value
+// in place; the number is meaningful only when the call reported an error.
+// `setErrno()` is the other direction: an Oskel callback that has to tell C it
+// failed returns -1 and sets the reason here.
+//
+// Hosted Linux only (glibc and musl). The accessor is `__errno_location` on
+// Linux, `__error` on macOS and `_errno` on Windows, and declaring the wrong
+// one fails to link, so a portable version needs one module per C library
+// rather than one module with three declarations. A freestanding image has no C
+// library to ask: `oskel build` needs `--mode hosted` and says so by name.
+//
+// The constants are the Linux values (`asm-generic/errno-base.h` and
+// `asm-generic/errno.h`). Another kernel or C library numbers some of them
+// differently, so compare against the names, never against the numbers.
+
+// Captured when the module loads: a program-level global named `buffer`,
+// `loadByte` or `storeByte` would otherwise shadow the builtin inside the
+// module, because builtins and globals share one namespace.
+let _buffer = buffer;
+let _loadByte = loadByte;
+let _storeByte = storeByte;
+let _cstr = cstr;
+
+extern "C" {
+  // The calling thread's slot. `errno` is the dereference of the pointer.
+  fn __errno_location(): ptr;
+  // The host's message for a code, in a static buffer that the next call
+  // overwrites; `errorText` copies it out.
+  fn strerror(code: int32): cstring;
+  // The four bytes of the slot move through a buffer: `loadByte` and
+  // `storeByte` take a `cstring` or a `buffer`, never an opaque `ptr`, so
+  // there is no way to read the slot in place.
+  fn memcpy(dst: ptr, src: ptr, count: size_t): ptr;
+}
+
+const _SLOT_BYTES = 4;
+
+// The `errno` of the calling thread.
+fn errno(): int {
+  let slot = _buffer(_SLOT_BYTES);
+  memcpy(slot, __errno_location(), _SLOT_BYTES);
+  return _loadByte(slot, 0) | (_loadByte(slot, 1) << 8) |
+         (_loadByte(slot, 2) << 16) | (_loadByte(slot, 3) << 24);
+}
+
+// Sets the `errno` of the calling thread, so a callback that returns an error
+// code can leave C a reason.
+fn setErrno(code: int): void {
+  let slot = _buffer(_SLOT_BYTES);
+  _storeByte(slot, 0, code & 255);
+  _storeByte(slot, 1, (code >> 8) & 255);
+  _storeByte(slot, 2, (code >> 16) & 255);
+  _storeByte(slot, 3, (code >> 24) & 255);
+  memcpy(__errno_location(), slot, _SLOT_BYTES);
+}
+
+// The host's message for a code, copied into an Oskel string. An unknown code
+// answers the host's generic `"Unknown error N"` text, exactly as `strerror`
+// does.
+fn errorText(code: int): string {
+  return _cstr(strerror(code));
+}
+
+// The C error numbers of Linux: the base block first, then the ones the file,
+// socket and process surface reaches most often.
+const EPERM = 1;
+const ENOENT = 2;
+const ESRCH = 3;
+const EINTR = 4;
+const EIO = 5;
+const ENXIO = 6;
+const E2BIG = 7;
+const ENOEXEC = 8;
+const EBADF = 9;
+const ECHILD = 10;
+const EAGAIN = 11;
+const ENOMEM = 12;
+const EACCES = 13;
+const EFAULT = 14;
+const ENOTBLK = 15;
+const EBUSY = 16;
+const EEXIST = 17;
+const EXDEV = 18;
+const ENODEV = 19;
+const ENOTDIR = 20;
+const EISDIR = 21;
+const EINVAL = 22;
+const ENFILE = 23;
+const EMFILE = 24;
+const ENOTTY = 25;
+const ETXTBSY = 26;
+const EFBIG = 27;
+const ENOSPC = 28;
+const ESPIPE = 29;
+const EROFS = 30;
+const EMLINK = 31;
+const EPIPE = 32;
+const EDOM = 33;
+const ERANGE = 34;
+const ENAMETOOLONG = 36;
+const ENOSYS = 38;
+const ENOTEMPTY = 39;
+const ELOOP = 40;
+const EOVERFLOW = 75;
+const EMSGSIZE = 90;
+const EADDRINUSE = 98;
+const EADDRNOTAVAIL = 99;
+const ECONNABORTED = 103;
+const ECONNRESET = 104;
+const ENOBUFS = 105;
+const EISCONN = 106;
+const ENOTCONN = 107;
+const ETIMEDOUT = 110;
+const ECONNREFUSED = 111;
+const EINPROGRESS = 115;

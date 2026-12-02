@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // WebAssembly backend parity fixture (PHASE 9).
 //
 // `oskel build --target wasm32-freestanding-wasm` compiles this file to a
@@ -14,6 +15,7 @@ import std.json;
 import std.json.*;
 
 print("wasm parity");
+print("args =", args());
 
 // --- arithmetic and numeric promotion -------------------------------------
 print(1 + 2 * 3, (1 + 2) * 3, 2 ** 10, 7 / 2, -7 / 2, 7 % 3, -7 % 3);

@@ -104,6 +104,14 @@ void writeStringList(std::vector<std::uint8_t>& out,
   for (const std::string& value : values) appendString(out, value);
 }
 
+// A declared type (PHASE 7h). An empty name is "no annotation" and is written
+// as such, so a reader rebuilds exactly the hint the compiler produced.
+void writeTypeDesc(std::vector<std::uint8_t>& out, const TypeDesc& type) {
+  appendString(out, type.name);
+  appendU8(out, type.nullable ? 1 : 0);
+  writeStringList(out, type.alternatives);
+}
+
 void writeTypeSpec(std::vector<std::uint8_t>& out, const ffi::TypeSpec& spec) {
   appendString(out, spec.scalarType);
   appendU8(out, spec.isStruct ? 1 : 0);
@@ -113,6 +121,8 @@ void writeTypeSpec(std::vector<std::uint8_t>& out, const ffi::TypeSpec& spec) {
   appendString(out, spec.callbackReturn);
   appendU8(out, spec.callbackReturnsStruct ? 1 : 0);
   writeFieldList(out, spec.callbackReturnFields);
+  appendU32(out, static_cast<std::uint32_t>(spec.callbackParamSpecs.size()));
+  for (const ffi::TypeSpec& param : spec.callbackParamSpecs) writeTypeSpec(out, param);
 }
 
 void writeExtern(std::vector<std::uint8_t>& out, const ExternSymbol& symbol) {
@@ -238,6 +248,14 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
       appendI32(out, instruction.col);
     }
   }
+
+  // Version 4: the declared types of the parameters and the return value
+  // (PHASE 7h). A backend reads them as a hint to specialize on; the VM ignores
+  // them, so the code above is unchanged and a proto without annotations writes
+  // an empty table.
+  appendU32(out, static_cast<std::uint32_t>(chunk.paramTypes.size()));
+  for (const TypeDesc& type : chunk.paramTypes) writeTypeDesc(out, type);
+  writeTypeDesc(out, chunk.returnType);
 }
 
 ffi::FfiField readFfiField(Reader& reader) {
@@ -263,6 +281,14 @@ std::vector<std::string> readStringList(Reader& reader, const char* what) {
   return values;
 }
 
+TypeDesc readTypeDesc(Reader& reader, const char* what) {
+  TypeDesc type;
+  type.name = reader.str(what);
+  type.nullable = reader.u8(what) != 0;
+  type.alternatives = readStringList(reader, what);
+  return type;
+}
+
 ffi::TypeSpec readTypeSpec(Reader& reader) {
   ffi::TypeSpec spec;
   spec.scalarType = reader.str("ffi scalar type");
@@ -273,6 +299,11 @@ ffi::TypeSpec readTypeSpec(Reader& reader) {
   spec.callbackReturn = reader.str("ffi callback return type");
   spec.callbackReturnsStruct = reader.u8("ffi callback return struct flag") != 0;
   spec.callbackReturnFields = readFieldList(reader, "ffi callback return fields");
+  const std::uint32_t callbackParamCount = reader.u32("ffi callback parameter spec count");
+  spec.callbackParamSpecs.reserve(callbackParamCount);
+  for (std::uint32_t i = 0; i < callbackParamCount; ++i) {
+    spec.callbackParamSpecs.push_back(readTypeSpec(reader));
+  }
   return spec;
 }
 
@@ -613,6 +644,14 @@ Bytecode readChunk(Reader& reader, int depth) {
     chunk.asmFns.push_back(std::move(fn));
   }
 
+  // Version 4: the declared parameter and return types (PHASE 7h).
+  const std::uint32_t paramTypeCount = reader.u32("param type count");
+  chunk.paramTypes.reserve(paramTypeCount);
+  for (std::uint32_t i = 0; i < paramTypeCount; ++i) {
+    chunk.paramTypes.push_back(readTypeDesc(reader, "param type"));
+  }
+  chunk.returnType = readTypeDesc(reader, "return type");
+
   for (const Instruction& instruction : chunk.code) {
     validateInstruction(instruction, chunk);
   }
@@ -680,6 +719,17 @@ namespace {
 void requireSpec(const ffi::TypeSpec& spec, ffi::AbiCapabilities& needs) {
   if (spec.isCallback) {
     needs.callbacks = true;
+    for (const ffi::TypeSpec& param : spec.callbackParamSpecs) {
+      if (!param.isStruct) continue;
+      ffi::StructLayout layout;
+      std::string reason;
+      if (!ffi::buildStructLayout(param.fields, layout, reason)) continue;
+      if (layout.isMemory) {
+        needs.memoryStructs = true;
+      } else {
+        needs.structByValue = true;
+      }
+    }
     if (spec.callbackReturnsStruct) {
       ffi::StructLayout layout;
       std::string reason;

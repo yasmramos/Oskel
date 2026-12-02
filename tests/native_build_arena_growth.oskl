@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Arena growth (PHASE 7c.1c): the AOT bump allocator must serve more than the
 // 1 MiB region `_start` maps.
 //

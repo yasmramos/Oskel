@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // Same as `break`: a `continue` inside a `defer` block would re-enter the loop
 // while the deferred block is still running.

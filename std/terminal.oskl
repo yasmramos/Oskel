@@ -27,7 +27,7 @@ const _BEL = "\u0007";
 
 // The SGR number of a style or color name. An unknown name is a runtime error.
 @MustUse
-fn code(name) {
+fn code(name: any): string {
   if (type(name) == "int") {
     return str(name);
   }
@@ -110,14 +110,14 @@ fn code(name) {
 
 // The escape sequence that starts `name` (a style or foreground color).
 @MustUse
-fn fg(name) {
+fn fg(name: any): string {
   return _ESC + "[" + code(name) + "m";
 }
 
 // The escape sequence that starts a background color. `bg("red")` is the
 // background red, not the foreground red.
 @MustUse
-fn bg(name) {
+fn bg(name: any): string {
   if (type(name) == "string" && !name.lower().startsWith("bg")) {
     return _ESC + "[" + code("bg" + name) + "m";
   }
@@ -126,7 +126,7 @@ fn bg(name) {
 
 // A 24-bit foreground color.
 @MustUse
-fn rgb(red, green, blue) {
+fn rgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
   _checkChannel(blue);
@@ -135,14 +135,14 @@ fn rgb(red, green, blue) {
 
 // A 24-bit background color.
 @MustUse
-fn bgRgb(red, green, blue) {
+fn bgRgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
   _checkChannel(blue);
   return _ESC + "[48;2;" + str(red) + ";" + str(green) + ";" + str(blue) + "m";
 }
 
-fn _checkChannel(value) {
+fn _checkChannel(value: any): void {
   if (type(value) != "int" || value < 0 || value > 255) {
     panic("std.terminal: an RGB channel must be an integer in 0..255");
   }
@@ -150,14 +150,14 @@ fn _checkChannel(value) {
 
 // The reset sequence.
 @MustUse
-fn reset() {
+fn reset(): string {
   return _ESC + "[0m";
 }
 
 // Wraps `text` in the given styles and a reset. The styles are names or SGR
 // numbers, applied in order: `style("x", "red", "bold")` is `\e[31;1mx\e[0m`.
 @MustUse
-fn style(text, rest...) {
+fn style(text: any, rest: any...): string {
   if (len(rest) == 0) {
     return str(text);
   }
@@ -170,49 +170,49 @@ fn style(text, rest...) {
 
 // A red foreground convenience.
 @MustUse
-fn red(text) {
+fn red(text: any): string {
   return style(text, "red");
 }
 
 // A green foreground convenience.
 @MustUse
-fn green(text) {
+fn green(text: any): string {
   return style(text, "green");
 }
 
 // A yellow foreground convenience.
 @MustUse
-fn yellow(text) {
+fn yellow(text: any): string {
   return style(text, "yellow");
 }
 
 // A blue foreground convenience.
 @MustUse
-fn blue(text) {
+fn blue(text: any): string {
   return style(text, "blue");
 }
 
 // A bold convenience.
 @MustUse
-fn bold(text) {
+fn bold(text: any): string {
   return style(text, "bold");
 }
 
 // An underline convenience.
 @MustUse
-fn underline(text) {
+fn underline(text: any): string {
   return style(text, "underline");
 }
 
 // An OSC 8 hyperlink. Terminals that do not support OSC 8 show only `text`.
 @MustUse
-fn hyperlink(text, url) {
+fn hyperlink(text: any, url: any): string {
   return _ESC + "]8;;" + str(url) + _ESC + "\\" + str(text) + _ESC + "]8;;" + _ESC + "\\";
 }
 
 // Removes CSI and OSC escape sequences from `text`.
 @MustUse
-fn strip(text) {
+fn strip(text: any): string {
   if (type(text) != "string") {
     panic("std.terminal.strip: expected a string");
   }
@@ -261,6 +261,6 @@ fn strip(text) {
 // the visible length for ASCII and for text whose characters are one column
 // wide; a wide CJK glyph or a combining mark still counts as one.
 @MustUse
-fn visibleLength(text) {
+fn visibleLength(text: any): int {
   return len(strip(text));
 }

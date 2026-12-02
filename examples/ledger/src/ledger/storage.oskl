@@ -17,7 +17,7 @@ import ledger.core;
 
 const VERSION = 1;
 
-fn toJson(book) {
+fn toJson(book: map): map {
   var accounts = [];
   for value in book.chart {
     accounts[len(accounts)] = {
@@ -35,7 +35,7 @@ fn toJson(book) {
   return {version: VERSION, accounts: accounts, entries: entries};
 }
 
-fn fromJson(data) {
+fn fromJson(data: any): map {
   if (type(data) != "map") {
     panic("storage: expected a ledger object");
   }
@@ -59,7 +59,7 @@ fn fromJson(data) {
 // Creates the parent directories of `filePath` one level at a time. The file
 // APIs create a file, not a directory, so a first `init` into `data/` needs
 // this; an existing directory is left alone.
-fn ensureParent(filePath: string) {
+fn ensureParent(filePath: string): void {
   let parent = path.dirname(filePath);
   if (parent == "" || parent == "." || parent == "/" || dir.exists(parent)) {
     return;
@@ -68,19 +68,19 @@ fn ensureParent(filePath: string) {
   dir.makeDir(parent);
 }
 
-fn save(book, filePath: string) {
+fn save(book: map, filePath: string): void {
   ensureParent(filePath);
   writeText(filePath, json.stringify(toJson(book), 2));
 }
 
-fn load(filePath: string) {
+fn load(filePath: string): map {
   if (!exists(filePath)) {
     panic("storage: no ledger at '" + filePath + "'");
   }
   return fromJson(json.parse(readText(filePath)));
 }
 
-fn _amount(text) {
+fn _amount(text: any): any {
   if (text == nil || text == "") {
     return money.zero();
   }
@@ -90,7 +90,7 @@ fn _amount(text) {
 // Imports a CSV with the columns `entry,date,memo,account,debit,credit`. Rows
 // with the same `entry` become the lines of one journal entry. Returns the
 // number of entries posted.
-fn importCsv(book, text: string) {
+fn importCsv(book: map, text: string): int {
   let rows = csv.toMaps(csv.parse(text));
   if (len(rows) == 0) {
     return 0;
@@ -98,7 +98,7 @@ fn importCsv(book, text: string) {
   if (rows[0].entry == nil) {
     panic("storage: the CSV needs an entry column");
   }
-  let groups = collections.groupBy(rows, (row) => row.entry);
+  let groups = collections.groupBy(rows, (row: any) => row.entry);
   var count = 0;
   for key in groups {
     let group = groups[key];
@@ -113,7 +113,7 @@ fn importCsv(book, text: string) {
 }
 
 // The journal as the same CSV `importCsv` reads.
-fn exportCsv(book) {
+fn exportCsv(book: map): string {
   var rows = [["entry", "date", "memo", "account", "debit", "credit"]];
   for entry in core.sortedEntries(book) {
     for line in entry.lines {
@@ -130,12 +130,12 @@ fn exportCsv(book) {
   return csv.stringify(rows);
 }
 
-fn saveCsv(book, filePath: string) {
+fn saveCsv(book: map, filePath: string): void {
   ensureParent(filePath);
   writeText(filePath, exportCsv(book));
 }
 
-fn loadCsv(filePath: string) {
+fn loadCsv(filePath: string): map {
   let book = core.create(account.defaultChart());
   importCsv(book, readText(filePath));
   return book;

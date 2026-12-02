@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // User-defined annotations.
 //
 // `@interface Name { field: type = default; ... }` declares an annotation in

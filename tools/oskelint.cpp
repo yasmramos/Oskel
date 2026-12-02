@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "frontend/ast.h"
+#include "frontend/cli_internal.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "vm.h"
@@ -201,11 +202,12 @@ const std::unordered_set<std::string>& builtinNames() {
 }
 
 std::vector<Diagnostic> lint(const std::string& source, const std::string& where,
-                             std::string& parseError) {
+                             std::string& parseError, const ModuleScanners* scanners) {
   parseError.clear();
   std::vector<Diagnostic> diagnostics;
   try {
     Parser parser(lex(source), where);
+    if (scanners != nullptr) installModuleProbes(parser, *scanners);
     StmtPtr program = parser.parseProgram();
     ShadowWalker walker(builtinNames(), diagnostics);
     walker.walkProgram(program);

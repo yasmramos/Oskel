@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 70
 // A spawned task that settles with an error value and is never awaited is an
 // unhandled rejection; the end-of-script check reports it.

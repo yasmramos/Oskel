@@ -1,22 +1,22 @@
 // Lambda syntax: `x => expr`, `(a, b) => expr` and block bodies.
 
 // One parameter needs no parentheses; zero or several do.
-let inc = x => x + 1;
+let inc = x: any => x + 1;
 let answer = () => 42;
-let add = (a, b) => a + b;
+let add = (a: any, b: any) => a + b;
 assertEq(inc(1), 2);
 assertEq(answer(), 42);
 assertEq(add(2, 3), 5);
 
 // A trailing comma is allowed in the parameter list.
-let mul = (a, b,) => a * b;
+let mul = (a: any, b: any,) => a * b;
 assertEq(mul(3, 4), 12);
 
 // Block bodies need an explicit return; without one the result is nil.
-let sub = (a, b) => {
+let sub = (a: any, b: any) => {
   return a - b;
 };
-let noReturn = x => {
+let noReturn = x: any => {
   let unused = x;
 };
 assertEq(sub(5, 2), 3);
@@ -24,15 +24,15 @@ assertEq(noReturn(1), nil);
 assertEq(type(() => {}), "function");
 
 // A lambda that returns a map literal wraps it in parentheses.
-let wrap = x => ({value: x});
+let wrap = x: any => ({value: x});
 assertEq(wrap(7), {value: 7});
 
 // Lambdas nest and curry.
-let adder = a => b => a + b;
+let adder = a: any => b: any => a + b;
 assertEq(adder(1)(2), 3);
 
 // A parenthesized lambda can be called right away.
-assertEq(((x) => x * 2)(21), 42);
+assertEq(((x: any) => x * 2)(21), 42);
 
 // Plain parentheses still group expressions.
 assertEq((1 + 2) * 3, 9);
@@ -40,32 +40,32 @@ let n = 4;
 assertEq((n) * 2, 8);
 
 // The body extends as far as an expression can, including a ternary.
-let sign = x => x < 0 ? -1 : x > 0 ? 1 : 0;
+let sign = x: any => x < 0 ? -1 : x > 0 ? 1 : 0;
 assertEq(sign(-5), -1);
 assertEq(sign(0), 0);
 assertEq(sign(9), 1);
 
 // Lambdas as arguments and inside collections.
-assertEq([1, 2, 3].map(x => x * x), [1, 4, 9]);
-assertEq([1, 2, 3, 4].reduce((acc, x) => acc + x, 0), 10);
-let table = {double: x => x * 2, negate: x => -x};
+assertEq([1, 2, 3].map(x: any => x * x), [1, 4, 9]);
+assertEq([1, 2, 3, 4].reduce((acc: any, x: any) => acc + x, 0), 10);
+let table = {double: x: any => x * 2, negate: x: any => -x};
 assertEq(table.double(4), 8);
 assertEq(table.negate(4), -4);
 
 // A lambda bound to a variable can call itself.
-let fact = k => k <= 1 ? 1 : k * fact(k - 1);
+let fact = k: any => k <= 1 ? 1 : k * fact(k - 1);
 assertEq(fact(5), 120);
 
 // Declared functions accept the short `=>` form, with an expression or a block.
-fn square(x) => x * x;
-fn cube(x) => {
+fn square(x: int): int => x * x;
+fn cube(x: int): int => {
   return x * x * x;
 }
 assertEq(square(5), 25);
 assertEq(cube(3), 27);
 
 // Closures still capture variables by reference.
-fn makeCounter() {
+fn makeCounter(): function {
   var count = 0;
   return () => {
     count += 1;
@@ -75,3 +75,11 @@ fn makeCounter() {
 let counter = makeCounter();
 assertEq(counter(), 1);
 assertEq(counter(), 2);
+
+// A single parameter may carry a type annotation; the arrow still follows.
+let double = (x: int) => x * 2;
+let negate = x: int => -x;
+let shout = (s: string) => s + "!";
+assertEq(double(21), 42);
+assertEq(negate(7), -7);
+assertEq(shout("hi"), "hi!");

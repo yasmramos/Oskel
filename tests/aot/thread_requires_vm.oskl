@@ -1,4 +1,5 @@
-// Input for tests/build_error.cmake: `std.thread` has no AOT runtime yet.
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
+// Input for tests/build_error.cmake: the freestanding AOT image has no host thread runtime.
 import std.thread;
 
 fn main() {

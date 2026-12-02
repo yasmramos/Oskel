@@ -24,7 +24,7 @@ import std.net as _net;
 import std.url as _url;
 
 // Parses a request message without raising. The value is a `Request`.
-fn tryParseRequest(text) {
+fn tryParseRequest(text: any): map {
   let split = _splitMessage(text, "std.http.parseRequest");
   if (!split.ok) {
     return {ok: false, value: nil, error: split.error};
@@ -71,7 +71,7 @@ fn tryParseRequest(text) {
 }
 
 // Parses a request message, raising on a malformed one.
-fn parseRequest(text) {
+fn parseRequest(text: any): Request {
   let result = tryParseRequest(text);
   if (!result.ok) {
     panic(result.error);
@@ -80,7 +80,7 @@ fn parseRequest(text) {
 }
 
 // Parses a response message without raising. The value is a `Response`.
-fn tryParseResponse(text) {
+fn tryParseResponse(text: any): map {
   let split = _splitMessage(text, "std.http.parseResponse");
   if (!split.ok) {
     return {ok: false, value: nil, error: split.error};
@@ -127,7 +127,7 @@ fn tryParseResponse(text) {
 }
 
 // Parses a response message, raising on a malformed one.
-fn parseResponse(text) {
+fn parseResponse(text: any): Response {
   let result = tryParseResponse(text);
   if (!result.ok) {
     panic(result.error);
@@ -137,7 +137,7 @@ fn parseResponse(text) {
 
 // The head and the body of a message, split at the first blank line. A body is
 // left exactly as it arrived, so a binary payload keeps its line endings.
-fn _splitMessage(text, who) {
+fn _splitMessage(text: any, who: string): map {
   if (type(text) != "string") {
     return {ok: false, head: nil, body: nil, error: who + ": expected a string"};
   }
@@ -158,7 +158,7 @@ fn _splitMessage(text, who) {
 
 // The lines of a head, one trailing `\r` removed from each. A bare LF and CRLF
 // both end a line, so a message written by hand parses too.
-fn _splitHead(head) {
+fn _splitHead(head: string): array {
   var lines = [];
   var start = 0;
   var i = 0;
@@ -177,7 +177,7 @@ fn _splitHead(head) {
 }
 
 // An HTTP/1.x version token, or the error that rejects it.
-fn _parseVersion(text, who) {
+fn _parseVersion(text: string, who: string): map {
   if (!text.startsWith("HTTP/1.") || len(text) < 8) {
     return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
   }
@@ -188,7 +188,7 @@ fn _parseVersion(text, who) {
 }
 
 // True when every character is an ASCII digit (and the string is not empty).
-fn _allDigits(text) {
+fn _allDigits(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
@@ -201,7 +201,7 @@ fn _allDigits(text) {
 }
 
 // The index of the first `ch` in `text`, or -1.
-fn _indexOfChar(text, ch) {
+fn _indexOfChar(text: string, ch: string): int {
   var i = 0;
   while (i < len(text)) {
     if (text[i] == ch) {
@@ -213,7 +213,7 @@ fn _indexOfChar(text, ch) {
 }
 
 // The host and port a `Host` field names, or the error for a malformed one.
-fn _hostFromField(value, who) {
+fn _hostFromField(value: string, who: string): map {
   let parsed = _url.tryParse("//" + value);
   if (!parsed.ok) {
     return {ok: false, host: nil, port: nil, error: parsed.error};

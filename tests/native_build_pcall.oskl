@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `pcall` on the AOT backend (BACKLOG §6 item 4). The development engine
 // catches a raised error with a value-based `try`/`catch`, but a `panic` inside
 // a function chosen at run time can only be recovered with `pcall`, because the

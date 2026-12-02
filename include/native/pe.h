@@ -52,6 +52,8 @@ enum class PeImport : int {
   FindNextFileA,
   FindClose,
   GetFileAttributesExA,
+  QueryPerformanceCounter,
+  QueryPerformanceFrequency,
   Count,
 };
 

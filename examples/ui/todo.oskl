@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Oskel Todo — a small desktop task list built on the declarative UI layer.
 //
 // Widgets come from `std.ui`; the window and the event loop come from

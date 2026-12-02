@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the callback-taking
 // array methods under the AOT backend -- `map`, `filter`, `each`, `find`,
 // `any`, `all` (PHASE 7c.3h).
