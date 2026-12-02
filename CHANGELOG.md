@@ -554,6 +554,12 @@ may change between minor versions.
 
 ### Fixed
 
+- **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
+  landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
+  aggregate initializers in `lower.cpp` and the two link tests still supplied
+  only five members, so GCC rejected them with
+  `-Werror=missing-field-initializers`. They now initialize both vectors
+  explicitly.
 - **`len(range)` overflowed where `.length` saturated.** The AOT `len` builtin
   took the exclusive branch straight to the result, skipping the saturation
   check, so `len(-9223372036854775807..9223372036854775807)` returned `-2` in a

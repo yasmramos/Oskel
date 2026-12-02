@@ -2402,9 +2402,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rdx, 0);
     emitFunctionEpilogue(cg, arenaMark);
     unwind.push_back(
-        {fnStart, cg.code().size(),
+        {fnStart,
+         cg.code().size(),
          static_cast<std::uint32_t>(frameBytes(fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1))),
-         11, false});
+         11,
+         false,
+         {},
+         {}});
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -2433,7 +2437,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
   // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
-  unwind.push_back({mainStart, cg.code().size(), 0, 4, false});
+  unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});
 
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,

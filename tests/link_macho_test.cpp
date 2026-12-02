@@ -565,8 +565,8 @@ void testCodeSignature() {
 
 void testFunctionStarts() {
   const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3, 0xC3, 0xC3};
-  const std::vector<FunctionUnwind> functions = {
-      {0, 4, 0, 4, false}, {4, 8, 0, 4, false}};
+  const std::vector<FunctionUnwind> functions = {{0, 4, 0, 4, false, {}, {}},
+                                                 {4, 8, 0, 4, false, {}, {}}};
   const std::vector<std::uint8_t> object = buildRelocatableObject(
       Target::macX64(), text, {}, {{1, "write", true}}, {{"main", 0}}, functions);
   LinkOptions options;
