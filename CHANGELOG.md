@@ -535,10 +535,14 @@ may change between minor versions.
   two engines word it identically.
 - **The AOT parity list covered a fraction of the suite.** A sweep of the 108
   scripts that no CMake target named found 96 that already agreed with the VM
-  (and the three divergences above). They are now registered through
+  (and the three divergences above). 95 of them are now registered through
   `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is
-  gated on both engines. The eleven that are deliberately absent are named in
-  `docs/BACKLOG.md` §19 #1.
+  gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
+  Linux and not on Windows -- it waits on a descriptor set, which the Windows
+  AOT runtime reports as unsupported because it binds the timer only -- so it
+  stays a VM test until that half exists (and reaching the path in a Windows
+  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
   The VM's callback stub copied the caller's stack argument area with
