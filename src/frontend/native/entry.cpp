@@ -637,7 +637,7 @@ constexpr std::int64_t kWinStdOutputHandle = -11;  // GetStdHandle(STD_OUTPUT_HA
 constexpr std::int64_t kWinStdErrorHandle = -12;   // GetStdHandle(STD_ERROR_HANDLE)
 constexpr std::int64_t kWinMemCommitReserve = 0x3000;  // MEM_COMMIT | MEM_RESERVE
 constexpr std::int64_t kWinPageReadWrite = 0x04;       // PAGE_READWRITE
-constexpr std::int64_t kWinMemRelease = 0x8000;         // MEM_RELEASE
+constexpr std::int64_t kWinMemRelease = 0x8000;        // MEM_RELEASE
 constexpr std::int64_t kWinShadowSpace = 32;
 // Seconds between the Windows FILETIME epoch (1601-01-01 UTC) and the Unix
 // epoch (1970-01-01 UTC): 134774 days. A FILETIME counts 100-ns intervals, so
@@ -2550,7 +2550,6 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.retInsn();
   }
 
-
   // --- the OS-thread surface (PHASE 15.2a) ---
   // `CreateThread` takes a Microsoft x64 callback, while the lowering's thread
   // entry is System V. The context carries the entry/arg pair; the adapter
@@ -2568,13 +2567,13 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.push(X64Reg::R12);
     code.push(X64Reg::R13);
     code.push(X64Reg::R14);
-    code.subRegImm32(X64Reg::Rsp, 48);  // shadow space + two stack arguments
-    code.movReg(X64Reg::R13, X64Reg::Rdi);  // entry (System V input)
-    code.movReg(X64Reg::R14, X64Reg::Rsi);  // arg
+    code.subRegImm32(X64Reg::Rsp, 48);              // shadow space + two stack arguments
+    code.movReg(X64Reg::R13, X64Reg::Rdi);          // entry (System V input)
+    code.movReg(X64Reg::R14, X64Reg::Rsi);          // arg
     code.xorReg(X64Reg::Rcx, X64Reg::Rcx);          // lpAddress = NULL
-    code.movImm(X64Reg::Rdx, 16);                    // dwSize
-    code.movImm(X64Reg::R8, kWinMemCommitReserve);   // MEM_COMMIT | MEM_RESERVE
-    code.movImm(X64Reg::R9, kWinPageReadWrite);      // PAGE_READWRITE
+    code.movImm(X64Reg::Rdx, 16);                   // dwSize
+    code.movImm(X64Reg::R8, kWinMemCommitReserve);  // MEM_COMMIT | MEM_RESERVE
+    code.movImm(X64Reg::R9, kWinPageReadWrite);     // PAGE_READWRITE
     code.callExternal("VirtualAlloc");
     code.testReg(X64Reg::Rax);
     code.jcc(Jcc::Eq, failed);
@@ -2584,9 +2583,9 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.xorReg(X64Reg::Rcx, X64Reg::Rcx);  // security = NULL
     code.xorReg(X64Reg::Rdx, X64Reg::Rdx);  // stack size = 0
     code.leaRipLabel(X64Reg::R8, adapter);
-    code.movReg(X64Reg::R9, X64Reg::Rbx);   // arglist
-    code.movImmToMem(X64Reg::Rsp, 32, 0);   // initflag
-    code.movImmToMem(X64Reg::Rsp, 40, 0);   // thrdaddr = NULL
+    code.movReg(X64Reg::R9, X64Reg::Rbx);  // arglist
+    code.movImmToMem(X64Reg::Rsp, 32, 0);  // initflag
+    code.movImmToMem(X64Reg::Rsp, 40, 0);  // thrdaddr = NULL
     code.callExternal("CreateThread");
     code.testReg(X64Reg::Rax);
     code.jcc(Jcc::Eq, beginFailed);

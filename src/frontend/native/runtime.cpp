@@ -18220,7 +18220,7 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.jcc(Jcc::Ae, copyDone);
   cg.movReg(Rax, R11);
   cg.shlImm8(Rax, 4);
-  cg.addReg(Rax, R8);   // source item
+  cg.addReg(Rax, R8);  // source item
   cg.movReg(R10, R11);
   cg.shlImm8(R10, 4);
   cg.movReg(Rdx, Rcx);
@@ -18260,9 +18260,8 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
 // reaches it through the ordinary `oskel_call` path. The record is addressed by
 // its arena address as the `int` id the VM's `Thread` wrapper carries; the
 // magic word keeps a forged id from being treated as a record.
-void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles,
-                        const RuntimeHandles& entry, CodeGen::Label threadEntry,
-                        CodeGen::Label fail, const DataBlob& msgOom,
+void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                        CodeGen::Label threadEntry, CodeGen::Label fail, const DataBlob& msgOom,
                         const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
                         const DataBlob& msgStartArgs, const DataBlob& msgCreateFail,
                         const DataBlob& msgJoinArgc, const DataBlob& msgJoinId,
@@ -18547,17 +18546,16 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles,
   // phase instead of returning a plausible but wrong value.
   for (CodeGen::Label label :
        {handles.mutexCreateBuiltin, handles.mutexLockBuiltin, handles.mutexUnlockBuiltin,
-        handles.channelCreateBuiltin, handles.channelSendBuiltin,
-        handles.channelReceiveBuiltin, handles.channelCloseBuiltin}) {
+        handles.channelCreateBuiltin, handles.channelSendBuiltin, handles.channelReceiveBuiltin,
+        handles.channelCloseBuiltin}) {
     cg.bind(label);
     prologue(cg);
     emitFailCall(cg, fail, msgUnsupported);
   }
 }
 
-void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
-                       const RuntimeHandles& entry, CodeGen::Label fail,
-                       const DataBlob& msgOom, const DataBlob& msgStartArgc,
+void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
                        const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
                        const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
                        const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
@@ -18567,11 +18565,10 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                        const DataBlob& msgCurrentArgc, const DataBlob& msgUnsupported) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
-  emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc,
-                     msgStartFunc, msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId,
-                     msgJoinInvalid, msgJoinJoined, msgJoinFail, msgIsAliveArgc,
-                     msgYieldArgc, msgSleepArgc, msgSleepId, msgCurrentArgc,
-                     msgUnsupported);
+  emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
+                     msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
+                     msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
+                     msgSleepId, msgCurrentArgc, msgUnsupported);
 }
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
@@ -18642,9 +18639,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgThreadSleepArgc = addText("threadSleep() expects 1 argument");
   DataBlob msgThreadSleepId = addText("threadSleep() expects an integer number of milliseconds");
   DataBlob msgThreadCurrentArgc = addText("threadCurrentId() expects 0 arguments");
-  DataBlob msgThreadUnsupported =
-      addText("std.thread Mutex and Channel are PHASE 15.2b/15.2c work; this image has only "
-              "the thread start/join surface");
+  DataBlob msgThreadUnsupported = addText(
+      "std.thread Mutex and Channel are PHASE 15.2b/15.2c work; this image has only "
+      "the thread start/join surface");
   DataBlob msgCallNonFunc = addText("cannot call a value of type");
   DataBlob msgArity = addText("wrong number of arguments");
   DataBlob msgArrayIndexType = addText("array index must be an integer");
@@ -19584,12 +19581,11 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   emitCellNew(cg, handles.cellNew, handles.alloc, fail, msgOom);
   emitCall(cg, handles.call, msgCallNonFunc);
   if (extras.threads) {
-    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc,
-                      msgThreadStartFunc, msgThreadStartArgs, msgThreadCreateFail,
-                      msgThreadJoinArgc, msgThreadJoinId, msgThreadJoinInvalid,
-                      msgThreadJoinJoined, msgThreadJoinFail, msgThreadIsAliveArgc,
-                      msgThreadYieldArgc, msgThreadSleepArgc, msgThreadSleepId,
-                      msgThreadCurrentArgc, msgThreadUnsupported);
+    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
+                      msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
+                      msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
+                      msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
+                      msgThreadSleepId, msgThreadCurrentArgc, msgThreadUnsupported);
   }
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with
