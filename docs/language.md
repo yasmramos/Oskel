@@ -18,6 +18,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
+| Dynamic FFI (`std.ffi`, BACKLOG §20 item 10) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ❌ development engine only: a native image has no loader and gets the dedicated refusal (exit 65); WebAssembly too |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -3364,6 +3365,33 @@ C89 spelling of the same function usually works (`sprintf` where `snprintf` is
 missing), and an `extern "C"` declaration in a native build has no such limit.
 `tests/90_dyn_ffi.oskl` covers the calls and every rejection.
 
+`std.ffi` (§18) is the named layer over the same three builtins, for a program
+that would rather write the operation than the plumbing:
+
+```oskel
+import std.ffi;
+
+let libm = ffi.open("libm.so.6");
+let cos = ffi.resolve(libm, "cos", "double(double)");
+print(cos(0.0));                                    // 1
+
+// The process's own symbols need no library name.
+let strlen = ffi.resolve(ffi.process(), "strlen", "size_t(cstring)");
+print(strlen("hello"));                             // 5
+
+if (ffi.has(libm, "pow")) { print("pow"); }         // a probe, not an error
+let missing = ffi.openOrNil("/nonexistent/lib.so"); // nil
+```
+
+`open`, `symbol`, `bind`, `bindNamed` and `resolve` raise the loader's runtime
+error, which names the path, the symbol or the signature; `openOrNil`,
+`symbolOrNil` and `has` answer `nil`/`false` instead, so a version probe costs
+no `pcall`. `isNull`, `address` and `pointer` round-trip a handle through an
+integer, and `pointer(0)` is `nil` because `intToPtr(0)` is `nil` in this
+engine. The module inherits the limit above: `import std.ffi;` makes the
+program a development-engine program, and `oskel build` rejects it on every
+target, hosted included, as it rejects the three builtins.
+
 ### 12.9 JSON
 
 `std.json` (import it first, see §18) parses and serializes JSON. It maps JSON
@@ -5333,7 +5361,9 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15) and `std.test` (§12.29). `std.io` is split into class modules
+`std.fs` (§12.15) and `std.test` (§12.29). `std.ffi` (§12.8.4) is the
+dynamic-FFI layer and is a development-engine module: a binary declares its C
+symbols in an `extern "C"` block instead. `std.io` is split into class modules
 (`std.io.StringReader`, `std.io.StringWriter`) and namespace modules
 (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the `std.io` facade;
 `std.fs` is split the same way,

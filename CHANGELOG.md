@@ -18,6 +18,37 @@ may change between minor versions.
   `oskel build` share the implementation, and `tests/native_build_ui.oskl` pins
   the scroll offset, clipping, caret bounds and hit testing.
 
+- **Inline array store and `push` (PHASE 14.8).** A `xs[i] = v` whose receiver
+  is an array, whose index is an integer and whose array already has the
+  capacity is written inline: the helper's job on that path is a capacity check
+  and a length bump, but reaching it cost a call per element, which dominated an
+  append loop. `xs.push(v)` is the same store, so it is written inline too, with
+  the array as its return value. Growth, a negative index that stays negative
+  after the adjustment, a non-integer index, a full array and every other
+  receiver still take `oskel_table_set`/`oskel_bound_call`, so the bounds, the
+  growth policy and the diagnostics are unchanged. The append benchmark drops
+  from 11.5 ms to 9.5 ms, and the same store through an index from 10 ms to 7 ms.
+  `tests/native_build_array_store.oskl` pins both halves against the VM,
+  including the growth boundary, the negative index, the length bump and
+  `push` returning its receiver.
+
+- **`std.ffi` — the named dynamic-FFI layer.** `import std.ffi;` wraps the
+  three builtins (`dlopen`, `dlsym`, `cfn`) in functions that say what they do:
+  `process()` for the running process, `open`/`openOrNil` for a library,
+  `symbol`/`symbolOrNil`/`has` for a name, `bind`/`bindNamed` for an address and
+  `resolve(lib, name, signature)` for the whole two-step call. The plain forms
+  raise the loader's runtime error naming the path, the symbol or the signature,
+  and the `*OrNil` forms answer `nil`, so a version probe is a one-liner. The
+  pointer helpers (`isNull`, `address`, `pointer`) round-trip a handle through
+  an integer, with `pointer(0)` mapped to `nil` because `intToPtr(0)` is `nil`
+  in this engine. The module is a **development-engine** tool like the builtins
+  it wraps: `oskel build` rejects it on every target, hosted included, and a
+  WASM module has no loader either — a binary declares its symbols in an
+  `extern "C"` block instead (BACKLOG §6 item 46).
+  `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+  policies) and `tests/native_build_std_ffi.oskl` pins the refusal on the three
+  destinations.
+
 - **Nested struct fields across the FFI (PHASE 7f.18).** A struct field may now
   itself be a struct, in both directions and on both engines. The compiler
   resolves the field recursively, the bytecode serialises it (format version

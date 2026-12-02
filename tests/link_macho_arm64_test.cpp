@@ -79,11 +79,11 @@ static Section findSection(const std::vector<std::uint8_t>& b, const char* segNa
   for (std::uint32_t i = 0; i < ncmds; ++i) {
     const std::uint32_t cmd = read32(b, at);
     const std::uint32_t size = read32(b, at + 4);
-    if (cmd == 0x19 && fixedName(b, at + 8) == segName) {
+    if (cmd == 0x19) {
       const std::uint32_t nsects = read32(b, at + 64);
       std::size_t sect = at + 72;
       for (std::uint32_t s = 0; s < nsects; ++s) {
-        if (fixedName(b, sect) == sectName) {
+        if (fixedName(b, sect) == sectName && fixedName(b, sect + 16) == segName) {
           Section out;
           out.found = true;
           out.addr = read64(b, sect + 32);
