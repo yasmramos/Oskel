@@ -152,8 +152,12 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
   }
 
   // Copy the stack arguments the C caller placed after the return address.
+  // `[rbp+16]` is the argument area itself, so the source is its address: a
+  // struct passed by value starts there, and a spilled scalar is its first
+  // eightbyte. Loading the qword at `[rbp+16]` would treat the value as a
+  // pointer and copy from a wild address.
   if (layout.stackBytes != 0) {
-    cg.movFromMem(X64Reg::Rsi, X64Reg::Rbp, 16);
+    cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, 16);
     cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, kCallbackArgsBytes);
     cg.movImm(X64Reg::Rcx, layout.stackBytes);
     cg.cld();

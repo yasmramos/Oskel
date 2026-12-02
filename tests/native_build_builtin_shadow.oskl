@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A builtin is an ordinary global whose initial value is a native function
 // (`addNative` is `defineGlobal`), so declaring a global with a builtin's name
 // replaces it (language.md §4.2). `collectGlobals` pre-assigns the builtin slots
@@ -12,5 +11,5 @@
 // function that is then called through the shadowing name.
 var len = 3;
 print(len);
-var len = (x) => 42;
+var len = (x: any) => 42;
 print(len(1));

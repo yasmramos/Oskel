@@ -11,6 +11,28 @@ may change between minor versions.
 
 ### Added
 
+- **Callback struct parameters (PHASE 7f.13).** A callback may now take a
+  struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
+  on both engines. The compiler resolves the parameter's fields and records
+  them on the callback spec; the VM rebuilds the map from the C eightbytes or
+  the incoming stack area (class MEMORY), and the AOT backend does the same in
+  its generated callback body, including the `sret` register shift when the
+  callback also returns a struct. `bindgen` now emits a callback that takes or
+  returns a struct by value instead of skipping it. A nested struct parameter
+  is still rejected with the compiler's layout message.
+  `tests/native_build_extern_callback_struct_param.oskl` covers the INTEGER,
+  INTEGER+SSE, MEMORY and `cstring`-field shapes with the VM and the hosted
+  binary on the same helper.
+- **`input()` and `args()` in the WebAssembly backend.** The module imports
+  `oskel.input(promptPtr, promptLen)`, `oskel.argc()` and `oskel.arg(index)`, so
+  a program compiled with `oskel build --target wasm32-freestanding-wasm` reads
+  stdin and its argument vector like the VM. The portable JavaScript host
+  allocates the returned strings through `__oskel_alloc`, the Node CLI feeds
+  the same arguments and stdin to both engines, and the WASI adapter reads
+  lines with `fd_read`. End of input is `nil`, an empty line is `""`. Covered
+  by `tests/native_build_wasm_input.oskl` and
+  `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
+
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
   highlight with the arrow keys while focused; a click, Return or Space runs
@@ -39,6 +61,16 @@ may change between minor versions.
   AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
+- **The Windows AOT image carries its own `.pdata`/`.xdata` (PHASE 10.3b.4b).**
+  `lowerToX64` records each lowered function's `.text` range, frame size and
+  prologue size in `LoweredChunk::functions`; `buildStaticPe` turns them into a
+  `.rdata` holding the `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s, and
+  points the optional header's exception directory (index 3) at it. Both
+  prologue shapes (`push rbp, rbx, r12-r15; mov rbp, rsp; sub rsp, N` for the
+  chunk, `push rbp; mov rbp, rsp; sub rsp, N` for a function) are encoded, so a
+  Windows stack walk can cross the Oskel frames. The runtime helpers and the
+  `main` wrapper are not recorded yet. `link_pe_test` pins the directory, the
+  `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes.
 - **The signature rule is now the default (PHASE 7h).** The language is
   migrating to a strongly typed model where `any` is the only dynamic type, and
   the first step is a signature rule: a `fn` or lambda whose parameter or return
@@ -111,8 +143,19 @@ may change between minor versions.
   cycle collector stays quiescent while workers run, reclaiming worker-created
   cycles after the last join. `tests/87_std_thread.oskl` covers captured
   locals, shared globals, nested workers, errors, bounded and unbounded
-  channels. The AOT backend rejects the module with a dedicated message and
-  exit 65 until PHASE 15.2 grows a thread entry.
+  channels. Freestanding and WASM still reject the module with a dedicated
+  message and exit 65.
+- **`std.thread` hosted AOT base (PHASE 15.2a).** `oskel build --mode hosted`
+  seeds `threadStart`, `threadJoin`, `threadIsAlive`, `threadCurrentId`,
+  `threadSleep` and `threadYield`. A worker gets its own arena, keeps the
+  program's global table and returns its result through the thread record;
+  POSIX uses `pthread_create` and Windows `CreateThread`. The argument array
+  is snapshotted at start, a worker-created value survives the join, and a
+  worker can start another worker. `Mutex` and `Channel` are explicit
+  unsupported stubs until PHASE 15.2b/15.2c, so importing the module builds the
+  base API without pretending the synchronization surface exists. Covered by
+  `tests/native_build_thread.oskl`, which compares the hosted binary with the
+  VM byte for byte.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a
@@ -382,6 +425,26 @@ may change between minor versions.
 
 ### Changed
 
+- **The examples and most of the test corpus now spell out their types.** The
+  migration to the signature rule (BACKLOG §43) moved from `std` to the rest of
+  the repo: the eleven runnable examples (`calc`, `full`, `tui_editor`, the
+  closures/collections tours, `fibonacci`, `wordcount`, `mandelbrot`, the
+  module and math-import demos) and the ledger project no longer carry a
+  `// oskel: loose-types` marker, and neither do the suites whose signatures
+  were already typed except for their callbacks -- `map`/`filter`/`sorted`
+  lambdas now say `x: any`, which is what a generic callback takes. The marker
+  count fell from 243 files to 115, including the fifteen core language suites
+  (`functions`, `collections`, `operators`, `scope`, `constants`, `lambdas`,
+  `closure_scopes`, `cycles`, `switch`, `defer`, `types`, `nullability`,
+  `structs`, `native_fn`, `variadic`), whose signatures now say what their
+  bodies prove -- `fact` and `fib` return `int`, `sign` and `classify` return
+  `string`, a closure factory returns `function` or `map`. What is left is 70
+  legacy suites that still need a signature-by-signature pass, the
+  `tests/errors`, `tests/check` and `strict_types` fixtures (loose on purpose),
+  and the UI stack, which needs the SDL3/Skia runtime to compile.
+  `examples/calc.oskl` also gained a real fix on the way: `power` takes the `double` exponent the parser produces and
+  `applyBinary` rejects a fractional one instead of truncating it silently.
+
 - **The AOT arena is handed back when a frame cannot leak it.** The arena the
   native backend allocates from is a bump allocator that never reclaimed, so a
   long-running binary grew without bound: three million temporaries in a loop
@@ -455,6 +518,27 @@ may change between minor versions.
   that carried no icon resource, so Windows drew the generic application icon.
 
 ### Fixed
+
+- **A callback with a stack argument read its first eightbyte as a pointer.**
+  The VM's callback stub copied the caller's stack argument area with
+  `mov rsi, [rbp+16]`, which loads the first value rather than its address; a
+  class-MEMORY struct whose first field was a small integer made the stub read
+  from that integer and crash. It now uses `lea rsi, [rbp+16]`, so a MEMORY
+  struct parameter and a spilled scalar both copy the real argument area.
+- **`examples/full.oskl` builds for the native target again.** Its cycle
+  section declared the two closures in the order that makes the first one read
+  `b` before `b` exists as a local, so the compiler resolved the read to a
+  global the chunk never assigns and `oskel build` refused the file with
+  `global 'b' is read but never assigned` while the VM ran it (the closures were
+  never called). Declaring `b` first and assigning the closure afterwards makes
+  the capture a real upvalue cell, which is what the section claims to
+  demonstrate -- a genuine `a -> b -> a` cycle for the collector. The new
+  `oskel.build_examples` test builds every example for the native target, so an
+  example the AOT backend cannot compile fails the suite instead of shipping.
+  Where a target genuinely cannot build one -- the freestanding Windows image
+  has no command line, so `args()` is refused there (PHASE 10.3b) -- the guard
+  pins that refusal, message and exit code included, instead of skipping the
+  example, and fails once the gap closes.
 
 - **The `tui_editor` example no longer calls the language Jolt.** Two comments
   in `examples/tui_editor.oskl` still used the old name, so a reader of the

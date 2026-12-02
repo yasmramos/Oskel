@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5: `native fn` declarations.
 //
 // A `native fn` is a bodyless declaration that binds a name to a function the
@@ -32,15 +31,15 @@ native fn str(v: any): string;
 assertEq(str(42), "42");
 assertEq(str(true), "true");
 
-// An untyped parameter accepts any value.
-native fn len(v);
+// A parameter typed `any` accepts any value.
+native fn len(v: any): int;
 assertEq(len("abcd"), 4);
 assertEq(len([1, 2, 3]), 3);
 
 // A local that shadows a native name is a different function: the signature
 // check does not apply to it. `str` is declared with one parameter above, but
 // the local `str` below is called with two.
-fn shadowTest() {
+fn shadowTest(): double {
   let str = pow;
   return str(3, 4);
 }

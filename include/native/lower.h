@@ -6,6 +6,7 @@
 
 #include "bytecode.h"
 #include "native/codegen.h"
+#include "native/pe.h"
 #include "native/target.h"
 
 // Lowers a Bytecode proto to x86-64 machine code.
@@ -91,6 +92,8 @@ struct LoweredChunk {
   std::uint64_t processEntry = 0;
   std::vector<ExternalRef> externals;
   std::vector<ExportedSymbol> exports;
+  // The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
+  std::vector<FunctionUnwind> functions;
 };
 
 // Where the source of a lowered program came from, so a runtime error can name

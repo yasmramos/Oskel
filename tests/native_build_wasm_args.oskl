@@ -1,0 +1,8 @@
+// PHASE 9.8: `args()` is a host import in the WebAssembly backend. The host
+// supplies the same vector the VM receives after the script name; the harness
+// passes the identical list to both runs, including an argument with a space.
+let list = args();
+print("count =", len(list));
+for value in list {
+  print("arg =", value);
+}

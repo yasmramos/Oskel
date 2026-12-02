@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Java-style `float` (binary32) and `double` (binary64).
 //
 // A fractional literal with no suffix is a `double`; a trailing `f`/`F` makes

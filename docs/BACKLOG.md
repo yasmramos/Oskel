@@ -197,14 +197,22 @@ a section is a closed item.
     `std::to_chars`. What is still open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
-      complement of `supportedBuiltins()`; `input`, `args`, `memSize` and the
-      file builtins are in that set today.
+      complement of `supportedBuiltins()`; `memSize` and the file builtins are
+      in that set today.
     - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
       are host imports, because WebAssembly has no such instructions. The host
       supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
       pins the values that are exactly representable and bounds the rest, because
       neither libm nor `Math` is correctly rounded and the two may differ in the
       last bit (the same "agrees to 1 ulp" contract as the AOT musl ports).
+    - `input` and `args` are host imports. `oskel.input(promptPtr, promptLen)`
+      writes the prompt and returns a string block (or 0 at end of input), and
+      `oskel.argc()`/`oskel.arg(index)` build the vector `args()` returns. The
+      portable host allocates each block through `__oskel_alloc`, the Node CLI
+      feeds the same vector and stdin to the VM and the module, and the WASI
+      adapter reads lines with `fd_read`. `tests/native_build_wasm_input.oskl`
+      and `tests/native_build_wasm_args.oskl` pin the empty, empty-line and
+      end-of-input cases.
     - `pcall` is a host trampoline. The builtin calls `oskel.pcall`, whose host
       invokes the exported `__oskel_invoke` inside a `try`; `oskel.fail` throws
       the runtime error to that host, which rebuilds it as an error value. The
@@ -282,8 +290,9 @@ a section is a closed item.
     the exception directory (index 3) points at the `.pdata` RVA and size, and a
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
     9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
-    concatenated in name order between `__xl_a` and `__xl_z`. Emitting the
-    AOT's own unwind data remains future container work. The macOS own linker
+    concatenated in name order between `__xl_a` and `__xl_z`. The AOT image
+    emits a `.pdata`/`.xdata` for the lowered chunk functions; the runtime
+    helpers and the `main` wrapper are a follow-up. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for
@@ -515,9 +524,16 @@ a section is a closed item.
     `std` modules carry one (46 are typed), and all four are the UI stack
     (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
     `std.internal.skia_window`), which cannot be compiled without the native
-    SDL3/Skia runtime; 243 of the 587 `.oskl` files in the repo carry one, the
-    other 225 of them in the legacy corpus, whose suites also compile loose
-    through `compileLoose`/`setStrictTypes(false)`; (b) the same
+    SDL3/Skia runtime; 115 of the 587 `.oskl` files in the repo carry one.
+    They break down as 70 suites of the legacy corpus, which still need a
+    signature-by-signature pass (the mechanical part is done, and those suites
+    also compile loose through `compileLoose`/`setStrictTypes(false)`; the
+    first fifteen language suites -- functions, collections, operators, scope,
+    constants, lambdas, closures, cycles, switch, defer, types, nullability,
+    structs, natives, variadics -- are typed and marker-free), 34
+    `tests/errors` fixtures plus the `tests/check` and `strict_types` fixtures,
+    which are loose on purpose, 4 `std` UI modules and 3 `examples` that need
+    the SDL3/Skia runtime to compile at all; (b) the same
     rule for *locals*, which needs the scope-aware slot table of item 42 first;
     (c) a mode that also rejects an implicit `any` where the checker can prove
     a narrower type (the "no silent dynamic" half); (d) decide whether `any`
@@ -551,7 +567,7 @@ a section is a closed item.
       (exit 65). A body is x86-64 machine code, so neither can execute it; the
       VM could only grow an interpreter for the same instruction list, which is
       not planned.
-    - The `.oskc` format is version 3; an older image is rejected rather
+    - The `.oskc` format is version 5; an older image is rejected rather
       than decoded with a missing section. There is no compatibility reader for
       older images (the format is still pre-1.0).
     Each unsupported shape fails with the instruction's source position and
@@ -827,12 +843,14 @@ git history. Item numbers are stable and never reused.
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
 - #36 — `join` is linear in AOT and WASM. (closed).
 - #37 — The WASM host harness truncated a linear-memory address above 2 GiB: the JS API passes an `i32` parameter as a *signed* number, so the `ptr` the... (closed).
-- #41 — `std.thread` (PHASE 15.1) is VM-only: the AOT backend has no thread
-  entry, shared arena/global-table setup or synchronization surface, so the
-  lowerer rejects the thread builtins with a dedicated message and exit 65.
-  PHASE 15.2 adds the hosted thread entry; freestanding and WASM keep rejecting
-  the module. The VM-side GC is quiescent while workers run, so worker-created
-  cycles are reclaimed after the last join. (open).
+- #41 — `std.thread` (PHASE 15.2a) has a hosted AOT thread entry:
+  `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
+  `threadYield` run on real OS threads, each worker gets its own arena and the
+  global table stays shared. `Mutex` and `Channel` are seeded as explicit
+  unsupported stubs until PHASE 15.2b/15.2c, so `import std.thread` builds but
+  calling one reports the phase. Freestanding and WASM keep rejecting the
+  module with exit 65. The VM-side GC is quiescent while workers run, so
+  worker-created cycles are reclaimed after the last join. (open: 15.2b/c).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -863,6 +881,10 @@ git history. Item numbers are stable and never reused.
   temporary `Value` the callback returned; C could keep it after the callback
   returned. The development engine now retains the value in the `CallbackObj`,
   matching the AOT arena. (closed).
+- #22 — A callback with a struct parameter was rejected by both engines. The
+  VM and the AOT backend now rebuild the map from the register eightbytes or
+  the incoming stack area (class MEMORY), and `bindgen` emits the declaration
+  instead of skipping it. A nested struct parameter remains rejected. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 

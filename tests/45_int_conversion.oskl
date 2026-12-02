@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `int(double)` checked the upper bound against the literal
 // `9223372036854775807.0`, which rounds to 2^63. A double equal to 2^63 therefore
 // passed the check and the cast produced INT64_MIN (undefined behaviour)

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.2: an interface exported from a module. Its declarations are
 // compile-time metadata, so a consumer imports the name but no runtime value is
 // bound for it.
