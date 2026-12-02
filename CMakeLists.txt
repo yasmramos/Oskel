@@ -2124,6 +2124,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_json.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.2: the loop register promotion. The fixture covers a promoted
+    # counter, a mixed int/double body (only the counter is promoted), a
+    # counter captured by a closure, break/continue and a nested loop, and
+    # compares the native output with the VM byte for byte.
+    add_test(NAME oskel.build_binary_loop_registers
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_loop_registers"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The application stdlib modules -- hashing, UUIDs, URLs, network
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must

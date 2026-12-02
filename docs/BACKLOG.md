@@ -519,6 +519,42 @@ a section is a closed item.
     an `any` invalidates falls back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
+    PHASE 14.2 landed the consumer, the verification and the register
+    allocation together, for one shape: a canonical integer loop. Every local
+    and every live temporary of the body lives in a physical register, a
+    constant the body defines is folded into its use, and a comparison that
+    only feeds the next branch is one `cmp; jcc`. `arith` goes from 173.8 ms to
+    14 ms -- the VM's JIT is 16 ms, and C is 8 ms when the bound keeps the
+    compiler from folding the loop away (`arith.c` at `-O2` prints the constant
+    and measures 2 ms). The gap that is left is the copies the compiler's
+    register reuse forces: it writes `R0` from two different locals in the same
+    body, so sharing a local's register needs liveness and renaming, not a
+    per-slot alias. That is the next step, together with the parameter prologue.
+
+    What the earlier per-local promotion measured, kept for the record: A forward dataflow over the proto proves
+    each local is `int` on entry to every instruction of the body -- per program
+    point, so a slot reused by sibling scopes needs no `slot -> type` table --
+    and the backend keeps the payload in `rbx`/`r12` for the body, publishing it
+    after the exit label. A slot that starts as a `double`, is written with a
+    non-int or is captured by a closure stays in the frame. The line is
+    published once at the head instead of per instruction, since nothing in the
+    body can raise. `arith` goes from 173.8 ms to 138 ms; the remaining cost is
+    the virtual register file (every
+    operand still round-trips through a 16-byte slot, so the body is ~30
+    instructions where C needs four), which needs the whole-body register
+    allocation the JIT does, not a per-local promotion. Items (a) and (b) stay
+    open for parameters and whole bodies.
+
+    Fusing a comparison into the branch it feeds (`LT; JMP_IF_FALSE` -> `cmp;
+    jcc`) was tried and reverted. The boolean's register is still read at the
+    branch target -- a `&&` chain does exactly that -- so a linear liveness walk
+    either rejects the fusion on the loop that matters or, worse, accepts it and
+    mis-compiles: it shipped a wrong `code >= 0xD800 && code <= 0xDFFF` before
+    the target was checked too. It needs the JIT's real liveness, and even then
+    `arith` measured 128 ms either way, because the boolean was dead only on one
+    path. The next real step is the JIT's whole-body register allocation, not
+    more peepholes over the virtual register file.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -769,12 +805,12 @@ a section is a closed item.
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
    focus, a single-line `TextField` with SDL text input, Home/End caret
-   movement, Shift selection and Ctrl+A/C/X/V clipboard editing, window-resize
-   handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
-   widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown
-   page a focused list or menu); still pending are mouse selection, IME
-   composition, keyboard paging of a `Scroll` viewport, aspect-ratio image
-   fitting and a dirty-region redraw.
+   movement, Shift selection, mouse click/drag selection and Ctrl+A/C/X/V
+   clipboard editing, window-resize handling, a clipped vertical `Scroll` with
+   a draggable scrollbar, an `Image` widget, and `Slider`, `List` and `Menu`
+   widgets (Home/End/PageUp/PageDown page a focused list or menu); still
+   pending are IME composition, keyboard paging of a `Scroll` viewport,
+   aspect-ratio image fitting and a dirty-region redraw.
    See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.

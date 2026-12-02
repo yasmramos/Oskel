@@ -24,6 +24,21 @@ may change between minor versions.
   registers the callback fixtures on Linux, Windows and Intel macOS; the
   Windows VM and AOT both pass the struct-parameter and struct-return fixtures
   under Wine, and the arm64 engine keeps rejecting the declaration.
+- **Register allocation for a promoted loop (PHASE 14.2).** A canonical
+  integer loop now keeps every local and every live temporary in a physical
+  register for the whole body, so an operand never touches its 16-byte slot. A
+  constant the body defines is folded into the instruction that uses it, and a
+  comparison that only feeds the branch right after it becomes one `cmp` plus
+  one `jcc`. A forward dataflow over the proto proves each slot is `int` on
+  entry (the JIT's rule), so a slot that starts as a `double`, is written with a
+  non-int or is captured by a closure keeps the generic emitter -- no tag guard
+  and no second copy of the body. `arith` drops from 173.8 ms to 14 ms, against
+  16 ms for the VM's JIT and 8 ms for C with a bound the compiler cannot fold
+  (`arith.c` at `-O2` is 2 ms only because GCC replaces the loop with its
+  constant result). `tests/native_build_loop_registers.oskl` covers a mixed
+  int/double body, a captured counter, `break`/`continue`, a nested loop, an
+  `if` inside the body and two accumulators.
+
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable
