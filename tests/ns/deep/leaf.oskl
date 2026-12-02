@@ -1,7 +1,6 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture: a module under a nested namespace (ns.deep), so a 3-segment
 // dotted import exercises the namespace walk.
 
-fn leaf() {
+fn leaf(): int {
   return 123;
 }

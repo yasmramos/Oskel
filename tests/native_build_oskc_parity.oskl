@@ -1,11 +1,10 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for the `.oskc` round trip (tests/oskc_parity.cmake).
 //
 // Small on purpose: it is the first thing that fails if the image loses a field
 // every program uses (a function, a jump, a constant, a global). The larger
 // round trip lives in `native_build_oskc_full.oskl`.
 
-fn square(n) {
+fn square(n: int): int {
   return n * n;
 }
 

@@ -456,15 +456,19 @@ may change between minor versions.
   `// oskel: loose-types` marker, and neither do the suites whose signatures
   were already typed except for their callbacks -- `map`/`filter`/`sorted`
   lambdas now say `x: any`, which is what a generic callback takes. The marker
-  count fell from 243 files to 115, including the fifteen core language suites
+  count fell from 243 files to 115 in that pass and to 42 in the follow-up,
+  which typed the rest of the corpus: the control-flow, error, class,
+  interface, stdlib-wrapper and `native_build_*` parity suites, the
+  namespace/package trees, and the fifteen core language suites
   (`functions`, `collections`, `operators`, `scope`, `constants`, `lambdas`,
   `closure_scopes`, `cycles`, `switch`, `defer`, `types`, `nullability`,
   `structs`, `native_fn`, `variadic`), whose signatures now say what their
   bodies prove -- `fact` and `fib` return `int`, `sign` and `classify` return
-  `string`, a closure factory returns `function` or `map`. What is left is 70
-  legacy suites that still need a signature-by-signature pass, the
-  `tests/errors`, `tests/check` and `strict_types` fixtures (loose on purpose),
-  and the UI stack, which needs the SDL3/Skia runtime to compile.
+  `string`, a closure factory returns `function` or `map`, and a `void`
+  helper says so. No suite of the legacy corpus carries a marker any more.
+  What is left is the `tests/errors`, `tests/check` and `strict_types`
+  fixtures (loose on purpose), and the UI stack, which needs the SDL3/Skia
+  runtime to compile.
   `examples/calc.oskl` also gained a real fix on the way: `power` takes the `double` exponent the parser produces and
   `applyBinary` rejects a fractional one instead of truncating it silently.
 
