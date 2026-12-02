@@ -701,6 +701,19 @@ may change between minor versions.
   `OSKEL_GC_STRESS` as the VM tests the label was added for. Only the VM
   variants carried `gc-stress-slow`, so the job ran the `47` build and stopped
   at its 1500 s timeout; both build variants now carry the label too.
+- **A Windows image faulted instead of exiting 70 when `$wait` refused a
+  descriptor set.** The builtin collects up to 64 descriptors in a stack frame
+  before it calls the wait helper, and that frame was 536 bytes -- 8 mod 16 --
+  so every call it made ran with `rsp` misaligned by 8 for the Win64 ABI. The
+  refusal itself printed, then the fail sink's `ExitProcess` faulted inside
+  kernel32 (`0xC0000005`, exit 1): an access violation where the documented
+  runtime-error exit is 70. The frame is 528 bytes now, the smallest multiple of
+  16 that holds the 512-byte buffer at its 8-byte offset, and
+  `tests/aot_wait_unsupported.oskl` pins the clean failure on Windows. The same
+  audit found `sbAppendEscaped` -- the helper `repr` uses for escapes -- with a
+  40-byte frame and the same defect; it is 48 bytes now. `tests/73_async_event_loop.oskl`
+  now exits 70 on Windows instead of crashing (it stays a VM test, because the
+  VM answers a disk handle there and the image cannot: BACKLOG §6 item 44).
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
@@ -727,8 +740,9 @@ may change between minor versions.
   gated on both engines. The ninety-sixth, `73_async_event_loop`, agreed on
   Linux and not on Windows -- it waits on a descriptor set, which the Windows
   AOT runtime reports as unsupported because it binds the timer only -- so it
-  stays a VM test until that half exists (and reaching the path in a Windows
-  image exits with an access violation instead of 70, BACKLOG §6 item 44). The
+  stays a VM test until that half exists (a Windows image reaching the path now
+  exits 70 and reports the gap instead of faulting, but it still cannot print
+  the answer the VM prints: BACKLOG §6 item 44). The
   thirteen that are deliberately absent are named in `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
