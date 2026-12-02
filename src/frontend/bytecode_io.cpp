@@ -90,6 +90,8 @@ struct Reader {
 void writeFfiField(std::vector<std::uint8_t>& out, const ffi::FfiField& field) {
   appendString(out, field.name);
   appendString(out, field.type);
+  appendU32(out, static_cast<std::uint32_t>(field.fields.size()));
+  for (const ffi::FfiField& nested : field.fields) writeFfiField(out, nested);
 }
 
 void writeFieldList(std::vector<std::uint8_t>& out,
@@ -258,10 +260,16 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   writeTypeDesc(out, chunk.returnType);
 }
 
-ffi::FfiField readFfiField(Reader& reader) {
+ffi::FfiField readFfiField(Reader& reader, int depth = 0) {
+  if (depth > 32) throw BytecodeIoError("ffi struct nesting is deeper than 32 levels");
   ffi::FfiField field;
   field.name = reader.str("ffi field name");
   field.type = reader.str("ffi field type");
+  const std::uint32_t nestedCount = reader.u32("ffi nested field count");
+  field.fields.reserve(nestedCount);
+  for (std::uint32_t i = 0; i < nestedCount; ++i) {
+    field.fields.push_back(readFfiField(reader, depth + 1));
+  }
   return field;
 }
 
@@ -793,10 +801,12 @@ ffi::AbiCapabilities targetAbiCapabilities(const Target& target) {
       capabilities.callbacks = true;
       break;
     case Abi::Win64:
-      // Scalar and pointer parameters, plus a C variadic over the same surface.
-      // `collectExternThunks` rejects a struct return, a struct by value and a
-      // callback on this ABI, so the file must not claim them.
+      // The Microsoft x64 thunk carries a by-value struct (one GPR for 1/2/4/8
+      // bytes, a caller-owned copy otherwise), a C variadic and a callback.
+      capabilities.structByValue = true;
+      capabilities.memoryStructs = true;
       capabilities.variadic = true;
+      capabilities.callbacks = true;
       break;
     case Abi::Aapcs64:
     case Abi::Wasm:

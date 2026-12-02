@@ -12,12 +12,13 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6c) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer and descriptor readiness | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value and C variadics, with callbacks on System V (PHASE 7f, §4.6) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
+| Dynamic FFI (`std.ffi`, BACKLOG §20 item 10) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ❌ development engine only: a native image has no loader and gets the dedicated refusal (exit 65); WebAssembly too |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -652,9 +653,11 @@ by-reference rule for any aggregate that is not 1, 2, 4 or 8 bytes: the caller
 passes a pointer to a copy and a return of that size goes through a hidden
 `sret` pointer in `rcx`, which shifts every declared argument one position. A
 non-x86-64 host (arm64) rejects the declaration at compile time with a clear
-message instead of a wrong call. A struct field must be an FFI scalar type (an
-integer, `float`/`double`, `ptr`/`cstring` or `bool`); a nested struct field is
-rejected.
+message instead of a wrong call. A struct field may be an FFI scalar type (an
+integer, `float`/`double`, `ptr`/`cstring` or `bool`) or another struct: the
+layout is recursive, and only the leaves have to be scalars. A nested field is
+flattened into its parent's bytes, so the eightbyte classes are decided by the
+leaves.
 
 Structs by value cross **both x86-64 ABIs**. System V classifies up to two
 eightbytes and passes or returns them in the registers it assigns. Microsoft x64
@@ -688,11 +691,11 @@ qsort(data, 4, 1, ascending);
 ```
 
 In the development engine the callback is an x86-64 closure stub (System V
-AMD64, so Linux and x86-64 macOS; Windows and arm64 reject a callback
-declaration): the stub re-enters the VM with the C arguments boxed as Oskel
-values and writes the Oskel result back in the declared C type. The callback
-runs while the C function is on the stack, so the stub is alive for the whole
-call. The engine keeps the closure stub alive for the process lifetime, so a
+AMD64 on Linux and x86-64 macOS, Microsoft x64 on Windows; arm64 rejects a
+callback declaration): the stub re-enters the VM with the C arguments boxed as
+Oskel values and writes the Oskel result back in the declared C type. The
+callback runs while the C function is on the stack, so the stub is alive for the
+whole call. The engine keeps the closure stub alive for the process lifetime, so a
 callback C stores for a later call -- including one invoked from an `atexit`
 handler after the chunk returns -- works in both the development engine and a
 compiled binary (BACKLOG §6). The executable stub page is W^X (read+execute,
@@ -710,8 +713,8 @@ argument. A callback may also take a **struct by value** (PHASE 7f.13): the
 trampoline rebuilds the map from the C eightbytes, or from the incoming stack
 area for a class-MEMORY struct, and the Oskel function receives the same map
 shape it would receive from a normal `extern "C"` call. The struct must be
-declared before the signature, its fields must be scalars (a nested struct is
-still rejected by the layout check), and the callback still may not take
+declared before the signature, its fields may be scalars or nested structs
+(every leaf must be a scalar), and the callback still may not take
 another callback or be variadic. An error raised inside a callback cannot unwind
 through the C frame, so the extern call captures it and re-raises it once C
 returns: `pcall` catches it like any other runtime error. A struct the callback
@@ -724,8 +727,9 @@ arena copy. The AOT backend (PHASE 7f.8/7f.11/7f.13)
 lowers callbacks to generated stubs and never links a host FFI library; it
 supports every scalar parameter and return class, a struct parameter by value
 (register or MEMORY), and a struct return by value in the return registers or
-through the hidden `sret` pointer. A nested struct parameter is rejected by both
-engines with the compiler's layout message.
+through the hidden `sret` pointer. A nested struct parameter or return is
+supported the same way: the recursive layout is flattened for C and rebuilt
+field by field on the Oskel side.
 
 **C variadics.** A trailing bare `...` declares a C variadic function: the named
 parameters are the fixed prefix and every extra argument is passed through the
@@ -1657,17 +1661,20 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 ```
 
 `awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
-reports whether it became ready; `-1` waits without a bound. A regular file is
-always readable, so it returns at once. The wait is bounded by the resolution of
-`clock()`, which is the platform's: Windows counts milliseconds with a tick
-coarser than a millisecond, so a sub-tick sleep rounds up to the next tick and
-two short deadlines inside one tick may wake in either order.
+reports whether it became ready; `-1` waits without a bound. `f` is a file
+handle or a raw descriptor (an `int`): a POSIX fd, a Windows CRT descriptor
+in a hosted image, or a kernel handle in a freestanding one, so a socket
+from `std.internal.net` can use the same hook on POSIX. A regular file is always readable, so
+it returns at once. The wait is bounded by the platform's timer resolution, so
+a very short sleep may round up to the next tick and two short deadlines inside
+one tick may wake in either order.
 
-A freestanding or hosted Linux image parks in `poll(2)`. Windows and bare metal
-spin on their monotonic clock for the timer and report a descriptor set as a
-runtime error, and a WebAssembly module has neither a host sleep nor
-descriptors, so it keeps the prelude's `clock()` loop -- `docs/BACKLOG.md` §6
-item 32 tracks the per-target bindings.
+A freestanding or hosted Linux image parks in `poll(2)`. A Windows image waits
+on kernel handles with `WaitForMultipleObjects` and parks its timer in `Sleep`.
+Bare metal has no descriptor source, so it spins on its monotonic clock for the
+timer and reports a descriptor set as a runtime error. A WebAssembly module
+parks its timer in the host's `oskel.sleep` import and reports a descriptor set
+as unsupported -- `docs/BACKLOG.md` §6 item 32 tracks the remaining bindings.
 
 ```oskel
 async fn ticker(): void {
@@ -3250,14 +3257,18 @@ error.
 
 The hosted AOT backend has the whole surface (PHASE 15.2a-c): `start`,
 `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` run on real
-OS threads, each worker gets its own arena and the global table stays shared, a
-`Mutex` is a real OS mutex (a `pthread_mutex_t` on Linux and macOS, an
-`SRWLOCK` on Windows) with the VM's non-recursive semantics, and a `Channel` is
-a real OS queue behind a mutex and a condition variable (a `pthread_cond_t` on
-Linux and macOS, a `CONDITION_VARIABLE` on Windows): `send` parks while a
-bounded channel is full and `receive` parks while it is empty, and both are
-woken by the broadcast the opposite operation issues. A freestanding or WASM
-image rejects the module with a dedicated message and exit 65.
+OS threads, each worker gets its own arena and the global table stays shared, and
+a `Mutex` is a real OS mutex (a `pthread_mutex_t` on Linux and macOS, an
+`SRWLOCK` on Windows) with the VM's non-recursive semantics. Because
+`Mutex.with` catches a raised body with `pcall`, a hosted image keeps the
+`pcall` handler in a host thread-local key (a `pthread_key_t` on Linux and
+macOS, a `TlsAlloc` slot on Windows), so two workers can catch their own errors
+at the same time. A `Channel` is a real OS queue behind a mutex and a condition
+variable (a `pthread_cond_t` on Linux and macOS, a `CONDITION_VARIABLE` on
+Windows): `send` parks while a bounded channel is full and `receive` parks while
+it is empty, and both are woken by the broadcast the opposite operation issues.
+A freestanding or WASM image rejects the module with a dedicated message and
+exit 65.
 
 One divergence is deliberate: the VM numbers threads, mutexes and channels from
 a single counter, while a compiled image keeps one table per surface, so a
@@ -3309,6 +3320,84 @@ Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
 `buffer`), so the four bytes of the slot move through a `buffer(4)` with
 `memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
 pins that the VM and the hosted image read and write the same slot.
+
+### 12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`
+
+An `extern "C"` block names its symbols at compile time, so the AOT backend can
+resolve them as link-time relocations. A program that only learns the library
+or the symbol at run time needs the loader instead: `dlopen` opens a shared
+library, `dlsym` resolves a symbol in it, and `cfn` turns the address into an
+ordinary function value.
+
+| Function | Description |
+| --- | --- |
+| `dlopen(path)` | Opens a shared library and returns an opaque `ptr` handle. `dlopen()`/`dlopen(nil)` is C's `dlopen(NULL)`: the running process, whose symbols are the ones an `extern "C"` declaration resolves against. |
+| `dlsym(handle, name)` | Resolves `name` in `handle` and returns its address as a `ptr`. |
+| `cfn(address, signature, name?)` | Binds the address as a callable, using the C prototype in `signature`. `name` only labels the value in errors and `repr`. |
+
+```oskel
+let libm = dlopen("libm.so.6");
+let cos = cfn(dlsym(libm, "cos"), "double(double)", "cos");
+print(cos(0.0));                                   // 1
+
+// The process's own symbols need no library name.
+let strlen = cfn(dlsym(dlopen(nil), "strlen"), "size_t(cstring)", "strlen");
+print(strlen("hello"));                            // 5
+```
+
+`signature` is the same prototype the compiler reads from a declaration, with
+the scalar vocabulary only: `int`, `int8`/`16`/`32`/`64`, `uint`/`uint8`/
+`16`/`32`/`64`, `size_t`, `bool`, `float`, `double`, `ptr`, `cstring` and
+`string`. A trailing `...` declares a C variadic, `"(int)"` is a function that
+returns nothing, and `"int(void)"` is C's "no parameters". A struct or a
+callback has no layout in a bare name, so it stays in an `extern "C"` block;
+the error says so.
+
+The signature is checked by `ffi::validateSignature` before the address is
+bound, and the call goes through the same thunks a declared symbol uses, so a
+dynamic call is not a second, weaker ABI. Every failure is a runtime error
+naming the library or the symbol — a missing library, a missing symbol, a
+malformed signature, a null address — which `pcall` can recover from.
+
+Three limits are deliberate. A library is never unloaded: a bound function keeps
+the code mapped for the life of the process, and there is no `dlclose`. Dynamic
+FFI is a development-engine feature: `oskel build` rejects `dlopen`, `dlsym` and
+`cfn` on every target with a message pointing at `extern "C"`, because a native
+image has no loader — its C symbols are resolved by the linker. And on Windows
+only an *exported* symbol of a loaded module can be found: `dlopen(nil)` walks
+the process image, `kernel32.dll`, the CRT and every loaded module, so a
+function the host's CRT keeps internal — anything in a statically linked image,
+and a C99 name an older runtime does not export — has no export to find. The
+C89 spelling of the same function usually works (`sprintf` where `snprintf` is
+missing), and an `extern "C"` declaration in a native build has no such limit.
+`tests/90_dyn_ffi.oskl` covers the calls and every rejection.
+
+`std.ffi` (§18) is the named layer over the same three builtins, for a program
+that would rather write the operation than the plumbing:
+
+```oskel
+import std.ffi;
+
+let libm = ffi.open("libm.so.6");
+let cos = ffi.resolve(libm, "cos", "double(double)");
+print(cos(0.0));                                    // 1
+
+// The process's own symbols need no library name.
+let strlen = ffi.resolve(ffi.process(), "strlen", "size_t(cstring)");
+print(strlen("hello"));                             // 5
+
+if (ffi.has(libm, "pow")) { print("pow"); }         // a probe, not an error
+let missing = ffi.openOrNil("/nonexistent/lib.so"); // nil
+```
+
+`open`, `symbol`, `bind`, `bindNamed` and `resolve` raise the loader's runtime
+error, which names the path, the symbol or the signature; `openOrNil`,
+`symbolOrNil` and `has` answer `nil`/`false` instead, so a version probe costs
+no `pcall`. `isNull`, `address` and `pointer` round-trip a handle through an
+integer, and `pointer(0)` is `nil` because `intToPtr(0)` is `nil` in this
+engine. The module inherits the limit above: `import std.ffi;` makes the
+program a development-engine program, and `oskel build` rejects it on every
+target, hosted included, as it rejects the three builtins.
 
 ### 12.9 JSON
 
@@ -4381,6 +4470,7 @@ BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
 | `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
 | `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
 | `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
+| `recvSome(fd, maxBytes)` | One `recv`: up to `maxBytes`, or `""` on EOF or a failed read. |
 | `closeSocket(fd)` | Half-close both directions and release the descriptor. |
 
 ```oskl
@@ -4404,6 +4494,57 @@ on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
 is deterministic.
 
+### 12.28.2 Asynchronous socket reads
+
+`std.internal.net_async` is the asynchronous half of the socket binding. It is
+internal and hosted POSIX-only, like `std.internal.net`: `recvSome` and
+`recvExact` are `async fn`s, so a read parks the task in the event loop
+(PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
+blocking the process. The scheduler is single-threaded, so no other task can
+consume the socket between the wake-up and `recv`.
+
+| Function | Description |
+| --- | --- |
+| `recvSome(fd, maxBytes, timeoutMs)` | Wait for readability, then one `recv`. Returns `{ok, data, error}`. |
+| `recvExact(fd, count, timeoutMs)` | Wait until `count` bytes arrive; a partial read is kept when a later wait fails. |
+
+`error` is `"timeout"` when the wait expires and `"closed"` when the peer closes
+or the read fails; it is `nil` on success. `timeoutMs` applies to each wait, so
+a slow but steady peer can take longer than one timeout in total; `-1` waits
+without a bound.
+
+```oskl
+import std.internal.net as net;
+import std.internal.net_async as async_net;
+
+async fn reply(fd: int): void {
+  await sleep(10);
+  net.sendAll(fd, "hello");
+}
+
+async fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let client = net.tcpSocket();
+  net.connectIPv4(client, "127.0.0.1", server.port);
+  let peer = net.accept(server.fd, nil, nil);
+
+  let sender = spawn reply(peer);
+  let result = await async_net.recvExact(client, 5, 1000);
+  print(result.ok ? result.data : result.error);
+  await sender;
+
+  net.closeSocket(peer);
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+}
+
+main();
+```
+
+`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+spawned sender writes the reply in two pieces while `recvExact` awaits each
+piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary;
+Windows, freestanding and WebAssembly have no POSIX socket binding.
 
 ### 12.29 Testing
 
@@ -4690,7 +4831,9 @@ a caller bug, not a catchable error, and fails loudly.
 
 `pcall` works the same way in a native binary (`oskel build`): the AOT runtime
 reports a raised error by jumping back into the innermost active `pcall`, so the
-program keeps control exactly as it does on the VM. The one difference is the
+program keeps control exactly as it does on the VM. A hosted image stores the
+handler in a host thread-local key, so workers started with `std.thread` each
+catch their own error rather than sharing one handler. The one difference is the
 message: it is the bare text (`division by zero`), not the CLI's
 `file:line:col: runtime error: ` decoration, which belongs to the process sink
 that a caught error never reaches. A WebAssembly module gets the same shape
@@ -4869,14 +5012,15 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
 | `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` (repeatable). |
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). Requires `--mode hosted`; not with `--emit-object`. |
-| `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux). |
+| `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux, Windows and macOS). |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable (the input of `oskelld`). |
 | `--no-jit` | Disables the JIT (development engine only). |
 | `--` | End of options; the next argument is the file. |
 
 `oskelld <object.o>... [-o <out>]` is the standalone linker: it consumes the
 objects `--emit-object` writes (and System V/GNU `ar` archives) and closes them
-into a dynamically linked x86-64 Linux executable. An archive member is pulled
+into a dynamically linked x86-64 Linux ELF, a Windows PE32+ image or a signed
+macOS Mach-O executable. An archive member is pulled
 in only when it defines a still-undefined symbol. `oskelld -r <object.o>...`
 combines the inputs into a new relocatable object instead, which can be linked
 again. The linker loads `.text`, `.rodata`, `.data` and `.bss` (including the
@@ -5047,8 +5191,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
-- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 System V (Linux, x86-64 macOS), not on Windows or arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.13 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend also supports the scalar, `cstring`, `ptr` and C variadic classes, and rejects only a callback with a dedicated message. A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on System V (7f.8): a scalar or struct parameter crosses through a generated stub, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). A nested struct parameter is rejected by both engines with the compiler's layout message.
+- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
 - `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c): real OS
   threads share the heap and global table, and `threadStart`/`threadJoin`/
   `threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield` plus
@@ -5068,8 +5212,8 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
-  wheel, and recreates its frame target on resize. Selection/clipboard/IME
-  editing, scrollbars, aspect-ratio image fitting and dirty-region redraw are
+  wheel, redraws only the damaged rectangle, and recreates its frame target on
+  resize. Multi-line fields, horizontal scrolling and animation remain
   post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
@@ -5227,7 +5371,9 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15) and `std.test` (§12.29). `std.io` is split into class modules
+`std.fs` (§12.15) and `std.test` (§12.29). `std.ffi` (§12.8.4) is the
+dynamic-FFI layer and is a development-engine module: a binary declares its C
+symbols in an `extern "C"` block instead. `std.io` is split into class modules
 (`std.io.StringReader`, `std.io.StringWriter`) and namespace modules
 (`std.io.reader`, `std.io.writer`, `std.io.text`) behind the `std.io` facade;
 `std.fs` is split the same way,
@@ -5395,10 +5541,9 @@ the destination lacks, naming it:
 oskelc: app.oskc: the bytecode needs FFI support this target lacks: structs by value
 ```
 
-That is what makes an image portable in a meaningful sense: a chunk built on
-Linux that passes a callback is refused by the Windows build, because the
-Microsoft x64 thunk does not carry one — instead of being lowered into code that
-would marshal the wrong registers.
+That is what makes an image portable in a meaningful sense: a chunk that passes a callback is accepted by both x86-64 hosted targets, while
+an arm64 or WebAssembly destination still refuses it instead of lowering code
+that would marshal the wrong registers.
 
 **Requirement bits**: bit 0 needs SDL3, bit 1 needs the Skia shim. They record
 what the chunk needs from the UI backend, which the chunk alone cannot say: the

@@ -4,6 +4,9 @@
 
 namespace {
 
+// Defined with the Windows prelude below; the wait helper is emitted before it.
+void callImport(CodeGen& code, PeImport import);
+
 // Linux x86-64 syscall numbers used by the prelude.
 constexpr long kSysRead = 0;
 constexpr long kSysWrite = 1;
@@ -91,11 +94,168 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   code.retInsn();
 }
 
-// `long oskel_wait(fds, count, timeoutMs)` for a target with no `poll`: a
-// descriptor set is reported as unsupported (-1), and a timer spins on the
-// monotonic handle. Windows and bare metal take this path until a real wait
-// primitive is bound there (BACKLOG §6), which is no worse than the busy loop
-// the async prelude ran before the event loop existed.
+// `long oskel_wait(fds, count, timeoutMs)` for Windows. `WaitForMultipleObjects`
+// waits on kernel handles; a disk handle is always ready and the API refuses
+// one, so `GetFileType` answers those directly. A hosted file handle is a CRT
+// descriptor, so `_get_osfhandle` maps it to the kernel handle first; the
+// freestanding runtime already holds `CreateFileA` handles. The timer is
+// `Sleep`, not a spin.
+void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
+  constexpr std::int64_t kFrameBytes = 1088;  // shadow space + 64 handles + locals
+  constexpr std::int64_t kHandlesOffset = 32;
+  constexpr std::int64_t kTimeout = -24;
+  constexpr std::int64_t kWaiting = -32;
+  constexpr std::int64_t kReady = -40;
+  constexpr std::int64_t kCursor = -48;
+  constexpr std::int64_t kHandle = -56;
+  constexpr std::int64_t kWaitTimeout = 258;        // WAIT_TIMEOUT
+  constexpr std::int64_t kWaitFailed = 0xFFFFFFFF;  // WAIT_FAILED
+  constexpr std::int64_t kFileTypeDisk = 1;         // FILE_TYPE_DISK
+  constexpr std::int64_t kInfinite = 0xFFFFFFFF;    // INFINITE
+  constexpr std::int64_t kMaxSleep = 0x7FFFFFFF;    // Sleep takes a DWORD
+
+  CodeGen::Label loop = code.newLabel();
+  CodeGen::Label mapped = code.newLabel();
+  CodeGen::Label disk = code.newLabel();
+  CodeGen::Label next = code.newLabel();
+  CodeGen::Label timeoutOk = code.newLabel();
+  CodeGen::Label timer = code.newLabel();
+  CodeGen::Label sleeping = code.newLabel();
+  CodeGen::Label readyReturn = code.newLabel();
+  CodeGen::Label oneReturn = code.newLabel();
+  CodeGen::Label zeroReturn = code.newLabel();
+  CodeGen::Label failReturn = code.newLabel();
+  CodeGen::Label done = code.newLabel();
+
+  code.bind(label);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.push(X64Reg::Rbx);
+  code.push(X64Reg::R12);
+  code.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(kFrameBytes));
+  code.movReg(X64Reg::Rbx, X64Reg::Rdi);  // fds
+  code.movReg(X64Reg::R12, X64Reg::Rsi);  // count
+  code.movToMem(X64Reg::Rbp, kTimeout, X64Reg::Rdx);
+  code.movImmToMem(X64Reg::Rbp, kWaiting, 0);
+  code.movImmToMem(X64Reg::Rbp, kReady, 0);
+  code.leaMem(X64Reg::Rax, X64Reg::Rsp, kHandlesOffset);
+  code.movToMem(X64Reg::Rbp, kCursor, X64Reg::Rax);
+  code.testReg(X64Reg::R12);
+  code.jcc(Jcc::Eq, timer);
+
+  code.bind(loop);
+  code.movFromMem(X64Reg::R10, X64Reg::Rbx, 0);
+  if (hosted) {
+    code.movReg(X64Reg::Rcx, X64Reg::R10);
+    code.callExternal("_get_osfhandle");
+    code.cmpImm32(X64Reg::Rax, -1);
+    code.jcc(Jcc::Ne, mapped);
+    code.jmp(failReturn);
+    code.bind(mapped);
+    code.movReg(X64Reg::R10, X64Reg::Rax);
+  }
+  code.movToMem(X64Reg::Rbp, kHandle, X64Reg::R10);
+  code.movReg(X64Reg::Rcx, X64Reg::R10);
+  if (hosted) {
+    code.callExternal("GetFileType");
+  } else {
+    callImport(code, PeImport::GetFileType);
+  }
+  code.movReg32(X64Reg::Rax, X64Reg::Rax);
+  code.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(kFileTypeDisk));
+  code.jcc(Jcc::Eq, disk);
+
+  // A waitable handle: remember it for WaitForMultipleObjects.
+  code.movFromMem(X64Reg::R8, X64Reg::Rbp, kCursor);
+  code.movFromMem(X64Reg::R10, X64Reg::Rbp, kHandle);
+  code.movToMem(X64Reg::R8, 0, X64Reg::R10);
+  code.addImm32(X64Reg::R8, 8);
+  code.movToMem(X64Reg::Rbp, kCursor, X64Reg::R8);
+  code.movFromMem(X64Reg::R9, X64Reg::Rbp, kWaiting);
+  code.addImm32(X64Reg::R9, 1);
+  code.movToMem(X64Reg::Rbp, kWaiting, X64Reg::R9);
+  code.jmp(next);
+
+  code.bind(disk);
+  code.movFromMem(X64Reg::R9, X64Reg::Rbp, kReady);
+  code.addImm32(X64Reg::R9, 1);
+  code.movToMem(X64Reg::Rbp, kReady, X64Reg::R9);
+
+  code.bind(next);
+  code.addImm32(X64Reg::Rbx, 8);
+  code.subRegImm32(X64Reg::R12, 1);
+  code.jcc(Jcc::Ne, loop);
+
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, kReady);
+  code.testReg(X64Reg::Rax);
+  code.jcc(Jcc::Ne, readyReturn);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, kWaiting);
+  code.testReg(X64Reg::Rcx);
+  code.jcc(Jcc::Eq, zeroReturn);
+
+  code.leaMem(X64Reg::Rdx, X64Reg::Rsp, kHandlesOffset);
+  code.xorReg(X64Reg::R8, X64Reg::R8);
+  code.movFromMem(X64Reg::R9, X64Reg::Rbp, kTimeout);
+  code.cmpImm32(X64Reg::R9, 0);
+  code.jcc(Jcc::Ge, timeoutOk);
+  code.movImm32(X64Reg::R9, static_cast<std::int32_t>(kInfinite));
+  code.bind(timeoutOk);
+  if (hosted) {
+    code.callExternal("WaitForMultipleObjects");
+  } else {
+    callImport(code, PeImport::WaitForMultipleObjects);
+  }
+  code.movReg32(X64Reg::Rax, X64Reg::Rax);
+  code.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(kWaitTimeout));
+  code.jcc(Jcc::Eq, zeroReturn);
+  // A failed wait answers false, like `PlatformPosix::waitReadable`; a
+  // descriptor set the target cannot wait on is the -1 the caller sees.
+  code.movImm32(X64Reg::R11, static_cast<std::int32_t>(kWaitFailed));
+  code.cmpReg(X64Reg::Rax, X64Reg::R11);
+  code.jcc(Jcc::Eq, zeroReturn);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, kWaiting);
+  code.cmpReg(X64Reg::Rax, X64Reg::Rcx);
+  code.jcc(Jcc::B, oneReturn);
+  code.jmp(zeroReturn);
+
+  code.bind(timer);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, kTimeout);
+  code.testReg(X64Reg::Rcx);
+  code.jcc(Jcc::Le, zeroReturn);
+  code.cmpImm32(X64Reg::Rcx, static_cast<std::int32_t>(kMaxSleep));
+  code.jcc(Jcc::Le, sleeping);
+  code.movImm32(X64Reg::Rcx, static_cast<std::int32_t>(kMaxSleep));
+  code.bind(sleeping);
+  if (hosted) {
+    code.callExternal("Sleep");
+  } else {
+    callImport(code, PeImport::Sleep);
+  }
+  code.jmp(zeroReturn);
+
+  code.bind(readyReturn);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, kReady);
+  code.jmp(done);
+  code.bind(oneReturn);
+  code.movImm(X64Reg::Rax, 1);
+  code.jmp(done);
+  code.bind(zeroReturn);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.jmp(done);
+  code.bind(failReturn);
+  code.movImm(X64Reg::Rax, -1);
+  code.bind(done);
+  code.addImm32(X64Reg::Rsp, static_cast<std::int32_t>(kFrameBytes));
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+}
+
+// `long oskel_wait(fds, count, timeoutMs)` for a target with no wait primitive:
+// a descriptor set is reported as unsupported (-1), and a timer spins on the
+// monotonic handle. Bare metal takes this path; it has no descriptor source.
 void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic) {
   CodeGen::Label timer = code.newLabel();
   CodeGen::Label loop = code.newLabel();
@@ -892,11 +1052,10 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
 
   // --- long oskel_monotonic(void) ---
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
-  // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c). The
-  // handle is the high-resolution counter, so the park and the deadline
-  // comparison the drain makes afterwards read the same tick.
-  emitSpinWaitHelper(code, handles.wait, handles.monotonic);
+  // `WaitForMultipleObjects` waits on the file handles and `Sleep` parks the
+  // timer; the monotonic handle stays the clock the drain compares deadlines
+  // against, so both sides read the same tick.
+  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/false);
   emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/false);
 
   // --- the file system, through kernel32 ---
@@ -2032,6 +2191,41 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
+  // `pthread_key_create` stores the key in the hidden slot the lowering
+  // reserved; every `pcall` and the error sink then use that thread's value, so
+  // two workers can catch errors at the same time.
+  code.bind(handles.tlsInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot, across the call
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);        // destructor = NULL
+  code.callExternal("pthread_key_create");
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsGet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rdi, 0);  // key
+  code.callExternal("pthread_getspecific");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsSet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rdi, 0);  // key
+  code.callExternal("pthread_setspecific");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // The program's entry becomes the C `main` the C runtime calls: the lowering
   // already gives it the `int main(void)` shape (no arguments, an `int`
   // result), so no thunk is needed. `_start` -- which crt1.o defines -- reaches
@@ -2183,11 +2377,10 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
 
   // --- long oskel_monotonic(void) ---
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
-  // No `poll` on this target yet: the timer spins on the monotonic handle and a
-  // descriptor set is reported as unsupported (BACKLOG §6, PHASE 11.2.6c). The
-  // handle is the high-resolution counter, so the park and the deadline
-  // comparison the drain makes afterwards read the same tick.
-  emitSpinWaitHelper(code, handles.wait, handles.monotonic);
+  // `WaitForMultipleObjects` waits on the file handles and `Sleep` parks the
+  // timer; the monotonic handle stays the clock the drain compares deadlines
+  // against, so both sides read the same tick.
+  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/true);
   emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/true);
 
   // --- the file system, through the UCRT ---
@@ -2804,6 +2997,48 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rcx, X64Reg::Rdi);
   code.callExternal("WakeAllConditionVariable");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- the per-thread pcall handler (PHASE 15.2b) ---
+  // `TlsAlloc` returns the process-wide index the lowering stores in its hidden
+  // slot; `TlsGetValue`/`TlsSetValue` then address the calling thread's handler.
+  // The generated code reaches these thunks with System V arguments (rdi/rsi),
+  // so each one moves them to the Microsoft x64 registers before the call.
+  code.bind(handles.tlsInit);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot
+  code.callExternal("TlsAlloc");
+  code.andImm32(X64Reg::Rax, -1);  // zero-extend the DWORD index
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsGet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.callExternal("TlsGetValue");
+  code.addImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.tlsSet);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rdi, 0);  // key
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);         // value
+  code.callExternal("TlsSetValue");
   code.addImm32(X64Reg::Rsp, kWinShadowSpace);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);

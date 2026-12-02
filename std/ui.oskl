@@ -35,7 +35,8 @@
 // method table, so the VM and the AOT backend run the same code.
 //
 // Layout is deliberately small: a column stacks its children, a row places
-// them side by side, and padding insets one child. `layout` measures text with
+// them side by side, padding insets one child, and a panel paints a surface
+// around one child. `layout` measures text with
 // a fixed 0.6 advance per character and a 1.4 line height, which keeps a
 // headless layout deterministic. A renderer that owns a real font passes its
 // own measurer to `layoutWith`; the tree itself never calls a graphics API.
@@ -399,6 +400,85 @@ class Padding extends Component {
   }
 }
 
+// A filled surface around one child. `padding` insets the child on every
+// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
+// so a row of cards can share one width.
+class Panel extends Component {
+  background: int;
+  padding: int;
+  width: int = 0;
+  height: int = 0;
+  child;
+
+  fn init(background: int, padding: int, child) {
+    self.background = background;
+    self.padding = padding;
+    self.child = child;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width;
+    self.height = height;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var available = maxWidth - self.padding * 2;
+    if (available < 0) {
+      available = 0;
+    }
+    let inner = self.child.measure(available, measure);
+    var width = inner[0] + self.padding * 2;
+    var height = inner[1] + self.padding * 2;
+    if (self.width > 0) {
+      width = self.width;
+    }
+    if (self.height > 0) {
+      height = self.height;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(x + self.padding, y + self.padding, innerWidth,
+                     innerHeight, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}
+
 // Empty vertical space.
 class Spacer extends Component {
   height: int;
@@ -523,6 +603,19 @@ class Scroll extends Component {
     }
     self.offset = next;
     return true;
+  }
+
+  // Moves the content by one viewport. A zero-height frame falls back to one
+  // wheel step so a headless Scroll still pages.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var step = self.h;
+    if (step <= 0) {
+      step = self.step;
+    }
+    return self.scrollBy(delta * step);
   }
 
   fn _trackX(): int {
@@ -723,18 +816,28 @@ class Scroll extends Component {
   }
 }
 
-// A bitmap loaded from `source` by the renderer, scaled to `width` by
-// `height`. The widget itself only carries the path and the box, so it stays
-// on the portable surface and a headless test can inspect the command.
+// A bitmap loaded from `source` by the renderer and drawn into a `width` by
+// `height` box. The widget itself only carries the path, the box and the fit
+// mode, so it stays on the portable surface and a headless test can inspect the
+// command.
 class Image extends Component {
   source: string;
   width: int;
   height: int;
+  fit: string = "fill";
 
   fn init(source: string, width: int, height: int) {
     self.source = source;
     self.width = width;
     self.height = height;
+  }
+
+  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
+  // source aspect ratio and centers it; `"cover"` fills the box and clips the
+  // overflow. An unknown mode behaves like `"fill"`.
+  fn withFit(fit: string) {
+    self.fit = fit;
+    return self;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -747,7 +850,8 @@ class Image extends Component {
   }
 
   fn collect(out: array) {
-    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
+          _imageFitCode(self.fit));
   }
 
   fn hitTest(x: int, y: int) {
@@ -1414,6 +1518,11 @@ class TextField extends Component {
   selectionX: int = 0;
   selectionW: int = 0;
   selectionColor: int = 0xFFDBEAFE;
+  composition: string = "";
+  compositionStart: int = 0;
+  compositionLength: int = 0;
+  compositionX: int = 0;
+  compositionW: int = 0;
   dragging: bool = false;
   charX: array;
 
@@ -1423,6 +1532,9 @@ class TextField extends Component {
     self.onChange = onChange;
     self.caret = len(value);
     self.anchor = self.caret;
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
     self.charX = [];
   }
 
@@ -1440,8 +1552,24 @@ class TextField extends Component {
     return self;
   }
 
+  fn composing(): bool {
+    return self.composition != "";
+  }
+
+  fn displayText(): string {
+    if (!self.composing()) {
+      return self.value;
+    }
+    let start = self.selectionStart();
+    let end = self.selectionEnd();
+    return self.value[0:start] + self.composition + self.value[end:len(self.value)];
+  }
+
   fn measure(maxWidth: int, measure: function): array {
-    let shown = self.value == "" ? self.placeholder : self.value;
+    var shown = self.displayText();
+    if (shown == "") {
+      shown = self.placeholder;
+    }
     return [measure(shown, self.size) + self.padding * 2,
             int(self.size * 1.4) + 16];
   }
@@ -1454,16 +1582,44 @@ class TextField extends Component {
       self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
       i = i + 1;
     }
-    self.caretX = self.charX[self.caret];
+    let shown = self.displayText();
+    let minX = x + self.padding;
     let maxX = x + w - self.padding;
+    var caretIndex = self.caret;
+    self.compositionW = 0;
+    if (self.composing()) {
+      let start = self.selectionStart();
+      caretIndex = start + self.compositionStart + self.compositionLength;
+      self.compositionX = minX + measure(self.value[0:start], self.size);
+      self.compositionW = measure(self.composition, self.size);
+    }
+    self.caretX = minX + measure(shown[0:caretIndex], self.size);
     if (self.caretX > maxX) {
       self.caretX = maxX;
     }
     self.selectionW = 0;
-    if (self.hasSelection()) {
+    if (self.composing()) {
+      if (self.compositionLength > 0) {
+        let start = self.selectionStart();
+        var left = minX + measure(shown[0:start + self.compositionStart],
+                                  self.size);
+        var right = minX + measure(
+          shown[0:start + self.compositionStart + self.compositionLength],
+          self.size);
+        if (left < minX) {
+          left = minX;
+        }
+        if (right > maxX) {
+          right = maxX;
+        }
+        if (right > left) {
+          self.selectionX = left;
+          self.selectionW = right - left;
+        }
+      }
+    } else if (self.hasSelection()) {
       var left = self.charX[self.selectionStart()];
       var right = self.charX[self.selectionEnd()];
-      let minX = x + self.padding;
       if (left < minX) {
         left = minX;
       }
@@ -1493,11 +1649,20 @@ class TextField extends Component {
             self.y + int((self.h - self.size) / 2), self.selectionW,
             self.size, self.selectionColor, "", 0);
     }
-    let shown = self.value == "" ? self.placeholder : self.value;
-    let shownColor = self.value == "" ? self.placeholderColor : self.color;
+    var shown = self.displayText();
+    let placeholderShown = shown == "";
+    if (placeholderShown) {
+      shown = self.placeholder;
+    }
+    let shownColor = placeholderShown ? self.placeholderColor : self.color;
     _push(out, "text", self.x + self.padding,
           self.y + int((self.h + self.size) / 2),
           self.w - self.padding * 2, self.size, shownColor, shown, self.size);
+    if (self.compositionW > 0) {
+      _push(out, "rect", self.compositionX,
+            self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
+            self.color, "", 0);
+    }
     if (self.focus) {
       _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
             self.size, self.color, "", 0);
@@ -1514,7 +1679,7 @@ class TextField extends Component {
 
   fn setPressed(x: int, y: int): bool {
     let over = self.contains(x, y);
-    var changed = false;
+    var changed = self.clearComposition();
     if (self.pressed != over) {
       self.pressed = over;
       changed = true;
@@ -1604,6 +1769,49 @@ class TextField extends Component {
     return self.anchor != self.caret;
   }
 
+  // `text` is SDL's composing string; `start`/`length` select the part the IME
+  // will replace. SDL uses -1 for "not set", so both map to a caret at the end
+  // of the composition.
+  fn setComposition(text: string, start: int, length: int): bool {
+    if (text == "") {
+      return self.clearComposition();
+    }
+    var nextStart = start;
+    var nextLength = length;
+    if (nextStart < 0) {
+      nextStart = len(text);
+    }
+    if (nextLength < 0) {
+      nextLength = 0;
+    }
+    if (nextStart > len(text)) {
+      nextStart = len(text);
+    }
+    if (nextStart + nextLength > len(text)) {
+      nextLength = len(text) - nextStart;
+    }
+    if (self.composition == text && self.compositionStart == nextStart &&
+        self.compositionLength == nextLength) {
+      return false;
+    }
+    self.composition = text;
+    self.compositionStart = nextStart;
+    self.compositionLength = nextLength;
+    return true;
+  }
+
+  fn clearComposition(): bool {
+    if (!self.composing() && self.compositionStart == 0 &&
+        self.compositionLength == 0) {
+      return false;
+    }
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
+    self.compositionW = 0;
+    return true;
+  }
+
   fn selectedText(): string {
     if (!self.hasSelection()) {
       return "";
@@ -1612,8 +1820,9 @@ class TextField extends Component {
   }
 
   fn _replaceRange(start: int, end: int, text: string): bool {
+    var changed = self.clearComposition();
     if (start == end && text == "") {
-      return false;
+      return changed;
     }
     self.value = self.value[0:start] + text + self.value[end:len(self.value)];
     self.caret = start + len(text);
@@ -1626,12 +1835,15 @@ class TextField extends Component {
 
   fn insert(text: string): bool {
     if (text == "") {
-      return false;
+      return self.clearComposition();
     }
     return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
   }
 
   fn backspace(): bool {
+    if (self.composing()) {
+      return false;
+    }
     if (self.hasSelection()) {
       return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
     }
@@ -1642,6 +1854,9 @@ class TextField extends Component {
   }
 
   fn deleteForward(): bool {
+    if (self.composing()) {
+      return false;
+    }
     if (self.hasSelection()) {
       return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
     }
@@ -1652,6 +1867,7 @@ class TextField extends Component {
   }
 
   fn setCaret(index: int, extend: bool): bool {
+    var changed = self.clearComposition();
     var next = index;
     if (next < 0) {
       next = 0;
@@ -1661,14 +1877,14 @@ class TextField extends Component {
     }
     if (!extend) {
       if (next == self.caret && self.anchor == next) {
-        return false;
+        return changed;
       }
       self.caret = next;
       self.anchor = next;
       return true;
     }
     if (next == self.caret) {
-      return false;
+      return changed;
     }
     self.caret = next;
     return true;
@@ -1691,11 +1907,12 @@ class TextField extends Component {
   }
 
   fn selectAll(): bool {
+    var changed = self.clearComposition();
     if (len(self.value) == 0) {
-      return false;
+      return changed;
     }
     if (self.anchor == 0 && self.caret == len(self.value)) {
-      return false;
+      return changed;
     }
     self.anchor = 0;
     self.caret = len(self.value);
@@ -1709,6 +1926,7 @@ class TextField extends Component {
   fn cut(): string {
     let text = self.selectedText();
     if (text == "") {
+      _ = self.clearComposition();
       return "";
     }
     _ = self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
@@ -1806,7 +2024,8 @@ fn _collectFocusable(node, out) {
     out[len(out)] = node;
     return;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel" ||
+      kind == "Scroll") {
     _collectFocusable(node.child, out);
     return;
   }
@@ -1820,6 +2039,9 @@ fn _collectFocusable(node, out) {
 fn _focusAt(list, index) {
   var i = 0;
   while (i < len(list)) {
+    if (i != index && list[i].focus && type(list[i]) == "TextField") {
+      _ = list[i].clearComposition();
+    }
     list[i].focus = i == index;
     i = i + 1;
   }
@@ -1884,7 +2106,7 @@ fn _scrollHit(node, x, y) {
     }
     return node;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _scrollHit(node.child, x, y);
   }
   if (kind == "Column" || kind == "Row") {
@@ -1915,7 +2137,7 @@ fn _draggingControl(node) {
     }
     return nil;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _draggingControl(node.child);
   }
   if (kind == "Column" || kind == "Row") {
@@ -1927,6 +2149,88 @@ fn _draggingControl(node) {
     }
   }
   return nil;
+}
+
+fn _containsNode(node, target): bool {
+  if (node == target) {
+    return true;
+  }
+  let kind = type(node);
+  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+    return _containsNode(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      if (_containsNode(child, target)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
+// their parent, so PageUp/PageDown move the viewport the focused widget lives
+// in rather than the outer one.
+fn _scrollAncestor(node, target) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    let inner = _scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (_containsNode(node.child, target)) {
+      return node;
+    }
+    return nil;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _scrollAncestor(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _scrollAncestor(child, target);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+fn _imageFitCode(fit: string): int {
+  if (fit == "contain") {
+    return 1;
+  }
+  if (fit == "cover") {
+    return 2;
+  }
+  return 0;
+}
+
+// Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
+// `"contain"` fits the whole image and centers it; `"cover"` fills the box and
+// overflows, so the renderer clips it. Any other mode returns the box.
+fn imageRect(x: int, y: int, w: int, h: int,
+             naturalWidth: int, naturalHeight: int, fit: string): array {
+  if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
+      naturalWidth <= 0 || naturalHeight <= 0) {
+    return [x, y, w, h];
+  }
+  let scaleX = float(w) / float(naturalWidth);
+  let scaleY = float(h) / float(naturalHeight);
+  var scale = scaleX;
+  if (fit == "contain") {
+    if (scaleY < scaleX) {
+      scale = scaleY;
+    }
+  } else if (scaleY > scaleX) {
+    scale = scaleY;
+  }
+  let fittedWidth = int(float(naturalWidth) * scale + 0.5);
+  let fittedHeight = int(float(naturalHeight) * scale + 0.5);
+  return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
+          fittedWidth, fittedHeight];
 }
 
 fn _push(out, kind, x, y, w, h, color, content, size) {
@@ -1965,6 +2269,108 @@ fn commands(root) {
   var out = [];
   root.collect(out);
   return out;
+}
+
+// A text command's `y` is the baseline; the glyphs sit above it.
+fn _commandBounds(cmd): array {
+  if (cmd.kind == "text") {
+    return [cmd.x, cmd.y - cmd.size, cmd.w, cmd.h];
+  }
+  return [cmd.x, cmd.y, cmd.w, cmd.h];
+}
+
+fn _unionDamage(state, bounds): void {
+  if (bounds[0] < state[0]) {
+    state[0] = bounds[0];
+  }
+  if (bounds[1] < state[1]) {
+    state[1] = bounds[1];
+  }
+  if (bounds[0] + bounds[2] > state[2]) {
+    state[2] = bounds[0] + bounds[2];
+  }
+  if (bounds[1] + bounds[3] > state[3]) {
+    state[3] = bounds[1] + bounds[3];
+  }
+  state[4] = true;
+}
+
+// The smallest rectangle that differs between two display lists, or `[]` when
+// they paint the same pixels. A `nil` previous list means a full repaint. The
+// result is clamped to the viewport and padded by one pixel for antialiasing.
+// A changed clip invalidates the whole frame: the commands after it can move
+// or disappear without their own bounds changing.
+@MustUse
+fn damage(previous, current, width: int, height: int): array {
+  if (previous == nil) {
+    return [0, 0, width, height];
+  }
+  var state = [width, height, 0, 0, false];
+  var count = len(previous);
+  if (len(current) > count) {
+    count = len(current);
+  }
+  for i in 0..count {
+    var before = nil;
+    if (i < len(previous)) {
+      before = previous[i];
+    }
+    var after = nil;
+    if (i < len(current)) {
+      after = current[i];
+    }
+    // The comparison is inlined rather than a helper: the AOT backend
+    // miscompiles a bool helper call followed by a nested call that reads a
+    // local array.
+    var changed = false;
+    if (before == nil || after == nil) {
+      changed = true;
+    } else if (before.kind != after.kind || before.x != after.x ||
+               before.y != after.y || before.w != after.w ||
+               before.h != after.h || before.color != after.color ||
+               before.text != after.text || before.size != after.size) {
+      changed = true;
+    }
+    if (!changed) {
+      continue;
+    }
+    if (before != nil &&
+        (before.kind == "clip" || before.kind == "clipEnd")) {
+      return [0, 0, width, height];
+    }
+    if (after != nil && (after.kind == "clip" || after.kind == "clipEnd")) {
+      return [0, 0, width, height];
+    }
+    if (before != nil) {
+      _unionDamage(state, _commandBounds(before));
+    }
+    if (after != nil) {
+      _unionDamage(state, _commandBounds(after));
+    }
+  }
+  if (!state[4]) {
+    return [];
+  }
+  var minX = state[0] - 1;
+  var minY = state[1] - 1;
+  var maxX = state[2] + 1;
+  var maxY = state[3] + 1;
+  if (minX < 0) {
+    minX = 0;
+  }
+  if (minY < 0) {
+    minY = 0;
+  }
+  if (maxX > width) {
+    maxX = width;
+  }
+  if (maxY > height) {
+    maxY = height;
+  }
+  if (maxX <= minX || maxY <= minY) {
+    return [];
+  }
+  return [minX, minY, maxX - minX, maxY - minY];
 }
 
 // The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`,
@@ -2016,6 +2422,9 @@ fn clearFocus(root): bool {
   var changed = false;
   for node in list {
     if (node.focus) {
+      if (type(node) == "TextField") {
+        _ = node.clearComposition();
+      }
       node.focus = false;
       changed = true;
     }
@@ -2066,6 +2475,45 @@ fn insertText(root, text): bool {
     return false;
   }
   return node.insert(text);
+}
+
+// SDL's text-editing event carries the composing string and the range the IME
+// will replace; the value is untouched until the final text-input event.
+@MustUse
+fn composeFocused(root, text, start, length): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.setComposition(text, start, length);
+}
+
+@MustUse
+fn cancelCompositionFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.clearComposition();
+}
+
+// Whether the focused text field is showing an IME composition.
+fn composing(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.composing();
+}
+
+// Window-coordinate rectangle of the focused text field and the caret offset
+// from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
+fn textInputArea(root): array {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return [];
+  }
+  return [node.x, node.y, node.w, node.h, node.caretX - node.x];
 }
 
 @MustUse
@@ -2192,8 +2640,10 @@ fn pasteFocused(root, text): bool {
   return node.paste(text);
 }
 
-// PageUp/PageDown move the focused list or menu by one viewport; a text field
-// is single-line, so the keys do nothing there.
+// PageUp/PageDown move the focused list or menu by one viewport. When that
+// widget has no page action left (or the focus is a button, checkbox, field or
+// slider), the nearest enclosing Scroll pages instead; a text field is
+// single-line, so the keys do not move its caret.
 @MustUse
 fn pageFocused(root, delta): bool {
   let node = _focusedNode(root);
@@ -2201,10 +2651,16 @@ fn pageFocused(root, delta): bool {
     return false;
   }
   let kind = type(node);
-  if (kind != "List" && kind != "Menu") {
+  if (kind == "List" || kind == "Menu") {
+    if (node.page(delta)) {
+      return true;
+    }
+  }
+  let scroll = _scrollAncestor(root, node);
+  if (scroll == nil) {
     return false;
   }
-  return node.page(delta);
+  return scroll.page(delta);
 }
 
 @MustUse

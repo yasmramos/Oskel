@@ -92,6 +92,19 @@ fn two(n: int): int {
   return a * 100 + b;
 }
 
+// The counter is read by the condition and by the body, and the body squares
+// it: the value the head sees is the one the previous iteration wrote, so a
+// register shared with the product's temporary corrupts the count.
+fn product(n: int): int {
+  var acc = 0;
+  var k = 0;
+  while (k < n) {
+    acc = acc + k * k;
+    k = k + 1;
+  }
+  return acc;
+}
+
 print("plain", plain(1000));
 print("mixed", mixed(1000));
 print("captured", captured(1000));
@@ -99,3 +112,4 @@ print("breaking", breaking(1000));
 print("nested", nested(10));
 print("inner", inner(1000));
 print("two", two(1000));
+print("product", product(1000));

@@ -1,0 +1,214 @@
+// PHASE 9.10/9.11: the WebAssembly backend builds the same runtime messages as
+// the VM for the errors `pcall` makes observable. The message is assembled at
+// run time from the static prefix, `typeName`, `fmtInt` and `concat`, so it
+// carries the actual type, argument count, index, length or field name instead
+// of a fixed sentence.
+
+fn expectError(result: any, expected: string): void {
+  assert(!result.ok, "expected a runtime error");
+  assertEq(result.error.message, expected);
+}
+
+// A non-number argument names the builtin and the type it received.
+expectError(pcall(() => floor("x")), "floor() expects a number argument, got 'string'");
+expectError(pcall(() => ceil("x")), "ceil() expects a number argument, got 'string'");
+expectError(pcall(() => round("x")), "round() expects a number argument, got 'string'");
+expectError(pcall(() => sqrt("x")), "sqrt() expects a number argument, got 'string'");
+expectError(pcall(() => pow("x", 2)), "pow() expects a number argument, got 'string'");
+expectError(pcall(() => pow(2, "x")), "pow() expects a number argument, got 'string'");
+expectError(pcall(() => sin("x")), "sin() expects a number argument, got 'string'");
+expectError(pcall(() => cos("x")), "cos() expects a number argument, got 'string'");
+expectError(pcall(() => tan("x")), "tan() expects a number argument, got 'string'");
+expectError(pcall(() => log("x")), "log() expects a number argument, got 'string'");
+expectError(pcall(() => exp("x")), "exp() expects a number argument, got 'string'");
+
+// An out-of-range index reports the index the program wrote and the length.
+let xs = [1, 2];
+expectError(pcall(() => xs[9]), "array index 9 out of range (length 2)");
+expectError(pcall(() => xs[-9]), "array index -9 out of range (length 2)");
+
+fn setOutOfRange(): int {
+  let local = [1, 2];
+  local[9] = 3;
+  return 0;
+}
+expectError(pcall(setOutOfRange), "array index 9 out of range (length 2)");
+
+// A class instance is closed over its declared fields.
+class Counter {
+  count: int;
+  fn init(): void { self.count = 0; }
+}
+fn setUnknownField(): int {
+  let counter = Counter();
+  counter.cont = 5;
+  return 0;
+}
+expectError(pcall(setUnknownField), "class 'Counter' has no field 'cont'");
+
+// The type in a math error is the VM's `Value::typeName`, so a class instance
+// reports its class and a cstring reports its handle kind.
+expectError(pcall(() => sin(Counter())), "sin() expects a number argument, got 'Counter'");
+expectError(pcall(() => sin(cstring("x"))), "sin() expects a number argument, got 'cstring'");
+
+// Pointer builtins report the VM's arity (with the actual count) and type.
+expectError(pcall(() => cstring()), "cstring() expects 1 argument, got 0");
+expectError(pcall(() => cstring("a", "b")), "cstring() expects 1 argument, got 2");
+expectError(pcall(() => buffer()), "buffer() expects 1 argument, got 0");
+expectError(pcall(() => loadByte(buffer(1))), "loadByte() expects 2 arguments, got 1");
+expectError(pcall(() => storeByte(buffer(1), 0)), "storeByte() expects 3 arguments, got 2");
+expectError(pcall(() => free()), "free() expects 1 argument, got 0");
+
+expectError(pcall(() => cstring(1)), "cstring() expects a string argument, got 'int'");
+expectError(pcall(() => buffer("x")), "buffer() expects an integer size, got 'string'");
+expectError(pcall(() => cstr(1)), "cstr() expects a pointer argument, got 'int'");
+expectError(pcall(() => byteLen("x")), "byteLen() expects a pointer argument, got 'string'");
+expectError(pcall(() => loadByte(1, 0)), "loadByte() expects a pointer value, got 'int'");
+expectError(pcall(() => loadByte(buffer(1), "x")), "loadByte() expects an integer index, got 'string'");
+expectError(pcall(() => storeByte(1, 0, 0)), "storeByte() expects a pointer value, got 'int'");
+expectError(pcall(() => storeByte(buffer(1), "x", 0)), "storeByte() expects an integer index, got 'string'");
+expectError(pcall(() => storeByte(buffer(1), 0, "x")), "storeByte() expects an integer byte, got 'string'");
+expectError(pcall(() => intToPtr("x")), "intToPtr() expects an integer token, got 'string'");
+expectError(pcall(() => ptrToInt("x")), "ptrToInt() expects a pointer argument, got 'string'");
+expectError(pcall(() => free(1)), "free() expects a pointer, got 'int'");
+expectError(pcall(() => cstring(Counter())), "cstring() expects a string argument, got 'Counter'");
+
+// The pointer bounds keep the VM's values, not a generic sentence.
+expectError(pcall(() => buffer(-1)), "buffer() size must not be negative");
+expectError(pcall(() => loadByte(buffer(1), 5)), "loadByte() index 5 is out of range");
+expectError(pcall(() => storeByte(buffer(1), 5, 0)), "storeByte() index 5 is out of range");
+expectError(pcall(() => storeByte(buffer(1), 0, 300)), "storeByte() byte must be in 0..255");
+
+// A released handle is rejected by every reader and by a second free.
+fn freedCstr(): string {
+  let p = buffer(4);
+  free(p);
+  return cstr(p);
+}
+fn freedByteLen(): int {
+  let p = buffer(4);
+  free(p);
+  return byteLen(p);
+}
+fn freedLoad(): int {
+  let p = buffer(4);
+  free(p);
+  return loadByte(p, 0);
+}
+fn freedStore(): void {
+  let p = buffer(4);
+  free(p);
+  storeByte(p, 0, 1);
+}
+fn freedPtrToInt(): int {
+  let p = buffer(4);
+  free(p);
+  return ptrToInt(p);
+}
+fn doubleFree(): void {
+  let p = buffer(4);
+  free(p);
+  free(p);
+}
+expectError(pcall(freedCstr), "cstr() used a pointer after it was freed");
+expectError(pcall(freedByteLen), "byteLen() used a pointer after it was freed");
+expectError(pcall(freedLoad), "loadByte() used a pointer after it was freed");
+expectError(pcall(freedStore), "storeByte() used a pointer after it was freed");
+expectError(pcall(freedPtrToInt), "ptrToInt() used a pointer after it was freed");
+expectError(pcall(doubleFree), "free() used a pointer after it was freed");
+
+// Builtin arity and argument types use the VM's `need`/`needBetween` wording,
+// including the actual count and the received type.
+expectError(pcall(() => len()), "len() expects 1 argument, got 0");
+expectError(pcall(() => len(1, 2)), "len() expects 1 argument, got 2");
+expectError(pcall(() => type()), "type() expects 1 argument, got 0");
+expectError(pcall(() => chr(65, 1)), "chr() expects 1 argument, got 2");
+expectError(pcall(() => assert()), "assert() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => panic(1, 2)), "panic() expects between 0 and 1 arguments, got 2");
+expectError(pcall(() => error()), "error() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => error("x", "y")), "error() expects an integer code, got 'string'");
+expectError(pcall(() => range()), "range() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => random(1, 2, 3)), "random() expects between 0 and 2 arguments, got 3");
+expectError(pcall(() => random("x")), "random() expects an integer argument, got 'string'");
+expectError(pcall(() => seed()), "seed() expects 1 argument, got 0");
+expectError(pcall(() => seed("x")), "seed() expects an integer argument, got 'string'");
+
+// Array method arity.
+expectError(pcall(() => [1].pop(1)), "pop() expects 0 arguments, got 1");
+expectError(pcall(() => [1].shift(1)), "shift() expects 0 arguments, got 1");
+expectError(pcall(() => [1].unshift()), "unshift() expects 1 argument, got 0");
+expectError(pcall(() => [1].unshift(1, 2)), "unshift() expects 1 argument, got 2");
+expectError(pcall(() => [1].insert(0)), "insert() expects 2 arguments, got 1");
+expectError(pcall(() => [1].removeAt()), "removeAt() expects 1 argument, got 0");
+expectError(pcall(() => [1].contains()), "contains() expects 1 argument, got 0");
+expectError(pcall(() => [1].indexOf()), "indexOf() expects 1 argument, got 0");
+expectError(pcall(() => [1].clear(1)), "clear() expects 0 arguments, got 1");
+expectError(pcall(() => [1].slice(0, 1, 2)), "slice() expects between 0 and 2 arguments, got 3");
+expectError(pcall(() => [1].concat()), "concat() expects 1 argument, got 0");
+expectError(pcall(() => [1].reversed(1)), "reversed() expects 0 arguments, got 1");
+expectError(pcall(() => [1].clone(1)), "clone() expects 0 arguments, got 1");
+expectError(pcall(() => [1].sum(1)), "sum() expects 0 arguments, got 1");
+expectError(pcall(() => [1].join(1, 2)), "join() expects between 0 and 1 arguments, got 2");
+expectError(pcall(() => [1].map()), "map() expects 1 argument, got 0");
+expectError(pcall(() => [1].filter()), "filter() expects 1 argument, got 0");
+expectError(pcall(() => [1].each()), "each() expects 1 argument, got 0");
+expectError(pcall(() => [1].find()), "find() expects 1 argument, got 0");
+expectError(pcall(() => [1].any()), "any() expects 1 argument, got 0");
+expectError(pcall(() => [1].all()), "all() expects 1 argument, got 0");
+expectError(pcall(() => [1].reduce()), "reduce() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => [1].sort(1, 2)), "sort() expects between 0 and 1 arguments, got 2");
+expectError(pcall(() => [1].sorted(1, 2)), "sorted() expects between 0 and 1 arguments, got 2");
+
+// Map method arity.
+let m = {k: 1};
+expectError(pcall(() => m.keys(1)), "keys() expects 0 arguments, got 1");
+expectError(pcall(() => m.values(1)), "values() expects 0 arguments, got 1");
+expectError(pcall(() => m.entries(1)), "entries() expects 0 arguments, got 1");
+expectError(pcall(() => m.has()), "has() expects 1 argument, got 0");
+expectError(pcall(() => m.get()), "get() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => m.set(1)), "set() expects 2 arguments, got 1");
+expectError(pcall(() => m.delete()), "delete() expects 1 argument, got 0");
+expectError(pcall(() => m.merge()), "merge() expects 1 argument, got 0");
+expectError(pcall(() => m.clone(1)), "clone() expects 0 arguments, got 1");
+expectError(pcall(() => m.clear(1)), "clear() expects 0 arguments, got 1");
+
+// String method arity.
+expectError(pcall(() => "x".upper(1)), "upper() expects 0 arguments, got 1");
+expectError(pcall(() => "x".lower(1)), "lower() expects 0 arguments, got 1");
+expectError(pcall(() => "x".trim(1)), "trim() expects 0 arguments, got 1");
+expectError(pcall(() => "x".trimStart(1)), "trimStart() expects 0 arguments, got 1");
+expectError(pcall(() => "x".trimEnd(1)), "trimEnd() expects 0 arguments, got 1");
+expectError(pcall(() => "x".contains()), "contains() expects 1 argument, got 0");
+expectError(pcall(() => "x".startsWith()), "startsWith() expects 1 argument, got 0");
+expectError(pcall(() => "x".endsWith()), "endsWith() expects 1 argument, got 0");
+expectError(pcall(() => "x".indexOf()), "indexOf() expects 1 argument, got 0");
+expectError(pcall(() => "x".substr()), "substr() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => "x".chars(1)), "chars() expects 0 arguments, got 1");
+expectError(pcall(() => "x".repeat()), "repeat() expects 1 argument, got 0");
+expectError(pcall(() => "x".reversed(1)), "reversed() expects 0 arguments, got 1");
+expectError(pcall(() => "x".split(1, 2)), "split() expects between 0 and 1 arguments, got 2");
+expectError(pcall(() => "x".lines(1)), "lines() expects 0 arguments, got 1");
+expectError(pcall(() => "x".replace(1)), "replace() expects 2 arguments, got 1");
+expectError(pcall(() => "x".replaceFirst(1)), "replaceFirst() expects 2 arguments, got 1");
+expectError(pcall(() => "x".padStart()), "padStart() expects between 1 and 2 arguments, got 0");
+expectError(pcall(() => "x".padEnd()), "padEnd() expects between 1 and 2 arguments, got 0");
+
+// Range method arity.
+expectError(pcall(() => (1..3).toArray(1)), "toArray() expects 0 arguments, got 1");
+expectError(pcall(() => (1..3).contains()), "contains() expects 1 argument, got 0");
+
+// A user function reports its own name and parameter count, and a variadic one
+// says "or more", exactly like the VM's call setup.
+fn noArgs(): int { return 1; }
+fn twoArgs(a: int, b: int): int { return a + b; }
+fn variadic(a: int, rest: int...): int { return a; }
+fn callNoArgs1(): any { let f: any = noArgs; return f(1); }
+fn callTwoArgs1(): any { let f: any = twoArgs; return f(1); }
+fn callTwoArgs3(): any { let f: any = twoArgs; return f(1, 2, 3); }
+fn callVariadic0(): any { let f: any = variadic; return f(); }
+expectError(pcall(callNoArgs1), "noArgs() expects 0 arguments, got 1");
+expectError(pcall(callTwoArgs1), "twoArgs() expects 2 arguments, got 1");
+expectError(pcall(callTwoArgs3), "twoArgs() expects 2 arguments, got 3");
+expectError(pcall(callVariadic0), "variadic() expects 1 argument or more, got 0");
+
+print("wasm error messages ok");

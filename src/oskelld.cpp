@@ -5,12 +5,11 @@
 // entry points over one implementation instead of three linkers that drift.
 // `oskelld` takes the objects `oskel build --emit-object` writes (and `ar`
 // archives of them) and closes them into a dynamically linked x86-64 Linux
-// executable, or combines them into a new relocatable object with `-r`. It
-// never runs the program, so it can cross-link from any host with a reachable
-// target libc (`-L`).
+// ELF, a Windows PE32+ image or a signed macOS Mach-O executable, or combines
+// them into a new relocatable object with `-r`. It never runs the program, so
+// it can cross-link from any host with a reachable target libc (`-L`).
 //
-// The macOS Mach-O and Windows PE containers are PHASE 10.3; an input this
-// phase does not understand is reported, never mis-linked.
+// An input this phase does not understand is reported, never mis-linked.
 
 #include <cstdio>
 #include <fstream>

@@ -1,7 +1,9 @@
 #include "jit/jit.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -943,9 +945,19 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
 // rejected rather than miscompiled.
 Analysis analyze(const Bytecode& proto) {
   Analysis result;
+  // `numRegs >= numParams` by construction: the max keeps every parameter in a
+  // register slot even when the compiler under-reported `numRegisters`, so the
+  // entry-state loop below and the emitter's argument copy always find a slot.
   result.numRegs = std::max(proto.numRegisters, proto.numParams);
   result.numLocals = std::max(proto.numLocals, 0);
   const int total = result.numRegs + result.numLocals;
+  // `emitProto` reserves 16*(total+1) bytes with `sub rsp, imm32`; a frame past
+  // the signed 32-bit immediate would wrap the displacement. Reject the proto so
+  // the interpreter runs it instead of a miscompiled body.
+  if (static_cast<std::int64_t>(total) + 1 >
+      std::numeric_limits<std::int32_t>::max() / 16) {
+    return result;
+  }
   const int n = static_cast<int>(proto.code.size());
 
   // A proto with children, captures or externs could instantiate a closure or
@@ -1674,6 +1686,11 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   // `kind` is the scalar kind of the source at this point, needed when the
   // destination is a stack slot (to pick its tag).
   auto copySlotValueAt = [&](int i, int dstSlot, Ty kind, int srcSlot) {
+    // `copySlot` copies the payload word and the tag byte only; it never touches
+    // a refcount. That is correct because the JIT subset is scalar, so a
+    // refcounted value never reaches a slot copy. Pin the invariant here.
+    assert(isScalar(kind) &&
+           "copySlotValueAt is scalar-only; a refcounted value needs RC handling");
     const int sr = readRegOf(i, srcSlot);
     const int dr = writeRegOf(i, dstSlot);
     if (sr >= 0 && dr >= 0) {
@@ -1922,6 +1939,9 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       case OpCode::LOADK: {
         const Value& k = proto.constants[static_cast<std::size_t>(in.b)];
         const Ty t = constTy(k);
+        // The verifier rejects a proto that loads an unsupported constant, so
+        // `t` is never `Ty::Top` here; `tagOf` would otherwise box it as Int.
+        assert(t != Ty::Top && "LOADK reached emitProto with an unsupported constant type");
         const std::int64_t payload =
             (t == Ty::Int) ? k.asInt() : (t == Ty::Bool ? (k.asBool() ? 1 : 0) : 0);
         emitConst(in.a, t, payload);

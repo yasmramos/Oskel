@@ -134,6 +134,14 @@ struct RuntimeHandles {
   CodeGen::Label condInit;       // void oskel_cond_init(void* storage)
   CodeGen::Label condWait;       // void oskel_cond_wait(void* storage, void* mutex)
   CodeGen::Label condBroadcast;  // void oskel_cond_broadcast(void* storage)
+  // The hosted `pcall` handler is per thread (PHASE 15.2b): `Mutex.with` calls
+  // `pcall`, so two workers would otherwise share one hidden global. `tlsInit`
+  // creates the host TLS key/index in the slot it is given, `tlsGet` returns
+  // this thread's handler and `tlsSet` replaces it. The freestanding target
+  // keeps the hidden global: it has no threads.
+  CodeGen::Label tlsInit;  // void oskel_tls_init(long* keySlot)
+  CodeGen::Label tlsGet;   // void* oskel_tls_get(long* keySlot)
+  CodeGen::Label tlsSet;   // void oskel_tls_set(long* keySlot, void* value)
 };
 
 template <std::size_t... I>
@@ -151,11 +159,13 @@ inline RuntimeHandles newRuntimeHandles(CodeGen& code) {
   return makeRuntimeHandles(code, std::make_index_sequence<kHandles>{});
 }
 
-// The two shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with
-// `poll` builds the `pollfd` array in the frame and parks there; a target
-// without one reports a descriptor set as unsupported (-1) and spins on the
+// The shapes of the `entry.wait` handle (PHASE 11.2.6c). A target with `poll`
+// builds the `pollfd` array in the frame and parks there; Windows waits on
+// kernel handles with `WaitForMultipleObjects` and sleeps the timer; a target
+// with neither reports a descriptor set as unsupported (-1) and spins on the
 // monotonic handle for the timer.
 void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall);
+void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted);
 void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic);
 
 // The generated binary's bump arena (PHASE 7c.1c). `_start` maps a region and

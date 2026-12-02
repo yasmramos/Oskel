@@ -57,10 +57,22 @@ enum class OperandSize { Byte, Word, Dword, Qword };
 // linker fills the slot. The freestanding path never creates one -- every
 // reference there resolves through a label -- so an image with no external
 // reference carries no relocation at all.
+// How an external reference is encoded in a relocatable object. The x86-64
+// backend emits `PcRel32` and the `call` flag picks SIGNED vs BRANCH; the arm64
+// Mach-O container needs the AArch64 shapes, which have no x86 equivalent.
+enum class RelocKind {
+  PcRel32,    // x86-64: a 32-bit PC-relative field
+  Branch26,   // arm64: ARM64_RELOC_BRANCH26 (bl)
+  Page21,     // arm64: ARM64_RELOC_PAGE21 (adrp)
+  PageOff12,  // arm64: ARM64_RELOC_PAGEOFF12 (add/ldr with the page offset)
+  Unsigned,   // arm64: ARM64_RELOC_UNSIGNED (an 8-byte pointer)
+};
+
 struct ExternalRef {
-  std::size_t patchAt = 0;  // offset of the 4-byte displacement slot in .text
+  std::size_t patchAt = 0;  // offset of the displacement slot in .text
   std::string symbol;       // the undefined symbol's name (e.g. "write")
-  bool call = false;        // true: R_X86_64_PLT32 (a call); false: R_X86_64_PC32
+  bool call = false;        // x86-64: true -> PLT32/BRANCH, false -> PC32/SIGNED
+  RelocKind kind = RelocKind::PcRel32;  // arm64: the AArch64 relocation shape
 };
 
 // A symbol the object defines and exports, resolved at `finalize()` (PHASE

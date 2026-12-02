@@ -1,0 +1,55 @@
+// PHASE 11.2.6c: the async timer on the WebAssembly host.
+//
+// The scheduler is the compiler's prelude, so the VM and the module run the
+// same steps. What differs is the host hook: the VM parks in `poll(2)`, and the
+// WASM host parks in its `oskel.sleep` import. The fixture prints booleans
+// rather than timings, and the step bound is generous, so a slow machine or an
+// overshooting sleep cannot fail it. The descriptor half of `$wait` is still
+// unsupported on WASM and is covered by the dedicated failure fixture.
+
+var log: array = [];
+
+async fn sleeper(id: int, ms: int): void {
+  await sleep(ms);
+  log.push("done " + str(id));
+}
+
+async fn burst(descending: bool): int {
+  log.clear();
+  let before = __oskel_async_steps;
+  let offsets = descending ? [60, 45, 30, 15] : [15, 30, 45, 60];
+  var i = 0;
+  for ms in offsets {
+    spawn sleeper(i, ms);
+    i = i + 1;
+  }
+  await sleep(90);
+  return __oskel_async_steps - before;
+}
+
+async fn main(): void {
+  let start = clock();
+  let before = __oskel_async_steps;
+  let first = spawn sleeper(1, 30);
+  let second = spawn sleeper(2, 10);
+  await sleep(60);
+  await first;
+  await second;
+  let ms = int((clock() - start) * 1000);
+
+  print(log.length == 2 && log.contains("done 1") && log.contains("done 2")
+        ? "both ran " + log.join(",") : "missing " + log.join(","));
+  print("waited " + str(ms >= 50));
+  print("parked " + str(__oskel_async_steps - before < 40));
+
+  let descendingSteps = await burst(true);
+  let descendingOrder = log.join(",") == "done 3,done 2,done 1,done 0";
+  let ascendingSteps = await burst(false);
+  let ascendingOrder = log.join(",") == "done 0,done 1,done 2,done 3";
+  print("deadline order " + str(descendingOrder && ascendingOrder));
+  print("deadline steps " + str(descendingSteps <= ascendingSteps + 4));
+
+  print("done");
+}
+
+main();

@@ -217,24 +217,45 @@ void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::s
   std::memcpy(bytes.data() + offset, &raw, size);
 }
 
+// Serialises one struct value (a map) into `bytes` at `base`. A nested field is
+// another map, written recursively into its own offset; a scalar field is
+// written by `writeStructField`. `prefix` names the value in a diagnostic, so a
+// nested failure says which field path it came from. The buffer is already
+// zero-filled, so the padding a C compiler leaves between fields is
+// deterministic.
+void writeStructFields(Runtime& rt, const StructLayout& layout, const Value& value,
+                       const std::string& prefix, std::vector<char>& bytes, std::size_t base,
+                       CallScratch* scratch) {
+  if (!value.isMap()) rt.fail(prefix + " must be a struct value");
+  for (std::size_t k = 0; k < layout.fields.size(); ++k) {
+    const Value* field = value.map().get(layout.fields[k].name);
+    if (field == nullptr) {
+      rt.fail(prefix + " is missing field '" + layout.fields[k].name + "'");
+    }
+    const std::size_t offset = base + layout.offsets[k];
+    if (!layout.nested[k].fields.empty()) {
+      if (!field->isMap()) {
+        rt.fail(prefix + ", field '" + layout.fields[k].name + "', must be a struct value");
+      }
+      writeStructFields(rt, layout.nested[k], *field,
+                        prefix + ", field '" + layout.fields[k].name + "'", bytes, offset,
+                        scratch);
+      continue;
+    }
+    writeStructField(bytes, offset, layout.fields[k].type, *field, rt, scratch);
+  }
+}
+
 // Serialises a Oskel struct value (a map) into the C bytes of its layout. The
 // buffer is sized to the layout and zero-filled, so the padding a C compiler
 // leaves between fields is deterministic.
 void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& value,
                       const std::string& name, std::size_t argIndex, std::vector<char>& bytes,
                       CallScratch* scratch) {
-  if (!value.isMap()) {
-    rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' must be a struct value");
-  }
   bytes.assign(layout.size, 0);
-  for (std::size_t k = 0; k < layout.fields.size(); ++k) {
-    const Value* field = value.map().get(layout.fields[k].name);
-    if (field == nullptr) {
-      rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' is missing field '" +
-              layout.fields[k].name + "'");
-    }
-    writeStructField(bytes, layout.offsets[k], layout.fields[k].type, *field, rt, scratch);
-  }
+  writeStructFields(rt, layout, value,
+                    "argument " + std::to_string(argIndex + 1) + " of '" + name + "'", bytes, 0,
+                    scratch);
 }
 
 // Reads one scalar field of a returned struct from `bytes` at `offset` and boxes
@@ -272,14 +293,26 @@ struct PodSS { double a; double b; };
 struct PodIS { std::int64_t a; double b; };
 struct PodSI { double a; std::int64_t b; };
 
-// Rebuilds the Oskel map of a returned struct from its raw bytes.
-Value boxStructResult(Runtime& rt, const StructLayout& layout, const char* bytes) {
+// Rebuilds one struct map from `bytes` at `base`. A nested field becomes a map
+// of its own, recursively; a scalar field is read by `readStructField`.
+Value boxStructFields(Runtime& rt, const StructLayout& layout, const char* bytes,
+                      std::size_t base) {
   MapPtr result = makeMap();
   for (std::size_t k = 0; k < layout.fields.size(); ++k) {
+    const std::size_t offset = base + layout.offsets[k];
+    if (!layout.nested[k].fields.empty()) {
+      result->set(layout.fields[k].name, boxStructFields(rt, layout.nested[k], bytes, offset));
+      continue;
+    }
     result->set(layout.fields[k].name,
-                readStructField(rt, bytes, layout.offsets[k], layout.fields[k].type));
+                readStructField(rt, bytes, offset, layout.fields[k].type));
   }
   return Value(result);
+}
+
+// Rebuilds the Oskel map of a returned struct from its raw bytes.
+Value boxStructResult(Runtime& rt, const StructLayout& layout, const char* bytes) {
+  return boxStructFields(rt, layout, bytes, 0);
 }
 
 // Runs the returned-struct case for a chosen POD shape, then boxes the bytes.
@@ -385,14 +418,17 @@ struct CallbackParam {
   StructLayout layout;
   std::vector<CallbackArgSlot> slots;
   bool memory = false;
+  // Win64 passes a struct larger than eight bytes by reference, so the slot
+  // holds a pointer to a caller-owned copy rather than the struct bytes.
+  bool byReference = false;
 };
 
 // The state behind one Oskel function passed to C as a callback. The closure
-// stub embeds a pointer to this object; the object owns the executable page,
-// so the C function pointer stays valid for the process lifetime. C may store
-// the pointer and invoke it after the extern call returns (an `atexit`
-// handler), so the engine retains the object instead of releasing it with the
-// call (BACKLOG §6 item 27).
+// stub embeds a pointer to this object; the pool owns the executable page, so
+// the C function pointer stays valid for the process lifetime. C may store the
+// pointer and invoke it after the extern call returns (an `atexit` handler),
+// so the engine retains the object instead of releasing it with the call
+// (BACKLOG §6 item 27).
 struct CallbackObj : RefCounted {
   Runtime* runtime = nullptr;
   Value function;
@@ -411,7 +447,7 @@ struct CallbackObj : RefCounted {
   std::uint32_t gprCount = 0;
   std::uint32_t sseCount = 0;
   std::uint32_t stackBytes = 0;
-  ExecutableBuffer code;
+  std::uint8_t* stub = nullptr;
   // A RuntimeError raised inside the Oskel callback cannot unwind through the C
   // frame that called the stub, so the body stores it here and the extern call
   // re-raises it once C returns.
@@ -430,7 +466,12 @@ Value readCallbackArg(Runtime& rt, const CallbackParam& param, const std::uint8_
   if (param.spec.isStruct) {
     const StructLayout& layout = param.layout;
     std::vector<char> bytes(layout.size, 0);
-    if (param.memory) {
+    if (param.byReference) {
+      // The slot holds the address of the caller's copy, not the bytes.
+      void* pointer = nullptr;
+      std::memcpy(&pointer, args + param.slots.front().offset, sizeof(pointer));
+      if (pointer != nullptr) std::memcpy(bytes.data(), pointer, layout.size);
+    } else if (param.memory) {
       std::memcpy(bytes.data(), args + param.slots.front().offset, layout.size);
     } else {
       for (std::size_t e = 0; e < param.slots.size(); ++e) {
@@ -482,15 +523,8 @@ void writeCallbackResult(CallbackObj& callback, const Value& value, std::uint8_t
     // Keep the map alive: a `cstring`/`ptr` field stores a pointer into it.
     callback.returnedValues.push_back(value);
     std::vector<char> bytes(callback.returnLayout.size, 0);
-    for (std::size_t k = 0; k < callback.returnLayout.fields.size(); ++k) {
-      const Value* field = value.map().get(callback.returnLayout.fields[k].name);
-      if (field == nullptr) {
-        callback.runtime->fail("the struct returned by a callback is missing field '" +
-                               callback.returnLayout.fields[k].name + "'");
-      }
-      writeStructField(bytes, callback.returnLayout.offsets[k],
-                       callback.returnLayout.fields[k].type, *field, *callback.runtime, nullptr);
-    }
+    writeStructFields(*callback.runtime, callback.returnLayout, value,
+                      "the struct returned by a callback", bytes, 0, nullptr);
     std::uint8_t* dest = callback.memoryReturn ? sret : ret;
     if (dest != nullptr) std::memcpy(dest, bytes.data(), bytes.size());
     return;
@@ -634,19 +668,24 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     if (!buildStructLayout(spec.callbackReturnFields, callback->returnLayout, reason)) {
       rt.fail(reason);
     }
-    callback->memoryReturn = callback->returnLayout.isMemory;
+    // System V uses a hidden `sret` pointer only for a class-MEMORY struct;
+    // Win64 uses one for every struct it cannot pass in a single register.
+    callback->memoryReturn = kHostWin64 ? !win64StructInRegister(callback->returnLayout)
+                                        : callback->returnLayout.isMemory;
     if (!callback->memoryReturn) {
       callback->returnShape = structShapeOf(callback->returnLayout);
     }
   }
 
-  // The System V argument assignment the closure stub and the body share. A
-  // MEMORY struct return consumes rdi as the hidden sret pointer, so the first
-  // declared parameter starts in rsi. A struct parameter occupies one slot per
-  // eightbyte, or one whole block when it is class MEMORY or does not fit the
-  // remaining registers.
+  // The argument assignment the closure stub and the body share. System V
+  // keeps independent GPR/SSE counters; Win64 assigns registers by argument
+  // position (a `double` in the second position is xmm1, not xmm0). A struct
+  // return consumes the first position on both ABIs: rdi on System V, rcx on
+  // Win64.
+  const bool win64 = kHostWin64;
   std::size_t gpr = callback->memoryReturn ? 1 : 0;
   std::size_t sse = 0;
+  std::size_t position = callback->memoryReturn ? 1 : 0;
   std::size_t stack = 0;
   const std::size_t paramCount =
       spec.callbackParamSpecs.empty() ? spec.callbackParams.size() : spec.callbackParamSpecs.size();
@@ -662,6 +701,31 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
       std::string reason;
       if (!buildStructLayout(param.spec.fields, param.layout, reason)) rt.fail(reason);
       const StructLayout& layout = param.layout;
+      CallbackArgSlot slot;
+      if (win64) {
+        if (win64StructInRegister(layout)) {
+          if (position < 4) {
+            slot.offset = 8 * position;
+          } else {
+            slot.offset = 112 + stack;
+            stack += 8;
+          }
+        } else {
+          // Every other size travels by reference; the slot holds the pointer.
+          param.memory = true;
+          param.byReference = true;
+          if (position < 4) {
+            slot.offset = 8 * position;
+          } else {
+            slot.offset = 112 + stack;
+            stack += 8;
+          }
+        }
+        ++position;
+        param.slots.push_back(slot);
+        callback->params.push_back(std::move(param));
+        continue;
+      }
       int needGpr = 0;
       int needSse = 0;
       for (int e = 0; e < layout.eightbyteCount; ++e) {
@@ -674,21 +738,20 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
           sse + static_cast<std::size_t>(needSse) > 8) {
         param.memory = true;
         stack = (stack + 7) / 8 * 8;
-        CallbackArgSlot slot;
         slot.offset = 112 + stack;
         param.slots.push_back(slot);
         stack += (layout.size + 7) / 8 * 8;
       } else {
         for (int e = 0; e < layout.eightbyteCount; ++e) {
-          CallbackArgSlot slot;
+          CallbackArgSlot eightbyte;
           if (layout.eightbyte[e] == 'S') {
-            slot.offset = 48 + 8 * sse;
+            eightbyte.offset = 48 + 8 * sse;
             ++sse;
           } else {
-            slot.offset = 8 * gpr;
+            eightbyte.offset = 8 * gpr;
             ++gpr;
           }
-          param.slots.push_back(slot);
+          param.slots.push_back(eightbyte);
         }
       }
       callback->params.push_back(std::move(param));
@@ -702,7 +765,15 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     }
     CallbackArgSlot slot;
     const bool floating = cls == ParamClass::Float || cls == ParamClass::Double;
-    if (floating) {
+    if (win64) {
+      if (position < 4) {
+        slot.offset = floating ? 48 + 8 * position : 8 * position;
+      } else {
+        slot.offset = 112 + stack;
+        stack += 8;
+      }
+      ++position;
+    } else if (floating) {
       if (sse < 8) {
         slot.offset = 48 + 8 * sse;
         ++sse;
@@ -722,24 +793,25 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     param.slots.push_back(slot);
     callback->params.push_back(std::move(param));
   }
-  callback->gprCount = static_cast<std::uint32_t>(gpr);
-  callback->sseCount = static_cast<std::uint32_t>(sse);
+  callback->gprCount = win64 ? 4 : static_cast<std::uint32_t>(gpr);
+  callback->sseCount = win64 ? 4 : static_cast<std::uint32_t>(sse);
   callback->stackBytes = static_cast<std::uint32_t>(stack);
 
   CallbackStubLayout layout;
-  layout.win64 = false;
+  layout.win64 = win64;
   layout.gprCount = callback->gprCount;
   layout.sseCount = callback->sseCount;
   layout.stackBytes = callback->stackBytes;
   layout.argsBytes = 112 + callback->stackBytes;
-  layout.frameBytes = ((layout.argsBytes + 32 + 15) / 16) * 16;
+  layout.frameBytes = ((layout.argsBytes + 32 + (win64 ? 32 : 0) + 15) / 16) * 16;
   layout.ret = stubReturnFor(*callback);
   layout.memoryReturn = callback->memoryReturn;
   layout.context = callback.get();
   layout.body = reinterpret_cast<const void*>(&oskelVmCallbackBody);
 
   std::vector<std::uint8_t> bytes;
-  if (!emitCallbackStub(layout, bytes) || !callback->code.assign(bytes)) {
+  if (!emitCallbackStub(layout, bytes) ||
+      (callback->stub = callbackStubPool().add(bytes)) == nullptr) {
     rt.fail("cannot build a callback for '" + name + "'");
   }
   return callback;
@@ -897,7 +969,7 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
                   "' must be a function or nil, got '" + args[i].typeName() + "'");
         }
         auto callback = makeCallback(rt, name, spec, args[i]);
-        code = reinterpret_cast<std::int64_t>(callback->code.entry());
+        code = reinterpret_cast<std::int64_t>(callback->stub);
         callbacks.push_back(std::move(callback));
       }
       assign(i + win64Shift, ParamClass::Int, static_cast<std::uint64_t>(code), false);
@@ -972,9 +1044,8 @@ Value callDynamic(Runtime& rt, const std::string& name, void* address,
       rt.fail(callback->pendingMessage, callback->pendingLine, callback->pendingCol);
     }
     // C may keep the function pointer and call it after this extern call
-    // returns, so the stub outlives the call. The engine owns it for the
-    // process lifetime, exactly like the AOT backend's stub page
-    // (BACKLOG §6 item 27).
+    // returns, so the stub outlives the call. The pool owns it for the process
+    // lifetime, exactly like the AOT backend's stub page (BACKLOG §6 item 27).
     rt.retainHostObject(std::move(callback));
   }
 
@@ -1161,7 +1232,7 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
                     "' must be a function or nil, got '" + args[i].typeName() + "'");
           }
           auto callback = makeCallback(in, name, spec, args[i]);
-          code = reinterpret_cast<std::int64_t>(callback->code.entry());
+          code = reinterpret_cast<std::int64_t>(callback->stub);
           callbacks.push_back(std::move(callback));
         }
         classes.push_back(ParamClass::Int);
@@ -1201,15 +1272,9 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
       // below never reads past the end of a struct smaller than 8 bytes; the
       // padding bytes are zero and a C callee ignores them.
       std::vector<char> bytes(static_cast<std::size_t>(structLayout.eightbyteCount) * 8, 0);
-      for (std::size_t k = 0; k < structLayout.fields.size(); ++k) {
-        const Value* field = args[i].map().get(structLayout.fields[k].name);
-        if (field == nullptr) {
-          in.fail("argument " + std::to_string(i + 1) + " of '" + name + "' is missing field '" +
-                  structLayout.fields[k].name + "'");
-        }
-        writeStructField(bytes, structLayout.offsets[k], structLayout.fields[k].type, *field, in,
-                         &scratch);
-      }
+      writeStructFields(in, structLayout, args[i],
+                        "argument " + std::to_string(i + 1) + " of '" + name + "'", bytes, 0,
+                        &scratch);
       for (int e = 0; e < structLayout.eightbyteCount; ++e) {
         const char* chunk = bytes.data() + e * 8;
         if (structLayout.eightbyte[e] == 'I') {

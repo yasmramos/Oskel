@@ -52,16 +52,27 @@ let target = backend.Target(resizeRenderer, 80, 60);
 assertEq(target.width, 80);
 assertEq(target.height, 60);
 assert(target.frame(root));
+assertEq(target.presented, 1);
+assert(target.frame(root));
+assertEq(target.presented, 1);
+_ = ui.pointerMove(root, 10, 40);
+assert(target.frame(root));
+assertEq(target.presented, 2);
+target.invalidate();
+assert(target.frame(root));
+assertEq(target.presented, 3);
 assert(target.resize(160, 120));
 assertEq(target.width, 160);
 assertEq(target.height, 120);
 assert(target.frame(root));
+assertEq(target.presented, 4);
 target.close();
 sdl.SDL_DestroyRenderer(resizeRenderer);
 sdl.SDL_DestroyWindow(resizeWindow);
 sdl.quit();
 
-// Two frames prove the full path: draw, snapshot, bulk read, texture upload,
-// renderer present.
-assertEq(ui_window.run("Skia window", root, 160, 100, 2), 2);
+// Two loop iterations prove the full path: draw, snapshot, rectangle read,
+// texture upload, renderer present. The second has no damage, so `run` reports
+// the one frame it presented.
+assertEq(ui_window.run("Skia window", root, 160, 100, 2), 1);
 print("skia window ok");

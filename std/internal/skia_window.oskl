@@ -5,11 +5,12 @@
 // the streaming texture and the raster Skia surface; it never appears in user
 // code or in the public documentation.
 //
-// A frame is: draw the display list into the Skia canvas, snapshot it, copy the
-// whole snapshot into one tightly packed BGRA buffer, upload that buffer to the
-// SDL texture and present the renderer. `maxFrames <= 0` runs until the user
-// closes the window or presses Escape; a positive value makes the loop finite
-// for a headless test.
+// A frame compares its display list with the previous one, clears and redraws
+// only the changed rectangle, copies that rectangle out of the snapshot and
+// uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
+// hover repaints one widget instead of the window. A frame with no damage is
+// not presented. `maxFrames <= 0` runs until the user closes the window or
+// presses Escape; a positive value makes the loop finite for a headless test.
 
 import std.internal.sdl as sdl;
 import std.internal.skia as skia;
@@ -32,6 +33,8 @@ class Target {
   surface;
   canvas;
   pixels: ptr;
+  previous;
+  presented: int;
 
   fn init(renderer: ptr, width: int, height: int) {
     self.renderer = renderer;
@@ -40,6 +43,7 @@ class Target {
     self.texture = nil;
     self.surface = nil;
     self.pixels = nil;
+    self.presented = 0;
     self._create();
   }
 
@@ -56,6 +60,7 @@ class Target {
     }
     self.canvas = self.surface.getCanvas();
     self.pixels = buffer(self.width * self.height * 4);
+    self.previous = nil;
     return true;
   }
 
@@ -68,6 +73,12 @@ class Target {
       self.surface.close();
       self.surface = nil;
     }
+    self.previous = nil;
+  }
+
+  // Force the next frame to repaint the whole window.
+  fn invalidate(): void {
+    self.previous = nil;
   }
 
   fn resize(width: int, height: int): bool {
@@ -78,28 +89,43 @@ class Target {
   }
 
   fn frame(root): bool {
-    self.canvas.clear(0xFFFFFFFF);
-    skia_ui.render(ui.commands(root), self.canvas);
+    let commands = ui.commands(root);
+    let damage = ui.damage(self.previous, commands, self.width, self.height);
+    if (len(damage) == 0) {
+      self.previous = commands;
+      return true;
+    }
+
+    skia_ui.renderDamage(commands, self.canvas, damage);
+    self.previous = commands;
 
     let image = self.surface.makeImageSnapshot();
     if (!image.valid()) {
       image.close();
       return false;
     }
-    let rowBytes = self.width * 4;
-    if (!skia.readPixels(image, self.pixels, rowBytes)) {
+    let x = damage[0];
+    let y = damage[1];
+    let w = damage[2];
+    let h = damage[3];
+    if (!skia.readPixelsRect(image, self.pixels, w * 4, x, y, w, h)) {
       image.close();
       return false;
     }
     image.close();
 
-    if (!sdl.updateTexture(self.texture, self.pixels, rowBytes)) {
+    if (!sdl.updateTextureRect(self.texture, x, y, w, h, self.pixels,
+                               w * 4)) {
       return false;
     }
     if (!sdl.renderTexture(self.renderer, self.texture)) {
       return false;
     }
-    return sdl.present(self.renderer);
+    if (!sdl.present(self.renderer)) {
+      return false;
+    }
+    self.presented = self.presented + 1;
+    return true;
   }
 }
 
@@ -157,6 +183,7 @@ fn run(title, root, width, height, maxFrames): int {
 
   var running = true;
   var frames = 0;
+  var wasComposing = false;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
     while (sdl.SDL_PollEvent(event)) {
       let kind = sdl.eventType(event);
@@ -266,10 +293,20 @@ fn run(title, root, width, height, maxFrames): int {
           }
         }
       }
+      if (kind == sdl.SDL_EVENT_TEXT_EDITING) {
+        if (ui.composeFocused(root, sdl.textEditing(event),
+                              sdl.textEditingStart(event),
+                              sdl.textEditingLength(event))) {
+          ui.layoutWith(root, viewWidth, viewHeight, measure);
+        }
+      }
       if (kind == sdl.SDL_EVENT_TEXT_INPUT) {
         if (!sdl.textInputBlocked() && ui.insertText(root, sdl.textInput(event))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
+      }
+      if (kind == sdl.SDL_EVENT_WINDOW_EXPOSED) {
+        target.invalidate();
       }
       if (kind == sdl.SDL_EVENT_WINDOW_RESIZED) {
         let sizeW = buffer(4);
@@ -291,6 +328,10 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
           kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
         _ = ui.pointerCancel(root);
+      }
+      if (kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST &&
+          ui.cancelCompositionFocused(root)) {
+        ui.layoutWith(root, viewWidth, viewHeight, measure);
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
         _ = ui.pointerMove(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
@@ -322,8 +363,24 @@ fn run(title, root, width, height, maxFrames): int {
       }
     }
 
+    // A caret move, a pointer press or a lost focus can cancel the composition
+    // inside the field; tell SDL too, or the IME keeps its candidate window
+    // open over a field that no longer shows it.
+    let composingNow = ui.composing(root);
+    if (wasComposing && !composingNow) {
+      _ = sdl.clearComposition(window);
+    }
+    wasComposing = composingNow;
+
     if (!running) {
       break;
+    }
+    let inputArea = ui.textInputArea(root);
+    if (len(inputArea) == 5) {
+      _ = sdl.setTextInputArea(window, inputArea[0], inputArea[1], inputArea[2],
+                               inputArea[3], inputArea[4]);
+    } else {
+      _ = sdl.clearTextInputArea(window);
     }
     if (!target.frame(root)) {
       panic("Skia/SDL: could not present a frame");
@@ -331,5 +388,5 @@ fn run(title, root, width, height, maxFrames): int {
     frames = frames + 1;
     sdl.delayMs(16);
   }
-  return frames;
+  return target.presented;
 }

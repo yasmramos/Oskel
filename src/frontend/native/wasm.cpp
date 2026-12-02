@@ -173,73 +173,80 @@ static_assert(kMethodRangeContains + 1 == kMethodCount,
 // more than one owner (`contains`, `indexOf`, `clone`, `clear`, `reversed`), so
 // every selector with that name is enabled: the receiver type is not known at
 // compile time, and a false positive only keeps one extra body.
-bool enableMethodsForName(const std::string& name,
-                          std::array<bool, kMethodCount>& enabled) {
-  struct Entry {
-    const char* name;
-    std::uint64_t selector;
-  };
-  static constexpr Entry kEntries[] = {
-      {"push", kMethodArrayPush},
-      {"pop", kMethodArrayPop},
-      {"shift", kMethodArrayShift},
-      {"unshift", kMethodArrayUnshift},
-      {"insert", kMethodArrayInsert},
-      {"removeAt", kMethodArrayRemoveAt},
-      {"contains", kMethodArrayContains},
-      {"indexOf", kMethodArrayIndexOf},
-      {"clear", kMethodArrayClear},
-      {"slice", kMethodArraySlice},
-      {"concat", kMethodArrayConcat},
-      {"reversed", kMethodArrayReversed},
-      {"clone", kMethodArrayClone},
-      {"sum", kMethodArraySum},
-      {"join", kMethodArrayJoin},
-      {"map", kMethodArrayMap},
-      {"filter", kMethodArrayFilter},
-      {"each", kMethodArrayEach},
-      {"find", kMethodArrayFind},
-      {"any", kMethodArrayAny},
-      {"all", kMethodArrayAll},
-      {"reduce", kMethodArrayReduce},
-      {"sort", kMethodArraySort},
-      {"sorted", kMethodArraySorted},
-      {"keys", kMethodMapKeys},
-      {"values", kMethodMapValues},
-      {"entries", kMethodMapEntries},
-      {"has", kMethodMapHas},
-      {"get", kMethodMapGet},
-      {"set", kMethodMapSet},
-      {"delete", kMethodMapDelete},
-      {"merge", kMethodMapMerge},
-      {"clone", kMethodMapClone},
-      {"clear", kMethodMapClear},
-      {"upper", kMethodStrUpper},
-      {"lower", kMethodStrLower},
-      {"trim", kMethodStrTrim},
-      {"trimStart", kMethodStrTrimStart},
-      {"trimEnd", kMethodStrTrimEnd},
-      {"split", kMethodStrSplit},
-      {"lines", kMethodStrLines},
-      {"replace", kMethodStrReplace},
-      {"replaceFirst", kMethodStrReplaceFirst},
-      {"startsWith", kMethodStrStartsWith},
-      {"endsWith", kMethodStrEndsWith},
-      {"contains", kMethodStrContains},
-      {"indexOf", kMethodStrIndexOf},
-      {"substr", kMethodStrSubstr},
-      {"chars", kMethodStrChars},
-      {"repeat", kMethodStrRepeat},
-      {"reversed", kMethodStrReversed},
-      {"padStart", kMethodStrPadStart},
-      {"padEnd", kMethodStrPadEnd},
-      {"toArray", kMethodRangeToArray},
-      {"contains", kMethodRangeContains},
-  };
-  static_assert(std::size(kEntries) == kMethodCount,
-                "every method helper needs a name entry");
+struct MethodNameEntry {
+  const char* name;
+  std::uint64_t selector;
+};
+
+constexpr MethodNameEntry kMethodEntries[] = {
+    {"push", kMethodArrayPush},
+    {"pop", kMethodArrayPop},
+    {"shift", kMethodArrayShift},
+    {"unshift", kMethodArrayUnshift},
+    {"insert", kMethodArrayInsert},
+    {"removeAt", kMethodArrayRemoveAt},
+    {"contains", kMethodArrayContains},
+    {"indexOf", kMethodArrayIndexOf},
+    {"clear", kMethodArrayClear},
+    {"slice", kMethodArraySlice},
+    {"concat", kMethodArrayConcat},
+    {"reversed", kMethodArrayReversed},
+    {"clone", kMethodArrayClone},
+    {"sum", kMethodArraySum},
+    {"join", kMethodArrayJoin},
+    {"map", kMethodArrayMap},
+    {"filter", kMethodArrayFilter},
+    {"each", kMethodArrayEach},
+    {"find", kMethodArrayFind},
+    {"any", kMethodArrayAny},
+    {"all", kMethodArrayAll},
+    {"reduce", kMethodArrayReduce},
+    {"sort", kMethodArraySort},
+    {"sorted", kMethodArraySorted},
+    {"keys", kMethodMapKeys},
+    {"values", kMethodMapValues},
+    {"entries", kMethodMapEntries},
+    {"has", kMethodMapHas},
+    {"get", kMethodMapGet},
+    {"set", kMethodMapSet},
+    {"delete", kMethodMapDelete},
+    {"merge", kMethodMapMerge},
+    {"clone", kMethodMapClone},
+    {"clear", kMethodMapClear},
+    {"upper", kMethodStrUpper},
+    {"lower", kMethodStrLower},
+    {"trim", kMethodStrTrim},
+    {"trimStart", kMethodStrTrimStart},
+    {"trimEnd", kMethodStrTrimEnd},
+    {"split", kMethodStrSplit},
+    {"lines", kMethodStrLines},
+    {"replace", kMethodStrReplace},
+    {"replaceFirst", kMethodStrReplaceFirst},
+    {"startsWith", kMethodStrStartsWith},
+    {"endsWith", kMethodStrEndsWith},
+    {"contains", kMethodStrContains},
+    {"indexOf", kMethodStrIndexOf},
+    {"substr", kMethodStrSubstr},
+    {"chars", kMethodStrChars},
+    {"repeat", kMethodStrRepeat},
+    {"reversed", kMethodStrReversed},
+    {"padStart", kMethodStrPadStart},
+    {"padEnd", kMethodStrPadEnd},
+    {"toArray", kMethodRangeToArray},
+    {"contains", kMethodRangeContains},
+};
+static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
+
+const char* methodNameForSelector(std::uint64_t selector) {
+  for (const MethodNameEntry& entry : kMethodEntries) {
+    if (entry.selector == selector) return entry.name;
+  }
+  return "";
+}
+
+bool enableMethodsForName(const std::string& name, std::array<bool, kMethodCount>& enabled) {
   bool any = false;
-  for (const Entry& entry : kEntries) {
+  for (const MethodNameEntry& entry : kMethodEntries) {
     if (name == entry.name) {
       enabled[static_cast<std::size_t>(entry.selector)] = true;
       any = true;
@@ -827,7 +834,7 @@ struct Runtime {
                 tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
                 tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
                 tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0;
+                tBindMethod = 0, tSleep = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -837,12 +844,12 @@ struct Runtime {
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
                 logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
-                memSizeImport = 0;
+                memSizeImport = 0, sleepImport = 0;
 
   // Static strings the helpers and the builtins share.
   std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
                 sZero = 0, sNegZero = 0, pow10Table = 0, sDotDot = 0, sDotDotEq = 0, sNewline = 0,
-                sSpace = 0, sSpaceCloseBrace = 0, sQuote = 0, sErrorPrefix = 0;
+                sSpace = 0, sSpaceCloseBrace = 0, sQuote = 0, sErrorPrefix = 0, sErrorCodeType = 0;
   std::uint32_t sTypeNil = 0, sTypeBool = 0, sTypeInt = 0, sTypeFloat = 0,
                 sTypeDouble = 0, sTypeString = 0, sTypeFunction = 0,
                 sTypeRange = 0, sTypeError = 0, sTypeArray = 0, sTypeMap = 0,
@@ -853,13 +860,16 @@ struct Runtime {
   std::uint32_t sFnOpen = 0, sNativeOpen = 0, sAngleClose = 0, sComma = 0,
                 sCloseParen = 0;
   std::uint32_t sKeyOk = 0, sFieldValue = 0, sKeyError = 0, sPcallFirst = 0, sLogNonPositive = 0;
-  std::uint32_t sBadArity = 0, sRangeBounds = 0, sChrRange = 0, sChrSurrogate = 0, sOrdSingle = 0,
+  std::uint32_t sRangeBounds = 0, sChrRange = 0, sChrSurrogate = 0, sOrdSingle = 0,
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
-                sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
-                sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
-                sLenType = 0, sWaitFds = 0, sMemSizeArgc = 0;
-  std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
-                sRangeMembership = 0;
+                sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0, sFloatString = 0,
+                sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0, sWaitFds = 0,
+                sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0, sGotQuote = 0,
+                sCommaGot = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
+                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
+                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
+                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
+  std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
                 sBufferType = 0, sBufferNegative = 0, sCstrArgc = 0,
                 sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
@@ -880,20 +890,16 @@ struct Runtime {
                 sRemoveAtIndex = 0, sConcatArray = 0, sSumType = 0,
                 sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
                 sMergeMap = 0;
-  std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0,
-                sCloseBrace = 0, sColonSpace = 0, sEllipsis = 0, sLength = 0,
-                sPush = 0, sPop = 0, sShift = 0, sUnshift = 0, sInsert = 0,
-                sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
-                sClear = 0,
-                sSlice = 0, sConcat = 0, sReversed = 0, sClone = 0,
-                sSum = 0, sJoin = 0, sMap = 0, sFilter = 0, sEach = 0,
-                sFind = 0, sAny = 0, sAll = 0, sReduce = 0, sSort = 0,
-                sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0,
-                sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0,
-                sCannotSetField = 0, sNoField = 0, sCannotSlice = 0, sSliceStartInt = 0,
-                sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
-  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sArrayRange = 0,
-                sMapMembership = 0, sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
+  std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0, sCloseBrace = 0,
+                sColonSpace = 0, sEllipsis = 0, sLength = 0, sPush = 0, sPop = 0, sShift = 0,
+                sUnshift = 0, sInsert = 0, sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
+                sClear = 0, sSlice = 0, sConcat = 0, sReversed = 0, sClone = 0, sSum = 0, sJoin = 0,
+                sMap = 0, sFilter = 0, sEach = 0, sFind = 0, sAny = 0, sAll = 0, sReduce = 0,
+                sSort = 0, sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0, sHas = 0, sGet = 0,
+                sSet = 0, sDelete = 0, sMerge = 0, sCannotSetField = 0, sCannotSlice = 0,
+                sSliceStartInt = 0, sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
+  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sMapMembership = 0,
+                sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
                 sTrimEnd = 0, sSplit = 0, sLines = 0, sReplace = 0,
                 sReplaceFirst = 0, sStartsWith = 0, sEndsWith = 0,
@@ -950,6 +956,7 @@ struct Runtime {
     tArgc = m.typeFor({}, {kI32});
     tArg = m.typeFor({kI32}, {kI32});
     tMemSize = m.typeFor({}, {kI64});
+    tSleep = m.typeFor({kI64}, {});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -1002,6 +1009,7 @@ struct Runtime {
     argcImport = m.addImport("oskel", "argc", tArgc);
     argImport = m.addImport("oskel", "arg", tArg);
     memSizeImport = m.addImport("oskel", "memSize", tMemSize);
+    sleepImport = m.addImport("oskel", "sleep", tSleep);
   }
 
   void addStaticStrings() {
@@ -1034,6 +1042,7 @@ struct Runtime {
     sSpaceCloseBrace = pool.addString(" }");
     sQuote = pool.addString("\"");
     sErrorPrefix = pool.addString("error(");
+    sErrorCodeType = pool.addString("error() expects an integer code");
     sTypeNil = pool.addString("nil");
     sTypeBool = pool.addString("bool");
     sTypeInt = pool.addString("int");
@@ -1066,10 +1075,7 @@ struct Runtime {
     sAngleClose = pool.addString(">");
     sComma = pool.addString(", ");
     sCloseParen = pool.addString(")");
-    sBadArity = pool.addString("wrong number of arguments to a builtin");
     sRangeBounds = pool.addString("range bounds must be integers");
-    sToArrayArgc = pool.addString("toArray() expects 0 arguments");
-    sContainsArgc = pool.addString("contains() expects 1 argument");
     sRangeTooLarge = pool.addString("range is too large to convert to an array");
     sRangeMembership = pool.addString("range membership requires an integer");
     sCStringArgc = pool.addString("cstring() expects 1 argument");
@@ -1121,7 +1127,26 @@ struct Runtime {
     sPanic = pool.addString("panic");
     sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
+    sWaitArray = pool.addString("$wait() expects an array of file handles");
+    sWaitTimeout = pool.addString("$wait() expects an integer timeout");
     sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
+    sApostrophe = pool.addString("'");
+    sGotQuote = pool.addString(", got '");
+    sCommaGot = pool.addString(", got ");
+    sNumberArgFloor = pool.addString("floor() expects a number argument, got '");
+    sNumberArgCeil = pool.addString("ceil() expects a number argument, got '");
+    sNumberArgRound = pool.addString("round() expects a number argument, got '");
+    sNumberArgSqrt = pool.addString("sqrt() expects a number argument, got '");
+    sNumberArgPow = pool.addString("pow() expects a number argument, got '");
+    sNumberArgSin = pool.addString("sin() expects a number argument, got '");
+    sNumberArgCos = pool.addString("cos() expects a number argument, got '");
+    sNumberArgTan = pool.addString("tan() expects a number argument, got '");
+    sNumberArgLog = pool.addString("log() expects a number argument, got '");
+    sNumberArgExp = pool.addString("exp() expects a number argument, got '");
+    sArrayIndexPrefix = pool.addString("array index ");
+    sArrayRangeMid = pool.addString(" out of range (length ");
+    sClassPrefix = pool.addString("class '");
+    sHasNoField = pool.addString("' has no field '");
     sLenType = pool.addString("len() is not defined for values of type");
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
@@ -1182,7 +1207,6 @@ struct Runtime {
     sInsertIndex = pool.addString("insert() index must be an integer");
     sRemoveAtIndex = pool.addString("removeAt() index must be an integer");
     sCannotSetField = pool.addString("cannot set a field on a value of type");
-    sNoField = pool.addString("class instance has no such field");
     sCannotSlice = pool.addString("cannot slice a value of type");
     sSliceStartInt = pool.addString("slice start must be an integer");
     sSliceEndInt = pool.addString("slice end must be an integer");
@@ -1192,7 +1216,6 @@ struct Runtime {
     sMapKeyString = pool.addString("map keys must be strings");
     sClassIndex = pool.addString("cannot index a class instance; use .field");
     sStringIndexInt = pool.addString("string index must be an integer");
-    sArrayRange = pool.addString("array index out of range");
     sMapMembership = pool.addString("map membership requires a string key");
     sStringMembership = pool.addString("string membership requires a string operand");
     sCannotAssignIndex = pool.addString("cannot assign to an index of this value");
@@ -1236,9 +1259,7 @@ struct Runtime {
       sRandomHigh = pool.addString("random() bound must be positive");
       sRandomBounds = pool.addString(
           "random() needs an upper bound greater than the lower bound");
-      sRandomArgc = pool.addString("random() expects between 0 and 2 arguments");
       sRandomType = pool.addString("random() expects an integer argument");
-      sSeedArgc = pool.addString("seed() expects 1 argument");
       sSeedType = pool.addString("seed() expects an integer argument");
     }
   }
@@ -1257,6 +1278,165 @@ struct Runtime {
     f.i32c(static_cast<std::int32_t>(strlenAt(address)));
     f.call(fail);
     f.unreachable();
+  }
+
+  // Emits `fail` for a string the program built at run time. The message
+  // local holds the usual length-prefixed block.
+  void emitFailValue(Func& f, std::uint32_t message) {
+    f.lget(message);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(message);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.call(fail);
+    f.unreachable();
+  }
+
+  // `<fn>() expects <what>, got '<type>'`, the VM's `want*` wording.
+  void emitFailArgTyped(Func& f, std::uint32_t prefix, int argIndex) {
+    std::uint32_t tag = f.addLocal(kI64), payload = f.addLocal(kI64), message = f.addLocal(kI32);
+    f.lget(0);
+    f.i32c(16 * argIndex);
+    f.i32Add();
+    f.i64Load(0);
+    f.lset(tag);
+    f.lget(0);
+    f.i32c(16 * argIndex);
+    f.i32Add();
+    f.i64Load(8);
+    f.lset(payload);
+    f.i32c(static_cast<std::int32_t>(prefix));
+    f.i32c(static_cast<std::int32_t>(sGotQuote));
+    f.call(concat);
+    emitValueTypeName(f, tag, payload);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(message);
+    emitFailValue(f, message);
+  }
+
+  // `<fn>() expects <n> argument(s)[ or more]`, the prefix the VM's `arityError`
+  // and `needBetween` build before appending `, got <actual>`.
+  std::uint32_t arityPrefix(const std::string& name, int expected, bool orMore = false) {
+    return pool.addString(name + "() expects " + std::to_string(expected) +
+                          (expected == 1 ? " argument" : " arguments") +
+                          (orMore ? " or more" : ""));
+  }
+
+  std::uint32_t arityRangePrefix(const std::string& name, int least, int most) {
+    return pool.addString(name + "() expects between " + std::to_string(least) + " and " +
+                          std::to_string(most) + " arguments");
+  }
+
+  // Appends `, got <argc>` to `prefix` and raises. `argcIndex` names an i32
+  // local: local 1 in every helper and proto, since local 0 is the argument
+  // window.
+  void emitFailArity(Func& f, std::uint32_t prefix, int argcIndex) {
+    std::uint32_t message = f.addLocal(kI32);
+    f.i32c(static_cast<std::int32_t>(prefix));
+    f.i32c(static_cast<std::int32_t>(sCommaGot));
+    f.call(concat);
+    f.lget(argcIndex);
+    f.i64ExtendI32U();
+    f.call(fmtInt);
+    f.call(concat);
+    f.lset(message);
+    emitFailValue(f, message);
+  }
+
+  void emitFailArity(Func& f, const std::string& name, int expected, int argcIndex) {
+    emitFailArity(f, arityPrefix(name, expected), argcIndex);
+  }
+
+  void emitFailArityBetween(Func& f, const std::string& name, int least, int most, int argcIndex) {
+    emitFailArity(f, arityRangePrefix(name, least, most), argcIndex);
+  }
+
+  void emitMethodArity(Func& f, std::uint64_t selector, int expected) {
+    if (selector >= methodEnabled.size() || !methodEnabled[static_cast<std::size_t>(selector)]) {
+      return;
+    }
+    emitFailArity(f, arityPrefix(methodNameForSelector(selector), expected), 1);
+  }
+
+  void emitMethodArityBetween(Func& f, std::uint64_t selector, int least, int most) {
+    if (selector >= methodEnabled.size() || !methodEnabled[static_cast<std::size_t>(selector)]) {
+      return;
+    }
+    emitFailArity(f, arityRangePrefix(methodNameForSelector(selector), least, most), 1);
+  }
+
+  // `array index <index> out of range (length <length>)`, the VM's wording.
+  void emitArrayRangeFail(Func& f, std::uint32_t indexLocal, std::uint32_t lengthLocal,
+                          std::uint32_t messageLocal) {
+    f.i32c(static_cast<std::int32_t>(sArrayIndexPrefix));
+    f.lget(indexLocal);
+    f.call(fmtInt);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sArrayRangeMid));
+    f.call(concat);
+    f.lget(lengthLocal);
+    f.call(fmtInt);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sCloseParen));
+    f.call(concat);
+    f.lset(messageLocal);
+    emitFailValue(f, messageLocal);
+  }
+
+  // `class '<Type>' has no field '<name>'`, the VM's wording.
+  void emitClassFieldFail(Func& f, std::uint32_t classNameLocal, std::uint32_t nameLocal,
+                          std::uint32_t messageLocal) {
+    f.i32c(static_cast<std::int32_t>(sClassPrefix));
+    f.lget(classNameLocal);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sHasNoField));
+    f.call(concat);
+    f.lget(nameLocal);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(messageLocal);
+    emitFailValue(f, messageLocal);
+  }
+
+  // The VM's `Value::typeName`: a class instance reports its class name and a
+  // pointer handle reports its kind, not the generic `map`/`ptr`.
+  void emitValueTypeName(Func& f, std::uint32_t tagLocal, std::uint32_t payloadLocal) {
+    std::uint32_t className = f.addLocal(kI32);
+    f.lget(tagLocal);
+    f.i64c(static_cast<std::int64_t>(kPtr));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.lget(payloadLocal);
+    f.i32WrapI64();
+    f.call(ptrTypeName);
+    f.else_();
+    f.lget(tagLocal);
+    f.i64c(static_cast<std::int64_t>(kMap));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.lget(payloadLocal);
+    f.i32WrapI64();
+    f.i64Load(kMapClassNameOffset);
+    f.i32WrapI64();
+    f.lset(className);
+    f.lget(className);
+    f.i32c(0);
+    f.i32Ne();
+    f.ifResult(kI32);
+    f.lget(className);
+    f.else_();
+    f.lget(tagLocal);
+    f.call(typeName);
+    f.end();
+    f.else_();
+    f.lget(tagLocal);
+    f.call(typeName);
+    f.end();
+    f.end();
   }
 
   // Length of a static string blob, recorded when the pool adds it. The pool
@@ -5937,9 +6117,8 @@ std::uint32_t Runtime::emitMemberSet() {
   std::uint32_t type = m.typeFor({kI64, kI64, kI64, kI64, kI64, kI64}, {kI64, kI64});
   std::uint32_t index = m.reserveFunction(type);
   Func f(m, index, {kI64, kI64, kI64, kI64, kI64, kI64});
-  std::uint32_t addr = f.addLocal(kI32), methods = f.addLocal(kI32),
-                idx = f.addLocal(kI32), name = f.addLocal(kI32),
-                className = f.addLocal(kI32);
+  std::uint32_t addr = f.addLocal(kI32), methods = f.addLocal(kI32), idx = f.addLocal(kI32),
+                name = f.addLocal(kI32), className = f.addLocal(kI32), message = f.addLocal(kI32);
   f.lget(0);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
@@ -6001,7 +6180,7 @@ std::uint32_t Runtime::emitMemberSet() {
   f.i32c(0);
   f.i32LtS();
   f.if_();
-  emitFailStatic(f, sNoField);
+  emitClassFieldFail(f, className, name, message);
   f.end();
   f.end();
   f.lget(addr);
@@ -6352,7 +6531,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayPop, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6398,7 +6577,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayShift, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6448,6 +6627,12 @@ void Runtime::emitArrayMethods() {
                   recvPayload = f.addLocal(kI64), i = f.addLocal(kI32), addr = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), lastTag = f.addLocal(kI64),
                   lastPayload = f.addLocal(kI64);
+    f.lget(1);
+    f.i32c(1);
+    f.i32Ne();
+    f.if_();
+    emitMethodArity(f, kMethodArrayUnshift, 1);
+    f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(1);
     f.lset(i);
@@ -6536,7 +6721,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(2);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayInsert, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -6642,7 +6827,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayRemoveAt, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -6738,7 +6923,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayContains, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6801,7 +6986,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayIndexOf, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6863,7 +7048,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayClear, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6884,7 +7069,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(2);
     f.i32GtS();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodArraySlice, 0, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -6986,7 +7171,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayConcat, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7064,7 +7249,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayReversed, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -7134,7 +7319,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayClone, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -7180,7 +7365,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArraySum, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -7292,7 +7477,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32GtS();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodArrayJoin, 0, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(1);
@@ -7488,7 +7673,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayMap, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7593,7 +7778,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayFilter, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7706,7 +7891,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayEach, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7779,7 +7964,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayFind, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7860,7 +8045,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayAny, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -7941,7 +8126,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodArrayAll, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8028,7 +8213,7 @@ void Runtime::emitArrayMethods() {
     f.i32GtS();
     f.i32Or();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodArrayReduce, 1, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8139,7 +8324,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32GtS();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodArraySort, 0, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.i32c(0);
@@ -8233,7 +8418,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32GtS();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodArraySorted, 0, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.i32c(0);
@@ -8308,7 +8493,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapKeys, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -8365,7 +8550,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapValues, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -8423,7 +8608,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapEntries, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -8494,7 +8679,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapHas, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8532,7 +8717,7 @@ void Runtime::emitArrayMethods() {
     f.i32GtS();
     f.i32Or();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, kMethodMapGet, 1, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8596,7 +8781,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(2);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapSet, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8633,7 +8818,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapDelete, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8664,7 +8849,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapMerge, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -8730,7 +8915,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapClone, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.call(newMap);
@@ -8788,7 +8973,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, kMethodMapClear, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -8870,31 +9055,31 @@ void Runtime::emitStringMethods() {
     f.i32And();
     f.i32Or();
   };
-  auto arity0 = [&](Func& f) {
+  auto arity0 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, selector, 0);
     f.end();
   };
-  auto arity1 = [&](Func& f) {
+  auto arity1 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, selector, 1);
     f.end();
   };
-  auto arity2 = [&](Func& f) {
+  auto arity2 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
     f.i32c(2);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArity(f, selector, 2);
     f.end();
   };
-  auto arity1to2 = [&](Func& f) {
+  auto arity1to2 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
     f.i32c(1);
     f.i32LtS();
@@ -8903,10 +9088,10 @@ void Runtime::emitStringMethods() {
     f.i32GtS();
     f.i32Or();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, selector, 1, 2);
     f.end();
   };
-  auto arity0to1 = [&](Func& f) {
+  auto arity0to1 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
     f.i32c(0);
     f.i32LtS();
@@ -8915,7 +9100,7 @@ void Runtime::emitStringMethods() {
     f.i32GtS();
     f.i32Or();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitMethodArityBetween(f, selector, 0, 1);
     f.end();
   };
 
@@ -8923,7 +9108,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrUpper], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrUpper);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32c(1);
@@ -8935,7 +9120,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrLower], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrLower);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32c(0);
@@ -8948,7 +9133,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), len = f.addLocal(kI32),
                   b = f.addLocal(kI32), result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrTrimStart);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
@@ -8992,7 +9177,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), end = f.addLocal(kI32), b = f.addLocal(kI32),
                   result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrTrimEnd);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
@@ -9034,7 +9219,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), end = f.addLocal(kI32),
                   b = f.addLocal(kI32), result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrTrim);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.i32Load(0);
@@ -9103,7 +9288,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
                   cond = f.addLocal(kI32);
-    arity1(f);
+    arity1(f, kMethodStrContains);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
@@ -9120,7 +9305,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
                   cond = f.addLocal(kI32);
-    arity1(f);
+    arity1(f, kMethodStrStartsWith);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
@@ -9137,7 +9322,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
                   start = f.addLocal(kI32), cond = f.addLocal(kI32);
-    arity1(f);
+    arity1(f, kMethodStrEndsWith);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(needle);
@@ -9171,7 +9356,7 @@ void Runtime::emitStringMethods() {
                   recvPayload = f.addLocal(kI64), needle = f.addLocal(kI32),
                   found = f.addLocal(kI32), i = f.addLocal(kI32), count = f.addLocal(kI32),
                   b = f.addLocal(kI32);
-    arity1(f);
+    arity1(f, kMethodStrIndexOf);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, needle);
     f.lget(header);
@@ -9230,7 +9415,7 @@ void Runtime::emitStringMethods() {
                   recvPayload = f.addLocal(kI64), start = f.addLocal(kI32),
                   count = f.addLocal(kI32), len = f.addLocal(kI32), byteStart = f.addLocal(kI32),
                   byteEnd = f.addLocal(kI32), result = f.addLocal(kI32);
-    arity1to2(f);
+    arity1to2(f, kMethodStrSubstr);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, start);
     f.lget(header);
@@ -9314,7 +9499,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), off = f.addLocal(kI32),
                   len = f.addLocal(kI32), clen = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrChars);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
@@ -9361,7 +9546,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrReversed], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrReversed);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
     f.call(strReverse);
@@ -9373,7 +9558,7 @@ void Runtime::emitStringMethods() {
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), n = f.addLocal(kI32), slen = f.addLocal(kI32),
                   out = f.addLocal(kI32), i = f.addLocal(kI32);
-    arity1(f);
+    arity1(f, kMethodStrRepeat);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, n);
     f.lget(n);
@@ -9445,7 +9630,7 @@ void Runtime::emitStringMethods() {
                   i = f.addLocal(kI32), start = f.addLocal(kI32), b = f.addLocal(kI32),
                   found = f.addLocal(kI32), off = f.addLocal(kI32), clen = f.addLocal(kI32),
                   len = f.addLocal(kI32);
-    arity0to1(f);
+    arity0to1(f, kMethodStrSplit);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
@@ -9622,7 +9807,7 @@ void Runtime::emitStringMethods() {
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), len = f.addLocal(kI32),
                   start = f.addLocal(kI32), i = f.addLocal(kI32), end = f.addLocal(kI32),
                   b = f.addLocal(kI32);
-    arity0(f);
+    arity0(f, kMethodStrLines);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.i64c(0);
     f.call(newArray);
@@ -9742,7 +9927,7 @@ void Runtime::emitStringMethods() {
                   recvPayload = f.addLocal(kI64), from = f.addLocal(kI32), to = f.addLocal(kI32),
                   found = f.addLocal(kI32), len = f.addLocal(kI32), prefix = f.addLocal(kI32),
                   suffix = f.addLocal(kI32), tmp = f.addLocal(kI32), result = f.addLocal(kI32);
-    arity2(f);
+    arity2(f, kMethodStrReplaceFirst);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, from);
     needStr(f, 1, to);
@@ -9805,7 +9990,7 @@ void Runtime::emitStringMethods() {
                   recvPayload = f.addLocal(kI64), from = f.addLocal(kI32), to = f.addLocal(kI32),
                   found = f.addLocal(kI32), len = f.addLocal(kI32), pos = f.addLocal(kI32),
                   result = f.addLocal(kI32);
-    arity2(f);
+    arity2(f, kMethodStrReplace);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needStr(f, 0, from);
     needStr(f, 1, to);
@@ -9878,7 +10063,7 @@ void Runtime::emitStringMethods() {
                   padding = f.addLocal(kI32), dst = f.addLocal(kI32), remaining = f.addLocal(kI32),
                   off = f.addLocal(kI32), copied = f.addLocal(kI32), clen = f.addLocal(kI32),
                   result = f.addLocal(kI32);
-    arity1to2(f);
+    arity1to2(f, helper);
     emitReadReceiver(f, header, recvTag, recvPayload);
     needInt(f, 0, width);
     f.lget(1);
@@ -10045,7 +10230,7 @@ void Runtime::emitRangeMethods() {
     f.i32c(0);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sToArrayArgc);
+    emitMethodArity(f, kMethodRangeToArray, 0);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -10114,7 +10299,7 @@ void Runtime::emitRangeMethods() {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sContainsArgc);
+    emitMethodArity(f, kMethodRangeContains, 1);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
@@ -10442,11 +10627,13 @@ std::uint32_t Runtime::emitArrayPush() {
 std::uint32_t Runtime::emitArrayGet() {
   std::uint32_t index = m.reserveFunction(tArrayGet);
   Func f(m, index, {kI32, kI64});
-  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32);
+  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64), addr = f.addLocal(kI32),
+                original = f.addLocal(kI64), message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
+  f.lget(1);
+  f.lset(original);
   f.lget(1);
   f.lset(idx);
   f.lget(idx);
@@ -10466,7 +10653,7 @@ std::uint32_t Runtime::emitArrayGet() {
   f.i64GeS();
   f.i32Or();
   f.if_();
-  emitFailStatic(f, sArrayRange);
+  emitArrayRangeFail(f, original, len, message);
   f.end();
   f.lget(0);
   f.i64Load(kArrayItemsOffset);
@@ -10487,11 +10674,13 @@ std::uint32_t Runtime::emitArrayGet() {
 std::uint32_t Runtime::emitArraySet() {
   std::uint32_t index = m.reserveFunction(tArraySet);
   Func f(m, index, {kI32, kI64, kI64, kI64});
-  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32);
+  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64), addr = f.addLocal(kI32),
+                original = f.addLocal(kI64), message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
+  f.lget(1);
+  f.lset(original);
   f.lget(1);
   f.lset(idx);
   f.lget(idx);
@@ -10521,7 +10710,7 @@ std::uint32_t Runtime::emitArraySet() {
   f.i64GtS();
   f.i32Or();
   f.if_();
-  emitFailStatic(f, sArrayRange);
+  emitArrayRangeFail(f, original, len, message);
   f.end();
   f.lget(0);
   f.i64Load(kArrayItemsOffset);
@@ -13271,7 +13460,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(n);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitFailArity(f, name, n, 1);
     f.end();
   };
   auto arityBetween = [&](int lo, int hi) {
@@ -13283,7 +13472,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32GtS();
     f.i32Or();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitFailArityBetween(f, name, lo, hi, 1);
     f.end();
   };
   auto arityMsg = [&](int n, std::uint32_t message) {
@@ -13291,7 +13480,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(n);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, message);
+    emitFailArity(f, message, 1);
     f.end();
   };
   auto retNil = [&]() {
@@ -13999,7 +14188,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "floor" || name == "ceil" || name == "round" || name == "sqrt") {
     arity(1);
-    std::uint32_t d = f.addLocal(kF64);
+    std::uint32_t d = f.addLocal(kF64), message = f.addLocal(kI32), argTagValue = f.addLocal(kI64),
+                  argPayloadValue = f.addLocal(kI64);
+    const std::uint32_t numberArg = name == "floor"   ? sNumberArgFloor
+                                    : name == "ceil"  ? sNumberArgCeil
+                                    : name == "round" ? sNumberArgRound
+                                                      : sNumberArgSqrt;
     argTag(0);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Eq();
@@ -14027,7 +14221,17 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32Or();
     f.i32Eqz();
     f.if_();
-    emitFailStatic(f, sUnsupportedOperands);
+    argTag(0);
+    f.lset(argTagValue);
+    argPayload(0);
+    f.lset(argPayloadValue);
+    f.i32c(static_cast<std::int32_t>(numberArg));
+    emitValueTypeName(f, argTagValue, argPayloadValue);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(message);
+    emitFailValue(f, message);
     f.end();
     toF64Arg(0);
     f.lset(d);
@@ -14076,6 +14280,14 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     } else {
       arity(1);
     }
+    std::uint32_t message = f.addLocal(kI32), argTagValue = f.addLocal(kI64),
+                  argPayloadValue = f.addLocal(kI64);
+    const std::uint32_t numberArg = name == "pow"   ? sNumberArgPow
+                                    : name == "sin" ? sNumberArgSin
+                                    : name == "cos" ? sNumberArgCos
+                                    : name == "tan" ? sNumberArgTan
+                                    : name == "log" ? sNumberArgLog
+                                                    : sNumberArgExp;
     auto requireNumber = [&](int i) {
       argTag(i);
       f.i64c(static_cast<std::int64_t>(kInt));
@@ -14090,7 +14302,17 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
       f.i32Or();
       f.i32Eqz();
       f.if_();
-      emitFailStatic(f, sUnsupportedOperands);
+      argTag(i);
+      f.lset(argTagValue);
+      argPayload(i);
+      f.lset(argPayloadValue);
+      f.i32c(static_cast<std::int32_t>(numberArg));
+      emitValueTypeName(f, argTagValue, argPayloadValue);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(sApostrophe));
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
       f.end();
     };
     requireNumber(0);
@@ -14373,7 +14595,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.i32Eqz();
     f.if_();
-    emitFailStatic(f, sBadArity);
+    emitFailArgTyped(f, sErrorCodeType, 1);
     f.end();
     argPayload(1);
     f.lset(code);
@@ -14419,15 +14641,38 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "$wait") {
     arity(2);
-    // A module has no host sleep and no descriptors: an empty set answers
-    // "nothing became ready" and leaves the prelude's own `clock()` loop to
-    // spin, exactly as it did before the event loop existed, and a descriptor
-    // set is a clean failure rather than a park on nothing (BACKLOG §6).
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kArray));
+    f.i64Eq();
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sWaitArray);
+    f.end();
+    argTag(1);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sWaitTimeout);
+    f.end();
+    // An empty descriptor set is the timer: park the host for the requested
+    // timeout. A descriptor set still has no host binding, so it fails cleanly
+    // instead of parking on nothing (BACKLOG §6).
     argPayload(0);
     f.i32WrapI64();
     f.i64Load(0);
     f.i64Eqz();
     f.if_();
+    argPayload(1);
+    f.i64c(0);
+    f.i64GtS();
+    f.if_();
+    argPayload(1);
+    f.call(sleepImport);
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(1);
+    f.ret();
+    f.end();
     f.i64c(static_cast<std::int64_t>(kBool));
     f.i64c(0);
     f.ret();
@@ -14692,13 +14937,13 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(1);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, sSeedArgc);
+    emitFailArity(f, name, 1, 1);
     f.end();
     argTag(0);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Ne();
     f.if_();
-    emitFailStatic(f, sSeedType);
+    emitFailArgTyped(f, sSeedType, 0);
     f.end();
     f.call(randomState);
     argPayload(0);
@@ -14712,7 +14957,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(2);
     f.i32GtS();
     f.if_();
-    emitFailStatic(f, sRandomArgc);
+    emitFailArityBetween(f, name, 0, 2, 1);
     f.end();
     // No argument: the top 53 bits over 2^53, the VM's formula.
     f.lget(1);
@@ -14738,7 +14983,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Ne();
     f.if_();
-    emitFailStatic(f, sRandomType);
+    emitFailArgTyped(f, sRandomType, 0);
     f.end();
     argPayload(0);
     f.i64c(0);
@@ -14758,13 +15003,13 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Ne();
     f.if_();
-    emitFailStatic(f, sRandomType);
+    emitFailArgTyped(f, sRandomType, 0);
     f.end();
     argTag(1);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Ne();
     f.if_();
-    emitFailStatic(f, sRandomType);
+    emitFailArgTyped(f, sRandomType, 1);
     f.end();
     argPayload(1);
     argPayload(0);
@@ -14812,7 +15057,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sCStringType);
+    emitFailArgTyped(f, sCStringType, 0);
     f.end();
     std::uint32_t text = f.addLocal(kI32), length = f.addLocal(kI64),
                   data = f.addLocal(kI32);
@@ -14858,7 +15103,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sBufferType);
+    emitFailArgTyped(f, sBufferType, 0);
     f.end();
     std::uint32_t size = f.addLocal(kI64), data = f.addLocal(kI32);
     argPayload(0);
@@ -14901,7 +15146,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sCstrType);
+    emitFailArgTyped(f, sCstrType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), length = f.addLocal(kI64),
                   out = f.addLocal(kI32);
@@ -14951,7 +15196,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sByteLenType);
+    emitFailArgTyped(f, sByteLenType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   length = f.addLocal(kI64);
@@ -15017,7 +15262,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sLoadType);
+    emitFailArgTyped(f, sLoadType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   at = f.addLocal(kI64), length = f.addLocal(kI64),
@@ -15037,7 +15282,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sLoadIndexType);
+    emitFailArgTyped(f, sLoadIndexType, 1);
     f.end();
     argPayload(1);
     f.lset(at);
@@ -15098,7 +15343,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreType);
+    emitFailArgTyped(f, sStoreType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   at = f.addLocal(kI64), length = f.addLocal(kI64),
@@ -15118,14 +15363,14 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreIndexType);
+    emitFailArgTyped(f, sStoreIndexType, 1);
     f.end();
     argTag(2);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreByteType);
+    emitFailArgTyped(f, sStoreByteType, 2);
     f.end();
     argPayload(1);
     f.lset(at);
@@ -15199,7 +15444,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sIntToPtrType);
+    emitFailArgTyped(f, sIntToPtrType, 0);
     f.end();
     f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
     argPayload(0);
@@ -15215,7 +15460,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sPtrToIntType);
+    emitFailArgTyped(f, sPtrToIntType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32);
     argPayload(0);
@@ -15251,7 +15496,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sFreeType);
+    emitFailArgTyped(f, sFreeType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32);
     argPayload(0);
@@ -15438,6 +15683,20 @@ void Lowering::planGlobals() {
       if (instr.op != OpCode::SETGLOBAL) continue;
       if (isHostBindingShape(*proto, i)) continue;
       assign(wasmNameOf(*proto, instr.b));
+    }
+  }
+  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
+  // WebAssembly module's only imports are the fixed host surface. Naming the
+  // builtin keeps the failure apart from a typo, and a program that assigns the
+  // name itself (`fn dlopen()`) has a slot by now and keeps the ordinary path.
+  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    if (globalSlot.find(name) != globalSlot.end()) continue;
+    for (const Bytecode* proto : protos) {
+      for (const Instruction& instr : proto->code) {
+        if (instr.op != OpCode::GETGLOBAL) continue;
+        if (wasmNameOf(*proto, instr.b) != name) continue;
+        throw LoweringError(dynamicFfiRefusal(name));
+      }
     }
   }
   for (const Bytecode* proto : protos) {
@@ -15999,7 +16258,7 @@ void Lowering::emitProto(const Bytecode& proto, std::size_t protoIndex) {
     f.i32Ne();
   }
   f.if_();
-  rt.emitFailStatic(f, rt.sBadArity);
+  rt.emitFailArity(f, rt.arityPrefix(proto.name, required, proto.variadic), 1);
   f.end();
   for (int i = 0; i < required && i < fileRegs; ++i) {
     f.lget(0);

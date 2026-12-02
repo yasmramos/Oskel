@@ -199,12 +199,11 @@ int main() {
     const bindgen::Result win = generateFor(ffi::FfiAbi::Win64);
     check(contains(win.text, "fn make_p(x: int32, y: int32): P;"),
           "Win64 emits a struct-by-value declaration");
-    check(contains(win.text, "// fn takes_cb(cb: fn(int32): int32): void;"),
-          "Win64 comments a callback declaration");
+    check(contains(win.text, "fn takes_cb(cb: fn(int32): int32): void;"),
+          "Win64 emits a callback declaration");
     check(contains(win.text, "fn printf(fmt: cstring, ...): int32;"),
           "Win64 emits a variadic declaration");
-    check(win.emitted == 2 && win.commented == 1,
-          "Win64 emits the struct and variadic declarations");
+    check(win.emitted == 3 && win.commented == 0, "Win64 emits every optional shape");
 
     const bindgen::Result arm = generateFor(ffi::FfiAbi::Aapcs64);
     check(contains(arm.text, "// fn make_p(x: int32, y: int32): P;"),
@@ -328,15 +327,16 @@ int main() {
         "t.h");
     check(contains(result.text, "// skipped: get_value:"), "a union is reported");
     check(contains(result.text, "// skipped: get_named:"), "an array field is reported");
-    check(contains(result.text, "// skipped: get_nested:"), "a nested struct is reported");
     check(contains(result.text, "// skipped: get_bits:"), "a bitfield is reported");
     check(!contains(result.text, "struct Value {"), "a union is not declared as a struct");
     check(!contains(result.text, "struct Named {"),
           "a struct with an array field is not declared");
-    check(!contains(result.text, "struct Nested {"), "a nested struct is not declared");
+    check(contains(result.text, "struct Nested {"), "a nested struct is declared");
+    check(contains(result.text, "fn get_nested(): Nested;"),
+          "a nested struct return is emitted");
     check(!contains(result.text, "struct Bits {"), "a struct with a bitfield is not declared");
-    check(result.structs == 1, "only the bindable struct is declared");
-    check(result.skipped == 4, "the four unbindable bodies are counted");
+    check(result.structs == 2, "the bindable structs are declared");
+    check(result.skipped == 3, "the three unbindable bodies are counted");
   }
 
   // A function *returning* a function pointer is a declaration the vocabulary

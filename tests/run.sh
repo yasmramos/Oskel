@@ -149,7 +149,6 @@ for test in "$test_dir/errors"/*.oskl; do
     [ -e "$test" ] || continue
     name=$(basename "$test" .oskl)
     # AOT-only rejection input: the VM has no symbol to resolve.
-    if [ "$name" = "callback_nested_struct_param" ]; then continue; fi
     # A class-MEMORY struct is rejected only where the descriptor stub is absent.
     if [ "$name" = "extern_struct_too_large" ] && has_capability x86-64-system-v; then
         continue

@@ -41,7 +41,11 @@ constexpr std::uint32_t kSectionAttributesPureInstructions = 0x80000000;
 constexpr std::uint32_t kSectionAttributesSomeInstructions = 0x400;
 constexpr std::uint32_t kTextAttributes =
     kSectionAttributesPureInstructions | kSectionAttributesSomeInstructions;
-constexpr std::uint32_t kStubSize = 6;
+constexpr std::uint32_t kCpuArm64 = 0x0100000C;
+constexpr std::uint32_t kCpuSubtypeArm64All = 0;
+constexpr std::uint32_t kStubSizeX86 = 6;
+constexpr std::uint32_t kStubSizeArm64 = 12;
+constexpr std::uint32_t kArm64BrX16 = 0xD61F0200;
 constexpr std::uint32_t kPlatformMacOs = 1;
 constexpr std::uint32_t kMacOs10_15 = (10u << 16) | (15u << 8);
 constexpr std::uint32_t kMhFlags = 0x4 | 0x80;  // MH_DYLDLINK | MH_TWOLEVEL
@@ -111,6 +115,17 @@ class Reader {
     }
     return value;
   }
+  // A fixed-width Mach-O name field is 16 bytes and need not be NUL-terminated
+  // when the name fills it (`__compact_unwind` is exactly 16), so the read must
+  // stop at the field's end rather than run into the next field.
+  std::string fixedString(std::uint64_t offset, std::size_t width) const {
+    std::string value;
+    for (std::size_t i = 0; i < width; ++i) {
+      if (offset + i >= data_.size() || data_[offset + i] == 0) break;
+      value.push_back(static_cast<char>(data_[offset + i]));
+    }
+    return value;
+  }
   std::vector<std::uint8_t> bytes(std::uint64_t offset, std::uint64_t size) const {
     check(offset, size);
     return std::vector<std::uint8_t>(data_.begin() + offset, data_.begin() + offset + size);
@@ -142,11 +157,19 @@ struct MachSymbol {
   std::uint64_t value = 0;
 };
 
+// One `__compact_unwind` entry resolved to a `__text`-relative offset.
+struct MachCompact {
+  std::uint32_t textOffset = 0;
+  std::uint32_t length = 0;
+  std::uint32_t encoding = 0;
+};
+
 struct MachObject {
   std::vector<std::uint8_t> text;
   std::vector<std::uint8_t> rodata;
   std::vector<MachReloc> relocs;
   std::vector<MachSymbol> symbols;
+  std::vector<MachCompact> compact;
   std::vector<std::string> imports;
   std::uint32_t entryOffset = 0;
   std::uint64_t textOffset = 0;    // assigned by the relocatable link
@@ -172,6 +195,10 @@ MachObject parseMachObject(const LinkInput& input) {
   std::uint64_t symOffset = 0;
   std::uint64_t symCount = 0;
   std::uint64_t strOffset = 0;
+  std::uint64_t compactOffset = 0;
+  std::uint64_t compactSize = 0;
+  std::uint64_t compactRelocOffset = 0;
+  std::uint32_t compactRelocCount = 0;
   bool haveText = false;
   for (std::uint32_t i = 0; i < commandCount; ++i) {
     const std::uint32_t cmd = reader.u32(command);
@@ -183,8 +210,8 @@ MachObject parseMachObject(const LinkInput& input) {
       const std::uint32_t sectionCount = reader.u32(command + 64);
       std::uint64_t section = command + kSegmentCommandSize;
       for (std::uint32_t s = 0; s < sectionCount; ++s) {
-        const std::string sectionName = reader.string(section);
-        const std::string segmentName = reader.string(section + 16);
+        const std::string sectionName = reader.fixedString(section, 16);
+        const std::string segmentName = reader.fixedString(section + 16, 16);
         const std::uint32_t offset = reader.u32(section + 48);
         const std::uint32_t bytes = reader.u32(section + 40);
         if (segmentName == "__TEXT" && sectionName == "__text") {
@@ -196,6 +223,11 @@ MachObject parseMachObject(const LinkInput& input) {
         } else if (segmentName == "__TEXT" && sectionName == "__const") {
           constOffset = offset;
           constSize = bytes;
+        } else if (segmentName == "__LD" && sectionName == "__compact_unwind") {
+          compactOffset = offset;
+          compactSize = bytes;
+          compactRelocOffset = reader.u32(section + 56);
+          compactRelocCount = reader.u32(section + 60);
         }
         section += kSectionSize;
       }
@@ -251,6 +283,44 @@ MachObject parseMachObject(const LinkInput& input) {
     reloc.length = static_cast<std::uint8_t>((info >> 25) & 0x3);
     object.relocs.push_back(reloc);
   }
+  // `__LD,__compact_unwind` (PHASE 10.3e.1): each 32-byte entry's
+  // `functionAddress` carries a local relocation to the function's `oskel_fnN`
+  // symbol, so resolve it to a `__text`-relative offset. Entries whose symbol
+  // is not in `__text` are rejected rather than described wrongly.
+  if (compactSize != 0) {
+    if (compactSize % 32 != 0) {
+      throw LinkError("'" + input.name + "' has a partial __compact_unwind entry");
+    }
+    const std::uint64_t entryCount = compactSize / 32;
+    for (std::uint64_t e = 0; e < entryCount; ++e) {
+      const std::uint64_t entry = compactOffset + e * 32;
+      MachCompact compact;
+      compact.length = reader.u32(entry + 8);
+      compact.encoding = reader.u32(entry + 12);
+      bool resolved = false;
+      for (std::uint64_t r = 0; r < compactRelocCount; ++r) {
+        const std::uint64_t base = compactRelocOffset + r * 8;
+        if (reader.u32(base) != e * 32) continue;
+        const std::uint32_t info = reader.u32(base + 4);
+        const std::uint32_t symbolIndex = info & 0x00FFFFFF;
+        if (((info >> 27) & 1) != 0) {
+          throw LinkError("a __compact_unwind relocation must be local");
+        }
+        if (symbolIndex >= object.symbols.size()) {
+          throw LinkError("a __compact_unwind relocation names an out-of-range symbol");
+        }
+        const MachSymbol& symbol = object.symbols[symbolIndex];
+        if (!symbol.defined || symbol.section != 1) {
+          throw LinkError("a __compact_unwind entry names a symbol outside __text");
+        }
+        compact.textOffset = static_cast<std::uint32_t>(symbol.value);
+        resolved = true;
+        break;
+      }
+      if (!resolved) throw LinkError("a __compact_unwind entry has no relocation");
+      object.compact.push_back(compact);
+    }
+  }
   for (const MachSymbol& symbol : object.symbols) {
     if (!symbol.defined && !symbol.name.empty() &&
         std::find(object.imports.begin(), object.imports.end(), symbol.name) ==
@@ -272,23 +342,56 @@ static void appendUleb(std::vector<std::uint8_t>& out, std::uint64_t value) {
   } while (value != 0);
 }
 
+std::uint32_t get32(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
+  return static_cast<std::uint32_t>(bytes[offset]) |
+         (static_cast<std::uint32_t>(bytes[offset + 1]) << 8) |
+         (static_cast<std::uint32_t>(bytes[offset + 2]) << 16) |
+         (static_cast<std::uint32_t>(bytes[offset + 3]) << 24);
+}
+
+// `adrp x<rd>, <target>` for a known PC and absolute target: the page delta is
+// split into the 2-bit `immlo` and the 19-bit `immhi`.
+std::uint32_t arm64AdrpWord(int rd, std::uint64_t pc, std::uint64_t target) {
+  const std::int64_t delta =
+      static_cast<std::int64_t>((target & ~0xFFFull) - (pc & ~0xFFFull));
+  const std::uint32_t pages = static_cast<std::uint32_t>(delta >> 12);
+  const std::uint32_t immlo = pages & 0x3u;
+  const std::uint32_t immhi = (pages >> 2) & 0x7FFFFu;
+  return 0x90000000u | (immlo << 29) | (immhi << 5) | static_cast<std::uint32_t>(rd);
+}
+
+// `ldr x<rt>, [x<rn>, #off]` with the 12-bit scaled unsigned offset.
+std::uint32_t arm64LdrWord(int rt, int rn, std::uint32_t off) {
+  return 0xF9400000u | ((off / 8) << 10) |
+         (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rt);
+}
+
 std::vector<std::uint8_t> linkMachOExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
   if (inputs.size() != 1) {
     throw LinkError("the Mach-O linker takes one object for now");
   }
-  if (options.target.arch != Arch::X86_64 || options.target.os != Os::MacOs) {
-    throw LinkError("the Mach-O linker supports x86_64-macos-sysv only");
+  const bool arm64 = options.target.arch == Arch::Aarch64;
+  if ((options.target.arch != Arch::X86_64 && !arm64) ||
+      options.target.os != Os::MacOs) {
+    throw LinkError(
+        "the Mach-O linker supports x86_64-macos-sysv and aarch64-macos-aapcs64 only");
   }
+  const std::uint32_t stubSize = arm64 ? kStubSizeArm64 : kStubSizeX86;
   const MachObject object = parseMachObject(inputs[0]);
   const std::vector<std::string>& imports = object.imports;
   const bool hasConst = !object.rodata.empty();
   const bool hasImports = !imports.empty();
+  const bool hasUnwind = !object.compact.empty();
+  if (arm64 && hasUnwind) {
+    throw LinkError("arm64 compact unwind is not supported yet");
+  }
   const std::string dylinkerName = "/usr/lib/dyld";
   const std::string dylibName = "/usr/lib/libSystem.B.dylib";
 
-  const std::uint32_t textSections = 1u + (hasConst ? 1u : 0u) + (hasImports ? 1u : 0u);
+  const std::uint32_t textSections =
+      1u + (hasConst ? 1u : 0u) + (hasImports ? 1u : 0u) + (hasUnwind ? 1u : 0u);
   const std::uint32_t dataSections = hasImports ? 1u : 0u;
   const std::uint32_t dylinkerSize =
       static_cast<std::uint32_t>(alignUp(12 + dylinkerName.size() + 1, 8));
@@ -307,13 +410,64 @@ std::vector<std::uint8_t> linkMachOExecutable(
           ? alignUp(hasConst ? constFileOffset + object.rodata.size()
                              : textFileOffset + object.text.size(), 8)
           : 0;
-  const std::uint64_t stubsSize = imports.size() * kStubSize;
+  const std::uint64_t stubsSize = imports.size() * stubSize;
   const std::uint64_t gotSize = imports.size() * 8;
-  const std::uint64_t textFileSize = alignUp(
+  const std::uint64_t textDataEnd =
       hasImports ? stubsFileOffset + stubsSize
                  : hasConst ? constFileOffset + object.rodata.size()
-                            : textFileOffset + object.text.size(),
-      kPageSize);
+                            : textFileOffset + object.text.size();
+  // `__unwind_info` (PHASE 10.3e.2): the output-only compact unwind table the
+  // linker builds from `__compact_unwind`. One regular second-level page holds
+  // every function and the index has that page plus a sentinel, so any address
+  // in [0, end) selects it. A `functionOffset` is `__TEXT`-relative, i.e. the
+  // file offset of `__text` plus the entry's offset (the image maps file 0 to
+  // the `__TEXT` vmaddr).
+  const std::uint64_t unwindFileOffset = hasUnwind ? alignUp(textDataEnd, 4) : 0;
+  std::vector<std::uint8_t> unwindInfo;
+  if (hasUnwind) {
+    std::vector<MachCompact> entries = object.compact;
+    std::sort(entries.begin(), entries.end(), [](const MachCompact& a, const MachCompact& b) {
+      return a.textOffset < b.textOffset;
+    });
+    const std::uint32_t kHeader = 28;
+    const std::uint32_t kIndexCount = 2;
+    const std::uint32_t kPageOffset = kHeader + kIndexCount * 12;
+    const std::uint32_t kPageHeader = 8;
+    const std::uint32_t count = static_cast<std::uint32_t>(entries.size());
+    unwindInfo.resize(kHeader);
+    put32(unwindInfo, 0, 1);             // version
+    put32(unwindInfo, 4, kHeader);       // commonEncodingsArraySectionOffset
+    put32(unwindInfo, 8, 0);             // commonEncodingsArrayCount
+    put32(unwindInfo, 12, kHeader);      // personalityArraySectionOffset
+    put32(unwindInfo, 16, 0);            // personalityArrayCount
+    put32(unwindInfo, 20, kHeader);      // indexSectionOffset
+    put32(unwindInfo, 24, kIndexCount);  // indexCount
+    unwindInfo.resize(kHeader + kIndexCount * 12);
+    put32(unwindInfo, kHeader + 0, 0);            // first mapped address
+    put32(unwindInfo, kHeader + 4, kPageOffset);  // secondLevelPagesSectionOffset
+    put32(unwindInfo, kHeader + 8, 0);            // lsdaIndexArraySectionOffset
+    std::uint64_t maxEnd = 0;
+    for (const MachCompact& e : entries) {
+      maxEnd = std::max<std::uint64_t>(
+          maxEnd, static_cast<std::uint64_t>(textFileOffset) + e.textOffset + e.length);
+    }
+    put32(unwindInfo, kHeader + 12, static_cast<std::uint32_t>(maxEnd));  // sentinel
+    put32(unwindInfo, kHeader + 16, 0);
+    put32(unwindInfo, kHeader + 20, 0);
+    unwindInfo.resize(kPageOffset + kPageHeader + count * 8);
+    put32(unwindInfo, kPageOffset + 0, 2);            // UNWIND_SECOND_LEVEL_REGULAR
+    put16(unwindInfo, kPageOffset + 4, kPageHeader);  // entryPageOffset
+    put16(unwindInfo, kPageOffset + 6, static_cast<std::uint16_t>(count));
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const std::size_t at = kPageOffset + kPageHeader + i * 8;
+      put32(unwindInfo, at,
+            static_cast<std::uint32_t>(textFileOffset + entries[i].textOffset));
+      put32(unwindInfo, at + 4, entries[i].encoding);
+    }
+  }
+  const std::uint64_t unwindSize = unwindInfo.size();
+  const std::uint64_t textFileSize =
+      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, kPageSize);
   const std::uint64_t dataFileOffset = textFileSize;
   const std::uint64_t dataFileSize = hasImports ? alignUp(gotSize, kPageSize) : 0;
   const std::uint64_t dataVmaddr = kTextVmaddr + textFileSize;
@@ -442,23 +596,53 @@ std::vector<std::uint8_t> linkMachOExecutable(
       // non-lazy symbol pointer in __got, exactly like a C compiler's own
       // Mach-O object.
       target = reloc.branch
-                   ? kTextVmaddr + stubsFileOffset + found->second * kStubSize
+                   ? kTextVmaddr + stubsFileOffset + found->second * stubSize
                    : dataVmaddr + found->second * 8;
     }
     const std::uint64_t field = kTextVmaddr + textFileOffset + reloc.address;
-    const std::int32_t displacement =
-        static_cast<std::int32_t>(target - (field + 4));
-    put32(text, reloc.address, static_cast<std::uint32_t>(displacement));
+    if (arm64) {
+      if (reloc.type == 2) {  // ARM64_RELOC_BRANCH26
+        const std::int64_t delta = static_cast<std::int64_t>(target) -
+                                   static_cast<std::int64_t>(field);
+        if (delta % 4 != 0) {
+          throw LinkError("an arm64 branch target is not 4-byte aligned");
+        }
+        const std::uint32_t imm26 =
+            static_cast<std::uint32_t>(delta / 4) & 0x03FFFFFFu;
+        put32(text, reloc.address,
+              (get32(text, reloc.address) & 0xFC000000u) | imm26);
+      } else if (reloc.type == 0) {  // ARM64_RELOC_UNSIGNED
+        if (reloc.address + 8 > text.size()) {
+          throw LinkError("an arm64 absolute relocation runs past __text");
+        }
+        put64(text, reloc.address, target);
+      } else {
+        throw LinkError("the arm64 linker does not support relocation type " +
+                        std::to_string(reloc.type) + " yet");
+      }
+    } else {
+      const std::int32_t displacement =
+          static_cast<std::int32_t>(target - (field + 4));
+      put32(text, reloc.address, static_cast<std::uint32_t>(displacement));
+    }
   }
   std::vector<std::uint8_t> stubs(stubsSize, 0);
   for (std::size_t i = 0; i < imports.size(); ++i) {
-    const std::uint64_t stub = kTextVmaddr + stubsFileOffset + i * kStubSize;
+    const std::uint64_t stub = kTextVmaddr + stubsFileOffset + i * stubSize;
     const std::uint64_t slot = dataVmaddr + i * 8;
-    const std::int32_t displacement =
-        static_cast<std::int32_t>(slot - (stub + kStubSize));
-    stubs[i * kStubSize] = 0xFF;
-    stubs[i * kStubSize + 1] = 0x25;
-    put32(stubs, i * kStubSize + 2, static_cast<std::uint32_t>(displacement));
+    if (arm64) {
+      // adrp x16, slot@PAGE; ldr x16, [x16, slot@PAGEOFF]; br x16
+      put32(stubs, i * stubSize, arm64AdrpWord(16, stub, slot));
+      put32(stubs, i * stubSize + 4,
+            arm64LdrWord(16, 16, static_cast<std::uint32_t>(slot & 0xFFFu)));
+      put32(stubs, i * stubSize + 8, kArm64BrX16);
+    } else {
+      const std::int32_t displacement =
+          static_cast<std::int32_t>(slot - (stub + stubSize));
+      stubs[i * stubSize] = 0xFF;
+      stubs[i * stubSize + 1] = 0x25;
+      put32(stubs, i * stubSize + 2, static_cast<std::uint32_t>(displacement));
+    }
   }
   const std::vector<std::uint8_t> got(gotSize, 0);
   const std::uint64_t symoff = linkeditFileOffset;
@@ -481,8 +665,8 @@ std::vector<std::uint8_t> linkMachOExecutable(
 
   std::vector<std::uint8_t> out(static_cast<std::size_t>(signatureOffset + signatureBytes), 0);
   put32(out, 0, kMagic64);
-  put32(out, 4, kCpuX86_64);
-  put32(out, 8, kCpuSubtypeX86_64All);
+  put32(out, 4, arm64 ? kCpuArm64 : kCpuX86_64);
+  put32(out, 8, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   put32(out, 12, kFileTypeExecute);
   put32(out, 16, 14);  // ncmds
   put32(out, 20, sizeofcmds);
@@ -551,7 +735,11 @@ std::vector<std::uint8_t> linkMachOExecutable(
                  static_cast<std::uint32_t>(stubsFileOffset), 1,
                  kSectionTypeSymbolStubs | kSectionAttributesPureInstructions |
                      kSectionAttributesSomeInstructions,
-                 0, kStubSize);
+                 0, stubSize);
+  }
+  if (hasUnwind) {
+    writeSection("__unwind_info", "__TEXT", kTextVmaddr + unwindFileOffset, unwindSize,
+                 static_cast<std::uint32_t>(unwindFileOffset), 2, 0, 0, 0);
   }
   const std::size_t dataCommand = segment("__DATA", dataVmaddr, dataFileSize,
                                           dataFileOffset, dataFileSize, 3, 3,
@@ -655,6 +843,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   std::memcpy(out.data() + textFileOffset, text.data(), text.size());
   if (hasConst) std::memcpy(out.data() + constFileOffset, object.rodata.data(), object.rodata.size());
   if (hasImports) std::memcpy(out.data() + stubsFileOffset, stubs.data(), stubs.size());
+  if (hasUnwind) std::memcpy(out.data() + unwindFileOffset, unwindInfo.data(), unwindInfo.size());
   if (hasImports) std::memcpy(out.data() + dataFileOffset, got.data(), got.size());
   std::memcpy(out.data() + symoff, symtab.data(), symtab.size());
   std::memcpy(out.data() + stroff, strtab.data(), strtab.size());
@@ -681,6 +870,9 @@ std::vector<std::uint8_t> linkMachOExecutable(
 std::vector<std::uint8_t> linkRelocatableMachO(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
+  if (options.target.arch == Arch::Aarch64) {
+    throw LinkError("the arm64 Mach-O relocatable link is not supported yet");
+  }
   if (options.target.arch != Arch::X86_64 || options.target.os != Os::MacOs) {
     throw LinkError("the Mach-O relocatable link supports x86_64-macos-sysv only");
   }

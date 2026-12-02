@@ -14,9 +14,9 @@ typedef struct {
 } Mixed;
 
 typedef struct {
-  long a;
-  long b;
-  long c;
+  long long a;
+  long long b;
+  long long c;
 } Big;
 
 typedef struct {
@@ -34,7 +34,7 @@ int apply_mixed(int (*cb)(Mixed), int i, double d) {
   return cb(m);
 }
 
-long apply_big(long (*cb)(Big), long a, long b, long c) {
+long long apply_big(long long (*cb)(Big), long long a, long long b, long long c) {
   Big value = {a, b, c};
   return cb(value);
 }
@@ -49,7 +49,7 @@ Point apply_point_return(Point (*cb)(Point), int x, int y) {
   return cb(p);
 }
 
-Big apply_big_return(Big (*cb)(Big), long a, long b, long c) {
+Big apply_big_return(Big (*cb)(Big), long long a, long long b, long long c) {
   Big value = {a, b, c};
   return cb(value);
 }

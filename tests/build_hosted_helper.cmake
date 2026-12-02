@@ -6,13 +6,15 @@
 # wrapper script appends it to the link command; that keeps the backend's own
 # command line untouched.
 #
-# Registered by CMakeLists.txt on Linux x86-64 and Windows x86-64 (the helper
-# is compiled with the same compiler the hosted link drives). Expects:
+# Registered by CMakeLists.txt on Linux x86-64, Windows x86-64 and Intel macOS
+# (the helper is compiled with the same compiler the hosted link drives). Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>
 #   -DOSKEL_SCRIPT=<the .oskl file to build>
 #   -DOSKEL_HELPER=<the C helper source to compile in>
 #   -DOSKEL_TEST_NAME=<the CTest name, used for unique output paths>
 #   -DOSKEL_EXPECTED_OUTPUT=<the fixture's final line, default "ffi memory struct ok">
+#   -DOSKEL_LINKER=<host|own, default host>; `own` passes the helper object to
+#     the project's linker instead of wrapping the C compiler.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME OR
    NOT DEFINED OSKEL_HELPER)
@@ -81,8 +83,14 @@ else()
   set(out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}")
   file(REMOVE "${out}" "${helper_obj}")
 
+  # The hosted image is always x86-64, so an arm64 macOS host has to compile
+  # the helper for the same architecture it links.
+  set(helper_arch "")
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(helper_arch -arch x86_64)
+  endif()
   execute_process(
-    COMMAND "${CC_BIN}" -c -O2 -o "${helper_obj}" "${OSKEL_HELPER}"
+    COMMAND "${CC_BIN}" ${helper_arch} -c -O2 -o "${helper_obj}" "${OSKEL_HELPER}"
     RESULT_VARIABLE cc_exit
     OUTPUT_VARIABLE cc_out
     ERROR_VARIABLE cc_err
@@ -102,9 +110,14 @@ else()
   set(ENV{CC} "${cc_wrapper}")
 endif()
 
+set(linker_args "")
+if(DEFINED OSKEL_LINKER AND OSKEL_LINKER STREQUAL "own")
+  list(APPEND linker_args --linker own --link-object "${helper_obj}")
+endif()
+
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "CC=$ENV{CC}"
-          "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted -o "${out}"
+          "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted ${linker_args} -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
@@ -118,22 +131,27 @@ if(NOT EXISTS "${out}")
   message(FATAL_ERROR "oskel build --mode hosted did not create '${out}'")
 endif()
 
-execute_process(
-  COMMAND "${out}"
-  RESULT_VARIABLE run_exit
-  OUTPUT_VARIABLE run_stdout
-  ERROR_VARIABLE run_stderr
-)
-if(NOT run_exit EQUAL 0)
-  message(FATAL_ERROR
-    "the hosted binary exited ${run_exit}\n--- stdout ---\n${run_stdout}\n"
-    "--- stderr ---\n${run_stderr}")
-endif()
+# An arm64 macOS host builds and links the x86-64 image but cannot run it
+# without Rosetta, so it stops after the link (same rule as
+# build_hosted_extern.cmake).
+if(NOT DEFINED OSKEL_SKIP_RUN OR NOT OSKEL_SKIP_RUN)
+  execute_process(
+    COMMAND "${out}"
+    RESULT_VARIABLE run_exit
+    OUTPUT_VARIABLE run_stdout
+    ERROR_VARIABLE run_stderr
+  )
+  if(NOT run_exit EQUAL 0)
+    message(FATAL_ERROR
+      "the hosted binary exited ${run_exit}\n--- stdout ---\n${run_stdout}\n"
+      "--- stderr ---\n${run_stderr}")
+  endif()
 
-# The fixture asserts its own expectations, so its final line is the whole
-# contract.
-if(NOT run_stdout MATCHES "${OSKEL_EXPECTED_OUTPUT}")
-  message(FATAL_ERROR "the hosted binary did not report success:\n${run_stdout}")
+  # The fixture asserts its own expectations, so its final line is the whole
+  # contract.
+  if(NOT run_stdout MATCHES "${OSKEL_EXPECTED_OUTPUT}")
+    message(FATAL_ERROR "the hosted binary did not report success:\n${run_stdout}")
+  endif()
 endif()
 
 # Optionally drive the development VM with the same helper preloaded. The VM
