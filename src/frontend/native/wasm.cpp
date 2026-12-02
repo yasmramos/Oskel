@@ -857,13 +857,11 @@ struct Runtime {
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
-                sLenType = 0, sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0,
-                sMemSizeArgc = 0, sApostrophe = 0,
-                sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
-                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0,
-                sNumberArgCos = 0, sNumberArgTan = 0, sNumberArgLog = 0,
-                sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0,
-                sClassPrefix = 0, sHasNoField = 0;
+                sLenType = 0, sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0,
+                sApostrophe = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
+                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
+                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
+                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
                 sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
@@ -886,20 +884,16 @@ struct Runtime {
                 sRemoveAtIndex = 0, sConcatArray = 0, sSumType = 0,
                 sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
                 sMergeMap = 0;
-  std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0,
-                sCloseBrace = 0, sColonSpace = 0, sEllipsis = 0, sLength = 0,
-                sPush = 0, sPop = 0, sShift = 0, sUnshift = 0, sInsert = 0,
-                sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
-                sClear = 0,
-                sSlice = 0, sConcat = 0, sReversed = 0, sClone = 0,
-                sSum = 0, sJoin = 0, sMap = 0, sFilter = 0, sEach = 0,
-                sFind = 0, sAny = 0, sAll = 0, sReduce = 0, sSort = 0,
-                sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0,
-                sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0,
-                sCannotSetField = 0, sCannotSlice = 0, sSliceStartInt = 0,
-                sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
-  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0,
-                sMapMembership = 0, sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
+  std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0, sCloseBrace = 0,
+                sColonSpace = 0, sEllipsis = 0, sLength = 0, sPush = 0, sPop = 0, sShift = 0,
+                sUnshift = 0, sInsert = 0, sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
+                sClear = 0, sSlice = 0, sConcat = 0, sReversed = 0, sClone = 0, sSum = 0, sJoin = 0,
+                sMap = 0, sFilter = 0, sEach = 0, sFind = 0, sAny = 0, sAll = 0, sReduce = 0,
+                sSort = 0, sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0, sHas = 0, sGet = 0,
+                sSet = 0, sDelete = 0, sMerge = 0, sCannotSetField = 0, sCannotSlice = 0,
+                sSliceStartInt = 0, sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
+  std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sMapMembership = 0,
+                sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
                 sTrimEnd = 0, sSplit = 0, sLines = 0, sReplace = 0,
                 sReplaceFirst = 0, sStartsWith = 0, sEndsWith = 0,
@@ -6044,9 +6038,8 @@ std::uint32_t Runtime::emitMemberSet() {
   std::uint32_t type = m.typeFor({kI64, kI64, kI64, kI64, kI64, kI64}, {kI64, kI64});
   std::uint32_t index = m.reserveFunction(type);
   Func f(m, index, {kI64, kI64, kI64, kI64, kI64, kI64});
-  std::uint32_t addr = f.addLocal(kI32), methods = f.addLocal(kI32),
-                idx = f.addLocal(kI32), name = f.addLocal(kI32),
-                className = f.addLocal(kI32), message = f.addLocal(kI32);
+  std::uint32_t addr = f.addLocal(kI32), methods = f.addLocal(kI32), idx = f.addLocal(kI32),
+                name = f.addLocal(kI32), className = f.addLocal(kI32), message = f.addLocal(kI32);
   f.lget(0);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
@@ -10549,9 +10542,8 @@ std::uint32_t Runtime::emitArrayPush() {
 std::uint32_t Runtime::emitArrayGet() {
   std::uint32_t index = m.reserveFunction(tArrayGet);
   Func f(m, index, {kI32, kI64});
-  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32), original = f.addLocal(kI64),
-                message = f.addLocal(kI32);
+  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64), addr = f.addLocal(kI32),
+                original = f.addLocal(kI64), message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
@@ -10597,9 +10589,8 @@ std::uint32_t Runtime::emitArrayGet() {
 std::uint32_t Runtime::emitArraySet() {
   std::uint32_t index = m.reserveFunction(tArraySet);
   Func f(m, index, {kI32, kI64, kI64, kI64});
-  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64),
-                addr = f.addLocal(kI32), original = f.addLocal(kI64),
-                message = f.addLocal(kI32);
+  std::uint32_t len = f.addLocal(kI64), idx = f.addLocal(kI64), addr = f.addLocal(kI32),
+                original = f.addLocal(kI64), message = f.addLocal(kI32);
   f.lget(0);
   f.i64Load(kArrayLengthOffset);
   f.lset(len);
@@ -14112,8 +14103,8 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
 
   if (name == "floor" || name == "ceil" || name == "round" || name == "sqrt") {
     arity(1);
-    std::uint32_t d = f.addLocal(kF64), message = f.addLocal(kI32),
-                  argTagValue = f.addLocal(kI64), argPayloadValue = f.addLocal(kI64);
+    std::uint32_t d = f.addLocal(kF64), message = f.addLocal(kI32), argTagValue = f.addLocal(kI64),
+                  argPayloadValue = f.addLocal(kI64);
     const std::uint32_t numberArg = name == "floor"   ? sNumberArgFloor
                                     : name == "ceil"  ? sNumberArgCeil
                                     : name == "round" ? sNumberArgRound
