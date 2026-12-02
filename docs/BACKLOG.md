@@ -923,9 +923,8 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
-   and a dirty-region redraw is still pending. See `docs/sdl.md` and
-   `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
+   dirty-region redraw are done. See `docs/sdl.md` and `docs/ui.md`.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a

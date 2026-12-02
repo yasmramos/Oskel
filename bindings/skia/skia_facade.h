@@ -132,6 +132,18 @@ inline bool readPixels(SkImage* image, void* dst, int rowBytes) {
   return image->readPixels(info, dst, static_cast<size_t>(rowBytes), 0, 0);
 }
 
+inline bool readPixelsRect(SkImage* image, void* dst, int rowBytes, int x,
+                           int y, int w, int h) {
+  if (image == nullptr || dst == nullptr || w <= 0 || h <= 0 ||
+      rowBytes < w * 4 || x < 0 || y < 0 || x + w > image->width() ||
+      y + h > image->height()) {
+    return false;
+  }
+  const SkImageInfo info =
+      SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kUnpremul_SkAlphaType);
+  return image->readPixels(info, dst, static_cast<size_t>(rowBytes), x, y);
+}
+
 }  // namespace skia_bridge
 
 #endif  // OSKEL_BINDINGS_SKIA_FACADE_H
