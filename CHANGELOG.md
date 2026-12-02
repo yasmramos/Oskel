@@ -11,6 +11,22 @@ may change between minor versions.
 
 ### Added
 
+- **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
+  lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
+  object, `-r` keeps the locals ahead of the extdefs, and the executable
+  rebuilds the ULEB128 start table and the `LC_DYSYMTAB` local/extdef/undef
+  ranges from them. The table cannot live in the object: its `__text` `addr` is
+  0, so the first function's delta would be 0, which is the terminator.
+  `link_macho_test`'s `testFunctionStarts` decodes the table and checks the
+  `LC_DYSYMTAB` shift; `oskelld` end to end emits three starts for a
+  one-function program (the chunk, the function and the `main` wrapper).
+- **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
+  integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
+  Python, Node and Lua, so the suite measures the cost of the loop itself
+  rather than a call or an allocation. It is the one row where the JIT beats
+  the freestanding image (13.9 ms against 173.8 ms), which
+  `docs/BACKLOG.md` §6 item 42 records.
+
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
   on both engines. The compiler resolves the parameter's fields and records
@@ -79,9 +95,13 @@ may change between minor versions.
   prologue shapes (`push rbp, rbx, r12-r15; mov rbp, rsp; sub rsp, N` for the
   chunk, `push rbp; mov rbp, rsp; sub rsp, N` for a function) are encoded, so a
   Windows stack walk can cross the Oskel frames. The runtime helpers and the
-  `main` wrapper is recorded too (its prologue has no `sub rsp`); the runtime
-  helpers are not yet. `link_pe_test` pins the directory, the
-  `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes.
+  `main` wrapper is recorded too (its prologue has no `sub rsp`), and so is
+  every runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes the prologue, including the `push` chain after `mov rbp, rsp`, and the
+  `UNWIND_INFO` codes are emitted in reverse prologue order. `link_pe_test` pins the
+  directory, the `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes,
+  and `oskel.aot_unwind` checks that a one-function program still records the
+  runtime helpers.
 - **The signature rule is now the default (PHASE 7h).** The language is
   migrating to a strongly typed model where `any` is the only dynamic type, and
   the first step is a signature rule: a `fn` or lambda whose parameter or return
@@ -533,6 +553,26 @@ may change between minor versions.
   that carried no icon resource, so Windows drew the generic application icon.
 
 ### Fixed
+
+- **`len(range)` overflowed where `.length` saturated.** The AOT `len` builtin
+  took the exclusive branch straight to the result, skipping the saturation
+  check, so `len(-9223372036854775807..9223372036854775807)` returned `-2` in a
+  compiled binary while the VM returned `INT64_MAX`. Both paths now share the
+  unsigned saturation, and `tests/44_range_length.oskl` is registered as an AOT
+  fixture, which is what would have caught it.
+- **A class field error named no class and no field.** The AOT backend failed an
+  unknown field assignment with a fixed `class instance has no such field`,
+  while the VM words `class '<Type>' has no field '<name>'`; the message is
+  observable through `pcall`, so `tests/58_classes.oskl` and
+  `tests/61_class_field_typo.oskl` failed on the binary. The thunk now builds
+  the message from the class name in the map header and the field name, so the
+  two engines word it identically.
+- **The AOT parity list covered a fraction of the suite.** A sweep of the 108
+  scripts that no CMake target named found 96 that already agreed with the VM
+  (and the three divergences above). They are now registered through
+  `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is
+  gated on both engines. The eleven that are deliberately absent are named in
+  `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
   The VM's callback stub copied the caller's stack argument area with

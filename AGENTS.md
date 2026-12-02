@@ -144,6 +144,15 @@ it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- Every `tests/*.oskl` script the AOT backend can compile belongs to
+  `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
+  `tests/build_binary.cmake` for each one (build with `oskel build`, run both
+  engines, compare stdout and exit code). A new fixture that is not on that list
+  is invisible to the backend: a sweep of the unregistered scripts found three
+  divergences (`44_range_length`, `58_classes`, `61_class_field_typo`) that the
+  suite was green on. The scripts that stay off it are named with their reason
+  in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
+  of dropping a fixture silently.
 - The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
   shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
@@ -1017,17 +1026,31 @@ corpus are clean.
   frame size and prologue size, and `buildStaticPe` writes the
   `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
   the optional header's exception directory (index 3) at it. The `main`
-  wrapper is recorded too (its prologue has no `sub rsp`); the runtime helpers
-  are not yet.
+  wrapper is recorded too (its prologue has no `sub rsp`), and so is every
+  runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes `push rbp; mov rbp, rsp[, push ...][, sub rsp, N]` and records the
+  frame and the saved registers. The `UNWIND_INFO` codes are emitted in reverse
+  prologue order (the allocation, the pushes last-first, the `mov`, the
+  `push rbp`); a helper with a different prologue is left out rather than
+  described wrongly, and a `push` that happens after the `sub` (mid-body) is
+  not part of the prologue.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
-  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
-  `__const`, and a `__stubs` + non-lazy `__got` bind per call import. The first
-  slice takes one object and rejects a data import; the `-r` Mach-O link, an
-  ad-hoc signature (the `macos-15-intel` e2e runs `codesign -s -` first) and
-  ARM64 are later. `link_macho_test` is structural on all hosts;
-  `oskel.build_hosted_own_macos` runs on `macos-15-intel` and only checks the
-  `file` type on the arm64 runner.
+  `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/
+  `LC_FUNCTION_STARTS`, `__const`, and a `__stubs` + non-lazy `__got` bind per
+  call import. A data import reaches its `__got` pointer through
+  `X86_64_RELOC_SIGNED` (`testDataImport`), `-r` combines the objects
+  (`linkRelocatableMachO`) and the ad-hoc signature is emitted by
+  `native/codesign.h` (PHASE 10.3d.3). `LC_FUNCTION_STARTS` is built from
+  symbols, not from an object-level table: every lowered function becomes a
+  local `__text` `N_SECT` symbol in the object (`oskel_fnN`), `-r` keeps the
+  locals first, and the executable rebuilds the ULEB128 start table and the
+  `LC_DYSYMTAB` local/extdef/undef ranges from them -- an object's `__text`
+  `addr` is 0, so an object-level table could not name the first function (a
+  zero delta is the terminator). ARM64 is the remaining. `link_macho_test` is
+  structural on all hosts (`testFunctionStarts` decodes the table and checks
+  the `LC_DYSYMTAB` shift); `oskel.build_hosted_own_macos` runs on
+  `macos-15-intel` and only checks the `file` type on the arm64 runner.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

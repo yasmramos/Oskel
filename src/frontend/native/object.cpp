@@ -368,6 +368,8 @@ void appendFixedName(std::vector<std::uint8_t>& out, const std::string& name,
 struct MachSymbol {
   std::string name;  // raw name, without the leading underscore
   bool defined = false;
+  bool local = false;      // N_EXT clear: a file-local symbol (a function)
+  std::uint8_t section = 0;  // n_sect; 1 is __text
   std::uint64_t value = 0;
 };
 
@@ -377,7 +379,8 @@ static std::vector<std::uint8_t> buildMachOObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
     const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports) {
+    const std::vector<ExportedSymbol>& exports,
+    const std::vector<FunctionUnwind>& functions) {
   requireSupportedTarget(target);
 
   // The symbol table always starts with the null entry. Defined symbols come
@@ -387,11 +390,25 @@ static std::vector<std::uint8_t> buildMachOObject(
   std::vector<MachSymbol> symbols;
   symbols.push_back(MachSymbol{});  // index 0: the null symbol
   std::unordered_map<std::string, std::uint32_t> symbolIndex;
+  // Every lowered function becomes a local __text symbol so the executable can
+  // rebuild LC_FUNCTION_STARTS from the symbol table (the object has no
+  // __TEXT-relative address of its own to describe the first function).
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    MachSymbol symbol;
+    symbol.name = "oskel_fn" + std::to_string(i);
+    symbol.defined = true;
+    symbol.local = true;
+    symbol.section = 1;
+    symbol.value = functions[i].start;
+    symbolIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
+    symbols.push_back(std::move(symbol));
+  }
   for (const ExportedSymbol& exported : exports) {
     if (symbolIndex.count(exported.name) != 0) continue;
     MachSymbol symbol;
     symbol.name = exported.name;
     symbol.defined = true;
+    symbol.section = 1;
     symbol.value = exported.offset;
     symbolIndex.emplace(exported.name, static_cast<std::uint32_t>(symbols.size()));
     symbols.push_back(std::move(symbol));
@@ -412,8 +429,10 @@ static std::vector<std::uint8_t> buildMachOObject(
         symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
     write32(symtab, nameOffset);
     write8(symtab, static_cast<std::uint8_t>(
-                       symbol.defined ? (kMachNSect | kMachNExt) : kMachNUndf | kMachNExt));
-    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? 1 : 0));
+                       symbol.defined
+                           ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
+                           : (kMachNUndf | kMachNExt)));
+    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? symbol.section : 0));
     write16(symtab, 0);  // n_desc
     write64(symtab, symbol.defined ? symbol.value : 0);
   }
@@ -693,10 +712,12 @@ std::vector<std::uint8_t> buildRelocatableObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
     const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports) {
+    const std::vector<ExportedSymbol>& exports,
+    const std::vector<FunctionUnwind>& functions) {
   requireSupportedTarget(target);
+  (void)functions;  // only the Mach-O container records function starts
   if (target.os == Os::MacOs) {
-    return buildMachOObject(target, text, rodata, externals, exports);
+    return buildMachOObject(target, text, rodata, externals, exports, functions);
   }
   if (target.os == Os::Windows) {
     return buildCoffObject(target, text, rodata, externals, exports);
