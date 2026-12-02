@@ -767,9 +767,8 @@ it as a caveat:
   helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns,pool}.oskl`
   (`tests/hosted/*_helper.c`; stored, exit, pool and struct also compare the
-  VM) and
-  `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
-  rejected with the layout message).
+  VM) and `tests/native_build_extern_callback_nested_struct.oskl` (a nested
+  struct parameter and return, VM parity through the preloaded helper).
 - An `extern "C"` return class has a *box* per class, and adding one means
   adding its box: the thunk calls a helper that turns the raw register contents
   into an `AotValue`. `cstring` had one (`emitCStringBox`) and `ptr` did not, so
@@ -1931,7 +1930,8 @@ corpus are clean.
   A callback may take or return a struct by value now (PHASE 7f.13): the
   generated signature carries the struct name and its resolved fields, so the
   compiler validates the layout instead of the tool skipping the declaration.
-  A nested struct is still skipped, because the engine cannot lay it out.
+  A nested struct field is emitted too: the compiler lays out the recursive
+  shape, and every leaf must still be a scalar.
   Its stdout is byte for byte the same module as its `-o` file, so it is set to
   binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
   stdout would turn every `\n` into `\r\n` and the piped module would differ

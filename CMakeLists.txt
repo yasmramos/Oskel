@@ -1929,6 +1929,18 @@ if(BUILD_TESTING)
             "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/memory_struct_helper.c"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       endif()
+      # A struct field may itself be a struct (PHASE 7f.18). The helper covers
+      # the register class (`Line`) and class MEMORY (`Record`), both directions.
+      if(OSKEL_FFI_STRUCT_BY_VALUE)
+        add_test(NAME oskel.build_hosted_extern_nested_struct
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_nested_struct"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_nested_struct.oskl"
+            "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/nested_struct_helper.c"
+            "-DOSKEL_VM_PRELOAD=ON"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      endif()
       # Microsoft x64 passes a 1/2/4/8-byte aggregate in one integer register and
       # every other size by reference, with an `sret` return. No libc symbol
       # exercises both directions, so the fixture links its own helper.
@@ -1970,14 +1982,30 @@ if(BUILD_TESTING)
             "-DOSKEL_EXPECTED_OUTPUT=callback stub wx ok"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       endif()
-      add_test(NAME oskel.build_hosted_callback_nested_struct_param_error
+      add_test(NAME oskel.build_hosted_extern_callback_nested_struct
         COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_hosted_callback_nested_struct_param_error"
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_extern_callback_nested_struct"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/callback_nested_struct_param.oskl"
-          "-DOSKEL_BUILD_MODE=hosted"
-          "-DEXPECTED_MESSAGE=field 'inner' has type 'Inner', which cannot cross the C boundary"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_nested_struct.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/nested_struct_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=ffi nested struct ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      # The callback thunk allocates an executable page with VirtualAlloc and
+      # flips it with VirtualProtect/FlushInstructionCache. The own linker must
+      # know every one of those kernel32 imports; the host `cl` path resolves
+      # them through its default libraries, so only this test covers it.
+      if(WIN32)
+        add_test(NAME oskel.build_hosted_own_windows_callback
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_hosted_own_windows_callback"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_callback_nested_struct.oskl"
+            "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/nested_struct_helper.c"
+            "-DOSKEL_EXPECTED_OUTPUT=ffi nested struct ok"
+            "-DOSKEL_LINKER=own"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      endif()
       # The variadic surface is closed except for one shape: a struct in the
       # fixed prefix. Both marshallers place the prefix from scalars and walk
       # only the tail, so the compiler rejects the declaration by name instead
@@ -3908,6 +3936,13 @@ if(BUILD_TESTING)
     if(name STREQUAL "native_build_extern_memory_struct")
       continue()
     endif()
+    # The nested-struct fixture binds the same kind of private helper.
+    if(name STREQUAL "native_build_extern_nested_struct")
+      continue()
+    endif()
+    if(name STREQUAL "native_build_extern_callback_nested_struct")
+      continue()
+    endif()
     # The many-args fixture binds a helper too; the VM has no registry entry for
     # those symbols, so it is covered by `oskel.build_hosted_extern_many_args`.
     if(name STREQUAL "native_build_extern_many_args")
@@ -4095,12 +4130,6 @@ if(BUILD_TESTING)
     # which only holds where the descriptor stub is unavailable; where it is
     # available the declaration compiles and the rejection case is gone.
     if(name STREQUAL "extern_struct_too_large" AND OSKEL_FFI_MEMORY_STRUCTS)
-      continue()
-    endif()
-    # This one is a `oskel build --mode hosted` rejection input, not a VM
-    # script: the nested-struct parameter declaration does not compile. Its
-    # coverage is `oskel.build_hosted_callback_nested_struct_param_error`.
-    if(name STREQUAL "callback_nested_struct_param")
       continue()
     endif()
     # The limit fixture opens a real loopback socket through `std.internal.net`,

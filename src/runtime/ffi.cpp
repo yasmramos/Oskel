@@ -217,24 +217,45 @@ void writeStructField(std::vector<char>& bytes, std::size_t offset, const std::s
   std::memcpy(bytes.data() + offset, &raw, size);
 }
 
+// Serialises one struct value (a map) into `bytes` at `base`. A nested field is
+// another map, written recursively into its own offset; a scalar field is
+// written by `writeStructField`. `prefix` names the value in a diagnostic, so a
+// nested failure says which field path it came from. The buffer is already
+// zero-filled, so the padding a C compiler leaves between fields is
+// deterministic.
+void writeStructFields(Runtime& rt, const StructLayout& layout, const Value& value,
+                       const std::string& prefix, std::vector<char>& bytes, std::size_t base,
+                       CallScratch* scratch) {
+  if (!value.isMap()) rt.fail(prefix + " must be a struct value");
+  for (std::size_t k = 0; k < layout.fields.size(); ++k) {
+    const Value* field = value.map().get(layout.fields[k].name);
+    if (field == nullptr) {
+      rt.fail(prefix + " is missing field '" + layout.fields[k].name + "'");
+    }
+    const std::size_t offset = base + layout.offsets[k];
+    if (!layout.nested[k].fields.empty()) {
+      if (!field->isMap()) {
+        rt.fail(prefix + ", field '" + layout.fields[k].name + "', must be a struct value");
+      }
+      writeStructFields(rt, layout.nested[k], *field,
+                        prefix + ", field '" + layout.fields[k].name + "'", bytes, offset,
+                        scratch);
+      continue;
+    }
+    writeStructField(bytes, offset, layout.fields[k].type, *field, rt, scratch);
+  }
+}
+
 // Serialises a Oskel struct value (a map) into the C bytes of its layout. The
 // buffer is sized to the layout and zero-filled, so the padding a C compiler
 // leaves between fields is deterministic.
 void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& value,
                       const std::string& name, std::size_t argIndex, std::vector<char>& bytes,
                       CallScratch* scratch) {
-  if (!value.isMap()) {
-    rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' must be a struct value");
-  }
   bytes.assign(layout.size, 0);
-  for (std::size_t k = 0; k < layout.fields.size(); ++k) {
-    const Value* field = value.map().get(layout.fields[k].name);
-    if (field == nullptr) {
-      rt.fail("argument " + std::to_string(argIndex + 1) + " of '" + name + "' is missing field '" +
-              layout.fields[k].name + "'");
-    }
-    writeStructField(bytes, layout.offsets[k], layout.fields[k].type, *field, rt, scratch);
-  }
+  writeStructFields(rt, layout, value,
+                    "argument " + std::to_string(argIndex + 1) + " of '" + name + "'", bytes, 0,
+                    scratch);
 }
 
 // Reads one scalar field of a returned struct from `bytes` at `offset` and boxes
@@ -272,14 +293,26 @@ struct PodSS { double a; double b; };
 struct PodIS { std::int64_t a; double b; };
 struct PodSI { double a; std::int64_t b; };
 
-// Rebuilds the Oskel map of a returned struct from its raw bytes.
-Value boxStructResult(Runtime& rt, const StructLayout& layout, const char* bytes) {
+// Rebuilds one struct map from `bytes` at `base`. A nested field becomes a map
+// of its own, recursively; a scalar field is read by `readStructField`.
+Value boxStructFields(Runtime& rt, const StructLayout& layout, const char* bytes,
+                      std::size_t base) {
   MapPtr result = makeMap();
   for (std::size_t k = 0; k < layout.fields.size(); ++k) {
+    const std::size_t offset = base + layout.offsets[k];
+    if (!layout.nested[k].fields.empty()) {
+      result->set(layout.fields[k].name, boxStructFields(rt, layout.nested[k], bytes, offset));
+      continue;
+    }
     result->set(layout.fields[k].name,
-                readStructField(rt, bytes, layout.offsets[k], layout.fields[k].type));
+                readStructField(rt, bytes, offset, layout.fields[k].type));
   }
   return Value(result);
+}
+
+// Rebuilds the Oskel map of a returned struct from its raw bytes.
+Value boxStructResult(Runtime& rt, const StructLayout& layout, const char* bytes) {
+  return boxStructFields(rt, layout, bytes, 0);
 }
 
 // Runs the returned-struct case for a chosen POD shape, then boxes the bytes.
@@ -490,15 +523,8 @@ void writeCallbackResult(CallbackObj& callback, const Value& value, std::uint8_t
     // Keep the map alive: a `cstring`/`ptr` field stores a pointer into it.
     callback.returnedValues.push_back(value);
     std::vector<char> bytes(callback.returnLayout.size, 0);
-    for (std::size_t k = 0; k < callback.returnLayout.fields.size(); ++k) {
-      const Value* field = value.map().get(callback.returnLayout.fields[k].name);
-      if (field == nullptr) {
-        callback.runtime->fail("the struct returned by a callback is missing field '" +
-                               callback.returnLayout.fields[k].name + "'");
-      }
-      writeStructField(bytes, callback.returnLayout.offsets[k],
-                       callback.returnLayout.fields[k].type, *field, *callback.runtime, nullptr);
-    }
+    writeStructFields(*callback.runtime, callback.returnLayout, value,
+                      "the struct returned by a callback", bytes, 0, nullptr);
     std::uint8_t* dest = callback.memoryReturn ? sret : ret;
     if (dest != nullptr) std::memcpy(dest, bytes.data(), bytes.size());
     return;
@@ -1246,15 +1272,9 @@ Value makeExternNative(Runtime& rt, const std::string& name, void* address,
       // below never reads past the end of a struct smaller than 8 bytes; the
       // padding bytes are zero and a C callee ignores them.
       std::vector<char> bytes(static_cast<std::size_t>(structLayout.eightbyteCount) * 8, 0);
-      for (std::size_t k = 0; k < structLayout.fields.size(); ++k) {
-        const Value* field = args[i].map().get(structLayout.fields[k].name);
-        if (field == nullptr) {
-          in.fail("argument " + std::to_string(i + 1) + " of '" + name + "' is missing field '" +
-                  structLayout.fields[k].name + "'");
-        }
-        writeStructField(bytes, structLayout.offsets[k], structLayout.fields[k].type, *field, in,
-                         &scratch);
-      }
+      writeStructFields(in, structLayout, args[i],
+                        "argument " + std::to_string(i + 1) + " of '" + name + "'", bytes, 0,
+                        &scratch);
       for (int e = 0; e < structLayout.eightbyteCount; ++e) {
         const char* chunk = bytes.data() + e * 8;
         if (structLayout.eightbyte[e] == 'I') {

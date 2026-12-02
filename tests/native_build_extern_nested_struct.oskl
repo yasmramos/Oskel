@@ -1,0 +1,63 @@
+// Nested struct-by-value `extern "C"` marshalling (PHASE 7f.18).
+//
+// A struct field may name another struct. The layout is recursive: `Line` is
+// two `Point`s (two INTEGER eightbytes), and `Record` is class MEMORY because
+// its nested `Point` plus the scalar fields exceed 16 bytes. The helpers live
+// in `tests/hosted/nested_struct_helper.c`, because no libc symbol exercises
+// these shapes; `oskel.build_hosted_extern_nested_struct` links them.
+
+struct Point {
+  x: int32;
+  y: int32;
+}
+struct Line {
+  a: Point;
+  b: Point;
+}
+struct Record {
+  id: int32;
+  origin: Point;
+  weight: double;
+}
+
+extern "C" {
+  fn oskelTestNestedMakePoint(x: int32, y: int32): Point;
+  fn oskelTestNestedMakeLine(ax: int32, ay: int32, bx: int32, by: int32): Line;
+  fn oskelTestNestedLineSum(line: Line): int32;
+  fn oskelTestNestedMakeRecord(id: int32, origin: Point, weight: double): Record;
+  fn oskelTestNestedRecordWeight(record: Record): double;
+  fn oskelTestNestedPointFromRecord(record: Record): Point;
+}
+
+// A register-class struct with a nested struct field, both directions.
+let line = oskelTestNestedMakeLine(1, 2, 3, 4);
+assertEq(line.a.x, 1);
+assertEq(line.a.y, 2);
+assertEq(line.b.x, 3);
+assertEq(line.b.y, 4);
+assertEq(oskelTestNestedLineSum(line), 10);
+
+// Passing a nested struct back to C must read the same fields.
+assertEq(oskelTestNestedLineSum(Line { a: Point { x: 10, y: 20 }, b: Point { x: 30, y: 40 } }),
+         100);
+
+// A class-MEMORY struct with a nested field: passed on the stack and returned
+// through `sret`.
+let record = oskelTestNestedMakeRecord(7, Point { x: 5, y: 6 }, 1.5);
+assertEq(record.id, 7);
+assertEq(record.origin.x, 5);
+assertEq(record.origin.y, 6);
+assertEq(record.weight, 1.5);
+assertEq(oskelTestNestedRecordWeight(record), 1.5);
+
+let origin = oskelTestNestedPointFromRecord(record);
+assertEq(origin.x, 5);
+assertEq(origin.y, 6);
+
+// A nested struct field can also be read through a literal.
+assertEq(oskelTestNestedPointFromRecord(
+             Record { id: 9, origin: Point { x: 8, y: 7 }, weight: 2.5 })
+             .y,
+         7);
+
+print("ffi memory struct ok");

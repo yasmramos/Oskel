@@ -327,15 +327,16 @@ int main() {
         "t.h");
     check(contains(result.text, "// skipped: get_value:"), "a union is reported");
     check(contains(result.text, "// skipped: get_named:"), "an array field is reported");
-    check(contains(result.text, "// skipped: get_nested:"), "a nested struct is reported");
     check(contains(result.text, "// skipped: get_bits:"), "a bitfield is reported");
     check(!contains(result.text, "struct Value {"), "a union is not declared as a struct");
     check(!contains(result.text, "struct Named {"),
           "a struct with an array field is not declared");
-    check(!contains(result.text, "struct Nested {"), "a nested struct is not declared");
+    check(contains(result.text, "struct Nested {"), "a nested struct is declared");
+    check(contains(result.text, "fn get_nested(): Nested;"),
+          "a nested struct return is emitted");
     check(!contains(result.text, "struct Bits {"), "a struct with a bitfield is not declared");
-    check(result.structs == 1, "only the bindable struct is declared");
-    check(result.skipped == 4, "the four unbindable bodies are counted");
+    check(result.structs == 2, "the bindable structs are declared");
+    check(result.skipped == 3, "the three unbindable bodies are counted");
   }
 
   // A function *returning* a function pointer is a declaration the vocabulary

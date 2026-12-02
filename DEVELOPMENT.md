@@ -1971,8 +1971,8 @@ binary prints byte for byte what the VM prints).
       stored, exit and struct also run the VM preloaded),
       `tests/native_build_extern_callback_struct_param.oskl` (struct parameters
       in every System V class) and
-      `tests/errors/callback_nested_struct_param.oskl` (a nested struct is
-      still rejected).
+      `tests/native_build_extern_callback_nested_struct.oskl` (a nested struct
+      parameter and return).
     - **7f.9** (done) — hosted mode on Windows and macOS. The hosted object and
       link were Linux-only because both halves named the platform: the emitter
       always wrote ELF64 and the linker command always drove a POSIX `cc`. The

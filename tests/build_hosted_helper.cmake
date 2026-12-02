@@ -13,6 +13,8 @@
 #   -DOSKEL_HELPER=<the C helper source to compile in>
 #   -DOSKEL_TEST_NAME=<the CTest name, used for unique output paths>
 #   -DOSKEL_EXPECTED_OUTPUT=<the fixture's final line, default "ffi memory struct ok">
+#   -DOSKEL_LINKER=<host|own, default host>; `own` passes the helper object to
+#     the project's linker instead of wrapping the C compiler.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME OR
    NOT DEFINED OSKEL_HELPER)
@@ -108,9 +110,14 @@ else()
   set(ENV{CC} "${cc_wrapper}")
 endif()
 
+set(linker_args "")
+if(DEFINED OSKEL_LINKER AND OSKEL_LINKER STREQUAL "own")
+  list(APPEND linker_args --linker own --link-object "${helper_obj}")
+endif()
+
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "CC=$ENV{CC}"
-          "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted -o "${out}"
+          "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted ${linker_args} -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr

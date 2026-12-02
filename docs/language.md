@@ -652,9 +652,11 @@ by-reference rule for any aggregate that is not 1, 2, 4 or 8 bytes: the caller
 passes a pointer to a copy and a return of that size goes through a hidden
 `sret` pointer in `rcx`, which shifts every declared argument one position. A
 non-x86-64 host (arm64) rejects the declaration at compile time with a clear
-message instead of a wrong call. A struct field must be an FFI scalar type (an
-integer, `float`/`double`, `ptr`/`cstring` or `bool`); a nested struct field is
-rejected.
+message instead of a wrong call. A struct field may be an FFI scalar type (an
+integer, `float`/`double`, `ptr`/`cstring` or `bool`) or another struct: the
+layout is recursive, and only the leaves have to be scalars. A nested field is
+flattened into its parent's bytes, so the eightbyte classes are decided by the
+leaves.
 
 Structs by value cross **both x86-64 ABIs**. System V classifies up to two
 eightbytes and passes or returns them in the registers it assigns. Microsoft x64
@@ -710,8 +712,8 @@ argument. A callback may also take a **struct by value** (PHASE 7f.13): the
 trampoline rebuilds the map from the C eightbytes, or from the incoming stack
 area for a class-MEMORY struct, and the Oskel function receives the same map
 shape it would receive from a normal `extern "C"` call. The struct must be
-declared before the signature, its fields must be scalars (a nested struct is
-still rejected by the layout check), and the callback still may not take
+declared before the signature, its fields may be scalars or nested structs
+(every leaf must be a scalar), and the callback still may not take
 another callback or be variadic. An error raised inside a callback cannot unwind
 through the C frame, so the extern call captures it and re-raises it once C
 returns: `pcall` catches it like any other runtime error. A struct the callback
@@ -724,8 +726,9 @@ arena copy. The AOT backend (PHASE 7f.8/7f.11/7f.13)
 lowers callbacks to generated stubs and never links a host FFI library; it
 supports every scalar parameter and return class, a struct parameter by value
 (register or MEMORY), and a struct return by value in the return registers or
-through the hidden `sret` pointer. A nested struct parameter is rejected by both
-engines with the compiler's layout message.
+through the hidden `sret` pointer. A nested struct parameter or return is
+supported the same way: the recursive layout is flattened for C and rebuilt
+field by field on the Oskel side.
 
 **C variadics.** A trailing bare `...` declares a C variadic function: the named
 parameters are the fixed prefix and every extra argument is passed through the
@@ -4974,14 +4977,15 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
 | `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` (repeatable). |
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). Requires `--mode hosted`; not with `--emit-object`. |
-| `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux). |
+| `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux, Windows and macOS). |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable (the input of `oskelld`). |
 | `--no-jit` | Disables the JIT (development engine only). |
 | `--` | End of options; the next argument is the file. |
 
 `oskelld <object.o>... [-o <out>]` is the standalone linker: it consumes the
 objects `--emit-object` writes (and System V/GNU `ar` archives) and closes them
-into a dynamically linked x86-64 Linux executable. An archive member is pulled
+into a dynamically linked x86-64 Linux ELF, a Windows PE32+ image or a signed
+macOS Mach-O executable. An archive member is pulled
 in only when it defines a still-undefined symbol. `oskelld -r <object.o>...`
 combines the inputs into a new relocatable object instead, which can be linked
 again. The linker loads `.text`, `.rodata`, `.data` and `.bss` (including the
@@ -5153,7 +5157,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A nested struct parameter is rejected by both engines with the compiler's layout message.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
 - `std.thread` has a hosted AOT thread base (PHASE 15.2a) and a hosted AOT
   `Mutex` (PHASE 15.2b): real OS threads share the heap and global table, and
   `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/

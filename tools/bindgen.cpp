@@ -986,10 +986,15 @@ class Bindgen {
       for (;;) {
         if (!fieldType.ok && problem.empty()) {
           problem = "field '" + name + "': " + quoteReason(fieldType);
+        } else if (fieldType.ok && fieldType.kind == Base::Kind::Struct &&
+                   fieldType.oskel.empty() && problem.empty()) {
+          problem = "field '" + name +
+                    "' is an anonymous struct, which has no name to spell in the Oskel declaration";
         } else if (fieldType.ok && problem.empty()) {
           ffi::FfiField field;
           field.name = name;
           field.type = fieldType.oskel;
+          if (fieldType.kind == Base::Kind::Struct) field.fields = fieldType.fields;
           out.push_back(std::move(field));
         }
         if (matchPunct(",")) {
