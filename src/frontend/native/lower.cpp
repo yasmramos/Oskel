@@ -1204,14 +1204,171 @@ bool promotedOpcode(OpCode op) {
   }
 }
 
+// The type a slot provably holds at a program point, for the loop promotion.
+// `Unknown` means no path has produced a value yet and `Other` means at least
+// one path produced something that is not an int, so only `Int` is promotable.
+// The analysis is the AOT counterpart of the JIT's dataflow pass, which is the
+// reference for this rule: the source is typed, but the backend still proves
+// the value rather than trusting an annotation (`any`, a union and a `nil`
+// initialiser all reach the same slot).
+enum class SlotTy : std::uint8_t { Unknown, Int, Other };
+
+SlotTy joinTy(SlotTy a, SlotTy b) {
+  if (a == b) return a;
+  if (a == SlotTy::Unknown) return b;
+  if (b == SlotTy::Unknown) return a;
+  return SlotTy::Other;
+}
+
+// Type of every register and local on entry to each instruction. Index
+// `numRegisters + l` is local `l`.
+std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
+  const std::size_t size = proto.code.size();
+  // The backend reserves at least one register slot per frame, so the analysis
+  // indexes the file the same way the emitter does.
+  const int regs = proto.numRegisters > 0 ? proto.numRegisters : 1;
+  const int total = regs + proto.numLocals;
+  std::vector<std::vector<SlotTy>> state(
+      size, std::vector<SlotTy>(static_cast<std::size_t>(total), SlotTy::Unknown));
+  if (size == 0) return state;
+  for (int i = 0; i < proto.numParams && i < static_cast<int>(proto.paramTypes.size()); ++i) {
+    if (i >= regs) break;
+    const TypeDesc& declared = proto.paramTypes[static_cast<std::size_t>(i)];
+    const bool plain = !declared.nullable && declared.alternatives.empty();
+    state[0][static_cast<std::size_t>(i)] =
+        plain && declared.name == "int" ? SlotTy::Int : SlotTy::Other;
+  }
+
+  auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
+    return s[static_cast<std::size_t>(slot)];
+  };
+  auto read = [&](const std::vector<SlotTy>& s, int slot) {
+    if (slot < 0 || slot >= total) return SlotTy::Other;
+    return s[static_cast<std::size_t>(slot)];
+  };
+
+  std::vector<bool> queued(size, false);
+  std::vector<std::size_t> work;
+  work.push_back(0);
+  queued[0] = true;
+  while (!work.empty()) {
+    const std::size_t i = work.back();
+    work.pop_back();
+    queued[i] = false;
+    std::vector<SlotTy> out = state[i];
+    const Instruction& in = proto.code[i];
+    switch (in.op) {
+      case OpCode::LOADK:
+        if (in.a >= 0 && in.a < regs) {
+          const bool isInt = in.b >= 0 &&
+                             in.b < static_cast<int>(proto.constants.size()) &&
+                             proto.constants[static_cast<std::size_t>(in.b)].isInt();
+          at(out, in.a) = isInt ? SlotTy::Int : SlotTy::Other;
+        }
+        break;
+      case OpCode::MOVE:
+        if (in.a >= 0 && in.a < regs) at(out, in.a) = read(state[i], in.b);
+        break;
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL:
+        if (in.a >= 0 && in.a < regs) {
+          at(out, in.a) = read(state[i], in.b) == SlotTy::Int &&
+                                  read(state[i], in.c) == SlotTy::Int
+                              ? SlotTy::Int
+                              : SlotTy::Other;
+        }
+        break;
+      case OpCode::GETLOCAL:
+        if (in.a >= 0 && in.a < regs) {
+          at(out, in.a) = read(state[i], regs + in.b);
+        }
+        break;
+      case OpCode::SETLOCAL:
+        if (in.b >= 0 && in.b < proto.numLocals) {
+          at(out, regs + in.b) = read(state[i], in.a);
+        }
+        break;
+      case OpCode::DECLLOCAL:
+        // `DECLLOCAL a, b` declares local `b` holding the value in R[a]; it is
+        // an initialisation, not a reset to nil.
+        if (in.b >= 0 && in.b < proto.numLocals) {
+          at(out, regs + in.b) = read(state[i], in.a);
+        }
+        break;
+      default:
+        // Every other opcode the promotion admits (a comparison, a jump) only
+        // defines a non-int result or none at all; a definition it makes is
+        // Other, which is the conservative direction.
+        if (in.a >= 0 && in.a < regs &&
+            (in.op == OpCode::LT || in.op == OpCode::LTE || in.op == OpCode::GT ||
+             in.op == OpCode::GTE || in.op == OpCode::EQ || in.op == OpCode::NEQ)) {
+          at(out, in.a) = SlotTy::Other;
+        }
+        break;
+    }
+    auto push = [&](std::size_t target) {
+      if (target >= size) return;
+      std::vector<SlotTy>& into = state[target];
+      bool changed = false;
+      for (std::size_t s = 0; s < into.size(); ++s) {
+        const SlotTy merged = joinTy(into[s], out[s]);
+        if (merged != into[s]) {
+          into[s] = merged;
+          changed = true;
+        }
+      }
+      if (changed && !queued[target]) {
+        queued[target] = true;
+        work.push_back(target);
+      }
+    };
+    switch (in.op) {
+      case OpCode::JMP:
+        if (in.jump >= 0) push(static_cast<std::size_t>(in.jump));
+        break;
+      case OpCode::JMP_IF_FALSE:
+      case OpCode::JMP_IF_TRUE:
+        if (in.jump >= 0) push(static_cast<std::size_t>(in.jump));
+        if (i + 1 < size) push(i + 1);
+        break;
+      case OpCode::RETURN:
+      case OpCode::HALT:
+        break;
+      default:
+        if (i + 1 < size) push(i + 1);
+        break;
+    }
+  }
+  return state;
+}
+
 std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& frame) {
   std::vector<PromotedLoop> loops;
   const std::vector<Instruction>& code = proto.code;
+  const std::vector<std::vector<SlotTy>> types = slotTypes(proto);
+  const std::size_t localBase =
+      static_cast<std::size_t>(proto.numRegisters > 0 ? proto.numRegisters : 1);
   for (std::size_t i = 0; i < code.size(); ++i) {
     if (code[i].op != OpCode::JMP || code[i].jump < 0) continue;
     const std::size_t head = static_cast<std::size_t>(code[i].jump);
     if (head >= i) continue;  // not a back edge
     const std::size_t end = i;
+    if (std::getenv("OSKEL_DEBUG_PROMOTE") != nullptr) {
+      std::fprintf(stderr, "  proto %s regs=%d locals=%d code=%zu\n", proto.name.c_str(),
+                   proto.numRegisters, proto.numLocals, proto.code.size());
+      for (std::size_t k = 0; k <= end && k < proto.code.size(); ++k) {
+        const Instruction& d = proto.code[k];
+        std::fprintf(stderr, "    %3zu op=%d a=%d b=%d c=%d jump=%d\n", k,
+                     static_cast<int>(d.op), d.a, d.b, d.c, d.jump);
+      }
+      std::fprintf(stderr, "  loop [%zu..%zu] locals:", head, end);
+      for (int l = 0; l < proto.numLocals; ++l) {
+        std::fprintf(stderr, " L%d=%d", l,
+                     static_cast<int>(types[head][localBase + static_cast<std::size_t>(l)]));
+      }
+      std::fprintf(stderr, "\n");
+    }
     bool ok = true;
     std::vector<int> touched;
     for (std::size_t k = head; k <= end && ok; ++k) {
@@ -1220,7 +1377,6 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
         ok = false;
         break;
       }
-      if (in.op == OpCode::LOADK && !proto.constants[in.b].isInt()) ok = false;
       if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
           in.op == OpCode::JMP_IF_TRUE) {
         const std::size_t target = static_cast<std::size_t>(in.jump);
@@ -1233,12 +1389,28 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
         }
       }
     }
-    if (!ok || touched.empty() || touched.size() > 2) continue;
+    if (!ok) continue;
+    // Keep the slots the dataflow proves are int on entry to every instruction
+    // of the body. A slot that starts as a float, or that any path writes with
+    // a non-int, stays in its stack slot; the register holds only the payload
+    // with the Int tag supplied by the emitter.
+    std::vector<int> promotable;
+    for (int slot : touched) {
+      bool allInt = true;
+      for (std::size_t k = head; k <= end + 1 && k < code.size(); ++k) {
+        if (types[k][localBase + static_cast<std::size_t>(slot)] != SlotTy::Int) {
+          allInt = false;
+          break;
+        }
+      }
+      if (allInt) promotable.push_back(slot);
+    }
+    if (promotable.empty() || promotable.size() > 2) continue;
     PromotedLoop loop;
     loop.head = head;
     loop.end = end;
-    for (std::size_t n = 0; n < touched.size(); ++n) {
-      loop.slots.emplace_back(touched[n], n == 0 ? X64Reg::Rbx : X64Reg::R12);
+    for (std::size_t n = 0; n < promotable.size(); ++n) {
+      loop.slots.emplace_back(promotable[n], n == 0 ? X64Reg::Rbx : X64Reg::R12);
     }
     loops.push_back(loop);
   }
