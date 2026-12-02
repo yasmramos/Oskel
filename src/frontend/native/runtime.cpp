@@ -13724,7 +13724,9 @@ void emitSbAppendEscaped(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbApp
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 40);
+  // 48, not 40: the two pushes leave rsp 16-byte aligned, so the frame must be
+  // a multiple of 16 for the `sbAppend` calls (and the allocator behind them).
+  cg.subRegImm32(Rsp, 48);
   cg.movReg(Rbx, Rdi);  // sb
   cg.movReg(R12, Rsi);  // the bytes
   if (fromString) {
@@ -13850,7 +13852,7 @@ void emitSbAppendEscaped(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbApp
   cg.leaRipLabel(Rsi, textQuote.label);
   cg.movImm(Rdx, static_cast<std::int64_t>(textQuote.text.size()));
   cg.callLabel(sbAppend);
-  cg.addImm32(Rsp, 40);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -18246,7 +18248,12 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
                      const DataBlob& msgMany, const DataBlob& msgTimeout, const DataBlob& msgHandle,
                      const DataBlob& msgUnsupported) {
   constexpr std::int64_t kMaxDescriptors = 64;
-  constexpr std::int32_t kFrameBytes = 536;  // 64 * 8 descriptors + alignment
+  // 64 descriptors plus the 8-byte buffer offset, rounded up to a multiple of
+  // 16. The prologue leaves rsp 16-byte aligned, so a frame that is not a
+  // multiple of 16 leaves every call inside it 8 mod 16, and the fail sink's
+  // `ExitProcess` faults inside kernel32 on Windows (536 did).
+  constexpr std::int32_t kFrameBytes = 528;
+  static_assert(kFrameBytes % 16 == 0, "the descriptor frame keeps the 16-byte call alignment");
   constexpr std::int32_t kBufferOffset = 8;
 
   CodeGen::Label argcOk = cg.newLabel();
