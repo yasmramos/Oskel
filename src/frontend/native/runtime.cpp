@@ -139,15 +139,48 @@ constexpr std::int64_t kDtoaFrameBytes = kDtoaScratchBytes + kDtoaTextBytes;
 // aligned. rbp is callee-saved, so preserving it also protects the caller's
 // register file, whose base lives in rbp. `prologue`/`epilogue` make that
 // uniform; a helper that never returns omits the epilogue.
+std::size_t g_helperStart = 0;
+std::vector<FunctionUnwind>* g_runtimeUnwind = nullptr;
+
 void prologue(CodeGen& cg) {
+  g_helperStart = cg.code().size();
   cg.push(Rbp);
   cg.movReg(Rbp, Rsp);
 }
 
+// The helper's prologue is `push rbp; mov rbp, rsp[, sub rsp, N]`; decode it to
+// describe the frame for the `.pdata`. A helper with a different prologue is
+// left out rather than described wrongly.
 void epilogue(CodeGen& cg) {
   cg.movReg(Rsp, Rbp);
   cg.pop(Rbp);
   cg.retInsn();
+  if (g_runtimeUnwind == nullptr) return;
+  const std::vector<std::uint8_t>& code = cg.code();
+  std::size_t p = g_helperStart;
+  if (p + 4 > code.size() || code[p] != 0x55 || code[p + 1] != 0x48 ||
+      code[p + 2] != 0x89 || code[p + 3] != 0xE5) {
+    return;
+  }
+  p += 4;
+  std::uint32_t frame = 0;
+  std::uint8_t prologueSize = 4;
+  if (p + 4 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x83 &&
+      code[p + 2] == 0xEC) {
+    frame = code[p + 3];
+    prologueSize = 8;
+  } else if (p + 7 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x81 &&
+             code[p + 2] == 0xEC) {
+    frame = code[p + 3] | (code[p + 4] << 8) | (code[p + 5] << 16) |
+            (static_cast<std::uint32_t>(code[p + 6]) << 24);
+    prologueSize = 11;
+  }
+  const FunctionUnwind entry{g_helperStart, code.size(), frame, prologueSize, false};
+  if (!g_runtimeUnwind->empty() && g_runtimeUnwind->back().start == g_helperStart) {
+    g_runtimeUnwind->back() = entry;
+  } else {
+    g_runtimeUnwind->push_back(entry);
+  }
 }
 
 // A block of constant text emitted after all the code, addressed through a
@@ -16220,6 +16253,10 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
 }
 
 }  // namespace
+
+void setRuntimeUnwind(std::vector<FunctionUnwind>* unwind) {
+  g_runtimeUnwind = unwind;
+}
 
 // ---------------------------------------------------------------------------
 // The pointer, file, clock and argument builtins (BACKLOG §6 item 25)
