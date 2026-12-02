@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for the class-module convention: the PascalCase file name is the
 // class name, and the file exports exactly one public name. `_shift` is private
 // and stays reachable from the class methods, not from the importer.

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // FFI type vocabulary (PHASE 6.6, compile-time only). Pointers and
 // fixed-width/unsigned integers let a `native fn` signature be spelled the way
 // C spells it, so the upcoming `extern "C"` blocks have a vocabulary to use.
@@ -8,7 +7,7 @@
 
 // A `native fn` can now carry the C spelling of its result. These bind to real
 // host builtins, so the calls run.
-native fn len(v): size_t;
+native fn len(v: any): size_t;
 native fn str(v: any): string;
 
 assertEq(len([1, 2, 3]), 3);

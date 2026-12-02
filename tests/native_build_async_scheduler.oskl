@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.2/11.2.3 VM/AOT/WASM parity: the scheduler and the splitter are
 // ordinary Oskel over maps and arrays, so all three engines must produce the
 // same order. A `yield` requeues the current task, so the two bodies interleave.

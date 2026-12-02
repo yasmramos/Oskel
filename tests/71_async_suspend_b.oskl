@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.3: real suspension inside an `async fn`.
 //
 // A body that can suspend is split at every `await`/`yield`. The pending path

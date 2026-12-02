@@ -1,5 +1,4 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
-fn arith() {
+fn arith(): int {
   var s = 0;
   var i = 0;
   while (i < 20000000) {
