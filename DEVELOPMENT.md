@@ -2579,8 +2579,8 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `ADDR64` relocations. The `.CRT$XL*` callback sections are concatenated in
   name order and bounded by the linker-defined `__xl_a`/`__xl_z`. The AOT image
   emits its own `.pdata`/`.xdata` for the lowered chunk functions
-  (`LoweredChunk::functions` -> `buildStaticPe`); the runtime helpers and the
-  `main` wrapper are not recorded yet.
+  (`LoweredChunk::functions` -> `buildStaticPe`); the `main` wrapper is
+  recorded too, and the runtime helpers are not yet.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`

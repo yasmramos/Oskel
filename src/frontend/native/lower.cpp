@@ -2410,6 +2410,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // (emitted by `emitFreestandingRuntime`) calls this and exits with its
   // result. The frame keeps rsp 16-byte aligned at the `call` into the chunk,
   // which the System V ABI requires (a callee sees rsp % 16 == 8 at entry).
+  const std::size_t mainStart = cg.code().size();
   cg.bind(mainEntry);
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
@@ -2429,6 +2430,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
+  // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
+  unwind.push_back({mainStart, cg.code().size(), 0, 4, false});
 
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,
