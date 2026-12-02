@@ -285,12 +285,14 @@ build.
   `pressed`, `dragging` and `focus`; `anchor` is the fixed end of a selection, so
   `selectionStart`/`selectionEnd` are the ordered pair and the selection is
   empty when it equals `caret`. `selectionX`, `selectionW` and `selectionColor`
-  are the painted range and its colour. The window loop updates the state from
-  mouse and keyboard events, runs the button handler, toggles the checkbox on
-  release or Space, changes the slider on press, drag or arrow key, selects a
-  list row on click, arrow or page key, highlights a menu row on hover, arrow or
-  page key, runs a menu action on release or Space, and edits the focused field
-  (Home/End move its caret, Shift extends, Ctrl+A/C/X/V select and clipboard).
+  are the painted range and its colour; `charX` caches the measured x of every
+  character boundary for pointer hit testing. The window loop updates the state
+  from mouse and keyboard events, runs the button handler, toggles the
+  checkbox on release or Space, changes the slider on press, drag or arrow key,
+  selects a list row on click, arrow or page key, highlights a menu row on
+  hover, arrow or page key, runs a menu action on release or Space, and edits
+  the focused field (Home/End move its caret, Shift extends, Ctrl+A/C/X/V
+  select and clipboard).
 - The window loop redraws on every frame and sleeps 16 ms; it has no
   dirty-region optimisation yet. A `SDL_EVENT_WINDOW_RESIZED` recreates the
   raster surface, texture and pixel buffer together and re-runs layout, so a
