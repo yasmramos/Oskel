@@ -851,6 +851,15 @@ git history. Item numbers are stable and never reused.
   calling one reports the phase. Freestanding and WASM keep rejecting the
   module with exit 65. The VM-side GC is quiescent while workers run, so
   worker-created cycles are reclaimed after the last join. (open: 15.2b/c).
+- #42 — the AOT register file lives in the frame, so a pure integer loop
+  reloads and stores every operand per operation. `arith` (20 000 000
+  iterations of `s = s + i * 2`, no allocation) takes 173.8 ms in the
+  freestanding image against 13.9 ms in the VM with the JIT and 47.8 ms on
+  Node, the one row of the suite where the JIT beats the binary. `emitIntArith`
+  already inlines the `int op int` case, so the gap is the memory traffic and
+  the tag checks per operation, not a helper call; `fib`, `arrays` and
+  `strings` stay ahead of the JIT because their per-item cost is a call or an
+  allocation, which dominates. (open: register allocation for hot loops).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
