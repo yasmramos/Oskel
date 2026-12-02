@@ -105,7 +105,7 @@ struct RuntimeHandles {
   // The OS-thread entry the hosted AOT backend needs (PHASE 15.2a). The shared
   // runtime owns the thread record and the value hand-off; these handles cross
   // the host ABI, so the POSIX prelude wraps pthreads and the Windows prelude
-  // wraps `_beginthreadex`/kernel32. `threadCreate` takes the lowering's
+  // wraps `CreateThread`/kernel32. `threadCreate` takes the lowering's
   // System V entry point and its argument in rdi/rsi and returns an opaque
   // non-zero handle, or 0 when the OS refused the thread. `threadJoin` blocks
   // on that handle and returns 0 on success. `threadSleep` takes milliseconds.

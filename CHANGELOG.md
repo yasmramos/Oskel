@@ -117,7 +117,7 @@ may change between minor versions.
   seeds `threadStart`, `threadJoin`, `threadIsAlive`, `threadCurrentId`,
   `threadSleep` and `threadYield`. A worker gets its own arena, keeps the
   program's global table and returns its result through the thread record;
-  POSIX uses `pthread_create` and Windows `_beginthreadex`. The argument array
+  POSIX uses `pthread_create` and Windows `CreateThread`. The argument array
   is snapshotted at start, a worker-created value survives the join, and a
   worker can start another worker. `Mutex` and `Channel` are explicit
   unsupported stubs until PHASE 15.2b/15.2c, so importing the module builds the

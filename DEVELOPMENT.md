@@ -3154,7 +3154,7 @@ the heap and the global table, with no GIL.
   `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/
   `threadYield`. A worker gets its own arena, keeps the program's global table
   and returns its result through the thread record; POSIX uses `pthread_create`
-  and Windows `_beginthreadex`. `import std.thread` builds on a hosted image;
+  and Windows `CreateThread`. `import std.thread` builds on a hosted image;
   `Mutex` and `Channel` are explicit unsupported stubs until 15.2b/15.2c.
   Freestanding and WASM keep rejecting the module with a dedicated message and
   exit 65 (`tests/aot/thread_requires_vm.oskl`). Test:

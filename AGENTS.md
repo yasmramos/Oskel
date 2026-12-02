@@ -431,7 +431,7 @@ it as a caveat:
   global table and calls the closure through `oskel_call`; it must save and
   restore `rbx`/`r12`/`r13`/`r14`/`r15` for the C caller. The POSIX prelude
   stores a `pthread_t` behind an opaque handle and the Windows prelude uses
-  `_beginthreadex`; its adapter switches the Microsoft x64 argument register to
+  `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
   the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
   nonvolatile. `Mutex` and `Channel` are explicit unsupported stubs until
   15.2b/15.2c, so `import std.thread` builds for the base API without pretending
