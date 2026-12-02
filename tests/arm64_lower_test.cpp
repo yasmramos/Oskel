@@ -11,6 +11,7 @@
 
 #include "native/arm64_lower.h"
 #include "native/link.h"
+#include "native/lower.h"
 #include "native/macho.h"
 #include "native/object.h"
 #include "native/target.h"
@@ -153,8 +154,60 @@ static void testImage() {
   check(read64(image, main + 16) == 0u, "LC_MAIN asks for the default stack");
 }
 
+static void testChunk() {
+  Bytecode chunk;
+  chunk.numRegisters = 2;
+  chunk.constants.push_back(Value(static_cast<std::int64_t>(42)));
+  chunk.code.push_back(Instruction{OpCode::LOADK, 0, 0});
+  chunk.code.push_back(Instruction{OpCode::MOVE, 1, 0});
+  chunk.code.push_back(Instruction{OpCode::RETURN, 1});
+
+  const std::vector<std::uint8_t> text = arm64::lowerArm64Chunk(chunk);
+  const std::uint32_t expected[] = {
+      0xA9BF7BFDu,  // stp x29, x30, [sp, #-16]!
+      0x910003FDu,  // mov x29, sp
+      0xA9BF53F3u,  // stp x19, x20, [sp, #-16]!
+      0xD10083FFu,  // sub sp, sp, #32
+      0x910003F3u,  // mov x19, sp
+      0xD2800540u,  // movz x0, #42
+      0xD2800041u,  // movz x1, #2 (Int)
+      0xF9000261u,  // str x1, [x19, #0]
+      0xF9000660u,  // str x0, [x19, #8]
+      0xF9400260u,  // ldr x0, [x19, #0]
+      0xF9000A60u,  // str x0, [x19, #16]
+      0xF9400660u,  // ldr x0, [x19, #8]
+      0xF9000E60u,  // str x0, [x19, #24]
+      0xD2800000u,  // movz x0, #0
+      0x910083FFu,  // add sp, sp, #32
+      0xA8C153F3u,  // ldp x19, x20, [sp], #16
+      0xA8C17BFDu,  // ldp x29, x30, [sp], #16
+      0xD65F03C0u,  // ret
+  };
+  const std::size_t count = sizeof(expected) / sizeof(expected[0]);
+  bool matches = text.size() == count * 4;
+  for (std::size_t i = 0; matches && i < count; ++i) {
+    const std::uint32_t got = read32(text, i * 4);
+    if (got != expected[i]) {
+      std::printf("  word %zu: expected %08x, got %08x\n", i, expected[i], got);
+      matches = false;
+    }
+  }
+  check(matches, "chunk lowering matches the expected instruction sequence");
+
+  bool threw = false;
+  try {
+    Bytecode bad;
+    bad.code.push_back(Instruction{OpCode::ADD, 0, 0, 0});
+    arm64::lowerArm64Chunk(bad);
+  } catch (const LoweringError&) {
+    threw = true;
+  }
+  check(threw, "an unsupported opcode is rejected");
+}
+
 int main() {
   testWords();
+  testChunk();
   testObject();
   testImage();
   if (g_failures != 0) {

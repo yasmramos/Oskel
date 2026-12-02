@@ -1177,8 +1177,10 @@ corpus are clean.
   is not executed because there is no arm64 code emitter yet. The lowering
   starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
-  `MH_OBJECT` and a structural `MH_EXECUTE`. The CLI still rejects the target;
-  the opcode lowering is the next piece.
+  `MH_OBJECT` and a structural `MH_EXECUTE`. `arm64::lowerArm64Chunk` lowers
+  `LOADK` (nil/bool/int), `MOVE`, `RETURN` and `HALT` over a 16-byte register
+  file based at x19; any other opcode throws `LoweringError`. The CLI still
+  rejects the target; the runtime and `print` are the next pieces.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
