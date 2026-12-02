@@ -570,8 +570,7 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
 inline std::string canonicalTypeSpec(const TypeSpec& spec) {
   if (spec.isCallback) {
     std::string out = "fn(";
-    const std::size_t count = std::max(spec.callbackParams.size(),
-                                       spec.callbackParamSpecs.size());
+    const std::size_t count = std::max(spec.callbackParams.size(), spec.callbackParamSpecs.size());
     for (std::size_t i = 0; i < count; ++i) {
       if (i != 0) out += ",";
       if (i < spec.callbackParamSpecs.size()) {

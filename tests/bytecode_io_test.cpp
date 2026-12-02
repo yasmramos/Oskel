@@ -268,8 +268,7 @@ void testCallbackStructParamRoundTrip() {
       "callback_struct.oskl");
   const ffi::AbiCapabilities needs = requiredAbiCapabilities(chunk);
   check(needs.callbacks, "a callback parameter must require callbacks");
-  check(needs.structByValue,
-        "a struct callback parameter must require structByValue");
+  check(needs.structByValue, "a struct callback parameter must require structByValue");
   checkSameChunk(chunk, roundTrip(chunk), "callback struct parameter");
 }
 
