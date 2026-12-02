@@ -23,6 +23,7 @@ WebAssembly column.
 | --- | --- | --- |
 | `startup` | print one line | `startup 1` |
 | `fib` | naive `fib(30)`, 2 692 537 calls, no memoisation | `fib 832040` |
+| `arith` | a 20 000 000-iteration integer loop, no allocation | `arith 399999980000000` |
 | `arrays` | append 200 000 integers, then sum them | `arrays 19999900000 200000` |
 | `strings` | build 20 000 short strings, join with `,`, split, sum lengths | `strings 208889 20000 188890` |
 
@@ -79,6 +80,15 @@ Two things in it are expected and worth knowing before they look like bugs:
   the method before every call and the arena never reclaims the closure
   (`docs/BACKLOG.md` §6 item 35). Caching it (`var p = xs.push;`) makes the
   binary faster; the suite measures the code a user writes instead.
+
+- **`arith` is the one row where the JIT beats the binary, by 12x.** Twenty
+  million iterations of `s = s + i * 2` take 13.9 ms in the VM with the JIT,
+  173.8 ms in the freestanding image and 47.8 ms on Node. `emitIntArith`
+  inlines the `int op int` case, so the helper call is not the cost: the AOT
+  register file lives in the frame, and every operand is reloaded and stored
+  per operation, while the JIT keeps the locals in registers for the whole
+  loop (`docs/BACKLOG.md` §6 item 42). The other rows hide this because a call
+  or an allocation dominates their per-item cost.
 
 ## Adding a benchmark
 

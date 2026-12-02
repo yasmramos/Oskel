@@ -139,15 +139,69 @@ constexpr std::int64_t kDtoaFrameBytes = kDtoaScratchBytes + kDtoaTextBytes;
 // aligned. rbp is callee-saved, so preserving it also protects the caller's
 // register file, whose base lives in rbp. `prologue`/`epilogue` make that
 // uniform; a helper that never returns omits the epilogue.
+std::size_t g_helperStart = 0;
+std::vector<FunctionUnwind>* g_runtimeUnwind = nullptr;
+
 void prologue(CodeGen& cg) {
+  g_helperStart = cg.code().size();
   cg.push(Rbp);
   cg.movReg(Rbp, Rsp);
 }
 
+// The helper's prologue is `push rbp; mov rbp, rsp[, sub rsp, N]`; decode it to
+// describe the frame for the `.pdata`. A helper with a different prologue is
+// left out rather than described wrongly.
 void epilogue(CodeGen& cg) {
   cg.movReg(Rsp, Rbp);
   cg.pop(Rbp);
   cg.retInsn();
+  if (g_runtimeUnwind == nullptr) return;
+  const std::vector<std::uint8_t>& code = cg.code();
+  std::size_t p = g_helperStart;
+  if (p + 4 > code.size() || code[p] != 0x55 || code[p + 1] != 0x48 ||
+      code[p + 2] != 0x89 || code[p + 3] != 0xE5) {
+    return;
+  }
+  p += 4;
+  std::vector<std::uint8_t> pushed;
+  std::vector<std::uint8_t> pushOffsets;
+  while (p < code.size()) {
+    std::uint8_t reg;
+    std::size_t len;
+    if (code[p] >= 0x50 && code[p] <= 0x57) {
+      reg = static_cast<std::uint8_t>(code[p] - 0x50);
+      len = 1;
+    } else if (code[p] == 0x41 && p + 1 < code.size() && code[p + 1] >= 0x50 &&
+               code[p + 1] <= 0x57) {
+      reg = static_cast<std::uint8_t>(code[p + 1] - 0x50);
+      len = 2;
+    } else {
+      break;
+    }
+    if (reg == 5) return;
+    p += len;
+    pushed.push_back(reg);
+    pushOffsets.push_back(static_cast<std::uint8_t>(p));
+  }
+  std::uint32_t frame = 0;
+  std::uint8_t prologueSize = static_cast<std::uint8_t>(p);
+  if (p + 4 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x83 &&
+      code[p + 2] == 0xEC) {
+    frame = code[p + 3];
+    prologueSize = static_cast<std::uint8_t>(p + 4);
+  } else if (p + 7 <= code.size() && code[p] == 0x48 && code[p + 1] == 0x81 &&
+             code[p + 2] == 0xEC) {
+    frame = code[p + 3] | (code[p + 4] << 8) | (code[p + 5] << 16) |
+            (static_cast<std::uint32_t>(code[p + 6]) << 24);
+    prologueSize = static_cast<std::uint8_t>(p + 7);
+  }
+  const FunctionUnwind entry{g_helperStart, code.size(), frame, prologueSize, false,
+                             pushed, pushOffsets};
+  if (!g_runtimeUnwind->empty() && g_runtimeUnwind->back().start == g_helperStart) {
+    g_runtimeUnwind->back() = entry;
+  } else {
+    g_runtimeUnwind->push_back(entry);
+  }
 }
 
 // A block of constant text emitted after all the code, addressed through a
@@ -432,7 +486,6 @@ struct CollectionEnv {
   const DataBlob* msgImmutable;
   const DataBlob* msgBadAssign;
   const DataBlob* msgBadField;
-  const DataBlob* msgNoField;
   const DataBlob* msgClassIndex;
   const DataBlob* msgBadIn;
   const DataBlob* msgMapMembershipKey;
@@ -556,6 +609,8 @@ struct DynamicMessageEnv {
   const DataBlob* textTypeQuote = nullptr;
   const DataBlob* textTypeOpen = nullptr;
   const DataBlob* textHasNoMember = nullptr;
+  const DataBlob* textClassFieldOpen = nullptr;
+  const DataBlob* textHasNoField = nullptr;
   const DataBlob* textWith = nullptr;
   const DataBlob* textAnd = nullptr;
   const DataBlob* quoteClose = nullptr;
@@ -594,6 +649,7 @@ void emitTypeQuoteFail(CodeGen& cg, const DataBlob& prefix, X64Reg tagReg,
                        X64Reg payloadReg);
 void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
                       X64Reg nameReg);
+void emitClassFieldFail(CodeGen& cg, X64Reg mapReg, X64Reg nameReg);
 void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSlot,
                         std::int32_t payloadSlot, std::int32_t builderSlot);
 void emitTwoTypeFail(CodeGen& cg, const DataBlob& prefix, const DataBlob& separator,
@@ -8898,7 +8954,8 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.bind(failField);
   emitTypeQuoteFail(cg, *env.msgBadField, Rbx, R12);
   cg.bind(failClassField);
-  emitFailCall(cg, env.fail, *env.msgNoField);
+  cg.movFromMem(Rsi, Rbp, -24);
+  emitClassFieldFail(cg, R12, Rsi);
   cg.bind(oom);
   emitFailCall(cg, env.fail, *env.msgOom);
 }
@@ -10289,7 +10346,7 @@ void emitLenBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
   CodeGen::Label rangeAsc = cg.newLabel();
   CodeGen::Label rangeSat = cg.newLabel();
   CodeGen::Label rangeUse = cg.newLabel();
-  CodeGen::Label rangeMax = cg.newLabel();
+  CodeGen::Label rangeSatCheck = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
@@ -10345,12 +10402,15 @@ void emitLenBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
   cg.bind(rangeSat);
   cg.movFromMem(R8, R12, kRangeInclusiveOffset);
   cg.testReg(R8);
-  cg.jcc(Jcc::Eq, rangeUse);
+  // An exclusive range keeps the distance as-is, but it still has to pass the
+  // saturation check: a span wider than INT64_MAX overflows either way, and
+  // `len(huge)` read as -2 while `.length` saturated.
+  cg.jcc(Jcc::Eq, rangeSatCheck);
   cg.movImm(R11, -1);
   cg.cmpReg(R10, R11);
-  cg.jcc(Jcc::Eq, rangeMax);    // distance == UINT64_MAX: saturate
+  cg.jcc(Jcc::Eq, rangeSatCheck);  // distance == UINT64_MAX: saturate
   cg.addImm32(R10, 1);
-  cg.bind(rangeMax);
+  cg.bind(rangeSatCheck);
   cg.movImm(R11, -1);
   cg.shrImm8(R11, 1);           // INT64_MAX
   cg.cmpReg(R10, R11);
@@ -11213,6 +11273,44 @@ void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
   emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textHasNoMember);
   cg.movFromMem(Rax, Rbp, kName);
   cg.movFromMem(Rdx, Rax, 0);  // the name's byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdi, Rbp, kBuilder);
+  cg.callLabel(gMsgText.sbAppend);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.quoteClose);
+  cg.movFromMem(Rax, Rbp, kBuilder);
+  cg.movFromMem(Rdi, Rax, kSbDataOffset);
+  cg.movFromMem(Rsi, Rax, kSbLengthOffset);
+  cg.callLabel(gMsgText.failDynamic);
+  cg.ud2();
+}
+
+// `class '<ClassName>' has no field '<name>'`, the hosted `memberSet` wording.
+// A class instance is a map whose header carries the class name as an
+// `AotString*`, so both names the message quotes are already in memory; the
+// fixed "class instance has no such field" was a divergence a program observes
+// through `pcall`.
+void emitClassFieldFail(CodeGen& cg, X64Reg mapReg, X64Reg nameReg) {
+  constexpr std::int32_t kBuilder = -24;
+  constexpr std::int32_t kClass = -32;
+  constexpr std::int32_t kName = -40;
+
+  cg.subRegImm32(Rsp, 48);
+  cg.movToMem(Rbp, kClass, mapReg);
+  cg.movToMem(Rbp, kName, nameReg);
+  cg.callLabel(gMsgText.sbNew);
+  cg.movToMem(Rbp, kBuilder, Rax);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textClassFieldOpen);
+  cg.movFromMem(Rax, Rbp, kClass);
+  cg.movFromMem(Rax, Rax, kTableClassNameOffset);
+  cg.movFromMem(Rdx, Rax, 0);  // the class name's byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdi, Rbp, kBuilder);
+  cg.callLabel(gMsgText.sbAppend);
+  emitAppendBlob(cg, gMsgText.sbAppend, kBuilder, *gMsgText.textHasNoField);
+  cg.movFromMem(Rax, Rbp, kName);
+  cg.movFromMem(Rdx, Rax, 0);  // the field name's byte length
   cg.movReg(Rsi, Rax);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
   cg.movFromMem(Rdi, Rbp, kBuilder);
@@ -16221,6 +16319,10 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
 
 }  // namespace
 
+void setRuntimeUnwind(std::vector<FunctionUnwind>* unwind) {
+  g_runtimeUnwind = unwind;
+}
+
 // ---------------------------------------------------------------------------
 // The pointer, file, clock and argument builtins (BACKLOG §6 item 25)
 //
@@ -18804,7 +18906,6 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgRangeIntType = addText("range membership requires an integer");
   DataBlob msgBadAssign = addText("cannot assign to an index of a value of type");
   DataBlob msgBadField = addText("cannot set a field on a value of type");
-  DataBlob msgNoField = addText("class instance has no such field");
   DataBlob msgClassIndex = addText("cannot index a class instance; use .field");
   DataBlob msgBadIn = addText("operator 'in' is not supported for");
   DataBlob msgMapMembershipKey = addText("map membership requires a string key");
@@ -19012,6 +19113,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob textTypeQuote = addText(" '");
   DataBlob textTypeOpen = addText("type '");
   DataBlob textHasNoMember = addText("' has no member '");
+  DataBlob textClassFieldOpen = addText("class '");
+  DataBlob textHasNoField = addText("' has no field '");
   DataBlob textWith = addText(" with");
   DataBlob textAnd = addText(" and");
   DataBlob textQuoteClose = addText("'");
@@ -19174,6 +19277,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   gMsgText.textTypeQuote = &textTypeQuote;
   gMsgText.textTypeOpen = &textTypeOpen;
   gMsgText.textHasNoMember = &textHasNoMember;
+  gMsgText.textClassFieldOpen = &textClassFieldOpen;
+  gMsgText.textHasNoField = &textHasNoField;
   gMsgText.textWith = &textWith;
   gMsgText.textAnd = &textAnd;
   gMsgText.quoteClose = &textQuoteClose;
@@ -19457,7 +19562,6 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   env.msgImmutable = &msgImmutable;
   env.msgBadAssign = &msgBadAssign;
   env.msgBadField = &msgBadField;
-  env.msgNoField = &msgNoField;
   env.msgClassIndex = &msgClassIndex;
   env.msgBadIn = &msgBadIn;
   env.msgMapMembershipKey = &msgMapMembershipKey;

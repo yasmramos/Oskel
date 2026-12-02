@@ -58,8 +58,10 @@ tightly packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws that
 texture and presents the renderer. Mouse motion updates the hovered widget, a
 left press marks it pressed, and a release on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing
-outside the widget cancels the click. The mouse wheel scrolls the deepest
-`Scroll` under the pointer by whole `step`s.
+outside the widget cancels the click, except that a text-field drag keeps
+extending the selection after the pointer leaves the field. A press on a
+`TextField` places its caret. The mouse wheel scrolls the deepest `Scroll`
+under the pointer by whole `step`s.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -90,7 +92,7 @@ a headless test can drive the same state:
 | Function | Meaning |
 | --- | --- |
 | `pointerMove(root, x, y)` | mark the interactive widget under `(x, y)` hovered; returns whether the state changed |
-| `pointerDrag(root, x, y)` | continue a scrollbar or slider drag at `(x, y)`; returns whether the value changed |
+| `pointerDrag(root, x, y)` | continue a scrollbar, slider or text-field selection drag at `(x, y)`; returns whether the value or selection changed |
 | `pointerDown(root, x, y)` | mark the interactive widget under `(x, y)` pressed; returns whether the state changed |
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
@@ -102,6 +104,13 @@ a headless test can drive the same state:
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
+| `extendCaretFocused(root, delta)` | extend the focused field's selection by `delta` characters |
+| `selectAllFocused(root)` | select the whole focused field |
+| `selectHomeFocused(root)` / `selectEndFocused(root)` | extend the focused field's selection to the first or last character |
+| `copyFocused(root)` / `cutFocused(root)` | the focused field's selected text; `cut` also deletes it |
+| `pasteFocused(root, text)` | replace the focused field's selection with `text` |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
+| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down) |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
@@ -126,9 +135,9 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
-| `List(items, selected, onSelect)` | vertical string list; a click selects a row and the arrow keys move the selection while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `TextField(value, placeholder, onChange)` | single-line input; `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
+| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
+| `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn scaled into a `width` by `height` box; the renderer resolves the path |
 
@@ -157,13 +166,17 @@ produced and emits one `text` command per line.
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
 widgets in tree order; `activateFocused(root)` runs a button or menu action or
 toggles a checkbox, `submitFocused(root)` submits a text field, and `insertText`,
-`backspaceFocused`, `deleteFocused` and `moveCaretFocused` edit the focused
-field. A pointer press focuses the widget under the cursor and clears focus when
-it lands on a non-interactive widget. The window loop maps
+`backspaceFocused`, `deleteFocused`, `moveCaretFocused` and `extendCaretFocused`
+edit the focused field. A pointer press focuses the widget under the cursor and
+clears focus when it lands on a non-interactive widget; on a `TextField` the
+press places the caret, and dragging extends the selection from that anchor.
+The window loop maps
 Tab (Shift+Tab goes backwards), Return, Space, Backspace, Delete and the arrow
 keys to these helpers; left and right move a text field's caret or adjust a
 focused slider, while up and down move a focused list's selection or a menu's
-highlight.
+highlight. Shift+Left/Right and Shift+Home/End extend a field selection;
+Ctrl+A selects all and Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL
+clipboard.
 
 ## Layout
 
@@ -241,15 +254,18 @@ build.
 
 ## Limits
 
-- A `TextField` is single-line and has no selection, clipboard, horizontal
-  scrolling or IME composition handling yet; the caret is clamped to the right
-  edge when the text is wider than the field. Text input arrives through SDL3's
-  `SDL_EVENT_TEXT_INPUT`, so a real window accepts UTF-8.
+- A `TextField` is single-line and has no horizontal scrolling or IME
+  composition handling yet; the caret is clamped to the right edge when the
+  text is wider than the field. A click places the caret and a drag selects;
+  the keyboard also selects with Shift+arrows, Shift+Home/End and Ctrl+A. Text
+  input arrives through SDL3's `SDL_EVENT_TEXT_INPUT`, so a real window accepts
+  UTF-8.
 - There is no alignment, border or animation beyond the window's per-frame
   redraw. `Image` loads from a file path, always scales into its box (no
   aspect-ratio fit) and silently draws nothing when the renderer cannot decode
   the file. `Scroll` has a vertical scrollbar only; a horizontal scroller and
-  keyboard paging are still missing. `Slider` is horizontal and integer-only;
+  keyboard paging of the viewport are still missing (a focused `List` or `Menu`
+  pages its own selection). `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
@@ -265,12 +281,18 @@ build.
   `List` stores `items`, `selected`, `onSelect`, `rowHeight`, `padding`,
   `hoverIndex`, `hover`, `pressed` and `focus`; `Menu` reuses those fields and
   treats `selected` as the active row, but only `activate` calls `onSelect`. A
-  `TextField` stores `value`, `caret`, `onChange`, `onSubmit`, `hover`, `pressed`
-  and `focus`. The window loop updates the state from mouse and keyboard events,
-  runs the button handler, toggles the checkbox on release or Space, changes the
-  slider on press, drag or arrow key, selects a list row on click or arrow key,
-  highlights a menu row on hover or arrow key, runs a menu action on release or
-  Space, and edits the focused field.
+  `TextField` stores `value`, `caret`, `anchor`, `onChange`, `onSubmit`, `hover`,
+  `pressed`, `dragging` and `focus`; `anchor` is the fixed end of a selection, so
+  `selectionStart`/`selectionEnd` are the ordered pair and the selection is
+  empty when it equals `caret`. `selectionX`, `selectionW` and `selectionColor`
+  are the painted range and its colour; `charX` caches the measured x of every
+  character boundary for pointer hit testing. The window loop updates the state
+  from mouse and keyboard events, runs the button handler, toggles the
+  checkbox on release or Space, changes the slider on press, drag or arrow key,
+  selects a list row on click, arrow or page key, highlights a menu row on
+  hover, arrow or page key, runs a menu action on release or Space, and edits
+  the focused field (Home/End move its caret, Shift extends, Ctrl+A/C/X/V
+  select and clipboard).
 - The window loop redraws on every frame and sleeps 16 ms; it has no
   dirty-region optimisation yet. A `SDL_EVENT_WINDOW_RESIZED` recreates the
   raster surface, texture and pixel buffer together and re-runs layout, so a
@@ -285,7 +307,8 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, slider dragging, list selection, menu highlighting and activation, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing and keyboard/mouse selection, slider dragging, list selection, menu highlighting and activation, scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list and menu pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

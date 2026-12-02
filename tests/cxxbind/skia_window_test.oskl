@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Headless end-to-end test for the public window backend: std.ui -> Skia ->
 // SDL3 streaming texture. `run_skia_case.cmake` sets SDL_VIDEODRIVER=dummy, so
 // no display is needed, and runs the same file on the VM and the hosted AOT
@@ -9,13 +8,13 @@ import std.ui.window as ui_window;
 import std.internal.sdl as sdl;
 import std.internal.skia_window as backend;
 
-fn assertEq(actual: int, expected: int) {
+fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }
 }
 
-fn assertBool(actual: bool, expected: bool) {
+fn assertBool(actual: bool, expected: bool): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }
@@ -36,7 +35,7 @@ assertEq(clicks, 1);
 assertBool(ui_window.click(root, 150, 90), false);
 
 // The window entry point dispatches a checkbox click through the same path.
-let accept = ui.Checkbox("Accept", false, (checked) => nil);
+let accept = ui.Checkbox("Accept", false, (checked: any) => nil);
 let control = ui.Window("Control", 120, 24, ui.Column(0, [accept]));
 ui.layout(control, 120, 24);
 assertBool(ui_window.click(control, 8, 8), true);

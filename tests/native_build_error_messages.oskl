@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The exact wording of the guards that build their message at run time, checked
 // against the VM by `tests/build_binary.cmake`. `print` writes the text and the
 // harness compares the whole output, so a divergence in a word, a space or a
@@ -8,7 +7,7 @@
 // completion and the program exits 0. A guard that traps without a message (or
 // with a differently worded one) changes the output and fails the build.
 
-fn show(label, body) {
+fn show(label: string, body: function): void {
   let r = pcall(body);
   print(label + ": " + r.error.message);
 }

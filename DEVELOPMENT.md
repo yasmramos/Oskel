@@ -1743,6 +1743,22 @@ binary prints byte for byte what the VM prints).
     so the whole fixture list exercises the PE on Windows too); the stack
     reserve is guarded by `tests/native_build_deep_recursion.oskl`
     (`oskel.build_binary_deep_recursion`).
+  - The AOT parity gate. `tests/build_binary.cmake` builds a fixture with
+    `oskel build` and runs both engines, comparing stdout and exit code; the
+    fixtures it drives come from `oskel_aot_parity_fixtures` in
+    `CMakeLists.txt` rather than one `add_test` per script. Every `tests/*.oskl`
+    script that compiles is on that list, so a construct the backend diverges on
+    fails the suite instead of shipping. A sweep of the scripts the list did not
+    name found three that no test covered: `44_range_length` (the AOT `len`
+    builtin took the exclusive branch straight to the result and skipped the
+    saturation `.length` already had, so `len(huge)` read `-2`), `58_classes` and
+    `61_class_field_typo` (the class-field error was a fixed "class instance has
+    no such field" where the VM words `class '<Type>' has no field '<name>'`).
+    The twelve scripts that stay off the list are named in `docs/BACKLOG.md`
+    §19 #1. The one that is a *behaviour* difference rather than a missing host
+    is `23_pcall`: `pcall(() => missingName)` raises at run time in the VM and is
+    a compile error in the AOT backend, which is the deliberate static check --
+    a read of a never-assigned global is what a typo looks like.
   - **7f** (done) — FFI in the AOT backend. An `extern "C"` symbol (and a
     `native fn`) is a host binding, and a freestanding image -- the default,
     which stays self-contained (`ldd` reports "not a dynamic executable") --
@@ -2080,7 +2096,7 @@ binary prints byte for byte what the VM prints).
       prefix writer), and no C library in the standard library takes that shape:
       a printf-style API takes scalars. `tests/errors/variadic_struct_prefix.oskl`
       pins the refusal, so the gap can never become a mis-compiled call, and
-      BACKLOG §6 item 44 records it. The clause that follows the function name
+      BACKLOG §6 item 45 records it. The clause that follows the function name
       belongs to the host, because the VM marshals with this build's ABI: an
       ABI without struct-by-value (arm64) reports that limitation first, so the
       fixture pins `function 'printf_like':` and
@@ -2601,8 +2617,10 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `ADDR64` relocations. The `.CRT$XL*` callback sections are concatenated in
   name order and bounded by the linker-defined `__xl_a`/`__xl_z`. The AOT image
   emits its own `.pdata`/`.xdata` for the lowered chunk functions
-  (`LoweredChunk::functions` -> `buildStaticPe`); the `main` wrapper is
-  recorded too, and the runtime helpers are not yet.
+  (`LoweredChunk::functions` -> `buildStaticPe`); the `main` wrapper and every
+  runtime helper that uses the shared `prologue`/`epilogue` are recorded too,
+  and a helper with a different prologue is left out rather than described
+  wrongly.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
@@ -2610,9 +2628,13 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`, `LC_DYSYMTAB`
   and `LC_DYLD_INFO_ONLY`; a call import becomes a `__stubs` entry and a
   non-lazy `__got` bind, and `__const` is carried through. The slice takes one
-  object and supports external calls; a data import is rejected, and the `-r`
-  Mach-O link, the ad-hoc code signature and ARM64 are later. The container is
-  pinned by `link_macho_test` on every host; `oskel.build_hosted_own_macos`
+  object and supports external calls; a data import is covered
+  (`testDataImport`), `-r` combines the objects (`linkRelocatableMachO`), the
+  ad-hoc signature is emitted by `native/codesign.h` (PHASE 10.3d.3), and the
+  executable carries `LC_FUNCTION_STARTS` rebuilt from the local `__text`
+  `N_SECT` symbols (`oskel_fnN`) with matching `LC_DYSYMTAB` ranges. ARM64 is
+  the remaining. The container is pinned by `link_macho_test` on every host;
+  `oskel.build_hosted_own_macos`
   runs on `macos-15-intel` (x86-64) and only checks the `file` type on the arm64
   runner.
 - **The bind stream is dyld opcodes, not a byte blob.** `LC_DYLD_INFO_ONLY`'s
@@ -2969,7 +2991,7 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 44)
+Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)

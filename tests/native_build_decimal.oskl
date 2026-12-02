@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
 // (tests/wasm_case.cmake): `std.decimal` on a compiled target.
 //
@@ -13,7 +12,7 @@ import std.decimal as d;
 import { decimal } from std.decimal;
 import std.decimal.BigDecimal;
 
-fn show(label, value) {
+fn show(label: string, value: BigDecimal): void {
   print(label, value.toPlainString(), value.scale(), value.precision());
 }
 

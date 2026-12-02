@@ -1,3 +1,10 @@
+// Benchmark: a 20 000 000-iteration integer loop.
+//
+// The algorithm is identical in every language of the suite: `s = s + i * 2`
+// in 64-bit integer arithmetic, so the result is 399999980000000 everywhere.
+// It measures the cost of the loop itself -- the bounds check, the two
+// arithmetic operations, the assignment and the branch -- with no allocation
+// in sight.
 fn arith(): int {
   var s = 0;
   var i = 0;
@@ -7,4 +14,5 @@ fn arith(): int {
   }
   return s;
 }
-print(arith());
+
+print("arith ${arith()}");
