@@ -249,9 +249,13 @@ a section is a closed item.
       hosts. The pointer builtins are pinned there too (PHASE 9.11): a wrong
       type reports `<fn>() expects <what>, got '<type>'`, an arity error
       carries the actual count, and a released handle is rejected by every
-      reader. A message that still uses a fixed sentence is the remaining
-      per-message parity gap; the generic `sBadArity` sentence used by the
-      non-pointer builtins and the method helpers is the largest one left.
+      reader. The generic `sBadArity` sentence is gone (PHASE 9.12): every
+      builtin, bound method and user function reports `<fn>() expects <n>
+      argument(s)[ or more], got <m>`, including `needBetween`'s
+      "between L and H" form. `unshift` now requires exactly one argument, as
+      the VM does, while `push` stays variadic; `error()`'s second argument
+      reports `error() expects an integer code, got '<type>'`. A message that
+      still uses a fixed sentence is the remaining per-message parity gap.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
