@@ -1360,6 +1360,10 @@ corpus are clean.
   AOT and WASM lowerers reject it with `dynamicFfiRefusal` (exit 65) on every
   target, hosted included. Do not "fix" that by seeding a stub — the correct
   answer for a native image is an `extern "C"` declaration (BACKLOG §6 item 46).
+  That is the **current** state, not the destination: the owner decided the
+  dynamic FFI must not stay VM-only, and item 46 now carries the two-increment
+  plan (a hosted `dlopen`/`dlsym` loader, then `cfn` for a literal signature).
+  Freestanding and WebAssembly keep the refusal, because neither has a loader.
 - Two failure policies, and they are the point of the module: `open`, `symbol`,
   `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
   path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`

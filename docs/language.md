@@ -3390,7 +3390,10 @@ no `pcall`. `isNull`, `address` and `pointer` round-trip a handle through an
 integer, and `pointer(0)` is `nil` because `intToPtr(0)` is `nil` in this
 engine. The module inherits the limit above: `import std.ffi;` makes the
 program a development-engine program, and `oskel build` rejects it on every
-target, hosted included, as it rejects the three builtins.
+target, hosted included, as it rejects the three builtins. That limit is
+scheduled to shrink for a **hosted** image only: `dlopen`/`dlsym` first, then
+`cfn` for a signature written as a literal (BACKLOG §6 item 46). Freestanding
+and WebAssembly keep the refusal.
 
 ### 12.9 JSON
 
