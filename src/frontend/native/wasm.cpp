@@ -858,10 +858,11 @@ struct Runtime {
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
                 sLenType = 0, sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0,
-                sApostrophe = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
-                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
-                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
-                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
+                sApostrophe = 0, sGotQuote = 0, sCommaGot = 0, sNumberArgFloor = 0,
+                sNumberArgCeil = 0, sNumberArgRound = 0, sNumberArgSqrt = 0, sNumberArgPow = 0,
+                sNumberArgSin = 0, sNumberArgCos = 0, sNumberArgTan = 0, sNumberArgLog = 0,
+                sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0, sClassPrefix = 0,
+                sHasNoField = 0;
   std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
                 sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
@@ -1127,6 +1128,8 @@ struct Runtime {
     sWaitTimeout = pool.addString("$wait() expects an integer timeout");
     sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
     sApostrophe = pool.addString("'");
+    sGotQuote = pool.addString(", got '");
+    sCommaGot = pool.addString(", got ");
     sNumberArgFloor = pool.addString("floor() expects a number argument, got '");
     sNumberArgCeil = pool.addString("ceil() expects a number argument, got '");
     sNumberArgRound = pool.addString("round() expects a number argument, got '");
@@ -1287,6 +1290,30 @@ struct Runtime {
     f.i32WrapI64();
     f.call(fail);
     f.unreachable();
+  }
+
+  // `<fn>() expects <what>, got '<type>'`, the VM's `want*` wording.
+  void emitFailArgTyped(Func& f, std::uint32_t prefix, int argIndex) {
+    std::uint32_t tag = f.addLocal(kI64), payload = f.addLocal(kI64), message = f.addLocal(kI32);
+    f.lget(0);
+    f.i32c(16 * argIndex);
+    f.i32Add();
+    f.i64Load(0);
+    f.lset(tag);
+    f.lget(0);
+    f.i32c(16 * argIndex);
+    f.i32Add();
+    f.i64Load(8);
+    f.lset(payload);
+    f.i32c(static_cast<std::int32_t>(prefix));
+    f.i32c(static_cast<std::int32_t>(sGotQuote));
+    f.call(concat);
+    emitValueTypeName(f, tag, payload);
+    f.call(concat);
+    f.i32c(static_cast<std::int32_t>(sApostrophe));
+    f.call(concat);
+    f.lset(message);
+    emitFailValue(f, message);
   }
 
   // `array index <index> out of range (length <length>)`, the VM's wording.
@@ -13395,7 +13422,16 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(n);
     f.i32Ne();
     f.if_();
-    emitFailStatic(f, message);
+    std::uint32_t actual = f.addLocal(kI32);
+    f.i32c(static_cast<std::int32_t>(message));
+    f.i32c(static_cast<std::int32_t>(sCommaGot));
+    f.call(concat);
+    f.lget(1);
+    f.i64ExtendI32U();
+    f.call(fmtInt);
+    f.call(concat);
+    f.lset(actual);
+    emitFailValue(f, actual);
     f.end();
   };
   auto retNil = [&]() {
@@ -14972,7 +15008,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sCStringType);
+    emitFailArgTyped(f, sCStringType, 0);
     f.end();
     std::uint32_t text = f.addLocal(kI32), length = f.addLocal(kI64),
                   data = f.addLocal(kI32);
@@ -15018,7 +15054,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sBufferType);
+    emitFailArgTyped(f, sBufferType, 0);
     f.end();
     std::uint32_t size = f.addLocal(kI64), data = f.addLocal(kI32);
     argPayload(0);
@@ -15061,7 +15097,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sCstrType);
+    emitFailArgTyped(f, sCstrType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), length = f.addLocal(kI64),
                   out = f.addLocal(kI32);
@@ -15111,7 +15147,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sByteLenType);
+    emitFailArgTyped(f, sByteLenType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   length = f.addLocal(kI64);
@@ -15177,7 +15213,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sLoadType);
+    emitFailArgTyped(f, sLoadType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   at = f.addLocal(kI64), length = f.addLocal(kI64),
@@ -15197,7 +15233,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sLoadIndexType);
+    emitFailArgTyped(f, sLoadIndexType, 1);
     f.end();
     argPayload(1);
     f.lset(at);
@@ -15258,7 +15294,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreType);
+    emitFailArgTyped(f, sStoreType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64),
                   at = f.addLocal(kI64), length = f.addLocal(kI64),
@@ -15278,14 +15314,14 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreIndexType);
+    emitFailArgTyped(f, sStoreIndexType, 1);
     f.end();
     argTag(2);
     f.i64c(static_cast<std::int64_t>(kInt));
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sStoreByteType);
+    emitFailArgTyped(f, sStoreByteType, 2);
     f.end();
     argPayload(1);
     f.lset(at);
@@ -15359,7 +15395,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sIntToPtrType);
+    emitFailArgTyped(f, sIntToPtrType, 0);
     f.end();
     f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
     argPayload(0);
@@ -15375,7 +15411,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sPtrToIntType);
+    emitFailArgTyped(f, sPtrToIntType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32);
     argPayload(0);
@@ -15411,7 +15447,7 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.if_();
     f.else_();
-    emitFailStatic(f, sFreeType);
+    emitFailArgTyped(f, sFreeType, 0);
     f.end();
     std::uint32_t header = f.addLocal(kI32);
     argPayload(0);

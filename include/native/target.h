@@ -58,6 +58,13 @@ struct Target {
   static constexpr Target macX64() {
     return Target{Arch::X86_64, Os::MacOs, Abi::SysV};
   }
+  // Apple Silicon (PHASE 10.3f). The target is named so a request is reported
+  // with a dedicated message, but the native backend emits x86-64 only: an
+  // arm64 slice needs its own machine-code backend and container, which is not
+  // implemented yet. It is deliberately absent from `isSupportedTarget`.
+  static constexpr Target macArm64() {
+    return Target{Arch::Aarch64, Os::MacOs, Abi::Aapcs64};
+  }
   // Freestanding bare metal: the generated image is a multiboot kernel the
   // boot loader (QEMU `-kernel`, GRUB, Limine) loads and enters directly. It
   // shares the System V x86-64 lowering with Linux; the prelude speaks to the
@@ -213,6 +220,11 @@ inline bool isSupportedLinkMode(const Target& target, LinkMode mode) {
 // configuration error, not a reason to silently pick another mode.
 inline void requireSupportedLinkMode(const Target& target, LinkMode mode) {
   if (!isSupportedLinkMode(target, mode)) {
+    if (target.arch == Arch::Aarch64) {
+      throw std::invalid_argument(
+          "native: the native backend emits x86-64 only; target " + targetName(target) +
+          " has no code emitter yet (PHASE 10.3f)");
+    }
     throw std::invalid_argument(
         std::string("native: no ") + linkModeName(mode) + " backend for target " +
         targetName(target));
