@@ -151,6 +151,65 @@ static void testCoff() {
   check(read32(obj, 128) == 4, "COFF empty string table is just its size field");
 }
 
+// Returns the load-command offset of the section named `name` in a Mach-O
+// object, or 0 when it is absent.
+static std::size_t findMachOSection(const std::vector<std::uint8_t>& obj,
+                                    const std::string& name) {
+  const std::uint32_t ncmds = read32(obj, 16);
+  std::size_t cmd = 32;
+  for (std::uint32_t i = 0; i < ncmds; ++i) {
+    const std::uint32_t c = read32(obj, cmd);
+    const std::uint32_t size = read32(obj, cmd + 4);
+    if (c == 0x19) {  // LC_SEGMENT_64
+      const std::uint32_t nsects = read32(obj, cmd + 64);
+      std::size_t sect = cmd + 72;
+      for (std::uint32_t s = 0; s < nsects; ++s) {
+        if (fixedNameEquals(obj, sect, 16, name)) return sect;
+        sect += 80;
+      }
+    }
+    cmd += size;
+  }
+  return 0;
+}
+
+// PHASE 10.3e.1: the object carries `__LD,__compact_unwind` for the bodies a
+// `RBP_FRAME` encoding describes exactly, and skips the root chunk (whose
+// prologue is non-standard) rather than describing it wrongly.
+static void testMachOCompactUnwind() {
+  const Target target = Target::macX64();
+  CodeGen cg(target);
+  cg.callExternal("write");
+  cg.exportSymbol("main", 0);
+  cg.finalize();
+  std::vector<FunctionUnwind> functions;
+  functions.push_back(FunctionUnwind{0, 2, 0, 0, false, {}, {}});
+  functions.push_back(FunctionUnwind{2, 3, 0, 0, true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}});
+  functions.push_back(FunctionUnwind{3, 4, 0, 0, false, {}, {}});
+  const std::vector<std::uint8_t> obj = buildRelocatableObject(
+      target, cg.code(), {}, cg.externalRefs(), cg.exportedSymbols(), functions);
+
+  const std::size_t sect = findMachOSection(obj, "__compact_unwind");
+  check(sect != 0, "the Mach-O object carries __compact_unwind");
+  check(fixedNameEquals(obj, sect + 16, 16, "__LD"), "its segment is __LD");
+  check(read64(obj, sect + 40) == 64, "two entries, 32 bytes each (the root is skipped)");
+  const std::uint32_t off = read32(obj, sect + 48);
+  const std::uint32_t reloff = read32(obj, sect + 56);
+  check(read32(obj, sect + 60) == 2, "one relocation per entry");
+
+  check(read32(obj, off + 8) == 2, "entry 0 covers the first function");
+  check(read32(obj, off + 12) == 0x01000000, "entry 0 is RBP_FRAME");
+  check(read32(obj, off + 32 + 8) == 1, "entry 1 covers main");
+  check(read32(obj, off + 32 + 12) == 0x01000000, "entry 1 is RBP_FRAME");
+
+  check(read32(obj, reloff) == 0, "relocation 0 is at the section start");
+  check((read32(obj, reloff + 4) & 0x00FFFFFFu) == 1, "relocation 0 names oskel_fn0");
+  check(read32(obj, reloff + 8) == 32, "relocation 1 is at the second entry");
+  check((read32(obj, reloff + 12) & 0x00FFFFFFu) == 3, "relocation 1 names oskel_fn2");
+  check(((read32(obj, reloff + 12) >> 27) & 1) == 0, "the relocation is local (not external)");
+  check(((read32(obj, reloff + 12) >> 25) & 3) == 3, "the relocation field is eight bytes");
+}
+
 int main() {
   const Target target = Target::linuxX64();
 
@@ -214,6 +273,7 @@ int main() {
   check((obj[symOff + 3 * 24 + 4] >> 4) == 1, "write is a global symbol");
 
   testMachO();
+  testMachOCompactUnwind();
   testCoff();
 
   if (g_failures != 0) {

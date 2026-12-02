@@ -113,6 +113,7 @@ const SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x00002000;
 
 // Event types.
 const SDL_EVENT_QUIT = 0x00000100;
+const SDL_EVENT_WINDOW_EXPOSED = 0x00000204;
 const SDL_EVENT_WINDOW_RESIZED = 0x00000206;
 const SDL_EVENT_WINDOW_MOUSE_LEAVE = 0x0000020D;
 const SDL_EVENT_WINDOW_FOCUS_LOST = 0x0000020F;
@@ -462,6 +463,18 @@ fn destroyTexture(texture: ptr): void {
 
 fn updateTexture(texture: ptr, pixels: ptr, pitch: int): bool {
   return SDL_UpdateTexture(texture, nil, pixels, pitch);
+}
+
+// Upload one tightly packed rectangle. `pixels` starts at the rectangle's
+// top-left corner, so `pitch` is the rectangle's width in bytes.
+fn updateTextureRect(texture: ptr, x: int, y: int, w: int, h: int,
+                     pixels: ptr, pitch: int): bool {
+  let rect = buffer(SDL_RECT_BYTES);
+  storeU32(rect, 0, x);
+  storeU32(rect, 4, y);
+  storeU32(rect, 8, w);
+  storeU32(rect, 12, h);
+  return SDL_UpdateTexture(texture, rect, pixels, pitch);
 }
 
 fn renderTexture(renderer: ptr, texture: ptr): bool {

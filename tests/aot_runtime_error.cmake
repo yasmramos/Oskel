@@ -38,14 +38,15 @@ if(NOT build_exit EQUAL 0)
 endif()
 
 # The reference is the development VM: same stderr text, same exit code.
+set(vm_expected "${OSKEL_EXPECTED_EXIT}")
 execute_process(
   COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}"
   RESULT_VARIABLE vm_exit
   OUTPUT_VARIABLE vm_stdout
   ERROR_VARIABLE vm_stderr
 )
-if(NOT vm_exit EQUAL OSKEL_EXPECTED_EXIT)
-  message(FATAL_ERROR "the VM exited ${vm_exit}, expected ${OSKEL_EXPECTED_EXIT}")
+if(NOT vm_exit EQUAL vm_expected)
+  message(FATAL_ERROR "the VM exited ${vm_exit}, expected ${vm_expected}")
 endif()
 
 execute_process(

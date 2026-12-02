@@ -3,8 +3,8 @@
  * It mixes the shapes the generator must translate (scalars, pointers,
  * `cstring`, typedefs, a struct by value, an anonymous struct named by its
  * typedef, an enum, a callback, a variadic) with the ones it must skip (a
- * union, a struct with an array field, a nested struct, a bitfield, a callback
- * returned by value), so the generated module exercises the `struct` and `let`
+ * union, a struct with an array field, a bitfield, a callback returned by
+ * value), so the generated module exercises the `struct` and `let`
  * lines, the `fn` lines and the `// skipped:` comments. The end-to-end runner
  * feeds the output back to `oskel -c`, which is what proves the tool and the
  * compiler agree.

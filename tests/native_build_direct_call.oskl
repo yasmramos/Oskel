@@ -1,0 +1,40 @@
+// PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
+// exactly once goes straight to the function's entry instead of dispatching
+// through `oskel_call`, so the cases that must NOT take that path are the
+// interesting half of this fixture: a reassigned global, a function held in a
+// local, and a value that is not a function at all.
+fn inc(n: int): int {
+  return n + 1;
+}
+
+fn scaled(n: int): int {
+  return n * 10;
+}
+
+fn fib(n: int): int {
+  if (n < 2) {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fn twice(f: fn(int): int, n: int): int {
+  return f(f(n));
+}
+
+// Reassigning the global means the name no longer holds the closure the chunk
+// built, so the call must dispatch on the value. A direct call here would
+// return 3 instead of 20.
+var reassigned = inc;
+
+print("direct ${inc(41)}");
+print("nested ${inc(inc(inc(0)))}");
+print("recursive ${fib(20)}");
+print("indirect ${twice(inc, 5)}");
+
+reassigned = scaled;
+print("reassigned ${reassigned(2)}");
+
+// The global is written twice now, so neither read may be called directly.
+reassigned = inc;
+print("reassigned again ${reassigned(2)}");

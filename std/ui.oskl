@@ -35,7 +35,8 @@
 // method table, so the VM and the AOT backend run the same code.
 //
 // Layout is deliberately small: a column stacks its children, a row places
-// them side by side, and padding insets one child. `layout` measures text with
+// them side by side, padding insets one child, and a panel paints a surface
+// around one child. `layout` measures text with
 // a fixed 0.6 advance per character and a 1.4 line height, which keeps a
 // headless layout deterministic. A renderer that owns a real font passes its
 // own measurer to `layoutWith`; the tree itself never calls a graphics API.
@@ -399,6 +400,85 @@ class Padding extends Component {
   }
 }
 
+// A filled surface around one child. `padding` insets the child on every
+// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
+// so a row of cards can share one width.
+class Panel extends Component {
+  background: int;
+  padding: int;
+  width: int = 0;
+  height: int = 0;
+  child;
+
+  fn init(background: int, padding: int, child) {
+    self.background = background;
+    self.padding = padding;
+    self.child = child;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width;
+    self.height = height;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var available = maxWidth - self.padding * 2;
+    if (available < 0) {
+      available = 0;
+    }
+    let inner = self.child.measure(available, measure);
+    var width = inner[0] + self.padding * 2;
+    var height = inner[1] + self.padding * 2;
+    if (self.width > 0) {
+      width = self.width;
+    }
+    if (self.height > 0) {
+      height = self.height;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(x + self.padding, y + self.padding, innerWidth,
+                     innerHeight, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}
+
 // Empty vertical space.
 class Spacer extends Component {
   height: int;
@@ -736,18 +816,28 @@ class Scroll extends Component {
   }
 }
 
-// A bitmap loaded from `source` by the renderer, scaled to `width` by
-// `height`. The widget itself only carries the path and the box, so it stays
-// on the portable surface and a headless test can inspect the command.
+// A bitmap loaded from `source` by the renderer and drawn into a `width` by
+// `height` box. The widget itself only carries the path, the box and the fit
+// mode, so it stays on the portable surface and a headless test can inspect the
+// command.
 class Image extends Component {
   source: string;
   width: int;
   height: int;
+  fit: string = "fill";
 
   fn init(source: string, width: int, height: int) {
     self.source = source;
     self.width = width;
     self.height = height;
+  }
+
+  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
+  // source aspect ratio and centers it; `"cover"` fills the box and clips the
+  // overflow. An unknown mode behaves like `"fill"`.
+  fn withFit(fit: string) {
+    self.fit = fit;
+    return self;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -760,7 +850,8 @@ class Image extends Component {
   }
 
   fn collect(out: array) {
-    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source, 0);
+    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
+          _imageFitCode(self.fit));
   }
 
   fn hitTest(x: int, y: int) {
@@ -1933,7 +2024,8 @@ fn _collectFocusable(node, out) {
     out[len(out)] = node;
     return;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel" ||
+      kind == "Scroll") {
     _collectFocusable(node.child, out);
     return;
   }
@@ -2014,7 +2106,7 @@ fn _scrollHit(node, x, y) {
     }
     return node;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _scrollHit(node.child, x, y);
   }
   if (kind == "Column" || kind == "Row") {
@@ -2045,7 +2137,7 @@ fn _draggingControl(node) {
     }
     return nil;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _draggingControl(node.child);
   }
   if (kind == "Column" || kind == "Row") {
@@ -2106,6 +2198,41 @@ fn _scrollAncestor(node, target) {
   return nil;
 }
 
+fn _imageFitCode(fit: string): int {
+  if (fit == "contain") {
+    return 1;
+  }
+  if (fit == "cover") {
+    return 2;
+  }
+  return 0;
+}
+
+// Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
+// `"contain"` fits the whole image and centers it; `"cover"` fills the box and
+// overflows, so the renderer clips it. Any other mode returns the box.
+fn imageRect(x: int, y: int, w: int, h: int,
+             naturalWidth: int, naturalHeight: int, fit: string): array {
+  if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
+      naturalWidth <= 0 || naturalHeight <= 0) {
+    return [x, y, w, h];
+  }
+  let scaleX = float(w) / float(naturalWidth);
+  let scaleY = float(h) / float(naturalHeight);
+  var scale = scaleX;
+  if (fit == "contain") {
+    if (scaleY < scaleX) {
+      scale = scaleY;
+    }
+  } else if (scaleY > scaleX) {
+    scale = scaleY;
+  }
+  let fittedWidth = int(float(naturalWidth) * scale + 0.5);
+  let fittedHeight = int(float(naturalHeight) * scale + 0.5);
+  return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
+          fittedWidth, fittedHeight];
+}
+
 fn _push(out, kind, x, y, w, h, color, content, size) {
   out[len(out)] = {
     kind: kind,
@@ -2142,6 +2269,108 @@ fn commands(root) {
   var out = [];
   root.collect(out);
   return out;
+}
+
+// A text command's `y` is the baseline; the glyphs sit above it.
+fn _commandBounds(cmd): array {
+  if (cmd.kind == "text") {
+    return [cmd.x, cmd.y - cmd.size, cmd.w, cmd.h];
+  }
+  return [cmd.x, cmd.y, cmd.w, cmd.h];
+}
+
+fn _unionDamage(state, bounds): void {
+  if (bounds[0] < state[0]) {
+    state[0] = bounds[0];
+  }
+  if (bounds[1] < state[1]) {
+    state[1] = bounds[1];
+  }
+  if (bounds[0] + bounds[2] > state[2]) {
+    state[2] = bounds[0] + bounds[2];
+  }
+  if (bounds[1] + bounds[3] > state[3]) {
+    state[3] = bounds[1] + bounds[3];
+  }
+  state[4] = true;
+}
+
+// The smallest rectangle that differs between two display lists, or `[]` when
+// they paint the same pixels. A `nil` previous list means a full repaint. The
+// result is clamped to the viewport and padded by one pixel for antialiasing.
+// A changed clip invalidates the whole frame: the commands after it can move
+// or disappear without their own bounds changing.
+@MustUse
+fn damage(previous, current, width: int, height: int): array {
+  if (previous == nil) {
+    return [0, 0, width, height];
+  }
+  var state = [width, height, 0, 0, false];
+  var count = len(previous);
+  if (len(current) > count) {
+    count = len(current);
+  }
+  for i in 0..count {
+    var before = nil;
+    if (i < len(previous)) {
+      before = previous[i];
+    }
+    var after = nil;
+    if (i < len(current)) {
+      after = current[i];
+    }
+    // The comparison is inlined rather than a helper: the AOT backend
+    // miscompiles a bool helper call followed by a nested call that reads a
+    // local array.
+    var changed = false;
+    if (before == nil || after == nil) {
+      changed = true;
+    } else if (before.kind != after.kind || before.x != after.x ||
+               before.y != after.y || before.w != after.w ||
+               before.h != after.h || before.color != after.color ||
+               before.text != after.text || before.size != after.size) {
+      changed = true;
+    }
+    if (!changed) {
+      continue;
+    }
+    if (before != nil &&
+        (before.kind == "clip" || before.kind == "clipEnd")) {
+      return [0, 0, width, height];
+    }
+    if (after != nil && (after.kind == "clip" || after.kind == "clipEnd")) {
+      return [0, 0, width, height];
+    }
+    if (before != nil) {
+      _unionDamage(state, _commandBounds(before));
+    }
+    if (after != nil) {
+      _unionDamage(state, _commandBounds(after));
+    }
+  }
+  if (!state[4]) {
+    return [];
+  }
+  var minX = state[0] - 1;
+  var minY = state[1] - 1;
+  var maxX = state[2] + 1;
+  var maxY = state[3] + 1;
+  if (minX < 0) {
+    minX = 0;
+  }
+  if (minY < 0) {
+    minY = 0;
+  }
+  if (maxX > width) {
+    maxX = width;
+  }
+  if (maxY > height) {
+    maxY = height;
+  }
+  if (maxX <= minX || maxY <= minY) {
+    return [];
+  }
+  return [minX, minY, maxX - minX, maxY - minY];
 }
 
 // The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`,
