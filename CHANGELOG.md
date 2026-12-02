@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Indexed `for-in` over an array (PHASE 14.7).** `for x in xs` used to call
+  `oskel_iter_next` once per element. When the iterable's tag says array, the
+  loop now walks it by index inline -- one compare per turn -- and reads the
+  live length, so an array that grows inside the loop still terminates. Every
+  other iterable (map, string, range, a `for k, v` over an array) keeps the
+  generic helper and its diagnostics. The append-and-sum benchmark drops from
+  11.5 ms to 10 ms, and the loop itself is now under 1 ms of that.
+
 - **Dirty-region redraw for the Skia window backend.** `std.ui.damage(previous,
   current, width, height)` compares two display lists and returns the smallest
   changed `[x, y, w, h]` rectangle, padded by one pixel and clamped to the
@@ -34,6 +42,7 @@ may change between minor versions.
   `DECLLOCAL L, R` followed by `GETLOCAL R, L` for every parameter, and the
   second instruction reloads what the first one left in `R`. It is skipped when
   it is not a jump target. `fib` drops from 26 ms to 23 ms.
+
 - **`oskelp metadata`, a stable JSON view of the project.** The command prints
   the workspace root, target directory, workspace members, every package with
   its dependencies and `bin`/`test`/`bench` targets, and the resolved dependency
