@@ -2292,7 +2292,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     unwind.push_back(
         {rootStart, cg.code().size(),
          static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8), 16,
-         true});
+         true, {3, 12, 13, 14, 15}, {2, 3, 4, 5, 6}});
   }
 
   // Every child proto: a function with the lowering's own convention
@@ -2469,10 +2469,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
   extras.threads = needsThreadRuntime;
+  setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput,
                  target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
                  extras, &callbackSignatures);
+  setRuntimeUnwind(nullptr);
   // The `asm fn` bodies are local functions called by their thunks. They are
   // emitted after the runtime so no path falls into them; their labels are
   // forward references from the thunks and are patched by `finalize`.

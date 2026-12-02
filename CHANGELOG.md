@@ -76,9 +76,13 @@ may change between minor versions.
   prologue shapes (`push rbp, rbx, r12-r15; mov rbp, rsp; sub rsp, N` for the
   chunk, `push rbp; mov rbp, rsp; sub rsp, N` for a function) are encoded, so a
   Windows stack walk can cross the Oskel frames. The runtime helpers and the
-  `main` wrapper is recorded too (its prologue has no `sub rsp`); the runtime
-  helpers are not yet. `link_pe_test` pins the directory, the
-  `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes.
+  `main` wrapper is recorded too (its prologue has no `sub rsp`), and so is
+  every runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes the prologue, including the `push` chain after `mov rbp, rsp`, and the
+  `UNWIND_INFO` codes are emitted in reverse prologue order. `link_pe_test` pins the
+  directory, the `RUNTIME_FUNCTION`s and the `UNWIND_INFO` headers and codes,
+  and `oskel.aot_unwind` checks that a one-function program still records the
+  runtime helpers.
 - **The signature rule is now the default (PHASE 7h).** The language is
   migrating to a strongly typed model where `any` is the only dynamic type, and
   the first step is a signature rule: a `fn` or lambda whose parameter or return
