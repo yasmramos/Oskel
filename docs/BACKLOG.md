@@ -701,7 +701,12 @@ a section is a closed item.
     "global 'X' is read but never assigned" a typo produces, and
     `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
     trapping stub would only move the failure to the first call; the link-time
-    declaration is the correct answer for a native image.
+    declaration is the correct answer for a native image. `std.ffi` is the
+    named layer over the three names and inherits the limit by construction:
+    the module captures `dlopen` when it loads, so `import std.ffi;` reaches
+    the same refusal (`tests/native_build_std_ffi.oskl`, registered for the
+    freestanding, hosted and WASM destinations), while
+    `tests/91_std_ffi.oskl` pins the calls and both failure policies on the VM.
 
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
