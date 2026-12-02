@@ -456,6 +456,17 @@ may change between minor versions.
 
 ### Fixed
 
+- **`examples/full.oskl` builds for the native target again.** Its cycle
+  section declared the two closures in the order that makes the first one read
+  `b` before `b` exists as a local, so the compiler resolved the read to a
+  global the chunk never assigns and `oskel build` refused the file with
+  `global 'b' is read but never assigned` while the VM ran it (the closures were
+  never called). Declaring `b` first and assigning the closure afterwards makes
+  the capture a real upvalue cell, which is what the section claims to
+  demonstrate -- a genuine `a -> b -> a` cycle for the collector. The new
+  `oskel.build_examples` test builds every example for the native target, so an
+  example the AOT backend cannot compile fails the suite instead of shipping.
+
 - **The `tui_editor` example no longer calls the language Jolt.** Two comments
   in `examples/tui_editor.oskl` still used the old name, so a reader of the
   example saw a language that does not exist; `grep -ri jolt` now finds nothing

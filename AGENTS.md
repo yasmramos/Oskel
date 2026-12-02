@@ -76,6 +76,13 @@ it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- An example is a **program, not a snippet**: `examples.<name>` runs it on the VM
+  and `oskel.build_examples` builds it for the native target, so an example that
+  the AOT backend rejects (a closure reading a local declared later resolves to a
+  never-assigned global, which `oskel build` refuses) fails the suite. It does
+  not *run* the images -- several examples are interactive -- so the VM output is
+  the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
+  terminal through `extern "C"`, so it is a hosted-only program.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is

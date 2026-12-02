@@ -1105,6 +1105,21 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # Every example must also compile for the native target, not only run on the
+    # VM: `examples.<name>` runs the interpreter, so an example that relies on a
+    # construct the AOT backend rejects shipped unnoticed (`full.oskl` read a
+    # never-assigned global from a closure). `tui_editor.oskl` is excluded: it
+    # reads the terminal through `extern "C"`, so it is a hosted-only program and
+    # its VM test is the only portable coverage.
+    file(GLOB oskel_aot_examples CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.oskl")
+    list(FILTER oskel_aot_examples EXCLUDE REGEX "tui_editor[.]oskl$")
+    add_test(NAME oskel.build_examples
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
+
     # `std.test` is ordinary Oskel, so the framework itself must compile and
     # agree with the VM. The fixture covers suites, hooks, `pcall`-based
     # failures and the assertions, without comparing an error string whose
