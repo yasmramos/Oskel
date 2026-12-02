@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **Inline array store and `push` (PHASE 14.8).** A `xs[i] = v` whose receiver
+  is an array, whose index is an integer and whose array already has the
+  capacity is written inline: the helper's job on that path is a capacity check
+  and a length bump, but reaching it cost a call per element, which dominated an
+  append loop. `xs.push(v)` is the same store, so it is written inline too, with
+  the array as its return value. Growth, a negative index that stays negative
+  after the adjustment, a non-integer index, a full array and every other
+  receiver still take `oskel_table_set`/`oskel_bound_call`, so the bounds, the
+  growth policy and the diagnostics are unchanged. The append benchmark drops
+  from 11.5 ms to 9.5 ms, and the same store through an index from 10 ms to 7 ms.
+  `tests/native_build_array_store.oskl` pins both halves against the VM,
+  including the growth boundary, the negative index, the length bump and
+  `push` returning its receiver.
+
 - **`std.ffi` — the named dynamic-FFI layer.** `import std.ffi;` wraps the
   three builtins (`dlopen`, `dlsym`, `cfn`) in functions that say what they do:
   `process()` for the running process, `open`/`openOrNil` for a library,

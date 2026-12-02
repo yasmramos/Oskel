@@ -1,0 +1,53 @@
+// PHASE 14.8: `xs[i] = v` and `xs.push(v)` are written inline when the receiver
+// is an array with spare capacity; a full array and every other receiver take
+// the helper. This fixture pins both halves against the VM, so the fast path
+// cannot diverge on the length bump, the negative index or the return value.
+
+// Append through `push`, well past the first growth, then read it back.
+var xs = [];
+var i = 0;
+while (i < 300) {
+  xs.push(i * 2);
+  i = i + 1;
+}
+print("push ${len(xs)} ${xs[0]} ${xs[299]}");
+
+// `push` returns the receiver, so it chains.
+var chained = [].push(1).push(2).push(3);
+print("chained ${len(chained)} ${chained[2]}");
+
+// Assigning at the end is an append and bumps the length.
+var grow = [10, 20];
+grow[2] = 30;
+print("append ${len(grow)} ${grow[2]}");
+
+// Overwriting an existing slot does not bump the length.
+grow[0] = 99;
+print("overwrite ${len(grow)} ${grow[0]}");
+
+// A negative index counts back from the end.
+grow[-1] = 77;
+print("negative ${len(grow)} ${grow[2]}");
+
+// Values of every shape survive the store.
+var mixed = [];
+mixed.push("s");
+mixed.push(nil);
+mixed.push([1, 2]);
+mixed.push({"k": 5});
+print("mixed ${type(mixed[0])} ${type(mixed[1])} ${len(mixed[2])} ${mixed[3]["k"]}");
+
+// Filling a fresh array one index at a time crosses the growth boundary.
+var byIndex = [];
+var j = 0;
+while (j < 100) {
+  byIndex[j] = j;
+  j = j + 1;
+}
+print("byIndex ${len(byIndex)} ${byIndex[99]}");
+
+// A map receiver still takes the helper for both forms.
+var m = {};
+m["a"] = 1;
+m["b"] = 2;
+print("map ${m["a"]} ${m["b"]}");
