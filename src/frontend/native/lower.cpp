@@ -592,6 +592,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
   // loads them into the return registers (or the hidden `sret` buffer).
   auto callbackIndex = [&](const ffi::TypeSpec& spec) -> int {
     AotCallbackSignature signature;
+    signature.win64 = win64;
     if (spec.callbackReturnsStruct) {
       std::string reason;
       if (!ffi::buildStructLayout(spec.callbackReturnFields,
@@ -599,7 +600,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         throw LoweringError("lowering: " + reason);
       }
       signature.returnsStruct = true;
-      signature.returnMemory = signature.returnStruct.layout.isMemory;
+      signature.returnMemory = win64 ? !ffi::win64StructInRegister(signature.returnStruct.layout)
+                                     : signature.returnStruct.layout.isMemory;
       signature.returns = ffi::ReturnClass::Struct;
       for (std::size_t f = 0; f < signature.returnStruct.layout.fields.size(); ++f) {
         signature.returnStruct.fieldNameLabels.push_back(cg.newLabel());
@@ -614,10 +616,13 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
                             "' cannot cross the C boundary");
       }
     }
-    // A class-MEMORY return takes `rdi` for the hidden `sret` pointer, so the
-    // first declared parameter starts in the next integer register.
+    // System V keeps independent GPR/SSE counters and uses rdi for a class-
+    // MEMORY return; Win64 assigns registers by argument position and uses rcx
+    // for every struct return it cannot fit in one register. In both ABIs a
+    // hidden `sret` pointer consumes the first position.
     int gpr = signature.returnMemory ? 1 : 0;
     int sse = 0;
+    int position = signature.returnMemory ? 1 : 0;
     std::int64_t stack = 0;
     std::int64_t nextStructBuf = 0;
     signature.arity = spec.callbackParamSpecs.empty() ? spec.callbackParams.size()
@@ -644,6 +649,36 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
         for (std::size_t f = 0; f < layout.fields.size(); ++f) {
           entry.fieldNameLabels.push_back(cg.newLabel());
+        }
+        if (win64) {
+          AotCallbackParam param;
+          param.cls = ffi::ParamClass::Int;
+          param.type = "int64";
+          param.argIndex = static_cast<int>(i);
+          param.structIndex = index;
+          param.eightbyte = 0;
+          if (ffi::win64StructInRegister(layout)) {
+            if (position < 4) {
+              param.gpr = position;
+            } else {
+              param.stackOffset = stack;
+              stack += 8;
+            }
+          } else {
+            // Every other size is passed by reference.
+            param.memory = true;
+            param.win64ByRef = true;
+            if (position < 4) {
+              param.gpr = position;
+            } else {
+              param.stackOffset = stack;
+              stack += 8;
+            }
+          }
+          ++position;
+          signature.params.push_back(std::move(param));
+          signature.structs.push_back(std::move(entry));
+          continue;
         }
         int needGpr = 0;
         int needSse = 0;
@@ -693,7 +728,20 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       param.cls = cls;
       param.type = type;
       param.argIndex = static_cast<int>(i);
-      if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
+      const bool floating = cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double;
+      if (win64) {
+        if (position < 4) {
+          if (floating) {
+            param.sse = position;
+          } else {
+            param.gpr = position;
+          }
+        } else {
+          param.stackOffset = stack;
+          stack += 8;
+        }
+        ++position;
+      } else if (floating) {
         if (sse < 8) {
           param.sse = sse++;
         } else {
@@ -718,6 +766,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       return true;
     };
     for (std::size_t i = 0; i < callbacks.size(); ++i) {
+      if (callbacks[i].win64 != signature.win64) continue;
       if (callbacks[i].returnsStruct != signature.returnsStruct) continue;
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
@@ -741,7 +790,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         const AotCallbackParam& b = signature.params[k];
         if (a.cls != b.cls || a.type != b.type || a.argIndex != b.argIndex ||
             a.eightbyte != b.eightbyte || a.structIndex != b.structIndex || a.memory != b.memory ||
-            a.gpr != b.gpr || a.sse != b.sse || a.stackOffset != b.stackOffset) {
+            a.win64ByRef != b.win64ByRef || a.gpr != b.gpr || a.sse != b.sse ||
+            a.stackOffset != b.stackOffset) {
           same = false;
           break;
         }
@@ -775,7 +825,9 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         }
       }
       const int win64Shift = win64ReturnByRef ? 1 : 0;
-      int gpr = returnMemory ? 1 : 0;  // the integer argument registers
+      // A hidden `sret` pointer consumes the first integer register in both
+      // ABIs: rdi on System V, rcx on Win64.
+      int gpr = (returnMemory || win64ReturnByRef) ? 1 : 0;
       int sse = 0;                     // the SSE argument registers
       int nextBufSlot = 0;             // register-class struct staging buffers
       std::int64_t nextBufOffset = 0;  // Win64 struct staging buffers
@@ -799,15 +851,11 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       for (int arg = 0; arg < argCount; ++arg) {
         const ffi::TypeSpec& param = symbol.paramTypes[static_cast<std::size_t>(arg)];
         if (param.isCallback) {
-          if (win64) {
-            throw LoweringError(
-                "lowering: a callback parameter to '" + symbol.name +
-                "' is not supported on the Windows x86-64 hosted backend yet");
-          }
           AotThunkParam flat;
           flat.cls = ffi::ParamClass::Pointer;
           flat.argIndex = arg;
           flat.callbackSignature = callbackIndex(param);
+          flat.win64Position = win64 ? arg + win64Shift : -1;
           if (gpr < gprLimit) {
             ++gpr;
           } else {
@@ -3192,6 +3240,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.hasFiles = hasFiles;
   extras.callbackStateSlot = callbackStateSlot;
   extras.abi = target.abi;
+  extras.os = target.os;
   extras.platformName = osName(target.os);
   extras.archName = archName(target.arch);
   extras.needsGlobalGetChecked = needsGlobalGetChecked;

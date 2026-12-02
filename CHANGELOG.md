@@ -11,6 +11,29 @@ may change between minor versions.
 
 ### Added
 
+- **Pooled FFI callback stubs (PHASE 7f.16).** A callback registration no
+  longer maps a private page. The shared callback state now points at a page
+  with eight 512-byte stub slots, and each registration copies its closure
+  stub into the next slot. The page is writable only while that slot is copied
+  and executable again immediately afterwards, so it stays W^X; a full page is
+  kept because C may already store its callbacks, and the next registration
+  gets a fresh page. The VM's `CallbackStubPool` and the AOT
+  `oskel_callback_create` share the slot size from `include/ffi_types.h`.
+  `tests/native_build_extern_callback_pool.oskl` registers twelve callbacks,
+  checks that they occupy at most two pages, and invokes the first and last.
+- **FFI callbacks on Windows and x86-64 macOS (PHASE 7f.15).** A callback
+  (`fn(...): R` parameter) now crosses the C boundary on every hosted x86-64
+  target, not only Linux. The Microsoft x64 closure stub saves the four integer
+  and four SSE argument registers, reads a struct return's hidden `sret` pointer
+  from `rcx`, passes a 1/2/4/8-byte struct in one GPR and a larger one by
+  reference, and reserves the 32-byte shadow space. The POSIX stub maps its
+  executable page with `MAP_ANON` (`0x1000`) on macOS instead of Linux's
+  `MAP_ANONYMOUS` (`0x20`). The extern thunk also shifts a callback parameter
+  past a by-reference return, so a callback that returns a class-MEMORY struct
+  no longer lands in the `sret` slot. `oskel_add_hosted_callback_tests()` now
+  registers the callback fixtures on Linux, Windows and Intel macOS; the
+  Windows VM and AOT both pass the struct-parameter and struct-return fixtures
+  under Wine, and the arm64 engine keeps rejecting the declaration.
 - **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
   gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
   64-entry handle table and returns a 1-based `int` id, exactly like the VM's
@@ -38,7 +61,6 @@ may change between minor versions.
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
 
->>>>>>> 058c14be4cb6947c195eb3b62f190581012f7352
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable

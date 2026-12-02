@@ -15817,26 +15817,35 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 //
 // The context is 32 bytes in the arena: the closure tag and payload, the Oskel
 // global base, and a pointer to the shared arena state. The body reads it from
-// r10. The stub lives in a private `mmap` page, because the image's own text is
-// not writable and the compiler cannot know a runtime closure's address. The
-// page is mapped read+write, filled, and then `mprotect`ed to read+execute:
-// it is never writable and executable at the same time (W^X), exactly like the
-// JIT's `JitCode::assign`. This helper exists only in the hosted mode, where
-// libc provides `mmap` and `mprotect`.
+// r10. The stub lives in a private executable page, because the image's own text
+// is not writable and the compiler cannot know a runtime closure's address. The
+// page is mapped read+write, filled, and then made read+execute: it is never
+// writable and executable at the same time (W^X), exactly like the JIT's
+// `JitCode::assign`. POSIX uses `mmap`/`mprotect`; Windows uses
+// `VirtualAlloc`/`VirtualProtect` plus an instruction-cache flush.
 void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                        CodeGen::Label fail, const DataBlob& msgOom,
-                        const DataBlob& msgCallback, int stateSlot) {
+                        CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgCallback,
+                        int stateSlot, Abi abi, Os os) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label mmapFailed = cg.newLabel();
   CodeGen::Label protectFailed = cg.newLabel();
+  CodeGen::Label writeProtectFailed = cg.newLabel();
   CodeGen::Label haveState = cg.newLabel();
+  CodeGen::Label newPage = cg.newLabel();
+  CodeGen::Label havePage = cg.newLabel();
+  CodeGen::Label gotPage = cg.newLabel();
+  const bool win64 = abi == Abi::Win64;
+  static_assert(ffi::kCallbackStubSlotSize == 512,
+                "the emitted slot shift assumes a 512-byte callback stub slot");
 
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
-  // [rbp-24] the closure tag, [rbp-32] its payload, [rbp-40] the body address.
+  cg.subRegImm32(Rsp, 96);
+  // [rbp-24] the closure tag, [rbp-32] its payload, [rbp-40] the body address,
+  // [rbp-48] the current stub page, [rbp-56] the slot, [rbp-64] a new-page
+  // flag and [rbp-72] the old protection VirtualProtect reports.
   cg.movToMem(Rbp, -24, Rsi);
   cg.movToMem(Rbp, -32, Rdx);
   cg.movToMem(Rbp, -40, Rdi);
@@ -15855,67 +15864,148 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   // The shared arena state is created once and pointed at by every registration,
   // so a callback that allocates advances the cursor the next callback sees.
   // The global table is an array of 16-byte `AotValue` slots; the pointer is
-  // the slot's payload (the tag stays nil, since no Oskel code reads it).
+  // the slot's payload (the tag stays nil, since no Oskel code reads it). The
+  // block also carries the stub pool: [16] is the current page and [24] the
+  // number of slots already filled.
   cg.movFromMem(R10, R15, 16 * stateSlot + 8);
   cg.testReg(R10);
   cg.jcc(Jcc::Ne, haveState);
-  cg.movImm(Rdi, 16);
+  cg.movImm(Rdi, 32);
   cg.callLabel(allocLabel);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
   cg.movReg(R10, Rax);
+  cg.xorReg(R11, R11);
+  cg.movToMem(R10, 16, R11);
+  cg.movToMem(R10, 24, R11);
   cg.movToMem(R15, 16 * stateSlot + 8, R10);
   cg.bind(haveState);
+  cg.movReg(Rbx, R10);  // the shared state
   cg.movToMem(R12, 24, R10);
   // Every allocation above advanced r13/r14; the state starts from the current
   // arena, not from a snapshot taken before the context existed.
   cg.movToMem(R10, 0, R13);
   cg.movToMem(R10, 8, R14);
 
-  // mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0).
-  // The page is writable only while the stub is copied in; `mprotect` below
-  // turns it read+execute before the function returns, so it is never W+X. A
-  // callback is a System V shape, emitted on the Linux and macOS hosted
-  // targets; Windows rejects the parameter.
-  cg.xorReg(Rdi, Rdi);
-  cg.movImm(Rsi, 4096);
-  cg.movImm(Rdx, 3);
-  cg.movImm(Rcx, 0x22);
-  cg.movImm(R8, -1);
-  cg.xorReg(R9, R9);
-  cg.callExternal("mmap");
-  cg.cmpImm32(Rax, -1);
-  cg.jcc(Jcc::Eq, mmapFailed);
-  cg.movReg(Rbx, Rax);  // the stub page
+  // Pick the next slot in the current stub page, or reserve a new page when the
+  // current one is full. The page is writable only while the slot is copied and
+  // executable again immediately afterwards, so it is never W+X. POSIX uses
+  // mmap/mprotect; Windows uses VirtualAlloc/VirtualProtect and flushes the
+  // instruction cache.
+  cg.movFromMem(R10, Rbx, 16);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, newPage);
+  cg.movFromMem(R11, Rbx, 24);
+  cg.cmpImm32(R11, static_cast<std::int32_t>(ffi::kCallbackStubsPerPage));
+  cg.jcc(Jcc::B, havePage);
+  cg.bind(newPage);
+  if (win64) {
+    cg.xorReg(Rcx, Rcx);    // lpAddress = NULL
+    cg.movImm(Rdx, 4096);   // dwSize
+    cg.movImm(R8, 0x3000);  // MEM_COMMIT | MEM_RESERVE
+    cg.movImm(R9, 0x04);    // PAGE_READWRITE
+    cg.callExternal("VirtualAlloc");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, mmapFailed);
+  } else {
+    // mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0).
+    // MAP_ANONYMOUS is 0x20 on Linux and MAP_ANON is 0x1000 on macOS; using
+    // the Linux value there would map a file-backed region and fail.
+    const std::int64_t mapFlags = os == Os::MacOs ? 0x1002 : 0x22;
+    cg.xorReg(Rdi, Rdi);
+    cg.movImm(Rsi, 4096);
+    cg.movImm(Rdx, 3);
+    cg.movImm(Rcx, mapFlags);
+    cg.movImm(R8, -1);
+    cg.xorReg(R9, R9);
+    cg.callExternal("mmap");
+    cg.cmpImm32(Rax, -1);
+    cg.jcc(Jcc::Eq, mmapFailed);
+  }
+  cg.movToMem(Rbx, 16, Rax);
+  cg.xorReg(R11, R11);
+  cg.movToMem(Rbx, 24, R11);
+  cg.movToMem(Rbp, -48, Rax);
+  cg.movImmToMem32(Rbp, -64, 1);
+  cg.jmp(gotPage);
 
-  cg.movImmByteToMem(Rbx, 0, 0x49);   // movabs r10, ...
-  cg.movImmByteToMem(Rbx, 1, 0xBA);
-  cg.movToMem(Rbx, 2, R12);           // the context
-  cg.movImmByteToMem(Rbx, 10, 0x49);  // movabs r11, ...
-  cg.movImmByteToMem(Rbx, 11, 0xBB);
+  cg.bind(havePage);
+  cg.movToMem(Rbp, -48, R10);
+  cg.movImmToMem32(Rbp, -64, 0);
+  if (win64) {
+    cg.movReg(Rcx, R10);
+    cg.movImm(Rdx, 4096);
+    cg.movImm(R8, 0x04);  // PAGE_READWRITE
+    cg.leaMem(R9, Rbp, -72);
+    cg.callExternal("VirtualProtect");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, writeProtectFailed);
+  } else {
+    cg.movReg(Rdi, R10);
+    cg.movImm(Rsi, 4096);
+    cg.movImm(Rdx, 3);
+    cg.callExternal("mprotect");
+    cg.cmpImm32(Rax, -1);
+    cg.jcc(Jcc::Eq, writeProtectFailed);
+  }
+
+  cg.bind(gotPage);
+  // slot = page + used * kCallbackStubSlotSize.
+  cg.movFromMem(R10, Rbp, -48);
+  cg.movFromMem(R11, Rbx, 24);
+  cg.movReg(Rax, R11);
+  cg.shlImm8(Rax, 9);  // kCallbackStubSlotSize is 512
+  cg.addReg(Rax, R10);
+  cg.movToMem(Rbp, -56, Rax);
+
+  cg.movImmByteToMem(Rax, 0, 0x49);  // movabs r10, ...
+  cg.movImmByteToMem(Rax, 1, 0xBA);
+  cg.movToMem(Rax, 2, R12);           // the context
+  cg.movImmByteToMem(Rax, 10, 0x49);  // movabs r11, ...
+  cg.movImmByteToMem(Rax, 11, 0xBB);
   cg.movFromMem(R10, Rbp, -40);
-  cg.movToMem(Rbx, 12, R10);          // the body
-  cg.movImmByteToMem(Rbx, 20, 0x41);  // jmp r11
-  cg.movImmByteToMem(Rbx, 21, 0xFF);
-  cg.movImmByteToMem(Rbx, 22, 0xE3);
+  cg.movToMem(Rax, 12, R10);          // the body
+  cg.movImmByteToMem(Rax, 20, 0x41);  // jmp r11
+  cg.movImmByteToMem(Rax, 21, 0xFF);
+  cg.movImmByteToMem(Rax, 22, 0xE3);
 
-  // mprotect(page, 4096, PROT_READ|PROT_EXEC): drop write permission now that
-  // the stub is complete. A failure unmaps the page and reports a clean build
-  // error; a stub that is still writable must never reach C.
-  cg.movReg(Rdi, Rbx);
-  cg.movImm(Rsi, 4096);
-  cg.movImm(Rdx, 5);
-  cg.callExternal("mprotect");
-  cg.cmpImm32(Rax, -1);
-  cg.jcc(Jcc::Eq, protectFailed);
+  cg.movFromMem(R11, Rbx, 24);
+  cg.addImm32(R11, 1);
+  cg.movToMem(Rbx, 24, R11);
+
+  // Drop write permission now that the slot is complete. A failure on a fresh
+  // page releases it; a page that already holds callbacks is kept.
+  cg.movFromMem(R10, Rbp, -48);
+  if (win64) {
+    cg.movReg(Rcx, R10);
+    cg.movImm(Rdx, 4096);
+    cg.movImm(R8, 0x20);  // PAGE_EXECUTE_READ
+    cg.leaMem(R9, Rbp, -72);
+    cg.callExternal("VirtualProtect");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, protectFailed);
+    // The CPU may have prefetched the writable page; flush it before C calls
+    // the stub. GetCurrentProcess() returns the pseudo-handle in rax.
+    cg.callExternal("GetCurrentProcess");
+    cg.movReg(Rcx, Rax);
+    cg.movFromMem(Rdx, Rbp, -48);
+    cg.movImm(R8, 4096);
+    cg.callExternal("FlushInstructionCache");
+  } else {
+    cg.movReg(Rdi, R10);
+    cg.movImm(Rsi, 4096);
+    cg.movImm(Rdx, 5);
+    cg.callExternal("mprotect");
+    cg.cmpImm32(Rax, -1);
+    cg.jcc(Jcc::Eq, protectFailed);
+  }
 
   // The page is intentionally process-lifetime. C may store the function
   // pointer for a later call (a stored callback, including an `atexit`
   // handler), and Oskel has no way to learn when C is done with it; freeing
   // it here would break that contract. The OS reclaims the mapping at exit.
-  // BACKLOG §6 item 29 tracks pooling or an explicit release contract.
-  cg.movReg(Rax, Rbx);
-  cg.addImm32(Rsp, 32);
+  cg.movFromMem(Rax, Rbp, -56);
+  cg.addImm32(Rsp, 96);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -15924,12 +16014,29 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   emitFailCall(cg, fail, msgOom);
   cg.bind(mmapFailed);
   emitFailCall(cg, fail, msgCallback);
+  cg.bind(writeProtectFailed);
+  emitFailCall(cg, fail, msgCallback);
   cg.bind(protectFailed);
-  // The stub was written but could not be made executable; unmap it before
-  // reporting so a failed registration does not leave a writable page behind.
-  cg.movReg(Rdi, Rbx);
-  cg.movImm(Rsi, 4096);
-  cg.callExternal("munmap");
+  // Only a page that never held a callback can be released safely; an older
+  // page may already be stored by C, so it stays mapped.
+  cg.movFromMem(R10, Rbp, -64);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, writeProtectFailed);
+  if (win64) {
+    cg.movFromMem(Rcx, Rbp, -48);
+    cg.xorReg(Rdx, Rdx);
+    cg.movImm(R8, 0x8000);  // MEM_RELEASE
+    cg.callExternal("VirtualFree");
+  } else {
+    cg.movFromMem(Rdi, Rbp, -48);
+    cg.movImm(Rsi, 4096);
+    cg.callExternal("munmap");
+  }
+  // The page is gone: clear the pool so a later registration maps a new one
+  // instead of trying to write into freed memory.
+  cg.xorReg(R10, R10);
+  cg.movToMem(Rbx, 16, R10);
+  cg.movToMem(Rbx, 24, R10);
   emitFailCall(cg, fail, msgCallback);
 }
 
@@ -15951,12 +16058,14 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
                       const DataBlob& msgCStringTooLong, const DataBlob& msgStructReturn,
                       const DataBlob& msgStructField) {
   constexpr std::int32_t kStageBytes = (6 + 8) * 8;  // six GPRs and eight SSE slots
+  const bool win64 = sig.win64;
   // Five callee-saved registers are pushed (rbx, r12-r15), then the stage and
-  // the window live below them. The stage base must clear the saved r15 at
-  // -40, or the SSE slots overwrite it and the body returns a wrong r15.
-  constexpr std::int64_t kSavedBytes = 5 * 8;
-  constexpr std::int64_t kStageBase = -(kSavedBytes + 8 + kStageBytes);
-  constexpr std::int64_t kArgs = kStageBase - 16;    // window[0]
+  // the window live below them. Win64 also requires rdi/rsi, which the boxing
+  // helpers use. The stage base must clear the saved registers, or the SSE
+  // slots overwrite one and the body returns a wrong value.
+  const std::int64_t kSavedBytes = (win64 ? 7 : 5) * 8;
+  const std::int64_t kStageBase = -(kSavedBytes + 8 + kStageBytes);
+  const std::int64_t kArgs = kStageBase - 16;  // window[0]
   const std::int32_t arity = static_cast<std::int32_t>(sig.arity);
   // A struct return needs room below the argument window for the returned map
   // value, the C bytes staged from its fields, the hidden `sret` pointer and
@@ -15992,6 +16101,10 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
   cg.push(R13);
   cg.push(R14);
   cg.push(R15);
+  if (win64) {
+    cg.push(Rdi);
+    cg.push(Rsi);
+  }
   cg.subRegImm32(Rsp, frameBytes + 8);
   cg.movReg(R12, R10);          // the closure context from the stub
   cg.movFromMem(R15, R12, 16);  // the Oskel global base
@@ -16001,21 +16114,40 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
 
   // Save the C arguments before any helper call. The SSE slots keep the raw
   // bits: a `float` is narrowed back to binary32 below, a `double` is verbatim.
-  for (int i = 0; i < 6; ++i) cg.movToMem(Rbp, kStageBase + 8 * i, kSysVIntArgRegs[i]);
-  for (int i = 0; i < 8; ++i) {
-    cg.movqFromXmm(R11, kXmmBase + i);
-    cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
+  if (win64) {
+    for (int i = 0; i < 4; ++i) cg.movToMem(Rbp, kStageBase + 8 * i, kWin64IntArgRegs[i]);
+    for (int i = 0; i < 4; ++i) {
+      cg.movqFromXmm(R11, kXmmBase + i);
+      cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
+    }
+  } else {
+    for (int i = 0; i < 6; ++i) cg.movToMem(Rbp, kStageBase + 8 * i, kSysVIntArgRegs[i]);
+    for (int i = 0; i < 8; ++i) {
+      cg.movqFromXmm(R11, kXmmBase + i);
+      cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
+    }
   }
 
   // Assemble each struct parameter's C bytes below the window. A register-class
   // struct contributes one eightbyte per entry; a class-MEMORY struct (or one
   // that did not fit the registers) is a contiguous block on the incoming stack.
+  // Win64 passes every non-register struct by reference, so the slot holds a
+  // pointer to the caller's copy instead of the bytes.
+  const std::int64_t argBase = win64 ? 48 : 16;
   for (const AotCallbackParam& param : sig.params) {
     if (param.structIndex < 0) continue;
     const AotStructLayout& layout = sig.structs[static_cast<std::size_t>(param.structIndex)];
     const std::int64_t dest = kParamBuf + layout.bufOffset;
     if (param.memory) {
-      cg.leaMem(Rsi, Rbp, 16 + param.stackOffset);
+      if (win64 && param.win64ByRef) {
+        if (param.gpr >= 0) {
+          cg.movFromMem(Rsi, Rbp, kStageBase + 8 * param.gpr);
+        } else {
+          cg.movFromMem(Rsi, Rbp, argBase + param.stackOffset);
+        }
+      } else {
+        cg.leaMem(Rsi, Rbp, argBase + param.stackOffset);
+      }
       cg.leaMem(Rdi, Rbp, dest);
       cg.movImm(Rcx, static_cast<std::int64_t>(layout.layout.size));
       cg.cld();
@@ -16061,9 +16193,9 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
     } else if (param.sse >= 0) {
       cg.movFromMem(R11, Rbp, kStageBase + 8 * (6 + param.sse));
     } else if (param.cls == ffi::ParamClass::Float) {
-      cg.movFromMem32(R11, Rbp, 16 + param.stackOffset);
+      cg.movFromMem32(R11, Rbp, argBase + param.stackOffset);
     } else {
-      cg.movFromMem(R11, Rbp, 16 + param.stackOffset);
+      cg.movFromMem(R11, Rbp, argBase + param.stackOffset);
     }
 
     if (param.cls == ffi::ParamClass::Float) {
@@ -16304,6 +16436,10 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
   cg.movToMem(R11, 0, R13);
   cg.movToMem(R11, 8, R14);
   cg.addImm32(Rsp, frameBytes + 8);
+  if (win64) {
+    cg.pop(Rsi);
+    cg.pop(Rdi);
+  }
   cg.pop(R15);
   cg.pop(R14);
   cg.pop(R13);
@@ -19971,7 +20107,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
     CodeGen::Label callbackCreate = cg.newLabel();
     if (callbacks != nullptr && !callbacks->empty()) {
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
-                         extras.callbackStateSlot);
+                         extras.callbackStateSlot, extras.abi, extras.os);
       for (const AotCallbackSignature& signature : *callbacks) {
         emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.tableNew,
                          handles.memberSet, handles.memberGet, voidPtrBox, fail, msgOom,
