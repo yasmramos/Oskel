@@ -511,13 +511,13 @@ a section is a closed item.
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- 42 of the 49
-    `std` modules carry one, and 267 of the 583 `.oskl` files in the repo (the
-    legacy corpus, whose suites also compile loose through
-    `compileLoose`/`setStrictTypes(false)`); (b) the same rule for
-    *locals*, which needs the scope-aware slot table of item 42 first; (c) a
-    mode that also rejects an implicit `any` where the checker can prove a
-    narrower type (the "no silent dynamic" half); (d) decide whether `any`
+    count what is left. Still open: (a) remove the last markers -- 21 of the 50
+    `std` modules carry one (29 are typed), and 281 of the 587 `.oskl` files in
+    the repo, the other 260 of them in the legacy corpus, whose suites also
+    compile loose through `compileLoose`/`setStrictTypes(false)`; (b) the same
+    rule for *locals*, which needs the scope-aware slot table of item 42 first;
+    (c) a mode that also rejects an implicit `any` where the checker can prove
+    a narrower type (the "no silent dynamic" half); (d) decide whether `any`
     keeps its current unchecked behaviour or gains a checked downcast at the
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
@@ -757,6 +757,18 @@ a section is a closed item.
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.
+
+17. **[P2] A name an import should have provided is reported as an unknown
+    type.** `import mod.Dog;` names a module, so it binds nothing, and
+    `fn pet(d: Dog)` then fails with `unknown type name, found 'Dog'` -- the
+    annotation error, not the real one (`module 'mod.Dog' not found`). The
+    parse-time type check runs before the import is resolved, so the message
+    names the symptom and hides the cause. Two changes would fix it: the
+    parser records the paths its pre-scan probed and the message lists them
+    (`this file imports: mod.Dog`), and the three module probes keep the
+    `CompileError` they swallow today, so a type that a *broken* module should
+    have provided is reported with that module's own file and line instead of
+    `unknown type name`.
 
 ---
 

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: streaming files.
 //
 // Imported as `import std.fs;` (qualified: `std.fs.readText`),
@@ -23,7 +22,7 @@ let File = FileClass;
 
 // Opens `path` and returns a `File`. `mode` is `"r"`, `"w"` or `"a"`.
 @MustUse
-fn open(path: string, mode: string) {
+fn open(path: string, mode: string): FileClass {
   return File(path, mode);
 }
 
@@ -36,14 +35,14 @@ fn readText(path: string): string {
 }
 
 // Creates or truncates `path` and writes `text`.
-fn writeText(path: string, text: string) {
+fn writeText(path: string, text: string): void {
   let file = File(path, "w");
   defer { file.close(); }
   file.write(text);
 }
 
 // Creates `path` if needed and appends `text` at the end.
-fn appendText(path: string, text: string) {
+fn appendText(path: string, text: string): void {
   let file = File(path, "a");
   defer { file.close(); }
   file.write(text);
@@ -52,7 +51,7 @@ fn appendText(path: string, text: string) {
 // Copies `from` to `to` in 64 KiB chunks. `to` is created or truncated. A
 // source and destination that name the same path are rejected before `to` is
 // opened, so a copy never truncates its input.
-fn copyFile(from: string, to: string) {
+fn copyFile(from: string, to: string): void {
   if (from == to) {
     panic("copyFile: source and destination are the same path");
   }
