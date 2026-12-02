@@ -608,6 +608,7 @@ struct GlobalSlots {
 // program's, because the lexer rejects `$` in an identifier.
 constexpr const char* kAotRandomStateGlobal = "$randomState";
 constexpr const char* kAotMutexTableGlobal = "$mutexTable";
+constexpr const char* kAotChannelTableGlobal = "$channelTable";
 // The hidden global that points at the shared block holding the arena cursor and
 // end across a C callback. A C caller expects r13/r14/r15 preserved, but those
 // are the Oskel arena/global state, so the callback body parks them here while
@@ -3377,17 +3378,34 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
+  // `cErrno()`/`cSetErrno()` (std.clib) reach the C library's per-thread error
+  // slot. The accessor that returns the slot's address is a C library detail --
+  // `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
+  // UCRT -- so the compiler picks the name and a freestanding or WASM image has
+  // no C library to ask. A user binding with either name shadows the builtin and
+  // is left to the ordinary global path.
+  bool readsCErrno = false;
+  for (const char* name : {"cErrno", "cSetErrno"}) {
+    if (unassignedRead(name)) readsCErrno = true;
+  }
+  if (readsCErrno) {
+    if (mode != LinkMode::Hosted) {
+      throw LoweringError(
+          "lowering: cErrno()/cSetErrno() read the C library's errno slot; add "
+          "'--mode hosted' (std.clib)");
+    }
+    builtins.emplace("cErrno", rt.cErrnoBuiltin);
+    builtins.emplace("cSetErrno", rt.cSetErrnoBuiltin);
+  }
+
   // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
   // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
-  // a value across the thread boundary. `Mutex` is a real OS mutex (PHASE
-  // 15.2b); the channel surface is still PHASE 15.2c, so those names are
-  // seeded as explicit unsupported stubs -- the module builds and the rest
-  // works, while calling a Channel reports the phase instead of pretending it
-  // is implemented. A
-  // freestanding or WASM image has no host, so a read of any thread name there
-  // is the dedicated error, not the generic "read but never assigned" a typo
-  // produces. A user binding with the same name shadows the builtin and is
-  // left to the ordinary global path.
+  // a value across the thread boundary. `Mutex` (PHASE 15.2b) and `Channel`
+  // (PHASE 15.2c) are real OS objects behind a fixed handle table, so the whole
+  // module is the same surface on both engines. A freestanding or WASM image has
+  // no host, so a read of any thread name there is the dedicated error, not the
+  // generic "read but never assigned" a typo produces. A user binding with the
+  // same name shadows the builtin and is left to the ordinary global path.
   bool readsThreadBuiltin = false;
   for (const char* name :
        {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
@@ -3548,6 +3566,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotMutexTableGlobal] = mutexTableSlot;
   }
 
+  // `Channel` (PHASE 15.2c) keeps its own handle table the same way, and its own
+  // slot: a program may use one surface and not the other, and each keeps its
+  // image byte for byte.
+  int channelTableSlot = -1;
+  if (globals.slotOfName.count("channelCreate") != 0 ||
+      globals.slotOfName.count("channelSend") != 0 ||
+      globals.slotOfName.count("channelReceive") != 0 ||
+      globals.slotOfName.count("channelClose") != 0) {
+    channelTableSlot = globals.count++;
+    globals.slotOfName[kAotChannelTableGlobal] = channelTableSlot;
+  }
+
   // `pcall` needs the same treatment for a different reason: the error sink has
   // to find the innermost handler from a plain call, so the handler's address
   // lives in a hidden global the sink reads. `collectGlobals` pre-assigns
@@ -3610,7 +3640,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // The hidden runtime slots are seeded by the chunk entry too.
   for (const char* name :
        {kAotRandomStateGlobal, kAotPcallHandlerGlobal, kAotPcallKeyGlobal, kAotClockOriginGlobal,
-        kAotArgsGlobal, kAotMutexTableGlobal, kAotCallbackStateGlobal}) {
+        kAotArgsGlobal, kAotMutexTableGlobal, kAotChannelTableGlobal, kAotCallbackStateGlobal}) {
     if (globals.slotOfName.count(name) != 0) globals.seeded.insert(name);
   }
 
@@ -4009,6 +4039,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.sourceLineSlot = sourceLineSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
+  extras.channelTableSlot = channelTableSlot;
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,

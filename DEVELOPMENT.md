@@ -2128,6 +2128,24 @@ binary prints byte for byte what the VM prints).
       `include/ffi_types.h`. `tests/native_build_extern_callback_pool.oskl`
       registers twelve callbacks, asserts they occupy at most two pages, and invokes
       the first and last after both pages have been made executable.
+- **7f.17** (done) — `std.clib` on macOS and Windows, through the
+      `cErrno()`/`cSetErrno()` builtins. 7f.12 recorded the module as a host
+      requirement *because* the accessor is a per-C-library spelling and an
+      unused `extern "C"` declaration is still a relocation, so the module
+      declared `__errno_location` and refused macOS and Windows by name. The
+      accessor is now the compiler's job: the two builtins read and write the
+      per-thread error slot, and each backend binds the name the target's C
+      library uses -- `__errno_location` on glibc and musl, `__error` on macOS,
+      `_errno` on the UCRT -- with the same OS switch the hosted link already
+      carries. `std/clib.oskl` is a thin wrapper (`_cErrno()`/`_cSetErrno()`
+      captured at load, so a program-level global of the same name cannot
+      shadow the builtin inside the module), the `buffer(4)`/`memcpy`
+      marshalling is gone, and the Linux-only refusals in `clibSupportError`
+      are gone with it; freestanding and WebAssembly still refuse, because
+      there is no C library to ask. `oskel.build_clib_hosted` moved outside the
+      x86-64 guard so the macOS image runs there too (an arm64 host links it
+      and skips the run), and the fixture now uses `fopen`/`strlen`, which
+      every hosted destination exports, instead of the POSIX `open`/`close`.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -3078,7 +3096,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; AOT Channel and freestanding/WASM remain 15.2c)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; 15.2c done: hosted AOT `Channel`; freestanding/WASM rejection and 15.3 atomics remain)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3302,8 +3320,8 @@ the heap and the global table, with no GIL.
   `threadYield`. A worker gets its own arena, keeps the program's global table
   and returns its result through the thread record; POSIX uses `pthread_create`
   and Windows `CreateThread`. `import std.thread` builds on a hosted image;
-  `Channel` is an explicit unsupported stub until 15.2c. Freestanding and WASM
-  keep rejecting the module with a dedicated message and exit 65
+  freestanding and WASM keep rejecting the module with a dedicated message and
+  exit 65
   (`tests/aot/thread_requires_vm.oskl`). Test: `tests/native_build_thread.oskl`
   (VM parity, including shared globals, a worker-created array and a worker
   that starts a worker).
@@ -3315,6 +3333,23 @@ the heap and the global table, with no GIL.
   non-recursive like the VM's `std::mutex`. Test:
   `tests/native_build_thread_mutex.oskl` (four workers over one critical
   section, an exact total, VM parity).
+- **15.2c (done) — hosted AOT `Channel`.** `channelCreate` claims a slot in a
+  64-entry handle table of its own (a separate hidden global from the mutex
+  table, so a program that uses one surface keeps the other's image byte for
+  byte) and returns a 1-based `int` id. The record holds the host mutex and
+  condition variable -- `pthread_mutex_t`/`pthread_cond_t` on POSIX, which the
+  prelude now exposes as `condInit`/`condWait`/`condBroadcast`, and
+  `SRWLOCK`/`CONDITION_VARIABLE` on Windows via `SleepConditionVariableSRW` and
+  `WakeAllConditionVariable` -- plus head, tail, a free-list, count, capacity
+  and the closed flag. The queue is a singly-linked list of 24-byte arena nodes;
+  `receive` recycles its node through the free-list, so a long-lived channel
+  allocates at most the peak number of queued values. A capacity of 0 is
+  unbounded and a positive one parks `send` while the queue is full; `receive`
+  parks while it is empty; every mutation broadcasts and every wait is a
+  predicate loop. `send` after `close` raises and `receive` returns an `error`
+  value once the queue drains, which is the VM's asymmetry. Test:
+  `tests/native_build_thread_channel.oskl` (unbounded FIFO, a bounded
+  producer/consumer, the close and error paths, VM parity).
 - **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
   `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 

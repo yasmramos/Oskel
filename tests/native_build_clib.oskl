@@ -1,10 +1,13 @@
 // Fixture for `std.clib` across both engines (tests/build_hosted_extern.cmake).
 //
-// The module reads the C error slot through `__errno_location`, which is the
-// one thing an `extern "C"` binding cannot express: `errno` is a macro, not a
-// symbol. The harness runs this file on the development VM and as a hosted AOT
-// binary and requires the two to print the same bytes, so every assertion below
-// holds on both.
+// The module reads and writes the C error slot, which is the one thing an
+// `extern "C"` binding cannot express: `errno` is a macro over an accessor the
+// C library names, not a symbol. The harness runs this file on the development
+// VM and as a hosted AOT binary and requires the two to print the same bytes,
+// so every assertion below holds on both.
+//
+// The C calls are the portable ones -- `fopen`, `strlen` -- because the fixture
+// also runs on macOS and Windows, where `open` is `_open`.
 //
 // The exact `strerror` text is printed but not asserted: the C library
 // translates it when a message locale is set, and the harness compares the two
@@ -12,25 +15,25 @@
 import std.clib;
 
 extern "C" {
-  fn open(path: cstring, flags: int32, mode: int32): int32;
-  fn close(fd: int32): int32;
+  fn fopen(path: cstring, mode: cstring): ptr;
+  fn strlen(text: cstring): size_t;
 }
 
-// A failed call reports the reason out of band: `open` returns -1 and the slot
-// says why.
-let missing = open(cstring("/nonexistent/oskel-clib-fixture"), 0, 0);
-assertEq(missing, -1);
+// A failed call reports the reason out of band: `fopen` returns NULL and the
+// slot says why.
+let missing = fopen(cstring("/nonexistent/oskel-clib-fixture"), "r");
+assert(missing == nil);
 assertEq(clib.errno(), clib.ENOENT);
 let message = clib.errorText(clib.errno());
 assert(message != "");
 print("missing:", message);
 
 // C sets the slot only on failure, so a successful call leaves the previous
-// value in place. The engine must not invent a zero.
-let devnull = open(cstring("/dev/null"), 0, 0);
-assert(devnull >= 0);
+// value in place. The engine must not invent a zero. `strlen` is the portable
+// success case: it is in libc, libSystem and the UCRT, and it never touches the
+// slot.
+assertEq(strlen(cstring("oskel")), 5);
 assertEq(clib.errno(), clib.ENOENT);
-assertEq(close(devnull), 0);
 
 // `setErrno` writes the same slot the accessor reads: the direction a callback
 // needs to report a failure back to C.

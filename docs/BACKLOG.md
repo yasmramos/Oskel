@@ -528,22 +528,6 @@ a section is a closed item.
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
 
-41. **[P2] `std.clib` is a Linux binding (partial).** The C error surface
-    (`errno()`, `setErrno()`, `errorText()` and the `E*` constants) landed as
-    `std/clib.oskl`, a hosted module over `__errno_location`, `strerror` and
-    `memcpy`. It is Linux-only because the accessor is a per-C-library spelling:
-    macOS exports `__error`, Windows `_errno`, and a declaration of the wrong one
-    fails to link even when the program never calls it (an unused declaration is
-    still a relocation). So a
-    portable surface needs one module per C library rather than three
-    declarations in one, plus a scanner rule that picks the module for the
-    destination. The AOT refusals are already by name
-    (`oskel.build_clib_{freestanding,wasm,macos,windows}_error`). Also open: the
-    constants are the Linux numbering, so a macOS module needs its own table
-    (`ENOTEMPTY` and friends differ), and a `loadInt32`/`storeInt32` builtin
-    would let the module read the slot in place instead of copying four bytes
-    through a `buffer(4)` with `memcpy`.
-
 42. **[P1] The declared types travel with the proto; no backend consumes them
     yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
     `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
@@ -692,21 +676,37 @@ a section is a closed item.
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
 
-46. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
-    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
-    at run time, and a native image has none — its C symbols are link-time
-    relocations, which is what an `extern "C"` declaration produces. The AOT
-    and WebAssembly lowerers reject the three names with a dedicated message
-    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
-    "global 'X' is read but never assigned" a typo produces, and
-    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
-    trapping stub would only move the failure to the first call; the link-time
-    declaration is the correct answer for a native image. `std.ffi` is the
-    named layer over the three names and inherits the limit by construction:
-    the module captures `dlopen` when it loads, so `import std.ffi;` reaches
-    the same refusal (`tests/native_build_std_ffi.oskl`, registered for the
-    freestanding, hosted and WASM destinations), while
-    `tests/91_std_ffi.oskl` pins the calls and both failure policies on the VM.
+46. **[P1] (decision changed) The dynamic-FFI builtins are VM-only today, and
+    that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
+    §20 item 10) ask the host for a loader at run time, and a freestanding image
+    has none — its C symbols are link-time relocations, which is what an
+    `extern "C"` declaration produces. Today the AOT and WebAssembly lowerers
+    reject the three names with a dedicated message (`dynamicFfiRefusal` in
+    `include/native/lower.h`) instead of the generic "global 'X' is read but
+    never assigned" a typo produces, and `tests/check_builtin_parity.cmake`
+    lists them in `vm_only`. `std.ffi` is the named layer over the three and
+    inherits the limit by construction, because it captures them when it loads
+    (`tests/native_build_std_ffi.oskl`).
+
+    A **hosted** image does have a loader, so the limit shrinks in two
+    increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
+    the refusal: neither has a loader to ask.
+
+    1. **The loader.** `dlopen`/`dlsym` become AOT builtins in the hosted mode
+       on Linux, macOS x86-64 and Windows (`dlopen`/`dlsym` from libc,
+       `LoadLibraryA`/`GetProcAddress` on Windows; `dlopen(nil)` is the process).
+       The failure text stays the VM's (`cannot open '<path>'`,
+       `cannot resolve '<name>'`), so `pcall` and the parity fixtures see the
+       same thing. `cfn` keeps a refusal of its own that says why.
+
+    2. **`cfn` with a literal signature.** `cfn(addr, "double(double)")` names
+       its prototype in a constant, so the lowering can emit the same thunk
+       `extern "C"` uses and hand it the address through the closure's upvalue
+       (`call rax` instead of a link-time relocation). A signature computed at
+       run time stays rejected, with the message pointing at `extern "C"`.
+
+    Both increments are the AOT backend's work alone: the bytecode, the VM and
+    `std.ffi`'s source do not change.
 
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
@@ -1023,11 +1023,27 @@ git history. Item numbers are stable and never reused.
   1-based indices, so a forged id is a clean error and never a wild read. Two
   threads calling `Mutex()` for the first time at the same instant can race on
   the table (the VM serializes its registry), so create mutexes before starting
-  workers; the table holds 64 mutexes. `Channel` is still an explicit
-  unsupported stub (PHASE 15.2c), so `import std.thread` builds but calling one
-  reports the phase. Freestanding and WASM keep rejecting the
-  module with exit 65. The VM-side GC is quiescent while workers run, so
-  worker-created cycles are reclaimed after the last join. (open: 15.2c).
+  workers; the table holds 64 mutexes. `Channel` (PHASE 15.2c) is a real OS
+  queue behind the same kind of handle table: a record holds the host mutex and
+  condition variable plus head/tail/count/capacity/closed, the queue is a
+  singly-linked list of 24-byte arena nodes recycled through a per-channel
+  free-list, `send` parks while a bounded channel is full and `receive` parks
+  while it is empty, and every mutation broadcasts so the opposite waiter
+  wakes. `send` on a closed channel raises and `receive` returns an error value
+  once the queue drains, which is the VM's asymmetry. The table holds 64
+  channels and its first-use allocation races the same way the mutex table
+  does. Freestanding and WASM keep rejecting the module with exit 65. The
+  VM-side GC is quiescent while workers run, so worker-created cycles are
+  reclaimed after the last join.
+- #43 — VM/AOT divergence in the *value* of a thread, mutex or channel handle:
+  the VM numbers all three surfaces from one `nextId_` counter, while a
+  compiled image keeps one table per surface, so `thread.start(...)` followed
+  by `Mutex()` yields `2` for the mutex in the VM and `1` in the image. The
+  handle is still usable on both engines and every operation behaves
+  identically; only the printed number differs. A fixture must therefore never
+  print a handle, and the error messages that name one (`channel 3 does not
+  exist`) are only comparable by their tail. Unifying the numbering would mean
+  one shared counter in the image across three tables; (open, deliberate).
 - #42 — the AOT register file lives in the frame, so a pure integer loop
   reloads and stores every operand per operation. `arith` (20 000 000
   iterations of `s = s + i * 2`, no allocation) takes 173.8 ms in the
@@ -1053,6 +1069,18 @@ git history. Item numbers are stable and never reused.
   `tests/73_async_event_loop.oskl` passes there and is registered in
   `oskel_aot_parity_fixtures`. Bare metal still has no descriptor source;
   item 32 tracks that capability gap. (closed).
+- `std.clib` is portable across the three hosted destinations (was open §6 item
+  41, a number that collided with the closed `std.thread` entry above): the
+  `cErrno()`/`cSetErrno()` builtins bind the accessor the target's C library
+  names -- `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on
+  the UCRT -- so `std/clib.oskl` is a thin wrapper with no `extern "C"`
+  declaration of an accessor, no `buffer(4)`/`memcpy` dance, and no Linux-only
+  refusal. `oskel build` still refuses a freestanding image and WebAssembly,
+  which have no C library, and `oskel.build_clib_hosted` runs the fixture on the
+  VM and as a hosted image on Linux, macOS and Windows. Still open: the `E*`
+  constants keep the Linux numbering, so a macOS or Windows program that
+  compares against them can be off (`ENOTEMPTY` and friends differ); compare
+  against the names, not the numbers, until a per-target table lands. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 

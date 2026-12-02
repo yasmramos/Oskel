@@ -18,6 +18,22 @@ may change between minor versions.
   `oskel build` share the implementation, and `tests/native_build_ui.oskl` pins
   the scroll offset, clipping, caret bounds and hit testing.
 
+- **`Channel` on the hosted AOT backend (PHASE 15.2c).** `import std.thread` now
+  gives a compiled binary a real OS channel: `channelCreate` claims a slot in a
+  64-entry handle table and returns a 1-based `int` id, and the record holds the
+  host mutex and condition variable (`pthread_mutex_t`/`pthread_cond_t` on Linux
+  and macOS, `SRWLOCK`/`CONDITION_VARIABLE` on Windows) around a FIFO of
+  24-byte arena nodes recycled through a per-channel free-list. A capacity of
+  `0` is unbounded and a positive one parks `send` while the queue is full;
+  `receive` parks while it is empty. Every mutation broadcasts, so the opposite
+  waiter wakes, and every wait is a predicate loop. `send` after `close` raises
+  and `receive` returns an `error` value once the queue drains, matching the VM.
+  The wrong-count and wrong-type messages word identically on both engines; a
+  handle's numeric value is not comparable (the VM numbers three surfaces from
+  one counter, the image from three tables), which is recorded in
+  `docs/BACKLOG.md` §6. Covered by `tests/native_build_thread_channel.oskl`,
+  which drains an unbounded channel, bounds one at two with a producer and a
+  consumer, and checks the close and error paths on the VM and the hosted image.
 - **Inline array store and `push` (PHASE 14.8).** A `xs[i] = v` whose receiver
   is an array, whose index is an integer and whose array already has the
   capacity is written inline: the helper's job on that path is a capacity check
@@ -129,6 +145,20 @@ may change between minor versions.
   sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
   now runs its `awaitReady` file-handle check on Windows too, and
   `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
+- **`std.clib` on macOS and Windows, and the `cErrno()`/`cSetErrno()` builtins
+  (PHASE 7f.17).** The C error surface used to declare `__errno_location`, the
+  glibc and musl accessor, so `oskel build` refused macOS and Windows by name.
+  The two new builtins read and write the C library's per-thread error slot and
+  each backend binds the accessor its target's C library names --
+  `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
+  UCRT -- so `std/clib.oskl` is a thin wrapper with no accessor declaration, no
+  `buffer(4)`/`memcpy` marshalling and no Linux-only refusal. Freestanding
+  images and WebAssembly still refuse the module: there is no C library to ask.
+  `oskel.build_clib_hosted` runs the fixture on the VM and as a hosted image on
+  the three hosted destinations, and `tests/native_build_clib.oskl` now uses
+  `fopen`/`strlen`, which every one of them exports, instead of the POSIX
+  `open`/`close`.
+
 - **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
   padding, child)` fills its frame and insets one child; `withSize(width,
   height)` pins either dimension (0 leaves it measured), so a row of cards can
@@ -227,7 +257,7 @@ may change between minor versions.
   `pthread_mutex_t` on Linux and macOS and an `SRWLOCK` on Windows, both
   non-recursive like the VM's `std::mutex`, so `mutex.with(...)` serializes the
   same critical section on both engines and a body that raises still unlocks.
-  `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
+  `Channel` is PHASE 15.2c (above). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
 - **Register renaming inside a promoted loop (PHASE 14.3).** A body with no

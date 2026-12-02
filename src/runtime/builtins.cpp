@@ -1988,6 +1988,26 @@ void registerBuiltins(Runtime& in) {
     return Value(std::string(bytes.begin(), bytes.end()));
   });
 
+  // The C library's per-thread error slot: the out-of-band channel every C
+  // function reports failure through. `errno` is a macro over a function that
+  // returns the slot's address, not a symbol, so no `extern "C"` declaration
+  // can reach it; and that function's name differs per C library, so the
+  // compiler -- which knows the target -- binds it instead of a module
+  // (`std.clib` is the documented surface over these two). The slot is read
+  // after a call that failed: C never clears it on success.
+  in.addNative("cErrno", [](Runtime& in, Args args) -> Value {
+    need(in, "cErrno", args, 0);
+    return Value(static_cast<int64_t>(errno));
+  });
+
+  // The other direction: a callback that has to tell C it failed returns the
+  // error convention its caller documents and leaves the reason here.
+  in.addNative("cSetErrno", [](Runtime& in, Args args) -> Value {
+    need(in, "cSetErrno", args, 1);
+    errno = static_cast<int>(wantInt(in, "cSetErrno", args[0]));
+    return Value();
+  });
+
   // Reads a C pointer stored at `offset` inside a `cstring`/`buffer` and copies
   // the NUL-terminated text it points at. This is how an event union exposes a
   // `const char *` field (`SDL_TextInputEvent.text`) to the development engine;
