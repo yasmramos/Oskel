@@ -69,6 +69,15 @@ it as a caveat:
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
+- The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
+  weilnetz's **date-stamped snapshots**, and one of them broke the boot tests:
+  `2026.12.1` never returns from `isa-debug-exit`, so `bare_metal_test` hung
+  until the CTest timeout, while `2026.8.11` on the same runner and QEMU 11.1.0
+  on macOS booted the same image in ~10 s. The step pins
+  `--version=2026.8.11` and prints the version it installed; unpin only after a
+  newer snapshot is seen to boot. `bare_metal_test` also carries its own
+  `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
+  the whole job.
 
 ## Build and tests
 
