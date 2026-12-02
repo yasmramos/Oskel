@@ -7,7 +7,7 @@
 
 // A `native fn` can now carry the C spelling of its result. These bind to real
 // host builtins, so the calls run.
-native fn len(v): size_t;
+native fn len(v: any): size_t;
 native fn str(v: any): string;
 
 assertEq(len([1, 2, 3]), 3);

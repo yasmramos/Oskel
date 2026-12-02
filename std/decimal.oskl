@@ -18,6 +18,6 @@ let BigDecimal = big;
 
 // The short constructor form. `decimal("19.99")` is exactly
 // `BigDecimal("19.99")`.
-fn decimal(value) {
+fn decimal(value: string): big {
   return BigDecimal(value);
 }

@@ -1,7 +1,7 @@
 // A closure created in a nested block must keep the variables of every
 // enclosing scope alive after the function that created it has returned.
 
-fn fromIf() {
+fn fromIf(): function {
   let y = 5;
   if (true) {
     return () => y;
@@ -9,7 +9,7 @@ fn fromIf() {
 }
 assertEq(fromIf()(), 5);
 
-fn fromBlock() {
+fn fromBlock(): function {
   let y = 5;
   {
     let z = 1;
@@ -18,7 +18,7 @@ fn fromBlock() {
 }
 assertEq(fromBlock()(), 6);
 
-fn fromFor() {
+fn fromFor(): function {
   let y = 5;
   for (var i = 0; i < 1; i += 1) {
     return () => y + i;
@@ -26,7 +26,7 @@ fn fromFor() {
 }
 assertEq(fromFor()(), 5);
 
-fn fromWhile() {
+fn fromWhile(): function {
   let y = 5;
   while (true) {
     return () => y;
@@ -34,7 +34,7 @@ fn fromWhile() {
 }
 assertEq(fromWhile()(), 5);
 
-fn fromForIn() {
+fn fromForIn(): function {
   let base = 10;
   for n in 1..3 {
     if (n == 2) {
@@ -45,7 +45,7 @@ fn fromForIn() {
 assertEq(fromForIn()(), 12);
 
 // Several levels of nesting, and mutation through the captured variable.
-fn counterFromBlock() {
+fn counterFromBlock(): function {
   var count = 0;
   {
     {
@@ -61,12 +61,12 @@ assertEq(next(), 1);
 assertEq(next(), 2);
 
 // Closures made in the same scope share the variable they capture.
-fn shared() {
+fn shared(): map {
   var value = 1;
   let result = {};
   if (true) {
     result.get = () => value;
-    result.set = v => {
+    result.set = v: any => {
       value = v;
     };
   }

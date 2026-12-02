@@ -185,13 +185,28 @@ int main() {
   // slot `importIatRva` publishes holds that same entry RVA before binding.
   // The list is derived from `PeImport`, so adding an import extends the check
   // instead of leaving a hard-coded count behind.
-  const char* expected[] = {"WriteFile", "GetStdHandle", "ExitProcess", "VirtualAlloc",
-                            "GetSystemTimeAsFileTime", "GetTickCount64", "CreateFileA",
-                            "ReadFile", "CloseHandle", "SetFilePointerEx", "DeleteFileA",
-                            "MoveFileA", "CreateDirectoryA", "RemoveDirectoryA",
-                            "SetCurrentDirectoryA", "GetCurrentDirectoryA",
-                            "FindFirstFileA", "FindNextFileA", "FindClose",
-                            "GetFileAttributesExA"};
+  const char* expected[] = {"WriteFile",
+                            "GetStdHandle",
+                            "ExitProcess",
+                            "VirtualAlloc",
+                            "GetSystemTimeAsFileTime",
+                            "GetTickCount64",
+                            "CreateFileA",
+                            "ReadFile",
+                            "CloseHandle",
+                            "SetFilePointerEx",
+                            "DeleteFileA",
+                            "MoveFileA",
+                            "CreateDirectoryA",
+                            "RemoveDirectoryA",
+                            "SetCurrentDirectoryA",
+                            "GetCurrentDirectoryA",
+                            "FindFirstFileA",
+                            "FindNextFileA",
+                            "FindClose",
+                            "GetFileAttributesExA",
+                            "QueryPerformanceCounter",
+                            "QueryPerformanceFrequency"};
   static_assert(sizeof(expected) / sizeof(expected[0]) ==
                     static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its name here");

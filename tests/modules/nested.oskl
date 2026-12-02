@@ -3,6 +3,6 @@
 
 import modules.util;
 
-fn sumOfSquares(a, b) {
+fn sumOfSquares(a: int, b: int): int {
   return modules.util.square(a) + modules.util.square(b);
 }

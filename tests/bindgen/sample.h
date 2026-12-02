@@ -53,6 +53,8 @@ API struct Point make_point(int x, int y);
 API div_t div(int num, int denom);
 API enum Color pick_color(int seed);
 API int apply(int (*cb)(int), int n);
+API int apply_point(int (*cb)(struct Point), int x);
+API struct Point make_point_cb(struct Point (*cb)(void));
 API void log_msg(const char *fmt, ...);
 
 /* A pointer to a callback, an array of callbacks and a calling convention are

@@ -8,7 +8,7 @@ let logger = create({
   name: "app",
   level: "info",
   clock: () => 1700000000,
-  sink: (record) => w.writeln(format(record)),
+  sink: (record: any) => w.writeln(format(record)),
 });
 
 print("level =", logger.level(), logger.levelValue(), logger.name());
@@ -46,12 +46,12 @@ print("format =", format(r));
 print("format no time =", format({level: 30, message: "m"}));
 
 let seen = [];
-let l2 = create({level: "debug", name: "cap", clock: () => 0, sink: (rec) => { seen[len(seen)] = rec; }});
+let l2 = create({level: "debug", name: "cap", clock: () => 0, sink: (rec: any) => { seen[len(seen)] = rec; }});
 l2.info("one", {a: 1});
 l2.error("two");
 print("records =", seen);
 
-print("off =", pcall(() => { let l = create({level: "off", clock: () => 0, sink: (r) => print("SHOULD NOT PRINT")}); l.error("x"); }).ok);
+print("off =", pcall(() => { let l = create({level: "off", clock: () => 0, sink: (r: any) => print("SHOULD NOT PRINT")}); l.error("x"); }).ok);
 print("bad level =", pcall(() => create({level: "nope"})).ok);
 print("bad fields =", pcall(() => l2.info("x", 42)).ok);
 print("bad options =", pcall(() => create("nope")).ok);

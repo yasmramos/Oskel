@@ -33,7 +33,7 @@ fn cwd(): string {
 }
 
 // Changes the current working directory.
-fn chdir(path: string) {
+fn chdir(path: string): void {
   _dir.changeDir(path);
 }
 

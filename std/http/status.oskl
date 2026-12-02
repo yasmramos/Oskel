@@ -18,7 +18,7 @@
 //   statusText(404)  -> "Not Found"
 //   statusText(999)  -> panic
 @MustUse
-fn statusText(code) {
+fn statusText(code: int): string {
   if (type(code) != "int" || code < 100 || code > 599) {
     panic("std.http.status.statusText: expected a status in 100..599, got '" + str(code) + "'");
   }
@@ -89,36 +89,36 @@ fn statusText(code) {
 
 // True for a code in 100..599, the range a status line can carry.
 @MustUse
-fn isValid(code) {
+fn isValid(code: int): bool {
   return type(code) == "int" && code >= 100 && code <= 599;
 }
 
 // True for 1xx (informational).
 @MustUse
-fn isInformational(code) {
+fn isInformational(code: int): bool {
   return type(code) == "int" && code >= 100 && code <= 199;
 }
 
 // True for 2xx (success).
 @MustUse
-fn isSuccess(code) {
+fn isSuccess(code: int): bool {
   return type(code) == "int" && code >= 200 && code <= 299;
 }
 
 // True for 3xx (redirection).
 @MustUse
-fn isRedirect(code) {
+fn isRedirect(code: int): bool {
   return type(code) == "int" && code >= 300 && code <= 399;
 }
 
 // True for 4xx (client error).
 @MustUse
-fn isClientError(code) {
+fn isClientError(code: int): bool {
   return type(code) == "int" && code >= 400 && code <= 499;
 }
 
 // True for 5xx (server error).
 @MustUse
-fn isServerError(code) {
+fn isServerError(code: int): bool {
   return type(code) == "int" && code >= 500 && code <= 599;
 }

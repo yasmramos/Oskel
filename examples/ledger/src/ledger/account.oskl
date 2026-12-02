@@ -21,7 +21,7 @@ fn typeName(kind: AccountType): string {
   return "unknown";
 }
 
-fn tryParseType(text) {
+fn tryParseType(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "account: the type must be a string"};
   }
@@ -61,7 +61,7 @@ fn normal(kind: AccountType): string {
   return isDebitNormal(kind) ? "debit" : "credit";
 }
 
-fn create(code: string, name: string, kind: AccountType) {
+fn create(code: string, name: string, kind: AccountType): map {
   if (len(code) == 0) {
     panic("account: the code must not be empty");
   }
@@ -77,7 +77,7 @@ fn create(code: string, name: string, kind: AccountType) {
   };
 }
 
-fn validate(account) {
+fn validate(account: any): map {
   if (type(account) != "map") {
     panic("account: expected a map");
   }
@@ -97,7 +97,7 @@ fn validate(account) {
 }
 
 // The chart a new ledger starts with: a small service business.
-fn defaultChart() {
+fn defaultChart(): array {
   return [
     create("1000", "Cash", AccountType.Asset),
     create("1100", "Accounts Receivable", AccountType.Asset),
@@ -115,7 +115,7 @@ fn defaultChart() {
 }
 
 // `code -> account`, the lookup every journal validation uses.
-fn chartByCode(accounts) {
+fn chartByCode(accounts: array): map {
   var byCode = {};
   for account in accounts {
     validate(account);
@@ -128,8 +128,8 @@ fn chartByCode(accounts) {
 }
 
 // The accounts ordered by code, so a report is deterministic.
-fn sorted(accounts) {
+fn sorted(accounts: array): array {
   let ordered = accounts.clone();
-  ordered.sort((left, right) => left.code < right.code);
+  ordered.sort((left: any, right: any) => left.code < right.code);
   return ordered;
 }

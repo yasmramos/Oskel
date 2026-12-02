@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 70
 // Two tasks wait on each other's futures. The ready queue empties with both
 // tasks still waiting, so the end-of-script check reports a deadlock instead of

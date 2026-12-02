@@ -596,8 +596,68 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
     int gpr = signature.returnMemory ? 1 : 0;
     int sse = 0;
     std::int64_t stack = 0;
-    for (const std::string& declared : spec.callbackParams) {
-      const std::string type = declared.empty() ? "int32" : declared;
+    std::int64_t nextStructBuf = 0;
+    signature.arity = spec.callbackParamSpecs.empty() ? spec.callbackParams.size()
+                                                      : spec.callbackParamSpecs.size();
+    signature.params.reserve(signature.arity);
+    for (std::size_t i = 0; i < signature.arity; ++i) {
+      ffi::TypeSpec declared;
+      if (i < spec.callbackParamSpecs.size()) {
+        declared = spec.callbackParamSpecs[i];
+      } else {
+        declared.scalarType = spec.callbackParams[i];
+      }
+      if (declared.isStruct) {
+        ffi::StructLayout layout;
+        std::string reason;
+        if (!ffi::buildStructLayout(declared.fields, layout, reason)) {
+          throw LoweringError("lowering: " + reason);
+        }
+        const int index = static_cast<int>(signature.structs.size());
+        AotStructLayout entry;
+        entry.layout = layout;
+        entry.bufOffset = nextStructBuf;
+        nextStructBuf += std::max<std::int64_t>(
+            16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+        for (std::size_t f = 0; f < layout.fields.size(); ++f) {
+          entry.fieldNameLabels.push_back(cg.newLabel());
+        }
+        int needGpr = 0;
+        int needSse = 0;
+        for (int e = 0; e < layout.eightbyteCount; ++e) {
+          if (layout.eightbyte[e] == 'S') ++needSse; else ++needGpr;
+        }
+        if (layout.isMemory || gpr + needGpr > 6 || sse + needSse > 8) {
+          AotCallbackParam param;
+          param.cls = ffi::ParamClass::Int;
+          param.argIndex = static_cast<int>(i);
+          param.structIndex = index;
+          param.memory = true;
+          param.stackOffset = stack;
+          stack += static_cast<std::int64_t>((layout.size + 7) / 8 * 8);
+          signature.params.push_back(std::move(param));
+        } else {
+          for (int e = 0; e < layout.eightbyteCount; ++e) {
+            AotCallbackParam param;
+            param.argIndex = static_cast<int>(i);
+            param.eightbyte = e;
+            param.structIndex = index;
+            if (layout.eightbyte[e] == 'S') {
+              param.cls = ffi::ParamClass::Double;
+              param.type = "double";
+              param.sse = sse++;
+            } else {
+              param.cls = ffi::ParamClass::Int;
+              param.type = "int64";
+              param.gpr = gpr++;
+            }
+            signature.params.push_back(std::move(param));
+          }
+        }
+        signature.structs.push_back(std::move(entry));
+        continue;
+      }
+      const std::string type = declared.scalarType.empty() ? "int32" : declared.scalarType;
       ffi::ParamClass cls = ffi::ParamClass::Int;
       if (!ffi::classifyParam(type, cls)) {
         throw LoweringError("lowering: callback parameter type '" + type +
@@ -606,6 +666,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       AotCallbackParam param;
       param.cls = cls;
       param.type = type;
+      param.argIndex = static_cast<int>(i);
       if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
         if (sse < 8) {
           param.sse = sse++;
@@ -621,27 +682,41 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       }
       signature.params.push_back(std::move(param));
     }
+    auto sameStructLayout = [](const ffi::StructLayout& a, const ffi::StructLayout& b) {
+      if (a.size != b.size || a.fields.size() != b.fields.size()) return false;
+      for (std::size_t k = 0; k < a.fields.size(); ++k) {
+        if (a.fields[k].name != b.fields[k].name || a.fields[k].type != b.fields[k].type) {
+          return false;
+        }
+      }
+      return true;
+    };
     for (std::size_t i = 0; i < callbacks.size(); ++i) {
       if (callbacks[i].returnsStruct != signature.returnsStruct) continue;
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
-      if (signature.returnsStruct) {
-        const ffi::StructLayout& a = callbacks[i].returnStruct.layout;
-        const ffi::StructLayout& b = signature.returnStruct.layout;
-        if (a.size != b.size || a.fields.size() != b.fields.size()) continue;
-        bool sameLayout = true;
-        for (std::size_t k = 0; k < a.fields.size(); ++k) {
-          if (a.fields[k].name != b.fields[k].name || a.fields[k].type != b.fields[k].type) {
-            sameLayout = false;
-            break;
-          }
-        }
-        if (!sameLayout) continue;
+      if (signature.returnsStruct &&
+          !sameStructLayout(callbacks[i].returnStruct.layout, signature.returnStruct.layout)) {
+        continue;
       }
-      if (callbacks[i].params.size() != signature.params.size()) continue;
+      if (callbacks[i].arity != signature.arity) continue;
+      if (callbacks[i].structs.size() != signature.structs.size()) continue;
       bool same = true;
+      for (std::size_t k = 0; k < signature.structs.size(); ++k) {
+        if (!sameStructLayout(callbacks[i].structs[k].layout, signature.structs[k].layout)) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) continue;
+      if (callbacks[i].params.size() != signature.params.size()) continue;
       for (std::size_t k = 0; k < signature.params.size(); ++k) {
-        if (callbacks[i].params[k].type != signature.params[k].type) {
+        const AotCallbackParam& a = callbacks[i].params[k];
+        const AotCallbackParam& b = signature.params[k];
+        if (a.cls != b.cls || a.type != b.type || a.argIndex != b.argIndex ||
+            a.eightbyte != b.eightbyte || a.structIndex != b.structIndex ||
+            a.memory != b.memory || a.gpr != b.gpr || a.sse != b.sse ||
+            a.stackOffset != b.stackOffset) {
           same = false;
           break;
         }
@@ -1652,6 +1727,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // relocations.
   RuntimeHandles entry = newRuntimeHandles(cg);
   AotRuntimeHandles rt = newAotRuntimeHandles(cg);
+  bool needsThreadRuntime = false;
   CodeGen::Label chunkEntry = cg.newLabel();
   CodeGen::Label mainEntry = cg.newLabel();
   std::vector<StringConstant> stringConstants;
@@ -1859,20 +1935,42 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
-  // `std.thread` (PHASE 15.1) is backed by the development VM's OS-thread
-  // runtime. The AOT backend has no thread entry, shared arena or synchronization
-  // primitives yet, so name the module instead of leaving the generic
-  // "read but never assigned" message a typo would produce. A user binding with
-  // the same name shadows the builtin and is left to the ordinary global path.
+  // `std.thread` (PHASE 15.2a) has a hosted OS-thread entry: a worker owns its
+  // own arena, the global table is shared, and `threadStart`/`threadJoin` hand
+  // a value across the thread boundary. The synchronization surface is still
+  // PHASE 15.2b/15.2c, so those names are seeded as explicit unsupported stubs
+  // -- the module builds and the base API works, while calling a Mutex or
+  // Channel reports the phase instead of pretending it is implemented. A
+  // freestanding or WASM image has no host, so a read of any thread name there
+  // is the dedicated error, not the generic "read but never assigned" a typo
+  // produces. A user binding with the same name shadows the builtin and is
+  // left to the ordinary global path.
+  bool readsThreadBuiltin = false;
   for (const char* name :
        {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
         "threadCurrentId", "mutexCreate", "mutexLock", "mutexUnlock", "channelCreate",
         "channelSend", "channelReceive", "channelClose"}) {
-    if (unassignedRead(name)) {
+    if (unassignedRead(name)) readsThreadBuiltin = true;
+  }
+  if (readsThreadBuiltin) {
+    if (mode != LinkMode::Hosted) {
       throw LoweringError(
-          "lowering: std.thread requires the development VM; the AOT backend has no thread "
-          "runtime (PHASE 15.2)");
+          "lowering: std.thread requires a hosted binary; add '--mode hosted' (PHASE 15.2)");
     }
+    needsThreadRuntime = true;
+    builtins.emplace("threadStart", rt.threadStartBuiltin);
+    builtins.emplace("threadJoin", rt.threadJoinBuiltin);
+    builtins.emplace("threadIsAlive", rt.threadIsAliveBuiltin);
+    builtins.emplace("threadYield", rt.threadYieldBuiltin);
+    builtins.emplace("threadSleep", rt.threadSleepBuiltin);
+    builtins.emplace("threadCurrentId", rt.threadCurrentIdBuiltin);
+    builtins.emplace("mutexCreate", rt.mutexCreateBuiltin);
+    builtins.emplace("mutexLock", rt.mutexLockBuiltin);
+    builtins.emplace("mutexUnlock", rt.mutexUnlockBuiltin);
+    builtins.emplace("channelCreate", rt.channelCreateBuiltin);
+    builtins.emplace("channelSend", rt.channelSendBuiltin);
+    builtins.emplace("channelReceive", rt.channelReceiveBuiltin);
+    builtins.emplace("channelClose", rt.channelCloseBuiltin);
   }
 
   // `memSize()` is bare metal only: its value comes from the multiboot map, and
@@ -2079,6 +2177,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // Two scratch slots at the end of the local region hold them across that call;
   // a program that does not call `args` reserves neither.
   const int argSlots = argsSlot >= 0 ? 2 : 0;
+  std::vector<FunctionUnwind> unwind;
+  const std::size_t rootStart = cg.code().size();
   emitRootPrologue(cg, rootRegisters, rootLocals + argSlots);
   if (argsSlot >= 0) {
     cg.movToMem(kFileBase, localSlotOffset(rootRegisters, rootLocals), X64Reg::Rdi);
@@ -2187,6 +2287,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
     emitRootEpilogue(cg, frame.callbackStateSlot);
+    unwind.push_back(
+        {rootStart, cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8), 16,
+         true});
   }
 
   // Every child proto: a function with the lowering's own convention
@@ -2202,6 +2306,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const int fnLocals = fn.numLocals > 0 ? fn.numLocals : 0;
     const std::int64_t arenaMark =
         protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
+    const std::size_t fnStart = cg.code().size();
     emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark);
 
     // Save the closure this frame was entered with (`self`, in rdx) just below
@@ -2294,6 +2399,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
     emitFunctionEpilogue(cg, arenaMark);
+    unwind.push_back(
+        {fnStart, cg.code().size(),
+         static_cast<std::uint32_t>(frameBytes(fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1))),
+         11, false});
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -2301,6 +2410,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // (emitted by `emitFreestandingRuntime`) calls this and exits with its
   // result. The frame keeps rsp 16-byte aligned at the `call` into the chunk,
   // which the System V ABI requires (a callee sees rsp % 16 == 8 at entry).
+  const std::size_t mainStart = cg.code().size();
   cg.bind(mainEntry);
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
@@ -2320,6 +2430,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
+  // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
+  unwind.push_back({mainStart, cg.code().size(), 0, 4, false});
 
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,
@@ -2354,6 +2466,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
+  extras.threads = needsThreadRuntime;
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput,
                  target.os == Os::Freestanding, randomStateSlot, pcallHandlerSlot,
@@ -2385,5 +2498,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // image is closed without a linker.
   result.externals = cg.externalRefs();
   result.exports = cg.exportedSymbols();
+  result.functions = std::move(unwind);
   return result;
 }

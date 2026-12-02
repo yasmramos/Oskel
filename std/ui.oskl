@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: declarative widgets and a headless layout.
 //
 // Imported as `import std.ui as ui;` (qualified: `ui.Column`), as

@@ -87,11 +87,11 @@ assertEq(r3.rest(), "");
 // --- StringReader: predicates and tokens ------------------------------------
 
 let r4 = StringReader("aaabbbccc");
-assertEq(r4.readWhile(c => c == "a"), "aaa");
-assertEq(r4.skipWhile(c => c == "b"), 3);
+assertEq(r4.readWhile(c: any => c == "a"), "aaa");
+assertEq(r4.skipWhile(c: any => c == "b"), 3);
 assertEq(r4.rest(), "ccc");
-assertEq(r4.readWhile(c => true), "ccc");
-assertEq(r4.readWhile(c => true), "");
+assertEq(r4.readWhile(c: any => true), "ccc");
+assertEq(r4.readWhile(c: any => true), "");
 
 let r5 = StringReader("  foo\tbar\nbaz ");
 assertEq(r5.readToken(), "foo");

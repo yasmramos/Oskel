@@ -8,7 +8,7 @@ import ledger.account;
 import ledger.core;
 import ledger.reports;
 
-fn book() {
+fn book(): map {
   let value = core.create(account.defaultChart());
   core.postSimple(value, "2026-01-02", "Owner investment", "1000", "3000", money.parse("25000.00"));
   core.postSimple(value, "2026-01-03", "Equipment purchase", "1500", "1000", money.parse("8000.00"));
@@ -21,6 +21,6 @@ fn book() {
   return value;
 }
 
-fn text(value, color: bool) {
+fn text(value: map, color: bool): string {
   return reports.summary(value, color);
 }

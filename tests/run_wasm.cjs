@@ -22,10 +22,32 @@ async function main() {
     return 65;
   }
   const { runOskel } = await import('../hosts/wasm/oskel_host.mjs');
+  const args = process.argv.slice(3);
+  const byte = Buffer.alloc(1);
+  function readLine(prompt) {
+    if (prompt) process.stdout.write(prompt);
+    const bytes = [];
+    let sawAny = false;
+    for (;;) {
+      const count = fs.readSync(0, byte, 0, 1, null);
+      if (count === 0) {
+        if (!sawAny) return null;
+        break;
+      }
+      sawAny = true;
+      if (byte[0] === 10) break;
+      bytes.push(byte[0]);
+    }
+    let line = Buffer.from(bytes).toString('utf8');
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    return line;
+  }
   return runOskel(bytes, {
     write(fd, data) {
       (fd === 2 ? process.stderr : process.stdout).write(data);
     },
+    args,
+    readLine,
   });
 }
 

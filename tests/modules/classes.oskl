@@ -13,6 +13,6 @@ class Point {
 }
 
 // A private helper (leading `_`) that the public factory uses.
-fn _hidden(x: int) { return Point(x, x); }
+fn _hidden(x: int): any { return Point(x, x); }
 
-fn diagonal(x: int) { return _hidden(x); }
+fn diagonal(x: int): any { return _hidden(x); }

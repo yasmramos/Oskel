@@ -199,8 +199,11 @@ class EnumScannerImpl {
               }
             }
           }
-        } catch (const CompileError &) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // The compiler reports the module's real error when it loads it, but
+          // a type annotation in the importing file is checked first: keep the
+          // failure so the parser can name it instead of "unknown type name".
+          recordFailure(file, error);
         }
       }
     }
@@ -209,7 +212,15 @@ class EnumScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::InterfaceScanner interfaceScanner_;
   Parser::ClassScanner classScanner_;
@@ -251,8 +262,11 @@ class InterfaceScannerImpl {
           parser.setClassScanner(classScanner_);
           parser.parseProgram();
           result = parser.declaredInterfaces();
-        } catch (const CompileError &) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // The compiler reports the module's real error when it loads it, but
+          // a type annotation in the importing file is checked first: keep the
+          // failure so the parser can name it instead of "unknown type name".
+          recordFailure(file, error);
         }
       }
     }
@@ -261,7 +275,15 @@ class InterfaceScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::ClassScanner classScanner_;
@@ -302,8 +324,10 @@ class ClassScannerImpl {
           parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
           parser.parseProgram();
           result = parser.effectiveClassInfos();
-        } catch (const CompileError&) {
-          // The compiler reports the module's real error when it loads it.
+        } catch (const CompileError& error) {
+          // See `EnumScannerImpl`: the failure is kept for the parser's
+          // unknown-type diagnostic.
+          recordFailure(file, error);
         }
       }
     }
@@ -312,7 +336,15 @@ class ClassScannerImpl {
     return result;
   }
 
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
  private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::InterfaceScanner interfaceScanner_;
@@ -324,6 +356,12 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   auto enums = std::make_shared<EnumScannerImpl>(resolver);
   auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
   auto classes = std::make_shared<ClassScannerImpl>(resolver);
+  // One log for the three probes: a module is parsed once per probe kind, and
+  // the first failure is the one worth reporting.
+  auto failures = std::make_shared<std::vector<std::string>>();
+  enums->setFailureLog(failures);
+  interfaces->setFailureLog(failures);
+  classes->setFailureLog(failures);
 
   Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
   Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
@@ -364,7 +402,15 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
     auto scanner = weakInterfaces.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
   });
-  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner)};
+  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner),
+          std::move(failures)};
+}
+
+void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
+  parser.setEnumScanner(scanners.enums);
+  parser.setInterfaceScanner(scanners.interfaces);
+  parser.setClassScanner(scanners.classes);
+  parser.setImportScanLog(scanners.failures);
 }
 
 // Builds the module loader the compiler uses for `import` declarations. It
@@ -378,29 +424,31 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
-  return [resolver, scanners](const std::string& path, int line, int col) -> StmtPtr {
-    std::string file;
-    std::string message;
-    if (!resolver.resolve(path, file, message)) {
-      throw CompileError{message, line, col};
-    }
-    std::string moduleSource;
-    if (!readSourceFile(file, moduleSource)) {
-      throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
-    }
-    try {
-      Parser parser(lex(moduleSource), file);
-      parser.setEnumScanner(scanners.enums);
-      parser.setInterfaceScanner(scanners.interfaces);
-      parser.setClassScanner(scanners.classes);
-      StmtPtr program = parser.parseProgram();
-      for (const Warning &warning : parser.warnings())
-        printCompileWarning(file, moduleSource, warning, platformPosix());
-      return program;
-    } catch (const CompileError &error) {
-      throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
-    }
-  };
+  return
+      [resolver, scanners](const std::string& path, int line, int col) -> Compiler::ImportedSource {
+        std::string file;
+        std::string message;
+        if (!resolver.resolve(path, file, message)) {
+          throw CompileError{message, line, col};
+        }
+        std::string moduleSource;
+        if (!readSourceFile(file, moduleSource)) {
+          throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
+        }
+        try {
+          Parser parser(lex(moduleSource), file);
+          installModuleProbes(parser, scanners);
+          StmtPtr program = parser.parseProgram();
+          for (const Warning& warning : parser.warnings())
+            printCompileWarning(file, moduleSource, warning, platformPosix());
+          // The module decides its own strictness: a migrated file in `std` must
+          // not be dragged into the loose mode of the program that imports it.
+          return Compiler::ImportedSource{std::move(program),
+                                          Compiler::sourceRequestsLooseTypes(moduleSource)};
+        } catch (const CompileError& error) {
+          throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
+        }
+      };
 }
 
 // The AOT targets `--target` accepts, keyed by the canonical backend name from
@@ -600,6 +648,7 @@ struct HostRequirements {
   bool sdl = false;
   bool skia = false;
   bool sockets = false;
+  bool clib = false;
 
   bool anyUi() const { return sdl || skia; }
 
@@ -610,6 +659,7 @@ struct HostRequirements {
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
+    if (clib) value |= kOskcNeedsClib;
     return value;
   }
 
@@ -618,6 +668,7 @@ struct HostRequirements {
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
+    needs.clib = (value & kOskcNeedsClib) != 0;
     return needs;
   }
 };
@@ -642,6 +693,7 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
                              suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
+    if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
     if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
       needs.skia = true;
@@ -683,6 +735,32 @@ std::string socketSupportError(const Target& target, LinkMode mode) {
   }
   if (target.os == Os::Windows) {
     return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
+  }
+  return {};
+}
+
+// Empty when `target`/`mode` can host `std.clib`, otherwise the diagnostic. The
+// module reads the C error slot through `__errno_location`, the glibc and musl
+// accessor. macOS spells it `__error` and Windows `_errno`, and a declaration of
+// the wrong accessor fails to link even when the program never calls it, so a
+// portable version needs one module per C library rather than three
+// declarations in one (BACKLOG item 41). The module's other symbols are the
+// plain libc names `memcpy` and `strerror`, which a user binding may also
+// declare, so the requirement is recorded from the import.
+std::string clibSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.clib is unavailable on WebAssembly; it reads the host C library";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.clib requires a hosted binary; add '--mode hosted'";
+  }
+  if (target.os == Os::MacOs) {
+    return "std.clib is a Linux binding; macOS spells the errno accessor "
+           "'__error' (BACKLOG item 41)";
+  }
+  if (target.os == Os::Windows) {
+    return "std.clib is a Linux binding; Windows spells the errno accessor "
+           "'_errno' (BACKLOG item 41)";
   }
   return {};
 }
@@ -777,7 +855,10 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
     command += " -o " + shellQuote(output);
     if (target.os == Os::Linux) command += " -no-pie";
     if (target.os == Os::MacOs) command += " -arch x86_64";
-    command += " -lm";
+    // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
+    // prelude. glibc before 2.34 keeps them in libpthread, so name the flag on
+    // every POSIX hosted link; macOS accepts it through libSystem.
+    command += " -pthread -lm";
     for (const std::string &dir : libraryPaths) command += " -L" + shellQuote(dir);
     for (const std::string &dir : runPaths) {
       command += " -Wl,-rpath," + shellQuote(dir);
@@ -868,6 +949,10 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     // caller says so with `--mode hosted`.
     if (host.sockets) {
       const std::string reason = socketSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
+    if (host.clib) {
+      const std::string reason = clibSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
     if (usesUi) {
@@ -979,7 +1064,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         return linkStatus;
       }
     } else if (target.os == Os::Windows) {
-      image = buildStaticPe(target, chunk.code, {}, chunk.processEntry);
+      image = buildStaticPe(target, chunk.code, {}, chunk.processEntry, chunk.functions);
     } else if (target.os == Os::Freestanding) {
       image = buildBareMetalElf(target, chunk.code, chunk.processEntry);
     } else {
@@ -1007,6 +1092,18 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
   return 0;
 }
 
+bool strictForSource(const std::string& source, TypeRule rule) {
+  switch (rule) {
+    case TypeRule::Strict:
+      return true;
+    case TypeRule::Loose:
+      return false;
+    case TypeRule::Auto:
+      break;
+  }
+  return !Compiler::sourceRequestsLooseTypes(source);
+}
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -1022,7 +1119,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool emitObject, bool autoHostedForUi, bool sourcePositions,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool) {
+                const std::vector<std::string>& linkObjects, const std::string& tool,
+                TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1037,9 +1135,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -1057,6 +1153,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1173,9 +1270,8 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 // belongs.
 //
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
-int emitBytecodeFile(const std::string &source, const std::string &name,
-                     const std::string &output, const std::string &argv0,
-                     const std::string &tool) {
+int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
+                     const std::string& argv0, const std::string& tool, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1190,9 +1286,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -1206,6 +1300,7 @@ int emitBytecodeFile(const std::string &source, const std::string &name,
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
+  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
@@ -1249,8 +1344,17 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
                        const std::string &usage) {
   std::string file;
   std::string output;
+  TypeRule typeRule = TypeRule::Auto;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
+    if (arg == "--strict-types") {
+      typeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      typeRule = TypeRule::Loose;
+      continue;
+    }
     if (arg == "-o" || arg == "--output") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1282,7 +1386,7 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool);
+  return emitBytecodeFile(source, file, output, argv0, tool, typeRule);
 }
 
 // Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
@@ -1339,9 +1443,7 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), file);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
   } catch (const CompileError& error) {
     printCompileError(file, source, error, platformPosix());
@@ -1386,6 +1488,7 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
   bool buildSourcePositions = true;
+  TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   std::vector<std::string> buildLinkLibs;
@@ -1420,6 +1523,14 @@ int runBuildCommand(const std::vector<std::string> &arguments,
     }
     if (arg == "--no-source-positions") {
       buildSourcePositions = false;
+      continue;
+    }
+    if (arg == "--strict-types") {
+      buildTypeRule = TypeRule::Strict;
+      continue;
+    }
+    if (arg == "--loose-types") {
+      buildTypeRule = TypeRule::Loose;
       continue;
     }
     if (arg == "--mode") {
@@ -1588,5 +1699,5 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   }
   return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                      buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
+                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool, buildTypeRule);
 }

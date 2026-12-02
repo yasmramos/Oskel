@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.os` is the process/OS facade; `std.sys` is the portable system
 // primitive surface. Both are namespaces (lowercase module names), so the
 // functions are reached through the module table.

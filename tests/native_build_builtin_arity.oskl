@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Every fixed-arity builtin must reject a call with the wrong argument count,
 // exactly like the VM (BACKLOG §6 item 25). Without the guard the AOT builtin
 // read its operand from an argument window that was never written -- `type()`

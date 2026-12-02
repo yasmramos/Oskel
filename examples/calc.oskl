@@ -26,26 +26,26 @@
 
 // Oskel handles errors as values, not exceptions: a lexer or parser failure
 // returns a map `{ok: false, error: "..."}` instead of aborting the process.
-fn ok(value) {
+fn ok(value: any): map {
   return {"ok": true, "value": value};
 }
 
-fn fail(message) {
+fn fail(message: string): map {
   return {"ok": false, "error": message};
 }
 
 // ---------------------------------------------------------------- lexer
 
 // A character class test, kept explicit because the language has no `isDigit`.
-fn isDigit(c) {
+fn isDigit(c: string): bool {
   return "0" <= c && c <= "9";
 }
 
-fn isSpace(c) {
+fn isSpace(c: string): bool {
   return c == " " || c == "\t" || c == "\n" || c == "\r";
 }
 
-fn isOperatorChar(c) {
+fn isOperatorChar(c: string): bool {
   return c == "+" || c == "-" || c == "*" || c == "/" || c == "%" ||
          c == "(" || c == ")" || c == "<" || c == ">" || c == "=" || c == "!";
 }
@@ -54,7 +54,7 @@ fn isOperatorChar(c) {
 // ("num", "op" or "end") and, for numbers and operators, a `text`. The scanner
 // is a small state machine: numbers are a run of digits, optionally a decimal
 // point.
-fn tokenize(src) {
+fn tokenize(src: string): map {
   var tokens = [];
   var i = 0;
   while (i < src.length) {
@@ -106,7 +106,7 @@ fn tokenize(src) {
 //   {"kind": "num", "text": "3.5"}
 //   {"kind": "bin", "op": "+", "lhs": node, "rhs": node}
 //   {"kind": "un",  "op": "-", "operand": node}
-fn makeParser(tokens) {
+fn makeParser(tokens: array): map {
   var pos = 0;
 
   var peek = () => tokens[pos];
@@ -208,7 +208,7 @@ fn makeParser(tokens) {
 
 // The numeric value of a digit character, or -1 when the character is not a
 // digit.
-fn digitValue(c) {
+fn digitValue(c: string): int {
   switch (c) {
     case "0": { return 0; }
     case "1": { return 1; }
@@ -228,7 +228,7 @@ fn digitValue(c) {
 // `int()`/`float()` conversion, so the value is accumulated with arithmetic:
 // the integer part is `value * 10 + digit`, and each fractional digit adds
 // `digit * scale` where `scale` starts at 0.1 and shrinks by ten each step.
-fn parseNumber(text) {
+fn parseNumber(text: string): double {
   var value = 0.0;
   var scale = 0.1;
   var seenDot = false;
@@ -251,15 +251,17 @@ fn parseNumber(text) {
   return value;
 }
 
-// Raises `base` to an integer `exponent` by repeated multiplication. The AOT
-// backend's `**` only handles an integer exponent (a float power needs libm),
-// so the example raises to a power with a loop. A negative exponent inverts.
-fn power(base, exponent) {
+// Raises `base` to a whole-number `exponent` by repeated multiplication. The
+// AOT backend's `**` only handles an integer exponent (a float power needs
+// libm), so the example raises to a power with a loop. A negative exponent
+// inverts. The exponent is a `double` because every value the parser produces
+// is one; `applyBinary` rejects a fractional one.
+fn power(base: double, exponent: double): double {
   if (exponent < 0) {
     return 1.0 / power(base, -exponent);
   }
   var result = 1.0;
-  var i = 0;
+  var i = 0.0;
   while (i < exponent) {
     result = result * base;
     i = i + 1;
@@ -268,7 +270,7 @@ fn power(base, exponent) {
 }
 
 // `n!` as a float, so the Taylor series below stays in floating point.
-fn factorial(n) {
+fn factorial(n: int): double {
   var result = 1.0;
   var i = 2;
   while (i <= n) {
@@ -281,7 +283,7 @@ fn factorial(n) {
 // sin(x) from its Taylor series, x - x^3/3! + x^5/5! - ... with enough terms to
 // be accurate for the small angles the table below uses. It exercises float
 // arithmetic, a nested function call and a sign flip in a loop.
-fn sin(x) {
+fn sin(x: double): double {
   var result = 0.0;
   var sign = 1.0;
   var k = 0;
@@ -295,7 +297,7 @@ fn sin(x) {
 }
 
 // Applies a binary operator to two numbers.
-fn applyBinary(op, a, b) {
+fn applyBinary(op: string, a: double, b: double): map {
   switch (op) {
     case "+": { return ok(a + b); }
     case "-": { return ok(a - b); }
@@ -308,14 +310,17 @@ fn applyBinary(op, a, b) {
       if (b == 0) { return fail("modulo by zero"); }
       return ok(a % b);
     }
-    case "**": { return ok(power(a, b)); }
+    case "**": {
+      if (b % 1 != 0) { return fail("the exponent must be a whole number"); }
+      return ok(power(a, b));
+    }
     default: { return fail("unknown operator '${op}'"); }
   }
 }
 
 // Walks the AST. Returns `{ok, value}` so an error propagates up the recursion
 // without a single exception; every caller checks `ok`.
-fn evalNode(node) {
+fn evalNode(node: map): map {
   var kind = node.kind;
   if (kind == "num") {
     return ok(parseNumber(node.text));
@@ -336,7 +341,7 @@ fn evalNode(node) {
 // ---------------------------------------------------------------- driver
 
 // Evaluates one expression string end to end.
-fn evaluate(src) {
+fn evaluate(src: string): map {
   var lexed = tokenize(src);
   if (!lexed.ok) { return lexed; }
   var parser = makeParser(lexed.value);
@@ -347,7 +352,7 @@ fn evaluate(src) {
 
 // Evaluates and prints one expression. `str` renders a whole float without a
 // trailing ".0", so 42.0 prints as "42" and 3.5 as "3.5".
-fn run(src) {
+fn run(src: string): void {
   var result = evaluate(src);
   if (result.ok) {
     print("${src} = ${result.value}");

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Oskel">
+  <defs>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D2B6B"/>
+      <stop offset="1" stop-color="#2F6FD8"/>
+    </linearGradient>
+  </defs>
+  <path d="M 16.64 15.36 H 78.08 L 111.36 39.68 V 112.64 H 16.64 Z" fill="url(#badge)" stroke="url(#badge)" stroke-width="17.92" stroke-linejoin="round"/>
+  <circle cx="64.0" cy="72.96" r="15.808" fill="none" stroke="#FFFFFF" stroke-width="8.064"/>
+  <circle cx="64.0" cy="72.96" r="4.352" fill="#F5A623"/>
+</svg>

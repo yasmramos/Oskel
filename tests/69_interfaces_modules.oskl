@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.2: an interface is a compile-time export, so a selective import
 // makes it a valid `implements` target without binding a runtime value.
 //

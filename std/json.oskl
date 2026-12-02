@@ -36,27 +36,27 @@
 // caller checks `error` rather than the return value, because `nil` is also a
 // valid JSON value (null).
 
-fn _peek(state) {
+fn _peek(state: map): any {
   if (state.pos >= len(state.text)) {
     return nil;
   }
   return state.text[state.pos];
 }
 
-fn _advance(state) {
+fn _advance(state: map): any {
   let c = _peek(state);
   state.pos = state.pos + 1;
   return c;
 }
 
-fn _fail(state, message) {
+fn _fail(state: map, message: string): any {
   if (state.error == nil) {
     state.error = message;
   }
   return nil;
 }
 
-fn _isDigit(c) {
+fn _isDigit(c: any): bool {
   if (c == nil) {
     return false;
   }
@@ -64,17 +64,17 @@ fn _isDigit(c) {
   return n >= 48 && n <= 57;
 }
 
-fn _isSpace(c) {
+fn _isSpace(c: any): bool {
   return c == " " || c == "\t" || c == "\n" || c == "\r";
 }
 
-fn _skipSpace(state) {
+fn _skipSpace(state: map): void {
   while (_isSpace(_peek(state))) {
     state.pos = state.pos + 1;
   }
 }
 
-fn _hexValue(c) {
+fn _hexValue(c: any): int {
   if (c == nil) {
     return -1;
   }
@@ -93,7 +93,7 @@ fn _hexValue(c) {
 
 // --- strings ----------------------------------------------------------------
 
-fn _readHex4(state) {
+fn _readHex4(state: map): int {
   var value = 0;
   var i = 0;
   while (i < 4) {
@@ -112,7 +112,7 @@ fn _readHex4(state) {
 // surrogate must be followed by its low surrogate and the pair is combined into
 // one supplementary code point; a lone surrogate is rejected, matching `chr`,
 // which refuses to encode a surrogate as invalid UTF-8.
-fn _readUnicode(state) {
+fn _readUnicode(state: map): string {
   let high = _readHex4(state);
   if (state.error != nil) {
     return "";
@@ -145,7 +145,7 @@ fn _readUnicode(state) {
   return chr(high);
 }
 
-fn _parseString(state) {
+fn _parseString(state: map): any {
   _advance(state);  // opening quote
   var out = "";
   while (true) {
@@ -202,7 +202,7 @@ fn _parseString(state) {
 // True when a decimal digit string (no sign, no leading zeros beyond "0")
 // fits a signed 64-bit integer. The negative bound is one larger in magnitude,
 // so it is compared against 9223372036854775808.
-fn _fitsInt(digits, negative) {
+fn _fitsInt(digits: string, negative: bool): bool {
   if (len(digits) < 19) {
     return true;
   }
@@ -213,7 +213,7 @@ fn _fitsInt(digits, negative) {
   return digits <= limit;
 }
 
-fn _parseNumber(state) {
+fn _parseNumber(state: map): any {
   let start = state.pos;
   if (_peek(state) == "-") {
     _advance(state);
@@ -272,7 +272,7 @@ fn _parseNumber(state) {
 
 const _MAX_DEPTH = 256;
 
-fn _parseValue(state, depth) {
+fn _parseValue(state: map, depth: int): any {
   _skipSpace(state);
   let c = _peek(state);
   if (c == nil) {
@@ -300,7 +300,7 @@ fn _parseValue(state, depth) {
   return _parseNumber(state);
 }
 
-fn _parseWord(state, word, value) {
+fn _parseWord(state: map, word: string, value: any): any {
   var i = 0;
   while (i < len(word)) {
     if (_peek(state) != word[i]) {
@@ -313,7 +313,7 @@ fn _parseWord(state, word, value) {
   return value;
 }
 
-fn _parseArray(state, depth) {
+fn _parseArray(state: map, depth: int): any {
   if (depth >= _MAX_DEPTH) {
     _fail(state, "maximum nesting depth exceeded");
     return nil;
@@ -346,7 +346,7 @@ fn _parseArray(state, depth) {
   }
 }
 
-fn _parseObject(state, depth) {
+fn _parseObject(state: map, depth: int): any {
   if (depth >= _MAX_DEPTH) {
     _fail(state, "maximum nesting depth exceeded");
     return nil;
@@ -400,7 +400,7 @@ fn _parseObject(state, depth) {
 // runtime error naming the position; use `isValid` or `tryParse` to test a
 // string without aborting.
 @MustUse
-fn parse(text) {
+fn parse(text: any): any {
   let state = {text: text, pos: 0, error: nil};
   let value = _parseValue(state, 0);
   if (state.error != nil) {
@@ -415,7 +415,7 @@ fn parse(text) {
 
 // True when `text` is a complete, well-formed JSON document.
 @MustUse
-fn isValid(text) {
+fn isValid(text: any): bool {
   let state = {text: text, pos: 0, error: nil};
   _parseValue(state, 0);
   if (state.error != nil) {
@@ -429,7 +429,7 @@ fn isValid(text) {
 // `ok` is a bool, `value` is the parsed value on success, and `error` is a
 // message on failure (or nil). Mirrors `pcall`'s shape, but for a parse.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: any): map {
   let state = {text: text, pos: 0, error: nil};
   let value = _parseValue(state, 0);
   if (state.error == nil) {
@@ -446,12 +446,12 @@ fn tryParse(text) {
 
 // --- public: stringify ------------------------------------------------------
 
-fn _hex4(n) {
+fn _hex4(n: int): string {
   let hex = "0123456789abcdef";
   return hex[(n >> 12) & 15] + hex[(n >> 8) & 15] + hex[(n >> 4) & 15] + hex[n & 15];
 }
 
-fn _quote(text) {
+fn _quote(text: string): string {
   var out = "\"";
   var i = 0;
   while (i < len(text)) {
@@ -481,7 +481,7 @@ fn _quote(text) {
   return out + "\"";
 }
 
-fn _pad(width) {
+fn _pad(width: int): string {
   var out = "";
   var i = 0;
   while (i < width) {
@@ -491,7 +491,7 @@ fn _pad(width) {
   return out;
 }
 
-fn _encodeArray(items, indent, depth) {
+fn _encodeArray(items: array, indent: int, depth: int): string {
   if (len(items) == 0) {
     return "[]";
   }
@@ -508,7 +508,7 @@ fn _encodeArray(items, indent, depth) {
   return out + (indent > 0 ? "\n" + _pad(indent * depth) + "]" : "]");
 }
 
-fn _encodeObject(map, indent, depth) {
+fn _encodeObject(map: map, indent: int, depth: int): string {
   let keys = [];
   for key in map {
     keys[len(keys)] = key;
@@ -531,7 +531,7 @@ fn _encodeObject(map, indent, depth) {
   return out + (indent > 0 ? "\n" + _pad(indent * depth) + "}" : "}");
 }
 
-fn _encode(value, indent, depth) {
+fn _encode(value: any, indent: int, depth: int): string {
   if (value == nil) {
     return "null";
   }
@@ -567,7 +567,7 @@ fn _encode(value, indent, depth) {
 // second argument `indent` (spaces per level, `0` for compact) it is pretty
 // printed. The order of an object's keys is the map's insertion order.
 @MustUse
-fn stringify(value, rest...) {
+fn stringify(value: any, rest: int...): string {
   var indent = 0;
   if (len(rest) > 0) {
     if (type(rest[0]) != "int") {

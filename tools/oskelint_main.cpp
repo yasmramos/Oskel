@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "frontend/cli_internal.h"
 #include "oskelint.h"
 #include "version.h"
 
@@ -75,8 +76,13 @@ int main(int argc, char** argv) {
       exitCode = 66;
       continue;
     }
+    // The file is linted with the same module probes the compiler uses, so an
+    // imported enum, interface or class name is a valid annotation here too.
+    const ModuleResolver resolver = resolverFor(path, argv[0]);
+    const ModuleScanners scanners = makeModuleScanners(resolver);
     std::string parseError;
-    const std::vector<oskelint::Diagnostic> diagnostics = oskelint::lint(source, path, parseError);
+    const std::vector<oskelint::Diagnostic> diagnostics =
+        oskelint::lint(source, path, parseError, &scanners);
     if (!parseError.empty()) {
       // The compiler's own message, unmodified: the linter does not re-word a
       // syntax error it did not detect.

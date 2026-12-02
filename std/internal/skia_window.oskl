@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal: present a `std.ui` tree through Skia and SDL3.
 //
 // `std.ui.window` is the public entry point. This module owns the SDL window,

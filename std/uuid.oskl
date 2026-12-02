@@ -30,7 +30,7 @@ const _NIL = "00000000-0000-0000-0000-000000000000";
 
 // The value of one hexadecimal digit, or -1 when `c` is not one.
 @MustUse
-fn _hexValue(c) {
+fn _hexValue(c: string): int {
   if (c >= "0" && c <= "9") {
     return ord(c) - 48;
   }
@@ -46,7 +46,7 @@ fn _hexValue(c) {
 // Removes the optional `urn:uuid:` prefix and braces. The caller has already
 // checked that `text` is a string.
 @MustUse
-fn _strip(text) {
+fn _strip(text: string): string {
   var s = text;
   if (len(s) >= 9 && s[0:9].lower() == "urn:uuid:") {
     s = s[9:len(s)];
@@ -60,7 +60,7 @@ fn _strip(text) {
 // Removes the four hyphens of the canonical form, or returns `s` unchanged
 // when it is already the 32-digit form.
 @MustUse
-fn _stripHyphens(s) {
+fn _stripHyphens(s: string): string {
   if (len(s) == 36 && s[8] == "-" && s[13] == "-" && s[18] == "-" && s[23] == "-") {
     return s[0:8] + s[9:13] + s[14:18] + s[19:23] + s[24:36];
   }
@@ -69,7 +69,7 @@ fn _stripHyphens(s) {
 
 // The canonical lowercase text of 16 bytes.
 @MustUse
-fn _formatBytes(bytes) {
+fn _formatBytes(bytes: array): string {
   let hex = _bytes.hexEncode(bytes);
   return hex[0:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-"
     + hex[16:20] + "-" + hex[20:32];
@@ -78,7 +78,7 @@ fn _formatBytes(bytes) {
 // Parses a UUID without aborting. The result is `{ok, value, error}`, where
 // `value` is the array of 16 bytes on success.
 @MustUse
-fn tryParse(text) {
+fn tryParse(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "std.uuid.parse: expected a string"};
   }
@@ -105,7 +105,7 @@ fn tryParse(text) {
 // The 16 bytes of a UUID. A malformed value is a runtime error; use
 // `tryParse` or `isValid` to test without aborting.
 @MustUse
-fn parse(text) {
+fn parse(text: any): array {
   let result = tryParse(text);
   if (!result.ok) {
     panic(result.error);
@@ -115,13 +115,13 @@ fn parse(text) {
 
 // True when `text` is a UUID in one of the accepted forms.
 @MustUse
-fn isValid(text) {
+fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
 // The canonical lowercase text of `bytes` (an array of 16 bytes).
 @MustUse
-fn format(bytes) {
+fn format(bytes: array): string {
   if (!_bytes.isValid(bytes) || len(bytes) != 16) {
     panic("std.uuid.format: expected an array of 16 bytes");
   }
@@ -131,19 +131,19 @@ fn format(bytes) {
 // The canonical lowercase text of `text`, or a runtime error when it is not a
 // UUID. The result is the same for `ABCDEF...`, `{...}` and `urn:uuid:...`.
 @MustUse
-fn normalize(text) {
+fn normalize(text: any): string {
   return _formatBytes(parse(text));
 }
 
 // The all-zero UUID.
 @MustUse
-fn nilUuid() {
+fn nilUuid(): string {
   return _NIL;
 }
 
 // True when `text` is the all-zero UUID.
 @MustUse
-fn isNil(text) {
+fn isNil(text: any): bool {
   let bytes = parse(text);
   for b in bytes {
     if (b != 0) {
@@ -155,14 +155,14 @@ fn isNil(text) {
 
 // The version nibble (1..5) of a UUID.
 @MustUse
-fn version(text) {
+fn version(text: any): int {
   let bytes = parse(text);
   return (bytes[6] >> 4) & 0x0F;
 }
 
 // The variant of a UUID: "ncs", "rfc4122", "microsoft" or "future".
 @MustUse
-fn variant(text) {
+fn variant(text: any): string {
   let b = parse(text)[8];
   if ((b & 0x80) == 0) {
     return "ncs";
@@ -178,7 +178,7 @@ fn variant(text) {
 
 // Compares two UUIDs by their bytes: -1, 0 or 1. Useful as a sort comparator.
 @MustUse
-fn compare(left, right) {
+fn compare(left: any, right: any): int {
   let a = parse(left);
   let b = parse(right);
   var i = 0;
@@ -197,7 +197,7 @@ fn compare(left, right) {
 // A random (version 4) UUID. The stream follows `seed(n)`, so two engines that
 // seed the same value produce the same UUID.
 @MustUse
-fn v4() {
+fn v4(): string {
   var bytes = [];
   var i = 0;
   while (i < 16) {
@@ -211,7 +211,7 @@ fn v4() {
 
 // The name bytes of a UUID v5: a string is UTF-8, an array must be bytes.
 @MustUse
-fn _nameBytes(name) {
+fn _nameBytes(name: any): array {
   if (type(name) == "string") {
     return _bytes.fromString(name);
   }
@@ -225,7 +225,7 @@ fn _nameBytes(name) {
 // by the name bytes, truncated to 16 bytes with the version and variant bits
 // set. `namespace` is any UUID string and `name` is a string or byte array.
 @MustUse
-fn v5(namespace, name) {
+fn v5(namespace: any, name: any): string {
   let ns = parse(namespace);
   var input = [];
   for b in ns {

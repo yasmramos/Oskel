@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // The same unset read as `native_build_unset_global.oskl`, but the only
 // assignment to `later` sits in a function the program never calls. The name is
 // assigned *somewhere*, so the compiler accepts the program and the slot is

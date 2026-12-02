@@ -14,7 +14,7 @@ class StringReader {
   text: string;
   pos: int;
 
-  fn init(text: string) {
+  fn init(text: string): void {
     self.text = text;
     self.pos = 0;
   }
@@ -103,7 +103,7 @@ class StringReader {
   }
 
   // The run of code points for which `pred` is truthy, and advance past it.
-  fn readWhile(pred): string {
+  fn readWhile(pred: function): string {
     let start = self.pos;
     while (self.pos < len(self.text) && pred(self.text[self.pos])) {
       self.pos = self.pos + 1;
@@ -112,7 +112,7 @@ class StringReader {
   }
 
   // Skips the run of code points for which `pred` is truthy; returns its length.
-  fn skipWhile(pred): int {
+  fn skipWhile(pred: function): int {
     let start = self.pos;
     while (self.pos < len(self.text) && pred(self.text[self.pos])) {
       self.pos = self.pos + 1;
@@ -123,8 +123,8 @@ class StringReader {
   // Skips ASCII whitespace, then reads up to the next whitespace. `""` at the
   // end. `int(r.readToken())` parses a number.
   fn readToken(): string {
-    self.skipWhile(c => textlib.isSpace(c));
-    return self.readWhile(c => !textlib.isSpace(c));
+    self.skipWhile((c: string) => textlib.isSpace(c));
+    return self.readWhile((c: string) => !textlib.isSpace(c));
   }
 
   // The remaining lines (see `splitLines`), consuming all of them.

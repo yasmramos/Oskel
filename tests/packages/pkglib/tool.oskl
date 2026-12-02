@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: exists ONLY under the packages root, so it proves the
 // resolver falls back to packages when the project directory has no match.
 fn tool() {

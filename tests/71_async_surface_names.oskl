@@ -10,4 +10,4 @@ async fn inc(x: int): int {
 
 print(await joinAll([inc(1), inc(2)]));
 print(join("a", "b"));
-print(all([1, 2, 3], (x) => x > 0));
+print(all([1, 2, 3], (x: any) => x > 0));

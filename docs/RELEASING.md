@@ -51,6 +51,39 @@ that directory is missing.
 - Update `CHANGELOG.md`: move the entries under `[Unreleased]` into a new
   `[x.y.z] - YYYY-MM-DD` section and leave `[Unreleased]` empty.
 
+### Icons
+
+Every icon in the tree is rendered, never hand-edited. `assets/make-icons.py`
+(standard library only) draws one piece of geometry into the PNG set, the
+Windows `.ico`, the macOS `.icns`, the vector mark and the editor's assets:
+
+```sh
+python3 assets/make-icons.py           # rewrite every asset
+python3 assets/make-icons.py --check   # what CTest `icons` runs
+```
+
+The `icons` test fails when a committed asset no longer matches the generator
+and when a packaging format stops referencing one, so a colour change without a
+re-render, or a package that drops `oskel.ico`, is caught on every runner
+instead of on the platform that builds the artifact. Each format ships the mark:
+
+- **Windows.** `packaging/windows/oskel.rc.in` embeds the `.ico` in all six
+  executables (resource id 1) and CMake installs it to `bin`, which is what the
+  Inno Setup script uses for the wizard, the uninstall entry and the `.oskl`
+  association. The `.ico` keeps DIB frames up to 128 px and a PNG frame at 256,
+  the layout Inno Setup and `rc.exe` both read.
+- **Linux.** The `.deb` and `.rpm` install `oskel.png` and `text-x-oskel.png`
+  at seven sizes under `/usr/share/icons/hicolor`, plus
+  `packaging/linux/oskel.xml`, which gives `.oskl` the `text/x-oskel` type. The
+  `.deb` declares the `update-mime-database`/`gtk-update-icon-cache` triggers,
+  so a hand-built package refreshes both caches on install.
+- **macOS.** A CLI has no app bundle to carry an icon, so the `.icns` ships at
+  `/usr/local/share/oskel/oskel.icns` in both the `.pkg` payload and the `.dmg`.
+- **VS Code.** `editors/vscode/icons/oskel.png` is the marketplace icon (it
+  refuses SVG), `oskel.svg` is the language icon and
+  `editors/vscode/fileicons/oskel-icon-theme.json` maps the `.oskl` extension to
+  `oskel-file.svg`, which is what puts the mark on a file in the explorer.
+
 ## 3. Cut the release
 
 The release branch model is `develop` → `main` (see `CONVENTIONS.md` §2).

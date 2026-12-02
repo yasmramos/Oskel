@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -147,6 +148,14 @@ class Parser {
   using ClassScanner =
       std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
   void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
+
+  // The failures the probes above recorded, as "<path>:<line>: <error>". A
+  // probe swallows a broken module's error, because the compiler reports it
+  // when it loads the module; but the parse-time type check runs first, so a
+  // name the broken module should have declared is reported here as an unknown
+  // type. Naming the failure turns that dead end into a diagnosis.
+  using ImportScanLog = std::shared_ptr<const std::vector<std::string>>;
+  void setImportScanLog(ImportScanLog log) { importScanLog_ = std::move(log); }
 
   // Makes class shapes visible to a later REPL entry, so a child may extend a
   // class declared in an earlier entry. The parser keeps them apart from the
@@ -310,6 +319,17 @@ class Parser {
   // is still accepted (PHASE 6.9 across modules). Null when no scanner is set.
   EnumScanner enumScanner_;
   InterfaceScanner interfaceScanner_;
+  // The module paths the import pre-scan probed, in source order, and the
+  // probe failures the CLI recorded (see `setImportScanLog`). Both feed the
+  // unknown-type error: an `import` is the first thing to check there.
+  std::vector<std::string> probedModules_;
+  ImportScanLog importScanLog_;
+  // Appends a probed path once, so a file that imports the same module twice
+  // does not repeat it in the diagnostic.
+  void noteProbedModule(const std::string& path);
+  // The parenthetical a type error carries: what this file imports, and the
+  // first probe failure when there was one. Empty without imports.
+  std::string unknownTypeHint() const;
   // Seeds the enums of every top-level import in the token stream. Runs once
   // at the start of `parseProgram`, before any statement is parsed.
   void prescanImportedEnums();
@@ -521,6 +541,7 @@ class Parser {
   ExprPtr parseStructLiteralBody(const std::string& typeName, int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
   bool atLambda(std::size_t offset = 0) const;
+  bool skipLambdaAnnotation(std::size_t& index) const;
   ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);

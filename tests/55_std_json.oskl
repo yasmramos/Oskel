@@ -1,3 +1,4 @@
+// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.json: parsing, serializing and the JSON/Oskel value mapping.
 //
 // JSON maps onto Oskel's own values (null -> nil, number -> int|double, object

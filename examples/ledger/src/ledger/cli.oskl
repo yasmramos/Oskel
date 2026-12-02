@@ -22,7 +22,7 @@ const VERSION = "0.1.0";
 
 let _COMMANDS = ["account", "post", "list", "balance", "trial", "income", "sheet", "import", "export"];
 
-fn spec() {
+fn spec(): map {
   return {
     name: "ledger",
     description: "A double-entry accounting example.",
@@ -39,7 +39,7 @@ fn spec() {
   };
 }
 
-fn usage() {
+fn usage(): string {
   return cli.usage(spec()) + "\n"
     + "Commands:\n"
     + "  demo                         Print a sample ledger (the default).\n"
@@ -60,19 +60,19 @@ fn usage() {
     + "leave one side empty, for example `1000:25000:` or `3000::25000`.\n";
 }
 
-fn _amount(text) {
+fn _amount(text: any): map {
   if (text == nil || text == "") {
     return {ok: true, value: money.zero(), error: nil};
   }
   return money.tryParse(text);
 }
 
-fn _fail(message: string, code: int) {
+fn _fail(message: string, code: int): int {
   eprint("ledger: " + message);
   return code;
 }
 
-fn _version(color: bool) {
+fn _version(color: bool): int {
   let value = semver.parse(VERSION);
   let line = "ledger " + semver.format(value) + "  (major " + str(value.major)
     + ", minor " + str(value.minor) + ", patch " + str(value.patch) + ")";
@@ -80,7 +80,7 @@ fn _version(color: bool) {
   return 0;
 }
 
-fn _init(dataPath: string) {
+fn _init(dataPath: string): int {
   if (exists(dataPath)) {
     print("ledger: already initialized at '" + dataPath + "'");
     return 0;
@@ -91,7 +91,7 @@ fn _init(dataPath: string) {
   return 0;
 }
 
-fn _account(book, args, dataPath: string) {
+fn _account(book: map, args: array, dataPath: string): int {
   if (len(args) < 1 || args[0] != "add") {
     return _fail("usage: ledger account add <code> <name> <type>", 2);
   }
@@ -117,7 +117,7 @@ fn _account(book, args, dataPath: string) {
   return 0;
 }
 
-fn _post(book, args, dataPath: string) {
+fn _post(book: map, args: array, dataPath: string): int {
   if (len(args) < 3) {
     return _fail("usage: ledger post <date> <memo> <code>:<debit>:<credit> ...", 2);
   }
@@ -170,7 +170,7 @@ fn _post(book, args, dataPath: string) {
   return 0;
 }
 
-fn _balance(book, args, color: bool) {
+fn _balance(book: map, args: array, color: bool): int {
   if (len(args) == 0) {
     print(reports.balances(book, color));
     return 0;
@@ -185,7 +185,7 @@ fn _balance(book, args, color: bool) {
   return 0;
 }
 
-fn _import(book, args, dataPath: string) {
+fn _import(book: map, args: array, dataPath: string): int {
   if (len(args) != 1) {
     return _fail("usage: ledger import <file.csv>", 2);
   }
@@ -199,7 +199,7 @@ fn _import(book, args, dataPath: string) {
   return 0;
 }
 
-fn _export(book, args) {
+fn _export(book: map, args: array): int {
   if (len(args) != 1) {
     return _fail("usage: ledger export <file.csv>", 2);
   }
@@ -208,7 +208,7 @@ fn _export(book, args) {
   return 0;
 }
 
-fn run(argv) {
+fn run(argv: array): int {
   let parsed = cli.parse(argv, spec());
   if (parsed.help) {
     print(usage());
@@ -227,7 +227,7 @@ fn run(argv) {
   let logger = log.create({
     name: "ledger",
     level: options.verbose == true ? "debug" : "warn",
-    sink: (record) => eprint(log.format(record)),
+    sink: (record: any) => eprint(log.format(record)),
   });
 
   if (command == "demo") {
