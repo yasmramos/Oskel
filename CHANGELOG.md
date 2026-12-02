@@ -382,6 +382,21 @@ may change between minor versions.
 
 ### Changed
 
+- **The examples and most of the test corpus now spell out their types.** The
+  migration to the signature rule (BACKLOG §43) moved from `std` to the rest of
+  the repo: the eleven runnable examples (`calc`, `full`, `tui_editor`, the
+  closures/collections tours, `fibonacci`, `wordcount`, `mandelbrot`, the
+  module and math-import demos) and the ledger project no longer carry a
+  `// oskel: loose-types` marker, and neither do the suites whose signatures
+  were already typed except for their callbacks -- `map`/`filter`/`sorted`
+  lambdas now say `x: any`, which is what a generic callback takes. The marker
+  count fell from 243 files to 130: what is left is 85 legacy suites that still
+  need a signature-by-signature pass, the `tests/errors`, `tests/check` and
+  `strict_types` fixtures (loose on purpose), and the UI stack, which needs the
+  SDL3/Skia runtime to compile. `examples/calc.oskl` also gained a real fix on
+  the way: `power` takes the `double` exponent the parser produces and
+  `applyBinary` rejects a fractional one instead of truncating it silently.
+
 - **The AOT arena is handed back when a frame cannot leak it.** The arena the
   native backend allocates from is a bump allocator that never reclaimed, so a
   long-running binary grew without bound: three million temporaries in a loop
