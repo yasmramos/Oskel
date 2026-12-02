@@ -411,7 +411,10 @@ a section is a closed item.
     parks in `poll(2)`; a **Windows** image waits on kernel handles with
     `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
     handle through `GetFileType` and mapping a hosted CRT descriptor with
-    `_get_osfhandle` first; **bare metal** has no descriptor source, so it keeps
+    `_get_osfhandle` first (an invalid or closed descriptor still words its
+    error differently: the VM says `wait() needs a file system`, the image
+    names the target; only that invalid-input path differs); **bare metal** has
+    no descriptor source, so it keeps
     the timer spin and reports a descriptor set as unsupported (exit 70,
     `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
