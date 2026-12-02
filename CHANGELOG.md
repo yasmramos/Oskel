@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
+  padding, child)` fills its frame and insets one child; `withSize(width,
+  height)` pins either dimension (0 leaves it measured), so a row of cards can
+  share one width. It forwards hit testing, hover/pressed state and focus
+  traversal, and `std.ui` treats it as a container beside `Window` and
+  `Padding`. `examples/ledger` gains a second, windowed entry point
+  (`ui.oskl`, `ui_main.oskl`, `oskel.ui.toml`) with four pages: an overview of
+  KPI cards, the trial balance, recent entries and the balance sheet; the
+  journal; the chart of accounts; and the three text reports. The CLI stays
+  freestanding and never imports SDL or Skia. `examples/ledger/screenshots/`
+  holds the four pages, and `examples/ledger/tests/ui_test.oskl` lays all four
+  out without a window.
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
   highlight with the arrow keys while focused; a click, Return or Space runs
@@ -393,6 +405,13 @@ may change between minor versions.
   stack.
 
 ### Fixed
+
+- **Skia text drew nothing on modern releases.** A default-constructed
+  `SkFont` has no typeface, so every `std.ui` text command produced no pixels
+  and `measureText` returned zero. `skia_facade.h` now installs the platform
+  default family once (DirectWrite, CoreText or fontconfig/FreeType) on every
+  `Font` and in `measureText`; `tests/cxxbind/skia_test.oskl` asserts a positive
+  advance and dark pixels from `drawText`.
 
 - **The async drain ran the head of the queue instead of the due task.** The
   loop asked whether *any* ready task had come due and then ran the first one,

@@ -34,7 +34,8 @@
 // method table, so the VM and the AOT backend run the same code.
 //
 // Layout is deliberately small: a column stacks its children, a row places
-// them side by side, and padding insets one child. `layout` measures text with
+// them side by side, padding insets one child, and a panel paints a surface
+// around one child. `layout` measures text with
 // a fixed 0.6 advance per character and a 1.4 line height, which keeps a
 // headless layout deterministic. A renderer that owns a real font passes its
 // own measurer to `layoutWith`; the tree itself never calls a graphics API.
@@ -375,6 +376,85 @@ class Padding extends Component {
   }
 
   fn collect(out: array) {
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!_contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}
+
+// A filled surface around one child. `padding` insets the child on every
+// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
+// so a row of cards can share one width.
+class Panel extends Component {
+  background: int;
+  padding: int;
+  width: int = 0;
+  height: int = 0;
+  child;
+
+  fn init(background: int, padding: int, child) {
+    self.background = background;
+    self.padding = padding;
+    self.child = child;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width;
+    self.height = height;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var available = maxWidth - self.padding * 2;
+    if (available < 0) {
+      available = 0;
+    }
+    let inner = self.child.measure(available, measure);
+    var width = inner[0] + self.padding * 2;
+    var height = inner[1] + self.padding * 2;
+    if (self.width > 0) {
+      width = self.width;
+    }
+    if (self.height > 0) {
+      height = self.height;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(x + self.padding, y + self.padding, innerWidth,
+                     innerHeight, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
     self.child.collect(out);
   }
 
@@ -1592,7 +1672,8 @@ fn _collectFocusable(node, out) {
     out[len(out)] = node;
     return;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel" ||
+      kind == "Scroll") {
     _collectFocusable(node.child, out);
     return;
   }
@@ -1670,7 +1751,7 @@ fn _scrollHit(node, x, y) {
     }
     return node;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _scrollHit(node.child, x, y);
   }
   if (kind == "Column" || kind == "Row") {
@@ -1701,7 +1782,7 @@ fn _draggingControl(node) {
     }
     return nil;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
     return _draggingControl(node.child);
   }
   if (kind == "Column" || kind == "Row") {

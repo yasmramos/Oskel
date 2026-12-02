@@ -1,0 +1,307 @@
+// A complete desktop dashboard for the ledger.
+//
+// The widget tree is pure `std.ui`; `ui_main.oskl` adds the SDL3/Skia window
+// loop. The dashboard reads the same `core`, `account`, `journal`, `money` and
+// `reports` modules the command line uses, so a figure on screen is the figure
+// `ledger trial` prints.
+//
+// The pages are a sidebar `List` and four content views: an overview with KPI
+// cards and a trial balance, the journal, the chart of accounts and the three
+// text reports. `Panel` supplies the cards and the page background.
+
+import std.ui as ui;
+import ledger.money;
+import ledger.account;
+import ledger.core;
+import ledger.journal;
+import ledger.reports;
+import ledger.demo;
+
+const WIDTH = 1180;
+const HEIGHT = 860;
+const SIDEBAR = 220;
+
+let PAGES = ["Overview", "Journal", "Accounts", "Reports"];
+
+const CANVAS = 0xFFF3F4F6;
+const WHITE = 0xFFFFFFFF;
+const INK = 0xFF111827;
+const MUTED = 0xFF6B7280;
+const SUBTLE = 0xFF9CA3AF;
+const NAVY = 0xFF111827;
+const NAVY_HOVER = 0xFF1F2937;
+const NAVY_TEXT = 0xFFD1D5DB;
+const BLUE = 0xFF2563EB;
+const GREEN = 0xFF16A34A;
+const ORANGE = 0xFFEA580C;
+
+var _book;
+var _page = 0;
+var _root;
+var _content;
+var _status;
+var _nav;
+var _showZero = false;
+
+fn _section(title: string) {
+  return ui.Text(title, 18).withColor(INK);
+}
+
+fn _muted(text: string, size: int) {
+  return ui.Text(text, size).withColor(MUTED);
+}
+
+fn _card(title: string, value: string, note: string, color: int) {
+  return ui.Panel(WHITE, 18, ui.Column(6, [
+    _muted(title, 12),
+    ui.Text(value, 26).withColor(color),
+    _muted(note, 11),
+  ])).withSize(214, 112);
+}
+
+fn _metric(label: string, amount) {
+  return ui.Column(2, [
+    _muted(label, 11),
+    ui.Text(money.formatGrouped(amount), 18).withColor(INK),
+  ]);
+}
+
+fn _trialPanel() {
+  let trial = core.trialBalance(_book);
+  var items = [];
+  for row in trial.rows {
+    let side = money.isZero(row.debit)
+      ? "Cr " + money.formatGrouped(row.credit)
+      : "Dr " + money.formatGrouped(row.debit);
+    items.push(row.code.padEnd(6) + row.name.padEnd(25) + side.padStart(16));
+  }
+  return ui.Panel(WHITE, 18, ui.Column(10, [
+    _section("Trial balance"),
+    ui.Text("Code  Account                      Debit / credit", 11)
+      .withColor(SUBTLE),
+    ui.List(items, -1, (index) => nil)
+      .withRowHeight(22).withSize(12)
+      .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+    ui.Text("Debits " + money.formatGrouped(trial.debitTotal)
+      + "   Credits " + money.formatGrouped(trial.creditTotal), 11)
+      .withColor(MUTED),
+  ])).withSize(444, 0);
+}
+
+fn _recentPanel() {
+  let entries = core.sortedEntries(_book);
+  var items = [];
+  var index = len(entries) - 1;
+  while (index >= 0 && len(items) < 5) {
+    let entry = entries[index];
+    items.push(entry.date + "  " + entry.memo);
+    index = index - 1;
+  }
+  return ui.Panel(WHITE, 18, ui.Column(10, [
+    _section("Recent entries"),
+    ui.Text("Newest first, from the journal.", 11).withColor(SUBTLE),
+    ui.List(items, -1, (index) => nil)
+      .withRowHeight(24).withSize(12)
+      .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+  ])).withSize(444, 0);
+}
+
+fn _sheetPanel(sheet) {
+  return ui.Panel(WHITE, 18, ui.Column(10, [
+    _section("Balance sheet"),
+    ui.Row(40, [
+      _metric("Total assets", sheet.totalAssets),
+      _metric("Total liabilities", sheet.totalLiabilities),
+      _metric("Total equity", sheet.totalEquity),
+    ]),
+    ui.Text("Assets = liabilities + equity  ·  "
+      + (sheet.balanced ? "balanced" : "out of balance"), 11)
+      .withColor(sheet.balanced ? GREEN : ORANGE),
+  ])).withSize(904, 0);
+}
+
+fn _overviewPage() {
+  let income = core.incomeStatement(_book);
+  let sheet = core.balanceSheet(_book);
+  let cash = core.balance(_book, "1000");
+  return [
+    ui.Row(16, [
+      _card("CASH", money.formatGrouped(cash), "Account 1000", BLUE),
+      _card("REVENUE", money.formatGrouped(income.totalRevenue),
+            "January 2026", GREEN),
+      _card("EXPENSES", money.formatGrouped(income.totalExpenses),
+            "Four accounts", ORANGE),
+      _card("NET INCOME", money.formatGrouped(income.netIncome),
+            "Revenue - expenses", INK),
+    ]),
+    ui.Row(16, [_trialPanel(), _recentPanel()]),
+    _sheetPanel(sheet),
+  ];
+}
+
+fn _journalPage() {
+  var items = [];
+  for entry in core.sortedEntries(_book) {
+    items.push(entry.date + "  " + entry.id + "  "
+      + entry.memo.padEnd(30)
+      + money.formatGrouped(journal.totalDebit(entry)).padStart(14));
+  }
+  return [
+    _section("Journal"),
+    _muted("Every posted entry, oldest first.", 12),
+    ui.Panel(WHITE, 18, ui.Column(8, [
+      ui.Text("Date        Id            Memo                            Amount", 11)
+        .withColor(SUBTLE),
+      ui.List(items, -1, (index) => nil)
+        .withRowHeight(26).withSize(13)
+        .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+    ])).withSize(904, 0),
+  ];
+}
+
+fn _accountsPage() {
+  var items = [];
+  for value in _book.chart {
+    let amount = core.balance(_book, value.code);
+    if (!_showZero && money.isZero(amount)) {
+      continue;
+    }
+    items.push(value.code.padEnd(6) + value.name.padEnd(28)
+      + account.typeName(value.type).padEnd(11)
+      + money.formatGrouped(amount).padStart(14));
+  }
+  return [
+    _section("Chart of accounts"),
+    _muted("Balances are signed: debits minus credits.", 12),
+    ui.Panel(WHITE, 18, ui.Column(10, [
+      ui.Text("Code  Account                       Type        Balance", 11)
+        .withColor(SUBTLE),
+      ui.Checkbox("Show zero balances", _showZero, (checked) => {
+        _showZero = checked;
+        _refresh();
+      }),
+      ui.List(items, -1, (index) => nil)
+        .withRowHeight(24).withSize(12)
+        .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+    ])).withSize(904, 0),
+  ];
+}
+
+fn _reportCard(title: string, text: string) {
+  return ui.Panel(WHITE, 14, ui.Column(6, [
+    ui.Text(title, 15).withColor(INK),
+    ui.Text(text, 10).withWrap().withColor(MUTED),
+  ])).withSize(290, 0);
+}
+
+fn _reportsPage() {
+  return [
+    _section("Reports"),
+    _muted("Plain-text reports, ready to print or export.", 12),
+    ui.Row(16, [
+      _reportCard("Trial balance", reports.trialBalance(_book, false)),
+      _reportCard("Income statement", reports.incomeStatement(_book, false)),
+      _reportCard("Balance sheet", reports.balanceSheet(_book, false)),
+    ]),
+  ];
+}
+
+fn _pageContent() {
+  if (_page == 1) {
+    return _journalPage();
+  }
+  if (_page == 2) {
+    return _accountsPage();
+  }
+  if (_page == 3) {
+    return _reportsPage();
+  }
+  return _overviewPage();
+}
+
+fn _refresh() {
+  if (_root == nil) {
+    return;
+  }
+  _content.children = _pageContent();
+  let trial = core.trialBalance(_book);
+  _status.content = str(len(_book.chart)) + " accounts  ·  "
+    + str(core.entryCount(_book)) + " entries  ·  "
+    + (trial.balanced ? "balanced" : "out of balance");
+  ui.layout(_root, WIDTH, HEIGHT);
+}
+
+fn _show(index: int) {
+  _page = index;
+  if (_nav != nil) {
+    _nav.selected = index;
+  }
+  _refresh();
+}
+
+fn _addSample() {
+  let memo = "Sample invoice " + str(core.entryCount(_book) + 1);
+  core.postSimple(_book, "2026-01-31", memo, "1100", "4000",
+                  money.parse("125.00"));
+  _refresh();
+}
+
+fn _resetDemo() {
+  _book = demo.book();
+  _refresh();
+}
+
+// Builds the dashboard for `book` with `initialPage` selected. The caller owns
+// the returned root and runs it with `std.ui.window`.
+fn build(book, initialPage: int) {
+  _book = book;
+  _page = initialPage;
+  if (_page < 0 || _page >= len(PAGES)) {
+    _page = 0;
+  }
+
+  _nav = ui.List(PAGES, _page, (index) => _show(index))
+    .withRowHeight(42).withSize(14)
+    .withStyle(NAVY, NAVY_HOVER, 0xFF1E3A8A, NAVY_TEXT, WHITE);
+
+  _content = ui.Column(18, []);
+  _status = ui.Text("", 12).withColor(MUTED);
+
+  let heading = ui.Column(4, [
+    ui.Text("Ledger", 30).withColor(INK),
+    _muted("Double-entry accounting · Consulting Co. · January 2026", 13),
+  ]);
+  let toolbar = ui.Row(8, [
+    ui.Button("Add sample", () => _addSample())
+      .withStyle(NAVY, WHITE),
+    ui.Button("Reset demo", () => _resetDemo())
+      .withStyle(0xFFE5E7EB, INK),
+  ]);
+
+  let sidebar = ui.Panel(NAVY, 0, ui.Column(0, [
+    ui.Panel(NAVY, 24, ui.Column(6, [
+      ui.Text("LEDGER", 24).withColor(WHITE),
+      _muted("Consulting Co.", 12),
+    ])),
+    _nav,
+    ui.Spacer(12),
+    ui.Panel(NAVY, 24, ui.Column(4, [
+      _muted("Demo data", 12),
+      _muted("January 2026", 12),
+    ])),
+  ])).withSize(SIDEBAR, HEIGHT);
+
+  let contentPanel = ui.Panel(CANVAS, 0, _content)
+    .withSize(WIDTH - SIDEBAR - 56, 660);
+  let main = ui.Panel(CANVAS, 28, ui.Column(18, [
+    ui.Row(16, [heading, toolbar]),
+    contentPanel,
+    ui.Spacer(4),
+    _status,
+  ])).withSize(WIDTH - SIDEBAR, HEIGHT);
+
+  _root = ui.Window("Ledger — Consulting Co.", WIDTH, HEIGHT,
+                    ui.Row(0, [sidebar, main]));
+  _refresh();
+  return _root;
+}
