@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **FFI callbacks on Windows and x86-64 macOS (PHASE 7f.14).** A callback
+  (`fn(...): R` parameter) now crosses the C boundary on every hosted x86-64
+  target, not only Linux. The Microsoft x64 closure stub saves the four integer
+  and four SSE argument registers, reads a struct return's hidden `sret` pointer
+  from `rcx`, passes a 1/2/4/8-byte struct in one GPR and a larger one by
+  reference, and reserves the 32-byte shadow space. The POSIX stub maps its
+  executable page with `MAP_ANON` (`0x1000`) on macOS instead of Linux's
+  `MAP_ANONYMOUS` (`0x20`). The extern thunk also shifts a callback parameter
+  past a by-reference return, so a callback that returns a class-MEMORY struct
+  no longer lands in the `sret` slot. `oskel_add_hosted_callback_tests()` now
+  registers the callback fixtures on Linux, Windows and Intel macOS; the
+  Windows VM and AOT both pass the struct-parameter and struct-return fixtures
+  under Wine, and the arm64 engine keeps rejecting the declaration.
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
   on both engines. The compiler resolves the parameter's fields and records

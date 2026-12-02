@@ -6,8 +6,8 @@
 # wrapper script appends it to the link command; that keeps the backend's own
 # command line untouched.
 #
-# Registered by CMakeLists.txt on Linux x86-64 and Windows x86-64 (the helper
-# is compiled with the same compiler the hosted link drives). Expects:
+# Registered by CMakeLists.txt on Linux x86-64, Windows x86-64 and Intel macOS
+# (the helper is compiled with the same compiler the hosted link drives). Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>
 #   -DOSKEL_SCRIPT=<the .oskl file to build>
 #   -DOSKEL_HELPER=<the C helper source to compile in>

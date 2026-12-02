@@ -827,7 +827,7 @@ git history. Item numbers are stable and never reused.
 - #10 — `emitIterNext` for `str` allocates a string per character — same as item 7, and blocked on the same arena limit. (closed).
 - #11 — `collectGlobals` does not detect name-resolution cycles: a `GETGLOBAL` of a name assigned only inside a never-called function is accepted and... (closed).
 - #12 — `collectGlobals` pre-assigns builtin slots in first-read order; a `var print` then overwrites the builtin. (closed).
-- #19 — AOT FFI landed for scalars, `cstring`, `ptr`, structs by value and callbacks; a Windows callback remains a platform limitation. (closed).
+- #19 — AOT FFI landed for scalars, `cstring`, `ptr`, structs by value and callbacks; callbacks now also cross the boundary on Windows (Microsoft x64) and x86-64 macOS (System V), in both engines. (closed).
 - #20 — VM/AOT divergence in string iteration: `emitIterNext`'s `str` branch built the character but fell through into the `range` block, which overwrote... (closed).
 - #21 — VM/AOT divergence in negative string indexing: `"abc"[-1]` is `"c"` in the VM (`ops::normalizeIndex` rebases a negative index against the... (closed).
 - #22 — VM/AOT divergence in a function's text representation: `repr`/`str` of a named function is `<fn name>` in the VM (`<native fn name>` for a host... (closed).

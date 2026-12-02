@@ -128,50 +128,80 @@ std::vector<std::uint8_t> emitCallStub(bool win64) {
 }
 
 std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout) {
-  CodeGen cg(Target::linuxX64());
+  const bool win64 = layout.win64;
+  CodeGen cg(win64 ? Target::winX64() : Target::linuxX64());
 
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.push(X64Reg::Rbx);
   cg.push(X64Reg::R12);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(layout.frameBytes));
+  if (win64) {
+    // rdi and rsi are nonvolatile in the Microsoft x64 ABI; the stack-argument
+    // copy and the body call below use them, so preserve the C caller's values.
+    cg.push(X64Reg::Rdi);
+    cg.push(X64Reg::Rsi);
+  }
 
-  // A MEMORY struct return uses the hidden sret pointer in rdi. Save it before
-  // rdi is reused for the body's first argument.
+  // Win64 reserves 32 bytes of shadow space for the call to the body, so the
+  // saved argument buffer starts above it. System V has no shadow space.
+  const std::int32_t argsBase = win64 ? 32 : 0;
+  const std::int32_t frameBytes =
+      static_cast<std::int32_t>((layout.argsBytes + 32 + argsBase + 15) / 16 * 16);
+  cg.subRegImm32(X64Reg::Rsp, frameBytes);
+
+  // Save the incoming C arguments before any helper call. The buffer keeps the
+  // System V layout (six GPR slots, eight SSE slots, then the stack arguments);
+  // Win64 fills the first four of each, so the body reads one slot layout.
+  if (win64) {
+    for (int i = 0; i < 4; ++i) {
+      cg.movToMem(X64Reg::Rsp, argsBase + 8 * i, kWin64GprArg[i]);
+      cg.movqFromXmm(X64Reg::R11, kXmmBase + i);
+      cg.movToMem(X64Reg::Rsp, argsBase + kCallbackGprBytes + 8 * i, X64Reg::R11);
+    }
+  } else {
+    for (int i = 0; i < 6; ++i) {
+      cg.movToMem(X64Reg::Rsp, 8 * i, kGprArg[i]);
+    }
+    for (int i = 0; i < 8; ++i) {
+      cg.movqFromXmm(X64Reg::R11, kXmmBase + i);
+      cg.movToMem(X64Reg::Rsp, kCallbackGprBytes + 8 * i, X64Reg::R11);
+    }
+  }
+
+  // A MEMORY struct return uses the hidden `sret` pointer: rdi on System V,
+  // rcx on Win64. Save it before the stack-argument copy, which uses rdi/rcx.
   if (layout.memoryReturn) {
-    cg.movReg(X64Reg::R12, X64Reg::Rdi);
+    cg.movReg(X64Reg::R12, win64 ? X64Reg::Rcx : X64Reg::Rdi);
   } else {
     cg.xorReg(X64Reg::R12, X64Reg::R12);
   }
 
-  for (int i = 0; i < 6; ++i) {
-    cg.movToMem(X64Reg::Rsp, 8 * i, kGprArg[i]);
-  }
-  for (int i = 0; i < 8; ++i) {
-    cg.movsdFromXmm(X64Reg::Rsp, kCallbackGprBytes + 8 * i, kXmmBase + i);
-  }
-
-  // Copy the stack arguments the C caller placed after the return address.
-  // `[rbp+16]` is the argument area itself, so the source is its address: a
-  // struct passed by value starts there, and a spilled scalar is its first
-  // eightbyte. Loading the qword at `[rbp+16]` would treat the value as a
-  // pointer and copy from a wild address.
+  // Copy the stack arguments the C caller placed after the return address
+  // (Win64: after the 32-byte shadow space) into the buffer.
   if (layout.stackBytes != 0) {
-    cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, 16);
-    cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, kCallbackArgsBytes);
+    cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, win64 ? 48 : 16);
+    cg.leaMem(X64Reg::Rdi, X64Reg::Rsp, argsBase + kCallbackArgsBytes);
     cg.movImm(X64Reg::Rcx, layout.stackBytes);
     cg.cld();
     cg.repMovsb();
   }
 
-  cg.movImm(X64Reg::Rdi, reinterpret_cast<std::int64_t>(layout.context));
-  cg.movReg(X64Reg::Rsi, X64Reg::Rsp);
-  cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
-  cg.movReg(X64Reg::Rcx, X64Reg::R12);
+  if (win64) {
+    cg.movImm(X64Reg::Rcx, reinterpret_cast<std::int64_t>(layout.context));
+    cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, argsBase);
+    cg.leaMem(X64Reg::R8, X64Reg::Rsp, argsBase + static_cast<std::int64_t>(layout.argsBytes));
+    cg.movReg(X64Reg::R9, X64Reg::R12);
+  } else {
+    cg.movImm(X64Reg::Rdi, reinterpret_cast<std::int64_t>(layout.context));
+    cg.movReg(X64Reg::Rsi, X64Reg::Rsp);
+    cg.leaMem(X64Reg::Rdx, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
+    cg.movReg(X64Reg::Rcx, X64Reg::R12);
+  }
   cg.movImm(X64Reg::Rax, reinterpret_cast<std::int64_t>(layout.body));
   cg.callReg(X64Reg::Rax);
 
-  cg.leaMem(X64Reg::R10, X64Reg::Rsp, static_cast<std::int64_t>(layout.argsBytes));
+  cg.leaMem(X64Reg::R10, X64Reg::Rsp,
+            argsBase + static_cast<std::int64_t>(layout.argsBytes));
   switch (layout.ret) {
     case StubReturn::Void:
       break;
@@ -209,7 +239,13 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
       break;
   }
 
-  cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  if (win64) {
+    cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
+    cg.pop(X64Reg::Rsi);
+    cg.pop(X64Reg::Rdi);
+  } else {
+    cg.leaMem(X64Reg::Rsp, X64Reg::Rbp, -16);
+  }
   cg.pop(X64Reg::R12);
   cg.pop(X64Reg::Rbx);
   cg.pop(X64Reg::Rbp);
@@ -305,10 +341,6 @@ CallStub callStub(bool win64) {
 }
 
 bool emitCallbackStub(const CallbackStubLayout& layout, std::vector<std::uint8_t>& out) {
-  // The Microsoft x64 callback body is not part of the hosted surface yet, so
-  // the compiler rejects a callback there; refuse to emit one rather than
-  // producing a stub that would mis-read the stack arguments.
-  if (layout.win64) return false;
   try {
     out = emitCallbackStubBytes(layout);
     return !out.empty();

@@ -793,10 +793,12 @@ ffi::AbiCapabilities targetAbiCapabilities(const Target& target) {
       capabilities.callbacks = true;
       break;
     case Abi::Win64:
-      // Scalar and pointer parameters, plus a C variadic over the same surface.
-      // `collectExternThunks` rejects a struct return, a struct by value and a
-      // callback on this ABI, so the file must not claim them.
+      // The Microsoft x64 thunk carries a by-value struct (one GPR for 1/2/4/8
+      // bytes, a caller-owned copy otherwise), a C variadic and a callback.
+      capabilities.structByValue = true;
+      capabilities.memoryStructs = true;
       capabilities.variadic = true;
+      capabilities.callbacks = true;
       break;
     case Abi::Aapcs64:
     case Abi::Wasm:

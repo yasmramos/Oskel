@@ -108,11 +108,12 @@ constexpr bool kCVariadicSupported = OSKEL_FFI_VARIADIC != 0;
 constexpr bool kMemoryStructsSupported = OSKEL_FFI_MEMORY_STRUCTS != 0;
 
 // Whether a `fn(...): R` callback may cross the boundary. The development
-// engine builds a closure stub that re-enters the VM; it is emitted for the
-// System V x86-64 ABI, which is also the only ABI the hosted backend lowers a
-// callback for. Windows and the arm64 development engine reject it.
+// engine builds a closure stub that re-enters the VM, and the hosted backend
+// emits a matching body; both follow the host ABI, so the declaration is
+// available on every x86-64 host (System V and Microsoft x64). The arm64
+// development engine still rejects it.
 #ifndef OSKEL_FFI_CALLBACKS
-#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_WIN32)
+#if defined(__x86_64__) || defined(_M_X64)
 #define OSKEL_FFI_CALLBACKS 1
 #else
 #define OSKEL_FFI_CALLBACKS 0
@@ -143,7 +144,7 @@ inline constexpr AbiCapabilities kFullAbiCapabilities{true, true, true, true};
 // area and comes back through an `sret` pointer, and a register-class struct
 // goes through the eightbyte buffers. Its thunks follow the target's C ABI:
 // System V on Linux and macOS, Microsoft x64 on Windows (scalar/pointer
-// classes, a C variadic and a by-value struct; a callback is rejected there).
+// classes, a C variadic, a by-value struct and a callback).
 //
 // A C variadic is lowered too (PHASE 7f.5, 7f.10): the thunk walks the tail at
 // run time, promotes each value by its tag, continues the target's register
@@ -176,11 +177,11 @@ inline constexpr AbiCapabilities capabilitiesForAbi(FfiAbi abi) {
     case FfiAbi::SysVX86_64:
       return kFullAbiCapabilities;
     case FfiAbi::Win64:
-      // Scalars, pointers, a C variadic and a by-value struct (1/2/4/8 bytes in
+      // Scalars, pointers, a C variadic, a by-value struct (1/2/4/8 bytes in
       // one GPR, every other size through a caller-owned copy and an `sret`
-      // return). A callback is still rejected by the Microsoft x64 thunk.
+      // return) and a callback (PHASE 7f.14).
       return AbiCapabilities{/*structByValue=*/true, /*memoryStructs=*/true,
-                             /*variadic=*/true, /*callbacks=*/false};
+                             /*variadic=*/true, /*callbacks=*/true};
     case FfiAbi::Aapcs64:
     case FfiAbi::Wasm:
       return AbiCapabilities{/*structByValue=*/false, /*memoryStructs=*/false,
@@ -451,8 +452,8 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
       return "a callback cannot be a return type";
     }
     if (!caps.callbacks) {
-      return "a callback cannot cross the C boundary on this target: it needs the System V AMD64 "
-             "x86-64 FFI trampoline, which this build does not have";
+      return "a callback cannot cross the C boundary on this target: it needs the x86-64 FFI "
+             "trampoline, which this build does not have";
     }
     auto checkCallbackParam = [&](const TypeSpec& param, const std::string& name) -> std::string {
       if (param.isCallback) {
@@ -467,12 +468,12 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
           if (!caps.memoryStructs) {
             return "a callback parameter struct of " + std::to_string(layout.size) +
                    " bytes is class MEMORY (> 16 bytes: passed on the stack), which this build "
-                   "does not support: it needs the System V AMD64 x86-64 FFI trampoline, which "
-                   "this build does not have";
+                   "does not support: it needs the x86-64 FFI trampoline, which this build does "
+                   "not have";
           }
         } else if (!caps.structByValue) {
           return "a callback cannot take a struct by value on this target: the marshalling "
-                 "implements the System V AMD64 ABI only";
+                 "does not implement the host x86-64 ABI";
         }
         return "";
       }
@@ -507,12 +508,12 @@ inline std::string validateTypeSpec(const TypeSpec& spec, bool isReturn,
         if (!caps.memoryStructs) {
           return "a callback returning a struct of " + std::to_string(layout.size) +
                  " bytes is class MEMORY (> 16 bytes: passed on the stack, returned through a "
-                 "hidden pointer), which this build does not support: it needs the System V AMD64 "
-                 "x86-64 FFI trampoline, which this build does not have";
+                 "hidden pointer), which this build does not support: it needs the x86-64 FFI "
+                 "trampoline, which this build does not have";
         }
       } else if (!caps.structByValue) {
         return "a callback cannot return a struct by value on this target: the marshalling "
-               "implements the System V AMD64 ABI only";
+               "does not implement the host x86-64 ABI";
       }
       return "";
     }

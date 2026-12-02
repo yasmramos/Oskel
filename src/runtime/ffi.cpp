@@ -385,6 +385,9 @@ struct CallbackParam {
   StructLayout layout;
   std::vector<CallbackArgSlot> slots;
   bool memory = false;
+  // Win64 passes a struct larger than eight bytes by reference, so the slot
+  // holds a pointer to a caller-owned copy rather than the struct bytes.
+  bool byReference = false;
 };
 
 // The state behind one Oskel function passed to C as a callback. The closure
@@ -430,7 +433,12 @@ Value readCallbackArg(Runtime& rt, const CallbackParam& param, const std::uint8_
   if (param.spec.isStruct) {
     const StructLayout& layout = param.layout;
     std::vector<char> bytes(layout.size, 0);
-    if (param.memory) {
+    if (param.byReference) {
+      // The slot holds the address of the caller's copy, not the bytes.
+      void* pointer = nullptr;
+      std::memcpy(&pointer, args + param.slots.front().offset, sizeof(pointer));
+      if (pointer != nullptr) std::memcpy(bytes.data(), pointer, layout.size);
+    } else if (param.memory) {
       std::memcpy(bytes.data(), args + param.slots.front().offset, layout.size);
     } else {
       for (std::size_t e = 0; e < param.slots.size(); ++e) {
@@ -634,19 +642,25 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     if (!buildStructLayout(spec.callbackReturnFields, callback->returnLayout, reason)) {
       rt.fail(reason);
     }
-    callback->memoryReturn = callback->returnLayout.isMemory;
+    // System V uses a hidden `sret` pointer only for a class-MEMORY struct;
+    // Win64 uses one for every struct it cannot pass in a single register.
+    callback->memoryReturn = kHostWin64
+                                 ? !win64StructInRegister(callback->returnLayout)
+                                 : callback->returnLayout.isMemory;
     if (!callback->memoryReturn) {
       callback->returnShape = structShapeOf(callback->returnLayout);
     }
   }
 
-  // The System V argument assignment the closure stub and the body share. A
-  // MEMORY struct return consumes rdi as the hidden sret pointer, so the first
-  // declared parameter starts in rsi. A struct parameter occupies one slot per
-  // eightbyte, or one whole block when it is class MEMORY or does not fit the
-  // remaining registers.
+  // The argument assignment the closure stub and the body share. System V
+  // keeps independent GPR/SSE counters; Win64 assigns registers by argument
+  // position (a `double` in the second position is xmm1, not xmm0). A struct
+  // return consumes the first position on both ABIs: rdi on System V, rcx on
+  // Win64.
+  const bool win64 = kHostWin64;
   std::size_t gpr = callback->memoryReturn ? 1 : 0;
   std::size_t sse = 0;
+  std::size_t position = callback->memoryReturn ? 1 : 0;
   std::size_t stack = 0;
   const std::size_t paramCount =
       spec.callbackParamSpecs.empty() ? spec.callbackParams.size() : spec.callbackParamSpecs.size();
@@ -662,6 +676,31 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
       std::string reason;
       if (!buildStructLayout(param.spec.fields, param.layout, reason)) rt.fail(reason);
       const StructLayout& layout = param.layout;
+      CallbackArgSlot slot;
+      if (win64) {
+        if (win64StructInRegister(layout)) {
+          if (position < 4) {
+            slot.offset = 8 * position;
+          } else {
+            slot.offset = 112 + stack;
+            stack += 8;
+          }
+        } else {
+          // Every other size travels by reference; the slot holds the pointer.
+          param.memory = true;
+          param.byReference = true;
+          if (position < 4) {
+            slot.offset = 8 * position;
+          } else {
+            slot.offset = 112 + stack;
+            stack += 8;
+          }
+        }
+        ++position;
+        param.slots.push_back(slot);
+        callback->params.push_back(std::move(param));
+        continue;
+      }
       int needGpr = 0;
       int needSse = 0;
       for (int e = 0; e < layout.eightbyteCount; ++e) {
@@ -674,21 +713,20 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
           sse + static_cast<std::size_t>(needSse) > 8) {
         param.memory = true;
         stack = (stack + 7) / 8 * 8;
-        CallbackArgSlot slot;
         slot.offset = 112 + stack;
         param.slots.push_back(slot);
         stack += (layout.size + 7) / 8 * 8;
       } else {
         for (int e = 0; e < layout.eightbyteCount; ++e) {
-          CallbackArgSlot slot;
+          CallbackArgSlot eightbyte;
           if (layout.eightbyte[e] == 'S') {
-            slot.offset = 48 + 8 * sse;
+            eightbyte.offset = 48 + 8 * sse;
             ++sse;
           } else {
-            slot.offset = 8 * gpr;
+            eightbyte.offset = 8 * gpr;
             ++gpr;
           }
-          param.slots.push_back(slot);
+          param.slots.push_back(eightbyte);
         }
       }
       callback->params.push_back(std::move(param));
@@ -702,7 +740,15 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     }
     CallbackArgSlot slot;
     const bool floating = cls == ParamClass::Float || cls == ParamClass::Double;
-    if (floating) {
+    if (win64) {
+      if (position < 4) {
+        slot.offset = floating ? 48 + 8 * position : 8 * position;
+      } else {
+        slot.offset = 112 + stack;
+        stack += 8;
+      }
+      ++position;
+    } else if (floating) {
       if (sse < 8) {
         slot.offset = 48 + 8 * sse;
         ++sse;
@@ -722,17 +768,18 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     param.slots.push_back(slot);
     callback->params.push_back(std::move(param));
   }
-  callback->gprCount = static_cast<std::uint32_t>(gpr);
-  callback->sseCount = static_cast<std::uint32_t>(sse);
+  callback->gprCount = win64 ? 4 : static_cast<std::uint32_t>(gpr);
+  callback->sseCount = win64 ? 4 : static_cast<std::uint32_t>(sse);
   callback->stackBytes = static_cast<std::uint32_t>(stack);
 
   CallbackStubLayout layout;
-  layout.win64 = false;
+  layout.win64 = win64;
   layout.gprCount = callback->gprCount;
   layout.sseCount = callback->sseCount;
   layout.stackBytes = callback->stackBytes;
   layout.argsBytes = 112 + callback->stackBytes;
-  layout.frameBytes = ((layout.argsBytes + 32 + 15) / 16) * 16;
+  layout.frameBytes =
+      ((layout.argsBytes + 32 + (win64 ? 32 : 0) + 15) / 16) * 16;
   layout.ret = stubReturnFor(*callback);
   layout.memoryReturn = callback->memoryReturn;
   layout.context = callback.get();

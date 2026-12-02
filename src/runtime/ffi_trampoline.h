@@ -108,8 +108,8 @@ using CallStub = void (*)(CallDescriptor*);
 // descriptor.
 CallStub callStub(bool win64);
 
-// Emits one callback closure stub into `out`. Returns false for an ABI the
-// stub does not implement (Win64 callbacks are rejected by the compiler).
+// Emits one callback closure stub into `out`. The layout selects the ABI:
+// System V AMD64 or Microsoft x64.
 bool emitCallbackStub(const CallbackStubLayout& layout, std::vector<std::uint8_t>& out);
 #endif
 

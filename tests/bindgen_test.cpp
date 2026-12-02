@@ -199,12 +199,12 @@ int main() {
     const bindgen::Result win = generateFor(ffi::FfiAbi::Win64);
     check(contains(win.text, "fn make_p(x: int32, y: int32): P;"),
           "Win64 emits a struct-by-value declaration");
-    check(contains(win.text, "// fn takes_cb(cb: fn(int32): int32): void;"),
-          "Win64 comments a callback declaration");
+    check(contains(win.text, "fn takes_cb(cb: fn(int32): int32): void;"),
+          "Win64 emits a callback declaration");
     check(contains(win.text, "fn printf(fmt: cstring, ...): int32;"),
           "Win64 emits a variadic declaration");
-    check(win.emitted == 2 && win.commented == 1,
-          "Win64 emits the struct and variadic declarations");
+    check(win.emitted == 3 && win.commented == 0,
+          "Win64 emits every optional shape");
 
     const bindgen::Result arm = generateFor(ffi::FfiAbi::Aapcs64);
     check(contains(arm.text, "// fn make_p(x: int32, y: int32): P;"),
