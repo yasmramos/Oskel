@@ -676,7 +676,16 @@ a section is a closed item.
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
 
-46. **[P1] (decision changed) The dynamic-FFI builtins are VM-only today, and
+46. **[P1] (increment 1 landed) The dynamic-FFI builtins are no longer
+    VM-only.** `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on
+    Linux, macOS x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin` in
+    `src/frontend/native/runtime.cpp`, seeded by `lower.cpp` under
+    `extras.dynamicLoader`); `tests/native_build_dyn_ffi_loader.oskl` is the
+    VM/AOT parity fixture. Only `cfn` keeps the dedicated refusal, on every
+    target — increment 2 (a thunk per literal signature) is still open.
+    The original reasoning follows.
+
+    The dynamic-FFI builtins were VM-only, and
     that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
     §20 item 10) ask the host for a loader at run time, and a freestanding image
     has none — its C symbols are link-time relocations, which is what an

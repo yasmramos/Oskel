@@ -18,7 +18,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
-| Dynamic FFI (`std.ffi`, BACKLOG §20 item 10) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ❌ development engine only: a native image has no loader and gets the dedicated refusal (exit 65); WebAssembly too |
+| Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -3364,10 +3364,14 @@ naming the library or the symbol — a missing library, a missing symbol, a
 malformed signature, a null address — which `pcall` can recover from.
 
 Three limits are deliberate. A library is never unloaded: a bound function keeps
-the code mapped for the life of the process, and there is no `dlclose`. Dynamic
-FFI is a development-engine feature: `oskel build` rejects `dlopen`, `dlsym` and
-`cfn` on every target with a message pointing at `extern "C"`, because a native
-image has no loader — its C symbols are resolved by the linker. And on Windows
+the code mapped for the life of the process, and there is no `dlclose`. A native
+image resolves its C symbols at link time, so a **hosted** image asks the host
+for the loader: `dlopen` and `dlsym` are seeded there (Linux, macOS x86-64 and
+Windows), and `dlopen(nil)`/`dlsym` behave exactly as they do in the VM. A
+freestanding image and WebAssembly reject the two names with a message pointing
+at `extern "C"`. `cfn` is rejected everywhere, because the call thunk needs the
+prototype at compile time — declare the function in an `extern "C"` block
+instead (BACKLOG §6 item 46). And on Windows
 only an *exported* symbol of a loaded module can be found: `dlopen(nil)` walks
 the process image, `kernel32.dll`, the CRT and every loaded module, so a
 function the host's CRT keeps internal — anything in a statically linked image,
