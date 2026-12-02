@@ -822,11 +822,12 @@ struct Runtime {
   StaticPool& pool;
 
   std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0, tMathUnary = 0,
-                tMathBinary = 0, tInput = 0, tArgc = 0, tArg = 0, tValue = 0, tMethod = 0,
-                tMember = 0, tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0, tTruthy = 0, tAlloc = 0,
-                tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0, tArrayPush = 0, tArrayGet = 0,
-                tArraySet = 0, tMapFind = 0, tMapSet = 0, tMapGet = 0, tMapDelete = 0, tEquals = 0,
-                tToStrDepth = 0, tInvoke = 0, tBindMethod = 0;
+                tMathBinary = 0, tInput = 0, tArgc = 0, tArg = 0, tMemSize = 0, tValue = 0,
+                tMethod = 0, tMember = 0, tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0,
+                tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
+                tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
+                tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
+                tBindMethod = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -835,7 +836,8 @@ struct Runtime {
 
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
-                logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0;
+                logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
+                memSizeImport = 0;
 
   // Static strings the helpers and the builtins share.
   std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
@@ -855,7 +857,7 @@ struct Runtime {
                 sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
                 sRandomBounds = 0, sRandomArgc = 0, sRandomType = 0, sSeedArgc = 0, sSeedType = 0,
                 sIntRange = 0, sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0,
-                sLenType = 0, sWaitFds = 0;
+                sLenType = 0, sWaitFds = 0, sMemSizeArgc = 0;
   std::uint32_t sToArrayArgc = 0, sContainsArgc = 0, sRangeTooLarge = 0,
                 sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
@@ -947,6 +949,7 @@ struct Runtime {
     tInput = m.typeFor({kI32, kI32}, {kI32});
     tArgc = m.typeFor({}, {kI32});
     tArg = m.typeFor({kI32}, {kI32});
+    tMemSize = m.typeFor({}, {kI64});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -998,6 +1001,7 @@ struct Runtime {
     inputImport = m.addImport("oskel", "input", tInput);
     argcImport = m.addImport("oskel", "argc", tArgc);
     argImport = m.addImport("oskel", "arg", tArg);
+    memSizeImport = m.addImport("oskel", "memSize", tMemSize);
   }
 
   void addStaticStrings() {
@@ -1117,6 +1121,7 @@ struct Runtime {
     sPanic = pool.addString("panic");
     sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
+    sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
     sLenType = pool.addString("len() is not defined for values of type");
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
@@ -14575,6 +14580,13 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "memSize") {
+    arityMsg(0, sMemSizeArgc);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.call(memSizeImport);
+    return index;
+  }
+
   if (name == "input") {
     arityBetween(0, 1);
     std::uint32_t promptBlock = f.addLocal(kI32), promptPtr = f.addLocal(kI32),
@@ -15272,14 +15284,14 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",    "write",    "eprint",    "len",       "type",     "str",      "$str",
-      "repr",     "int",      "float",     "double",    "bool",     "chr",      "ord",
-      "floor",    "ceil",     "round",     "sqrt",      "pow",      "sin",      "cos",
-      "tan",      "log",      "exp",       "pcall",     "assert",   "assertEq", "panic",
-      "input",    "args",     "error",     "isError",   "$isError", "$nonNull", "$range",
-      "range",    "exit",     "$slice",    "$setClass", "$wait",    "time",     "clock",
-      "platform", "arch",     "random",    "seed",      "cstring",  "buffer",   "cstr",
-      "byteLen",  "loadByte", "storeByte", "intToPtr",  "ptrToInt", "free",
+      "print",    "write",   "eprint",   "len",       "type",     "str",      "$str",
+      "repr",     "int",     "float",    "double",    "bool",     "chr",      "ord",
+      "floor",    "ceil",    "round",    "sqrt",      "pow",      "sin",      "cos",
+      "tan",      "log",     "exp",      "pcall",     "assert",   "assertEq", "panic",
+      "input",    "args",    "error",    "isError",   "$isError", "$nonNull", "$range",
+      "range",    "exit",    "$slice",   "$setClass", "$wait",    "time",     "clock",
+      "platform", "arch",    "memSize",  "random",    "seed",     "cstring",  "buffer",
+      "cstr",     "byteLen", "loadByte", "storeByte", "intToPtr", "ptrToInt", "free",
   };
   return names;
 }

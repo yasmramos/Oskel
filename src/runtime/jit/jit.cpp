@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -946,6 +947,13 @@ Analysis analyze(const Bytecode& proto) {
   result.numRegs = std::max(proto.numRegisters, proto.numParams);
   result.numLocals = std::max(proto.numLocals, 0);
   const int total = result.numRegs + result.numLocals;
+  // `emitProto` reserves 16*(total+1) bytes with `sub rsp, imm32`; a frame past
+  // the signed 32-bit immediate would wrap the displacement. Reject the proto so
+  // the interpreter runs it instead of a miscompiled body.
+  if (static_cast<std::int64_t>(total) + 1 >
+      std::numeric_limits<std::int32_t>::max() / 16) {
+    return result;
+  }
   const int n = static_cast<int>(proto.code.size());
 
   // A proto with children, captures or externs could instantiate a closure or

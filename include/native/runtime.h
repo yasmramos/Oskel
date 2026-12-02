@@ -774,6 +774,10 @@ struct AotRuntimeExtras {
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;
+  // The hidden global holding the `Mutex` handle table (PHASE 15.2b), or -1
+  // when the program never creates a mutex. The image has no writable data
+  // segment, so the table pointer lives in a global slot the chunk entry zeroes.
+  int mutexTableSlot = -1;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,

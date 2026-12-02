@@ -1,0 +1,25 @@
+// expect-exit: 65
+// expect-message: function 'printf_like':
+// A C variadic walks its tail at run time, but its *fixed* prefix is placed by
+// the ordinary register path, which marshals scalars. A struct there would need
+// the eightbyte classification in both marshallers (the VM's descriptor stub and
+// the AOT thunk's prefix writer), and no C library in the standard library uses
+// the shape, so the compiler rejects it instead of emitting a wrong call.
+//
+// The clause that follows the function name is the host's, because the VM
+// marshals with this build's ABI: x86-64 reports the variadic rule ("takes only
+// scalar parameters before the '...'"), while an ABI without struct-by-value
+// reports that limitation first. The exact variadic wording is pinned by
+// `oskel.build_variadic_struct_prefix_error`, which always targets the x86-64
+// AOT ABI whatever the host.
+struct Pair {
+  a: int32;
+  b: int32;
+}
+
+extern "C" {
+  fn printf_like(p: Pair, ...): int32;
+}
+
+let p = Pair { a: 3, b: 4 };
+print(printf_like(p, 1, 2));

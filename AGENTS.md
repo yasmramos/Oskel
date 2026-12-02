@@ -462,12 +462,35 @@ it as a caveat:
   stores a `pthread_t` behind an opaque handle and the Windows prelude uses
   `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
   the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
-  nonvolatile. `Mutex` and `Channel` are explicit unsupported stubs until
-  15.2b/15.2c, so `import std.thread` builds for the base API without pretending
-  the synchronization surface exists. The POSIX hosted link adds `-pthread`
-  because glibc before 2.34 keeps the symbols in libpthread. Test:
+  nonvolatile. `Channel` is an explicit unsupported stub until 15.2c, so
+  `import std.thread` builds without pretending the whole synchronization
+  surface exists. The POSIX hosted link adds `-pthread` because glibc before
+  2.34 keeps the symbols in libpthread. Test:
   `tests/native_build_thread.oskl` (VM parity, shared globals, a
   worker-created array and nested `threadStart`).
+- `Mutex` (PHASE 15.2b) is a real OS mutex in the hosted backend. The id is a
+  **1-based index into a fixed 64-slot handle table**, not an address: a forged
+  id must be a clean error, and dereferencing a wild address would be a crash.
+  The table pointer lives in the hidden `$mutexTable` global (`mutexTableSlot`),
+  because the image has no writable data segment, and the slot is reserved only
+  when the program reads `mutexCreate`, so a program with no mutex keeps its
+  image byte for byte. A slot holds an 80-byte arena record -- a magic word,
+  then the storage -- which is never freed, so a mutex outlives the thread that
+  created it. The storage is a `pthread_mutex_t` on POSIX (40 bytes on glibc, 64
+  on macOS, so the record is sized for the larger and the allocator's 8-byte
+  alignment is what `pthread_mutex_init` requires) and an `SRWLOCK` on Windows,
+  whose `SRWLOCK_INIT` is all zero, so `mutexInit` is one store and the two calls
+  are `AcquireSRWLockExclusive`/`ReleaseSRWLockExclusive` (kernel32 imports the
+  own PE linker must know by name). Both are non-recursive, like the VM's
+  `std::mutex`. Every id is validated -- range, table, slot, magic -- *before*
+  the host call, because a lock blocks and cannot report afterwards. The VM
+  serializes its registry with a lock; the image scans the table without one, so
+  two threads calling `Mutex()` for the first time at the same instant can race
+  (create mutexes before starting workers; BACKLOG §6 item 41). Fixture:
+  `tests/native_build_thread_mutex.oskl` -- four workers over one critical
+  section with an exact total (without the mutex the same program loses
+  updates, so a broken lock fails the fixture), a worker-created mutex, the
+  arity messages word for word and the forged-id errors.
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -486,9 +509,11 @@ it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct through a C variadic
-  is still PHASE 7f work; the callback and variadic surfaces themselves are
-  done.
+  to a callback is rejected by both engines, and a struct in the *fixed prefix*
+  of a C variadic is unimplemented -- `validateSignature` refuses it with a
+  dedicated message on both engines rather than mis-compiling the call (PHASE
+  7f.14, BACKLOG §6 item 45); a scalar prefix and a struct in the tail walker's
+  own paths are done.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**
@@ -1267,13 +1292,13 @@ corpus are clean.
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
 - The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
-  AOT backend seeds the base surface (PHASE 15.2a) and keeps `Mutex`/`Channel`
-  as explicit unsupported stubs, while a freestanding or WASM destination
-  rejects the module by name with a dedicated message and exit 65.
+  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b),
+  keeps `Channel` an explicit unsupported stub, while a freestanding or WASM
+  destination rejects the module by name with a dedicated message and exit 65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl` (hosted AOT parity) and
-  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake`
-  (freestanding rejection). The grammar check requires every new builtin in
+  `tests/native_build_thread.oskl` and `tests/native_build_thread_mutex.oskl`
+  (hosted AOT parity) and `tests/aot/thread_requires_vm.oskl` through
+  `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)

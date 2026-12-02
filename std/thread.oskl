@@ -19,11 +19,12 @@
 // join. An unsynchronized write to the same array, map or global from two
 // workers is a data race and remains a program error.
 //
-// The hosted AOT backend has the thread base (PHASE 15.2a): `start`,
-// `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` work on a
-// real OS thread. `Mutex` and `Channel` are PHASE 15.2b/15.2c work; the module
-// builds, but calling one reports the phase. A freestanding or WASM image
-// rejects the module with a dedicated message.
+// The hosted AOT backend has the thread base (PHASE 15.2a) and `Mutex`
+// (PHASE 15.2b): `start`, `startWith`, `join`, `isAlive`, `currentId`, `pause`
+// and `yieldNow` work on a real OS thread, and a `Mutex` is a real OS mutex.
+// `Channel` is PHASE 15.2c work; the module builds, but calling one reports the
+// phase. A freestanding or WASM image rejects the module with a dedicated
+// message.
 
 // Capture the host bindings when the module loads. A program-level global with
 // one of these names would otherwise shadow the builtin inside the module,
