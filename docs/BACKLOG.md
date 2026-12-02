@@ -511,10 +511,13 @@ a section is a closed item.
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- 10 of the 50
-    `std` modules carry one (40 are typed), and 255 of the 587 `.oskl` files in
-    the repo, the other 225 of them in the legacy corpus, whose suites also
-    compile loose through `compileLoose`/`setStrictTypes(false)`; (b) the same
+    count what is left. Still open: (a) remove the last markers -- 4 of the 50
+    `std` modules carry one (46 are typed), and all four are the UI stack
+    (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
+    `std.internal.skia_window`), which cannot be compiled without the native
+    SDL3/Skia runtime; 243 of the 587 `.oskl` files in the repo carry one, the
+    other 225 of them in the legacy corpus, whose suites also compile loose
+    through `compileLoose`/`setStrictTypes(false)`; (b) the same
     rule for *locals*, which needs the scope-aware slot table of item 42 first;
     (c) a mode that also rejects an implicit `any` where the checker can prove
     a narrower type (the "no silent dynamic" half); (d) decide whether `any`
