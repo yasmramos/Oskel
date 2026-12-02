@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: a small test framework.
 //
 // Imported as `import std.test;` (qualified: `std.test.run`),
@@ -32,7 +31,7 @@ var _stack = [];
 var _passed = 0;
 var _failed = 0;
 
-fn _newContext(name) {
+fn _newContext(name: string): map {
   return {
     name: name,
     tests: [],
@@ -44,35 +43,35 @@ fn _newContext(name) {
   };
 }
 
-fn _current() {
+fn _current(): map {
   if (len(_stack) == 0) {
     panic("std.test: test()/suite()/hooks must be called inside run()");
   }
   return _stack[len(_stack) - 1];
 }
 
-fn _errorText(value) {
+fn _errorText(value: any): string {
   if (value == nil) {
     return "unknown error";
   }
   return str(value);
 }
 
-fn _describe(value) {
+fn _describe(value: any): string {
   if (type(value) == "string") {
     return "\"" + value + "\"";
   }
   return str(value);
 }
 
-fn _suitePath(prefix, name) {
+fn _suitePath(prefix: string, name: string): string {
   if (prefix == "") {
     return name;
   }
   return prefix + "::" + name;
 }
 
-fn _countTests(context) {
+fn _countTests(context: map): int {
   var count = len(context.tests);
   for child in context.suites {
     count += _countTests(child);
@@ -80,7 +79,7 @@ fn _countTests(context) {
   return count;
 }
 
-fn _runHooks(hooks, label) {
+fn _runHooks(hooks: array, label: string): any {
   for hook in hooks {
     let result = pcall(hook);
     if (!result.ok) {
@@ -92,7 +91,7 @@ fn _runHooks(hooks, label) {
 
 // --- public registration -------------------------------------------------
 
-fn run(name, body) {
+fn run(name: string, body: function): void {
   if (type(body) != "function") {
     panic("std.test: run() expects a function");
   }
@@ -113,7 +112,7 @@ fn run(name, body) {
   _finish();
 }
 
-fn suite(name, body) {
+fn suite(name: string, body: function): void {
   if (type(body) != "function") {
     panic("std.test: suite() expects a function");
   }
@@ -128,35 +127,35 @@ fn suite(name, body) {
   parent.suites.push(context);
 }
 
-fn test(name, body) {
+fn test(name: string, body: function): void {
   if (type(body) != "function") {
     panic("std.test: test() expects a function");
   }
   _current().tests.push({name: name, body: body});
 }
 
-fn beforeEach(body) {
+fn beforeEach(body: function): void {
   if (type(body) != "function") {
     panic("std.test: beforeEach() expects a function");
   }
   _current().beforeEach.push(body);
 }
 
-fn afterEach(body) {
+fn afterEach(body: function): void {
   if (type(body) != "function") {
     panic("std.test: afterEach() expects a function");
   }
   _current().afterEach.push(body);
 }
 
-fn beforeAll(body) {
+fn beforeAll(body: function): void {
   if (type(body) != "function") {
     panic("std.test: beforeAll() expects a function");
   }
   _current().beforeAll.push(body);
 }
 
-fn afterAll(body) {
+fn afterAll(body: function): void {
   if (type(body) != "function") {
     panic("std.test: afterAll() expects a function");
   }
@@ -165,7 +164,7 @@ fn afterAll(body) {
 
 // --- execution -----------------------------------------------------------
 
-fn _runTest(suitePath, entry, beforeEachHooks, afterEachHooks) {
+fn _runTest(suitePath: string, entry: map, beforeEachHooks: array, afterEachHooks: array): void {
   write("test " + suitePath + "::" + entry.name + " ... ");
   let setupError = _runHooks(beforeEachHooks, "beforeEach");
   var bodyError = nil;
@@ -192,7 +191,7 @@ fn _runTest(suitePath, entry, beforeEachHooks, afterEachHooks) {
   }
 }
 
-fn _runSuite(context, prefix, inheritedBeforeEach, inheritedAfterEach) {
+fn _runSuite(context: map, prefix: string, inheritedBeforeEach: array, inheritedAfterEach: array): void {
   let suitePath = _suitePath(prefix, context.name);
   let beforeAllError = _runHooks(context.beforeAll, "beforeAll");
   if (beforeAllError != nil) {
@@ -223,7 +222,7 @@ fn _runSuite(context, prefix, inheritedBeforeEach, inheritedAfterEach) {
   }
 }
 
-fn _finish() {
+fn _finish(): void {
   print("");
   print("test result: " + (_failed == 0 ? "ok" : "FAILED") + ". " +
         str(_passed) + " passed; " + str(_failed) + " failed");
@@ -234,18 +233,18 @@ fn _finish() {
 
 // --- assertions ----------------------------------------------------------
 
-fn fail(message) {
+fn fail(message: any): void {
   panic(message);
 }
 
-fn assertTrue(condition) {
+fn assertTrue(condition: any): void {
   if (condition) {
     return;
   }
   panic("assertion failed: expected true, got " + _describe(condition));
 }
 
-fn assertFalse(condition) {
+fn assertFalse(condition: any): void {
   if (!condition) {
     return;
   }
@@ -253,35 +252,35 @@ fn assertFalse(condition) {
 }
 
 // `expected, actual`, like the `assertEq` builtin.
-fn assertEqual(expected, actual) {
+fn assertEqual(expected: any, actual: any): void {
   if (actual == expected) {
     return;
   }
   panic("assertion failed: expected " + _describe(expected) + ", got " + _describe(actual));
 }
 
-fn assertNotEqual(unexpected, actual) {
+fn assertNotEqual(unexpected: any, actual: any): void {
   if (actual != unexpected) {
     return;
   }
   panic("assertion failed: did not expect " + _describe(unexpected));
 }
 
-fn assertNil(value) {
+fn assertNil(value: any): void {
   if (value == nil) {
     return;
   }
   panic("assertion failed: expected nil, got " + _describe(value));
 }
 
-fn assertNotNil(value) {
+fn assertNotNil(value: any): void {
   if (value != nil) {
     return;
   }
   panic("assertion failed: expected a value, got nil");
 }
 
-fn assertContains(haystack, needle) {
+fn assertContains(haystack: any, needle: any): void {
   let kind = type(haystack);
   if (kind != "array" && kind != "string") {
     panic("assertContains expects an array or a string, got " + kind);
@@ -292,7 +291,7 @@ fn assertContains(haystack, needle) {
   panic("assertion failed: expected " + _describe(haystack) + " to contain " + _describe(needle));
 }
 
-fn assertNotContains(haystack, needle) {
+fn assertNotContains(haystack: any, needle: any): void {
   let kind = type(haystack);
   if (kind != "array" && kind != "string") {
     panic("assertNotContains expects an array or a string, got " + kind);
@@ -304,7 +303,7 @@ fn assertNotContains(haystack, needle) {
         _describe(needle));
 }
 
-fn assertPanics(body) {
+fn assertPanics(body: function): void {
   if (type(body) != "function") {
     panic("assertPanics expects a function");
   }

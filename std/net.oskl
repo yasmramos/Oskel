@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: network addresses and host/port text.
 //
 // Imported as `import std.net;` (qualified: `std.net.parseIPv4`),
@@ -36,15 +35,15 @@
 
 // --- character helpers ------------------------------------------------------
 
-fn _isDigit(c) {
+fn _isDigit(c: string): bool {
   return c >= "0" && c <= "9";
 }
 
-fn _isHexDigit(c) {
+fn _isHexDigit(c: string): bool {
   return (c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
 }
 
-fn _hexValue(c) {
+fn _hexValue(c: string): int {
   if (c >= "0" && c <= "9") {
     return ord(c) - 48;
   }
@@ -54,7 +53,7 @@ fn _hexValue(c) {
   return ord(c) - 55;
 }
 
-fn _lowerChar(c) {
+fn _lowerChar(c: string): string {
   if (c >= "A" && c <= "Z") {
     return chr(ord(c) + 32);
   }
@@ -62,7 +61,7 @@ fn _lowerChar(c) {
 }
 
 // The index of the first `ch` in `text`, or -1.
-fn _indexOfChar(text, ch) {
+fn _indexOfChar(text: string, ch: string): int {
   var i = 0;
   while (i < len(text)) {
     if (text[i] == ch) {
@@ -76,7 +75,7 @@ fn _indexOfChar(text, ch) {
 // `text` cut at every `sep`. A separator at either end produces an empty part,
 // so `_splitOn("a:", ":")` is `["a", ""]` -- the caller decides whether an
 // empty part is valid.
-fn _splitOn(text, sep) {
+fn _splitOn(text: string, sep: string): array {
   var parts = [];
   var start = 0;
   var i = 0;
@@ -94,7 +93,7 @@ fn _splitOn(text, sep) {
 // --- IPv4 -------------------------------------------------------------------
 
 // One dotted-quad part, or -1 when it is not a decimal octet in `0..255`.
-fn _parseOctet(text) {
+fn _parseOctet(text: string): int {
   if (text == "" || len(text) > 3) {
     return -1;
   }
@@ -114,7 +113,7 @@ fn _parseOctet(text) {
   return value;
 }
 
-fn _tryParseIPv4(text) {
+fn _tryParseIPv4(text: any): int {
   let parts = _splitOn(text, ".");
   if (len(parts) != 4) {
     return -1;
@@ -136,7 +135,7 @@ fn _tryParseIPv4(text) {
 //   isIPv4("192.168.0.256") -> false
 //   isIPv4("::1")          -> false
 @MustUse
-fn isIPv4(text) {
+fn isIPv4(text: any): bool {
   return _tryParseIPv4(text) >= 0;
 }
 
@@ -146,7 +145,7 @@ fn isIPv4(text) {
 //   parseIPv4("0.0.0.0")     -> 0
 //   parseIPv4("255.255.255.255") -> 4294967295
 @MustUse
-fn parseIPv4(text) {
+fn parseIPv4(text: any): int {
   let value = _tryParseIPv4(text);
   if (value < 0) {
     panic("std.net.parseIPv4: expected a dotted quad, got '" + text + "'");
@@ -159,7 +158,7 @@ fn parseIPv4(text) {
 //   formatIPv4(3232235521) -> "192.168.0.1"
 //   formatIPv4(0)          -> "0.0.0.0"
 @MustUse
-fn formatIPv4(value) {
+fn formatIPv4(value: int): string {
   if (type(value) != "int" || value < 0 || value > 4294967295) {
     panic("std.net.formatIPv4: expected an address in 0..4294967295, got '" + str(value) + "'");
   }
@@ -170,7 +169,7 @@ fn formatIPv4(value) {
 // --- IPv6 -------------------------------------------------------------------
 
 // One colon-separated group, or -1 when it is not one to four hex digits.
-fn _parseGroup(text) {
+fn _parseGroup(text: string): int {
   if (text == "" || len(text) > 4) {
     return -1;
   }
@@ -187,7 +186,7 @@ fn _parseGroup(text) {
 // The groups of one side of a `::`, or `nil` when the side is malformed. Only
 // the last part of the whole address may carry an embedded IPv4 tail, which is
 // why `allowIpv4Tail` is threaded through rather than assumed.
-fn _parseIPv6Side(text, allowIpv4Tail) {
+fn _parseIPv6Side(text: string, allowIpv4Tail: bool): any {
   if (text == "") {
     return [];
   }
@@ -218,7 +217,7 @@ fn _parseIPv6Side(text, allowIpv4Tail) {
   return groups;
 }
 
-fn _tryParseIPv6(text) {
+fn _tryParseIPv6(text: any): any {
   if (text == "" || len(text) > 45) {
     return nil;
   }
@@ -273,7 +272,7 @@ fn _tryParseIPv6(text) {
 //   isIPv6("::ffff:192.0.2.1")  -> true
 //   isIPv6("1:2:3:4:5:6:7")     -> false
 @MustUse
-fn isIPv6(text) {
+fn isIPv6(text: any): bool {
   return _tryParseIPv6(text) != nil;
 }
 
@@ -282,7 +281,7 @@ fn isIPv6(text) {
 //   parseIPv6("::1") -> [0, 0, 0, 0, 0, 0, 0, 1]
 //   parseIPv6("::ffff:192.0.2.1") -> [0, 0, 0, 0, 0, 65535, 49152, 513]
 @MustUse
-fn parseIPv6(text) {
+fn parseIPv6(text: any): array {
   let groups = _tryParseIPv6(text);
   if (groups == nil) {
     panic("std.net.parseIPv6: expected an IPv6 address, got '" + text + "'");
@@ -290,7 +289,7 @@ fn parseIPv6(text) {
   return groups;
 }
 
-fn _formatGroup(value) {
+fn _formatGroup(value: int): string {
   if (value == 0) {
     return "0";
   }
@@ -310,7 +309,7 @@ fn _formatGroup(value) {
 //   formatIPv6([0, 0, 0, 0, 0, 0, 0, 1]) -> "::1"
 //   formatIPv6(parseIPv6("2001:db8:0:0:0:0:0:1")) -> "2001:db8::1"
 @MustUse
-fn formatIPv6(groups) {
+fn formatIPv6(groups: array): string {
   if (type(groups) != "array" || len(groups) != 8) {
     panic("std.net.formatIPv6: expected eight groups, got '" + str(groups) + "'");
   }
@@ -372,13 +371,13 @@ fn formatIPv6(groups) {
 //   isIP("::1")       -> true
 //   isIP("localhost") -> false
 @MustUse
-fn isIP(text) {
+fn isIP(text: any): bool {
   return isIPv4(text) || isIPv6(text);
 }
 
 // --- host and port ----------------------------------------------------------
 
-fn _parsePort(text) {
+fn _parsePort(text: string): any {
   if (text == "" || len(text) > 5) {
     panic("std.net: expected a port in 0..65535, got '" + text + "'");
   }
@@ -405,7 +404,7 @@ fn _parsePort(text) {
 //   splitHostPort("[::1]")            -> {host: "::1", port: nil}
 //   splitHostPort("::1")              -> {host: "::1", port: nil}
 @MustUse
-fn splitHostPort(text) {
+fn splitHostPort(text: any): map {
   if (text == "") {
     panic("std.net.splitHostPort: expected a host, got an empty string");
   }
@@ -452,7 +451,7 @@ fn splitHostPort(text) {
 //   joinHostPort("::1", 8080)         -> "[::1]:8080"
 //   joinHostPort("::1", nil)          -> "::1"
 @MustUse
-fn joinHostPort(host, port) {
+fn joinHostPort(host: string, port: any): string {
   if (port == nil) {
     return host;
   }
@@ -473,7 +472,7 @@ fn joinHostPort(host, port) {
 //   normalizeHost("[::1]")         -> "::1"
 //   normalizeHost("2001:DB8::1")   -> "2001:db8::1"
 @MustUse
-fn normalizeHost(text) {
+fn normalizeHost(text: any): string {
   if (text == "") {
     panic("std.net.normalizeHost: expected a host, got an empty string");
   }
@@ -499,7 +498,7 @@ fn normalizeHost(text) {
 
 // --- CIDR -------------------------------------------------------------------
 
-fn _parsePrefix(text) {
+fn _parsePrefix(text: string): any {
   if (text == "" || len(text) > 2) {
     panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
   }
@@ -521,7 +520,7 @@ fn _parsePrefix(text) {
 //   prefixToMask(24) -> 4294967040   (255.255.255.0)
 //   prefixToMask(0)  -> 0
 @MustUse
-fn prefixToMask(prefix) {
+fn prefixToMask(prefix: int): int {
   if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
     panic("std.net.prefixToMask: expected a prefix in 0..32, got '" + str(prefix) + "'");
   }
@@ -537,7 +536,7 @@ fn prefixToMask(prefix) {
 //   maskToPrefix(4294967040) -> 24
 //   maskToPrefix(0)          -> 0
 @MustUse
-fn maskToPrefix(mask) {
+fn maskToPrefix(mask: any): int {
   if (type(mask) != "int" || mask < 0 || mask > 4294967295) {
     panic("std.net.maskToPrefix: expected a 32-bit mask, got '" + str(mask) + "'");
   }
@@ -556,7 +555,7 @@ fn maskToPrefix(mask) {
 //
 //   formatIPv4(networkOf(parseIPv4("192.168.1.130"), 24)) -> "192.168.1.0"
 @MustUse
-fn networkOf(address, prefix) {
+fn networkOf(address: int, prefix: int): int {
   return address & prefixToMask(prefix);
 }
 
@@ -564,7 +563,7 @@ fn networkOf(address, prefix) {
 //
 //   formatIPv4(broadcastOf(parseIPv4("192.168.1.130"), 24)) -> "192.168.1.255"
 @MustUse
-fn broadcastOf(address, prefix) {
+fn broadcastOf(address: int, prefix: int): int {
   let mask = prefixToMask(prefix);
   return (address & mask) + (4294967295 - mask);
 }
@@ -575,7 +574,7 @@ fn broadcastOf(address, prefix) {
 //   addressCount(24) -> 256
 //   addressCount(32) -> 1
 @MustUse
-fn addressCount(prefix) {
+fn addressCount(prefix: int): int {
   if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
     panic("std.net.addressCount: expected a prefix in 0..32, got '" + str(prefix) + "'");
   }
@@ -590,7 +589,7 @@ fn addressCount(prefix) {
 //   hostCount(24) -> 254
 //   hostCount(31) -> 0
 @MustUse
-fn hostCount(prefix) {
+fn hostCount(prefix: int): int {
   let total = addressCount(prefix);
   if (total < 2) {
     return 0;
@@ -603,7 +602,7 @@ fn hostCount(prefix) {
 //
 //   parseCIDR("192.168.1.130/24") -> {network: 3232235776, prefix: 24}
 @MustUse
-fn parseCIDR(text) {
+fn parseCIDR(text: any): map {
   let slash = _indexOfChar(text, "/");
   if (slash < 0) {
     panic("std.net.parseCIDR: expected 'address/prefix', got '" + text + "'");
@@ -618,7 +617,7 @@ fn parseCIDR(text) {
 //
 //   contains(parseIPv4("10.0.0.0"), 8, parseIPv4("10.9.9.9")) -> true
 @MustUse
-fn contains(network, prefix, address) {
+fn contains(network: int, prefix: int, address: int): bool {
   return networkOf(network, prefix) == networkOf(address, prefix);
 }
 
@@ -626,19 +625,19 @@ fn contains(network, prefix, address) {
 
 // 127.0.0.0/8.
 @MustUse
-fn isLoopback(address) {
+fn isLoopback(address: int): bool {
   return (address >> 24) == 127;
 }
 
 // 0.0.0.0.
 @MustUse
-fn isUnspecified(address) {
+fn isUnspecified(address: int): bool {
   return address == 0;
 }
 
 // 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 (RFC 1918).
 @MustUse
-fn isPrivate(address) {
+fn isPrivate(address: int): bool {
   if ((address >> 24) == 10) {
     return true;
   }
@@ -650,13 +649,13 @@ fn isPrivate(address) {
 
 // 169.254.0.0/16, the link-local range a host assigns itself.
 @MustUse
-fn isLinkLocal(address) {
+fn isLinkLocal(address: int): bool {
   return (address >> 16) == ((169 << 8) + 254);
 }
 
 // 224.0.0.0/4.
 @MustUse
-fn isMulticast(address) {
+fn isMulticast(address: int): bool {
   return (address >> 28) == 14;
 }
 
@@ -669,7 +668,7 @@ fn isMulticast(address) {
 //   defaultPort("ftp")   -> 21
 //   defaultPort("nope")  -> nil
 @MustUse
-fn defaultPort(scheme) {
+fn defaultPort(scheme: any): any {
   if (scheme == nil || type(scheme) != "string") {
     return nil;
   }

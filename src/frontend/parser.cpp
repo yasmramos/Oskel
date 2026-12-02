@@ -2800,8 +2800,28 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   return makeStmt(std::move(constructor), keyword.line, keyword.col);
 }
 
+// Skips the `: type` of a lambda parameter, if there is one, and reports
+// whether what follows is a type the annotation can hold. Shared by the
+// single-parameter and the parenthesized forms so the two cannot disagree on
+// what a lambda looks like.
+bool Parser::skipLambdaAnnotation(std::size_t& index) const {
+  if (peek(index).type != Tok::Colon) return true;
+  ++index;
+  if (peek(index).type != Tok::Ident) return false;
+  ++index;
+  if (peek(index).type == Tok::Question) ++index;
+  return true;
+}
+
 bool Parser::atLambda(std::size_t offset) const {
-  if (peek(offset).type == Tok::Ident) return peek(offset + 1).type == Tok::Arrow;
+  if (peek(offset).type == Tok::Ident) {
+    // A single parameter needs no parentheses, and it may carry a type:
+    // `x => ...`, `x: int => ...` and `rest... => ...` are all lambdas.
+    std::size_t i = offset + 1;
+    if (!skipLambdaAnnotation(i)) return false;
+    if (peek(i).type == Tok::Ellipsis) ++i;
+    return peek(i).type == Tok::Arrow;
+  }
   if (peek(offset).type != Tok::LParen) return false;
   // `(` [ident [':' type] {, ident [':' type]} [,]] `)` `=>`. Parameters are
   // plain identifiers (with an optional type annotation), so this cannot be
@@ -2809,13 +2829,7 @@ bool Parser::atLambda(std::size_t offset) const {
   size_t i = offset + 1;
   while (peek(i).type == Tok::Ident) {
     ++i;
-    if (peek(i).type == Tok::Colon) {
-      // Skip `: type` (and its optional trailing `?`).
-      ++i;
-      if (peek(i).type != Tok::Ident) return false;
-      ++i;
-      if (peek(i).type == Tok::Question) ++i;
-    }
+    if (!skipLambdaAnnotation(i)) return false;
     // A trailing `...` marks a variadic parameter; it must end the list.
     if (peek(i).type == Tok::Ellipsis) {
       ++i;

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: command-line argument parsing.
 //
 // Imported as `import std.cli;` (qualified: `std.cli.parse`),
@@ -44,14 +43,14 @@
 let _KINDS = ["flag", "string", "int", "double", "list"];
 
 @MustUse
-fn _kindOf(option) {
+fn _kindOf(option: map): string {
   if (option.kind == nil) {
     return "string";
   }
   return str(option.kind);
 }
 
-fn _checkSpec(spec) {
+fn _checkSpec(spec: any): void {
   if (type(spec) != "map") {
     panic("std.cli: the specification must be a map");
   }
@@ -110,7 +109,7 @@ fn _checkSpec(spec) {
 
 // True when `text` is an optional sign followed by digits.
 @MustUse
-fn _isIntText(text) {
+fn _isIntText(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
@@ -133,7 +132,7 @@ fn _isIntText(text) {
 // True when `text` is a decimal double: an optional sign, digits with an
 // optional fraction and an optional exponent.
 @MustUse
-fn _isDoubleText(text) {
+fn _isDoubleText(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
@@ -176,7 +175,7 @@ fn _isDoubleText(text) {
 // Sets `option`'s value from `text`, appending an error when the text is not
 // the declared kind. A list replaces its default the first time an explicit
 // value arrives.
-fn _assign(option, text, values, errors, seen) {
+fn _assign(option: map, text: string, values: map, errors: array, seen: map): void {
   let kind = _kindOf(option);
   if (kind == "list") {
     if (seen[option.name] != true) {
@@ -209,7 +208,7 @@ fn _assign(option, text, values, errors, seen) {
 
 // The default value of an option before the arguments are read.
 @MustUse
-fn _defaultOf(option) {
+fn _defaultOf(option: map): any {
   let kind = _kindOf(option);
   if (option.def != nil) {
     if (kind == "list") {
@@ -229,7 +228,7 @@ fn _defaultOf(option) {
 // Parses `arguments` (usually `args()`) against `spec`. The result is
 // `{ok, options, positionals, errors, help}` and never aborts on user input.
 @MustUse
-fn parse(arguments, spec) {
+fn parse(arguments: any, spec: any): map {
   _checkSpec(spec);
   if (type(arguments) != "array") {
     panic("std.cli: the arguments must be an array of strings");
@@ -377,7 +376,7 @@ fn parse(arguments, spec) {
 
 // The `-s, --name` label of an option, with its value placeholder.
 @MustUse
-fn _optionLabel(option) {
+fn _optionLabel(option: map): string {
   var label = "";
   if (option.short != nil) {
     label = "-" + option.short + ", ";
@@ -399,7 +398,7 @@ fn _optionLabel(option) {
 // The help text for `spec`: a usage line, the description and one line per
 // option and positional.
 @MustUse
-fn usage(spec) {
+fn usage(spec: any): string {
   _checkSpec(spec);
   let name = spec.name != nil ? str(spec.name) : "program";
   let options = spec.options != nil ? spec.options : [];
@@ -463,7 +462,7 @@ fn usage(spec) {
 
 // True when an option list declares `name`.
 @MustUse
-fn _hasLong(options, name) {
+fn _hasLong(options: array, name: string): bool {
   for option in options {
     if (option.name == name) {
       return true;
@@ -474,7 +473,7 @@ fn _hasLong(options, name) {
 
 // True when an option list declares the short name `short`.
 @MustUse
-fn _hasShort(options, short) {
+fn _hasShort(options: array, short: string): bool {
   for option in options {
     if (option.short == short) {
       return true;

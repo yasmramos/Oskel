@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: filesystem paths.
 //
 // Imported as `import std.path;` (qualified: `std.path.join`),
@@ -39,7 +38,7 @@ const _SEP = "/";
 // Windows spells the separator `\`. The file builtins and the C runtime accept
 // `/` everywhere, so a `\` is folded to `/` before anything else looks at the
 // path; a drive letter (`C:\a`) keeps its colon and becomes `C:/a`.
-fn _toSlashes(p) {
+fn _toSlashes(p: string): string {
   var out = "";
   for c in p {
     out = out + (c == "\\" ? _SEP : c);
@@ -49,7 +48,7 @@ fn _toSlashes(p) {
 
 // Collapses a run of separators into one. A leading separator survives (so an
 // absolute path stays absolute); `//a` becomes `/a` and `a//b` becomes `a/b`.
-fn _collapseSlashes(p) {
+fn _collapseSlashes(p: string): string {
   var out = "";
   var previousWasSlash = false;
   for c in p {
@@ -68,7 +67,7 @@ fn _collapseSlashes(p) {
 
 // The number of trailing separators to keep: every one is dropped except the
 // single separator that names the root. `end` is the exclusive index into `p`.
-fn _trimmedEnd(p) {
+fn _trimmedEnd(p: string): int {
   var end = len(p);
   while (end > 1 && p[end - 1] == _SEP) {
     end = end - 1;
@@ -89,7 +88,7 @@ fn _trimmedEnd(p) {
 //   join("a", "", "b")    -> "a/b"
 //   join()                -> ""
 @MustUse
-fn join(rest...) {
+fn join(rest: string...): string {
   var raw = "";
   for part in rest {
     if (part == "") {
@@ -113,7 +112,7 @@ fn join(rest...) {
 //   basename("/")          -> "/"
 //   basename("a")          -> "a"
 @MustUse
-fn basename(p) {
+fn basename(p: string): string {
   let text = _toSlashes(p);
   if (text == "") {
     return "";
@@ -137,7 +136,7 @@ fn basename(p) {
 //   dirname("a/b")        -> "a"
 //   dirname("a")          -> "."
 @MustUse
-fn dirname(p) {
+fn dirname(p: string): string {
   let text = _toSlashes(p);
   if (text == "") {
     return ".";
@@ -172,7 +171,7 @@ fn dirname(p) {
 //   extension("noext")      -> ""
 //   extension(".bashrc")    -> ""
 @MustUse
-fn extension(p) {
+fn extension(p: string): string {
   let name = basename(p);
   let n = len(name);
   var i = n - 1;
@@ -191,7 +190,7 @@ fn extension(p) {
 //   stem("a.tar.gz")   -> "a.tar"
 //   stem(".bashrc")    -> ".bashrc"
 @MustUse
-fn stem(p) {
+fn stem(p: string): string {
   let name = basename(p);
   let ext = extension(p);
   if (ext == "") {
@@ -207,7 +206,7 @@ fn stem(p) {
 //   withExtension("a/b/c.txt", ".md") -> "a/b/c.md"
 //   withExtension("c", "md")          -> "c.md"
 @MustUse
-fn withExtension(p, ext) {
+fn withExtension(p: string, ext: string): string {
   var suffix = ext;
   if (suffix != "" && suffix[0] != ".") {
     suffix = "." + suffix;
@@ -220,13 +219,13 @@ fn withExtension(p, ext) {
 //   withBasename("a/b/c.txt", "d.md") -> "a/b/d.md"
 //   withBasename("c.txt", "d.md")     -> "d.md"
 @MustUse
-fn withBasename(p, name) {
+fn withBasename(p: string, name: string): string {
   return _replaceName(p, name);
 }
 
 // Rebuilds the path from its directory and a new last component. The directory
 // is `dirname`, so the root keeps its separator and a bare name stays bare.
-fn _replaceName(p, name) {
+fn _replaceName(p: string, name: string): string {
   let dir = dirname(p);
   if (dir == ".") {
     return name;
@@ -248,7 +247,7 @@ fn _replaceName(p, name) {
 //   split("/")    -> ["/"]
 //   split("")     -> []
 @MustUse
-fn split(p) {
+fn split(p: string): array {
   let text = _toSlashes(p);
   var parts = [];
   if (text == "") {
@@ -282,14 +281,14 @@ fn split(p) {
 //   isAbsolute("a")  -> false
 //   isAbsolute("")   -> false
 @MustUse
-fn isAbsolute(p) {
+fn isAbsolute(p: string): bool {
   let text = _toSlashes(p);
   return len(text) > 0 && text[0] == _SEP;
 }
 
 // True when the path does not start with a separator.
 @MustUse
-fn isRelative(p) {
+fn isRelative(p: string): bool {
   return !isAbsolute(p);
 }
 
@@ -305,7 +304,7 @@ fn isRelative(p) {
 //   normalize("a//b/")       -> "a/b"
 //   normalize("/..")         -> "/"
 @MustUse
-fn normalize(p) {
+fn normalize(p: string): string {
   let absolute = isAbsolute(p);
   let parts = split(p);
   var stack = [];
@@ -337,7 +336,7 @@ fn normalize(p) {
   return body;
 }
 
-fn _joinComponents(components) {
+fn _joinComponents(components: array): string {
   var out = "";
   var i = 0;
   while (i < len(components)) {
@@ -362,7 +361,7 @@ fn _joinComponents(components) {
 //   relative("/a", "/a")       -> "."
 //   relative("a", "b")         -> "../b"
 @MustUse
-fn relative(from, to) {
+fn relative(from: string, to: string): string {
   let start = normalize(from);
   let target = normalize(to);
   if (start == target) {
