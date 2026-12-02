@@ -2320,8 +2320,10 @@ backend but none of its emission code:
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.pcall(...) -> i32` and the six transcendental functions (`pow`, `sin`,
-  `cos`, `tan`, `log`, `exp`). It exports `_start`, `memory`,
+  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and the six
+  transcendental functions (`pow`, `sin`, `cos`, `tan`, `log`, `exp`). It
+  exports `_start`, `memory`,
   `__oskel_invoke` (the host trampoline entry) and `__oskel_alloc` (a scratch
   allocator for a host that needs an iovec). `hosts/wasm/oskel_host.mjs` is the
   portable host; `tests/run_wasm.cjs` is the Node CLI and `hosts/wasm/wasi.mjs`
@@ -2385,7 +2387,15 @@ Still open, and each reported rather than mis-compiled:
   exactly like the VM. `tests/native_build_wasm_pcall.oskl` covers the success
   path, nested calls, the strong sort guarantee and a deep unwind;
   `tests/native_build_wasm_pcall_fatal.oskl` pins the non-function error.
-- `input`, `args`, `memSize` and the file builtins still have no WASM body.
+- `input` and `args` are host imports: `oskel.input` writes the prompt and
+  returns a string block allocated through `__oskel_alloc` (0 at end of input,
+  which the runtime maps to `nil`), and `oskel.argc`/`oskel.arg` build the
+  vector `args()` returns. The Node CLI passes the same vector and stdin to the
+  VM and the module; the WASI adapter reads lines with `fd_read`.
+  `tests/native_build_wasm_input.oskl` and
+  `tests/native_build_wasm_args.oskl` cover both hosts, including an argument
+  with a space, an empty line and end of input.
+- `memSize` and the file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
   *declares* `native fn input` still builds, while a call to it reports the gap.
