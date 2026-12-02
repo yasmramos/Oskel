@@ -2549,6 +2549,20 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_async_event_loop.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The same fixture in hosted mode: on Windows the file handle is a CRT
+    # descriptor, so the wait helper maps it with `_get_osfhandle` before
+    # `WaitForMultipleObjects`; Linux and macOS use `poll(2)` in both modes.
+    if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR
+        CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+       CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      add_test(NAME oskel.build_hosted_async_event_loop
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_async_event_loop"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_async_event_loop.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+      set_tests_properties(oskel.build_hosted_async_event_loop PROPERTIES TIMEOUT 60)
+    endif()
 
     # The pointer builtins (BACKLOG §6 item 25): `cstring`/`cstr`/`buffer`/
     # `byteLen`/`loadByte`/`storeByte`/`intToPtr`/`ptrToInt`/`free` are opaque
@@ -2737,7 +2751,8 @@ if(BUILD_TESTING)
       58_classes 58_std_collections 59_std_strings 61_class_field_typo 62_std_io 63_enum_switch
       64_std_fs 66_std_os_sys 67_std_bytes 68_std_decimal 69_interfaces 69_interfaces_modules
       69_interfaces_modules_namespace 69_interfaces_modules_qualified 69_interfaces_modules_wildcard 70_try_defer 71_async_cancel 71_async_errors
-      71_async_scheduler 71_async_surface_names 72_async_top_level 72_std_csv 73_std_hash
+      71_async_scheduler 71_async_surface_names 72_async_top_level 72_std_csv
+      73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
       85_std_http 85_std_mem native_build_cli native_build_hash native_build_http native_build_log
@@ -3064,25 +3079,6 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_EXIT=70"
         "-DOSKEL_EXPECTED_MESSAGE=cannot call a value of type"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
-
-    # A descriptor wait is unsupported in a freestanding Windows image, so a
-    # program that waits on a file handle must report the gap and exit 70. The
-    # VM is not the reference there: it answers a disk handle, which is why
-    # `OSKEL_VM_EXIT` states its exit code and the harness stops comparing
-    # stdout. The fixture pins the alignment of the builtin's descriptor frame
-    # (BACKLOG §6 item 44): a frame that is not a multiple of 16 makes the fail
-    # sink's `ExitProcess` fault after printing the message.
-    if(WIN32)
-      add_test(NAME oskel.build_wait_unsupported
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_wait_unsupported"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_wait_unsupported.oskl"
-          "-DOSKEL_EXPECTED_EXIT=70"
-          "-DOSKEL_VM_EXIT=0"
-          "-DOSKEL_EXPECTED_MESSAGE=waiting on file descriptors is not supported on this target"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
-    endif()
 
   endif()
 
