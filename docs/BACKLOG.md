@@ -869,8 +869,9 @@ a section is a closed item.
    handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
-   a descendant has focus); still pending are aspect-ratio image fitting and a
-   dirty-region redraw. See `docs/sdl.md` and `docs/ui.md`.
+   a descendant has focus); image fitting (`fill`, `contain`, `cover`) is done,
+   and a dirty-region redraw is still pending. See `docs/sdl.md` and
+   `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
 
