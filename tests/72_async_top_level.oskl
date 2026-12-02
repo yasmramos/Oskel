@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.4a: `await` at the program's top level.
 //
 // The chunk is not an `async fn`, but the scheduler and the future protocol are
