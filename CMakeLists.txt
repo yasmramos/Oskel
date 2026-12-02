@@ -744,6 +744,7 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_aot_unwind.cmake"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
+  oskel_add_cpp_test(link_macho_arm64_test)
   if(APPLE)
     add_test(NAME oskel.build_hosted_own_macos
       COMMAND ${CMAKE_COMMAND}
