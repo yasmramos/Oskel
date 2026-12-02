@@ -1759,18 +1759,23 @@ binary prints byte for byte what the VM prints).
     is `23_pcall`: `pcall(() => missingName)` raises at run time in the VM and is
     a compile error in the AOT backend, which is the deliberate static check --
     a read of a never-assigned global is what a typo looks like.
-  - **7f** (open) — FFI in the AOT backend. An `extern "C"` symbol (and a
-    `native fn`) is a host binding the AOT backend cannot resolve: the compiler
-    records the declaration in `bc.externs` as pure link metadata, but the
-    lowerer never reads it, so a read fails. The read now names the real
-    problem (`extern "C" symbol 'X' cannot be resolved by the AOT backend
-    (PHASE 7f)`) instead of the generic unassigned-global message
-    (`tests/build_error.cmake` pins it). Lowering the symbol is a design
-    decision still open, because the generated binary is freestanding today
-    (`ldd` reports "not a dynamic executable"): curated syscall stubs keep that
-    invariant; an object + external link or a dynamic ELF break it. Slices 7f.1
-    through 7f.6 landed the hosted object + link and scalar/pointer `extern "C"`
-    marshalling; the struct, callback and variadic shapes remain.
+  - **7f** (done) — FFI in the AOT backend. An `extern "C"` symbol (and a
+    `native fn`) is a host binding, and a freestanding image -- the default,
+    which stays self-contained (`ldd` reports "not a dynamic executable") --
+    cannot resolve it: the lowerer reports `extern "C" symbol 'X' cannot be
+    resolved by the AOT backend` (exit 65, no image written), while an *unused*
+    declaration is harmless (7f.1). The `hosted` link mode is what makes FFI
+    work: the emitter writes the target's own object (ELF `ET_REL`, Mach-O
+    `MH_OBJECT`, COFF) and the host C compiler closes it, so the symbol
+    resolves to the real C function. Slices 7f.1 through 7f.14 land the whole
+    vocabulary: scalars (integer, `float`/`double`, `bool`), `cstring`/`ptr`, a
+    struct by value in both ABI classes (register and class MEMORY, with the
+    `sret` shift), a callback (including a struct parameter and a struct
+    return), a C variadic with a mixed fixed prefix, and the same surface on
+    Microsoft x64, where only a callback is absent. The one shape left
+    unimplemented -- a struct in the *fixed prefix* of a variadic -- is
+    rejected by both engines with a dedicated message, never mis-compiled
+    (7f.14).
     - **7f.1** (done) — tolerance of an unused host declaration plus the first
       curated stub. A `native fn`/`extern "C"` declaration binds a name to the
       host function the host registered; the compiler emits one read of the name
@@ -2080,6 +2085,23 @@ binary prints byte for byte what the VM prints).
       callback instead of skipping it. Covered by
       `tests/native_build_extern_callback_struct_param.oskl` (INTEGER,
       INTEGER+SSE, MEMORY and a `cstring` field, VM and hosted compared).
+    - **7f.14** (done) — the variadic surface is closed and the one shape it
+      cannot carry is pinned. A struct (or a callback) in the *fixed prefix* of
+      a C variadic is rejected by `validateSignature` with `a variadic
+      'extern "C"' function takes only scalar parameters before the '...'`, on
+      the VM and on `oskel build` alike, because the check runs in the compiler
+      against the destination ABI. Both marshallers place the prefix from
+      scalars and walk only the tail, so supporting it means the eightbyte
+      classification in two places (the VM's descriptor stub and the AOT thunk's
+      prefix writer), and no C library in the standard library takes that shape:
+      a printf-style API takes scalars. `tests/errors/variadic_struct_prefix.oskl`
+      pins the refusal, so the gap can never become a mis-compiled call, and
+      BACKLOG §6 item 45 records it. The clause that follows the function name
+      belongs to the host, because the VM marshals with this build's ABI: an
+      ABI without struct-by-value (arm64) reports that limitation first, so the
+      fixture pins `function 'printf_like':` and
+      `oskel.build_variadic_struct_prefix_error` pins the exact variadic
+      wording against the x86-64 AOT ABI on every host.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
@@ -2345,7 +2367,8 @@ backend but none of its emission code:
   read from its closure, so builtins and program functions share one table.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
-  `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
+  `oskel.memSize() -> i64`, `oskel.input(promptPtr, promptLen) -> i32`,
+  `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and the six
   transcendental functions (`pow`, `sin`, `cos`, `tan`, `log`, `exp`). It
   exports `_start`, `memory`,
@@ -2368,7 +2391,7 @@ an array), and the builtins `print`, `write`, `eprint`, `len`, `type`, `str`,
 `$str`, `repr`, `int`, `float`, `double`, `bool`, `chr`, `ord`, `floor`,
 `ceil`, `round`, `sqrt`, `assert`, `assertEq`, `panic`, `error`, `isError`,
 `$isError`, `$nonNull`, `range`, `$range`, `$slice`, `time`, `clock`,
-`exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
+`memSize`, `exit`, `cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`, `storeByte`,
 `intToPtr`, `ptrToInt` and `free`. Every array method is bound as a
 receiver-capturing closure:
 `push`, `pop`, `shift`, `unshift`, `insert`, `removeAt`, `contains`, `indexOf`,
@@ -2420,7 +2443,12 @@ Still open, and each reported rather than mis-compiled:
   `tests/native_build_wasm_input.oskl` and
   `tests/native_build_wasm_args.oskl` cover both hosts, including an argument
   with a space, an empty line and end of input.
-- `memSize` and the file builtins still have no WASM body.
+- `memSize` is a host import: `oskel.memSize()` returns the total physical
+  memory in bytes, or 0 when the host cannot see the machine (the WASI adapter
+  reports 0). `tests/native_build_wasm_memsize.oskl` pins the type, the
+  non-negative value and the zero-argument arity through `pcall`;
+  `tests/native_build_wasm_memsize_host.oskl` pins the positive Node value.
+- The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
   *declares* `native fn input` still builds, while a call to it reports the gap.
@@ -2969,12 +2997,12 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done, cancellation and async timers/I/O remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: 🔶 in progress (7a, 7b, 7c.0, 7c.1a-d, 7c.2a-d, 7c.3, 7c.3b, 7c.3c, 7c.3d, 7c.3e, 7c.3f, 7c.3g, 7c.3h, 7c.3i, 7c.3j, 7c.3k, 7c.3l, 7c.4a-d, 7c.5a, 7c.5b, 7c.5c, 7c.5d, 7c.6, 7d, 7e, 7g done; 7f — FFI in AOT — 7f.1-7f.13 done, scalar, `cstring`/`ptr`, struct-by-value `extern "C"` (register and class-MEMORY), callbacks (including a struct parameter and return) and a stored callback resolve in the hosted backend on Linux and macOS, and the scalar/`cstring`/`ptr`/struct-by-value surface plus a C variadic on Windows. 7c.5b covers every builtin the AOT runtime can implement without the host, and the fourteen that needed one (files, `clock`, `args`, raw memory) landed as BACKLOG §6 item 25, so no builtin is VM-only any more -- a target that cannot back one rejects it by name; `random`/`seed` joined the AOT side in 7c.5b.6 and `pcall` in 7c.5d)
+Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; AOT Mutex/Channel and freestanding/WASM remain 15.2b/c)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; AOT Channel and freestanding/WASM remain 15.2c)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3198,11 +3226,19 @@ the heap and the global table, with no GIL.
   `threadYield`. A worker gets its own arena, keeps the program's global table
   and returns its result through the thread record; POSIX uses `pthread_create`
   and Windows `CreateThread`. `import std.thread` builds on a hosted image;
-  `Mutex` and `Channel` are explicit unsupported stubs until 15.2b/15.2c.
-  Freestanding and WASM keep rejecting the module with a dedicated message and
-  exit 65 (`tests/aot/thread_requires_vm.oskl`). Test:
-  `tests/native_build_thread.oskl` (VM parity, including shared globals, a
-  worker-created array and a worker that starts a worker).
+  `Channel` is an explicit unsupported stub until 15.2c. Freestanding and WASM
+  keep rejecting the module with a dedicated message and exit 65
+  (`tests/aot/thread_requires_vm.oskl`). Test: `tests/native_build_thread.oskl`
+  (VM parity, including shared globals, a worker-created array and a worker
+  that starts a worker).
+- **15.2b (done) — hosted AOT `Mutex`.** `mutexCreate` claims a slot in a
+  64-entry handle table kept behind a hidden global and returns a 1-based `int`
+  id, like the VM's registry; `mutexLock`/`mutexUnlock` validate that id and then
+  take the host mutex, which lives in an arena record the slot points at. The
+  storage is a `pthread_mutex_t` on POSIX and an `SRWLOCK` on Windows, both
+  non-recursive like the VM's `std::mutex`. Test:
+  `tests/native_build_thread_mutex.oskl` (four workers over one critical
+  section, an exact total, VM parity).
 - **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
   `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 

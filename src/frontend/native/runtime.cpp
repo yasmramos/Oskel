@@ -18318,6 +18318,17 @@ void emitBuildArgs(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
 // the register file and frames are not.
 constexpr std::int64_t kThreadRecordMagic = 0x4F534B454C544852;  // "OSKELTHR"
 constexpr std::int64_t kThreadRecordSize = 96;
+// The mutex record (PHASE 15.2b): a magic word and the host's storage. The
+// storage is a `pthread_mutex_t` -- 40 bytes on glibc, 64 on macOS -- or an
+// `SRWLOCK` (8) on Windows, so the record is sized for the largest and the
+// allocator's 8-byte alignment is what `pthread_mutex_init` requires.
+constexpr std::int64_t kMutexRecordMagic = 0x4F534B454C4D5458;  // "OSKELMTX"
+constexpr std::int64_t kMutexRecordSize = 80;
+constexpr std::int64_t kMutexStorageOffset = 8;
+// The handle table is a fixed array of record pointers in a hidden global: the
+// id the builtins hand out is a 1-based index into it, so a forged id is a
+// clean error rather than a wild read.
+constexpr std::int64_t kMutexTableSlots = 64;
 constexpr std::int64_t kThreadHandleOffset = 8;
 constexpr std::int64_t kThreadCallableTagOffset = 16;
 constexpr std::int64_t kThreadCallablePayloadOffset = 24;
@@ -18420,6 +18431,10 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
                         const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc,
                         const DataBlob& msgYieldArgc, const DataBlob& msgSleepArgc,
                         const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
+                        const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
+                        const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
+                        const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
+                        const DataBlob& msgMutexTableFull, int mutexTableSlot,
                         const DataBlob& msgUnsupported) {
   // threadStart(fn, args)
   {
@@ -18692,13 +18707,173 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     epilogue(cg);
   }
 
-  // The synchronization surface is PHASE 15.2b/15.2c. Seeding these names keeps
-  // `import std.thread` buildable for the base API; calling one reports the
-  // phase instead of returning a plausible but wrong value.
-  for (CodeGen::Label label :
-       {handles.mutexCreateBuiltin, handles.mutexLockBuiltin, handles.mutexUnlockBuiltin,
-        handles.channelCreateBuiltin, handles.channelSendBuiltin, handles.channelReceiveBuiltin,
-        handles.channelCloseBuiltin}) {
+  // `Mutex` (PHASE 15.2b). The VM keeps a registry of `std::mutex` and hands out
+  // a 1-based id; the image has no heap of containers, so it keeps a fixed table
+  // of record pointers in a hidden global and hands out a 1-based index into it.
+  // That keeps a forged id a clean error instead of a wild read: the id is a
+  // bounded index, never an address.
+  if (mutexTableSlot >= 0) {
+    // mutexCreate(): claim the first free table slot, allocate the record (a
+    // magic word, then the host's storage) and prepare the storage in place. The
+    // record is never freed, so a mutex outlives the thread that created it.
+    {
+      CodeGen::Label arityOk = cg.newLabel();
+      CodeGen::Label haveTable = cg.newLabel();
+      CodeGen::Label scan = cg.newLabel();
+      CodeGen::Label claim = cg.newLabel();
+      CodeGen::Label next = cg.newLabel();
+      CodeGen::Label full = cg.newLabel();
+      CodeGen::Label oom = cg.newLabel();
+      CodeGen::Label done = cg.newLabel();
+
+      cg.bind(handles.mutexCreateBuiltin);
+      prologue(cg);
+      cg.push(Rbx);
+      cg.push(R12);
+      cg.testReg(Rsi);
+      cg.jcc(Jcc::Eq, arityOk);
+      emitArityFailCall(cg, msgMutexCreateArgc);
+      cg.bind(arityOk);
+      cg.movImm(Rax, mutexTableSlot);
+      cg.shlImm8(Rax, 4);
+      cg.addReg(Rax, kAotGlobalBase);
+      cg.movFromMem(Rbx, Rax, 8);  // the table pointer, 0 until the first mutex
+      cg.testReg(Rbx);
+      cg.jcc(Jcc::Ne, haveTable);
+      cg.movImm(Rdi, kMutexTableSlots * 8);
+      cg.callLabel(handles.alloc);
+      cg.testReg(Rax);
+      cg.jcc(Jcc::Eq, oom);
+      cg.movReg(Rbx, Rax);
+      cg.movImm(R10, mutexTableSlot);
+      cg.shlImm8(R10, 4);
+      cg.addReg(R10, kAotGlobalBase);
+      cg.movToMem(R10, 8, Rbx);
+      cg.bind(haveTable);
+      cg.xorReg(R12, R12);
+      cg.bind(scan);
+      cg.cmpImm32(R12, static_cast<std::int32_t>(kMutexTableSlots));
+      cg.jcc(Jcc::Ae, full);
+      cg.movReg(R10, R12);
+      cg.shlImm8(R10, 3);
+      cg.addReg(R10, Rbx);
+      cg.movFromMem(R11, R10, 0);
+      cg.testReg(R11);
+      cg.jcc(Jcc::Eq, claim);
+      cg.bind(next);
+      cg.addImm32(R12, 1);
+      cg.jmp(scan);
+      cg.bind(claim);
+      cg.movImm(Rdi, kMutexRecordSize);
+      cg.callLabel(handles.alloc);
+      cg.testReg(Rax);
+      cg.jcc(Jcc::Eq, oom);
+      cg.movImm(R11, kMutexRecordMagic);
+      cg.movToMem(Rax, 0, R11);
+      // Publish before preparing the storage: `mutexInit` may clobber rax, and
+      // the record is not usable until `mutexCreate` returns anyway.
+      cg.movReg(R10, R12);
+      cg.shlImm8(R10, 3);
+      cg.addReg(R10, Rbx);
+      cg.movToMem(R10, 0, Rax);
+      cg.movReg(Rdi, Rax);
+      cg.addImm32(Rdi, static_cast<std::int32_t>(kMutexStorageOffset));
+      cg.callLabel(entry.mutexInit);
+      cg.movImm(Rax, kTagInt);
+      cg.movReg(Rdx, R12);
+      cg.addImm32(Rdx, 1);  // ids start at 1, like the VM's registry
+      cg.jmp(done);
+      cg.bind(full);
+      emitFailCall(cg, fail, msgMutexTableFull);
+      cg.bind(oom);
+      emitFailCall(cg, fail, msgOom);
+      cg.bind(done);
+      cg.pop(R12);
+      cg.pop(Rbx);
+      epilogue(cg);
+    }
+
+    // mutexLock(id) and mutexUnlock(id): the id is a 1-based index, so an id
+    // outside the table is rejected before the host call -- a lock blocks, and
+    // the validation cannot happen after it.
+    auto emitMutexCall = [&](CodeGen::Label builtin, const DataBlob& msgArgc, const DataBlob& msgId,
+                             CodeGen::Label call) {
+      CodeGen::Label arityOk = cg.newLabel();
+      CodeGen::Label idOk = cg.newLabel();
+      CodeGen::Label inRange = cg.newLabel();
+      CodeGen::Label recordOk = cg.newLabel();
+      CodeGen::Label invalid = cg.newLabel();
+      CodeGen::Label done = cg.newLabel();
+
+      cg.bind(builtin);
+      prologue(cg);
+      cg.push(Rbx);
+      cg.push(R12);
+      cg.cmpImm32(Rsi, 1);
+      cg.jcc(Jcc::Eq, arityOk);
+      emitArityFailCall(cg, msgArgc);
+      cg.bind(arityOk);
+      cg.movFromMem(Rax, Rdi, 0);
+      cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+      cg.jcc(Jcc::Eq, idOk);
+      emitFailCall(cg, fail, msgId);
+      cg.bind(idOk);
+      cg.movFromMem(R12, Rdi, 8);
+      cg.subRegImm32(R12, 1);
+      cg.cmpImm32(R12, static_cast<std::int32_t>(kMutexTableSlots));
+      cg.jcc(Jcc::B, inRange);  // unsigned: a non-positive id wraps and fails
+      cg.jmp(invalid);
+      cg.bind(inRange);
+      cg.movImm(Rax, mutexTableSlot);
+      cg.shlImm8(Rax, 4);
+      cg.addReg(Rax, kAotGlobalBase);
+      cg.movFromMem(Rbx, Rax, 8);
+      cg.testReg(Rbx);
+      cg.jcc(Jcc::Eq, invalid);
+      cg.movReg(R10, R12);
+      cg.shlImm8(R10, 3);
+      cg.addReg(R10, Rbx);
+      cg.movFromMem(Rbx, R10, 0);
+      cg.testReg(Rbx);
+      cg.jcc(Jcc::Eq, invalid);
+      cg.movFromMem(R10, Rbx, 0);
+      cg.movImm(R11, kMutexRecordMagic);
+      cg.cmpReg(R10, R11);
+      cg.jcc(Jcc::Eq, recordOk);
+      cg.jmp(invalid);
+      cg.bind(recordOk);
+      cg.movReg(Rdi, Rbx);
+      cg.addImm32(Rdi, static_cast<std::int32_t>(kMutexStorageOffset));
+      cg.callLabel(call);
+      cg.movImm(Rax, kTagNil);
+      cg.xorReg(Rdx, Rdx);
+      cg.jmp(done);
+      cg.bind(invalid);
+      emitFailCall(cg, fail, msgMutexInvalid);
+      cg.bind(done);
+      cg.pop(R12);
+      cg.pop(Rbx);
+      epilogue(cg);
+    };
+    emitMutexCall(handles.mutexLockBuiltin, msgMutexLockArgc, msgMutexLockId, entry.mutexLock);
+    emitMutexCall(handles.mutexUnlockBuiltin, msgMutexUnlockArgc, msgMutexUnlockId,
+                  entry.mutexUnlock);
+  } else {
+    // No `mutexCreate` read means no hidden slot; the names stay unreachable
+    // stubs rather than indexing a slot that was never reserved.
+    for (CodeGen::Label label :
+         {handles.mutexCreateBuiltin, handles.mutexLockBuiltin, handles.mutexUnlockBuiltin}) {
+      cg.bind(label);
+      prologue(cg);
+      emitFailCall(cg, fail, msgUnsupported);
+    }
+  }
+
+  // The channel surface is PHASE 15.2c. Seeding these names keeps
+  // `import std.thread` buildable; calling one reports the phase instead of
+  // returning a plausible but wrong value.
+  for (CodeGen::Label label : {handles.channelCreateBuiltin, handles.channelSendBuiltin,
+                               handles.channelReceiveBuiltin, handles.channelCloseBuiltin}) {
     cg.bind(label);
     prologue(cg);
     emitFailCall(cg, fail, msgUnsupported);
@@ -18713,13 +18888,19 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                        const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
                        const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
                        const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
-                       const DataBlob& msgCurrentArgc, const DataBlob& msgUnsupported) {
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
+                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
+                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
+                       int mutexTableSlot, const DataBlob& msgUnsupported) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
   emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
                      msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
                      msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
-                     msgSleepId, msgCurrentArgc, msgUnsupported);
+                     msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
+                     msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
+                     msgMutexTableFull, mutexTableSlot, msgUnsupported);
 }
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
@@ -18790,9 +18971,16 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgThreadSleepArgc = addText("threadSleep() expects 1 argument");
   DataBlob msgThreadSleepId = addText("threadSleep() expects an integer number of milliseconds");
   DataBlob msgThreadCurrentArgc = addText("threadCurrentId() expects 0 arguments");
+  DataBlob msgMutexCreateArgc = addText("mutexCreate() expects 0 arguments");
+  DataBlob msgMutexLockArgc = addText("mutexLock() expects 1 argument");
+  DataBlob msgMutexLockId = addText("mutexLock() expects an integer mutex id");
+  DataBlob msgMutexUnlockArgc = addText("mutexUnlock() expects 1 argument");
+  DataBlob msgMutexUnlockId = addText("mutexUnlock() expects an integer mutex id");
+  DataBlob msgMutexInvalid = addText("mutex id does not name a mutex");
+  DataBlob msgMutexTableFull = addText("too many mutexes: the image holds 64");
   DataBlob msgThreadUnsupported = addText(
-      "std.thread Mutex and Channel are PHASE 15.2b/15.2c work; this image has only "
-      "the thread start/join surface");
+      "std.thread Channel is PHASE 15.2c work; this image has only the thread "
+      "start/join and mutex surface");
   DataBlob msgCallNonFunc = addText("cannot call a value of type");
   DataBlob msgArity = addText("wrong number of arguments");
   DataBlob msgArrayIndexType = addText("array index must be an integer");
@@ -19738,7 +19926,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                       msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
                       msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
                       msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
-                      msgThreadSleepId, msgThreadCurrentArgc, msgThreadUnsupported);
+                      msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
+                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
+                      msgMutexTableFull, extras.mutexTableSlot, msgThreadUnsupported);
   }
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with

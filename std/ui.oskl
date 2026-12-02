@@ -525,6 +525,19 @@ class Scroll extends Component {
     return true;
   }
 
+  // Moves the content by one viewport. A zero-height frame falls back to one
+  // wheel step so a headless Scroll still pages.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var step = self.h;
+    if (step <= 0) {
+      step = self.step;
+    }
+    return self.scrollBy(delta * step);
+  }
+
   fn _trackX(): int {
     return self.x + self.w - self.barWidth - self.barMargin;
   }
@@ -1929,6 +1942,53 @@ fn _draggingControl(node) {
   return nil;
 }
 
+fn _containsNode(node, target): bool {
+  if (node == target) {
+    return true;
+  }
+  let kind = type(node);
+  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+    return _containsNode(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      if (_containsNode(child, target)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
+// their parent, so PageUp/PageDown move the viewport the focused widget lives
+// in rather than the outer one.
+fn _scrollAncestor(node, target) {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    let inner = _scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (_containsNode(node.child, target)) {
+      return node;
+    }
+    return nil;
+  }
+  if (kind == "Window" || kind == "Padding") {
+    return _scrollAncestor(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = _scrollAncestor(child, target);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
 fn _push(out, kind, x, y, w, h, color, content, size) {
   out[len(out)] = {
     kind: kind,
@@ -2192,8 +2252,10 @@ fn pasteFocused(root, text): bool {
   return node.paste(text);
 }
 
-// PageUp/PageDown move the focused list or menu by one viewport; a text field
-// is single-line, so the keys do nothing there.
+// PageUp/PageDown move the focused list or menu by one viewport. When that
+// widget has no page action left (or the focus is a button, checkbox, field or
+// slider), the nearest enclosing Scroll pages instead; a text field is
+// single-line, so the keys do not move its caret.
 @MustUse
 fn pageFocused(root, delta): bool {
   let node = _focusedNode(root);
@@ -2201,10 +2263,16 @@ fn pageFocused(root, delta): bool {
     return false;
   }
   let kind = type(node);
-  if (kind != "List" && kind != "Menu") {
+  if (kind == "List" || kind == "Menu") {
+    if (node.page(delta)) {
+      return true;
+    }
+  }
+  let scroll = _scrollAncestor(root, node);
+  if (scroll == nil) {
     return false;
   }
-  return node.page(delta);
+  return scroll.page(delta);
 }
 
 @MustUse
