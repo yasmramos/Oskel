@@ -521,6 +521,7 @@ class Parser {
   ExprPtr parseStructLiteralBody(const std::string& typeName, int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
   bool atLambda(std::size_t offset = 0) const;
+  bool skipLambdaAnnotation(std::size_t& index) const;
   ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);

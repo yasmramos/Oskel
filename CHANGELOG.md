@@ -436,6 +436,14 @@ may change between minor versions.
 
 ### Fixed
 
+- **A typed single-parameter lambda did not parse.** `x => ...` and
+  `(x: int) => ...` were lambdas, but `x: int => ...` -- the form the strict-mode
+  error recommends when a parameter needs a type -- was read as an expression and
+  rejected with `expected ')' after the arguments`. `atLambda` only looked for an
+  identifier directly before `=>`, so the annotation hid the arrow. The single
+  and parenthesized forms now share `skipLambdaAnnotation`, and the bare form
+  accepts an annotation and a `rest...` marker. `tests/09_lambdas.oskl` covers
+  both spellings.
 - **The Windows clock had the system timer's resolution.** `clock()` and the
   async park read `GetTickCount64`, whose tick is 10..16 ms, so a park that was
   meant to wake at the nearest deadline woke late, several deadlines came due at
