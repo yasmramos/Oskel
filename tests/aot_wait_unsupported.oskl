@@ -1,0 +1,27 @@
+// A set of file descriptors is unsupported in a freestanding Windows image: the
+// runtime binds `$wait` to the timer only, so the wait must be reported and the
+// process must leave through the documented 70 -- never fault.
+//
+// The builtin collects the descriptors in a stack frame before it calls the
+// wait helper, so that frame has to keep the 16-byte alignment the Win64 ABI
+// requires at a call. A frame of 536 bytes lands every call inside it on 8
+// mod 16 and the fail sink's `ExitProcess` faults inside kernel32 (an access
+// violation, exit 1) after printing the message (BACKLOG §6 item 44).
+//
+// Windows only, and the VM is not the reference here: it answers a disk handle
+// on Windows (a regular file is always readable), and `poll` covers the set on
+// every other target. `tests/aot_wait_unsupported` pins the image's clean
+// failure on the one host where the two engines legitimately differ.
+import std.fs;
+
+async fn main(): void {
+  let path = "aot_wait_unsupported.tmp";
+  writeFile(path, "ready\n");
+  let handle = fsOpen(path, "r");
+  let ready = await awaitReady(handle, 0);
+  print(str(ready));
+  fsClose(handle);
+  fsRemove(path);
+}
+
+main();

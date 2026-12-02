@@ -321,7 +321,15 @@ it as a caveat:
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
   call, and an odd number of saved registers otherwise crashes under `cl` and
-  kernel32.
+  kernel32. The same rule sizes every fixed frame, from the other side: a
+  helper whose prologue is `push rbp; mov rbp, rsp` plus an even number of
+  `push`es is 16-byte aligned, so its `sub rsp, N` must be a multiple of 16 or
+  every call it makes is off by 8 and the callee's `movaps` faults. `$wait`
+  shipped with `kFrameBytes = 536` and `sbAppendEscaped` with 40; both printed
+  their message and then died inside kernel32 on Windows -- an access violation
+  and exit 1 where a runtime error must exit 70. `tests/aot_wait_unsupported.oskl`
+  is the fixture that reaches the first one, because the `$wait` descriptor path
+  is the one frame that allocates and then fails.
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`
