@@ -1172,6 +1172,13 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_type_rule_case.cmake")
 
+    # An unknown type name names the imports the pre-scan probed, and the error
+    # of a probe that could not parse its module (BACKLOG item 17).
+    add_test(NAME oskel.import_diagnostic
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_import_diagnostic_case.cmake")
+
     # The flagship example must also build and agree with the VM, so the AOT
     # backend is exercised by a real program (a lexer, a parser and an
     # evaluator), not only by the small fixture above.

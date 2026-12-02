@@ -436,6 +436,19 @@ may change between minor versions.
 
 ### Fixed
 
+- **An unknown type name names the imports that should have provided it.** The
+  parse-time annotation check runs before an `import` is resolved, so a type
+  that a module was expected to declare was reported as
+  `unknown type name, found 'Dog'` -- the symptom, not the cause -- even when
+  the real error was `module 'mod.Dog' not found` or a syntax error in
+  `broken.oskl`. The message now carries what the pre-scan probed
+  (`this file imports: mod.Dog`) and, when a probe could not parse its module,
+  that module's own file, line and reason (`probing the import failed at
+  ./broken.oskl:2: expected ';' or '}' after the struct field, found ','`). The
+  three probes keep the error they used to swallow for exactly this purpose;
+  the compiler still reports it normally when it loads the module.
+  `tests/run_import_diagnostic_case.cmake` pins both messages and the working
+  import, which stays silent.
 - **A typed single-parameter lambda did not parse.** `x => ...` and
   `(x: int) => ...` were lambdas, but `x: int => ...` -- the form the strict-mode
   error recommends when a parameter needs a type -- was read as an expression and

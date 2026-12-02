@@ -277,6 +277,34 @@ void Parser::rejectMalformedTypeDeclarations() const {
   }
 }
 
+void Parser::noteProbedModule(const std::string& path) {
+  if (std::find(probedModules_.begin(), probedModules_.end(), path) != probedModules_.end()) {
+    return;
+  }
+  probedModules_.push_back(path);
+}
+
+std::string Parser::unknownTypeHint() const {
+  const bool hasImports = !probedModules_.empty();
+  const bool hasFailure = importScanLog_ != nullptr && !importScanLog_->empty();
+  if (!hasImports && !hasFailure) return "";
+  std::string hint = " (";
+  if (hasImports) {
+    hint += "this file imports: ";
+    const std::size_t shown = std::min<std::size_t>(probedModules_.size(), 3);
+    for (std::size_t i = 0; i < shown; ++i) {
+      if (i != 0) hint += ", ";
+      hint += probedModules_[i];
+    }
+    if (probedModules_.size() > shown) hint += ", ...";
+  }
+  if (hasFailure) {
+    if (hasImports) hint += "; ";
+    hint += "probing the import failed at " + importScanLog_->front();
+  }
+  return hint + ")";
+}
+
 void Parser::prescanImportedEnums() {
   if (!enumScanner_ && !interfaceScanner_ && !classScanner_) return;
   // Imports are top-level only, so the scan ignores everything inside braces.
@@ -320,6 +348,7 @@ void Parser::prescanImportedEnums() {
           }
         }
         if (!path.empty()) {
+          noteProbedModule(path);
           seedImportedEnums(path, names, "", false);
           seedImportedInterfaces(path, names, "", false);
           seedImportedClasses(path, names, "", false);
@@ -341,12 +370,14 @@ void Parser::prescanImportedEnums() {
     }
     if (j + 1 < tokens_.size() && tokens_[j].type == Tok::Dot &&
         tokens_[j + 1].type == Tok::Star) {
+      noteProbedModule(path);
       seedImportedEnums(path, {}, "", true);
       seedImportedInterfaces(path, {}, "", true);
       seedImportedClasses(path, {}, "", true);
       i = j + 1;
       continue;
     }
+    noteProbedModule(path);
     std::string alias;
     if (j + 1 < tokens_.size() && tokens_[j].type == Tok::Ident &&
         tokens_[j].lexeme == "as" && tokens_[j + 1].type == Tok::Ident) {
@@ -885,7 +916,10 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
   // annotation readable and lets the compiler reject mixing two enums.
   if (!isKnownTypeName(type.name) && structNames_.count(type.name) == 0 &&
       classNames_.count(type.name) == 0 && enumNames_.count(type.name) == 0) {
-    error(typeName, "unknown type name");
+    // Spelled out rather than through `error`, which appends ", found ...": the
+    // hint belongs after the name it explains.
+    throw CompileError{"unknown type name, found '" + type.name + "'" + unknownTypeHint(),
+                       typeName.line, typeName.col};
   }
   if (match(Tok::Question)) type.nullable = true;
   if (type.name == "void" && type.nullable) {
