@@ -758,6 +758,18 @@ a section is a closed item.
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.
 
+17. **[P2] A name an import should have provided is reported as an unknown
+    type.** `import mod.Dog;` names a module, so it binds nothing, and
+    `fn pet(d: Dog)` then fails with `unknown type name, found 'Dog'` -- the
+    annotation error, not the real one (`module 'mod.Dog' not found`). The
+    parse-time type check runs before the import is resolved, so the message
+    names the symptom and hides the cause. Two changes would fix it: the
+    parser records the paths its pre-scan probed and the message lists them
+    (`this file imports: mod.Dog`), and the three module probes keep the
+    `CompileError` they swallow today, so a type that a *broken* module should
+    have provided is reported with that module's own file and line instead of
+    `unknown type name`.
+
 ---
 
 ## Closed items
