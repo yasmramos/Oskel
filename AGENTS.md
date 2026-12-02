@@ -70,12 +70,14 @@ it as a caveat:
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
 - The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
-  weilnetz's **date-stamped snapshots**, and one of them broke the boot tests:
-  `2026.12.1` never returns from `isa-debug-exit`, so `bare_metal_test` hung
-  until the CTest timeout, while `2026.8.11` on the same runner and QEMU 11.1.0
-  on macOS booted the same image in ~10 s. The step pins
-  `--version=2026.8.11` and prints the version it installed; unpin only after a
-  newer snapshot is seen to boot. `bare_metal_test` also carries its own
+  weilnetz's **date-stamped snapshots**, not releases: the pinned `2026.8.11`
+  reports `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the
+  `2026.12.1` snapshot that followed it never returns from `isa-debug-exit`, so
+  `bare_metal_test` hung until the CTest timeout and turned every Windows job
+  red for a reason outside the tree. The same image boots in ~10 s with the
+  macOS runners' 11.1.0 release. The step pins `--version=2026.8.11` and prints
+  the version it installed, so a failure names the emulator; unpin for a
+  **release**, not for a newer snapshot. `bare_metal_test` also carries its own
   `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
   the whole job.
 
