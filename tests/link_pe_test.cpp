@@ -593,13 +593,14 @@ void testAotUnwind() {
   const std::vector<FunctionUnwind> functions = {
       {0, 16, 8, 16, true},     // the root: six pushes + mov + sub rsp, 8
       {16, 32, 16, 11, false},  // a function: push + mov + sub rsp, 16
+      {32, 48, 0, 4, false},    // the main wrapper: push + mov, no sub
   };
   const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
   const std::size_t oh = 0x44 + 20;
   const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
   const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
   check(exceptionRva != 0, "the AOT image has an exception directory");
-  check(exceptionSize == 24, "the exception directory covers two functions");
+  check(exceptionSize == 36, "the exception directory covers three functions");
   const std::size_t rdata = findSection(pe, ".rdata");
   const std::size_t textSection = findSection(pe, ".text");
   check(rdata != 0 && textSection != 0, "the AOT image has .rdata and .text");
@@ -611,7 +612,7 @@ void testAotUnwind() {
     check(read32(pe, rdataRaw) == textRva, "the root begins at the .text base");
     check(read32(pe, rdataRaw + 4) == textRva + 16, "the root ends at +16");
     const std::uint32_t unwindRva = read32(pe, rdataRaw + 8);
-    check(unwindRva == rdataRva + 24, "the root unwind info follows .pdata");
+    check(unwindRva == rdataRva + 36, "the root unwind info follows .pdata");
     const std::uint32_t unwindAt = rdataRaw + (unwindRva - rdataRva);
     check((pe[unwindAt] & 0x07) == 1, "UNWIND_INFO version 1");
     check(pe[unwindAt + 1] == 16, "the root prologue is 16 bytes");
@@ -624,6 +625,12 @@ void testAotUnwind() {
     const std::uint32_t secondAt = rdataRaw + (secondRva - rdataRva);
     check(pe[secondAt + 1] == 11, "the function prologue is 11 bytes");
     check((pe[secondAt + 2] & 0x0F) == 3, "the function has three unwind codes");
+    // The main wrapper's UNWIND_INFO follows the function's (12 bytes).
+    const std::uint32_t mainRva = read32(pe, rdataRaw + 24 + 8);
+    const std::uint32_t mainAt = rdataRaw + (mainRva - rdataRva);
+    check(pe[mainAt + 1] == 4, "the main prologue is 4 bytes");
+    check((pe[mainAt + 2] & 0x0F) == 2, "the main has two unwind codes");
+    check((pe[mainAt + 5] & 0x0F) == 3, "the main sets the frame register");
   }
 }
 
