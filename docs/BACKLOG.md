@@ -389,7 +389,9 @@ a section is a closed item.
     NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
     reads section names with a bounded `fixedString`. Still open here: ARM64,
     which needs its own slice before any of this can be exercised on an Apple
-    Silicon host.
+    Silicon host; the plan is in `docs/phase10-arm64-design.md`, and the
+    `aarch64-macos-aapcs64` target fails with a dedicated message (exit 65, no
+    output) until the emitter exists.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
