@@ -1140,7 +1140,11 @@ corpus are clean.
   x86-specific, so arm64 is a parallel encoder, not a re-parameterised one.
   Every expected word in `tests/arm64_codegen_test.cpp` is the output of an
   independent assembler for the same instruction, so a wrong bit field fails
-  before any arm64 runtime exists.
+  before any arm64 runtime exists. The object half is done too:
+  `buildRelocatableObject(Target::macArm64(), ...)` emits `CPU_TYPE_ARM64` and
+  the four AArch64 relocation shapes (`BRANCH26`, `PAGE21`, `PAGEOFF12`,
+  `UNSIGNED`) through `ExternalRef::kind`; `arm64_object_test` pins them. An
+  arm64 object carries no `__compact_unwind` yet.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
