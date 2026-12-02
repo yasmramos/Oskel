@@ -1251,6 +1251,17 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread_mutex PROPERTIES TIMEOUT 60)
 
+    # `Channel` (PHASE 15.2c) is a real OS queue: a bounded channel makes a
+    # worker park on a full queue and the main thread park on an empty one, so
+    # the drained total is exact and a lost wake-up would hang or lose values.
+    add_test(NAME oskel.build_hosted_thread_channel
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_thread_channel"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread_channel.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_thread_channel PROPERTIES TIMEOUT 60)
+
     # `Mutex.with` calls `pcall`; two workers catching at once must not share one
     # handler. The hosted runtime keeps it in a host TLS key.
     add_test(NAME oskel.build_hosted_thread_pcall

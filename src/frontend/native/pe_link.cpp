@@ -550,6 +550,8 @@ const char* dllForImport(const std::string& name) {
                                                          "GetCurrentThreadId",
                                                          "AcquireSRWLockExclusive",
                                                          "ReleaseSRWLockExclusive",
+                                                         "SleepConditionVariableSRW",
+                                                         "WakeAllConditionVariable",
                                                          "TlsAlloc",
                                                          "TlsGetValue",
                                                          "TlsSetValue"};

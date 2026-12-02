@@ -481,9 +481,7 @@ it as a caveat:
   stores a `pthread_t` behind an opaque handle and the Windows prelude uses
   `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
   the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
-  nonvolatile. `Channel` is an explicit unsupported stub until 15.2c, so
-  `import std.thread` builds without pretending the whole synchronization
-  surface exists. The POSIX hosted link adds `-pthread` because glibc before
+  nonvolatile. The POSIX hosted link adds `-pthread` because glibc before
   2.34 keeps the symbols in libpthread. Test:
   `tests/native_build_thread.oskl` (VM parity, shared globals, a
   worker-created array and nested `threadStart`).
@@ -510,6 +508,34 @@ it as a caveat:
   section with an exact total (without the mutex the same program loses
   updates, so a broken lock fails the fixture), a worker-created mutex, the
   arity messages word for word and the forged-id errors.
+- `Channel` (PHASE 15.2c) is a real OS queue in the hosted backend, with its
+  own 64-slot table behind the hidden `$channelTable` global (`channelTableSlot`,
+  reserved when the program reads any channel builtin, so a program without one
+  keeps its image byte for byte). The record holds the host mutex and condition
+  variable -- `pthread_mutex_t`/`pthread_cond_t` on POSIX, exposed by the prelude
+  as `condInit`/`condWait`/`condBroadcast`, and `SRWLOCK`/`CONDITION_VARIABLE` on
+  Windows via `SleepConditionVariableSRW`/`WakeAllConditionVariable`, two
+  kernel32 imports the own PE linker must know by name -- plus head, tail, a
+  free-list, count, capacity and the closed flag. The queue is a singly-linked
+  list of 24-byte arena nodes and `receive` recycles its node through the
+  free-list, so a long-lived channel allocates at most the peak number of queued
+  values. `capacity == 0` is unbounded and a positive one parks `send` while the
+  queue is full; `receive` parks while it is empty; **every** mutation
+  broadcasts (a signal would wake a receiver when it was a sender that could
+  make progress) and every wait is a predicate loop, so a spurious wake-up costs
+  a re-check. `send` after `close` raises and `receive` returns an `error` value
+  once the queue drains -- the VM's asymmetry -- so `receive` builds its message
+  with `emitBuildMessage`, the value-producing half of `emitFailParts`. Unlock
+  before raising from inside a held lock (closed send, allocation failure), or a
+  `pcall` handler that recovers would leave the channel locked forever. A handle's
+  numeric value is **not** comparable across engines: the VM numbers threads,
+  mutexes and channels from one `nextId_` counter while the image keeps one table
+  per surface (BACKLOG §6 item 43), so a fixture must never print a handle and
+  an error that names one is only comparable by its tail. Fixture:
+  `tests/native_build_thread_channel.oskl` -- an unbounded FIFO of mixed types,
+  a channel bounded at two with a producer and a consumer (a lost wake-up hangs
+  or loses a value), a receiver that parks until the send, the close/error
+  paths, the arity and type messages word for word and the forged-id errors.
 - `Mutex.with` catches a raised body with `pcall`, so a hosted image cannot keep
   the `pcall` handler in the shared global table: two workers would overwrite
   each other's handler and a caught error would resume the wrong frame. The
@@ -1401,11 +1427,12 @@ corpus are clean.
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
 - The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
-  AOT backend seeds the base surface (PHASE 15.2a) and `Mutex` (PHASE 15.2b),
-  keeps `Channel` an explicit unsupported stub, while a freestanding or WASM
-  destination rejects the module by name with a dedicated message and exit 65.
+  AOT backend seeds the base surface (PHASE 15.2a), `Mutex` (15.2b) and
+  `Channel` (15.2c), while a freestanding or WASM destination rejects the module
+  by name with a dedicated message and exit 65.
 - Tests: `tests/87_std_thread.oskl` (VM),
-  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl` and
+  `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl`,
+  `tests/native_build_thread_channel.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in

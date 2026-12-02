@@ -638,6 +638,9 @@ void emitAppendInt(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t builderSlo
 void emitFailLength(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
                     CodeGen::Label sbNew, CodeGen::Label sbAppend,
                     const DataBlob& prefix, const DataBlob& close, X64Reg lenReg);
+void emitBuildMessage(CodeGen& cg, CodeGen::Label allocLabel, CodeGen::Label oomLabel,
+                      CodeGen::Label sbNew, CodeGen::Label sbAppend,
+                      std::initializer_list<FailPart> parts);
 void emitFailGotType(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
                      CodeGen::Label sbNew, CodeGen::Label sbAppend,
                      const DataBlob& prefix, const DataBlob& textGot,
@@ -11016,8 +11019,7 @@ void emitAppendInt(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t builderSlo
   cg.callLabel(sbAppend);
 }
 
-// Emits `sbNew` + one append per part + `failDynamic(data, length)`, then a
-// trap. Never returns.
+// Emits `sbNew` + one append per part, leaving the builder in rax.
 //
 // The numbers are parked in the frame before the first append: an append
 // clobbers rdi/rsi/rdx (and the decimal formatter also rcx/r8/r9), so a part
@@ -11029,29 +11031,29 @@ void emitAppendInt(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t builderSlo
 // therefore sized for the worst case, a caller at `rsp == rbp`: the lowest byte
 // touched is the last digit, at `kScratch - kScratchBytes`. The caller's own
 // slots (rbp-24..rbp-56 today) sit above `kBuilder`, so the two never overlap.
-void emitFailParts(CodeGen& cg, CodeGen::Label failDynamic, CodeGen::Label sbNew,
-                   CodeGen::Label sbAppend, std::initializer_list<FailPart> parts) {
-  constexpr std::int32_t kBuilder = -96;
-  constexpr std::int32_t kNumBase = -104;  // 8 bytes per number part
-  constexpr std::int32_t kScratchBytes = 24;  // 20 digits of int64 plus a sign
-  constexpr std::int32_t kScratch = -160;  // one past the last digit
-  constexpr std::int32_t kMaxNumbers = 7;  // before the slots reach kScratch
-  // Derived, so moving a slot cannot leave the frame too small: the last digit
-  // lands at `kScratch - kScratchBytes`, and rsp may start at rbp.
-  constexpr std::int32_t kFrameBytes = -kScratch + kScratchBytes + 8;
+constexpr std::int32_t kPartsBuilder = -96;
+constexpr std::int32_t kPartsNumBase = -104;     // 8 bytes per number part
+constexpr std::int32_t kPartsScratchBytes = 24;  // 20 digits of int64 plus a sign
+constexpr std::int32_t kPartsScratch = -160;     // one past the last digit
+constexpr std::int32_t kPartsMaxNumbers = 7;     // before the slots reach kScratch
+// Derived, so moving a slot cannot leave the frame too small: the last digit
+// lands at `kScratch - kScratchBytes`, and rsp may start at rbp.
+constexpr std::int32_t kPartsFrameBytes = -kPartsScratch + kPartsScratchBytes + 8;
 
+void emitAssembleParts(CodeGen& cg, CodeGen::Label sbNew, CodeGen::Label sbAppend,
+                       std::initializer_list<FailPart> parts) {
   std::int32_t numberCount = 0;
   for (const FailPart& part : parts) {
     if (part.text == nullptr) {
       ++numberCount;
     }
   }
-  if (numberCount > kMaxNumbers) {
+  if (numberCount > kPartsMaxNumbers) {
     throw std::logic_error("native/runtime: too many numbers in one message");
   }
 
-  cg.subRegImm32(Rsp, kFrameBytes);
-  std::int32_t numSlot = kNumBase;
+  cg.subRegImm32(Rsp, kPartsFrameBytes);
+  std::int32_t numSlot = kPartsNumBase;
   for (const FailPart& part : parts) {
     if (part.text == nullptr) {
       cg.movToMem(Rbp, numSlot, part.reg);
@@ -11060,18 +11062,57 @@ void emitFailParts(CodeGen& cg, CodeGen::Label failDynamic, CodeGen::Label sbNew
   }
 
   cg.callLabel(sbNew);
-  cg.movToMem(Rbp, kBuilder, Rax);
-  numSlot = kNumBase;
+  cg.movToMem(Rbp, kPartsBuilder, Rax);
+  numSlot = kPartsNumBase;
   for (const FailPart& part : parts) {
     if (part.text != nullptr) {
-      emitAppendBlob(cg, sbAppend, kBuilder, *part.text);
+      emitAppendBlob(cg, sbAppend, kPartsBuilder, *part.text);
     } else {
       cg.movFromMem(Rax, Rbp, numSlot);
       numSlot -= 8;
-      emitAppendInt(cg, sbAppend, kBuilder, kScratch, Rax);
+      emitAppendInt(cg, sbAppend, kPartsBuilder, kPartsScratch, Rax);
     }
   }
-  cg.movFromMem(Rax, Rbp, kBuilder);
+  cg.movFromMem(Rax, Rbp, kPartsBuilder);
+}
+
+// Emits the assembled message as a fresh `AotString` and leaves it in rax.
+// `receive` on a closed channel hands back an error value rather than raising,
+// so it needs the text as a value; `oomLabel` is where a failed allocation
+// goes, since a message that cannot be built cannot be reported either.
+void emitBuildMessage(CodeGen& cg, CodeGen::Label allocLabel, CodeGen::Label oomLabel,
+                      CodeGen::Label sbNew, CodeGen::Label sbAppend,
+                      std::initializer_list<FailPart> parts) {
+  constexpr std::int32_t kStrLength = -88;
+  constexpr std::int32_t kStrData = -80;
+
+  emitAssembleParts(cg, sbNew, sbAppend, parts);
+  cg.movFromMem(R8, Rax, kSbLengthOffset);
+  cg.movToMem(Rbp, kStrLength, R8);
+  cg.movFromMem(R8, Rax, kSbDataOffset);
+  cg.movToMem(Rbp, kStrData, R8);
+
+  cg.movFromMem(Rdi, Rbp, kStrLength);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oomLabel);
+
+  cg.movFromMem(R8, Rbp, kStrLength);
+  cg.movToMem(Rax, 0, R8);
+  cg.movReg(Rdi, Rax);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rsi, Rbp, kStrData);
+  cg.movReg(Rcx, R8);
+  cg.cld();
+  cg.repMovsb();
+}
+
+// Emits `sbNew` + one append per part + `failDynamic(data, length)`, then a
+// trap. Never returns.
+void emitFailParts(CodeGen& cg, CodeGen::Label failDynamic, CodeGen::Label sbNew,
+                   CodeGen::Label sbAppend, std::initializer_list<FailPart> parts) {
+  emitAssembleParts(cg, sbNew, sbAppend, parts);
   cg.movFromMem(Rdi, Rax, kSbDataOffset);
   cg.movFromMem(Rsi, Rax, kSbLengthOffset);
   cg.callLabel(failDynamic);
@@ -18595,6 +18636,27 @@ constexpr std::int64_t kMutexStorageOffset = 8;
 // id the builtins hand out is a 1-based index into it, so a forged id is a
 // clean error rather than a wild read.
 constexpr std::int64_t kMutexTableSlots = 64;
+// The channel record (PHASE 15.2c): a magic word, then the host's mutex and
+// condition-variable storage side by side, then the queue. The two storages are
+// sized for the largest host -- `pthread_mutex_t` is 40 bytes on glibc and 64 on
+// macOS, `pthread_cond_t` is 48 on both, an `SRWLOCK`/`CONDITION_VARIABLE` is 8
+// each -- and the mutex sits at offset 16 so the allocator's 16-byte alignment
+// also satisfies the 8-byte alignment `pthread_mutex_init` requires.
+constexpr std::int64_t kChannelRecordMagic = 0x4F534B454C43484E;  // "OSKELCHN"
+constexpr std::int64_t kChannelMutexOffset = 16;
+constexpr std::int64_t kChannelCondOffset = 80;
+constexpr std::int64_t kChannelHeadOffset = 128;
+constexpr std::int64_t kChannelTailOffset = 136;
+constexpr std::int64_t kChannelFreeOffset = 144;
+constexpr std::int64_t kChannelCountOffset = 152;
+constexpr std::int64_t kChannelCapacityOffset = 160;
+constexpr std::int64_t kChannelClosedOffset = 168;
+constexpr std::int64_t kChannelRecordSize = 176;
+// A queue node: the next link, then the value's tag and payload. It is recycled
+// through the channel's free-list, so a long-lived channel allocates at most the
+// peak number of queued values.
+constexpr std::int64_t kChannelNodeSize = 24;
+constexpr std::int64_t kChannelTableSlots = 64;
 constexpr std::int64_t kThreadHandleOffset = 8;
 constexpr std::int64_t kThreadCallableTagOffset = 16;
 constexpr std::int64_t kThreadCallablePayloadOffset = 24;
@@ -19134,31 +19196,463 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
       emitFailCall(cg, fail, msgUnsupported);
     }
   }
+}
 
-  // The channel surface is PHASE 15.2c. Seeding these names keeps
-  // `import std.thread` buildable; calling one reports the phase instead of
-  // returning a plausible but wrong value.
-  for (CodeGen::Label label : {handles.channelCreateBuiltin, handles.channelSendBuiltin,
-                               handles.channelReceiveBuiltin, handles.channelCloseBuiltin}) {
-    cg.bind(label);
+// `Channel` (PHASE 15.2c). A channel is a record -- magic word, `pthread_mutex_t`
+// (or `SRWLOCK`), `pthread_cond_t` (or `CONDITION_VARIABLE`), head, tail, a
+// free-list of recycled nodes, count, capacity and the closed flag -- and the id
+// is a 1-based index into the fixed table behind the hidden global, exactly like
+// `Mutex`. A node is 24 bytes (next, tag, payload) and comes from the arena, so
+// it outlives the thread that queued it; `receive` pushes it onto the channel's
+// free-list, which is what keeps a long-lived channel from growing with the
+// number of values it ever carried. The queue is unbounded in memory and bounded
+// only by `capacity`, matching the VM's `std::deque`.
+//
+// Every wait is a predicate loop, so a spurious wake-up costs a re-check; every
+// mutation broadcasts, because a send can unblock a receiver and a receive can
+// unblock a sender. `send` on a closed channel raises and `receive` returns an
+// error value, which is the VM's asymmetry (`receiveChannel` builds an error
+// once the queue is drained).
+void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                         CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgCreateArgc,
+                         const DataBlob& msgCreateCapacity, const DataBlob& msgSendArgc,
+                         const DataBlob& msgSendId, const DataBlob& msgReceiveArgc,
+                         const DataBlob& msgReceiveId, const DataBlob& msgCloseArgc,
+                         const DataBlob& msgCloseId, const DataBlob& msgTableFull,
+                         const DataBlob& msgPrefix, const DataBlob& msgNotExist,
+                         const DataBlob& msgIsClosed, int channelTableSlot,
+                         const DataBlob& msgUnsupported) {
+  if (channelTableSlot < 0) {
+    for (CodeGen::Label label : {handles.channelCreateBuiltin, handles.channelSendBuiltin,
+                                 handles.channelReceiveBuiltin, handles.channelCloseBuiltin}) {
+      cg.bind(label);
+      prologue(cg);
+      emitFailCall(cg, fail, msgUnsupported);
+    }
+    return;
+  }
+
+  // Frame slots shared by the four bodies. `emitBuildMessage` owns -80/-88 and
+  // the message assembler -96 downwards, so these stay above both.
+  constexpr std::int32_t kArgs = -24;
+  constexpr std::int32_t kId = -32;
+  constexpr std::int32_t kValueTag = -40;
+  constexpr std::int32_t kValuePayload = -48;
+  constexpr std::int32_t kMessage = -56;
+
+  // The record for the id in r12, in rbx. An id outside the table, an empty
+  // slot, or a slot that does not carry the magic word is the VM's "does not
+  // exist" -- worded with the number, because the VM names it.
+  auto emitResolveChannel = [&]() {
+    CodeGen::Label inRange = cg.newLabel();
+    CodeGen::Label found = cg.newLabel();
+    CodeGen::Label notFound = cg.newLabel();
+    cg.movReg(R8, R12);
+    cg.subRegImm32(R8, 1);
+    cg.cmpImm32(R8, static_cast<std::int32_t>(kChannelTableSlots));
+    cg.jcc(Jcc::B, inRange);  // unsigned: a non-positive id wraps and fails
+    cg.jmp(notFound);
+    cg.bind(inRange);
+    cg.movImm(Rax, channelTableSlot);
+    cg.shlImm8(Rax, 4);
+    cg.addReg(Rax, kAotGlobalBase);
+    cg.movFromMem(R9, Rax, 8);
+    cg.testReg(R9);
+    cg.jcc(Jcc::Eq, notFound);
+    cg.movReg(R10, R8);
+    cg.shlImm8(R10, 3);
+    cg.addReg(R10, R9);
+    cg.movFromMem(Rbx, R10, 0);
+    cg.testReg(Rbx);
+    cg.jcc(Jcc::Eq, notFound);
+    cg.movFromMem(R10, Rbx, 0);
+    cg.movImm(R11, kChannelRecordMagic);
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Eq, found);
+    cg.bind(notFound);
+    emitFailParts(cg, gMsgText.failDynamic, gMsgText.sbNew, gMsgText.sbAppend,
+                  {{&msgPrefix}, {nullptr, R12}, {&msgNotExist}});
+    cg.bind(found);
+  };
+
+  // Leaves the tag in rax and the payload in rdx. `receive` on a drained, closed
+  // channel hands this back instead of raising.
+  auto emitClosedError = [&]() {
+    CodeGen::Label oom = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+    emitBuildMessage(cg, handles.alloc, oom, gMsgText.sbNew, gMsgText.sbAppend,
+                     {{&msgPrefix}, {nullptr, R12}, {&msgIsClosed}});
+    cg.movToMem(Rbp, kMessage, Rax);
+    cg.movImm(Rdi, static_cast<std::int64_t>(kAotErrorHeaderSize));
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movFromMem(R10, Rbp, kMessage);
+    cg.movToMem(Rax, kErrorMessageOffset, R10);
+    cg.movImmToMem(Rax, kErrorCodeOffset, 0);
+    cg.movReg(Rdx, Rax);
+    cg.movImm(Rax, kTagError);
+    cg.jmp(done);
+    cg.bind(oom);
+    emitFailCall(cg, fail, msgOom);
+    cg.bind(done);
+  };
+
+  // The shared prologue of the three id-taking bodies: arity, the integer id in
+  // r12, the record in rbx. `argc` is the value the arity guard reports.
+  auto emitChannelEntry = [&](CodeGen::Label builtin, std::int32_t arity, const DataBlob& msgArgc,
+                              const DataBlob& msgIdType) {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    cg.bind(builtin);
     prologue(cg);
-    emitFailCall(cg, fail, msgUnsupported);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 64);
+    cg.movToMem(Rbp, kArgs, Rdi);
+    cg.cmpImm32(Rsi, arity);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    cg.movFromMem(Rdx, Rdi, 8);
+    emitTypeTailFail(cg, msgIdType, Rax, Rdx);
+    cg.bind(idOk);
+    cg.movFromMem(R12, Rdi, 8);
+    cg.movToMem(Rbp, kId, R12);
+    emitResolveChannel();
+  };
+
+  auto emitChannelReturn = [&]() {
+    cg.pop(R12);
+    cg.pop(Rbx);
+    epilogue(cg);
+  };
+
+  // channelCreate(capacity)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label capOk = cg.newLabel();
+    CodeGen::Label haveTable = cg.newLabel();
+    CodeGen::Label scan = cg.newLabel();
+    CodeGen::Label claim = cg.newLabel();
+    CodeGen::Label next = cg.newLabel();
+    CodeGen::Label stored = cg.newLabel();
+    CodeGen::Label full = cg.newLabel();
+    CodeGen::Label oom = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.channelCreateBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 64);
+    cg.movToMem(Rbp, kArgs, Rdi);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgCreateArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, capOk);
+    cg.movFromMem(Rdx, Rdi, 8);
+    emitTypeTailFail(cg, msgCreateCapacity, Rax, Rdx);
+    cg.bind(capOk);
+    cg.movFromMem(R10, Rdi, 8);
+    cg.movToMem(Rbp, kId, R10);  // the capacity, until the record is built
+
+    cg.movImm(Rax, channelTableSlot);
+    cg.shlImm8(Rax, 4);
+    cg.addReg(Rax, kAotGlobalBase);
+    cg.movFromMem(Rbx, Rax, 8);
+    cg.testReg(Rbx);
+    cg.jcc(Jcc::Ne, haveTable);
+    cg.movImm(Rdi, kChannelTableSlots * 8);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movReg(Rbx, Rax);
+    cg.movImm(R10, channelTableSlot);
+    cg.shlImm8(R10, 4);
+    cg.addReg(R10, kAotGlobalBase);
+    cg.movToMem(R10, 8, Rbx);
+    cg.bind(haveTable);
+    cg.xorReg(R12, R12);
+    cg.bind(scan);
+    cg.cmpImm32(R12, static_cast<std::int32_t>(kChannelTableSlots));
+    cg.jcc(Jcc::Ae, full);
+    cg.movReg(R10, R12);
+    cg.shlImm8(R10, 3);
+    cg.addReg(R10, Rbx);
+    cg.movFromMem(R11, R10, 0);
+    cg.testReg(R11);
+    cg.jcc(Jcc::Eq, claim);
+    cg.bind(next);
+    cg.addImm32(R12, 1);
+    cg.jmp(scan);
+    cg.bind(claim);
+    cg.movImm(Rdi, kChannelRecordSize);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movImm(R11, kChannelRecordMagic);
+    cg.movToMem(Rax, 0, R11);
+    // Publish before preparing the storage: the init thunks may clobber rax.
+    cg.movReg(R10, R12);
+    cg.shlImm8(R10, 3);
+    cg.addReg(R10, Rbx);
+    cg.movToMem(R10, 0, Rax);
+    cg.movReg(Rbx, Rax);
+    cg.xorReg(R10, R10);
+    cg.movToMem(Rbx, kChannelHeadOffset, R10);
+    cg.movToMem(Rbx, kChannelTailOffset, R10);
+    cg.movToMem(Rbx, kChannelFreeOffset, R10);
+    cg.movToMem(Rbx, kChannelCountOffset, R10);
+    cg.movToMem(Rbx, kChannelClosedOffset, R10);
+    cg.movFromMem(R10, Rbp, kId);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Gt, stored);  // a non-positive capacity is unbounded
+    cg.xorReg(R10, R10);
+    cg.bind(stored);
+    cg.movToMem(Rbx, kChannelCapacityOffset, R10);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexInit);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.callLabel(entry.condInit);
+    cg.movImm(Rax, kTagInt);
+    cg.movReg(Rdx, R12);
+    cg.addImm32(Rdx, 1);
+    cg.jmp(done);
+    cg.bind(full);
+    emitFailCall(cg, fail, msgTableFull);
+    cg.bind(oom);
+    emitFailCall(cg, fail, msgOom);
+    cg.bind(done);
+    emitChannelReturn();
+  }
+
+  // channelSend(id, value)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label loop = cg.newLabel();
+    CodeGen::Label push = cg.newLabel();
+    CodeGen::Label closed = cg.newLabel();
+    CodeGen::Label newNode = cg.newLabel();
+    CodeGen::Label haveNode = cg.newLabel();
+    CodeGen::Label emptyQueue = cg.newLabel();
+    CodeGen::Label tailSet = cg.newLabel();
+    CodeGen::Label oom = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.channelSendBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 64);
+    cg.movToMem(Rbp, kArgs, Rdi);
+    cg.cmpImm32(Rsi, 2);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgSendArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    cg.movFromMem(Rdx, Rdi, 8);
+    emitTypeTailFail(cg, msgSendId, Rax, Rdx);
+    cg.bind(idOk);
+    cg.movFromMem(R12, Rdi, 8);
+    cg.movToMem(Rbp, kId, R12);
+    emitResolveChannel();
+
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexLock);
+    cg.bind(loop);
+    cg.movFromMem(R10, Rbx, kChannelClosedOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Ne, closed);
+    cg.movFromMem(R10, Rbx, kChannelCapacityOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, push);  // unbounded
+    cg.movFromMem(R11, Rbx, kChannelCountOffset);
+    cg.cmpReg(R11, R10);
+    cg.jcc(Jcc::B, push);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.leaMem(Rsi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.condWait);
+    cg.jmp(loop);
+
+    cg.bind(closed);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    cg.movFromMem(R12, Rbp, kId);
+    emitFailParts(cg, gMsgText.failDynamic, gMsgText.sbNew, gMsgText.sbAppend,
+                  {{&msgPrefix}, {nullptr, R12}, {&msgIsClosed}});
+
+    cg.bind(push);
+    cg.movFromMem(R12, Rbx, kChannelFreeOffset);
+    cg.testReg(R12);
+    cg.jcc(Jcc::Eq, newNode);
+    cg.movFromMem(R10, R12, 0);  // the recycled node's next link
+    cg.movToMem(Rbx, kChannelFreeOffset, R10);
+    cg.jmp(haveNode);
+    cg.bind(newNode);
+    cg.movImm(Rdi, kChannelNodeSize);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movReg(R12, Rax);
+    cg.bind(haveNode);
+    cg.movFromMem(R10, Rbp, kArgs);
+    cg.movFromMem(R11, R10, -16);  // args[1].tag
+    cg.movToMem(R12, 8, R11);
+    cg.movFromMem(R11, R10, -8);  // args[1].payload
+    cg.movToMem(R12, 16, R11);
+    cg.movImmToMem(R12, 0, 0);
+    cg.movFromMem(R10, Rbx, kChannelTailOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, emptyQueue);
+    cg.movToMem(R10, 0, R12);
+    cg.jmp(tailSet);
+    cg.bind(emptyQueue);
+    cg.movToMem(Rbx, kChannelHeadOffset, R12);
+    cg.bind(tailSet);
+    cg.movToMem(Rbx, kChannelTailOffset, R12);
+    cg.movFromMem(R10, Rbx, kChannelCountOffset);
+    cg.addImm32(R10, 1);
+    cg.movToMem(Rbx, kChannelCountOffset, R10);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.callLabel(entry.condBroadcast);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    cg.movImm(Rax, kTagNil);
+    cg.xorReg(Rdx, Rdx);
+    cg.jmp(done);
+    cg.bind(oom);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    emitFailCall(cg, fail, msgOom);
+    cg.bind(done);
+    emitChannelReturn();
+  }
+
+  // channelReceive(id)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label loop = cg.newLabel();
+    CodeGen::Label pop = cg.newLabel();
+    CodeGen::Label closed = cg.newLabel();
+    CodeGen::Label headSet = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.channelReceiveBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 64);
+    cg.movToMem(Rbp, kArgs, Rdi);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgReceiveArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    cg.movFromMem(Rdx, Rdi, 8);
+    emitTypeTailFail(cg, msgReceiveId, Rax, Rdx);
+    cg.bind(idOk);
+    cg.movFromMem(R12, Rdi, 8);
+    cg.movToMem(Rbp, kId, R12);
+    emitResolveChannel();
+
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexLock);
+    cg.bind(loop);
+    cg.movFromMem(R10, Rbx, kChannelCountOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Ne, pop);
+    cg.movFromMem(R10, Rbx, kChannelClosedOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Ne, closed);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.leaMem(Rsi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.condWait);
+    cg.jmp(loop);
+
+    cg.bind(closed);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    cg.movFromMem(R12, Rbp, kId);
+    emitClosedError();
+    cg.jmp(done);
+
+    cg.bind(pop);
+    cg.movFromMem(R12, Rbx, kChannelHeadOffset);
+    cg.movFromMem(R10, R12, 0);  // the node's next link
+    cg.movToMem(Rbx, kChannelHeadOffset, R10);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Ne, headSet);
+    cg.movImmToMem(Rbx, kChannelTailOffset, 0);
+    cg.bind(headSet);
+    cg.movFromMem(R10, Rbx, kChannelCountOffset);
+    cg.subRegImm32(R10, 1);
+    cg.movToMem(Rbx, kChannelCountOffset, R10);
+    cg.movFromMem(R10, Rbx, kChannelFreeOffset);
+    cg.movToMem(R12, 0, R10);
+    cg.movToMem(Rbx, kChannelFreeOffset, R12);
+    cg.movFromMem(Rax, R12, 8);
+    cg.movFromMem(Rdx, R12, 16);
+    cg.movToMem(Rbp, kValueTag, Rax);
+    cg.movToMem(Rbp, kValuePayload, Rdx);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.callLabel(entry.condBroadcast);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    cg.movFromMem(Rax, Rbp, kValueTag);
+    cg.movFromMem(Rdx, Rbp, kValuePayload);
+    cg.bind(done);
+    emitChannelReturn();
+  }
+
+  // channelClose(id)
+  {
+    CodeGen::Label done = cg.newLabel();
+    emitChannelEntry(handles.channelCloseBuiltin, 1, msgCloseArgc, msgCloseId);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexLock);
+    cg.movImmToMem(Rbx, kChannelClosedOffset, 1);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelCondOffset));
+    cg.callLabel(entry.condBroadcast);
+    cg.leaMem(Rdi, Rbx, static_cast<std::int32_t>(kChannelMutexOffset));
+    cg.callLabel(entry.mutexUnlock);
+    cg.movImm(Rax, kTagNil);
+    cg.xorReg(Rdx, Rdx);
+    cg.jmp(done);
+    cg.bind(done);
+    emitChannelReturn();
   }
 }
 
-void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
-                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
-                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
-                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
-                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
-                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
-                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
-                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
-                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
-                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
-                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
-                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
-                       int mutexTableSlot, const DataBlob& msgUnsupported) {
+void emitThreadRuntime(
+    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry, CodeGen::Label fail,
+    const DataBlob& msgOom, const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
+    const DataBlob& msgStartArgs, const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+    const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
+    const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+    const DataBlob& msgSleepArgc, const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
+    const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
+    const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
+    const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
+    const DataBlob& msgMutexTableFull, int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
+    const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
+    const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
+    const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
+    const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
+    const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
+    const DataBlob& msgChannelIsClosed, int channelTableSlot, const DataBlob& msgUnsupported) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
   emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
@@ -19167,6 +19661,11 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                      msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
                      msgMutexTableFull, mutexTableSlot, msgUnsupported);
+  emitChannelBuiltins(cg, handles, entry, fail, msgOom, msgChannelCreateArgc,
+                      msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
+                      msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
+                      msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
+                      msgChannelIsClosed, channelTableSlot, msgUnsupported);
 }
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
@@ -19243,9 +19742,23 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgMutexUnlockId = addText("mutexUnlock() expects an integer mutex id");
   DataBlob msgMutexInvalid = addText("mutex id does not name a mutex");
   DataBlob msgMutexTableFull = addText("too many mutexes: the image holds 64");
-  DataBlob msgThreadUnsupported = addText(
-      "std.thread Channel is PHASE 15.2c work; this image has only the thread "
-      "start/join and mutex surface");
+  DataBlob msgThreadUnsupported =
+      addText("std.thread synchronization builtin is unavailable in this image");
+  // The channel messages (PHASE 15.2c). The type tails are `..., got '<t>'`
+  // exactly like the VM's `wantInt`, and the id ones are built at run time
+  // because the VM names the number: `channel 3 does not exist`.
+  DataBlob msgChannelCreateArgc = addText("channelCreate() expects 1 argument");
+  DataBlob msgChannelCreateCapacity = addText("channelCreate() expects an integer capacity");
+  DataBlob msgChannelSendArgc = addText("channelSend() expects 2 arguments");
+  DataBlob msgChannelSendId = addText("channelSend() expects an integer channel id");
+  DataBlob msgChannelReceiveArgc = addText("channelReceive() expects 1 argument");
+  DataBlob msgChannelReceiveId = addText("channelReceive() expects an integer channel id");
+  DataBlob msgChannelCloseArgc = addText("channelClose() expects 1 argument");
+  DataBlob msgChannelCloseId = addText("channelClose() expects an integer channel id");
+  DataBlob msgChannelTableFull = addText("too many channels: the image holds 64");
+  DataBlob msgChannelPrefix = addText("channel ");
+  DataBlob msgChannelNotExist = addText(" does not exist");
+  DataBlob msgChannelIsClosed = addText(" is closed");
   DataBlob msgCallNonFunc = addText("cannot call a value of type");
   DataBlob msgArity = addText("wrong number of arguments");
   DataBlob msgArrayIndexType = addText("array index must be an integer");
@@ -20193,7 +20706,11 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
                       msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
                       msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                      msgMutexTableFull, extras.mutexTableSlot, msgThreadUnsupported);
+                      msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
+                      msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
+                      msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
+                      msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
+                      msgChannelIsClosed, extras.channelTableSlot, msgThreadUnsupported);
   }
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with
