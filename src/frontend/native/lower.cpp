@@ -866,14 +866,16 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
       if (signature.returnsStruct &&
-          !sameStructLayout(sameStructLayout, callbacks[i].returnStruct.layout, signature.returnStruct.layout)) {
+          !sameStructLayout(sameStructLayout, callbacks[i].returnStruct.layout,
+                            signature.returnStruct.layout)) {
         continue;
       }
       if (callbacks[i].arity != signature.arity) continue;
       if (callbacks[i].structs.size() != signature.structs.size()) continue;
       bool same = true;
       for (std::size_t k = 0; k < signature.structs.size(); ++k) {
-        if (!sameStructLayout(sameStructLayout, callbacks[i].structs[k].layout, signature.structs[k].layout)) {
+        if (!sameStructLayout(sameStructLayout, callbacks[i].structs[k].layout,
+                              signature.structs[k].layout)) {
           same = false;
           break;
         }
