@@ -15824,8 +15824,8 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 // `JitCode::assign`. POSIX uses `mmap`/`mprotect`; Windows uses
 // `VirtualAlloc`/`VirtualProtect` plus an instruction-cache flush.
 void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                        CodeGen::Label fail, const DataBlob& msgOom,
-                        const DataBlob& msgCallback, int stateSlot, Abi abi, Os os) {
+                        CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgCallback,
+                        int stateSlot, Abi abi, Os os) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label mmapFailed = cg.newLabel();
   CodeGen::Label protectFailed = cg.newLabel();
@@ -15900,10 +15900,10 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   cg.jcc(Jcc::B, havePage);
   cg.bind(newPage);
   if (win64) {
-    cg.xorReg(Rcx, Rcx);          // lpAddress = NULL
-    cg.movImm(Rdx, 4096);         // dwSize
-    cg.movImm(R8, 0x3000);        // MEM_COMMIT | MEM_RESERVE
-    cg.movImm(R9, 0x04);          // PAGE_READWRITE
+    cg.xorReg(Rcx, Rcx);    // lpAddress = NULL
+    cg.movImm(Rdx, 4096);   // dwSize
+    cg.movImm(R8, 0x3000);  // MEM_COMMIT | MEM_RESERVE
+    cg.movImm(R9, 0x04);    // PAGE_READWRITE
     cg.callExternal("VirtualAlloc");
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, mmapFailed);
@@ -15958,7 +15958,7 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
   cg.addReg(Rax, R10);
   cg.movToMem(Rbp, -56, Rax);
 
-  cg.movImmByteToMem(Rax, 0, 0x49);   // movabs r10, ...
+  cg.movImmByteToMem(Rax, 0, 0x49);  // movabs r10, ...
   cg.movImmByteToMem(Rax, 1, 0xBA);
   cg.movToMem(Rax, 2, R12);           // the context
   cg.movImmByteToMem(Rax, 10, 0x49);  // movabs r11, ...
@@ -16065,7 +16065,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
   // slots overwrite one and the body returns a wrong value.
   const std::int64_t kSavedBytes = (win64 ? 7 : 5) * 8;
   const std::int64_t kStageBase = -(kSavedBytes + 8 + kStageBytes);
-  const std::int64_t kArgs = kStageBase - 16;    // window[0]
+  const std::int64_t kArgs = kStageBase - 16;  // window[0]
   const std::int32_t arity = static_cast<std::int32_t>(sig.arity);
   // A struct return needs room below the argument window for the returned map
   // value, the C bytes staged from its fields, the hidden `sret` pointer and

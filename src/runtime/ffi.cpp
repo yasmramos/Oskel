@@ -644,9 +644,8 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
     }
     // System V uses a hidden `sret` pointer only for a class-MEMORY struct;
     // Win64 uses one for every struct it cannot pass in a single register.
-    callback->memoryReturn = kHostWin64
-                                 ? !win64StructInRegister(callback->returnLayout)
-                                 : callback->returnLayout.isMemory;
+    callback->memoryReturn = kHostWin64 ? !win64StructInRegister(callback->returnLayout)
+                                        : callback->returnLayout.isMemory;
     if (!callback->memoryReturn) {
       callback->returnShape = structShapeOf(callback->returnLayout);
     }
@@ -778,8 +777,7 @@ Ref<CallbackObj> makeCallback(Runtime& rt, const std::string& name, const TypeSp
   layout.sseCount = callback->sseCount;
   layout.stackBytes = callback->stackBytes;
   layout.argsBytes = 112 + callback->stackBytes;
-  layout.frameBytes =
-      ((layout.argsBytes + 32 + (win64 ? 32 : 0) + 15) / 16) * 16;
+  layout.frameBytes = ((layout.argsBytes + 32 + (win64 ? 32 : 0) + 15) / 16) * 16;
   layout.ret = stubReturnFor(*callback);
   layout.memoryReturn = callback->memoryReturn;
   layout.context = callback.get();

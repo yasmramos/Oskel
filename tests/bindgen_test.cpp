@@ -203,8 +203,7 @@ int main() {
           "Win64 emits a callback declaration");
     check(contains(win.text, "fn printf(fmt: cstring, ...): int32;"),
           "Win64 emits a variadic declaration");
-    check(win.emitted == 3 && win.commented == 0,
-          "Win64 emits every optional shape");
+    check(win.emitted == 3 && win.commented == 0, "Win64 emits every optional shape");
 
     const bindgen::Result arm = generateFor(ffi::FfiAbi::Aapcs64);
     check(contains(arm.text, "// fn make_p(x: int32, y: int32): P;"),

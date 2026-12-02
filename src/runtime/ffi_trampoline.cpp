@@ -230,8 +230,7 @@ std::vector<std::uint8_t> emitCallbackStubBytes(const CallbackStubLayout& layout
   cg.movImm(X64Reg::Rax, reinterpret_cast<std::int64_t>(layout.body));
   cg.callReg(X64Reg::Rax);
 
-  cg.leaMem(X64Reg::R10, X64Reg::Rsp,
-            argsBase + static_cast<std::int64_t>(layout.argsBytes));
+  cg.leaMem(X64Reg::R10, X64Reg::Rsp, argsBase + static_cast<std::int64_t>(layout.argsBytes));
   switch (layout.ret) {
     case StubReturn::Void:
       break;
@@ -429,8 +428,7 @@ std::uint8_t* CallbackStubPool::add(const std::vector<std::uint8_t>& bytes) {
   }
 
   Page& page = *current_;
-  std::uint8_t* slot = static_cast<std::uint8_t*>(page.mapping) +
-                       kCallbackStubSlotSize * page.used;
+  std::uint8_t* slot = static_cast<std::uint8_t*>(page.mapping) + kCallbackStubSlotSize * page.used;
   std::memcpy(slot, bytes.data(), bytes.size());
 
   if (!makeExecutable(page.mapping, page.span)) {
