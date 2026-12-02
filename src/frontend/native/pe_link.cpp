@@ -542,7 +542,9 @@ const char* dllForImport(const std::string& name) {
                                                          "CreateThread",
                                                          "WaitForSingleObject",
                                                          "SwitchToThread",
-                                                         "GetCurrentThreadId"};
+                                                         "GetCurrentThreadId",
+                                                         "AcquireSRWLockExclusive",
+                                                         "ReleaseSRWLockExclusive"};
   static const std::unordered_set<std::string> ucrt = {
       "_write", "_read", "_open", "_close", "_setmode", "malloc", "free",
       "calloc", "realloc", "exit", "abort", "time", "strlen", "strcmp",

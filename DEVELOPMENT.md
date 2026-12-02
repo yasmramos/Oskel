@@ -2952,7 +2952,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; AOT Mutex/Channel and freestanding/WASM remain 15.2b/c)
+Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; AOT Channel and freestanding/WASM remain 15.2c)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3176,11 +3176,19 @@ the heap and the global table, with no GIL.
   `threadYield`. A worker gets its own arena, keeps the program's global table
   and returns its result through the thread record; POSIX uses `pthread_create`
   and Windows `CreateThread`. `import std.thread` builds on a hosted image;
-  `Mutex` and `Channel` are explicit unsupported stubs until 15.2b/15.2c.
-  Freestanding and WASM keep rejecting the module with a dedicated message and
-  exit 65 (`tests/aot/thread_requires_vm.oskl`). Test:
-  `tests/native_build_thread.oskl` (VM parity, including shared globals, a
-  worker-created array and a worker that starts a worker).
+  `Channel` is an explicit unsupported stub until 15.2c. Freestanding and WASM
+  keep rejecting the module with a dedicated message and exit 65
+  (`tests/aot/thread_requires_vm.oskl`). Test: `tests/native_build_thread.oskl`
+  (VM parity, including shared globals, a worker-created array and a worker
+  that starts a worker).
+- **15.2b (done) — hosted AOT `Mutex`.** `mutexCreate` claims a slot in a
+  64-entry handle table kept behind a hidden global and returns a 1-based `int`
+  id, like the VM's registry; `mutexLock`/`mutexUnlock` validate that id and then
+  take the host mutex, which lives in an arena record the slot points at. The
+  storage is a `pthread_mutex_t` on POSIX and an `SRWLOCK` on Windows, both
+  non-recursive like the VM's `std::mutex`. Test:
+  `tests/native_build_thread_mutex.oskl` (four workers over one critical
+  section, an exact total, VM parity).
 - **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
   `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
 
