@@ -445,6 +445,25 @@ struct AotRuntimeHandles {
   // `void oskel_build_args(long argc, char** argv, long slot)` builds the
   // `$args` array at entry from the vector the prelude handed `main`.
   CodeGen::Label buildArgs;        // void oskel_build_args(long argc, char** argv, long slot)
+  // The OS-thread builtins (PHASE 15.2a). `threadStart`/`threadJoin`/
+  // `threadIsAlive`/`threadYield`/`threadSleep`/`threadCurrentId` are emitted
+  // only for a hosted image; a freestanding or WASM build still rejects the
+  // module. `Mutex` and `Channel` are seeded as explicit unsupported stubs
+  // until PHASE 15.2b/15.2c, so `import std.thread` builds for the base API
+  // without pretending the synchronization surface exists.
+  CodeGen::Label threadStartBuiltin;
+  CodeGen::Label threadJoinBuiltin;
+  CodeGen::Label threadIsAliveBuiltin;
+  CodeGen::Label threadYieldBuiltin;
+  CodeGen::Label threadSleepBuiltin;
+  CodeGen::Label threadCurrentIdBuiltin;
+  CodeGen::Label mutexCreateBuiltin;
+  CodeGen::Label mutexLockBuiltin;
+  CodeGen::Label mutexUnlockBuiltin;
+  CodeGen::Label channelCreateBuiltin;
+  CodeGen::Label channelSendBuiltin;
+  CodeGen::Label channelReceiveBuiltin;
+  CodeGen::Label channelCloseBuiltin;
 };
 
 template <std::size_t... I>
@@ -729,6 +748,9 @@ struct AotRuntimeExtras {
   // The hidden global the lowering publishes the current source line into, or
   // -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
+  // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
+  // one of the thread builtins sets it, so an unrelated image keeps its bytes.
+  bool threads = false;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,

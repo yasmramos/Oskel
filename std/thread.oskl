@@ -19,8 +19,11 @@
 // join. An unsynchronized write to the same array, map or global from two
 // workers is a data race and remains a program error.
 //
-// The AOT backend has no thread runtime yet: `oskel build` rejects this module
-// with a dedicated message (PHASE 15.2).
+// The hosted AOT backend has the thread base (PHASE 15.2a): `start`,
+// `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` work on a
+// real OS thread. `Mutex` and `Channel` are PHASE 15.2b/15.2c work; the module
+// builds, but calling one reports the phase. A freestanding or WASM image
+// rejects the module with a dedicated message.
 
 // Capture the host bindings when the module loads. A program-level global with
 // one of these names would otherwise shadow the builtin inside the module,

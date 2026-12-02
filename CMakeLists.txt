@@ -1076,9 +1076,9 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
-  # `std.thread` is backed by the development VM's OS-thread runtime; the AOT
-  # backend has no thread entry yet, so a used thread builtin must fail with a
-  # dedicated message and exit 65, never emit a half-working image (PHASE 15.2).
+  # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
+  # image still has no host, so a used thread builtin must fail with a dedicated
+  # message and exit 65, never emit a half-working image.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME oskel.build_thread_requires_vm
@@ -1086,8 +1086,21 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_thread_requires_vm"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
-        "-DEXPECTED_MESSAGE=std[.]thread requires the development VM"
+        "-DEXPECTED_MESSAGE=std[.]thread requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # The hosted base surface: start/startWith/join/isAlive/currentId/pause/yield
+  # must match the VM byte for byte, including a worker that starts a worker.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_thread
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_thread"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_thread PROPERTIES TIMEOUT 60)
   endif()
 
   # --- `oskel build`: compile to a native binary and run it (PHASE 7d/7e) ---
