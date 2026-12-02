@@ -1427,6 +1427,8 @@ class TextField extends Component {
   selectionX: int = 0;
   selectionW: int = 0;
   selectionColor: int = 0xFFDBEAFE;
+  dragging: bool = false;
+  charX: array;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
@@ -1434,6 +1436,7 @@ class TextField extends Component {
     self.onChange = onChange;
     self.caret = len(value);
     self.anchor = self.caret;
+    self.charX = [];
   }
 
   fn withSubmit(callback: function) {
@@ -1458,17 +1461,21 @@ class TextField extends Component {
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
-    self.caretX = x + self.padding + measure(self.value[0:self.caret], self.size);
+    self.charX = [];
+    var i = 0;
+    while (i <= len(self.value)) {
+      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
+      i = i + 1;
+    }
+    self.caretX = self.charX[self.caret];
     let maxX = x + w - self.padding;
     if (self.caretX > maxX) {
       self.caretX = maxX;
     }
     self.selectionW = 0;
     if (self.hasSelection()) {
-      var left = x + self.padding +
-                 measure(self.value[0:self.selectionStart()], self.size);
-      var right = x + self.padding +
-                  measure(self.value[0:self.selectionEnd()], self.size);
+      var left = self.charX[self.selectionStart()];
+      var right = self.charX[self.selectionEnd()];
       let minX = x + self.padding;
       if (left < minX) {
         left = minX;
@@ -1516,6 +1523,80 @@ class TextField extends Component {
   // space. Return is routed through `submit`.
   fn activate(): bool {
     return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    let over = self.contains(x, y);
+    var changed = false;
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    if (!over) {
+      if (self.dragging) {
+        self.dragging = false;
+        changed = true;
+      }
+      return changed;
+    }
+    self.dragging = true;
+    if (self.caretTo(self._indexAt(x))) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
+      return false;
+    }
+    return self.selectTo(self._indexAt(x));
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The character boundary nearest to `x`, clamped to the field's text area.
+  fn _indexAt(x: int): int {
+    if (len(self.charX) == 0) {
+      return self.caret;
+    }
+    let left = self.x + self.padding;
+    let right = self.x + self.w - self.padding;
+    if (x <= left) {
+      return 0;
+    }
+    if (x >= right) {
+      return len(self.value);
+    }
+    var best = 0;
+    var bestDistance = self.charX[0] - x;
+    if (bestDistance < 0) {
+      bestDistance = -bestDistance;
+    }
+    var i = 1;
+    while (i < len(self.charX)) {
+      var distance = self.charX[i] - x;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return best;
   }
 
   fn selectionStart(): int {
@@ -1830,9 +1911,9 @@ fn _scrollHit(node, x, y) {
   return nil;
 }
 
-// The `Scroll` or `Slider` whose drag is active, or nil. A drag continues
-// after the pointer leaves the widget, so this walks the whole tree instead of
-// asking the hit test.
+// The `Scroll`, `Slider` or `TextField` whose drag is active, or nil. A drag
+// continues after the pointer leaves the widget, so this walks the whole tree
+// instead of asking the hit test.
 fn _draggingControl(node) {
   let kind = type(node);
   if (kind == "Scroll") {
@@ -1841,7 +1922,7 @@ fn _draggingControl(node) {
     }
     return _draggingControl(node.child);
   }
-  if (kind == "Slider") {
+  if (kind == "Slider" || kind == "TextField") {
     if (node.dragging) {
       return node;
     }
