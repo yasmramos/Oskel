@@ -2606,9 +2606,13 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`, `LC_DYSYMTAB`
   and `LC_DYLD_INFO_ONLY`; a call import becomes a `__stubs` entry and a
   non-lazy `__got` bind, and `__const` is carried through. The slice takes one
-  object and supports external calls; a data import is rejected, and the `-r`
-  Mach-O link, the ad-hoc code signature and ARM64 are later. The container is
-  pinned by `link_macho_test` on every host; `oskel.build_hosted_own_macos`
+  object and supports external calls; a data import is covered
+  (`testDataImport`), `-r` combines the objects (`linkRelocatableMachO`), the
+  ad-hoc signature is emitted by `native/codesign.h` (PHASE 10.3d.3), and the
+  executable carries `LC_FUNCTION_STARTS` rebuilt from the local `__text`
+  `N_SECT` symbols (`oskel_fnN`) with matching `LC_DYSYMTAB` ranges. ARM64 is
+  the remaining. The container is pinned by `link_macho_test` on every host;
+  `oskel.build_hosted_own_macos`
   runs on `macos-15-intel` (x86-64) and only checks the `file` type on the arm64
   runner.
 - **The bind stream is dyld opcodes, not a byte blob.** `LC_DYLD_INFO_ONLY`'s

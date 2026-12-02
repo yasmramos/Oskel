@@ -23,6 +23,15 @@ may change between minor versions.
   `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
+- **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
+  lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
+  object, `-r` keeps the locals ahead of the extdefs, and the executable
+  rebuilds the ULEB128 start table and the `LC_DYSYMTAB` local/extdef/undef
+  ranges from them. The table cannot live in the object: its `__text` `addr` is
+  0, so the first function's delta would be 0, which is the terminator.
+  `link_macho_test`'s `testFunctionStarts` decodes the table and checks the
+  `LC_DYSYMTAB` shift; `oskelld` end to end emits three starts for a
+  one-function program (the chunk, the function and the `main` wrapper).
 - **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
   integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
   Python, Node and Lua, so the suite measures the cost of the loop itself
