@@ -4112,4 +4112,16 @@ if(BUILD_TESTING)
   set_tests_properties(oskel.11_cycles oskel.47_deep_container_teardown
     PROPERTIES LABELS "gc-stress-slow")
 
+  # The AOT parity run of the same two fixtures is quadratic for the same
+  # reason: `build_binary.cmake` executes the script in the VM first, to capture
+  # the output the native image must reproduce. Only the VM variants carried the
+  # label, so the stress job timed out on the `47` build at 1500 s. They exist
+  # only where the AOT backend does, hence the guard.
+  foreach(gc_stress_slow_fixture IN ITEMS 11_cycles 47_deep_container_teardown)
+    if(TEST "oskel.build_binary_${gc_stress_slow_fixture}")
+      set_tests_properties("oskel.build_binary_${gc_stress_slow_fixture}"
+        PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
+
 endif()
