@@ -988,8 +988,9 @@ corpus are clean.
   `tests/build_hosted_own_multi.cmake` compare all three images byte for byte
   against the VM.
 - `--emit-object` writes the ET_REL `oskelld` consumes and requires
-  `--mode hosted`. `--linker own` is opt-in and `x86_64-linux-sysv` only;
-  `host` stays the default. `-L`/`--link-lib` are hosted concepts too.
+  `--mode hosted`. `--linker own` is opt-in on `x86_64-linux-sysv`,
+  `x86_64-windows-win64` and `x86_64-macos-sysv`; `host` stays the default.
+  `-L`/`--link-lib` are hosted concepts too.
 - The output is a non-PIE `ET_EXEC` at `0x400000`: four `PT_LOAD` segments,
   `PT_INTERP` `/lib64/ld-linux-x86-64.so.2`, SysV `.hash`, `.dynsym`/`.dynstr`,
   a standard PLT, `.got.plt`, `.dynamic`, and a linker-provided 34-byte
@@ -1049,6 +1050,12 @@ corpus are clean.
   base; the field value is the addend. Aux symbol records are skipped, but
   their raw indices stay in `symbolByRawIndex` so a relocation can never name
   an aux record.
+- `dllForImport` maps an unresolved COFF symbol to `kernel32.dll`,
+  `ucrtbase.dll`, `msvcrt.dll` or `libcmt`'s companions; an unknown name fails
+  with "has no known import DLL". The callback thunk reaches `VirtualAlloc`,
+  `VirtualProtect`, `FlushInstructionCache` and `GetCurrentProcess`, so a new
+  runtime external must be added to that table in the same change or
+  `--linker own` breaks only on Windows.
 - Supported COFF relocations: `REL32` (and `REL32_1..5`), `ADDR64`, `ADDR32`,
   `ADDR32NB`. `REL32` is `S + A - (P + 4 + n)`; the absolute forms are `S + A`;
   `ADDR32NB` is the RVA. A defined symbol resolves through the object's local
