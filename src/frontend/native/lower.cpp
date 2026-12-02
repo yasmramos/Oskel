@@ -617,15 +617,18 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         AotStructLayout entry;
         entry.layout = layout;
         entry.bufOffset = nextStructBuf;
-        nextStructBuf += std::max<std::int64_t>(
-            16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+        nextStructBuf +=
+            std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
         for (std::size_t f = 0; f < layout.fields.size(); ++f) {
           entry.fieldNameLabels.push_back(cg.newLabel());
         }
         int needGpr = 0;
         int needSse = 0;
         for (int e = 0; e < layout.eightbyteCount; ++e) {
-          if (layout.eightbyte[e] == 'S') ++needSse; else ++needGpr;
+          if (layout.eightbyte[e] == 'S')
+            ++needSse;
+          else
+            ++needGpr;
         }
         if (layout.isMemory || gpr + needGpr > 6 || sse + needSse > 8) {
           AotCallbackParam param;
@@ -714,9 +717,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         const AotCallbackParam& a = callbacks[i].params[k];
         const AotCallbackParam& b = signature.params[k];
         if (a.cls != b.cls || a.type != b.type || a.argIndex != b.argIndex ||
-            a.eightbyte != b.eightbyte || a.structIndex != b.structIndex ||
-            a.memory != b.memory || a.gpr != b.gpr || a.sse != b.sse ||
-            a.stackOffset != b.stackOffset) {
+            a.eightbyte != b.eightbyte || a.structIndex != b.structIndex || a.memory != b.memory ||
+            a.gpr != b.gpr || a.sse != b.sse || a.stackOffset != b.stackOffset) {
           same = false;
           break;
         }
