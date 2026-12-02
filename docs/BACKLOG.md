@@ -295,8 +295,8 @@ a section is a closed item.
     `.tls` input's initial data plus `_tls_used` drive the TLS directory (index
     9), so an MSVC C object links, and the `.CRT$XL*` callback sections are
     concatenated in name order between `__xl_a` and `__xl_z`. The AOT image
-    emits a `.pdata`/`.xdata` for the lowered chunk functions; the runtime
-    helpers and the `main` wrapper are a follow-up. The macOS own linker
+    emits a `.pdata`/`.xdata` for the lowered chunk functions and the `main`
+    wrapper; the runtime helpers are a follow-up. The macOS own linker
     (PHASE 10.3d) closes a hosted `MH_OBJECT` into a non-PIE `MH_EXECUTE` with
     libSystem imports, and `-r` combines Mach-O objects into a new `MH_OBJECT`;
     the `LC_DYLD_INFO_ONLY` bind stream used `0x32` for

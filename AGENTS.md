@@ -1025,8 +1025,9 @@ corpus are clean.
   `LoweredChunk::functions` records each lowered function's `.text` range,
   frame size and prologue size, and `buildStaticPe` writes the
   `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
-  the optional header's exception directory (index 3) at it. The runtime
-  helpers and the `main` wrapper are not recorded yet.
+  the optional header's exception directory (index 3) at it. The `main`
+  wrapper is recorded too (its prologue has no `sub rsp`); the runtime helpers
+  are not yet.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
