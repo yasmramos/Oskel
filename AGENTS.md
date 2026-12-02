@@ -82,7 +82,10 @@ it as a caveat:
   never-assigned global, which `oskel build` refuses) fails the suite. It does
   not *run* the images -- several examples are interactive -- so the VM output is
   the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
-  terminal through `extern "C"`, so it is a hosted-only program.
+  terminal through `extern "C"`, so it is a hosted-only program. On Windows the
+  guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
+  command line, PHASE 10.3b) instead of skipping it, and fails once the argument
+  vector lands, so the exception cannot outlive the gap.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is

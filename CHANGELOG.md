@@ -466,6 +466,10 @@ may change between minor versions.
   demonstrate -- a genuine `a -> b -> a` cycle for the collector. The new
   `oskel.build_examples` test builds every example for the native target, so an
   example the AOT backend cannot compile fails the suite instead of shipping.
+  Where a target genuinely cannot build one -- the freestanding Windows image
+  has no command line, so `args()` is refused there (PHASE 10.3b) -- the guard
+  pins that refusal, message and exit code included, instead of skipping the
+  example, and fails once the gap closes.
 
 - **The `tui_editor` example no longer calls the language Jolt.** Two comments
   in `examples/tui_editor.oskl` still used the old name, so a reader of the
