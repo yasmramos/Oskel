@@ -1148,7 +1148,11 @@ corpus are clean.
   stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
   `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
   the emitter needs them. `link_macho_arm64_test` pins the image structure; it
-  is not executed because there is no arm64 code emitter yet.
+  is not executed because there is no arm64 code emitter yet. The lowering
+  starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
+  record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
+  `MH_OBJECT` and a structural `MH_EXECUTE`. The CLI still rejects the target;
+  the opcode lowering is the next piece.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
