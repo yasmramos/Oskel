@@ -631,7 +631,7 @@ assertEq(pickCount, 7);
 assertEq(ui.homeFocused(listRoot), false);
 
 let paged = ui.List(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0,
-                    (index) => nil);
+                    (index: any) => nil);
 let pagedRoot = ui.Window("Paged list", 160, 120, paged);
 ui.layout(pagedRoot, 160, 120);
 assertEq(type(ui.focusNext(pagedRoot)), "List");
