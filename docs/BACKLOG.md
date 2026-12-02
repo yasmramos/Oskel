@@ -1170,3 +1170,4 @@ git history. Item numbers are stable and never reused.
   `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
   messages and the import that works. `installModuleProbes` installs the probes
   and their failure log in one call. (closed).
+- #30 — `oskelp metadata` landed: a stable JSON view of the workspace root, target directory, packages, `bin`/`test`/`bench` targets and resolved graph. `--no-deps` reads only manifests, `--package` narrows to one member and its closure, `--format-version` accepts `1`, and the full form refreshes `oskel.lock` without materialising `.oskel/deps`. (closed).
