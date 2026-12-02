@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 1: `pcall` turns a runtime error into a value.
 //
 // `pcall(fn, args...)` calls `fn` and returns a map `{ok, value, error}`:
@@ -14,7 +13,7 @@ assertEq(ok.value, 42);
 assertEq(ok.error, nil);
 
 // Arguments are forwarded to the callee.
-let add = (a, b) => a + b;
+let add = (a: any, b: any) => a + b;
 assertEq(pcall(add, 2, 3).value, 5);
 
 // A function that returns nil is still a success.
@@ -53,7 +52,7 @@ assertEq(sum, 4950);
 
 // A caught error inside a callback does not corrupt the container.
 let numbers = [1, 2, 3];
-let mapped = pcall(() => numbers.map(x => x / 0));
+let mapped = pcall(() => numbers.map(x: any => x / 0));
 assertEq(mapped.ok, false);
 assertEq(numbers.length, 3);
 assertEq(numbers[0], 1);
@@ -67,7 +66,7 @@ assertEq(nested.value.ok, false);
 assertEq(nested.value.error.message, "division by zero");
 
 // An error raised deep in the call stack unwinds and is caught at the top.
-fn deep(n) {
+fn deep(n: int): int {
   if (n == 0) {
     return 1 / 0;
   }

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // `import modules.util;` binds the short name `util`; a second qualified import
 // with the same last segment must be rejected instead of silently replacing it.

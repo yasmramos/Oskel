@@ -277,17 +277,13 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<
         }
       }
     }
-    code(static_cast<std::uint8_t>(fn.root ? 9 : 4), 3, 0);  // mov rbp, rsp
-    if (fn.root) {
-      code(6, 0, 15);
-      code(5, 0, 14);
-      code(4, 0, 13);
-      code(3, 0, 12);
-      code(2, 0, 3);
-      code(1, 0, 5);
-    } else {
-      code(1, 0, 5);
+    // The codes follow the prologue in reverse: the pushes after `mov rbp, rsp`
+    // (last push first), then the `mov` itself, then the `push rbp` it saved.
+    for (std::size_t i = fn.pushed.size(); i-- > 0;) {
+      code(fn.pushOffsets[i], 0, fn.pushed[i]);
     }
+    code(static_cast<std::uint8_t>(fn.root ? 9 : 4), 3, 0);  // mov rbp, rsp
+    code(1, 0, 5);  // push rbp
     xdata.push_back(1);  // version 1, flags 0
     xdata.push_back(fn.prologueSize);
     xdata.push_back(static_cast<std::uint8_t>(codes.size() / 2));

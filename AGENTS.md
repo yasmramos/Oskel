@@ -144,6 +144,15 @@ it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- Every `tests/*.oskl` script the AOT backend can compile belongs to
+  `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
+  `tests/build_binary.cmake` for each one (build with `oskel build`, run both
+  engines, compare stdout and exit code). A new fixture that is not on that list
+  is invisible to the backend: a sweep of the unregistered scripts found three
+  divergences (`44_range_length`, `58_classes`, `61_class_field_typo`) that the
+  suite was green on. The scripts that stay off it are named with their reason
+  in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
+  of dropping a fixture silently.
 - The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
   shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
@@ -1017,8 +1026,14 @@ corpus are clean.
   frame size and prologue size, and `buildStaticPe` writes the
   `RUNTIME_FUNCTION` array and the `UNWIND_INFO`s into a `.rdata` and points
   the optional header's exception directory (index 3) at it. The `main`
-  wrapper is recorded too (its prologue has no `sub rsp`); the runtime helpers
-  are not yet.
+  wrapper is recorded too (its prologue has no `sub rsp`), and so is every
+  runtime helper that uses the shared `prologue`/`epilogue`: the epilogue
+  decodes `push rbp; mov rbp, rsp[, push ...][, sub rsp, N]` and records the
+  frame and the saved registers. The `UNWIND_INFO` codes are emitted in reverse
+  prologue order (the allocation, the pushes last-first, the `mov`, the
+  `push rbp`); a helper with a different prologue is left out rather than
+  described wrongly, and a `push` that happens after the `sub` (mid-body) is
+  not part of the prologue.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`,
