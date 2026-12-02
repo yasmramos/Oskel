@@ -512,8 +512,19 @@ a section is a closed item.
     an `any` invalidates falls back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
-    PHASE 14.2 landed the first consumer and the verification together, for one
-    shape: a canonical integer loop. A forward dataflow over the proto proves
+    PHASE 14.2 landed the consumer, the verification and the register
+    allocation together, for one shape: a canonical integer loop. Every local
+    and every live temporary of the body lives in a physical register, a
+    constant the body defines is folded into its use, and a comparison that
+    only feeds the next branch is one `cmp; jcc`. `arith` goes from 173.8 ms to
+    14 ms -- the VM's JIT is 16 ms, and C is 8 ms when the bound keeps the
+    compiler from folding the loop away (`arith.c` at `-O2` prints the constant
+    and measures 2 ms). The gap that is left is the copies the compiler's
+    register reuse forces: it writes `R0` from two different locals in the same
+    body, so sharing a local's register needs liveness and renaming, not a
+    per-slot alias. That is the next step, together with the parameter prologue.
+
+    What the earlier per-local promotion measured, kept for the record: A forward dataflow over the proto proves
     each local is `int` on entry to every instruction of the body -- per program
     point, so a slot reused by sibling scopes needs no `slot -> type` table --
     and the backend keeps the payload in `rbx`/`r12` for the body, publishing it

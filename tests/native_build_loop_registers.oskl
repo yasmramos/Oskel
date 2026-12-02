@@ -67,8 +67,35 @@ fn nested(n: int): int {
   return s;
 }
 
+// An `if` inside the body: two comparisons, one of them jumping forward past
+// the assignment.
+fn inner(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    if (i < 3) { s = s + i; }
+    i = i + 1;
+  }
+  return s;
+}
+
+// Two accumulators, so the body needs more than one live register.
+fn two(n: int): int {
+  var a = 0;
+  var b = 0;
+  var i = 0;
+  while (i < n) {
+    a = a + i;
+    b = b + a;
+    i = i + 1;
+  }
+  return a * 100 + b;
+}
+
 print("plain", plain(1000));
 print("mixed", mixed(1000));
 print("captured", captured(1000));
 print("breaking", breaking(1000));
 print("nested", nested(10));
+print("inner", inner(1000));
+print("two", two(1000));
