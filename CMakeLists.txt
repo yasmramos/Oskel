@@ -674,6 +674,10 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(bytecode_io_test)
   oskel_add_cpp_test(freestanding_test)
   oskel_add_cpp_test(bare_metal_test)
+  # The boot cases finish in 6-11 s on every runner. A hung emulator used to
+  # burn the 1500 s default and turn one QEMU regression into a 25-minute job,
+  # so the test carries its own ceiling.
+  set_tests_properties(bare_metal_test PROPERTIES TIMEOUT 300)
 
   # `lookupSymbol` must find a DLL loaded after startup on Windows and a symbol
   # the executable itself defines on POSIX. The Windows path loads the DLL CMake
