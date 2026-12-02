@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`input()` and `args()` in the WebAssembly backend.** The module imports
+  `oskel.input(promptPtr, promptLen)`, `oskel.argc()` and `oskel.arg(index)`, so
+  a program compiled with `oskel build --target wasm32-freestanding-wasm` reads
+  stdin and its argument vector like the VM. The portable JavaScript host
+  allocates the returned strings through `__oskel_alloc`, the Node CLI feeds
+  the same arguments and stdin to both engines, and the WASI adapter reads
+  lines with `fd_read`. End of input is `nil`, an empty line is `""`. Covered
+  by `tests/native_build_wasm_input.oskl` and
+  `tests/native_build_wasm_args.oskl` on the Node and WASI hosts.
+
 - **`std.ui.Menu`.** A vertical action menu built on the shared `Component`
   base. `Menu(items, onSelect)` highlights the hovered row and moves the
   highlight with the arrow keys while focused; a click, Return or Space runs
