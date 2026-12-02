@@ -1143,9 +1143,10 @@ corpus are clean.
   and `typeName`, not stored as fixed sentences: a math argument of the wrong
   type names the builtin and the actual type, an array index error carries the
   index and length, and an unknown class field carries the class and field
-  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
-  Node and WASI hosts. Do not replace one with a static blob; the shorter
-  sentence is exactly the divergence that fixture catches.
+  names. A pointer builtin's type error carries the actual type, and its arity
+  error carries the count the program passed. `tests/native_build_wasm_errors.oskl`
+  pins every family on the Node and WASI hosts. Do not replace one with a static
+  blob; the shorter sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
@@ -1213,9 +1214,12 @@ corpus are clean.
   inspect the kind and report `cstring` for a CString handle, not `ptr`; `str`
   renders a `cstring` as its text and every other handle as `<ptr>`, and `repr`
   quotes the text but not `<ptr>`. `free` only sets `released`, because the
-  arena never reclaims, and every read checks it first. The error paths use the
-  AOT prefixes; the WASM fixture covers the happy paths because `pcall` is
-  VM-only. **`emitBuiltin`'s `index` is the function index.** A branch that
+  arena never reclaims, and every read checks it first. The error paths match
+  the VM's `want*` wording: `cstring() expects a string argument, got 'int'`,
+  an arity error includes `, got N`, and every reader rejects a freed handle.
+  `tests/native_build_wasm_pointers.oskl` covers the happy paths and
+  `tests/native_build_wasm_errors.oskl` pins the errors on Node and WASI.
+  **`emitBuiltin`'s `index` is the function index.** A branch that
   declares a local named `index` (the byte offset) shadows it, so `return
   index` returns the WASM local number: `loadByte`/`storeByte` shipped that way
   and their table slots pointed at function 5, which trapped on first use. Name

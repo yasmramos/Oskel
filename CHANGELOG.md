@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Pointer builtin errors in the WebAssembly backend (PHASE 9.11).** The
+  pointer builtins now report the VM's `want*` wording instead of a fixed
+  sentence: a wrong type carries the actual type (`cstring() expects a string
+  argument, got 'int'`, and the same shape for `buffer`, `cstr`, `byteLen`,
+  `loadByte`, `storeByte`, `intToPtr`, `ptrToInt` and `free`), and an arity
+  error carries the argument count the program passed (`storeByte() expects 3
+  arguments, got 2`). The bounds and freed-handle messages keep their VM
+  values. `tests/native_build_wasm_errors.oskl` pins every family on the Node
+  and WASI hosts.
 - **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
   errors `pcall` makes observable now carry the same detail as the VM: a math
   argument of the wrong type reports `sin() expects a number argument, got

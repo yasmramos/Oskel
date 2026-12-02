@@ -246,8 +246,12 @@ a section is a closed item.
       class field reports `class '<Type>' has no field '<name>'`. The messages
       are built at run time from `concat`, `fmtInt` and `typeName`, and
       `tests/native_build_wasm_errors.oskl` pins them on the Node and WASI
-      hosts. A message that still uses a fixed sentence is the remaining
-      per-message parity gap.
+      hosts. The pointer builtins are pinned there too (PHASE 9.11): a wrong
+      type reports `<fn>() expects <what>, got '<type>'`, an arity error
+      carries the actual count, and a released handle is rejected by every
+      reader. A message that still uses a fixed sentence is the remaining
+      per-message parity gap; the generic `sBadArity` sentence used by the
+      non-pointer builtins and the method helpers is the largest one left.
     - The pointer builtins (`cstring`, `buffer`, `cstr`, `byteLen`, `loadByte`,
       `storeByte`, `intToPtr`, `ptrToInt`, `free`) are bound since PHASE 9.6.
       A handle is the `AotPtr` layout in linear memory
@@ -255,8 +259,9 @@ a section is a closed item.
       CString handle, `str`/`repr` render a `cstring` as its text (quoted for
       `repr`) and every other handle as `<ptr>`, and `free` marks the handle
       released without reclaiming the arena. `tests/native_build_wasm_pointers.oskl`
-      covers the happy paths; the error paths stay in the AOT fixture until
-      their per-message parity is pinned. A `buffer` size is bounded by the 32-bit address
+      covers the happy paths; the error paths are pinned by
+      `tests/native_build_wasm_errors.oskl` on the Node and WASI hosts. A
+      `buffer` size is bounded by the 32-bit address
       space: a larger request fails with `buffer() size is too large`, and
       `alloc` reports `out of memory` on a wrapped cursor or a failed
       `memory.grow`. The VM has no such cap, so it is a WASM-only bound.

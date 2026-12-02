@@ -2439,8 +2439,9 @@ the same way; a range's `.length` saturates at INT64_MAX. Pointer handles
 handle and `ptr` otherwise, `str`/`repr` render a `cstring` as its text and
 every other handle as `<ptr>`, and `free` only marks the handle released
 because the arena never reclaims. `tests/native_build_wasm_pointers.oskl`
-covers the happy paths; the error paths stay in the AOT fixture because
-`pcall` is VM-only. The standard-library modules stay on the portable
+covers the happy paths; the error paths are pinned by
+`tests/native_build_wasm_errors.oskl` on the Node and WASI hosts. The
+standard-library modules stay on the portable
 primitive surface: `std/json`,
 `std/datetime`, `std/collections`, `std/path`, `std/csv`, `std/hash`,
 `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`, `std/terminal`
@@ -2482,8 +2483,12 @@ Still open, and each reported rather than mis-compiled:
   `array index <index> out of range (length <length>)`, and an unknown class
   field reports `class '<Type>' has no field '<name>'`.
   `tests/native_build_wasm_errors.oskl` pins the three families on the Node
-  and WASI hosts. A message that still uses a fixed sentence is the remaining
-  per-message parity gap.
+  and WASI hosts. The pointer builtins are pinned there too: a wrong type
+  reports `<fn>() expects <what>, got '<type>'`, an arity error carries the
+  actual count, and a released handle is rejected by every reader. A message
+  that still uses a fixed sentence is the remaining per-message parity gap; the
+  generic `sBadArity` sentence used by the non-pointer builtins and the method
+  helpers is the largest one left.
 - The file builtins still have no WASM body.
 - A builtin the backend does not bind is **seeded as a closure that raises a
   clear runtime error when called**, not left unseeded: a module that merely
