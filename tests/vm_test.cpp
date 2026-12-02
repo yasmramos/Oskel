@@ -2613,14 +2613,14 @@ void testExternRejectsLargeStructAtCompileTime() {
 #endif
 }
 
-void testExternRejectsNonScalarStructFieldAtCompileTime() {
+void testExternAcceptsNestedStructField() {
   TEST_SCOPE();
-  // A nested struct field cannot cross the boundary: it is not a scalar member.
-  const std::string message = compileErrorMessage(
+  // A struct field may itself be a struct: the layout is recursive and the
+  // leaves decide the eightbyte classes.
+  compileSource(
       "struct Inner { a: int; b: int; }\n"
       "struct Outer { p: Inner; q: int; }\n"
       "extern \"C\" { fn f(x: Outer): int; }\n");
-  assert(message.find("cross the C boundary") != std::string::npos);
 }
 
 void testExternRejectsNullAddress() {
@@ -2836,7 +2836,7 @@ int main() {
 #endif
   testExternValidatedAgainstDestinationAbi();
   testExternRejectsLargeStructAtCompileTime();
-  testExternRejectsNonScalarStructFieldAtCompileTime();
+  testExternAcceptsNestedStructField();
   testExternMissingSymbolIsAClearRuntimeError();
   testExternRejectsNullAddress();
   testExternRejectsUnsupportedSignatureAtCompileTime();

@@ -176,7 +176,12 @@ DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
   layout settles in one pass and no region is patched after hashing.
   `codesign --verify --strict` recomputes every page hash on macOS CI.
 - **`-r`**: `linkRelocatableMachO` combines objects into a new `MH_OBJECT`.
-- **ARM64** is the remaining slice; the executable is x86-64 only for now.
+- **ARM64** (PHASE 10.3f) has the container halves only: `buildRelocatableObject`
+  emits an `MH_OBJECT` with `CPU_TYPE_ARM64` and the four AArch64 relocation
+  shapes, and `linkMachOExecutable` emits an `MH_EXECUTE` with 12-byte
+  `adrp`/`ldr`/`br` stubs and `BRANCH26`/`UNSIGNED` relocations. There is no
+  arm64 code emitter yet, so no arm64 image is runnable; `PAGE21`/`PAGEOFF12`,
+  arm64 compact unwind and arm64 `-r` are rejected.
 
 ## Diagnostics and exit codes
 
@@ -192,13 +197,16 @@ lowering/link messages and never writes a mis-compiled binary.
   archives.
 - `link_macho_test` — Mach-O: load commands, container structure, bind stream,
   data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature.
+- `link_macho_arm64_test` — arm64 `MH_OBJECT`/`MH_EXECUTE` structure (header,
+  `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature); not executed.
 - `oskel.build_hosted_own`, `oskel.build_hosted_own_windows`,
   `oskel.build_hosted_own_macos` — end to end, compared with the VM. The macOS
   one runs the image on `macos-15-intel` and checks `otool -l`/`unwinddump`.
 
 ## Limitations
 
-- x86-64 only (the arm64 macOS slice is pending).
+- A runnable image is x86-64 only; the arm64 container is structural until the
+  arm64 emitter lands.
 - TLS and the C++ runtime are not supported on ELF; a symbol defined in an
   ignored section is reported by name.
 - The Mach-O executable link takes one object (use `-r` to combine several).

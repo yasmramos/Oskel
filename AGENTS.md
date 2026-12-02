@@ -767,9 +767,8 @@ it as a caveat:
   helper),
   `tests/native_build_extern_callback_{stored,exit,wx,many_args,returns,pool}.oskl`
   (`tests/hosted/*_helper.c`; stored, exit, pool and struct also compare the
-  VM) and
-  `tests/errors/callback_nested_struct_param.oskl` (a nested struct is still
-  rejected with the layout message).
+  VM) and `tests/native_build_extern_callback_nested_struct.oskl` (a nested
+  struct parameter and return, VM parity through the preloaded helper).
 - An `extern "C"` return class has a *box* per class, and adding one means
   adding its box: the thunk calls a helper that turns the raw register contents
   into an `AotValue`. `cstring` had one (`emitCStringBox`) and `ptr` did not, so
@@ -1144,7 +1143,12 @@ corpus are clean.
   `buildRelocatableObject(Target::macArm64(), ...)` emits `CPU_TYPE_ARM64` and
   the four AArch64 relocation shapes (`BRANCH26`, `PAGE21`, `PAGEOFF12`,
   `UNSIGNED`) through `ExternalRef::kind`; `arm64_object_test` pins them. An
-  arm64 object carries no `__compact_unwind` yet.
+  arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
+  `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
+  stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
+  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
+  the emitter needs them. `link_macho_arm64_test` pins the image structure; it
+  is not executed because there is no arm64 code emitter yet.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1931,7 +1935,8 @@ corpus are clean.
   A callback may take or return a struct by value now (PHASE 7f.13): the
   generated signature carries the struct name and its resolved fields, so the
   compiler validates the layout instead of the tool skipping the declaration.
-  A nested struct is still skipped, because the engine cannot lay it out.
+  A nested struct field is emitted too: the compiler lays out the recursive
+  shape, and every leaf must still be a scalar.
   Its stdout is byte for byte the same module as its `-o` file, so it is set to
   binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
   stdout would turn every `\n` into `\r\n` and the piped module would differ
