@@ -7,6 +7,9 @@
 import { WASI } from 'node:wasi';
 import { createOskelImports, ExitSignal, RuntimeErrorSignal } from './oskel_host.mjs';
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
 function readU64(view, address) {
   return view.getBigUint64(address, true);
 }
@@ -42,8 +45,41 @@ export async function instantiateWasiOskel(bytes, options = {}) {
     return readU64(new DataView(instance.exports.memory.buffer), out);
   };
 
+  // `input()` reads one line from WASI's stdin, one byte at a time, so a
+  // pipe that stays open does not block until end of input. `null` means EOF.
+  const readLine = options.readLine ?? ((prompt) => {
+    if (prompt) write(1, encoder.encode(prompt));
+    const buffer = instance.exports.__oskel_alloc(1);
+    const iovec = instance.exports.__oskel_alloc(16);
+    const nread = instance.exports.__oskel_alloc(4);
+    const bytes = [];
+    let sawAny = false;
+    for (;;) {
+      let view = new DataView(instance.exports.memory.buffer);
+      view.setUint32(iovec, buffer, true);
+      view.setUint32(iovec + 4, 1, true);
+      const errno = wasi.wasiImport.fd_read(0, iovec, 1, nread);
+      if (errno !== 0) throw new Error(`WASI fd_read failed with errno ${errno}`);
+      view = new DataView(instance.exports.memory.buffer);
+      const count = view.getUint32(nread, true);
+      if (count === 0) {
+        if (!sawAny) return null;
+        break;
+      }
+      sawAny = true;
+      const value = new Uint8Array(instance.exports.memory.buffer, buffer, 1)[0];
+      if (value === 10) break;
+      bytes.push(value);
+    }
+    let line = decoder.decode(Uint8Array.from(bytes));
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    return line;
+  });
+
   const host = createOskelImports({
     write,
+    args: options.args ?? [],
+    readLine,
     exit(code) {
       throw new ExitSignal(code);
     },

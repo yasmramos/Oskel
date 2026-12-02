@@ -197,14 +197,22 @@ a section is a closed item.
     `std::to_chars`. What is still open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
-      complement of `supportedBuiltins()`; `input`, `args`, `memSize` and the
-      file builtins are in that set today.
+      complement of `supportedBuiltins()`; `memSize` and the file builtins are
+      in that set today.
     - The transcendental builtins (`pow`, `sin`, `cos`, `tan`, `log`, `exp`)
       are host imports, because WebAssembly has no such instructions. The host
       supplies `Math.pow`/`Math.sin`/...; `tests/native_build_wasm_math_builtins.oskl`
       pins the values that are exactly representable and bounds the rest, because
       neither libm nor `Math` is correctly rounded and the two may differ in the
       last bit (the same "agrees to 1 ulp" contract as the AOT musl ports).
+    - `input` and `args` are host imports. `oskel.input(promptPtr, promptLen)`
+      writes the prompt and returns a string block (or 0 at end of input), and
+      `oskel.argc()`/`oskel.arg(index)` build the vector `args()` returns. The
+      portable host allocates each block through `__oskel_alloc`, the Node CLI
+      feeds the same vector and stdin to the VM and the module, and the WASI
+      adapter reads lines with `fd_read`. `tests/native_build_wasm_input.oskl`
+      and `tests/native_build_wasm_args.oskl` pin the empty, empty-line and
+      end-of-input cases.
     - `pcall` is a host trampoline. The builtin calls `oskel.pcall`, whose host
       invokes the exported `__oskel_invoke` inside a `try`; `oskel.fail` throws
       the runtime error to that host, which rebuilds it as an error value. The
