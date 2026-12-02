@@ -654,6 +654,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **The GC stress job timed out on an AOT parity fixture.** `build_binary.cmake`
+  runs the script in the VM first, to capture the output the native image must
+  reproduce, so `oskel.build_binary_11_cycles` and
+  `oskel.build_binary_47_deep_container_teardown` are as quadratic under
+  `OSKEL_GC_STRESS` as the VM tests the label was added for. Only the VM
+  variants carried `gc-stress-slow`, so the job ran the `47` build and stopped
+  at its 1500 s timeout; both build variants now carry the label too.
 - **The tree did not build with `OSKEL_WERROR=ON` after the unwind fields
   landed.** `FunctionUnwind` gained `pushed`/`pushOffsets`, but the three
   aggregate initializers in `lower.cpp` and the two link tests still supplied
