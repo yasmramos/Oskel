@@ -456,6 +456,11 @@ may change between minor versions.
 
 ### Fixed
 
+- **The `tui_editor` example no longer calls the language Jolt.** Two comments
+  in `examples/tui_editor.oskl` still used the old name, so a reader of the
+  example saw a language that does not exist; `grep -ri jolt` now finds nothing
+  in the tree.
+
 - **An unknown type name names the imports that should have provided it.** The
   parse-time annotation check runs before an `import` is resolved, so a type
   that a module was expected to declare was reported as
