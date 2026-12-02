@@ -582,6 +582,19 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
   const int gprLimit = win64 ? 4 : 6;
   const int sseLimit = win64 ? 4 : 8;
 
+  // One data-island label per field name, recursively, so a nested struct's
+  // marshalling reads its own keys exactly like a top-level one.
+  auto makeAotStruct = [&](auto&& self, const ffi::StructLayout& layout) -> AotStructLayout {
+    AotStructLayout entry;
+    entry.layout = layout;
+    entry.fieldNameLabels.reserve(layout.fields.size());
+    entry.nested.reserve(layout.nested.size());
+    for (std::size_t f = 0; f < layout.fields.size(); ++f) {
+      entry.fieldNameLabels.push_back(cg.newLabel());
+      entry.nested.push_back(self(self, layout.nested[f]));
+    }
+    return entry;
+  };
   // The C side of a callback: its scalar parameters classified by the System V
   // ABI, and its return class. The body is a shared machine-code function, so
   // two declarations of the same shape share one entry. A struct return is
@@ -600,9 +613,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       signature.returnMemory = win64 ? !ffi::win64StructInRegister(signature.returnStruct.layout)
                                      : signature.returnStruct.layout.isMemory;
       signature.returns = ffi::ReturnClass::Struct;
-      for (std::size_t f = 0; f < signature.returnStruct.layout.fields.size(); ++f) {
-        signature.returnStruct.fieldNameLabels.push_back(cg.newLabel());
-      }
+      signature.returnStruct = makeAotStruct(makeAotStruct, signature.returnStruct.layout);
     } else {
       signature.returnType = spec.callbackReturn;
       if (spec.callbackReturn.empty() || spec.callbackReturn == "void") {
@@ -639,14 +650,10 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
           throw LoweringError("lowering: " + reason);
         }
         const int index = static_cast<int>(signature.structs.size());
-        AotStructLayout entry;
-        entry.layout = layout;
+        AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
         entry.bufOffset = nextStructBuf;
         nextStructBuf +=
             std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
-        for (std::size_t f = 0; f < layout.fields.size(); ++f) {
-          entry.fieldNameLabels.push_back(cg.newLabel());
-        }
         if (win64) {
           AotCallbackParam param;
           param.cls = ffi::ParamClass::Int;
@@ -753,12 +760,17 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       }
       signature.params.push_back(std::move(param));
     }
-    auto sameStructLayout = [](const ffi::StructLayout& a, const ffi::StructLayout& b) {
-      if (a.size != b.size || a.fields.size() != b.fields.size()) return false;
+    auto sameStructLayout = [](auto&& self, const ffi::StructLayout& a,
+                               const ffi::StructLayout& b) -> bool {
+      if (a.size != b.size || a.fields.size() != b.fields.size() ||
+          a.nested.size() != b.nested.size()) {
+        return false;
+      }
       for (std::size_t k = 0; k < a.fields.size(); ++k) {
         if (a.fields[k].name != b.fields[k].name || a.fields[k].type != b.fields[k].type) {
           return false;
         }
+        if (!self(self, a.nested[k], b.nested[k])) return false;
       }
       return true;
     };
@@ -768,14 +780,14 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
       if (callbacks[i].returns != signature.returns) continue;
       if (callbacks[i].returnType != signature.returnType) continue;
       if (signature.returnsStruct &&
-          !sameStructLayout(callbacks[i].returnStruct.layout, signature.returnStruct.layout)) {
+          !sameStructLayout(sameStructLayout, callbacks[i].returnStruct.layout, signature.returnStruct.layout)) {
         continue;
       }
       if (callbacks[i].arity != signature.arity) continue;
       if (callbacks[i].structs.size() != signature.structs.size()) continue;
       bool same = true;
       for (std::size_t k = 0; k < signature.structs.size(); ++k) {
-        if (!sameStructLayout(callbacks[i].structs[k].layout, signature.structs[k].layout)) {
+        if (!sameStructLayout(sameStructLayout, callbacks[i].structs[k].layout, signature.structs[k].layout)) {
           same = false;
           break;
         }
@@ -870,11 +882,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
             break;
           }
           const int index = static_cast<int>(thunk.structs.size());
-          AotStructLayout entry;
-          entry.layout = layout;
-          for (std::size_t f = 0; f < layout.fields.size(); ++f) {
-            entry.fieldNameLabels.push_back(cg.newLabel());
-          }
+          AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
           if (win64) {
             // Microsoft x64: a 1/2/4/8-byte struct is one integer argument; a
             // larger one (16 bytes included) is a pointer to a caller-owned
@@ -994,11 +1002,7 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
           continue;
         }
         const int index = static_cast<int>(thunk.structs.size());
-        AotStructLayout entry;
-        entry.layout = layout;
-        for (std::size_t f = 0; f < layout.fields.size(); ++f) {
-          entry.fieldNameLabels.push_back(cg.newLabel());
-        }
+        AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
         thunk.structs.push_back(std::move(entry));
         thunk.returnStructIndex = index;
         thunk.returns = ffi::ReturnClass::Struct;

@@ -38,8 +38,8 @@ if(NOT bindgen_stdout STREQUAL "")
     "bindgen wrote to stdout despite -o\n--- stdout ---\n${bindgen_stdout}")
 endif()
 # The fixture declares structs and enum members, and reports the shapes it
-# cannot express (a union, an array field, a nested struct, a bitfield, a
-# returned callback) plus one commented variadic. The summary has to mention
+# cannot express (a union, an array field, a bitfield, a returned callback)
+# plus one commented variadic. The summary has to mention
 # every group, or a regression in one of them would go unnoticed.
 if(NOT bindgen_stderr MATCHES "skipped" OR NOT bindgen_stderr MATCHES "commented out"
    OR NOT bindgen_stderr MATCHES "struct\\(s\\)" OR NOT bindgen_stderr MATCHES "enum constant\\(s\\)"
@@ -155,9 +155,16 @@ endif()
 # A body the Oskel `struct` cannot lay out is reported, never declared with a
 # wrong layout: the declaration, not the `// skipped:` comment that names it.
 if(generated_text MATCHES "\nstruct Value \\{" OR generated_text MATCHES "\nstruct Named \\{"
-   OR generated_text MATCHES "\nstruct Nested \\{" OR generated_text MATCHES "\nstruct Bits \\{")
+   OR generated_text MATCHES "\nstruct Bits \\{")
   message(FATAL_ERROR
     "the generated module declares a struct whose layout cannot be expressed:\n${generated_text}")
+endif()
+if(NOT generated_text MATCHES "struct Nested \\{")
+  message(FATAL_ERROR "the generated module does not declare struct Nested:\n${generated_text}")
+endif()
+if(NOT generated_text MATCHES "fn get_nested\\(\\): Nested;")
+  message(FATAL_ERROR
+    "a nested struct return was not emitted with its struct name:\n${generated_text}")
 endif()
 
 # --- 4. Usage errors use the toolchain's exit codes ---

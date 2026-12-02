@@ -198,11 +198,13 @@ inline constexpr AbiCapabilities capabilitiesForAbi(FfiAbi abi) {
 }
 
 // One field of a struct crossing the C boundary. `type` is an FFI scalar type
-// name (the same vocabulary as a parameter annotation); a nested struct is not
-// a scalar and is rejected by `buildStructLayout`.
+// name (the same vocabulary as a parameter annotation) or the name of a struct
+// field. A nested struct carries its resolved shape in `fields`; the name in
+// `type` stays for diagnostics and for the Oskel declaration the compiler emits.
 struct FfiField {
   std::string name;
   std::string type;
+  std::vector<FfiField> fields;  // non-empty when the field is a struct
 };
 
 // The C memory layout of a small struct, computed from its field declarations.
@@ -214,6 +216,9 @@ struct StructLayout {
   std::vector<std::size_t> offsets;  // byte offset of each field
   std::vector<std::size_t> sizes;    // byte size of each field
   std::vector<ParamClass> classes;   // register class of each field
+  // One entry per field; `fields` is empty for a scalar and the child layout
+  // otherwise. The child offsets are relative to the parent field's offset.
+  std::vector<StructLayout> nested;
   std::size_t size = 0;              // total size, padded to `alignment`
   std::size_t alignment = 1;
   // System V classification: at most two eightbytes, each `'I'` (INTEGER, a
@@ -290,22 +295,55 @@ inline bool scalarFieldLayout(const std::string& typeName, std::size_t& size,
   return false;
 }
 
+// Marks every eightbyte of a laid-out struct that contains an integer or
+// pointer leaf. `base` shifts the layout into its parent's byte range. A nested
+// struct contributes its leaves, not its whole span: a struct of `{ int, double }`
+// is IS, and an outer field wrapping it keeps that split.
+inline void markIntegerEightbytes(const StructLayout& layout, std::size_t base,
+                                  bool anyInteger[2]) {
+  for (std::size_t k = 0; k < layout.fields.size(); ++k) {
+    const std::size_t fieldBase = base + layout.offsets[k];
+    if (!layout.nested[k].fields.empty()) {
+      markIntegerEightbytes(layout.nested[k], fieldBase, anyInteger);
+      continue;
+    }
+    if (layout.classes[k] == ParamClass::Float || layout.classes[k] == ParamClass::Double) {
+      continue;
+    }
+    for (std::size_t b = fieldBase; b < fieldBase + layout.sizes[k]; ++b) {
+      anyInteger[b / 8] = true;
+    }
+  }
+}
+
 // Computes the C layout of a struct from its fields, following the natural
-// alignment of each scalar member. On failure it fills `reason` and returns
-// false: a nested/unsupported field type or an empty struct. A struct larger
-// than 16 bytes succeeds with `out.isMemory` set (System V class MEMORY); the
-// caller decides whether the target can express it.
+// alignment of each member. A field whose `fields` is non-empty is a nested
+// struct and is laid out recursively; its alignment and size come from the
+// child, and its leaves participate in the parent's eightbyte classification.
+// On failure it fills `reason` and returns false: an unsupported field type, a
+// cycle, an empty struct, or nesting deeper than the marshalling can stage. A
+// struct larger than 16 bytes succeeds with `out.isMemory` set (System V class
+// MEMORY); the caller decides whether the target can express it.
 inline bool buildStructLayout(const std::vector<FfiField>& fields, StructLayout& out,
-                              std::string& reason) {
+                              std::string& reason, int depth = 0) {
   out = StructLayout{};
   out.fields = fields;
+  if (depth > 32) {
+    reason = "a struct nested more than 32 levels deep cannot cross the C boundary";
+    return false;
+  }
   std::size_t offset = 0;
   std::size_t maxAlignment = 1;
   for (const FfiField& field : fields) {
     std::size_t size = 0;
     std::size_t alignment = 1;
     ParamClass cls = ParamClass::Int;
-    if (!scalarFieldLayout(field.type, size, alignment, cls)) {
+    StructLayout child;
+    if (!field.fields.empty()) {
+      if (!buildStructLayout(field.fields, child, reason, depth + 1)) return false;
+      size = child.size;
+      alignment = child.alignment;
+    } else if (!scalarFieldLayout(field.type, size, alignment, cls)) {
       reason = "field '" + field.name + "' has type '" +
                (field.type.empty() ? "unannotated" : field.type) +
                "', which cannot cross the C boundary";
@@ -315,6 +353,7 @@ inline bool buildStructLayout(const std::vector<FfiField>& fields, StructLayout&
     out.offsets.push_back(offset);
     out.sizes.push_back(size);
     out.classes.push_back(cls);
+    out.nested.push_back(std::move(child));
     offset += size;
     if (alignment > maxAlignment) maxAlignment = alignment;
   }
@@ -334,17 +373,10 @@ inline bool buildStructLayout(const std::vector<FfiField>& fields, StructLayout&
     return true;
   }
   out.eightbyteCount = static_cast<int>((total + 7) / 8);
-  // An eightbyte is SSE only when every field touching it is floating point;
-  // an integer/pointer field anywhere in it makes the whole eightbyte INTEGER.
+  // An eightbyte is SSE only when every leaf touching it is floating point;
+  // an integer/pointer leaf anywhere in it makes the whole eightbyte INTEGER.
   bool anyInteger[2] = {false, false};
-  for (std::size_t k = 0; k < fields.size(); ++k) {
-    const bool integer = out.classes[k] != ParamClass::Float &&
-                         out.classes[k] != ParamClass::Double;
-    if (!integer) continue;
-    for (std::size_t b = out.offsets[k]; b < out.offsets[k] + out.sizes[k]; ++b) {
-      anyInteger[b / 8] = true;
-    }
-  }
+  markIntegerEightbytes(out, 0, anyInteger);
   for (int i = 0; i < out.eightbyteCount; ++i) out.eightbyte[i] = anyInteger[i] ? 'I' : 'S';
   return true;
 }

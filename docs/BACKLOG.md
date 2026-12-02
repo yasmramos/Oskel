@@ -1019,7 +1019,8 @@ git history. Item numbers are stable and never reused.
 - #22 — A callback with a struct parameter was rejected by both engines. The
   VM and the AOT backend now rebuild the map from the register eightbytes or
   the incoming stack area (class MEMORY), and `bindgen` emits the declaration
-  instead of skipping it. A nested struct parameter remains rejected. (closed).
+  instead of skipping it. Nested struct fields followed in PHASE 7f.18: the
+  layout is recursive, so a callback, argument or return may carry one. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 
