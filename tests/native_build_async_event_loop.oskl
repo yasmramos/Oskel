@@ -3,7 +3,8 @@
 // The scheduler is the compiler's own prelude, so `sleep` and the drain loop
 // are identical in the VM and in a compiled image; what differs is the host
 // hook underneath. A freestanding or hosted Linux image parks in `poll(2)`, the
-// same call the VM's platform makes, so the step count and the wall clock agree.
+// same call the VM's platform makes, and Windows waits on kernel handles, so
+// the step count and the wall clock agree.
 // The fixture prints booleans rather than timings, and the sleeper log sorted
 // rather than in wake order, so a slow machine cannot fail it: an overshooting
 // park leaves both sleepers due in one wake-up and they then run in queue order.
@@ -65,13 +66,10 @@ async fn main(): void {
         ? "both ran " + log.join(",") : "missing " + log.join(","));
   print("waited " + str(ms >= 50));
   print("parked " + str(__oskel_async_steps - before < 40));
-  // The image parks in `poll(2)` on Linux, so the descriptor half is identical
-  // to the VM there. Windows binds the timer only -- a descriptor set is a
-  // dedicated runtime error -- so the check is skipped instead of printing a
-  // different line, and the VM test covers that host path on its own.
-  if (platform() != "windows") {
-    print("ready " + await reader());
-  }
+  // A regular file is always ready, so the descriptor half runs on every
+  // platform: Linux parks in `poll(2)`, Windows answers a disk handle through
+  // `GetFileType` and waits on the kernel handles for anything else.
+  print("ready " + await reader());
   let descendingSteps = await burst(true);
   let descendingOrder = log.join(",") == "done 3,done 2,done 1,done 0";
   let ascendingSteps = await burst(false);

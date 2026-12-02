@@ -327,9 +327,9 @@ it as a caveat:
   every call it makes is off by 8 and the callee's `movaps` faults. `$wait`
   shipped with `kFrameBytes = 536` and `sbAppendEscaped` with 40; both printed
   their message and then died inside kernel32 on Windows -- an access violation
-  and exit 1 where a runtime error must exit 70. `tests/aot_wait_unsupported.oskl`
-  is the fixture that reaches the first one, because the `$wait` descriptor path
-  is the one frame that allocates and then fails.
+  and exit 1 where a runtime error must exit 70. The `$wait` descriptor path is
+  the one frame that allocates and then fails; the Windows wait binding now
+  makes it succeed, so no fixture reaches that refusal there any more.
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`
@@ -380,7 +380,8 @@ it as a caveat:
   `QueryPerformanceCounter` only in `oskel_wait` produced. The park and the
   deadline comparison must read the **same** high-resolution tick, so
   `oskel_monotonic` is `QueryPerformanceCounter` on both Windows paths
-  (`emitWindowsMonotonic`) and the existing spin park rides on it. The conversion
+  (`emitWindowsMonotonic`) and the wait helper's timer parks in `Sleep`; the
+  drain's deadline comparison still reads that tick. The conversion
   splits the quotient from the remainder (`ticks / freq * 1e9 + ticks % freq *
   1e9 / freq`) because `ticks * 1e9` overflows after a few days of uptime.
   A `divUnsigned` in the AOT emitters zeroes `rdx`, so a divisor must never live
@@ -1024,8 +1025,9 @@ corpus are clean.
   `buildIdata` subtracts `kIdataRva` for every write. Keep the two coordinate
   systems separate.
 - Imports are grouped by DLL: `kernel32.dll` for the Windows API and
-  `ucrtbase.dll` for `_write`/`_read`/`_open`/`_close`/`_setmode`/`malloc`/
-  `exit`/`_time64` and the other `_`-prefixed UCRT entry points (the fallback
+  `ucrtbase.dll` for `_write`/`_read`/`_open`/`_close`/`_setmode`/
+  `_get_osfhandle`/`malloc`/`exit`/`_time64` and the other `_`-prefixed UCRT
+  entry points (the fallback
   is what picks up `_lseeki64`). The runtime must name `_time64`, not `time`:
   the UCRT headers define `time` as an inline wrapper and `ucrtbase.dll`
   exports only `_time64`, so an import of `time` makes the loader fail with
@@ -1107,6 +1109,20 @@ corpus are clean.
   structural on all hosts (`testFunctionStarts` decodes the table and checks
   the `LC_DYSYMTAB` shift); `oskel.build_hosted_own_macos` runs on
   `macos-15-intel` and only checks the `file` type on the arm64 runner.
+- The macOS compact unwind table (PHASE 10.3e) travels object-to-linker in two
+  forms: `oskel build --emit-object` writes `__LD,__compact_unwind` for the
+  bodies a `RBP_FRAME` encoding describes exactly (`push rbp; mov rbp, rsp[;
+  sub rsp, N]` with no callee-saved pushes; the root chunk and helpers that
+  save registers are left out rather than described wrongly), and `oskelld`
+  reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level index
+  with a sentinel and one regular second-level page). Each entry's
+  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. A
+  fixed-width Mach-O name field need not be NUL-terminated (`__compact_unwind`
+  is exactly 16 bytes), so the linker reads section names with a bounded
+  `fixedString` -- `Reader::string` overran into the segname and the section
+  was never recognised. `testMachOCompactUnwind` and `testUnwindInfo` parse
+  both sections on every host, and `build_hosted_own_macos` checks `otool -l`
+  and, when present, `unwinddump`. `-r` does not carry `__compact_unwind` yet.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1151,9 +1167,10 @@ corpus are clean.
   and `typeName`, not stored as fixed sentences: a math argument of the wrong
   type names the builtin and the actual type, an array index error carries the
   index and length, and an unknown class field carries the class and field
-  names. `tests/native_build_wasm_errors.oskl` pins the three families on the
-  Node and WASI hosts. Do not replace one with a static blob; the shorter
-  sentence is exactly the divergence that fixture catches.
+  names. A pointer builtin's type error carries the actual type, and its arity
+  error carries the count the program passed. `tests/native_build_wasm_errors.oskl`
+  pins every family on the Node and WASI hosts. Do not replace one with a static
+  blob; the shorter sentence is exactly the divergence that fixture catches.
 - The transcendentals are host imports because WASM has no such instructions.
   The host's `Math` must agree with the VM's libm for values a fixture prints;
   `tests/native_build_wasm_math_builtins.oskl` pins the common exact cases.
@@ -1221,9 +1238,12 @@ corpus are clean.
   inspect the kind and report `cstring` for a CString handle, not `ptr`; `str`
   renders a `cstring` as its text and every other handle as `<ptr>`, and `repr`
   quotes the text but not `<ptr>`. `free` only sets `released`, because the
-  arena never reclaims, and every read checks it first. The error paths use the
-  AOT prefixes; the WASM fixture covers the happy paths because `pcall` is
-  VM-only. **`emitBuiltin`'s `index` is the function index.** A branch that
+  arena never reclaims, and every read checks it first. The error paths match
+  the VM's `want*` wording: `cstring() expects a string argument, got 'int'`,
+  an arity error includes `, got N`, and every reader rejects a freed handle.
+  `tests/native_build_wasm_pointers.oskl` covers the happy paths and
+  `tests/native_build_wasm_errors.oskl` pins the errors on Node and WASI.
+  **`emitBuiltin`'s `index` is the function index.** A branch that
   declares a local named `index` (the byte offset) shadows it, so `return
   index` returns the WASM local number: `loadByte`/`storeByte` shipped that way
   and their table slots pointed at function 5, which trapped on first use. Name
@@ -1616,6 +1636,20 @@ corpus are clean.
   window. Without that a `sleep` inside the running task spins on `clock()`
   instead of parking: the drain would return on an empty queue and the `while`
   in `sleep` would re-check immediately.
+
+### Windows waits on kernel handles, not on a spin
+
+- A Windows AOT image binds `entry.wait` to `emitWindowsWaitHelper`: a
+  descriptor set goes through `WaitForMultipleObjects`, a timer through
+  `Sleep`. A disk handle is always ready and `WaitForMultipleObjects` refuses
+  it, so `GetFileType` answers `FILE_TYPE_DISK` directly and a set containing
+  one returns without waiting. A hosted file handle is a CRT descriptor and is
+  mapped with `_get_osfhandle`; the freestanding runtime already holds the
+  `CreateFileA` handle. A failed `_get_osfhandle` is the -1 the builtin turns
+  into a runtime error, while `WAIT_FAILED` answers false, exactly as
+  `PlatformPosix::waitReadable` does. The helper keeps only `rbx`/`r12` and the
+  frame; it never touches the arena registers. Bare metal has no descriptor
+  source and keeps the spin path.
 
 ## The VS Code extension
 
