@@ -1133,6 +1133,14 @@ corpus are clean.
   was never recognised. `testMachOCompactUnwind` and `testUnwindInfo` parse
   both sections on every host, and `build_hosted_own_macos` checks `otool -l`
   and, when present, `unwinddump`. `-r` does not carry `__compact_unwind` yet.
+- The arm64 backend starts with `include/native/arm64.h` +
+  `src/frontend/native/arm64.cpp` (PHASE 10.3f), a standalone `arm64::Encoder`
+  with two-pass labels (a backward branch patches immediately, a forward one at
+  `bind`). It is not wired into `lower.cpp`: the x86-64 `CodeGen` interface is
+  x86-specific, so arm64 is a parallel encoder, not a re-parameterised one.
+  Every expected word in `tests/arm64_codegen_test.cpp` is the output of an
+  independent assembler for the same instruction, so a wrong bit field fails
+  before any arm64 runtime exists.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

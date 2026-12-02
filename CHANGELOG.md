@@ -21,6 +21,19 @@ may change between minor versions.
   with no damage is not presented, `run` counts only presented frames, and a
   window expose forces a full repaint. `tests/native_build_ui.oskl` and
   `tests/cxxbind/skia_ui_test.oskl` pin the rectangle and the untouched pixels.
+- **Scalar function entry (PHASE 14.5).** A function whose whole signature is
+  `int` -- every parameter and the return value -- now has a second entry that
+  takes the arguments in machine registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`,
+  `r9`) and returns the payload in one, so the caller builds no 16-byte window
+  and the callee copies no tagged pair. Both entries share one body: the scalar
+  one binds its arguments and jumps into the ordinary one past its argument
+  copy. The call site only uses it when `slotTypes` proves every argument is an
+  `int` there, so a value of another type keeps the generic path. `fib` drops
+  from 26 ms to 22 ms.
+- **Redundant parameter reload (PHASE 14.5).** The compiler emits
+  `DECLLOCAL L, R` followed by `GETLOCAL R, L` for every parameter, and the
+  second instruction reloads what the first one left in `R`. It is skipped when
+  it is not a jump target. `fib` drops from 26 ms to 23 ms.
 - **`oskelp metadata`, a stable JSON view of the project.** The command prints
   the workspace root, target directory, workspace members, every package with
   its dependencies and `bin`/`test`/`bench` targets, and the resolved dependency
