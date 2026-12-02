@@ -29,6 +29,7 @@ extern "C" {
   fn oskel_Image_height(self: ptr): int32;
   fn oskel_imagePixel(img: ptr, x: int32, y: int32): uint32;
   fn oskel_readPixels(img: ptr, dst: ptr, rowBytes: int32): bool;
+  fn oskel_readPixelsRect(img: ptr, dst: ptr, rowBytes: int32, x: int32, y: int32, w: int32, h: int32): bool;
   fn oskel_drawText(canvas: ptr, text: cstring, x: float, y: float, font: ptr, paint: ptr): void;
   fn oskel_measureText(text: cstring, size: float): float;
   fn oskel_drawImage(canvas: ptr, image: ptr, x: float, y: float, w: float, h: float, paint: ptr): void;
@@ -262,6 +263,10 @@ fn imagePixel(img: Image, x: int, y: int): int {
 
 fn readPixels(img: Image, dst: ptr, rowBytes: int): bool {
   return oskel_readPixels(img.handle, dst, rowBytes);
+}
+
+fn readPixelsRect(img: Image, dst: ptr, rowBytes: int, x: int, y: int, w: int, h: int): bool {
+  return oskel_readPixelsRect(img.handle, dst, rowBytes, x, y, w, h);
 }
 
 fn drawText(canvas: Canvas, text: string, x: float, y: float, font: Font, paint: Paint): void {

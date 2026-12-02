@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Dirty-region redraw for the Skia window backend.** `std.ui.damage(previous,
+  current, width, height)` compares two display lists and returns the smallest
+  changed `[x, y, w, h]` rectangle, padded by one pixel and clamped to the
+  viewport, or `[]` when they paint the same pixels; a `nil` previous list and a
+  changed `clip`/`clipEnd` force a full frame. `skia_ui.renderDamage` clears and
+  redraws only that rectangle, `skia.readPixelsRect` reads it back, and the SDL
+  texture is updated with a rectangle instead of the whole surface. A frame
+  with no damage is not presented, `run` counts only presented frames, and a
+  window expose forces a full repaint. `tests/native_build_ui.oskl` and
+  `tests/cxxbind/skia_ui_test.oskl` pin the rectangle and the untouched pixels.
 - **Runtime error messages in the WebAssembly backend (PHASE 9.10).** The
   errors `pcall` makes observable now carry the same detail as the VM: a math
   argument of the wrong type reports `sin() expects a number argument, got

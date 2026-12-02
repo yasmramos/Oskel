@@ -26,6 +26,10 @@ function imagePixel(img: Image, x: int, y: int): uint32 cpp "skia_bridge::readPi
 # presentation path: one FFI call per frame, not one per pixel.
 function readPixels(img: Image, dst: ptr, rowBytes: int): bool cpp "skia_bridge::readPixels"
 
+# Copy one rectangle of the snapshot into a tightly packed BGRA buffer, for a
+# dirty-region upload. `rowBytes` is the destination stride (at least `w * 4`).
+function readPixelsRect(img: Image, dst: ptr, rowBytes: int, x: int, y: int, w: int, h: int): bool cpp "skia_bridge::readPixelsRect"
+
 # `SkCanvas::drawString` takes an explicit `SkFont`; the facade keeps the
 # paint/font split out of the descriptor.
 function drawText(canvas: Canvas, text: string, x: float, y: float, font: const Font&, paint: const Paint&): void cpp "skia_bridge::drawText"
