@@ -563,25 +563,23 @@ a section is a closed item.
     path. The next real step is the JIT's whole-body register allocation, not
     more peepholes over the virtual register file.
 
-    Renaming per value -- the step the paragraph above names -- was tried and
-    reverted (PHASE 14.3). Each write becomes a value, a linear scan gives it a
-    register, and a value that overwrites one already dead at that instruction
-    takes its register; that is what removes the copy a `SETLOCAL` needs.
-    `arith` compiles to six instructions with no slot traffic and measures
-    8 ms, the same as C with a dynamic bound, and prints the right result. It
-    does not survive a nested loop. A local's value crosses the back edge: the
-    value `j` has at the head is the one the previous iteration's `SETLOCAL`
-    left, and one linear pass over the range cannot tell that apart from the
-    value it had on entry, so the counter's register ends up shared with a body
-    temporary and the `imul` overwrites it on every iteration. A loop with no
-    inner branch fails the same way, because the back edge is itself a merge
-    point. What it needs is SSA over the range's CFG -- basic blocks, phis at
-    the loop head, liveness iterated to a fixpoint -- not a second pass over a
-    straight line. Three bugs are worth recording because they will recur: an
+    Renaming per value landed for the range whose body has no branch of its
+    own -- the shape `arith` has, back edge included (PHASE 14.3). Each write
+    becomes a value, a linear scan gives it a register, and a value that
+    overwrites one already dead at that instruction takes its register, which is
+    what removes the copy a `SETLOCAL` needs. `arith` compiles to six
+    instructions with no slot traffic and measures 8 ms, the same as C with a
+    dynamic bound. A range with a branch inside it -- an `if`, or a loop nested
+    in the body -- keeps the per-register emitter of PHASE 14.2, because a merge
+    point needs phis: the value a local has at the head is the one the previous
+    iteration's `SETLOCAL` left, and one linear pass cannot tell that apart from
+    the value it had on entry. Three traps cost a day each and will recur: an
     initial value has to start dead at the head or nothing reuses a register; a
     non-constant operand must not be read through an iterator that is `end()`;
-    and once values are renamed, `a == b` in bytecode no longer means the same
-    physical register, so the copy cannot be skipped on that test alone.
+    and the emit pass must follow the value each register holds at that
+    instruction, never the final map -- reading the final map made a `GETLOCAL`
+    name the register the very next instruction was about to overwrite, which
+    squared the counter instead of the product and hung the nested loop.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
