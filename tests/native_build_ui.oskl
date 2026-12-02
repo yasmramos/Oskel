@@ -418,6 +418,89 @@ assertEq(ui.deleteFocused(form), true);
 assertEq(field.value, "");
 assertEq(typed, "");
 
+// An IME composition is shown inline without touching the value; the final
+// text-input event commits it. SDL reports the range the IME will replace.
+assertEq(ui.composeFocused(form, "に", 0, 0), true);
+assertEq(field.composing(), true);
+assertEq(field.value, "");
+assertEq(field.displayText(), "に");
+assertEq(typed, "");
+ui.layout(form, 160, 30);
+let composingCommands = ui.commands(form);
+assertEq(composingCommands[2].text, "に");
+assertEq(composingCommands[3].kind, "rect");
+assertEq(composingCommands[3].h, 1);
+assert(composingCommands[3].w > 0);
+assertEq(composingCommands[4].kind, "rect");
+assertEq(composingCommands[5].kind, "focus");
+
+assertEq(ui.composeFocused(form, "にほ", 0, 1), true);
+assertEq(field.compositionStart, 0);
+assertEq(field.compositionLength, 1);
+assertEq(field.displayText(), "にほ");
+ui.layout(form, 160, 30);
+let composingSelection = ui.commands(form);
+assertEq(composingSelection[2].kind, "rect");
+assertEq(composingSelection[2].color, 0xFFDBEAFE);
+assert(composingSelection[2].w > 0);
+assertEq(composingSelection[3].text, "にほ");
+assertEq(composingSelection[4].kind, "rect");
+assertEq(composingSelection[5].kind, "rect");
+
+assertEq(ui.insertText(form, "日本"), true);
+assertEq(field.value, "日本");
+assertEq(field.caret, 2);
+assert(!field.composing());
+assertEq(typed, "日本");
+
+// SDL's -1 means "no selection"; a backspace while composing is left to the
+// IME instead of deleting a value character.
+assertEq(ui.composeFocused(form, "か", -1, -1), true);
+assertEq(field.compositionStart, 1);
+assertEq(field.compositionLength, 0);
+assertEq(ui.backspaceFocused(form), false);
+assertEq(field.value, "日本");
+assertEq(field.composing(), true);
+assertEq(ui.cancelCompositionFocused(form), true);
+assert(!field.composing());
+assertEq(ui.cancelCompositionFocused(form), false);
+
+// Moving the caret or selecting all cancels a composition; so does losing
+// focus, a pointer press, and an empty editing event.
+assertEq(ui.composeFocused(form, "き", 0, 0), true);
+assertEq(ui.moveCaretFocused(form, -1), true);
+assertEq(field.caret, 1);
+assert(!field.composing());
+assertEq(ui.composeFocused(form, "く", 0, 0), true);
+assertEq(ui.selectAllFocused(form), true);
+assert(!field.composing());
+assertEq(field.selectedText(), "日本");
+assertEq(ui.composeFocused(form, "け", 0, 0), true);
+assertEq(ui.composeFocused(form, "", 0, 0), true);
+assert(!field.composing());
+assertEq(ui.composeFocused(form, "こ", 0, 0), true);
+assertEq(ui.clearFocus(form), true);
+assert(!field.focus);
+assert(!field.composing());
+assertEq(type(ui.focusNext(form)), "TextField");
+assertEq(ui.composeFocused(form, "さ", 0, 0), true);
+ui.layout(form, 160, 30);
+assertEq(ui.pointerDown(form, 10, 10), true);
+assert(!field.composing());
+assertEq(ui.pointerUp(form, 10, 10), false);
+
+// The composition replaces a value selection on screen and on commit.
+field.value = "ab";
+field.anchor = 0;
+field.caret = 2;
+assertEq(ui.composeFocused(form, "Q", 0, 0), true);
+assertEq(field.displayText(), "Q");
+assertEq(ui.insertText(form, "Q"), true);
+assertEq(field.value, "Q");
+assertEq(field.caret, 1);
+assert(!field.composing());
+assertEq(typed, "Q");
+
 // A press places the caret and a drag extends the selection from it. The
 // pointer may leave the field while the drag continues.
 let mouseField = ui.TextField("abcd", "", (value: any) => nil);

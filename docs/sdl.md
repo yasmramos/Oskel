@@ -121,7 +121,8 @@ directly:
   `SDL_SetRenderDrawColor`, `SDL_RenderClear`, `SDL_RenderPoint`,
   `SDL_RenderLine`, `SDL_RenderRect`, `SDL_RenderFillRect`,
   `SDL_RenderPresent`.
-- Events: `SDL_PollEvent`, `SDL_PushEvent`.
+- Events: `SDL_PollEvent`, `SDL_PushEvent`, including
+  `SDL_EVENT_TEXT_EDITING` for IME composition.
 - Text input: `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_GetModState`.
 - Clipboard: `SDL_GetClipboardText`, `SDL_SetClipboardText`.
 - Time: `SDL_GetTicks`, `SDL_Delay`.
@@ -151,6 +152,7 @@ The hand-written helpers keep the call sites short:
 | `textInputBlocked()` | Whether a text-input event belongs to a Ctrl chord and must be ignored; AltGr (`Ctrl+Alt` or `SDL_KMOD_MODE`) still produces text. |
 | `clipboardText()` / `setClipboardText(text)` | Read and write the system clipboard. |
 | `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
+| `textEditing(event)` / `textEditingStart(event)` / `textEditingLength(event)` | The composing string and the range the IME will replace from an `SDL_EVENT_TEXT_EDITING` event; `-1` means "not set". |
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
 `SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
@@ -188,11 +190,17 @@ fixed-width:
 | `wheel.y` | 28 | `float` |
 | `wheel.mouse_x` | 36 | `float` |
 | `wheel.mouse_y` | 40 | `float` |
+| `edit.text` | 24 | `char *` |
+| `edit.start` | 32 | `Sint32` |
+| `edit.length` | 36 | `Sint32` |
 | `text.text` | 24 | `const char *` |
 
-`textInput(event)` reads that pointer with the `cstrAt(buffer, offset)` builtin,
-which loads the 64-bit pointer and copies the NUL-terminated string; a plain
-`cstr` would read the pointer bytes as text. The pointer half of
+`textInput(event)` and `textEditing(event)` read that pointer with the
+`cstrAt(buffer, offset)` builtin, which loads the 64-bit pointer and copies the
+NUL-terminated string; a plain
+`cstr` would read the pointer bytes as text. `textEditingStart` and
+`textEditingLength` load the two `Sint32` fields with sign extension, so SDL's
+`-1` stays negative instead of becoming `0xFFFFFFFF`. The pointer half of
 `tests/sdl_bindings.oskl` runs under `oskel build`, because a VM buffer has no
 machine address for `ptrToInt`.
 
