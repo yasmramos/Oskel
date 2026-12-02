@@ -527,6 +527,7 @@ these builtins:
 | `storeByte(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). |
 | `intToPtr(n)` / `ptrToInt(p)` | Wraps and reads the opaque integer token a native returns. |
 | `free(p)` | Releases the handle's storage; a later use is a runtime error. |
+| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`); hosted images only, since the slot belongs to the C library. `std.clib` wraps the pair. |
 
 ```oskel
 let greeting = cstring("hi");
@@ -3142,6 +3143,7 @@ are never a machine address the program can dereference.
 | `intToPtr(n)` | Wraps an opaque integer token in a `ptr`. |
 | `ptrToInt(p)` | Reads the opaque integer token back. |
 | `free(p)` | Releases the handle's storage. |
+| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`). Hosted images only: the slot belongs to the C library, and each one names its accessor differently (`__errno_location`, `__error`, `_errno`), so the compiler binds it. `std.clib` is the ergonomic surface over the pair. |
 
 ### 12.8.1 `std.mem` — safe memory buffers
 
@@ -3281,18 +3283,19 @@ records it.
 C reports failure out of band: a call returns `-1` or `NULL` and the reason
 lands in `errno`, a per-thread integer the C library owns. `std.clib` is the
 bridge to it, and it exists because `errno` is not a symbol: `errno.h` defines
-`#define errno (*__errno_location ())`, so there is nothing to declare and
-nothing to link. Every binding generator stops there, and so does the compiler.
+`#define errno (*accessor())`, so there is nothing to declare and nothing to
+link. Every binding generator stops there; the compiler does not, because it
+knows the destination and can bind the accessor the C library names.
 
 ```oskel
 import std.clib;
 
 extern "C" {
-  fn open(path: cstring, flags: int32, mode: int32): int32;
+  fn fopen(path: cstring, mode: cstring): ptr;
 }
 
-let fd = open(cstring("/nope"), 0, 0);
-if fd < 0 {
+let handle = fopen(cstring("/nope"), "r");
+if handle == nil {
   print(clib.errorText(clib.errno()));   // No such file or directory
 }
 ```
@@ -3309,17 +3312,18 @@ place; the number means nothing on its own. The module also exports the Linux
 `E*` constants (`ENOENT`, `EACCES`, `EINVAL`, ...), so a comparison names the
 reason instead of the number.
 
-The accessor is the Linux one (glibc and musl), and the module is hosted-only:
-`oskel build` needs `--mode hosted` and refuses freestanding, WebAssembly,
-macOS and Windows by name. A portable version needs one module per C library,
-because macOS spells the accessor `__error` and Windows `_errno`, and a
-declaration of the wrong one fails to link even when the program never calls it
-(BACKLOG item 41).
+The accessor is the C library's, so the compiler picks it: `__errno_location` on
+glibc and musl, `__error` on macOS and `_errno` on the UCRT. Those three are the
+`cErrno()`/`cSetErrno()` builtins, which is why the module is a thin wrapper and
+not a set of `extern "C"` declarations -- a declaration of the wrong accessor
+fails to link even when the program never calls it. `std.clib` therefore works on
+every hosted destination (Linux, macOS and Windows). A freestanding image and
+WebAssembly have no C library to ask, so `oskel build` needs `--mode hosted` and
+refuses the other two by name.
 
-Oskel cannot dereference an opaque `ptr` (`loadByte` takes a `cstring` or a
-`buffer`), so the four bytes of the slot move through a `buffer(4)` with
-`memcpy`; that is the only marshalling in the module. `tests/native_build_clib.oskl`
-pins that the VM and the hosted image read and write the same slot.
+`tests/native_build_clib.oskl` pins that the VM and the hosted image read and
+write the same slot, and that a successful call leaves the previous value in
+place.
 
 ### 12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`
 

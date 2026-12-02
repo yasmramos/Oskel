@@ -403,6 +403,14 @@ struct AotRuntimeHandles {
   CodeGen::Label intToPtrBuiltin;  // AotValue oskel_builtin_int_to_ptr(...)
   CodeGen::Label ptrToIntBuiltin;  // AotValue oskel_builtin_ptr_to_int(...)
   CodeGen::Label freeBuiltin;      // AotValue oskel_builtin_free(...)
+  // `cErrno()`/`cSetErrno(code)`: the C library's per-thread error slot. It is
+  // not a symbol (`errno` is a macro over a function that returns its address)
+  // and that function is spelled `__errno_location` on glibc and musl,
+  // `__error` on macOS and `_errno` on the UCRT, so only a hosted image can
+  // bind it and only the compiler knows which name to ask for. `lower.cpp`
+  // seeds the pair for the hosted modes and rejects them elsewhere by name.
+  CodeGen::Label cErrnoBuiltin;     // AotValue oskel_builtin_c_errno(...)
+  CodeGen::Label cSetErrnoBuiltin;  // AotValue oskel_builtin_c_set_errno(...)
   // The file builtins (BACKLOG §6 item 25): `readFile`, `writeFile` and
   // `fileExists`, written against the `entry.open`/`readFd`/`writeFd`/`close`
   // handles so the syscall/API difference stays in the prelude. Only the targets

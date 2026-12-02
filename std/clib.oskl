@@ -7,12 +7,15 @@
 // C reports failure out of band: a call returns -1 or NULL and the reason lands
 // in `errno`, a per-thread integer the C library owns. Reading it is the one
 // thing a plain `extern "C"` binding cannot express, because `errno` is
-// `#define errno (*__errno_location ())` rather than a symbol: there is nothing
-// to declare and nothing to link. This module is that missing piece.
+// `#define errno (*accessor())` rather than a symbol: there is nothing to
+// declare and nothing to link, and the accessor is spelled `__errno_location`
+// on glibc and musl, `__error` on macOS and `_errno` on the UCRT. The compiler
+// knows the target, so the `cErrno()`/`cSetErrno()` builtins bind the right one
+// and this module is the documented surface over them.
 //
-//   extern "C" { fn open(path: cstring, flags: int32, mode: int32): int32; }
-//   let fd = open(cstring("/nope"), 0, 0);
-//   if fd < 0 { print(clib.errorText(clib.errno())); }
+//   extern "C" { fn fopen(path: cstring, mode: cstring): ptr; }
+//   let handle = fopen(cstring("/nope"), "r");
+//   if handle == nil { print(clib.errorText(clib.errno())); }
 //
 // Read `errno()` immediately after the call that failed. C sets it only on
 // failure and never clears it, so a successful call leaves the previous value
@@ -20,55 +23,38 @@
 // `setErrno()` is the other direction: an Oskel callback that has to tell C it
 // failed returns -1 and sets the reason here.
 //
-// Hosted Linux only (glibc and musl). The accessor is `__errno_location` on
-// Linux, `__error` on macOS and `_errno` on Windows, and declaring the wrong
-// one fails to link, so a portable version needs one module per C library
-// rather than one module with three declarations. A freestanding image has no C
-// library to ask: `oskel build` needs `--mode hosted` and says so by name.
+// Every hosted destination carries the module: Linux (glibc and musl), macOS
+// and Windows. A freestanding image has no C library to ask, so `oskel build`
+// needs `--mode hosted` and says so by name.
 //
 // The constants are the Linux values (`asm-generic/errno-base.h` and
 // `asm-generic/errno.h`). Another kernel or C library numbers some of them
 // differently, so compare against the names, never against the numbers.
 
-// Captured when the module loads: a program-level global named `buffer`,
-// `loadByte` or `storeByte` would otherwise shadow the builtin inside the
-// module, because builtins and globals share one namespace.
-let _buffer = buffer;
-let _loadByte = loadByte;
-let _storeByte = storeByte;
+// Captured when the module loads: a program-level global named `cstr`, `cErrno`
+// or `cSetErrno` would otherwise shadow the builtin inside the module, because
+// builtins and globals share one namespace.
 let _cstr = cstr;
+let _cErrno = cErrno;
+let _cSetErrno = cSetErrno;
 
 extern "C" {
-  // The calling thread's slot. `errno` is the dereference of the pointer.
-  fn __errno_location(): ptr;
   // The host's message for a code, in a static buffer that the next call
-  // overwrites; `errorText` copies it out.
+  // overwrites; `errorText` copies it out. `strerror` is the one C library
+  // symbol the module needs, and glibc, musl, libSystem and the UCRT all spell
+  // it the same way.
   fn strerror(code: int32): cstring;
-  // The four bytes of the slot move through a buffer: `loadByte` and
-  // `storeByte` take a `cstring` or a `buffer`, never an opaque `ptr`, so
-  // there is no way to read the slot in place.
-  fn memcpy(dst: ptr, src: ptr, count: size_t): ptr;
 }
-
-const _SLOT_BYTES = 4;
 
 // The `errno` of the calling thread.
 fn errno(): int {
-  let slot = _buffer(_SLOT_BYTES);
-  memcpy(slot, __errno_location(), _SLOT_BYTES);
-  return _loadByte(slot, 0) | (_loadByte(slot, 1) << 8) |
-         (_loadByte(slot, 2) << 16) | (_loadByte(slot, 3) << 24);
+  return _cErrno();
 }
 
 // Sets the `errno` of the calling thread, so a callback that returns an error
 // code can leave C a reason.
 fn setErrno(code: int): void {
-  let slot = _buffer(_SLOT_BYTES);
-  _storeByte(slot, 0, code & 255);
-  _storeByte(slot, 1, (code >> 8) & 255);
-  _storeByte(slot, 2, (code >> 16) & 255);
-  _storeByte(slot, 3, (code >> 24) & 255);
-  memcpy(__errno_location(), slot, _SLOT_BYTES);
+  _cSetErrno(code);
 }
 
 // The host's message for a code, copied into an Oskel string. An unknown code

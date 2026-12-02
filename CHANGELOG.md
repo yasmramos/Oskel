@@ -138,6 +138,20 @@ may change between minor versions.
   sleeping task no longer spins on the monotonic clock. `tests/native_build_async_event_loop.oskl`
   now runs its `awaitReady` file-handle check on Windows too, and
   `oskel.build_hosted_async_event_loop` covers the `_get_osfhandle` path.
+- **`std.clib` on macOS and Windows, and the `cErrno()`/`cSetErrno()` builtins
+  (PHASE 7f.17).** The C error surface used to declare `__errno_location`, the
+  glibc and musl accessor, so `oskel build` refused macOS and Windows by name.
+  The two new builtins read and write the C library's per-thread error slot and
+  each backend binds the accessor its target's C library names --
+  `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
+  UCRT -- so `std/clib.oskl` is a thin wrapper with no accessor declaration, no
+  `buffer(4)`/`memcpy` marshalling and no Linux-only refusal. Freestanding
+  images and WebAssembly still refuse the module: there is no C library to ask.
+  `oskel.build_clib_hosted` runs the fixture on the VM and as a hosted image on
+  the three hosted destinations, and `tests/native_build_clib.oskl` now uses
+  `fopen`/`strlen`, which every one of them exports, instead of the POSIX
+  `open`/`close`.
+
 - **`std.ui.Panel` and the Ledger desktop dashboard.** `Panel(background,
   padding, child)` fills its frame and insets one child; `withSize(width,
   height)` pins either dimension (0 leaves it measured), so a row of cards can
