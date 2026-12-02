@@ -1,6 +1,7 @@
 #include "jit/jit.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -1922,6 +1923,9 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       case OpCode::LOADK: {
         const Value& k = proto.constants[static_cast<std::size_t>(in.b)];
         const Ty t = constTy(k);
+        // The verifier rejects a proto that loads an unsupported constant, so
+        // `t` is never `Ty::Top` here; `tagOf` would otherwise box it as Int.
+        assert(t != Ty::Top && "LOADK reached emitProto with an unsupported constant type");
         const std::int64_t payload =
             (t == Ty::Int) ? k.asInt() : (t == Ty::Bool ? (k.asBool() ? 1 : 0) : 0);
         emitConst(in.a, t, payload);

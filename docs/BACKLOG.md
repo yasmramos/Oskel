@@ -158,8 +158,9 @@ a section is a closed item.
 10. **[P2]** `successors` adds `in.jump` even when it is negative or beyond the
     end; filtered later in the fixpoint, but fragile.
 
-11. **[P2]** `emitProto` for `LOADK` with `Ty::Top` falls through to
-    `tagOf(Ty::Int)`; the verifier rejects it first, but add an assert.
+11. **[P2] [done]** `emitProto` for `LOADK` with `Ty::Top` would fall through to
+    `tagOf(Ty::Int)`; the verifier rejects it first, and the LOADK case now
+    asserts the invariant.
 
 12. **[P3]** `copySlot` does not touch refcounts; correct for the current
     types, but assert it stays that way.
