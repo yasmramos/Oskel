@@ -8,6 +8,7 @@
 
 #include "ffi_types.h"
 #include "native/codegen.h"
+#include "native/pe.h"
 #include "native/entry.h"
 #include "native/value.h"
 
@@ -782,3 +783,7 @@ void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,
                     int randomStateSlot = -1, int pcallHandlerSlot = -1,
                     const AotRuntimeExtras& extras = AotRuntimeExtras{},
                     const std::vector<AotCallbackSignature>* callbacks = nullptr);
+
+// Records every runtime helper that uses the shared `prologue`/`epilogue`
+// into `unwind` (the Windows `.pdata`/`.xdata`), or stops recording with null.
+void setRuntimeUnwind(std::vector<FunctionUnwind>* unwind);

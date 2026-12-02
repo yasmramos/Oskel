@@ -1743,6 +1743,22 @@ binary prints byte for byte what the VM prints).
     so the whole fixture list exercises the PE on Windows too); the stack
     reserve is guarded by `tests/native_build_deep_recursion.oskl`
     (`oskel.build_binary_deep_recursion`).
+  - The AOT parity gate. `tests/build_binary.cmake` builds a fixture with
+    `oskel build` and runs both engines, comparing stdout and exit code; the
+    fixtures it drives come from `oskel_aot_parity_fixtures` in
+    `CMakeLists.txt` rather than one `add_test` per script. Every `tests/*.oskl`
+    script that compiles is on that list, so a construct the backend diverges on
+    fails the suite instead of shipping. A sweep of the scripts the list did not
+    name found three that no test covered: `44_range_length` (the AOT `len`
+    builtin took the exclusive branch straight to the result and skipped the
+    saturation `.length` already had, so `len(huge)` read `-2`), `58_classes` and
+    `61_class_field_typo` (the class-field error was a fixed "class instance has
+    no such field" where the VM words `class '<Type>' has no field '<name>'`).
+    The twelve scripts that stay off the list are named in `docs/BACKLOG.md`
+    §19 #1. The one that is a *behaviour* difference rather than a missing host
+    is `23_pcall`: `pcall(() => missingName)` raises at run time in the VM and is
+    a compile error in the AOT backend, which is the deliberate static check --
+    a read of a never-assigned global is what a typo looks like.
   - **7f** (open) — FFI in the AOT backend. An `extern "C"` symbol (and a
     `native fn`) is a host binding the AOT backend cannot resolve: the compiler
     records the declaration in `bc.externs` as pure link metadata, but the
@@ -2579,8 +2595,10 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `ADDR64` relocations. The `.CRT$XL*` callback sections are concatenated in
   name order and bounded by the linker-defined `__xl_a`/`__xl_z`. The AOT image
   emits its own `.pdata`/`.xdata` for the lowered chunk functions
-  (`LoweredChunk::functions` -> `buildStaticPe`); the `main` wrapper is
-  recorded too, and the runtime helpers are not yet.
+  (`LoweredChunk::functions` -> `buildStaticPe`); the `main` wrapper and every
+  runtime helper that uses the shared `prologue`/`epilogue` are recorded too,
+  and a helper with a different prologue is left out rather than described
+  wrongly.
 - **10.3d (first slice) — the macOS Mach-O/dyld container.** It is a separate
   linker, not a generic abstraction: the object format, the loader contract
   and the entry prelude differ. `linkMachOExecutable` closes the `MH_OBJECT`
@@ -2588,9 +2606,13 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` (libSystem), `LC_SYMTAB`, `LC_DYSYMTAB`
   and `LC_DYLD_INFO_ONLY`; a call import becomes a `__stubs` entry and a
   non-lazy `__got` bind, and `__const` is carried through. The slice takes one
-  object and supports external calls; a data import is rejected, and the `-r`
-  Mach-O link, the ad-hoc code signature and ARM64 are later. The container is
-  pinned by `link_macho_test` on every host; `oskel.build_hosted_own_macos`
+  object and supports external calls; a data import is covered
+  (`testDataImport`), `-r` combines the objects (`linkRelocatableMachO`), the
+  ad-hoc signature is emitted by `native/codesign.h` (PHASE 10.3d.3), and the
+  executable carries `LC_FUNCTION_STARTS` rebuilt from the local `__text`
+  `N_SECT` symbols (`oskel_fnN`) with matching `LC_DYSYMTAB` ranges. ARM64 is
+  the remaining. The container is pinned by `link_macho_test` on every host;
+  `oskel.build_hosted_own_macos`
   runs on `macos-15-intel` (x86-64) and only checks the `file` type on the arm64
   runner.
 - **The bind stream is dyld opcodes, not a byte blob.** `LC_DYLD_INFO_ONLY`'s

@@ -41,7 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WASM_RUNNER = REPO / "tests" / "run_wasm.cjs"
-BENCHMARKS = ("startup", "fib", "arrays", "strings")
+BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings")
 DEFAULT_BASELINE = "oskel-aot"
 TIMEOUT = 300.0
 
