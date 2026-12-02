@@ -575,6 +575,17 @@ a section is a closed item.
     `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
     `tests/check/asm_*.oskl` pin the slice.
 
+44. **[P3] (decision)** The dynamic-FFI builtins are VM-only by design:
+    `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10) ask the host for a loader
+    at run time, and a native image has none — its C symbols are link-time
+    relocations, which is what an `extern "C"` declaration produces. The AOT
+    and WebAssembly lowerers reject the three names with a dedicated message
+    (`dynamicFfiRefusal` in `include/native/lower.h`) instead of the generic
+    "global 'X' is read but never assigned" a typo produces, and
+    `tests/check_builtin_parity.cmake` lists them in `vm_only`. Seeding a
+    trapping stub would only move the failure to the first call; the link-time
+    declaration is the correct answer for a native image.
+
 ---
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
@@ -765,8 +776,6 @@ a section is a closed item.
    dirty-region redraw.
    See `docs/sdl.md` and `docs/ui.md`.
 
-10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
-
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
@@ -954,6 +963,17 @@ git history. Item numbers are stable and never reused.
 - #5 — `CHANGELOG.md` exists and follows Keep a Changelog; keep it updated before each tag (see `docs/RELEASING.md`). (closed).
 - #6 — Add `CONTRIBUTING.md` (the rules now live only in `DEVELOPMENT.md`/`AGENTS.md`). (closed).
 - #7 — Add an `oskel.toml` for native dependencies. (closed).
+- #10 — `dlopen`, `dlsym` and `cfn` landed as builtins: a shared library is
+  opened at run time, a symbol is resolved in it, and `cfn(address, signature)`
+  binds the address as an ordinary function value. The signature is the C
+  prototype the compiler reads from a declaration (`"double(double,double)"`,
+  with `...`, `"(int)"` for a `void` return and `"int(void)"` for no
+  parameters), so it goes through `validateSignature` and the same marshalling
+  thunks a declared symbol does; `dlopen(nil)` is C's `dlopen(NULL)`, the
+  running process. A failure raises with the loader's own message, so `pcall`
+  can recover. `oskel build` rejects the three names on every target: a native
+  image has no loader, and its C symbols are link-time relocations.
+  `tests/90_dyn_ffi.oskl` covers the calls and the rejections.
 - #11 — `oskelp`: the local registry (`$OSKEL_REGISTRY`) landed with semver requirements (exact, `^`, `~`, comparators, wildcards and a conjunction), so a... (closed).
 - #12 — `oskelp`: `add`, `remove`, `publish`, `update` and `outdated` landed. (closed).
 - #14 — `oskelp`: multi-member workspaces landed. (closed).

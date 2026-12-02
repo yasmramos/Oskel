@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -686,6 +687,127 @@ inline std::string validateSignature(const std::vector<TypeSpec>& params,
            " register-sized values (a struct counts one per 8 bytes)";
   }
   return validateTypeSpec(returnType, /*isReturn=*/true, caps);
+}
+
+// A C prototype spelled as text, which is what `cfn()` takes at run time
+// (`"double(double,double)"`) instead of an `extern "C"` declaration the
+// compiler can read. It resolves to the same `TypeSpec` vector a declaration
+// produces, so a dynamically bound function is validated and marshalled by
+// exactly the code a static one is: `parseSignature` builds the shape and the
+// caller hands it to `validateSignature` before the address is bound.
+//
+// The grammar is the scalar vocabulary and nothing else:
+//
+//   signature := [type] '(' [params] ')'
+//   params    := type (',' type)* [',' '...'] | '...' | 'void'
+//
+// A signature with no return type (`"(int)"`) returns nothing, which is the
+// convenient spelling for a C `void` function. `"int(void)"` is C's "no
+// parameters". A struct or a callback needs a declaration the compiler can
+// resolve, so it is rejected here with a message that says so: there is no
+// layout to build from a bare name.
+struct DynamicSignature {
+  std::vector<TypeSpec> params;
+  TypeSpec returnType;
+  bool variadic = false;
+};
+
+inline std::string trimSignatureSpace(const std::string& text) {
+  std::size_t first = 0;
+  while (first < text.size() && std::isspace(static_cast<unsigned char>(text[first]))) ++first;
+  std::size_t last = text.size();
+  while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) --last;
+  return text.substr(first, last - first);
+}
+
+// Parses `text` into `out`. Returns false and fills `error` (a phrase that
+// follows "the signature is not valid: ") when the text is malformed or names a
+// type the FFI scalar vocabulary does not have. The signature is *not* checked
+// against the build's ABI here; `validateSignature` does that, so a caller can
+// report a shape the target cannot marshal separately from a typo.
+inline bool parseSignature(const std::string& text, DynamicSignature& out, std::string& error) {
+  out = DynamicSignature{};
+  error.clear();
+  const std::string signature = trimSignatureSpace(text);
+  if (signature.empty()) {
+    error = "the signature is empty";
+    return false;
+  }
+  const std::size_t open = signature.find('(');
+  if (open == std::string::npos) {
+    error = "a C prototype looks like \"double(double,double)\"; there is no '(' in '" + signature +
+            "'";
+    return false;
+  }
+  if (signature.back() != ')') {
+    error = "'" + signature + "' does not end with ')'";
+    return false;
+  }
+  if (signature.find('(', open + 1) != std::string::npos ||
+      signature.find(')', open) != signature.size() - 1) {
+    error =
+        "a nested '(' or ')' is not part of a dynamic signature; a callback needs an "
+        "extern \"C\" declaration";
+    return false;
+  }
+
+  auto scalarSpec = [](const std::string& name) {
+    TypeSpec spec;
+    spec.scalarType = name;
+    return spec;
+  };
+  auto checkName = [&](const std::string& name, bool isReturn, const std::string& what) {
+    ParamClass paramClass = ParamClass::Int;
+    ReturnClass returnClass = ReturnClass::Int;
+    const bool known =
+        isReturn ? classifyReturn(name, returnClass) : classifyParam(name, paramClass);
+    if (known) return true;
+    error = what + " '" + name +
+            "' is not an FFI scalar (int, int8/16/32/64, uint, uint8/16/32/64, size_t, bool, "
+            "float, double, ptr, cstring, string); a struct or callback needs an extern \"C\" "
+            "declaration";
+    return false;
+  };
+
+  // No return type before the '(' means the function returns nothing.
+  const std::string returnName = trimSignatureSpace(signature.substr(0, open));
+  if (returnName.empty()) {
+    out.returnType = scalarSpec("void");
+  } else {
+    if (!checkName(returnName, /*isReturn=*/true, "return type")) return false;
+    out.returnType = scalarSpec(returnName);
+  }
+
+  const std::string body = signature.substr(open + 1, signature.size() - open - 2);
+  const std::string params = trimSignatureSpace(body);
+  if (params.empty()) return true;
+  // C's `f(void)` is a function that takes no arguments.
+  if (params == "void") return true;
+
+  std::size_t start = 0;
+  std::size_t index = 0;
+  for (;;) {
+    const std::size_t comma = params.find(',', start);
+    const std::string token = trimSignatureSpace(
+        params.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+    ++index;
+    if (token.empty()) {
+      error = "parameter " + std::to_string(index) + " is empty";
+      return false;
+    }
+    if (token == "...") {
+      if (comma != std::string::npos) {
+        error = "'...' must be the last parameter";
+        return false;
+      }
+      out.variadic = true;
+      return true;
+    }
+    if (!checkName(token, /*isReturn=*/false, "parameter type")) return false;
+    out.params.push_back(scalarSpec(token));
+    if (comma == std::string::npos) return true;
+    start = comma + 1;
+  }
 }
 
 }  // namespace ffi

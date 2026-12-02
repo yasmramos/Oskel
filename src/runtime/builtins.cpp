@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/util.h"
+#include "ffi_marshal.h"
 #include "runtime/runtime.h"
 #include "unicode_case.h"
 
@@ -102,6 +103,23 @@ std::string wantPath(Runtime& in, const std::string& fn, const Value& value,
     in.fail(fn + "() " + what + " must not contain a NUL byte");
   }
   return path;
+}
+
+// A raw address handle (`ptr`): what `dlopen`/`dlsym` return and `cfn`
+// consumes. A `cstring` or `buffer` handle is a different kind, so it is
+// rejected instead of being read as an address.
+int64_t wantAddress(Runtime& in, const std::string& fn, const Value& value) {
+  if (!value.isPtr()) {
+    in.fail(fn + "() expects a pointer handle, got '" + value.typeName() + "'");
+  }
+  const PtrObj& pointer = value.ptr();
+  if (pointer.kind != PtrKind::Void) {
+    in.fail(fn + "() expects a 'ptr' handle, got a '" + value.typeName() + "' handle");
+  }
+  if (pointer.released) {
+    in.fail(fn + "() used a released pointer handle");
+  }
+  return pointer.address;
 }
 
 // A file handle is an opaque `ptr` (PtrKind::Void) whose token is the host
@@ -1692,6 +1710,70 @@ void registerBuiltins(Runtime& in) {
       in.fail("cannot change to directory '" + path + "'");
     }
     return Value();
+  });
+
+  // Dynamic FFI (BACKLOG §20 item 10). `dlopen(path)` opens a shared library
+  // and returns an opaque handle; `dlopen()` -- or `dlopen(nil)` -- opens the
+  // running process, whose symbols are the ones an `extern "C"` declaration
+  // already resolves against. `dlsym(handle, name)` returns the symbol's
+  // address as a `ptr`. A failure raises with the loader's own message, so
+  // `pcall` can recover and a program can see why instead of getting a nil that
+  // hides the difference between "no such library" and "no such symbol".
+  in.addNative("dlopen", [](Runtime& in, Args args) -> Value {
+    needBetween(in, "dlopen", args, 0, 1);
+    std::string path;
+    const char* requested = nullptr;
+    if (!args.empty() && !args[0].isNil()) {
+      path = wantPath(in, "dlopen", args[0], "library path");
+      requested = path.c_str();
+    }
+    void* handle = in.platform().openLibrary(requested);
+    if (handle == nullptr) {
+      in.fail("dlopen() cannot open " +
+              (requested != nullptr ? "'" + path + "'" : std::string("the running process")) +
+              ": " + in.platform().libraryError());
+    }
+    return makePtr(PtrKind::Void, {}, static_cast<int64_t>(reinterpret_cast<intptr_t>(handle)));
+  });
+
+  in.addNative("dlsym", [](Runtime& in, Args args) -> Value {
+    need(in, "dlsym", args, 2);
+    const int64_t handle = wantAddress(in, "dlsym", args[0]);
+    std::string symbol = wantString(in, "dlsym", args[1], "symbol");
+    if (symbol.empty()) in.fail("dlsym() symbol must not be empty");
+    if (symbol.find('\0') != std::string::npos) {
+      in.fail("dlsym() symbol must not contain a NUL byte");
+    }
+    void* address = in.platform().lookupInLibrary(
+        reinterpret_cast<void*>(static_cast<intptr_t>(handle)), symbol.c_str());
+    if (address == nullptr) {
+      in.fail("dlsym() cannot resolve '" + symbol + "': " + in.platform().libraryError());
+    }
+    return makePtr(PtrKind::Void, {}, static_cast<int64_t>(reinterpret_cast<intptr_t>(address)));
+  });
+
+  // `cfn(address, signature, name?)` turns an address into a callable. The
+  // signature is the C prototype the compiler reads from an `extern "C"`
+  // declaration (`"double(double,double)"`), so a dynamic call is validated by
+  // `validateSignature` and marshalled by the same thunks a static one is.
+  // `name` only labels the value in errors and `repr`; it defaults to "cfn".
+  in.addNative("cfn", [](Runtime& in, Args args) -> Value {
+    needBetween(in, "cfn", args, 2, 3);
+    const int64_t address = wantAddress(in, "cfn", args[0]);
+    const std::string signature = wantString(in, "cfn", args[1], "signature");
+    const std::string name = args.size() > 2 ? wantString(in, "cfn", args[2], "name") : "cfn";
+    ffi::DynamicSignature parsed;
+    std::string problem;
+    if (!ffi::parseSignature(signature, parsed, problem)) {
+      in.fail("cfn() signature '" + signature + "' is not valid: " + problem);
+    }
+    problem = ffi::validateSignature(parsed.params, parsed.returnType, parsed.variadic);
+    if (!problem.empty()) {
+      in.fail("cfn() signature '" + signature + "' cannot cross the C boundary: " + problem);
+    }
+    if (address == 0) in.fail("cfn() cannot bind '" + name + "' at address 0");
+    return ffi::makeExternNative(in, name, reinterpret_cast<void*>(static_cast<intptr_t>(address)),
+                                 parsed.params, parsed.returnType, parsed.variadic);
   });
 
   in.addNative("range", [](Runtime& in, Args args) -> Value {
