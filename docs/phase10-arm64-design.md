@@ -29,6 +29,10 @@ model and standard library are unchanged.
   a frame record, a zero return value and `ret`. `arm64_lower_test` wraps it in
   an `MH_OBJECT` and links a structural `MH_EXECUTE`, fixing the entry
   convention before any opcode is ported.
+- `arm64::lowerArm64Chunk` lowers `LOADK` (nil/bool/int), `MOVE`, `RETURN` and
+  `HALT` over a 16-byte register file based at x19; any other opcode throws
+  `LoweringError`. The first runnable hello-world still needs `print` and the
+  runtime.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
@@ -93,8 +97,8 @@ model and standard library are unchanged.
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
 2. (done) arm64 Mach-O container plus structural tests (still not executable).
-3. (entry skeleton done) arm64 runtime prelude and entry; hello-world end to
-   end on `macos-latest`.
+3. (entry and scalar opcodes done) arm64 runtime prelude and entry;
+   hello-world end to end on `macos-latest`.
 4. Builtins/operators/collections parity fixtures.
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
 6. Unwind and function starts for arm64.
