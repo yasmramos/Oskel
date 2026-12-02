@@ -420,14 +420,19 @@ a section is a closed item.
     `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
     longer blocks the task (`tests/72_net_async.oskl`). Remaining gaps, all
     recorded here rather than hidden: a freestanding or hosted **Linux** image
-    parks in `poll(2)`, while Windows and bare metal spin on their monotonic
-    clock for the timer and report a descriptor set as unsupported (exit 70,
-    `waiting on file descriptors is not supported on this target`), and a
+    parks in `poll(2)`; a **Windows** image waits on kernel handles with
+    `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
+    handle through `GetFileType` and mapping a hosted CRT descriptor with
+    `_get_osfhandle` first (an invalid or closed descriptor still words its
+    error differently: the VM says `wait() needs a file system`, the image
+    names the target; only that invalid-input path differs); **bare metal** has
+    no descriptor source, so it keeps
+    the timer spin and reports a descriptor set as unsupported (exit 70,
+    `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
-    no longer spins; it still has no descriptor binding, so `$wait` with a
-    non-empty set fails cleanly. A real `epoll`/`WaitForMultipleObjects`/
-    descriptor binding per target, plus a Windows socket binding, is the next
-    slice. PHASE 11.2.1 makes the type checker enforce opacity
+    no longer spins, but it still has no descriptor binding, so `$wait` with a
+    non-empty set fails cleanly. A real `epoll` binding and a Windows socket
+    binding are the next slice. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -640,30 +645,6 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-44. **[P2]** `$wait` has no descriptor implementation on Windows or bare metal,
-    so `awaitReady` on a file handle is refused there instead of parked. The
-    freestanding runtime binds the wait helper to the timer only
-    (`emitSpinWaitHelper`) and answers a descriptor set with -1, which the
-    builtin reports as "waiting on file descriptors is not supported on this
-    target" and exits 70. The capability gap is the item: the VM answers a disk
-    handle on Windows (`GetFileType == FILE_TYPE_DISK` is always readable) and
-    `poll` covers the set on Linux and macOS, so `tests/73_async_event_loop.oskl`
-    stays a VM test. Closing it means binding `WaitForMultipleObjects` (or
-    `WSAPoll` for a socket) in the Windows prelude and a real wait in bare
-    metal, and then registering the fixture in `oskel_aot_parity_fixtures`. A
-    second, smaller divergence blocks that registration even once the wait
-    exists: the VM words a failed wait as "wait() needs a file system" while the
-    image names the target, and the VM's text is misleading on a host that has
-    one -- unifying the two is a wording decision of its own.
-    The crash that used to shadow this item is fixed: the builtin's descriptor
-    frame was 536 bytes (8 mod 16), so the calls it made ran misaligned for the
-    Win64 ABI and the fail sink's `ExitProcess` faulted inside kernel32
-    (`0xC0000005`) after printing the message. The frame is 528 bytes and
-    `tests/aot_wait_unsupported.oskl` pins exit 70 with the message on Windows;
-    `sbAppendEscaped` had the same 40-byte defect and is 48 now. The diagnosis
-    in the old text -- the `oskel_call` frame of an async step -- was wrong: a
-    constant-message error raised from inside a step exits 70 on that target,
-    and the crash followed the `$wait` builtin alone.
 45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
     (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
     function takes only scalar parameters before the '...'` on both engines, so
@@ -1029,6 +1010,16 @@ git history. Item numbers are stable and never reused.
   reload it, convert to truthiness -- so each iteration is a chain of
   store-to-load forwards (~5 cycles each) instead of `inc`/`cmp`/`jl` on a
   register. (open: register allocation for hot loops).
+- #44 — A Windows freestanding image that raised a runtime error from inside an
+  async step exited with an access violation (`0xC0000005`) instead of 70. The
+  `$wait` builtin's descriptor frame was 536 bytes (8 mod 16), so its calls ran
+  misaligned for the Win64 ABI and the fail sink's `ExitProcess` faulted inside
+  kernel32; the frame is 528 bytes and `sbAppendEscaped` is 48. The reproducer
+  was `awaitReady` on a file handle, which the Windows prelude refused; the
+  Windows descriptor binding (item 32) now waits on kernel handles, so
+  `tests/73_async_event_loop.oskl` passes there and is registered in
+  `oskel_aot_parity_fixtures`. Bare metal still has no descriptor source;
+  item 32 tracks that capability gap. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -1115,7 +1106,7 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and 95 of the 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The fourteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`; and `73_async_event_loop` waits on a descriptor set, which the AOT Windows runtime reports as "not supported on this target" because it binds the timer only, so the fixture stays a VM test until the descriptor half exists there (a Windows binary that reaches that path exits 70 and reports the gap instead of faulting -- BACKLOG §6 item 44). (closed).
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).
