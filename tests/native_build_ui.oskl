@@ -211,6 +211,21 @@ let barHit = ui.hitTest(bar, 20, 20);
 assert(barHit != nil);
 assertEq(barHit.label, "B");
 
+// A Panel fills its frame, insets its child and forwards focus traversal.
+let panel = ui.Window("Panel", 120, 60,
+  ui.Panel(0xFFEEEEEE, 6, ui.Button("P", () => nil)).withSize(120, 60));
+ui.layout(panel, 120, 60);
+let panelCommands = ui.commands(panel);
+assertEq(len(panelCommands), 4);
+assertEq(panelCommands[1].color, 0xFFEEEEEE);
+assertEq(panelCommands[2].x, 6);
+assertEq(panelCommands[2].y, 6);
+let panelHit = ui.hitTest(panel, 10, 10);
+assert(panelHit != nil);
+assertEq(panelHit.label, "P");
+assert(ui.focusNext(panel));
+assertEq(ui.hitTest(panel, 10, 10).focus, true);
+
 // A renderer-supplied measurer drives the row: the button starts after the
 // text's real advance, not after the fixed headless advance.
 fn wide(text: string, size: int): int {

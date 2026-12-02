@@ -1,0 +1,41 @@
+// The dashboard is pure `std.ui`, so its pages can be laid out and inspected
+// without SDL or Skia. Each page must draw a title, stay inside the window and
+// end with the status line the window shows.
+import std.ui as ui;
+import ledger.ui;
+import ledger.demo;
+
+let book = demo.book();
+let titles = ["Trial balance", "Journal", "Chart of accounts", "Reports"];
+
+var page = 0;
+while (page < 4) {
+  let root = ledger.ui.build(book, page);
+  let commands = ui.commands(root);
+  assert(len(commands) > 10);
+  assertEq(commands[0].kind, "rect");
+
+  var title = false;
+  var status = false;
+  for command in commands {
+    if (command.kind == "text" && command.text == titles[page]) {
+      title = true;
+    }
+    if (command.kind == "text" && command.text.contains("balanced")) {
+      status = true;
+    }
+    assert(command.y + command.h <= ledger.ui.HEIGHT);
+  }
+  assert(title);
+  assert(status);
+  page = page + 1;
+}
+
+// The sidebar selection follows the page passed to `build`.
+let reports = ledger.ui.build(book, 3);
+let sidebar = reports.child.children[0];
+let navigation = sidebar.child.children[1];
+assertEq(type(navigation), "List");
+assertEq(navigation.selected, 3);
+
+print("ledger ui ok");
