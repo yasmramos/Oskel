@@ -716,6 +716,10 @@ Editor support: a VS Code syntax-highlighting extension lives in
 | macOS | `oskel-macos-arm64.tar.gz`, `.pkg`, `.dmg` |
 | Editor | `oskel-vscode.vsix` |
 
+The Windows setup defaults to a machine-wide install under Program Files and
+offers a per-user install that needs no elevation. It can add Oskel to the
+chosen PATH, associate `.oskl` files and add a desktop shortcut.
+
 Every release also ships a `SHA256SUMS` file; verify a download with
 `sha256sum -c SHA256SUMS`. The changelog for each version is in
 [`CHANGELOG.md`](CHANGELOG.md), and the maintainer checklist is in
