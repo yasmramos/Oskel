@@ -511,13 +511,13 @@ a section is a closed item.
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- 42 of the 49
-    `std` modules carry one, and 267 of the 583 `.oskl` files in the repo (the
-    legacy corpus, whose suites also compile loose through
-    `compileLoose`/`setStrictTypes(false)`); (b) the same rule for
-    *locals*, which needs the scope-aware slot table of item 42 first; (c) a
-    mode that also rejects an implicit `any` where the checker can prove a
-    narrower type (the "no silent dynamic" half); (d) decide whether `any`
+    count what is left. Still open: (a) remove the last markers -- 21 of the 50
+    `std` modules carry one (29 are typed), and 281 of the 587 `.oskl` files in
+    the repo, the other 260 of them in the legacy corpus, whose suites also
+    compile loose through `compileLoose`/`setStrictTypes(false)`; (b) the same
+    rule for *locals*, which needs the scope-aware slot table of item 42 first;
+    (c) a mode that also rejects an implicit `any` where the checker can prove
+    a narrower type (the "no silent dynamic" half); (d) decide whether `any`
     keeps its current unchecked behaviour or gains a checked downcast at the
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
@@ -937,3 +937,10 @@ git history. Item numbers are stable and never reused.
 - #15 — `oskelp`: the built-in `@Test` attribute landed; `oskelp test` discovers the marked functions through `oskelc --list-tests` and runs each in its own process, while a file without `@Test` keeps the whole-program contract. (closed).
 - #17 — `oskelp test <filter>` landed: a case-sensitive substring selects tests by file path or `@Test` name, the summary counts the filtered-out tests, a no-match filter succeeds, and `--native` follows the same selection. (closed).
 - #18 — `oskelp bench [<filter>]` landed: the ordinary programs under `benches/` are timed over `--iterations` runs, the filter selects by path, `--native` times the compiled binary, a failure exits `101`, and the workspace root covers every member. There is no `@Bench` annotation and no compiler change. (closed).
+- #19 — An unknown type name names what the import pre-scan probed
+  (`this file imports: mod.Dog`), and the three module probes keep the
+  `CompileError` they used to swallow, so a type a *broken* module should have
+  declared is reported with that module's own file, line and reason instead of
+  `unknown type name`. `tests/run_import_diagnostic_case.cmake` pins both
+  messages and the import that works. `installModuleProbes` installs the probes
+  and their failure log in one call. (closed).

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: the request-target forms of RFC 9112 §3.2.
 //
 // `std.http.Request` and `std.http.message` both have to turn the text a caller
@@ -22,7 +21,7 @@ import std.url as _url;
 // `{ok, scheme, host, port, target, error}`: `scheme`, `host` and `port` are
 // nil for the forms that carry no authority, and `target` is the request-target
 // text a request line needs.
-fn classify(url) {
+fn classify(url: any): map {
   if (type(url) != "string") {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
       error: "std.http: expected a URL or a request-target string, got '" + str(url) + "'"};
@@ -46,7 +45,7 @@ fn classify(url) {
 
 // The authority-form (`host:port`, which is what `CONNECT` sends), or
 // `{ok: false, ...}` when `url` is not one.
-fn _authority(url) {
+fn _authority(url: string): map {
   let parsed = _url.tryParse("//" + url);
   if (!parsed.ok) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
@@ -60,7 +59,7 @@ fn _authority(url) {
 }
 
 // The absolute-form, or the error that names every form this module accepts.
-fn _absolute(url) {
+fn _absolute(url: string): map {
   let parsed = _url.tryParse(url);
   if (!parsed.ok) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: parsed.error};

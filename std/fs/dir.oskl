@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: directories and file metadata.
 //
 // This is the half of `std.fs` that needs a host directory API. The AOT
@@ -14,22 +13,22 @@
 // A NUL byte is rejected at the primitive.
 
 // Removes a file or an empty directory.
-fn remove(path: string) {
+fn remove(path: string): void {
   fsRemove(path);
 }
 
 // Renames or moves a file or directory.
-fn rename(from: string, to: string) {
+fn rename(from: string, to: string): void {
   fsRename(from, to);
 }
 
 // Creates one directory. The parent must already exist.
-fn makeDir(path: string) {
+fn makeDir(path: string): void {
   fsMkdir(path);
 }
 
 // Removes an empty directory.
-fn removeDir(path: string) {
+fn removeDir(path: string): void {
   fsRmdir(path);
 }
 
@@ -51,7 +50,7 @@ fn walk(path: string): array {
   return entries;
 }
 
-fn _walkInto(path: string, entries: array) {
+fn _walkInto(path: string, entries: array): void {
   for name in listDir(path) {
     let child = _join(path, name);
     entries.push(child);
@@ -100,6 +99,6 @@ fn currentDir(): string {
 }
 
 // Changes the current working directory.
-fn changeDir(path: string) {
+fn changeDir(path: string): void {
   fsChdir(path);
 }

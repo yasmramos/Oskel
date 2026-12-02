@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Arbitrary-precision decimal arithmetic.
 //
 // `std.decimal` is the facade over the class module `std.decimal.BigDecimal`.
@@ -19,6 +18,6 @@ let BigDecimal = big;
 
 // The short constructor form. `decimal("19.99")` is exactly
 // `BigDecimal("19.99")`.
-fn decimal(value) {
+fn decimal(value: string): big {
   return BigDecimal(value);
 }

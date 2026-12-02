@@ -20,6 +20,11 @@
 // (a declaration whose initializer reads the same name, which is how a builtin
 // is surfaced under its own name). It is the Oskel equivalent of pylint's
 // W0622 (`redefined-builtin`) and ruff's A001.
+
+// The module probes the front end builds for `import` (`src/frontend/cli_internal.h`),
+// forward declared so this header stays free of the compiler's own headers.
+struct ModuleScanners;
+
 namespace oskelint {
 
 // One diagnostic. `line`/`col` are the position of the declaration's name.
@@ -39,12 +44,16 @@ const std::unordered_set<std::string>& builtinNames();
 // Lints `source` as a standalone file. `where` names the file in the messages
 // (the entry file's path, so a diagnostic reads like the compiler's).
 //
+// `scanners` makes an imported enum, interface or class a valid type
+// annotation, exactly as the compiler does; a caller without a module tree
+// leaves it null and the file is read as if it imported nothing.
+//
 // Returns the diagnostics in source order. A file that does not parse is not
 // the linter's business: `parseError` is set and the caller reports the
 // compiler's own message, so `oskelint` never disagrees with `oskel` about
 // whether a program is valid.
 std::vector<Diagnostic> lint(const std::string& source, const std::string& where,
-                             std::string& parseError);
+                             std::string& parseError, const ModuleScanners* scanners = nullptr);
 
 // Formats one diagnostic the way the compiler formats its own: the file, the
 // position, then the message, with the rule in brackets so a caller can filter.

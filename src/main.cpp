@@ -84,9 +84,9 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 
 // Compiles `source` (resolving any imports) and, unless `checkOnly`, runs it.
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
-int runSource(const std::string &source, const std::string &name,
-              const std::vector<std::string> &scriptArgs, bool checkOnly,
-              const std::string &argv0, bool useJit, TypeRule typeRule) {
+int runSource(const std::string& source, const std::string& name,
+              const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
+              bool useJit, TypeRule typeRule) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -101,9 +101,7 @@ int runSource(const std::string &source, const std::string &name,
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
-    parser.setEnumScanner(scanners.enums);
-    parser.setInterfaceScanner(scanners.interfaces);
-    parser.setClassScanner(scanners.classes);
+    installModuleProbes(parser, scanners);
     program = parser.parseProgram();
     warnings = parser.warnings();
   } catch (const CompileError &error) {
@@ -231,11 +229,10 @@ void printReplHelp() {
 }
 
 // Returns true when the REPL should exit.
-bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
-                   const std::string &argv0,
-                   const Parser::EnumScanner &replScanner,
-                   const Parser::InterfaceScanner &replInterfaceScanner,
-                   std::unordered_map<std::string, Parser::InterfaceInfo> &replInterfaces,
+bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
+                   const Parser::EnumScanner& replScanner,
+                   const Parser::InterfaceScanner& replInterfaceScanner,
+                   std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
@@ -311,9 +308,7 @@ bool handleCommand(VM &vm, Compiler &compiler, const std::string &command,
       compiler.setEnumScanner(fileScanners.enums);
       compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
-      parser.setEnumScanner(fileScanners.enums);
-      parser.setInterfaceScanner(fileScanners.interfaces);
-      parser.setClassScanner(fileScanners.classes);
+      installModuleProbes(parser, fileScanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
@@ -351,7 +346,7 @@ void publishReplValue(VM &vm, const Value &value) {
     std::cout << value.repr() << '\n';
 }
 
-void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, bool useJit,
+void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit,
           TypeRule typeRule) {
   // Same process-lifetime reason as the script engine: a stored callback may
   // run from an `atexit` handler after the REPL exits.
@@ -428,9 +423,7 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     if (!isStatementStart(trim(firstLineText))) {
       try {
         Parser expressionParser(tokens, "<repl>");
-        expressionParser.setEnumScanner(scanners.enums);
-        expressionParser.setInterfaceScanner(scanners.interfaces);
-        expressionParser.setClassScanner(scanners.classes);
+        installModuleProbes(expressionParser, scanners);
         expressionParser.seedInterfaces(replInterfaces);
         expressionParser.seedStructNames(compiler.structNames());
         expressionParser.seedClassNames(compiler.classNames());
@@ -456,9 +449,7 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
     std::vector<Warning> parseWarnings;
     try {
       Parser parser(tokens, "<repl>");
-      parser.setEnumScanner(scanners.enums);
-      parser.setInterfaceScanner(scanners.interfaces);
-      parser.setClassScanner(scanners.classes);
+      installModuleProbes(parser, scanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
       parser.seedClassNames(compiler.classNames());
@@ -475,9 +466,7 @@ void repl(const std::vector<std::string> &scriptArgs, const std::string &argv0, 
         // Convenience: accept a missing ';' at the end of a REPL entry.
         try {
           Parser parser(lex(buffer + ";"), "<repl>");
-          parser.setEnumScanner(scanners.enums);
-          parser.setInterfaceScanner(scanners.interfaces);
-          parser.setClassScanner(scanners.classes);
+          installModuleProbes(parser, scanners);
           parser.seedInterfaces(replInterfaces);
           parser.seedStructNames(compiler.structNames());
           parser.seedClassNames(compiler.classNames());
