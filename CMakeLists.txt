@@ -3054,6 +3054,25 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_MESSAGE=cannot call a value of type"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # A descriptor wait is unsupported in a freestanding Windows image, so a
+    # program that waits on a file handle must report the gap and exit 70. The
+    # VM is not the reference there: it answers a disk handle, which is why
+    # `OSKEL_VM_EXIT` states its exit code and the harness stops comparing
+    # stdout. The fixture pins the alignment of the builtin's descriptor frame
+    # (BACKLOG §6 item 44): a frame that is not a multiple of 16 makes the fail
+    # sink's `ExitProcess` fault after printing the message.
+    if(WIN32)
+      add_test(NAME oskel.build_wait_unsupported
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_wait_unsupported"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_wait_unsupported.oskl"
+          "-DOSKEL_EXPECTED_EXIT=70"
+          "-DOSKEL_VM_EXIT=0"
+          "-DOSKEL_EXPECTED_MESSAGE=waiting on file descriptors is not supported on this target"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+    endif()
+
   endif()
 
   # The VM trap is platform-independent: the VM never executes the body, so it
