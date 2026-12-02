@@ -2268,6 +2268,16 @@ fn cancelCompositionFocused(root): bool {
   return node.clearComposition();
 }
 
+// Window-coordinate rectangle of the focused text field and the caret offset
+// from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
+fn textInputArea(root): array {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return [];
+  }
+  return [node.x, node.y, node.w, node.h, node.caretX - node.x];
+}
+
 @MustUse
 fn backspaceFocused(root): bool {
   let node = _focusedNode(root);

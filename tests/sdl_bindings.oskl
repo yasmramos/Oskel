@@ -44,6 +44,8 @@ assertEq(std.internal.sdl.loadU32(height, 0), 240);
 let renderer = std.internal.sdl.SDL_CreateRenderer(window, nil);
 assert(renderer != nil);
 assertEq(std.internal.sdl.startTextInput(window), true);
+assertEq(std.internal.sdl.setTextInputArea(window, 10, 20, 100, 30, 42), true);
+assertEq(std.internal.sdl.clearTextInputArea(window), true);
 assertEq(std.internal.sdl.stopTextInput(window), true);
 assertEq(std.internal.sdl.setClipboardText("oskel clipboard"), true);
 assertEq(std.internal.sdl.clipboardText(), "oskel clipboard");

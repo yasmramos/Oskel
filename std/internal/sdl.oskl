@@ -77,6 +77,7 @@ extern "C" {
   fn SDL_PushEvent(event: ptr): bool;
   fn SDL_StartTextInput(window: ptr): bool;
   fn SDL_StopTextInput(window: ptr): bool;
+  fn SDL_SetTextInputArea(window: ptr, rect: ptr, cursor: int32): bool;
   fn SDL_GetModState(): int32;
   fn SDL_GetClipboardText(): cstring;
   fn SDL_SetClipboardText(text: cstring): bool;
@@ -150,6 +151,7 @@ const SDL_KMOD_MODE = 16384;
 // Layout constants. `SDL_EVENT_BYTES` is `sizeof(SDL_Event)` in SDL3 3.x.
 const SDL_EVENT_BYTES = 128;
 const SDL_FRECT_BYTES = 16;
+const SDL_RECT_BYTES = 16;
 const SDL_EVENT_TYPE_OFFSET = 0;
 const SDL_EVENT_SCANCODE_OFFSET = 24;
 const SDL_EVENT_KEY_OFFSET = 28;
@@ -349,6 +351,22 @@ fn startTextInput(window: ptr): bool {
 
 fn stopTextInput(window: ptr): bool {
   return SDL_StopTextInput(window);
+}
+
+// `SDL_Rect` is four `int`s; the cursor is an offset from the rectangle's left
+// edge in window coordinates, not a byte index into the text.
+fn setTextInputArea(window: ptr, x: int, y: int, w: int, h: int,
+                    cursor: int): bool {
+  let rect = buffer(SDL_RECT_BYTES);
+  storeU32(rect, 0, x);
+  storeU32(rect, 4, y);
+  storeU32(rect, 8, w);
+  storeU32(rect, 12, h);
+  return SDL_SetTextInputArea(window, rect, cursor);
+}
+
+fn clearTextInputArea(window: ptr): bool {
+  return SDL_SetTextInputArea(window, nil, 0);
 }
 
 fn shiftDown(): bool {

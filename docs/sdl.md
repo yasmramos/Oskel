@@ -153,6 +153,7 @@ The hand-written helpers keep the call sites short:
 | `clipboardText()` / `setClipboardText(text)` | Read and write the system clipboard. |
 | `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
 | `textEditing(event)` / `textEditingStart(event)` / `textEditingLength(event)` | The composing string and the range the IME will replace from an `SDL_EVENT_TEXT_EDITING` event; `-1` means "not set". |
+| `setTextInputArea(window, x, y, w, h, cursor)` / `clearTextInputArea(window)` | Tell the IME where the text field is, in window coordinates, and where its caret sits relative to the rectangle's left edge; `clearTextInputArea` passes a null rectangle. |
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
 `SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
