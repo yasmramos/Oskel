@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // WebAssembly backend parity fixture (PHASE 9).
 //
 // `oskel build --target wasm32-freestanding-wasm` compiles this file to a
@@ -78,25 +77,25 @@ switch (2) {
 print(switched);
 
 // --- functions, recursion and closures -------------------------------------
-fn add(a, b) { return a + b; }
+fn add(a: int, b: int): int { return a + b; }
 
-fn fib(n) {
+fn fib(n: int): int {
   if (n < 2) { return n; }
   return fib(n - 1) + fib(n - 2);
 }
 
 var counter = 0;
-fn bump() {
+fn bump(): int {
   counter = counter + 1;
   return counter;
 }
 
-fn makeAdder(n) {
-  return (x) => x + n;
+fn makeAdder(n: int): function {
+  return (x: any) => x + n;
 }
 
-fn nested(a) {
-  fn middle(b) {
+fn nested(a: int): function {
+  fn middle(b: int): function {
     return () => a + b;
   }
   return middle(10);
@@ -156,7 +155,7 @@ var nested = {"list": [1, {"deep": true}], "empty": {}};
 print(nested, nested.list[1].deep, len(nested.empty));
 
 // --- variadic functions ----------------------------------------------------
-fn collect(first, rest...) {
+fn collect(first: any, rest: any...): string {
   return str(first) + ":" + str(rest);
 }
 print(collect(1), collect(1, 2), collect("a", "b", "c", 4));

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.json: parsing, serializing and the JSON/Oskel value mapping.
 //
 // JSON maps onto Oskel's own values (null -> nil, number -> int|double, object
@@ -127,7 +126,7 @@ assertEq(bad.value, nil);
 assertEq(type(bad.error), "string");
 
 // --- the depth guard --------------------------------------------------------
-fn nest(n) {
+fn nest(n: int): string {
   var text = "";
   var i = 0;
   while (i < n) {

@@ -1,7 +1,6 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 import std.internal.skia as skia;
 
-fn assertEq(actual: int, expected: int) {
+fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
     panic("expected " + str(expected) + ", got " + str(actual));
   }

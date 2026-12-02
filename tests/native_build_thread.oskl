@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.thread on the hosted AOT backend (PHASE 15.2a).
 //
 // The base surface -- start, startWith, join, isAlive, currentId, pause and
@@ -10,8 +9,8 @@ import std.thread;
 
 var shared = 0;
 
-fn main() {
-  let sum = thread.startWith((a, b) => a + b, [20, 22]);
+fn main(): void {
+  let sum = thread.startWith((a: any, b: any) => a + b, [20, 22]);
   print(sum.id() > 0);
   print(sum.join());
   print(sum.isAlive());
