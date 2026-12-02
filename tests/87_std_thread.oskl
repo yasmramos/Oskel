@@ -3,9 +3,9 @@
 //
 // The VM is the reference engine for the Java-style model: workers share the
 // heap and the global table, `Mutex` serializes a critical section and
-// `Channel` passes values. Every assertion is deterministic, so the fixture
-// also documents the contract the AOT backend will have to match when it grows
-// a thread runtime.
+// `Channel` passes values. Every assertion is deterministic. The hosted AOT
+// backend covers the base thread surface in `native_build_thread.oskl`; Mutex
+// and Channel are still VM-only (PHASE 15.2b/15.2c).
 
 import std.thread;
 

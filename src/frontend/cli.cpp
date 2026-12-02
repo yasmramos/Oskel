@@ -855,7 +855,10 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
     command += " -o " + shellQuote(output);
     if (target.os == Os::Linux) command += " -no-pie";
     if (target.os == Os::MacOs) command += " -arch x86_64";
-    command += " -lm";
+    // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
+    // prelude. glibc before 2.34 keeps them in libpthread, so name the flag on
+    // every POSIX hosted link; macOS accepts it through libSystem.
+    command += " -pthread -lm";
     for (const std::string &dir : libraryPaths) command += " -L" + shellQuote(dir);
     for (const std::string &dir : runPaths) {
       command += " -Wl,-rpath," + shellQuote(dir);

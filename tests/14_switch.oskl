@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.5 §18.2: `switch` on literals and ranges.
 //
 // A `switch` evaluates its subject once and runs the body of the first case
@@ -6,7 +5,7 @@
 // is no fallthrough: at most one case body runs, then control leaves the
 // switch. A `default` clause is optional and runs only when nothing matched.
 
-fn classify(n) {
+fn classify(n: int): string {
   switch (n) {
     case 0: {
       return "zero";
@@ -30,7 +29,7 @@ assertEq(classify(15), "teens");
 assertEq(classify(99), "big");
 
 // Strings and booleans are valid labels.
-fn word(s) {
+fn word(s: string): int {
   switch (s) {
     case "a": {
       return 1;
@@ -49,7 +48,7 @@ assertEq(word("c"), 0);
 
 // The subject is evaluated exactly once, even with several cases.
 var evaluations = 0;
-fn subject() {
+fn subject(): int {
   evaluations += 1;
   return 2;
 }
@@ -108,7 +107,7 @@ while (i < 5) {
 assertEq(seen, "1.3.");
 
 // A signed numeric label is allowed (`case -1:`, `case +2:`).
-fn sign(n) {
+fn sign(n: int): string {
   switch (n) {
     case -1: { return "neg"; }
     case +2: { return "plus"; }
@@ -133,7 +132,7 @@ const ONE = 1;
 const TWO = 2;
 const THREE = 3;
 
-fn labelWord(n) {
+fn labelWord(n: int): string {
   switch (n) {
     case ONE: { return "one"; }
     case TWO: case THREE: { return "few"; }
@@ -146,7 +145,7 @@ assertEq(labelWord(3), "few");
 assertEq(labelWord(9), "many");
 
 // A local `const` or `let` in the same frame is a fixed value too.
-fn localLabel(n) {
+fn localLabel(n: int): bool {
   const TARGET = 42;
   switch (n) {
     case TARGET: { return true; }
@@ -158,9 +157,9 @@ assertEq(localLabel(41), false);
 
 // A `const` local of an enclosing function is captured as an upvalue and is a
 // fixed value too.
-fn makeMatcher() {
+fn makeMatcher(): function {
   const TARGET = 99;
-  fn match(n) {
+  fn match(n: int): string {
     switch (n) {
       case TARGET: { return "yes"; }
       default: { return "no"; }

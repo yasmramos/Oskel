@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // std.net: IPv4, IPv6, CIDR, host/port text and scheme defaults.
 //
 // The module is pure Oskel over the portable primitive surface, so every

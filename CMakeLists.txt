@@ -674,6 +674,10 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(bytecode_io_test)
   oskel_add_cpp_test(freestanding_test)
   oskel_add_cpp_test(bare_metal_test)
+  # The boot cases finish in 6-11 s on every runner. A hung emulator used to
+  # burn the 1500 s default and turn one QEMU regression into a 25-minute job,
+  # so the test carries its own ceiling.
+  set_tests_properties(bare_metal_test PROPERTIES TIMEOUT 300)
 
   # `lookupSymbol` must find a DLL loaded after startup on Windows and a symbol
   # the executable itself defines on POSIX. The Windows path loads the DLL CMake
@@ -1076,9 +1080,9 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
-  # `std.thread` is backed by the development VM's OS-thread runtime; the AOT
-  # backend has no thread entry yet, so a used thread builtin must fail with a
-  # dedicated message and exit 65, never emit a half-working image (PHASE 15.2).
+  # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
+  # image still has no host, so a used thread builtin must fail with a dedicated
+  # message and exit 65, never emit a half-working image.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME oskel.build_thread_requires_vm
@@ -1086,8 +1090,21 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_thread_requires_vm"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
-        "-DEXPECTED_MESSAGE=std[.]thread requires the development VM"
+        "-DEXPECTED_MESSAGE=std[.]thread requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # The hosted base surface: start/startWith/join/isAlive/currentId/pause/yield
+  # must match the VM byte for byte, including a worker that starts a worker.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_thread
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_thread"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_thread PROPERTIES TIMEOUT 60)
   endif()
 
   # --- `oskel build`: compile to a native binary and run it (PHASE 7d/7e) ---
@@ -2917,6 +2934,54 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # `input` and `args` are host imports: the runner feeds the same argument
+    # vector and stdin to the VM and the module.
+    add_test(NAME oskel.build_wasm_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_args"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_args.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_ARGS=one;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_input.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_input.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The same two modules through the WASI adapter: `args` comes from the
+    # adapter's argument vector and `input` reads `wasi_snapshot_preview1` fd 0.
+    add_test(NAME oskel.build_wasm_args_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_args_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_args.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_ARGS=one;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_input_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_input_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_input.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_input.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `pcall` catches a runtime error through the host's `oskel.fail` import.
     add_test(NAME oskel.build_wasm_pcall
       COMMAND ${CMAKE_COMMAND}
@@ -3447,6 +3512,8 @@ if(BUILD_TESTING)
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
+      oskel.build_wasm_args oskel.build_wasm_input
+      oskel.build_wasm_args_wasi oskel.build_wasm_input_wasi
       oskel.build_wasm_wasi_host oskel.build_wasm_pcall_wasi
       PROPERTIES TIMEOUT 120)
   endif()

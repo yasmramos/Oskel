@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // String literals, interpolation and methods.
 
 var name = "Oskel";

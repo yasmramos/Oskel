@@ -1,10 +1,9 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: a module that qualified-imports another module. The namespace
 // `modules.helper` is visible to this module's own functions but must not leak
 // into the importing program.
 
 import modules.helper;
 
-fn viaQual() {
+fn viaQual(): int {
   return modules.helper.helper();
 }

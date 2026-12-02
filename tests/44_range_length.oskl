@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `Range::length` computed `end - start` in `int64`, which overflows for a span
 // wider than `INT64_MAX` (for example `-9223372036854775807..9223372036854775807`).
 // The signed overflow is undefined behaviour and used to return a negative

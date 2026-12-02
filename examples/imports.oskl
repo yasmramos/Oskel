@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Modules and the four Java-style import forms.
 //
 // The fixture lives at examples/modules/geometry.oskl, so the dotted path

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 11.2.6: async lambdas, Future chaining and combinators.
 
 async fn inc(x: int): int {
@@ -12,7 +11,7 @@ async fn boom(): int {
 let triple = async (x: int) => x * 3;
 print(await triple(7));
 
-let chained = inc(1).then((v) => v * 2).then((v) => v + 1);
+let chained = inc(1).then((v: any) => v * 2).then((v: any) => v + 1);
 let stable = inc(1);
 print(stable.then == stable.then);
 print(stable.catch == stable.catch);
@@ -23,8 +22,8 @@ let nested = async (x: int) => {
 };
 print(await nested(10));
 
-print(isError(await boom().then((v) => v)));
-print(await boom().catch((e) => 99));
+print(isError(await boom().then((v: any) => v)));
+print(await boom().catch((e: any) => 99));
 
 print(await joinAll([inc(1), inc(2)]));
 print(await allFutures([inc(3), inc(4)]));

@@ -637,6 +637,7 @@ constexpr std::int64_t kWinStdOutputHandle = -11;  // GetStdHandle(STD_OUTPUT_HA
 constexpr std::int64_t kWinStdErrorHandle = -12;   // GetStdHandle(STD_ERROR_HANDLE)
 constexpr std::int64_t kWinMemCommitReserve = 0x3000;  // MEM_COMMIT | MEM_RESERVE
 constexpr std::int64_t kWinPageReadWrite = 0x04;       // PAGE_READWRITE
+constexpr std::int64_t kWinMemRelease = 0x8000;        // MEM_RELEASE
 constexpr std::int64_t kWinShadowSpace = 32;
 // Seconds between the Windows FILETIME epoch (1601-01-01 UTC) and the Unix
 // epoch (1970-01-01 UTC): 134774 days. A FILETIME counts 100-ns intervals, so
@@ -1874,6 +1875,102 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.retInsn();
   }
 
+  // --- the OS-thread surface (PHASE 15.2a) ---
+  // The shared runtime owns the record and the value hand-off; these thunks are
+  // the only place the host ABI appears. A POSIX thread handle is a pointer to
+  // a heap-allocated `pthread_t`, so the runtime can carry it as an opaque
+  // `int`; `threadJoin` reads the `pthread_t` back, joins it and frees the
+  // small handle. `pthread_create` receives the lowering's System V entry
+  // directly, so no ABI adapter is needed on this host.
+  code.bind(handles.threadCreate);
+  {
+    CodeGen::Label failed = code.newLabel();
+    CodeGen::Label createFailed = code.newLabel();
+    CodeGen::Label done = code.newLabel();
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.push(X64Reg::Rbx);
+    code.push(X64Reg::R12);
+    code.push(X64Reg::R13);
+    code.subRegImm32(X64Reg::Rsp, 8);
+    code.movReg(X64Reg::Rbx, X64Reg::Rdi);  // entry
+    code.movReg(X64Reg::R12, X64Reg::Rsi);  // arg
+    code.movImm(X64Reg::Rdi, 8);
+    code.callExternal("malloc");
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Eq, failed);
+    code.movReg(X64Reg::R13, X64Reg::Rax);
+    code.movReg(X64Reg::Rdi, X64Reg::R13);
+    code.xorReg(X64Reg::Rsi, X64Reg::Rsi);
+    code.movReg(X64Reg::Rdx, X64Reg::Rbx);
+    code.movReg(X64Reg::Rcx, X64Reg::R12);
+    code.callExternal("pthread_create");
+    code.andImm32(X64Reg::Rax, -1);  // pthread_create returns int; clear the upper half
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Ne, createFailed);
+    code.movReg(X64Reg::Rax, X64Reg::R13);
+    code.jmp(done);
+    code.bind(createFailed);
+    code.movReg(X64Reg::Rdi, X64Reg::R13);
+    code.callExternal("free");
+    code.bind(failed);
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.bind(done);
+    code.leaMem(X64Reg::Rsp, X64Reg::Rbp, -24);
+    code.pop(X64Reg::R13);
+    code.pop(X64Reg::R12);
+    code.pop(X64Reg::Rbx);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  }
+
+  code.bind(handles.threadJoin);
+  {
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.push(X64Reg::Rbx);
+    code.subRegImm32(X64Reg::Rsp, 8);
+    code.movReg(X64Reg::Rbx, X64Reg::Rdi);
+    code.movFromMem(X64Reg::Rdi, X64Reg::Rbx, 0);  // pthread_t value
+    code.xorReg(X64Reg::Rsi, X64Reg::Rsi);
+    code.callExternal("pthread_join");
+    code.movReg(X64Reg::Rdi, X64Reg::Rbx);
+    code.callExternal("free");
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.leaMem(X64Reg::Rsp, X64Reg::Rbp, -8);
+    code.pop(X64Reg::Rbx);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  }
+
+  code.bind(handles.threadYield);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("sched_yield");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.threadSleep);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.movImm(X64Reg::Rax, 1000);
+  code.imulReg(X64Reg::Rdi, X64Reg::Rax);
+  code.callExternal("usleep");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.threadCurrentId);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.callExternal("pthread_self");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // The program's entry becomes the C `main` the C runtime calls: the lowering
   // already gives it the `int main(void)` shape (no arguments, an `int`
   // result), so no thunk is needed. `_start` -- which crt1.o defines -- reaches
@@ -2453,6 +2550,137 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.retInsn();
   }
 
+  // --- the OS-thread surface (PHASE 15.2a) ---
+  // `CreateThread` takes a Microsoft x64 callback, while the lowering's thread
+  // entry is System V. The context carries the entry/arg pair; the adapter
+  // switches the one argument register, saves the nonvolatile rdi/rsi (SysV
+  // considers them caller-saved), calls the entry and frees the context.
+  code.bind(handles.threadCreate);
+  {
+    CodeGen::Label failed = code.newLabel();
+    CodeGen::Label beginFailed = code.newLabel();
+    CodeGen::Label done = code.newLabel();
+    CodeGen::Label adapter = code.newLabel();
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.push(X64Reg::Rbx);
+    code.push(X64Reg::R12);
+    code.push(X64Reg::R13);
+    code.push(X64Reg::R14);
+    code.subRegImm32(X64Reg::Rsp, 48);              // shadow space + two stack arguments
+    code.movReg(X64Reg::R13, X64Reg::Rdi);          // entry (System V input)
+    code.movReg(X64Reg::R14, X64Reg::Rsi);          // arg
+    code.xorReg(X64Reg::Rcx, X64Reg::Rcx);          // lpAddress = NULL
+    code.movImm(X64Reg::Rdx, 16);                   // dwSize
+    code.movImm(X64Reg::R8, kWinMemCommitReserve);  // MEM_COMMIT | MEM_RESERVE
+    code.movImm(X64Reg::R9, kWinPageReadWrite);     // PAGE_READWRITE
+    code.callExternal("VirtualAlloc");
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Eq, failed);
+    code.movReg(X64Reg::Rbx, X64Reg::Rax);
+    code.movToMem(X64Reg::Rbx, 0, X64Reg::R13);
+    code.movToMem(X64Reg::Rbx, 8, X64Reg::R14);
+    code.xorReg(X64Reg::Rcx, X64Reg::Rcx);  // security = NULL
+    code.xorReg(X64Reg::Rdx, X64Reg::Rdx);  // stack size = 0
+    code.leaRipLabel(X64Reg::R8, adapter);
+    code.movReg(X64Reg::R9, X64Reg::Rbx);  // arglist
+    code.movImmToMem(X64Reg::Rsp, 32, 0);  // initflag
+    code.movImmToMem(X64Reg::Rsp, 40, 0);  // thrdaddr = NULL
+    code.callExternal("CreateThread");
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Eq, beginFailed);
+    code.jmp(done);
+    code.bind(beginFailed);
+    code.movReg(X64Reg::Rcx, X64Reg::Rbx);
+    code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+    code.movImm(X64Reg::R8, kWinMemRelease);
+    code.callExternal("VirtualFree");
+    code.bind(failed);
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.bind(done);
+    code.leaMem(X64Reg::Rsp, X64Reg::Rbp, -32);
+    code.pop(X64Reg::R14);
+    code.pop(X64Reg::R13);
+    code.pop(X64Reg::R12);
+    code.pop(X64Reg::Rbx);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+
+    code.bind(adapter);
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.push(X64Reg::Rbx);
+    code.push(X64Reg::Rdi);
+    code.push(X64Reg::Rsi);
+    code.subRegImm32(X64Reg::Rsp, 40);
+    code.movReg(X64Reg::Rbx, X64Reg::Rcx);  // context
+    code.movFromMem(X64Reg::Rdi, X64Reg::Rbx, 8);
+    code.movFromMem(X64Reg::Rax, X64Reg::Rbx, 0);
+    code.callReg(X64Reg::Rax);
+    code.movReg(X64Reg::Rcx, X64Reg::Rbx);
+    code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+    code.movImm(X64Reg::R8, kWinMemRelease);
+    code.callExternal("VirtualFree");
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.leaMem(X64Reg::Rsp, X64Reg::Rbp, -24);
+    code.pop(X64Reg::Rsi);
+    code.pop(X64Reg::Rdi);
+    code.pop(X64Reg::Rbx);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  }
+
+  code.bind(handles.threadJoin);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.push(X64Reg::Rbx);
+  code.subRegImm32(X64Reg::Rsp, 40);
+  code.movReg(X64Reg::Rbx, X64Reg::Rdi);  // handle (System V input)
+  code.movReg(X64Reg::Rcx, X64Reg::Rbx);
+  code.movImm(X64Reg::Rdx, -1);  // INFINITE
+  code.callExternal("WaitForSingleObject");
+  code.movReg(X64Reg::Rcx, X64Reg::Rbx);
+  code.callExternal("CloseHandle");
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.leaMem(X64Reg::Rsp, X64Reg::Rbp, -8);
+  code.pop(X64Reg::Rbx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.threadYield);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 32);
+  code.callExternal("SwitchToThread");
+  code.addImm32(X64Reg::Rsp, 32);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.threadSleep);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 32);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);
+  code.callExternal("Sleep");
+  code.addImm32(X64Reg::Rsp, 32);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  code.bind(handles.threadCurrentId);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 32);
+  code.callExternal("GetCurrentThreadId");
+  code.andImm32(X64Reg::Rax, -1);  // zero-extend the DWORD result
+  code.addImm32(X64Reg::Rsp, 32);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
 
   // The C runtime and the own linker's `_start` call `main` with the Microsoft
   // x64 convention: argc in rcx, argv in rdx. The Oskel chunk reads rdi/rsi,
