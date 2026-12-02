@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 12.1/12.2: interfaces and traits on the VM, the AOT backend and WASM,
 // including an interface implemented inside an imported module.
 import { NestedSquare } from modules.interface_nested;
@@ -15,7 +14,7 @@ trait Describable {
 
 class Circle implements Shape, Describable {
   r: double;
-  fn init(r: double) { self.r = r; }
+  fn init(r: double): void { self.r = r; }
   fn area(): double { return 3.0 * self.r * self.r; }
   fn name(): string { return "circle"; }
   fn describe(): string { return self.name() + ":" + str(self.area()); }
@@ -23,14 +22,14 @@ class Circle implements Shape, Describable {
 
 class ImportedCircle implements geom.Shape {
   r: double;
-  fn init(r: double) { self.r = r; }
+  fn init(r: double): void { self.r = r; }
   fn area(): double { return 3.0 * self.r * self.r; }
   fn name(): string { return "imported-circle"; }
 }
 
 class Square implements Shape, Describable {
   side: double;
-  fn init(side: double) { self.side = side; }
+  fn init(side: double): void { self.side = side; }
   fn area(): double { return self.side * self.side; }
   fn name(): string { return "square"; }
   fn describe(): string { return self.name() + ":" + str(self.area()); }

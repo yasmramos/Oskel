@@ -123,6 +123,7 @@ directly:
   `SDL_RenderPresent`.
 - Events: `SDL_PollEvent`, `SDL_PushEvent`.
 - Text input: `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_GetModState`.
+- Clipboard: `SDL_GetClipboardText`, `SDL_SetClipboardText`.
 - Time: `SDL_GetTicks`, `SDL_Delay`.
 
 SDL3 differs from SDL2 in ways the module reflects: `SDL_CreateWindow` takes no
@@ -146,15 +147,24 @@ The hand-written helpers keep the call sites short:
 | `eventType`, `keyCode`, `keyScancode`, `mouseX`, `mouseY`, `mouseButton`, `mouseButtonDown` | Read an event. |
 | `wheelX(event)`, `wheelY(event)`, `wheelMouseX(event)`, `wheelMouseY(event)` | The scroll amount and pointer position of `SDL_EVENT_MOUSE_WHEEL`. |
 | `startTextInput(window)` / `stopTextInput(window)` | Enable and disable SDL text input for the window. |
-| `shiftDown()` | Whether either Shift key is held, through `SDL_GetModState`. |
+| `shiftDown()` / `ctrlDown()` | Whether either Shift or Ctrl key is held, through `SDL_GetModState`. |
+| `textInputBlocked()` | Whether a text-input event belongs to a Ctrl chord and must be ignored; AltGr (`Ctrl+Alt` or `SDL_KMOD_MODE`) still produces text. |
+| `clipboardText()` / `setClipboardText(text)` | Read and write the system clipboard. |
 | `textInput(event)` | The UTF-8 text of an `SDL_EVENT_TEXT_INPUT` event. |
 
 The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
 `SDL_EVENT_*` types used by the helpers, and `SDLK_ESCAPE`, `SDLK_RETURN`,
-`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, the arrow keys and
-`SDL_KMOD_SHIFT`.
+`SDLK_SPACE`, `SDLK_TAB`, `SDLK_BACKSPACE`, `SDLK_DELETE`, `SDLK_A`, `SDLK_C`,
+`SDLK_V`, `SDLK_X`, the arrow keys, `SDLK_HOME`, `SDLK_END`, `SDLK_PAGEUP`,
+`SDLK_PAGEDOWN`, `SDL_KMOD_SHIFT`, `SDL_KMOD_CTRL`, `SDL_KMOD_ALT` and
+`SDL_KMOD_MODE`.
 Add the ones a program needs to the module; the generated block does not carry
 C enum values.
+
+`clipboardText()` copies SDL's C string into an Oskel `string`. SDL owns the
+original allocation, and a returned `cstring` does not expose its source
+address, so the module cannot call `SDL_free`; that allocation lives until the
+process exits (BACKLOG §6 item 27).
 
 ## Events
 

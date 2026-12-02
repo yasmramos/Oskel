@@ -1264,6 +1264,29 @@ class List extends Component implements Interactive {
     return self.select(index);
   }
 
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.items) - 1);
+  }
+
+  // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
+  // a standalone list pages by what is visible; an empty frame falls back to
+  // one row.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
   fn select(index: int): bool {
     if (len(self.items) == 0) {
       return false;
@@ -1387,12 +1410,20 @@ class TextField extends Component {
   focusWidth: int = 2;
   caret: int = 0;
   caretX: int = 0;
+  anchor: int = 0;
+  selectionX: int = 0;
+  selectionW: int = 0;
+  selectionColor: int = 0xFFDBEAFE;
+  dragging: bool = false;
+  charX: array;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
     self.placeholder = placeholder;
     self.onChange = onChange;
     self.caret = len(value);
+    self.anchor = self.caret;
+    self.charX = [];
   }
 
   fn withSubmit(callback: function) {
@@ -1417,10 +1448,32 @@ class TextField extends Component {
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
-    self.caretX = x + self.padding + measure(self.value[0:self.caret], self.size);
+    self.charX = [];
+    var i = 0;
+    while (i <= len(self.value)) {
+      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
+      i = i + 1;
+    }
+    self.caretX = self.charX[self.caret];
     let maxX = x + w - self.padding;
     if (self.caretX > maxX) {
       self.caretX = maxX;
+    }
+    self.selectionW = 0;
+    if (self.hasSelection()) {
+      var left = self.charX[self.selectionStart()];
+      var right = self.charX[self.selectionEnd()];
+      let minX = x + self.padding;
+      if (left < minX) {
+        left = minX;
+      }
+      if (right > maxX) {
+        right = maxX;
+      }
+      if (right > left) {
+        self.selectionX = left;
+        self.selectionW = right - left;
+      }
     }
     return self;
   }
@@ -1435,6 +1488,11 @@ class TextField extends Component {
       fill = self.hoverBackground;
     }
     _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    if (self.selectionW > 0) {
+      _push(out, "rect", self.selectionX,
+            self.y + int((self.h - self.size) / 2), self.selectionW,
+            self.size, self.selectionColor, "", 0);
+    }
     let shown = self.value == "" ? self.placeholder : self.value;
     let shownColor = self.value == "" ? self.placeholderColor : self.color;
     _push(out, "text", self.x + self.padding,
@@ -1454,56 +1512,211 @@ class TextField extends Component {
     return false;
   }
 
+  fn setPressed(x: int, y: int): bool {
+    let over = self.contains(x, y);
+    var changed = false;
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    if (!over) {
+      if (self.dragging) {
+        self.dragging = false;
+        changed = true;
+      }
+      return changed;
+    }
+    self.dragging = true;
+    if (self.caretTo(self._indexAt(x))) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging) {
+      return false;
+    }
+    return self.selectTo(self._indexAt(x));
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The character boundary nearest to `x`, clamped to the field's text area.
+  fn _indexAt(x: int): int {
+    if (len(self.charX) == 0) {
+      return self.caret;
+    }
+    let left = self.x + self.padding;
+    let right = self.x + self.w - self.padding;
+    if (x <= left) {
+      return 0;
+    }
+    if (x >= right) {
+      return len(self.value);
+    }
+    var best = 0;
+    var bestDistance = self.charX[0] - x;
+    if (bestDistance < 0) {
+      bestDistance = -bestDistance;
+    }
+    var i = 1;
+    while (i < len(self.charX)) {
+      var distance = self.charX[i] - x;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return best;
+  }
+
+  fn selectionStart(): int {
+    if (self.anchor < self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn selectionEnd(): int {
+    if (self.anchor > self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn hasSelection(): bool {
+    return self.anchor != self.caret;
+  }
+
+  fn selectedText(): string {
+    if (!self.hasSelection()) {
+      return "";
+    }
+    return self.value[self.selectionStart():self.selectionEnd()];
+  }
+
+  fn _replaceRange(start: int, end: int, text: string): bool {
+    if (start == end && text == "") {
+      return false;
+    }
+    self.value = self.value[0:start] + text + self.value[end:len(self.value)];
+    self.caret = start + len(text);
+    self.anchor = self.caret;
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
   fn insert(text: string): bool {
     if (text == "") {
       return false;
     }
-    let before = self.value[0:self.caret];
-    let after = self.value[self.caret:len(self.value)];
-    self.value = before + text + after;
-    self.caret = self.caret + len(text);
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
+    return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
   }
 
   fn backspace(): bool {
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
     if (self.caret <= 0) {
       return false;
     }
-    self.value = self.value[0:self.caret - 1] + self.value[self.caret:len(self.value)];
-    self.caret = self.caret - 1;
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
+    return self._replaceRange(self.caret - 1, self.caret, "");
   }
 
   fn deleteForward(): bool {
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
     if (self.caret >= len(self.value)) {
       return false;
     }
-    self.value = self.value[0:self.caret] + self.value[self.caret + 1:len(self.value)];
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
+    return self._replaceRange(self.caret, self.caret + 1, "");
   }
 
-  fn moveCaret(delta: int): bool {
-    var next = self.caret + delta;
+  fn setCaret(index: int, extend: bool): bool {
+    var next = index;
     if (next < 0) {
       next = 0;
     }
     if (next > len(self.value)) {
       next = len(self.value);
     }
+    if (!extend) {
+      if (next == self.caret && self.anchor == next) {
+        return false;
+      }
+      self.caret = next;
+      self.anchor = next;
+      return true;
+    }
     if (next == self.caret) {
       return false;
     }
     self.caret = next;
     return true;
+  }
+
+  fn caretTo(index: int): bool {
+    return self.setCaret(index, false);
+  }
+
+  fn selectTo(index: int): bool {
+    return self.setCaret(index, true);
+  }
+
+  fn moveCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, false);
+  }
+
+  fn extendCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, true);
+  }
+
+  fn selectAll(): bool {
+    if (len(self.value) == 0) {
+      return false;
+    }
+    if (self.anchor == 0 && self.caret == len(self.value)) {
+      return false;
+    }
+    self.anchor = 0;
+    self.caret = len(self.value);
+    return true;
+  }
+
+  fn copy(): string {
+    return self.selectedText();
+  }
+
+  fn cut(): string {
+    let text = self.selectedText();
+    if (text == "") {
+      return "";
+    }
+    _ = self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    return text;
+  }
+
+  fn paste(text: string): bool {
+    return self.insert(text);
   }
 
   fn submit(): bool {
@@ -1685,9 +1898,9 @@ fn _scrollHit(node, x, y) {
   return nil;
 }
 
-// The `Scroll` or `Slider` whose drag is active, or nil. A drag continues
-// after the pointer leaves the widget, so this walks the whole tree instead of
-// asking the hit test.
+// The `Scroll`, `Slider` or `TextField` whose drag is active, or nil. A drag
+// continues after the pointer leaves the widget, so this walks the whole tree
+// instead of asking the hit test.
 fn _draggingControl(node) {
   let kind = type(node);
   if (kind == "Scroll") {
@@ -1696,7 +1909,7 @@ fn _draggingControl(node) {
     }
     return _draggingControl(node.child);
   }
-  if (kind == "Slider") {
+  if (kind == "Slider" || kind == "TextField") {
     if (node.dragging) {
       return node;
     }
@@ -1880,6 +2093,118 @@ fn moveCaretFocused(root, delta): bool {
     return false;
   }
   return node.moveCaret(delta);
+}
+
+// Home moves a text field's caret to the start or selects the first row of a
+// list/menu; End does the same at the other end.
+@MustUse
+fn homeFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(0);
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectFirst();
+  }
+  return false;
+}
+
+@MustUse
+fn endFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "TextField") {
+    return node.caretTo(len(node.value));
+  }
+  if (kind == "List" || kind == "Menu") {
+    return node.selectLast();
+  }
+  return false;
+}
+
+@MustUse
+fn selectAllFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectAll();
+}
+
+@MustUse
+fn extendCaretFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.extendCaret(delta);
+}
+
+@MustUse
+fn selectHomeFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectTo(0);
+}
+
+@MustUse
+fn selectEndFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.selectTo(len(node.value));
+}
+
+@MustUse
+fn copyFocused(root): string {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return "";
+  }
+  return node.copy();
+}
+
+@MustUse
+fn cutFocused(root): string {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return "";
+  }
+  return node.cut();
+}
+
+@MustUse
+fn pasteFocused(root, text): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "TextField") {
+    return false;
+  }
+  return node.paste(text);
+}
+
+// PageUp/PageDown move the focused list or menu by one viewport; a text field
+// is single-line, so the keys do nothing there.
+@MustUse
+fn pageFocused(root, delta): bool {
+  let node = _focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "List" && kind != "Menu") {
+    return false;
+  }
+  return node.page(delta);
 }
 
 @MustUse

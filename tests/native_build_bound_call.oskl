@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A method call allocates nothing (BACKLOG §6 item 35).
 //
 // `xs.push(i)` compiles to `GETTABLE` (the bound method) plus `CALL`, and the
@@ -14,7 +13,7 @@
 class Counter {
   value: int;
 
-  fn init(start: int) {
+  fn init(start: int): void {
     self.value = start;
   }
 
@@ -28,7 +27,7 @@ fn makeArray(): array {
   return [10, 20];
 }
 
-fn main() {
+fn main(): void {
   var xs = [3, 1, 2];
 
   // Arrays: one call per selector, so a mis-numbered selector table shows up.
@@ -45,19 +44,19 @@ fn main() {
   print(xs.concat([5, 6]).length);
   print(xs.reversed().join(""));
   print(xs.clone().length);
-  print(xs.map((v) => v * 10).join(""));
-  print(xs.filter((v) => v > 1).length);
+  print(xs.map((v: any) => v * 10).join(""));
+  print(xs.filter((v: any) => v > 1).length);
   var seen = 0;
-  xs.each((v) => { seen += v; });
+  xs.each((v: any) => { seen += v; });
   print(seen);
-  print(xs.find((v) => v == 2));
-  print(xs.any((v) => v == 1));
-  print(xs.all((v) => v > 0));
-  print(xs.reduce((acc, v) => acc + v, 0));
+  print(xs.find((v: any) => v == 2));
+  print(xs.any((v: any) => v == 1));
+  print(xs.all((v: any) => v > 0));
+  print(xs.reduce((acc: any, v: any) => acc + v, 0));
   print(xs.sum());
   print(xs.join("-"));
-  print(xs.sorted((a, b) => a > b).join(""));
-  xs.sort((a, b) => a < b);
+  print(xs.sorted((a: any, b: any) => a > b).join(""));
+  xs.sort((a: any, b: any) => a < b);
   print(xs.join(""));
   print(xs.clear().length);
 
@@ -116,7 +115,7 @@ fn main() {
     print("branch");
   }
   print(xs.contains(1) ? "yes" : "no");
-  print(xs.length > 2 && xs.any((v) => v == 2));
+  print(xs.length > 2 && xs.any((v: any) => v == 2));
   xs.push(xs.length);
   print(xs.join(""));
   var bound = xs.push;

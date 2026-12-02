@@ -630,6 +630,11 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(object_test)
   oskel_add_cpp_test(link_test)
   oskel_add_cpp_test(link_pe_test)
+  add_test(NAME oskel.aot_unwind
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_aot_unwind.cmake"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
   if(APPLE)
     add_test(NAME oskel.build_hosted_own_macos
@@ -2089,6 +2094,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_json"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_json.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # PHASE 14.2: the loop register promotion. The fixture covers a promoted
+    # counter, a mixed int/double body (only the counter is promoted), a
+    # counter captured by a closure, break/continue and a nested loop, and
+    # compares the native output with the VM byte for byte.
+    add_test(NAME oskel.build_binary_loop_registers
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_loop_registers"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_loop_registers.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # The application stdlib modules -- hashing, UUIDs, URLs, network

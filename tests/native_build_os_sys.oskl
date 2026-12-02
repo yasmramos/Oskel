@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // VM/AOT parity for `std.os` and `std.sys` (PHASE 10).
 //
 // `platform()` and `arch()` are host names on the VM and compile-time target
@@ -9,7 +8,7 @@ import std.os;
 import std.sys;
 import std.fs.dir;
 
-fn main() {
+fn main(): void {
   print(std.os.platform());
   print(std.os.arch());
   print(std.os.isLinux());

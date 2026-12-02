@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // PHASE 6.7 slice 4: union types `T | E`.
 //
 // A union is a compile-time-only type: it names the set of values a slot may
@@ -61,7 +60,7 @@ assertEq(wide, "text");
 // --- catch yields a union of both sides -----------------------------------
 
 // The fallback's type joins the operand's, so the result is `int | string`.
-fn fail() { return error("boom"); }
+fn fail(): error { return error("boom"); }
 let recovered = fail() catch "default";
 assertEq(recovered, "default");
 assertEq(parse("7") catch "default", 7);
