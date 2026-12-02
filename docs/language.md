@@ -3341,11 +3341,17 @@ dynamic call is not a second, weaker ABI. Every failure is a runtime error
 naming the library or the symbol — a missing library, a missing symbol, a
 malformed signature, a null address — which `pcall` can recover from.
 
-Two limits are deliberate. A library is never unloaded: a bound function keeps
-the code mapped for the life of the process, and there is no `dlclose`. And
-dynamic FFI is a development-engine feature: `oskel build` rejects `dlopen`,
-`dlsym` and `cfn` on every target with a message pointing at `extern "C"`,
-because a native image has no loader — its C symbols are resolved by the linker.
+Three limits are deliberate. A library is never unloaded: a bound function keeps
+the code mapped for the life of the process, and there is no `dlclose`. Dynamic
+FFI is a development-engine feature: `oskel build` rejects `dlopen`, `dlsym` and
+`cfn` on every target with a message pointing at `extern "C"`, because a native
+image has no loader — its C symbols are resolved by the linker. And on Windows
+only an *exported* symbol of a loaded module can be found: `dlopen(nil)` walks
+the process image, `kernel32.dll`, the CRT and every loaded module, so a
+function the host's CRT keeps internal — anything in a statically linked image,
+and a C99 name an older runtime does not export — has no export to find. The
+C89 spelling of the same function usually works (`sprintf` where `snprintf` is
+missing), and an `extern "C"` declaration in a native build has no such limit.
 `tests/90_dyn_ffi.oskl` covers the calls and every rejection.
 
 ### 12.9 JSON

@@ -349,9 +349,16 @@ void* PlatformPosix::lookupInLibrary(void* handle, const char* name) {
     // "The process" is the multi-module search `lookupSymbol` performs
     // (kernel32, the CRT, every loaded module), which is what a program that
     // opened no library expects to reach.
-    return lookupSymbol(name);
+    void* found = lookupSymbol(name);
+    // A failed search leaves whatever the last API call set -- the module walk
+    // ends on ERROR_NO_MORE_FILES -- which `libraryError` would then report as
+    // the reason the symbol is missing.
+    if (found == nullptr) ::SetLastError(ERROR_PROC_NOT_FOUND);
+    return found;
   }
-  return reinterpret_cast<void*>(::GetProcAddress(static_cast<HMODULE>(handle), name));
+  FARPROC found = ::GetProcAddress(static_cast<HMODULE>(handle), name);
+  if (found == nullptr) ::SetLastError(ERROR_PROC_NOT_FOUND);
+  return reinterpret_cast<void*>(found);
 #else
   ::dlerror();
   return ::dlsym(handle, name);

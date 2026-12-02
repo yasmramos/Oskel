@@ -43,10 +43,12 @@ let free = cfn(dlsym(self, "free"), "(ptr)", "free");
 free(intToPtr(0));
 
 // A C variadic takes the same trailing `...` a declaration does; the tail goes
-// through the descriptor stub, with the default argument promotions.
-let snprintf = cfn(dlsym(self, "snprintf"), "int(cstring,size_t,cstring,...)", "snprintf");
+// through the descriptor stub, with the default argument promotions. `sprintf`
+// rather than `snprintf`: a C89 name is exported by every CRT, while a C99 name
+// may not be in the Windows runtime the host links.
+let sprintf = cfn(dlsym(self, "sprintf"), "int(cstring,cstring,...)", "sprintf");
 let buffer = cstring("                                                                                                    ");
-assertEq(snprintf(buffer, 101, "%s-%d-%.1f", "id", 7, 2.5), 8);
+assertEq(sprintf(buffer, "%s-%d-%.1f", "id", 7, 2.5), 8);
 assertEq(cstr(buffer), "id-7-2.5");
 
 // A library that is not the process itself. `libm` ships with every hosted
