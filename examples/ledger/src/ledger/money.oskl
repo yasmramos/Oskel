@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Money: exact decimal amounts with two fractional digits.
 //
 // The ledger never uses a `double` for an amount. Every value is a
@@ -14,7 +13,7 @@ const SCALE = 2;
 // True for an optional sign, at least one integer digit and at most two
 // fractional digits. An exponent is not accepted, because a user typing an
 // amount should see the exact decimal they meant.
-fn _valid(text) {
+fn _valid(text: any): bool {
   if (type(text) != "string" || len(text) == 0) {
     return false;
   }
@@ -49,7 +48,7 @@ fn _valid(text) {
 }
 
 // The `{ok, value, error}` form; a malformed amount is a value, not an abort.
-fn tryParse(text) {
+fn tryParse(text: any): map {
   if (!_valid(text)) {
     return {ok: false, value: nil,
       error: "money: expected a decimal amount with at most 2 fractional digits"};
@@ -58,7 +57,7 @@ fn tryParse(text) {
 }
 
 // Parses an amount, aborting on a malformed value.
-fn parse(text) {
+fn parse(text: any): any {
   let result = tryParse(text);
   if (!result.ok) {
     panic(result.error);
@@ -67,18 +66,18 @@ fn parse(text) {
 }
 
 // The additive identity, scaled to cents.
-fn zero() {
+fn zero(): any {
   return decimal("0").setScale(SCALE);
 }
 
 // The canonical `1234.50` text.
-fn format(amount) {
+fn format(amount: any): string {
   return amount.setScale(SCALE).toPlainString();
 }
 
 // The same text with thousands separators: `1,234.50`. A negative sign stays
 // in front of the grouped digits.
-fn formatGrouped(amount) {
+fn formatGrouped(amount: any): string {
   var text = format(amount);
   var negative = false;
   if (text.startsWith("-")) {
@@ -102,15 +101,15 @@ fn formatGrouped(amount) {
   return (negative ? "-" : "") + grouped + fraction;
 }
 
-fn add(left, right) {
+fn add(left: any, right: any): any {
   return left.add(right).setScale(SCALE);
 }
 
-fn subtract(left, right) {
+fn subtract(left: any, right: any): any {
   return left.subtract(right).setScale(SCALE);
 }
 
-fn sum(amounts) {
+fn sum(amounts: array): any {
   var total = zero();
   for amount in amounts {
     total = total.add(amount);
@@ -118,41 +117,41 @@ fn sum(amounts) {
   return total.setScale(SCALE);
 }
 
-fn negate(amount) {
+fn negate(amount: any): any {
   return amount.negate().setScale(SCALE);
 }
 
-fn abs(amount) {
+fn abs(amount: any): any {
   return amount.abs().setScale(SCALE);
 }
 
-fn compare(left, right) {
+fn compare(left: any, right: any): int {
   return left.compareTo(right);
 }
 
-fn equals(left, right) {
+fn equals(left: any, right: any): bool {
   return left.compareTo(right) == 0;
 }
 
-fn isZero(amount) {
+fn isZero(amount: any): bool {
   return amount.signum() == 0;
 }
 
-fn isNegative(amount) {
+fn isNegative(amount: any): bool {
   return amount.signum() < 0;
 }
 
-fn isPositive(amount) {
+fn isPositive(amount: any): bool {
   return amount.signum() > 0;
 }
 
 // `1234` cents is `12.34`.
-fn fromCents(cents) {
+fn fromCents(cents: int): any {
   return decimal(cents).divide(decimal(100)).setScale(SCALE);
 }
 
 // The exact number of cents. The amount must be a whole number of cents, which
 // every value built by this module is.
-fn toCents(amount) {
+fn toCents(amount: any): int {
   return amount.setScale(SCALE).multiply(decimal(100)).intValue();
 }

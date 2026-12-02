@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // requires: x86-64-system-v
 // FFI callbacks (PHASE 6.6, slice C). A Oskel function is passed to C as a
 // function pointer; the development engine builds a closure stub that C
@@ -40,7 +39,7 @@ assertEq(loadByte(data, 5), 90);
 // A closure that captures state works too: the trampoline re-enters the VM, so
 // the callback sees its captured variables.
 let sign = -1;
-let descending = (a, b) => sign * memcmp(a, b, 1);
+let descending = (a: any, b: any) => sign * memcmp(a, b, 1);
 qsort(data, 6, 1, descending);
 assertEq(loadByte(data, 0), 90);
 assertEq(loadByte(data, 5), 10);

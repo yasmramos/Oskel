@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Journal entries: the unit the ledger posts.
 //
 // An entry is an ordinary map `{id, date, memo, lines}`. A line is
@@ -11,7 +10,7 @@ import std.datetime;
 import ledger.money;
 
 // Parses an ISO-8601 date (or date-time); a journal prints only the day.
-fn tryParseDate(text) {
+fn tryParseDate(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "journal: the date must be a string"};
   }
@@ -22,7 +21,7 @@ fn tryParseDate(text) {
   return result;
 }
 
-fn parseDate(text: string) {
+fn parseDate(text: string): any {
   let result = tryParseDate(text);
   if (!result.ok) {
     panic(result.error);
@@ -30,11 +29,11 @@ fn parseDate(text: string) {
   return result.value;
 }
 
-fn dateText(value) {
+fn dateText(value: any): string {
   return datetime.format(value, "%Y-%m-%d");
 }
 
-fn _amount(value) {
+fn _amount(value: any): any {
   if (type(value) == "BigDecimal") {
     return value.setScale(2);
   }
@@ -44,22 +43,22 @@ fn _amount(value) {
   panic("journal: an amount must be a money value or a decimal string");
 }
 
-fn line(accountCode: string, debit, credit) {
+fn line(accountCode: string, debit: any, credit: any): map {
   if (len(accountCode) == 0) {
     panic("journal: a line needs an account code");
   }
   return {account: accountCode, debit: _amount(debit), credit: _amount(credit)};
 }
 
-fn debitLine(accountCode: string, amount) {
+fn debitLine(accountCode: string, amount: any): map {
   return line(accountCode, amount, money.zero());
 }
 
-fn creditLine(accountCode: string, amount) {
+fn creditLine(accountCode: string, amount: any): map {
   return line(accountCode, money.zero(), amount);
 }
 
-fn _id(entry) {
+fn _id(entry: map): string {
   var parts = [entry.date, entry.memo];
   for line in entry.lines {
     parts[len(parts)] = line.account + ":" + money.format(line.debit) + ":" + money.format(line.credit);
@@ -69,7 +68,7 @@ fn _id(entry) {
 
 // Builds an entry, normalizing the date and the amounts. It does not validate
 // the accounts or the balance; `validate` does that once the chart is known.
-fn entry(date: string, memo: string, lines) {
+fn entry(date: string, memo: string, lines: array): map {
   let parsed = parseDate(date);
   if (len(memo) == 0) {
     panic("journal: the memo must not be empty");
@@ -83,7 +82,7 @@ fn entry(date: string, memo: string, lines) {
   return result;
 }
 
-fn totalDebit(entry) {
+fn totalDebit(entry: map): any {
   var total = money.zero();
   for line in entry.lines {
     total = total.add(line.debit);
@@ -91,7 +90,7 @@ fn totalDebit(entry) {
   return total;
 }
 
-fn totalCredit(entry) {
+fn totalCredit(entry: map): any {
   var total = money.zero();
   for line in entry.lines {
     total = total.add(line.credit);
@@ -99,14 +98,14 @@ fn totalCredit(entry) {
   return total;
 }
 
-fn isBalanced(entry) {
+fn isBalanced(entry: map): bool {
   return money.equals(totalDebit(entry), totalCredit(entry));
 }
 
 // Validates an entry against a `code -> account` chart. A journal that does
 // not balance, names an unknown account, or puts an amount on both sides is
 // rejected before it reaches the ledger.
-fn validate(entry, chart) {
+fn validate(entry: map, chart: map): map {
   if (type(entry) != "map") {
     panic("journal: expected an entry map");
   }
@@ -146,7 +145,7 @@ fn validate(entry, chart) {
   return entry;
 }
 
-fn toJson(entry) {
+fn toJson(entry: map): map {
   var lines = [];
   for line in entry.lines {
     lines[len(lines)] = {
@@ -158,7 +157,7 @@ fn toJson(entry) {
   return {id: entry.id, date: entry.date, memo: entry.memo, lines: lines};
 }
 
-fn fromJson(data) {
+fn fromJson(data: any): map {
   if (type(data) != "map") {
     panic("journal: expected an entry object");
   }
@@ -169,6 +168,6 @@ fn fromJson(data) {
   return entry(data.date, data.memo, lines);
 }
 
-fn describe(entry) {
+fn describe(entry: map): string {
   return entry.date + "  " + entry.id + "  " + entry.memo;
 }

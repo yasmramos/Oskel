@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Scoping, shadowing, closures and hoisting.
 
 var global = "g";
@@ -12,12 +11,12 @@ assertEq(global, "g");
 }
 assertEq(global, "g");
 
-fn readsGlobal() {
+fn readsGlobal(): string {
   return global;
 }
 assertEq(readsGlobal(), "g");
 
-fn compute() {
+fn compute(): int {
   var hidden = 42;
   return hidden;
 }
@@ -50,7 +49,7 @@ assertEq(x, 1);
 
 // Assignment walks up to the nearest existing binding.
 var value = "outer";
-fn update() {
+fn update(): void {
   value = "inner";
 }
 update();
@@ -65,27 +64,27 @@ assertEq(later, 5);
 
 // Function declarations are hoisted within their block.
 assertEq(early(), "hoisted");
-fn early() {
+fn early(): string {
   return "hoisted";
 }
 
 {
   assertEq(inner(), 1);
-  fn inner() {
+  fn inner(): int {
     return 1;
   }
 }
 
-fn outer() {
+fn outer(): int {
   return nested();
-  fn nested() {
+  fn nested(): int {
     return 7;
   }
 }
 assertEq(outer(), 7);
 
 // Closures capture bindings by reference.
-fn makeGetter() {
+fn makeGetter(): function {
   var state = 1;
   var get = () => state;
   state = 2;
@@ -93,11 +92,11 @@ fn makeGetter() {
 }
 assertEq(makeGetter()(), 2);
 
-fn makePair() {
+fn makePair(): map {
   var n = 5;
   return {
     get: () => n,
-    set: v => { n = v; },
+    set: v: any => { n = v; },
   };
 }
 var pair = makePair();
@@ -115,7 +114,7 @@ assertEq(fns[1](), 1);
 assertEq(fns[2](), 2);
 
 // A block may shadow a function name.
-fn named() {
+fn named(): string {
   return "fn";
 }
 {

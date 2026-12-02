@@ -1,21 +1,20 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Functions, recursion, closures and higher-order use.
 
-fn add(a, b) {
+fn add(a: int, b: int): int {
   return a + b;
 }
 assertEq(add(2, 3), 5);
 
-fn noop() {}
+fn noop(): any {}
 assertEq(noop(), nil);
 
-fn greet(name) {
+fn greet(name: string): string {
   return "Hello, " + name;
 }
 assertEq(greet("Oskel"), "Hello, Oskel");
 
 // return exits the function early.
-fn sign(n) {
+fn sign(n: int): string {
   if (n < 0) {
     return "neg";
   }
@@ -29,7 +28,7 @@ assertEq(sign(0), "zero");
 assertEq(sign(8), "pos");
 
 // Recursion.
-fn fact(n) {
+fn fact(n: int): int {
   if (n <= 1) {
     return 1;
   }
@@ -39,7 +38,7 @@ assertEq(fact(0), 1);
 assertEq(fact(5), 120);
 assertEq(fact(10), 3628800);
 
-fn fib(n) {
+fn fib(n: int): int {
   if (n < 2) {
     return n;
   }
@@ -48,13 +47,13 @@ fn fib(n) {
 assertEq(fib(10), 55);
 
 // Mutual recursion works thanks to hoisting inside a block.
-fn isEven(n) {
+fn isEven(n: int): bool {
   if (n == 0) {
     return true;
   }
   return isOdd(n - 1);
 }
-fn isOdd(n) {
+fn isOdd(n: int): bool {
   if (n == 0) {
     return false;
   }
@@ -64,28 +63,28 @@ assertEq(isEven(10), true);
 assertEq(isOdd(10), false);
 
 // Functions are first-class values.
-var double = x => { return x * 2; };
+var double = x: any => { return x * 2; };
 assertEq(double(21), 42);
 
-var triple = x => x * 3;
+var triple = x: any => x * 3;
 assertEq(triple(4), 12);
 
-var join = (a, b) => str(a) + "-" + str(b);
+var join = (a: any, b: any) => str(a) + "-" + str(b);
 assertEq(join(1, 2), "1-2");
 
 var ops = {
-  add: (a, b) => a + b,
-  mul: (a, b) => a * b,
+  add: (a: any, b: any) => a + b,
+  mul: (a: any, b: any) => a * b,
 };
 assertEq(ops.add(2, 3), 5);
 assertEq(ops["mul"](2, 3), 6);
 
 // A lambda bound to a variable can call itself recursively.
-var power = (base, exp) => exp == 0 ? 1 : base * power(base, exp - 1);
+var power = (base: any, exp: any) => exp == 0 ? 1 : base * power(base, exp - 1);
 assertEq(power(2, 10), 1024);
 
 // Closures keep the captured environment alive.
-fn makeCounter() {
+fn makeCounter(): function {
   var count = 0;
   return () => {
     count += 1;
@@ -101,8 +100,8 @@ var other = makeCounter();
 assertEq(other(), 1);
 assertEq(counter(), 4);
 
-fn makeAdder(n) {
-  return x => x + n;
+fn makeAdder(n: int): function {
+  return x: any => x + n;
 }
 var add5 = makeAdder(5);
 var add10 = makeAdder(10);
@@ -110,19 +109,19 @@ assertEq(add5(1), 6);
 assertEq(add10(1), 11);
 
 // Higher-order functions and chaining.
-fn apply(f, x) {
+fn apply(f: function, x: int): int {
   return f(x);
 }
-assertEq(apply(x => x * x, 9), 81);
+assertEq(apply(x: any => x * x, 9), 81);
 
 var numbers = [1, 2, 3, 4];
-assertEq(numbers.map(x => x * 2), [2, 4, 6, 8]);
-assertEq(numbers.map(x => x * 2).filter(x => x > 4), [6, 8]);
-assertEq(numbers.reduce((acc, x) => acc + x, 0), 10);
+assertEq(numbers.map(x: any => x * 2), [2, 4, 6, 8]);
+assertEq(numbers.map(x: any => x * 2).filter(x: any => x > 4), [6, 8]);
+assertEq(numbers.reduce((acc: any, x: any) => acc + x, 0), 10);
 
 // Parameters shadow outer variables without touching them.
 var value = 10;
-fn shadow(value) {
+fn shadow(value: int): int {
   value += 1;
   return value;
 }
@@ -130,14 +129,14 @@ assertEq(shadow(1), 2);
 assertEq(value, 10);
 
 // Arrays are passed by reference, but rebinding a parameter stays local.
-fn pushOne(arr) {
+fn pushOne(arr: array): void {
   arr.push(1);
 }
 var shared = [];
 pushOne(shared);
 assertEq(shared, [1]);
 
-fn replace(arr) {
+fn replace(arr: array): array {
   arr = [9];
   return arr;
 }

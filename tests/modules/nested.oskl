@@ -1,9 +1,8 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Test fixture: a module that imports another module, proving nested
 // resolution and that a module can build on its imports.
 
 import modules.util;
 
-fn sumOfSquares(a, b) {
+fn sumOfSquares(a: int, b: int): int {
   return modules.util.square(a) + modules.util.square(b);
 }

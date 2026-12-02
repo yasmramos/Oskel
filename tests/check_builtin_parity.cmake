@@ -82,14 +82,12 @@ endif()
 # --- the documented exceptions ---------------------------------------------
 # Each name here is a builtin that exists on one side only *on purpose*. The
 # value is the side it lives on, so a name that moves engines also fails.
-# The thread builtins are VM-only until PHASE 15.2 grows an AOT thread entry;
-# the lowerer rejects them by name with a dedicated message, so the gap is
-# explicit rather than a generic "read but never assigned". The list is kept so
-# a future divergence has a documented place instead of a silent gap.
-set(vm_only
-  threadStart threadJoin threadIsAlive threadYield threadSleep threadCurrentId
-  mutexCreate mutexLock mutexUnlock
-  channelCreate channelSend channelReceive channelClose)
+# The thread builtins are seeded on the hosted AOT target (PHASE 15.2a), so
+# they are no longer VM-only. Mutex and Channel are explicit unsupported stubs
+# there until 15.2b/15.2c, but the name still exists in both registries. The
+# list is kept so a future divergence has a documented place instead of a
+# silent gap.
+set(vm_only "")
 set(aot_only "")
 
 set(problems "")

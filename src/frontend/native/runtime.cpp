@@ -15848,6 +15848,7 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
 // they are never touched.
 void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
                       CodeGen::Label call, CodeGen::Label allocLabel,
+                      CodeGen::Label tableNew, CodeGen::Label memberSet,
                       CodeGen::Label memberGet, CodeGen::Label voidPtrBox,
                       CodeGen::Label fail, const DataBlob& msgOom,
                       const DataBlob& msgType, const DataBlob& msgCStringTooLong,
@@ -15859,20 +15860,28 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
   constexpr std::int64_t kSavedBytes = 5 * 8;
   constexpr std::int64_t kStageBase = -(kSavedBytes + 8 + kStageBytes);
   constexpr std::int64_t kArgs = kStageBase - 16;    // window[0]
-  const std::int32_t arity = static_cast<std::int32_t>(sig.params.size());
+  const std::int32_t arity = static_cast<std::int32_t>(sig.arity);
   // A struct return needs room below the argument window for the returned map
   // value, the C bytes staged from its fields, the hidden `sret` pointer and
-  // the closure context (the field staging helper uses r12 as a scratch).
-  const std::int64_t structSpan =
+  // the closure context (the field staging helper uses r12 as a scratch). A
+  // struct parameter needs a byte buffer of its own the same way.
+  const std::int64_t returnSpan =
       sig.returnsStruct
           ? (static_cast<std::int64_t>(sig.returnStruct.layout.size) + 7) / 8 * 8
           : 0;
+  std::int64_t paramSpan = 0;
+  for (const AotStructLayout& layout : sig.structs) {
+    paramSpan = std::max<std::int64_t>(
+        paramSpan, layout.bufOffset +
+                       (static_cast<std::int64_t>(layout.layout.size) + 15) / 16 * 16);
+  }
   const std::int64_t kStructValue = kStageBase - 16LL * arity - 16;
   const std::int64_t kSretSlot = kStructValue - 8;
-  const std::int64_t kStructBuf = kSretSlot - structSpan;
-  const std::int64_t kContextSlot = kStructBuf - 8;
+  const std::int64_t kReturnBuf = kSretSlot - returnSpan;
+  const std::int64_t kParamBuf = kReturnBuf - paramSpan;
+  const std::int64_t kContextSlot = kParamBuf - 8;
   const std::int64_t extra =
-      sig.returnsStruct ? ((32 + structSpan + 15) / 16) * 16 : 0;
+      ((32 + returnSpan + paramSpan + 15) / 16) * 16;
   const std::int32_t frameBytes =
       kStageBytes + 16 * arity + static_cast<std::int32_t>(extra);
   CodeGen::Label oom = cg.newLabel();
@@ -15904,11 +15913,55 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
     cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
   }
 
+  // Assemble each struct parameter's C bytes below the window. A register-class
+  // struct contributes one eightbyte per entry; a class-MEMORY struct (or one
+  // that did not fit the registers) is a contiguous block on the incoming stack.
+  for (const AotCallbackParam& param : sig.params) {
+    if (param.structIndex < 0) continue;
+    const AotStructLayout& layout = sig.structs[static_cast<std::size_t>(param.structIndex)];
+    const std::int64_t dest = kParamBuf + layout.bufOffset;
+    if (param.memory) {
+      cg.leaMem(Rsi, Rbp, 16 + param.stackOffset);
+      cg.leaMem(Rdi, Rbp, dest);
+      cg.movImm(Rcx, static_cast<std::int64_t>(layout.layout.size));
+      cg.cld();
+      cg.repMovsb();
+    } else {
+      if (param.gpr >= 0) {
+        cg.movFromMem(R11, Rbp, kStageBase + 8 * param.gpr);
+      } else {
+        cg.movFromMem(R11, Rbp, kStageBase + 8 * (6 + param.sse));
+      }
+      cg.movToMem(Rbp, dest + 8LL * param.eightbyte, R11);
+    }
+  }
+
   // Box each C argument into the window. `args[i]` sits at `args - 16*i`; the
   // window is written through `rbp`, so a helper clobbering `rbx` is harmless.
   for (std::int32_t i = 0; i < arity; ++i) {
-    const AotCallbackParam& param = sig.params[static_cast<std::size_t>(i)];
+    const AotCallbackParam* first = nullptr;
+    for (const AotCallbackParam& candidate : sig.params) {
+      if (candidate.argIndex == i) {
+        first = &candidate;
+        break;
+      }
+    }
+    if (first == nullptr) continue;
     const std::int64_t slot = kArgs - 16LL * i;
+    if (first->structIndex >= 0) {
+      const AotStructLayout& layout = sig.structs[static_cast<std::size_t>(first->structIndex)];
+      // The struct-to-map helper uses r12 as a scratch; park the closure
+      // context and reload it afterwards, exactly like the struct-return path.
+      cg.movToMem(Rbp, kContextSlot, R12);
+      emitStructReturn(cg, layout, kParamBuf + layout.bufOffset, tableNew, memberSet,
+                       oom, allocLabel, fail, msgCStringTooLong,
+                       /*win64Inline=*/false, /*fromMemory=*/true);
+      cg.movFromMem(R12, Rbp, kContextSlot);
+      cg.movToMem(Rbp, slot, Rax);
+      cg.movToMem(Rbp, slot + 8, Rdx);
+      continue;
+    }
+    const AotCallbackParam& param = *first;
     if (param.gpr >= 0) {
       cg.movFromMem(R11, Rbp, kStageBase + 8 * param.gpr);
     } else if (param.sse >= 0) {
@@ -16116,12 +16169,12 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
       // so park the closure context and reload it afterwards.
       cg.movToMem(Rbp, kContextSlot, R12);
       cg.movReg(Rbx, Rbp);
-      emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kStructBuf,
+      emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kReturnBuf,
                          memberGet, oom, allocLabel, fail, msgStructField);
       cg.movFromMem(R12, Rbp, kContextSlot);
       if (sig.returnMemory) {
         cg.movFromMem(Rdi, Rbp, kSretSlot);
-        cg.leaMem(Rsi, Rbp, kStructBuf);
+        cg.leaMem(Rsi, Rbp, kReturnBuf);
         cg.movImm(Rcx, static_cast<std::int64_t>(sig.returnStruct.layout.size));
         cg.cld();
         cg.repMovsb();
@@ -16130,7 +16183,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig,
         int intReg = 0;
         int sseReg = 0;
         for (int e = 0; e < sig.returnStruct.layout.eightbyteCount; ++e) {
-          cg.movFromMem(R11, Rbp, kStructBuf + 8LL * e);
+          cg.movFromMem(R11, Rbp, kReturnBuf + 8LL * e);
           if (sig.returnStruct.layout.eightbyte[e] == 'S') {
             cg.movqToXmm(kXmmBase + sseReg, R11);
             ++sseReg;
@@ -18156,6 +18209,421 @@ void emitBuildArgs(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   epilogue(cg);
 }
 
+// ---------------------------------------------------------------- threads
+//
+// The hosted OS-thread runtime (PHASE 15.2a). A thread record lives in the
+// arena of the thread that called `threadStart`; the worker reads it through
+// the OS thread entry, so the record and every value it carries outlive the
+// caller's frame without a host allocator of our own. The worker gets a fresh
+// arena (the allocator's cursor/end live in r13/r14) and the shared global
+// table (r15), which is the same ownership rule as the VM: values are shared,
+// the register file and frames are not.
+constexpr std::int64_t kThreadRecordMagic = 0x4F534B454C544852;  // "OSKELTHR"
+constexpr std::int64_t kThreadRecordSize = 96;
+constexpr std::int64_t kThreadHandleOffset = 8;
+constexpr std::int64_t kThreadCallableTagOffset = 16;
+constexpr std::int64_t kThreadCallablePayloadOffset = 24;
+constexpr std::int64_t kThreadArgsTagOffset = 32;
+constexpr std::int64_t kThreadArgsBlockOffset = 40;
+constexpr std::int64_t kThreadArgsCountOffset = 48;
+constexpr std::int64_t kThreadGlobalOffset = 56;
+constexpr std::int64_t kThreadResultTagOffset = 64;
+constexpr std::int64_t kThreadResultPayloadOffset = 72;
+constexpr std::int64_t kThreadDoneOffset = 80;
+constexpr std::int64_t kThreadJoinedOffset = 88;
+
+// The worker's C entry. POSIX passes the record in rdi; the Windows prelude's
+// adapter does the same after switching from the Microsoft ABI, so this body is
+// one System V function for both hosts. It saves the registers the C caller
+// expects to survive, points the allocator at a fresh arena and the global base
+// at the program's table, copies the argument array into the lowering's
+// downward-growing window, and calls the closure through `oskel_call`.
+void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& entry,
+                     CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom) {
+  CodeGen::Label copy = cg.newLabel();
+  CodeGen::Label copyDone = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbp);
+  cg.movReg(Rbp, Rsp);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.push(R13);
+  cg.push(R14);
+  cg.push(R15);
+  cg.subRegImm32(Rsp, 8);  // five pushes leave rsp 8 mod 16
+  cg.movReg(Rbx, Rdi);     // record
+  cg.movFromMem(R15, Rbx, kThreadGlobalOffset);
+  cg.movImm(Rdi, kAotArenaSize);
+  cg.callLabel(entry.arenaGrow);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+
+  cg.movFromMem(R8, Rbx, kThreadArgsBlockOffset);
+  cg.movFromMem(R9, Rbx, kThreadArgsCountOffset);
+  cg.movReg(R10, R9);
+  cg.shlImm8(R10, 4);
+  cg.subReg(Rsp, R10);
+  cg.movReg(Rcx, Rsp);
+  cg.addReg(Rcx, R10);  // args[0] sits at the top of the block
+  cg.xorReg(R11, R11);
+  cg.bind(copy);
+  cg.cmpReg(R11, R9);
+  cg.jcc(Jcc::Ae, copyDone);
+  cg.movReg(Rax, R11);
+  cg.shlImm8(Rax, 4);
+  cg.addReg(Rax, R8);  // source item
+  cg.movReg(R10, R11);
+  cg.shlImm8(R10, 4);
+  cg.movReg(Rdx, Rcx);
+  cg.subReg(Rdx, R10);  // destination: args - 16 * i
+  cg.movFromMem(R10, Rax, 0);
+  cg.movToMem(Rdx, 0, R10);
+  cg.movFromMem(R10, Rax, 8);
+  cg.movToMem(Rdx, 8, R10);
+  cg.addImm32(R11, 1);
+  cg.jmp(copy);
+  cg.bind(copyDone);
+
+  cg.movFromMem(Rdi, Rbx, kThreadCallableTagOffset);
+  cg.movFromMem(Rsi, Rbx, kThreadCallablePayloadOffset);
+  cg.movReg(Rdx, R9);
+  cg.callLabel(call);
+  cg.movToMem(Rbx, kThreadResultTagOffset, Rax);
+  cg.movToMem(Rbx, kThreadResultPayloadOffset, Rdx);
+  cg.movImmToMem(Rbx, kThreadDoneOffset, 1);
+
+  cg.leaMem(Rsp, Rbp, -40);
+  cg.pop(R15);
+  cg.pop(R14);
+  cg.pop(R13);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  cg.movReg(Rsp, Rbp);
+  cg.pop(Rbp);
+  cg.retInsn();
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// The public thread builtins. Each follows the proto convention
+// `AotValue entry(AotValue* args, long argc, AotClosure* self)`, so a call
+// reaches it through the ordinary `oskel_call` path. The record is addressed by
+// its arena address as the `int` id the VM's `Thread` wrapper carries; the
+// magic word keeps a forged id from being treated as a record.
+void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                        CodeGen::Label threadEntry, CodeGen::Label fail, const DataBlob& msgOom,
+                        const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
+                        const DataBlob& msgStartArgs, const DataBlob& msgCreateFail,
+                        const DataBlob& msgJoinArgc, const DataBlob& msgJoinId,
+                        const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
+                        const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc,
+                        const DataBlob& msgYieldArgc, const DataBlob& msgSleepArgc,
+                        const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
+                        const DataBlob& msgUnsupported) {
+  // threadStart(fn, args)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label funcOk = cg.newLabel();
+    CodeGen::Label argsOk = cg.newLabel();
+    CodeGen::Label copyArgs = cg.newLabel();
+    CodeGen::Label argsCopied = cg.newLabel();
+    CodeGen::Label noArgs = cg.newLabel();
+    CodeGen::Label argsDone = cg.newLabel();
+    CodeGen::Label createFailed = cg.newLabel();
+    CodeGen::Label oom = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.threadStartBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 32);
+    cg.movReg(Rbx, Rdi);
+    cg.cmpImm32(Rsi, 2);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgStartArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rbx, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagFunc));
+    cg.jcc(Jcc::Eq, funcOk);
+    emitFailCall(cg, fail, msgStartFunc);
+    cg.bind(funcOk);
+    cg.movFromMem(Rax, Rbx, -16);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagArray));
+    cg.jcc(Jcc::Eq, argsOk);
+    emitFailCall(cg, fail, msgStartArgs);
+    cg.bind(argsOk);
+
+    cg.movImm(Rdi, kThreadRecordSize);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movReg(R12, Rax);
+    cg.movImm(R10, kThreadRecordMagic);
+    cg.movToMem(R12, 0, R10);
+    cg.movImmToMem(R12, kThreadHandleOffset, 0);
+    cg.movFromMem(R10, Rbx, 0);
+    cg.movToMem(R12, kThreadCallableTagOffset, R10);
+    cg.movFromMem(R10, Rbx, 8);
+    cg.movToMem(R12, kThreadCallablePayloadOffset, R10);
+    cg.movFromMem(R10, Rbx, -16);
+    cg.movToMem(R12, kThreadArgsTagOffset, R10);
+    // Snapshot the argument array now, exactly like the VM's `threadStart`,
+    // which copies the values before the worker starts. The worker then reads a
+    // private block, so a later mutation of the caller's array cannot race it.
+    cg.movFromMem(R10, Rbx, -8);  // the AotArray header
+    cg.movFromMem(R8, R10, kTableLengthOffset);
+    cg.movToMem(R12, kThreadArgsCountOffset, R8);
+    cg.testReg(R8);
+    cg.jcc(Jcc::Eq, noArgs);
+    cg.movFromMem(R9, R10, kTableBlockOffset);
+    cg.movReg(Rdi, R8);
+    cg.shlImm8(Rdi, 4);
+    cg.callLabel(handles.alloc);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, oom);
+    cg.movToMem(R12, kThreadArgsBlockOffset, Rax);
+    cg.xorReg(R11, R11);
+    cg.bind(copyArgs);
+    cg.cmpReg(R11, R8);
+    cg.jcc(Jcc::Ae, argsCopied);
+    cg.movReg(R10, R11);
+    cg.shlImm8(R10, 4);
+    cg.movReg(Rdx, R9);
+    cg.addReg(Rdx, R10);  // source item
+    cg.movFromMem(Rax, Rdx, 0);
+    cg.movFromMem(Rcx, R12, kThreadArgsBlockOffset);
+    cg.addReg(Rcx, R10);  // destination item
+    cg.movToMem(Rcx, 0, Rax);
+    cg.movFromMem(Rax, Rdx, 8);
+    cg.movToMem(Rcx, 8, Rax);
+    cg.addImm32(R11, 1);
+    cg.jmp(copyArgs);
+    cg.bind(argsCopied);
+    cg.jmp(argsDone);
+    cg.bind(noArgs);
+    cg.movImmToMem(R12, kThreadArgsBlockOffset, 0);
+    cg.bind(argsDone);
+    cg.movToMem(R12, kThreadGlobalOffset, R15);
+    cg.movImmToMem(R12, kThreadResultTagOffset, kTagNil);
+    cg.movImmToMem(R12, kThreadResultPayloadOffset, 0);
+    cg.movImmToMem(R12, kThreadDoneOffset, 0);
+    cg.movImmToMem(R12, kThreadJoinedOffset, 0);
+
+    cg.leaRipLabel(Rdi, threadEntry);
+    cg.movReg(Rsi, R12);
+    cg.callLabel(entry.threadCreate);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, createFailed);
+    cg.movToMem(R12, kThreadHandleOffset, Rax);
+    cg.movImm(Rax, kTagInt);
+    cg.movReg(Rdx, R12);
+    cg.jmp(done);
+
+    cg.bind(createFailed);
+    emitFailCall(cg, fail, msgCreateFail);
+    cg.bind(oom);
+    emitFailCall(cg, fail, msgOom);
+    cg.bind(done);
+    cg.addImm32(Rsp, 32);
+    cg.pop(R12);
+    cg.pop(Rbx);
+    epilogue(cg);
+  }
+
+  // threadJoin(id)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label recordOk = cg.newLabel();
+    CodeGen::Label notJoined = cg.newLabel();
+    CodeGen::Label joinOk = cg.newLabel();
+    CodeGen::Label invalid = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.threadJoinBuiltin);
+    prologue(cg);
+    cg.push(Rbx);
+    cg.push(R12);
+    cg.subRegImm32(Rsp, 32);
+    cg.movReg(Rbx, Rdi);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgJoinArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rbx, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    emitFailCall(cg, fail, msgJoinId);
+    cg.bind(idOk);
+    cg.movFromMem(R12, Rbx, 8);
+    cg.testReg(R12);
+    cg.jcc(Jcc::Eq, invalid);
+    cg.movFromMem(R10, R12, 0);
+    cg.movImm(R11, kThreadRecordMagic);
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Eq, recordOk);
+    emitFailCall(cg, fail, msgJoinInvalid);
+    cg.bind(recordOk);
+    cg.movFromMem(R10, R12, kThreadJoinedOffset);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, notJoined);
+    emitFailCall(cg, fail, msgJoinJoined);
+    cg.bind(notJoined);
+    cg.movImmToMem(R12, kThreadJoinedOffset, 1);
+    cg.movFromMem(Rdi, R12, kThreadHandleOffset);
+    cg.callLabel(entry.threadJoin);
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, joinOk);
+    emitFailCall(cg, fail, msgJoinFail);
+    cg.bind(joinOk);
+    cg.movFromMem(Rax, R12, kThreadResultTagOffset);
+    cg.movFromMem(Rdx, R12, kThreadResultPayloadOffset);
+    cg.jmp(done);
+    cg.bind(invalid);
+    emitFailCall(cg, fail, msgJoinInvalid);
+    cg.bind(done);
+    cg.addImm32(Rsp, 32);
+    cg.pop(R12);
+    cg.pop(Rbx);
+    epilogue(cg);
+  }
+
+  // threadIsAlive(id): a forged or joined id is false, never a record read.
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label recordOk = cg.newLabel();
+    CodeGen::Label falseValue = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+
+    cg.bind(handles.threadIsAliveBuiltin);
+    prologue(cg);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgIsAliveArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    cg.jmp(falseValue);
+    cg.bind(idOk);
+    cg.movFromMem(Rcx, Rdi, 8);
+    cg.testReg(Rcx);
+    cg.jcc(Jcc::Eq, falseValue);
+    cg.movFromMem(R10, Rcx, 0);
+    cg.movImm(R11, kThreadRecordMagic);
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Eq, recordOk);
+    cg.jmp(falseValue);
+    cg.bind(recordOk);
+    cg.movFromMem(R10, Rcx, kThreadDoneOffset);
+    cg.xorReg(Rdx, Rdx);
+    cg.testReg(R10);
+    cg.setcc(Jcc::Eq, Rdx);
+    cg.movzx(Rdx, Rdx);
+    cg.movImm(Rax, kTagBool);
+    cg.jmp(done);
+    cg.bind(falseValue);
+    cg.movImm(Rax, kTagBool);
+    cg.xorReg(Rdx, Rdx);
+    cg.bind(done);
+    epilogue(cg);
+  }
+
+  // threadYield()
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    cg.bind(handles.threadYieldBuiltin);
+    prologue(cg);
+    cg.testReg(Rsi);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgYieldArgc);
+    cg.bind(arityOk);
+    cg.callLabel(entry.threadYield);
+    cg.movImm(Rax, kTagNil);
+    cg.xorReg(Rdx, Rdx);
+    epilogue(cg);
+  }
+
+  // threadSleep(ms)
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    CodeGen::Label idOk = cg.newLabel();
+    CodeGen::Label positive = cg.newLabel();
+    CodeGen::Label done = cg.newLabel();
+    cg.bind(handles.threadSleepBuiltin);
+    prologue(cg);
+    cg.cmpImm32(Rsi, 1);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgSleepArgc);
+    cg.bind(arityOk);
+    cg.movFromMem(Rax, Rdi, 0);
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, idOk);
+    emitFailCall(cg, fail, msgSleepId);
+    cg.bind(idOk);
+    cg.movFromMem(Rdi, Rdi, 8);
+    cg.testReg(Rdi);
+    cg.jcc(Jcc::Gt, positive);
+    cg.callLabel(entry.threadYield);
+    cg.jmp(done);
+    cg.bind(positive);
+    cg.callLabel(entry.threadSleep);
+    cg.bind(done);
+    cg.movImm(Rax, kTagNil);
+    cg.xorReg(Rdx, Rdx);
+    epilogue(cg);
+  }
+
+  // threadCurrentId()
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    cg.bind(handles.threadCurrentIdBuiltin);
+    prologue(cg);
+    cg.testReg(Rsi);
+    cg.jcc(Jcc::Eq, arityOk);
+    emitArityFailCall(cg, msgCurrentArgc);
+    cg.bind(arityOk);
+    cg.callLabel(entry.threadCurrentId);
+    cg.movReg(Rdx, Rax);
+    cg.movImm(Rax, kTagInt);
+    epilogue(cg);
+  }
+
+  // The synchronization surface is PHASE 15.2b/15.2c. Seeding these names keeps
+  // `import std.thread` buildable for the base API; calling one reports the
+  // phase instead of returning a plausible but wrong value.
+  for (CodeGen::Label label :
+       {handles.mutexCreateBuiltin, handles.mutexLockBuiltin, handles.mutexUnlockBuiltin,
+        handles.channelCreateBuiltin, handles.channelSendBuiltin, handles.channelReceiveBuiltin,
+        handles.channelCloseBuiltin}) {
+    cg.bind(label);
+    prologue(cg);
+    emitFailCall(cg, fail, msgUnsupported);
+  }
+}
+
+void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
+                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
+                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
+                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
+                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgUnsupported) {
+  CodeGen::Label threadEntry = cg.newLabel();
+  emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
+  emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
+                     msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
+                     msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
+                     msgSleepId, msgCurrentArgc, msgUnsupported);
+}
+
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
                     const RuntimeHandles& entry,
                     const std::vector<AotExternThunk>* externThunks, bool hosted,
@@ -18210,6 +18678,23 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   DataBlob msgCompare = addText("cannot compare");
   DataBlob msgPrint = addText("cannot print this value");
   DataBlob msgOom = addText("out of memory");
+  DataBlob msgThreadStartArgc = addText("threadStart() expects 2 arguments");
+  DataBlob msgThreadStartFunc = addText("threadStart() expects a function");
+  DataBlob msgThreadStartArgs = addText("threadStart() expects an argument array");
+  DataBlob msgThreadCreateFail = addText("threadStart() could not create the OS thread");
+  DataBlob msgThreadJoinArgc = addText("threadJoin() expects 1 argument");
+  DataBlob msgThreadJoinId = addText("threadJoin() expects an integer thread id");
+  DataBlob msgThreadJoinInvalid = addText("thread id is not running");
+  DataBlob msgThreadJoinJoined = addText("thread was already joined");
+  DataBlob msgThreadJoinFail = addText("threadJoin() failed to join the OS thread");
+  DataBlob msgThreadIsAliveArgc = addText("threadIsAlive() expects 1 argument");
+  DataBlob msgThreadYieldArgc = addText("threadYield() expects 0 arguments");
+  DataBlob msgThreadSleepArgc = addText("threadSleep() expects 1 argument");
+  DataBlob msgThreadSleepId = addText("threadSleep() expects an integer number of milliseconds");
+  DataBlob msgThreadCurrentArgc = addText("threadCurrentId() expects 0 arguments");
+  DataBlob msgThreadUnsupported = addText(
+      "std.thread Mutex and Channel are PHASE 15.2b/15.2c work; this image has only "
+      "the thread start/join surface");
   DataBlob msgCallNonFunc = addText("cannot call a value of type");
   DataBlob msgArity = addText("wrong number of arguments");
   DataBlob msgArrayIndexType = addText("array index must be an integer");
@@ -19148,6 +19633,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   emitClosure(cg, handles.closure, handles.alloc, fail, msgOom);
   emitCellNew(cg, handles.cellNew, handles.alloc, fail, msgOom);
   emitCall(cg, handles.call, msgCallNonFunc);
+  if (extras.threads) {
+    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
+                      msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
+                      msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
+                      msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
+                      msgThreadSleepId, msgThreadCurrentArgc, msgThreadUnsupported);
+  }
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with
     // no `ptr`-returning binding and no `ptr` callback parameter keeps its
@@ -19168,6 +19660,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
           }
         }
         if (needsVoidPtrBox) break;
+        for (const AotStructLayout& layout : signature.structs) {
+          for (std::size_t k = 0; k < layout.layout.classes.size(); ++k) {
+            if (layout.layout.classes[k] == ffi::ParamClass::Pointer &&
+                !ffi::isFfiCStringTypeName(layout.layout.fields[k].type)) {
+              needsVoidPtrBox = true;
+              break;
+            }
+          }
+          if (needsVoidPtrBox) break;
+        }
+        if (needsVoidPtrBox) break;
       }
     }
     if (needsVoidPtrBox) emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
@@ -19180,9 +19683,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
                          extras.callbackStateSlot);
       for (const AotCallbackSignature& signature : *callbacks) {
-        emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.memberGet,
-                         voidPtrBox, fail, msgOom, msgExternType, msgCStringTooLong,
-                         msgCallbackStruct, msgCallbackField);
+        emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.tableNew,
+                         handles.memberSet, handles.memberGet, voidPtrBox, fail, msgOom,
+                         msgExternType, msgCStringTooLong, msgCallbackStruct,
+                         msgCallbackField);
       }
     }
     for (const AotExternThunk& thunk : *externThunks) {
@@ -19691,6 +20195,15 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles,
   // each field out of the returned map with `oskel_member_get`.
   if (callbacks != nullptr) {
     for (const AotCallbackSignature& signature : *callbacks) {
+      for (const AotStructLayout& layout : signature.structs) {
+        for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {
+          cg.bind(layout.fieldNameLabels[k]);
+          const std::uint64_t length = layout.layout.fields[k].name.size();
+          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(&length), sizeof length);
+          cg.emitBytes(reinterpret_cast<const std::uint8_t*>(layout.layout.fields[k].name.data()),
+                       layout.layout.fields[k].name.size());
+        }
+      }
       if (!signature.returnsStruct) continue;
       const AotStructLayout& layout = signature.returnStruct;
       for (std::size_t k = 0; k < layout.fieldNameLabels.size(); ++k) {

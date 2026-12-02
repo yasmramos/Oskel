@@ -1,9 +1,8 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Benchmark: naive recursive fibonacci.
 //
 // The algorithm is identical in every language of the suite: no memoisation, no
 // accumulator, so `fib(30)` performs the same 2 692 537 calls everywhere.
-fn fib(n) {
+fn fib(n: int): int {
   if (n < 2) { return n; }
   return fib(n - 1) + fib(n - 2);
 }

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Compile-time constants: `const` bindings are folded by the parser.
 
 const MAX = 10 * 2 + 3;
@@ -17,7 +16,7 @@ assertEq(A, 41);
 var usesLater = LATER + 1;
 const LATER = 100;
 assertEq(usesLater, 101);
-fn readsLater() { return LATER * 2; }
+fn readsLater(): int { return LATER * 2; }
 assertEq(readsLater(), 200);
 
 // String concatenation of constants is folded too.
@@ -31,7 +30,7 @@ const FLAG = MAX > 10;
 assertEq(FLAG, true);
 
 // Consts are visible inside functions (they fold to literals).
-fn scaled(n) { return n * MAX; }
+fn scaled(n: int): int { return n * MAX; }
 assertEq(scaled(2), 46);
 
 // Nested blocks fold their consts eagerly.

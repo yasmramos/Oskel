@@ -1,7 +1,6 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Closures: functions that remember their environment.
 
-fn makeCounter(start) {
+fn makeCounter(start: int): map {
   var count = start;
   return {
     next: () => {

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 class InheritanceDog {
   fn speak(): string { return "module"; }
 }
