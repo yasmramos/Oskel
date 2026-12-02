@@ -121,8 +121,19 @@ may change between minor versions.
   cycle collector stays quiescent while workers run, reclaiming worker-created
   cycles after the last join. `tests/87_std_thread.oskl` covers captured
   locals, shared globals, nested workers, errors, bounded and unbounded
-  channels. The AOT backend rejects the module with a dedicated message and
-  exit 65 until PHASE 15.2 grows a thread entry.
+  channels. Freestanding and WASM still reject the module with a dedicated
+  message and exit 65.
+- **`std.thread` hosted AOT base (PHASE 15.2a).** `oskel build --mode hosted`
+  seeds `threadStart`, `threadJoin`, `threadIsAlive`, `threadCurrentId`,
+  `threadSleep` and `threadYield`. A worker gets its own arena, keeps the
+  program's global table and returns its result through the thread record;
+  POSIX uses `pthread_create` and Windows `CreateThread`. The argument array
+  is snapshotted at start, a worker-created value survives the join, and a
+  worker can start another worker. `Mutex` and `Channel` are explicit
+  unsupported stubs until PHASE 15.2b/15.2c, so importing the module builds the
+  base API without pretending the synchronization surface exists. Covered by
+  `tests/native_build_thread.oskl`, which compares the hosted binary with the
+  VM byte for byte.
 - **Dedicated refusals for `std.internal.net`.** The socket binding is
   `extern "C"` over the host C library, so the compiler now records it as a
   *host requirement* (`HostRequirements::sockets`, and `kOskcNeedsSockets` in a

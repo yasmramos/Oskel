@@ -430,6 +430,24 @@ it as a caveat:
   libcmt.lib" even when `cl.exe` is found. `tests/build_hosted_helper.cmake`
   compiles a C helper with the same compiler and appends its object to the
   link; on Windows it reaches `cl` through that same wrapper.
+- The hosted thread base (PHASE 15.2a) is emitted runtime, not a host
+  callback: `threadStart`/`threadJoin`/`threadIsAlive`/`threadCurrentId`/
+  `threadSleep`/`threadYield` are seeded only for `--mode hosted`, while
+  freestanding and WASM keep rejecting `std.thread` with exit 65. The thread
+  record lives in the caller's arena and carries the callable, a snapshot of the
+  argument array, the caller's `r15` global base and the result. A worker calls
+  `entry.arenaGrow` for a fresh 1 MiB arena before it allocates, keeps the same
+  global table and calls the closure through `oskel_call`; it must save and
+  restore `rbx`/`r12`/`r13`/`r14`/`r15` for the C caller. The POSIX prelude
+  stores a `pthread_t` behind an opaque handle and the Windows prelude uses
+  `CreateThread` with a VirtualAlloc context; its adapter switches the Microsoft x64 argument register to
+  the lowering's System V one and saves `rdi`/`rsi`, which Win64 treats as
+  nonvolatile. `Mutex` and `Channel` are explicit unsupported stubs until
+  15.2b/15.2c, so `import std.thread` builds for the base API without pretending
+  the synchronization surface exists. The POSIX hosted link adds `-pthread`
+  because glibc before 2.34 keeps the symbols in libpthread. Test:
+  `tests/native_build_thread.oskl` (VM parity, shared globals, a
+  worker-created array and nested `threadStart`).
 - A `struct` crossing `extern "C"` by value is supported in the hosted backend
   in both ABI classes (PHASE 7f.7). A struct of 16 bytes or fewer is flattened
   to its System V eightbytes and travels in registers; a larger one is class
@@ -1189,13 +1207,14 @@ corpus are clean.
   queues. `threadStart` forks the VM before starting the thread; `join` waits on
   the record and erases it after `std::thread::join`, so a second join returns
   an error value. A worker must not join itself, and a `Mutex` is not recursive.
-- The thread builtins are registered in `src/runtime/builtins.cpp` and listed as
-  VM-only in `tests/check_builtin_parity.cmake`; the lowerer rejects them by
-  name with a dedicated message and exit 65. Adding an AOT thread entry (PHASE
-  15.2) means seeding them in the lowerer, not just deleting the exception.
-- Tests: `tests/87_std_thread.oskl` (VM) and
-  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake` (AOT
-  rejection). The grammar check requires every new builtin in
+- The thread builtins are registered in `src/runtime/builtins.cpp`; the hosted
+  AOT backend seeds the base surface (PHASE 15.2a) and keeps `Mutex`/`Channel`
+  as explicit unsupported stubs, while a freestanding or WASM destination
+  rejects the module by name with a dedicated message and exit 65.
+- Tests: `tests/87_std_thread.oskl` (VM),
+  `tests/native_build_thread.oskl` (hosted AOT parity) and
+  `tests/aot/thread_requires_vm.oskl` through `tests/build_error.cmake`
+  (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
 ## SQLite3 (`std/sqlite.oskl`)
@@ -1673,8 +1692,9 @@ corpus are clean.
   read but never assigned". The names that are VM-only on purpose live in a list
   in that script and in BACKLOG §6 item 41; the check also fails when a listed
   exception stops being one, because a stale exception hides the next real gap.
-  The list holds the thread builtins until PHASE 15.2; every other name
-  `addNative` registers is seeded by the AOT backend on at least one target
+  The list is empty today: PHASE 15.2a seeds the hosted thread base and the
+  `Mutex`/`Channel` stubs, so every name `addNative` registers is seeded by the
+  AOT backend on at least one target
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with

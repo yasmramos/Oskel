@@ -32,8 +32,9 @@ for language in languages {
 - **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
   OS thread that shares the program's heap and global table, with `Mutex` and
   `Channel` for synchronization. The VM has no global interpreter lock, so
-  workers execute in parallel; the AOT backend rejects the module until
-  PHASE 15.2 grows a thread entry.
+  workers execute in parallel. The hosted AOT backend has the start/join base
+  (PHASE 15.2a); `Mutex` and `Channel` are still VM-only there, and a
+  freestanding or WASM image rejects the module.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
@@ -612,7 +613,7 @@ array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
 `std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
-byte (`std/thread` is VM-only until PHASE 15.2), and `double` printing is the
+byte (`std/thread` is VM-only under WASM), and `double` printing is the
 same shortest round-trip form. A builtin with no WASM body is seeded as a
 closure that raises a clear runtime error when called. The remaining gaps are
 listed in
