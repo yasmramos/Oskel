@@ -1658,8 +1658,9 @@ if await awaitReady(f, 1000) {   // false when the timeout elapses first
 
 `awaitReady(f, timeoutMs)` waits until the descriptor behind `f` is readable and
 reports whether it became ready; `-1` waits without a bound. `f` is a file
-handle or a raw POSIX descriptor (an `int`), so a socket from
-`std.internal.net` can use the same hook. A regular file is always readable, so
+handle or a raw descriptor (an `int`): a POSIX fd, a Windows CRT descriptor
+in a hosted image, or a kernel handle in a freestanding one, so a socket
+from `std.internal.net` can use the same hook on POSIX. A regular file is always readable, so
 it returns at once. The wait is bounded by the platform's timer resolution, so
 a very short sleep may round up to the next tick and two short deadlines inside
 one tick may wake in either order.
