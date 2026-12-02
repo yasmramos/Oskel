@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
+  integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
+  Python, Node and Lua, so the suite measures the cost of the loop itself
+  rather than a call or an allocation. It is the one row where the JIT beats
+  the freestanding image (13.9 ms against 173.8 ms), which
+  `docs/BACKLOG.md` §6 item 42 records.
+
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
   on both engines. The compiler resolves the parameter's fields and records
