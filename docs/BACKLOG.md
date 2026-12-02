@@ -552,8 +552,12 @@ a section is a closed item.
     before the tail walker continues the register allocation. No C library in
     the standard library takes that shape -- a printf-style API takes scalars --
     so the priority is low. `tests/errors/variadic_struct_prefix.oskl` pins the
-    refusal; a slice that lifts it must flip that fixture into a hosted parity
-    run with a helper that reads both the struct and the tail.
+    refusal -- with the host-ABI clause left open, because an ABI without
+    struct-by-value reports that limitation before the variadic rule, while
+    `oskel.build_variadic_struct_prefix_error` pins the variadic wording against
+    the x86-64 AOT ABI on every host; a slice that lifts the gap must flip the
+    fixture into a hosted parity run with a helper that reads both the struct and
+    the tail.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,

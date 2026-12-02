@@ -2080,7 +2080,12 @@ binary prints byte for byte what the VM prints).
       prefix writer), and no C library in the standard library takes that shape:
       a printf-style API takes scalars. `tests/errors/variadic_struct_prefix.oskl`
       pins the refusal, so the gap can never become a mis-compiled call, and
-      BACKLOG §6 item 44 records it.
+      BACKLOG §6 item 44 records it. The clause that follows the function name
+      belongs to the host, because the VM marshals with this build's ABI: an
+      ABI without struct-by-value (arm64) reports that limitation first, so the
+      fixture pins `function 'printf_like':` and
+      `oskel.build_variadic_struct_prefix_error` pins the exact variadic
+      wording against the x86-64 AOT ABI on every host.
   - **7g** (done) — bare-metal x86-64 (multiboot). A third target,
     `x86_64-freestanding-sysv` (`oskel build --target
     x86_64-freestanding-sysv`), emits a multiboot 1 kernel that a boot loader
