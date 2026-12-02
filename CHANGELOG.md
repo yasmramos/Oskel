@@ -23,6 +23,13 @@ may change between minor versions.
   `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
+- **`arith` joins the cross-language benchmark suite.** A 20 000 000-iteration
+  integer loop with no allocation, written for Oskel, C, Rust, Go, Java,
+  Python, Node and Lua, so the suite measures the cost of the loop itself
+  rather than a call or an allocation. It is the one row where the JIT beats
+  the freestanding image (13.9 ms against 173.8 ms), which
+  `docs/BACKLOG.md` §6 item 42 records.
+
 - **Callback struct parameters (PHASE 7f.13).** A callback may now take a
   struct by value, so `fn apply(cb: fn(Point): int32): int32` compiles and runs
   on both engines. The compiler resolves the parameter's fields and records
@@ -535,6 +542,26 @@ may change between minor versions.
   that carried no icon resource, so Windows drew the generic application icon.
 
 ### Fixed
+
+- **`len(range)` overflowed where `.length` saturated.** The AOT `len` builtin
+  took the exclusive branch straight to the result, skipping the saturation
+  check, so `len(-9223372036854775807..9223372036854775807)` returned `-2` in a
+  compiled binary while the VM returned `INT64_MAX`. Both paths now share the
+  unsigned saturation, and `tests/44_range_length.oskl` is registered as an AOT
+  fixture, which is what would have caught it.
+- **A class field error named no class and no field.** The AOT backend failed an
+  unknown field assignment with a fixed `class instance has no such field`,
+  while the VM words `class '<Type>' has no field '<name>'`; the message is
+  observable through `pcall`, so `tests/58_classes.oskl` and
+  `tests/61_class_field_typo.oskl` failed on the binary. The thunk now builds
+  the message from the class name in the map header and the field name, so the
+  two engines word it identically.
+- **The AOT parity list covered a fraction of the suite.** A sweep of the 108
+  scripts that no CMake target named found 96 that already agreed with the VM
+  (and the three divergences above). They are now registered through
+  `oskel_aot_parity_fixtures`, so every `tests/*.oskl` fixture that compiles is
+  gated on both engines. The eleven that are deliberately absent are named in
+  `docs/BACKLOG.md` §19 #1.
 
 - **A callback with a stack argument read its first eightbyte as a pointer.**
   The VM's callback stub copied the caller's stack argument area with

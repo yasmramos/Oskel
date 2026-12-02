@@ -144,6 +144,15 @@ it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- Every `tests/*.oskl` script the AOT backend can compile belongs to
+  `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
+  `tests/build_binary.cmake` for each one (build with `oskel build`, run both
+  engines, compare stdout and exit code). A new fixture that is not on that list
+  is invisible to the backend: a sweep of the unregistered scripts found three
+  divergences (`44_range_length`, `58_classes`, `61_class_field_typo`) that the
+  suite was green on. The scripts that stay off it are named with their reason
+  in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
+  of dropping a fixture silently.
 - The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
   shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
