@@ -2874,7 +2874,10 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
     `tests/71_async_suspend.oskl`/`tests/71_async_suspend_b.oskl` add real
     suspension, for the VM, the native binary and WASM
     (`oskel.build_binary_async_suspend*` and
-    `oskel.build_wasm_async_suspend*`).
+    `oskel.build_wasm_async_suspend*`). 11.2.6c adds the timer park:
+    `tests/native_build_async_event_loop.oskl` covers the native image and
+    `tests/native_build_async_event_loop_wasm.oskl` the WASM host, which blocks
+    in its `oskel.sleep` import instead of spinning on `clock()`.
 - **Known limits (BACKLOG §6 item 32).** A pending `await` suspends the current
   task and `yield()` requeues it, so the ready tasks interleave; loops,
   `switch`, `defer`, `try` and a ternary branch may all suspend. Top-level

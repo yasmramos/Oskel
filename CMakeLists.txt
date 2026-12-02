@@ -3384,6 +3384,20 @@ if(BUILD_TESTING)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # The timer half of the event loop: the WASM host parks in `oskel.sleep`
+    # instead of spinning on `clock()`. The descriptor half stays a clean
+    # failure on this target.
+    add_test(NAME oskel.build_wasm_async_event_loop
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_async_event_loop"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_async_event_loop_wasm.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_REQUIRE_SLEEP_MS=100"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # The WASM module reports a runtime error without the VM's position prefix,
     # so the harness checks the exit code and the message text instead.
     add_test(NAME oskel.build_wasm_panic_message
@@ -3720,7 +3734,8 @@ if(BUILD_TESTING)
       oskel.build_wasm_pointers oskel.build_wasm_async
       oskel.build_wasm_async_modules oskel.build_wasm_async_scheduler
       oskel.build_wasm_async_suspend oskel.build_wasm_async_suspend_b
-      oskel.build_wasm_async_surface oskel.build_wasm_io oskel.build_wasm_math
+      oskel.build_wasm_async_surface oskel.build_wasm_async_event_loop
+      oskel.build_wasm_io oskel.build_wasm_math
       oskel.build_wasm_double_format oskel.build_wasm_tree_shake
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
       oskel.build_wasm_net

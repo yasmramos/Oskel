@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **WASM timer park (PHASE 11.2.6c parity).** A WASM module now imports
+  `oskel.sleep(ms)`, and the scheduler's `$wait` with an empty descriptor set
+  blocks in it instead of spinning on `clock()`, so a sleeping task costs no
+  CPU there either. Node blocks in `Atomics.wait`; a browser main thread, which
+  refuses it, falls back to a clock loop. A descriptor set still fails cleanly
+  because WASM has no descriptor binding. `tests/native_build_async_event_loop_wasm.oskl`
+  pins the step count and the deadline order against the VM.
 - **Dynamic FFI: `dlopen`, `dlsym` and `cfn` (BACKLOG §20 item 10).** A program
   can now bind a C symbol it only learns at run time. `dlopen(path)` opens a
   shared library and returns an opaque `ptr` handle (`dlopen()`/`dlopen(nil)` is
@@ -101,7 +108,6 @@ may change between minor versions.
   constant result). `tests/native_build_loop_registers.oskl` covers a mixed
   int/double body, a captured counter, `break`/`continue`, a nested loop, an
   `if` inside the body and two accumulators.
-
 - **The macOS image carries `LC_FUNCTION_STARTS` (PHASE 10.3d.4).** Every
   lowered function becomes a local `__text` `N_SECT` symbol (`oskel_fnN`) in the
   object, `-r` keeps the locals ahead of the extdefs, and the executable

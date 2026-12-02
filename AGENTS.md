@@ -1123,6 +1123,7 @@ corpus are clean.
   x86-64 emitter.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
+  `oskel.sleep(ms)` (the async timer's park; `$wait([], ms)` calls it),
   `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and
   `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
