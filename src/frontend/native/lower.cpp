@@ -1618,7 +1618,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
   // different path, so a deduplicated store could leave a stale line behind
   // (`if` inside a loop is enough to reach this). Publishing unconditionally
   // there costs one store per loop header and per merge point.
-  emitSourceLine(cg, frame.sourceLineSlot, instr.line, lastPublishedLine, isJumpTarget);
+  // Inside a promoted body nothing can raise (no call, no index, no allocation),
+  // so the line is published once at the head -- which is a jump target and
+  // therefore forced -- instead of on every instruction of every iteration.
+  if (g_promoted == nullptr || isJumpTarget) {
+    emitSourceLine(cg, frame.sourceLineSlot, instr.line, lastPublishedLine, isJumpTarget);
+  }
   switch (instr.op) {
     case OpCode::LOADK: {
       const Value& value = proto.constants.at(static_cast<std::size_t>(instr.b));
