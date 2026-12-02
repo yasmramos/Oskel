@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture for `oskel build` (tests/build_binary.cmake): the call-site checks
 // are compile-time metadata, so a program that passes them must produce the
 // same bytecode on both engines and the same output.
@@ -7,13 +6,13 @@
 // they reject a bad call before a binary is written, and never change what a
 // good call compiles to. `oskel build` compares this output with the VM's.
 fn typed(a: int, b: string): string { return b; }
-fn unannotated(x) { return x; }
-fn loose(x: any) { return x; }
-fn unionParam(x: int | string) { return x; }
-fn nullableParam(x: int?) { return x; }
-fn variadic(first: int, rest...) { return first + len(rest); }
-fn callbackParam(f: fn(int): int) { return f(10); }
-fn noParams() { return 7; }
+fn unannotated(x: any): any { return x; }
+fn loose(x: any): any { return x; }
+fn unionParam(x: int | string): int | string { return x; }
+fn nullableParam(x: int?): int? { return x; }
+fn variadic(first: int, rest: int...): int { return first + len(rest); }
+fn callbackParam(f: fn(int): int): int { return f(10); }
+fn noParams(): int { return 7; }
 
 print("typed", typed(1, "ok"));
 print("unannotated", unannotated("text"));
@@ -21,7 +20,7 @@ print("loose", loose(3));
 print("union", unionParam(4), unionParam("five"));
 print("nullable", nullableParam(nil), nullableParam(6));
 print("variadic", variadic(1), variadic(1, 2, 3));
-print("callback", callbackParam(x => x + 1));
+print("callback", callbackParam(x: any => x + 1));
 print("noparams", noParams());
 
 // Widening: an int argument fits a float/double parameter.
