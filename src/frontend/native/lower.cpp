@@ -247,17 +247,13 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
                           std::int64_t markOffset = 0, bool savesLoopRegs = false) {
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  const int slots =
-      fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
-  cg.subRegImm32(X64Reg::Rsp,
-                 static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
+  const int slots = fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
+  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
   if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);
   if (savesLoopRegs) {
     const bool hasMark = markOffset != 0;
-    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0),
-                X64Reg::Rbx);
-    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1),
-                X64Reg::R12);
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0), X64Reg::Rbx);
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1), X64Reg::R12);
   }
 }
 
@@ -1202,8 +1198,8 @@ std::unordered_set<int> capturedLocalSlots(const Bytecode& proto) {
 // is no collector to scan the frame and no second thread to observe it, so the
 // only observer of a local is code in the same frame, and the body admits none.
 struct PromotedLoop {
-  std::size_t head = 0;  // the condition, which is also the back-edge target
-  std::size_t end = 0;   // the back-edge `JMP`
+  std::size_t head = 0;                    // the condition, which is also the back-edge target
+  std::size_t end = 0;                     // the back-edge `JMP`
   std::unordered_map<int, X64Reg> locals;  // local slot -> register
   std::unordered_map<int, X64Reg> values;  // virtual register -> register
   std::vector<X64Reg> used;                // every register it holds, in order
@@ -1235,8 +1231,7 @@ constexpr std::size_t kPromotedPoolSize = sizeof(kPromotedPool) / sizeof(kPromot
 
 void emitPromotedLoad(CodeGen& cg, const PromotedLoop& loop, const FrameInfo& frame) {
   for (const auto& entry : loop.locals) {
-    cg.movFromMem(entry.second, kFileBase,
-                  localSlotOffset(frame.fileRegisters, entry.first) + 8);
+    cg.movFromMem(entry.second, kFileBase, localSlotOffset(frame.fileRegisters, entry.first) + 8);
   }
   for (const auto& entry : loop.values) {
     cg.movFromMem(entry.second, kFileBase, slotOffset(entry.first) + 8);
@@ -1602,8 +1597,7 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
     switch (in.op) {
       case OpCode::LOADK:
         if (in.a >= 0 && in.a < regs) {
-          const bool isInt = in.b >= 0 &&
-                             in.b < static_cast<int>(proto.constants.size()) &&
+          const bool isInt = in.b >= 0 && in.b < static_cast<int>(proto.constants.size()) &&
                              proto.constants[static_cast<std::size_t>(in.b)].isInt();
           at(out, in.a) = isInt ? SlotTy::Int : SlotTy::Other;
         }
@@ -1615,8 +1609,7 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
       case OpCode::SUB:
       case OpCode::MUL:
         if (in.a >= 0 && in.a < regs) {
-          at(out, in.a) = read(state[i], in.b) == SlotTy::Int &&
-                                  read(state[i], in.c) == SlotTy::Int
+          at(out, in.a) = read(state[i], in.b) == SlotTy::Int && read(state[i], in.c) == SlotTy::Int
                               ? SlotTy::Int
                               : SlotTy::Other;
         }
@@ -1728,8 +1721,7 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
         ok = false;
         break;
       }
-      if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
-          in.op == OpCode::JMP_IF_TRUE) {
+      if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) {
         const std::size_t target = static_cast<std::size_t>(in.jump);
         if (target < head || target > end + 1) ok = false;  // leaves the range
       }
@@ -1738,8 +1730,7 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
                            proto.constants[static_cast<std::size_t>(in.b)].isInt();
         if (!isInt) ok = false;
       }
-      if (in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL ||
-          in.op == OpCode::DECLLOCAL) {
+      if (in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL) {
         if (frame.capturedSlots.count(in.b) != 0) ok = false;
       }
     }
@@ -1779,8 +1770,7 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
       // materialized: the pair is one `cmp; jcc`.
       if (isFusedBranchAt(k)) continue;
       for (int v = 0; v < regs; ++v) {
-        if (instrReadsReg(code[k], v) &&
-            types[k][static_cast<std::size_t>(v)] != SlotTy::Int) {
+        if (instrReadsReg(code[k], v) && types[k][static_cast<std::size_t>(v)] != SlotTy::Int) {
           ok = false;
           break;
         }
@@ -1807,8 +1797,7 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
     };
     for (std::size_t k = head; k <= end && ok; ++k) {
       const Instruction& in = code[k];
-      if ((in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL ||
-           in.op == OpCode::DECLLOCAL) &&
+      if ((in.op == OpCode::GETLOCAL || in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL) &&
           loop.locals.count(in.b) == 0) {
         X64Reg reg;
         if (!alloc(reg)) {
