@@ -9,8 +9,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -234,15 +232,33 @@ constexpr std::int64_t arenaMarkOffset(int numRegisters, int numLocals) {
   return -16LL * (numRegisters + numLocals + 2);
 }
 
+// The two frame slots that hold rbx/r12 for a proto whose body promotes a loop
+// (PHASE 14.2). They sit past the closure and arena-mark slots, so adding them
+// never moves an existing one; the root chunk does not use them because its
+// prologue already pushes both registers.
+constexpr std::int64_t promotedSaveOffset(int numRegisters, int numLocals, bool hasMark,
+                                          int which) {
+  return -16LL * (numRegisters + numLocals + (hasMark ? 3 : 2) + which);
+}
+
 // `markOffset` is the arena-mark slot of the frame, or 0 when the proto cannot
-// hand the arena back.
+// hand the arena back. `savesLoopRegs` reserves and fills the two slots above.
 void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
-                          std::int64_t markOffset = 0) {
+                          std::int64_t markOffset = 0, bool savesLoopRegs = false) {
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(
-                                  fileRegisters, fileLocals + (markOffset != 0 ? 2 : 1))));
+  const int slots =
+      fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
+  cg.subRegImm32(X64Reg::Rsp,
+                 static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
   if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);
+  if (savesLoopRegs) {
+    const bool hasMark = markOffset != 0;
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0),
+                X64Reg::Rbx);
+    cg.movToMem(kFileBase, promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1),
+                X64Reg::R12);
+  }
 }
 
 // Restores the arena cursor to the mark when the frame's result is not an
@@ -250,7 +266,15 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
 // double), so one unsigned compare covers them; a string, array, map, closure,
 // range, error or pointer result leaves the arena alone, because rewinding
 // would free the value being returned.
-void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0) {
+void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegisters = 0,
+                          int fileLocals = 0, bool restoresLoopRegs = false) {
+  if (restoresLoopRegs) {
+    const bool hasMark = markOffset != 0;
+    cg.movFromMem(X64Reg::Rbx, kFileBase,
+                  promotedSaveOffset(fileRegisters, fileLocals, hasMark, 0));
+    cg.movFromMem(X64Reg::R12, kFileBase,
+                  promotedSaveOffset(fileRegisters, fileLocals, hasMark, 1));
+  }
   if (markOffset != 0) {
     CodeGen::Label keep = cg.newLabel();
     cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Double));
@@ -1141,6 +1165,9 @@ struct FrameInfo {
   // PHASE 7g.3: the hidden global the current source line is published in, or
   // -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
+  // True when the body promotes a loop, so rbx/r12 hold a local's payload and
+  // the prologue/epilogue save and restore them in the frame (PHASE 14.2).
+  bool savesLoopRegs = false;
   std::unordered_set<int> capturedSlots;
 };
 
@@ -1179,6 +1206,51 @@ struct PromotedLoop {
   std::size_t end = 0;   // the back-edge `JMP`
   std::vector<std::pair<int, X64Reg>> slots;  // local slot -> payload register
 };
+
+// The loop whose body the emitter is walking, or null outside every promoted
+// range. While it is set, a promoted local's payload lives in its register and
+// its 16-byte slot is neither read nor written; the tag is Int because the
+// dataflow proved it.
+const PromotedLoop* g_promoted = nullptr;
+
+bool promotedRegOf(const PromotedLoop* loop, int slot, X64Reg& out) {
+  if (loop == nullptr) return false;
+  for (const auto& entry : loop->slots) {
+    if (entry.first == slot) {
+      out = entry.second;
+      return true;
+    }
+  }
+  return false;
+}
+
+const PromotedLoop* promotedLoopEntering(const std::vector<PromotedLoop>& loops, std::size_t i) {
+  for (const PromotedLoop& loop : loops) {
+    if (loop.head == i) return &loop;
+  }
+  return nullptr;
+}
+
+const PromotedLoop* promotedLoopLeaving(const std::vector<PromotedLoop>& loops, std::size_t i) {
+  for (const PromotedLoop& loop : loops) {
+    if (loop.end + 1 == i) return &loop;
+  }
+  return nullptr;
+}
+
+void emitPromotedLoad(CodeGen& cg, const PromotedLoop& loop, int fileRegisters) {
+  for (const auto& entry : loop.slots) {
+    cg.movFromMem(entry.second, kFileBase, localSlotOffset(fileRegisters, entry.first) + 8);
+  }
+}
+
+void emitPromotedPublish(CodeGen& cg, const PromotedLoop& loop, int fileRegisters) {
+  for (const auto& entry : loop.slots) {
+    const std::int64_t off = localSlotOffset(fileRegisters, entry.first);
+    cg.movImmToMem(kFileBase, off, static_cast<std::int64_t>(AotTag::Int));
+    cg.movToMem(kFileBase, off + 8, entry.second);
+  }
+}
 
 bool promotedOpcode(OpCode op) {
   switch (op) {
@@ -1352,23 +1424,9 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
   for (std::size_t i = 0; i < code.size(); ++i) {
     if (code[i].op != OpCode::JMP || code[i].jump < 0) continue;
     const std::size_t head = static_cast<std::size_t>(code[i].jump);
-    if (head >= i) continue;  // not a back edge
+    if (head >= i) continue;      // not a back edge
+    if (i + 1 >= code.size()) continue;  // no instruction to publish before
     const std::size_t end = i;
-    if (std::getenv("OSKEL_DEBUG_PROMOTE") != nullptr) {
-      std::fprintf(stderr, "  proto %s regs=%d locals=%d code=%zu\n", proto.name.c_str(),
-                   proto.numRegisters, proto.numLocals, proto.code.size());
-      for (std::size_t k = 0; k <= end && k < proto.code.size(); ++k) {
-        const Instruction& d = proto.code[k];
-        std::fprintf(stderr, "    %3zu op=%d a=%d b=%d c=%d jump=%d\n", k,
-                     static_cast<int>(d.op), d.a, d.b, d.c, d.jump);
-      }
-      std::fprintf(stderr, "  loop [%zu..%zu] locals:", head, end);
-      for (int l = 0; l < proto.numLocals; ++l) {
-        std::fprintf(stderr, " L%d=%d", l,
-                     static_cast<int>(types[head][localBase + static_cast<std::size_t>(l)]));
-      }
-      std::fprintf(stderr, "\n");
-    }
     bool ok = true;
     std::vector<int> touched;
     for (std::size_t k = head; k <= end && ok; ++k) {
@@ -1414,19 +1472,21 @@ std::vector<PromotedLoop> promotedLoops(const Bytecode& proto, const FrameInfo& 
     }
     loops.push_back(loop);
   }
-  return loops;
-}
-
-void dumpPromotedLoops(const Bytecode& proto, const FrameInfo& frame) {
-  if (std::getenv("OSKEL_DEBUG_PROMOTE") == nullptr) return;
-  const std::vector<PromotedLoop> loops = promotedLoops(proto, frame);
-  std::fprintf(stderr, "promote %s: %zu loop(s)\n",
-               proto.name.empty() ? "<chunk>" : proto.name.c_str(), loops.size());
+  // Two overlapping ranges would each set the promotion state, and the inner
+  // one would leave the outer one's registers unpublished when it exits. Keep
+  // the first of a pair and drop the other; nested loops are a later step.
+  std::vector<PromotedLoop> disjoint;
   for (const PromotedLoop& loop : loops) {
-    std::fprintf(stderr, "  [%zu..%zu]", loop.head, loop.end);
-    for (const auto& slot : loop.slots) std::fprintf(stderr, " slot%d", slot.first);
-    std::fprintf(stderr, "\n");
+    bool overlaps = false;
+    for (const PromotedLoop& kept : disjoint) {
+      if (!(loop.end < kept.head || loop.head > kept.end)) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) disjoint.push_back(loop);
   }
+  return disjoint;
 }
 
 // The `GETGLOBAL` indices of `proto` whose read can observe a slot nothing has
@@ -1792,6 +1852,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
           cg.movToMem(X64Reg::Rcx, 8, X64Reg::Rdx);
         }
+      } else if (X64Reg promoted = X64Reg::Rax;
+                 promotedRegOf(g_promoted, instr.b, promoted)) {
+        // The loop promotion keeps this local's payload in a register for the
+        // whole body; the tag is Int, so only the payload moves.
+        cg.movReg(promoted, X64Reg::Rdx);
       } else {
         cg.movToMem(kFileBase, off, X64Reg::Rax);
         cg.movToMem(kFileBase, off + 8, X64Reg::Rdx);
@@ -1804,6 +1869,10 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movFromMem(X64Reg::Rcx, kFileBase, off);  // rcx = cell
         cg.movFromMem(X64Reg::Rax, X64Reg::Rcx, 0);
         cg.movFromMem(X64Reg::Rdx, X64Reg::Rcx, 8);
+      } else if (X64Reg promoted = X64Reg::Rax;
+                 promotedRegOf(g_promoted, instr.b, promoted)) {
+        cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Int));
+        cg.movReg(X64Reg::Rdx, promoted);
       } else {
         cg.movFromMem(X64Reg::Rax, kFileBase, off);
         cg.movFromMem(X64Reg::Rdx, kFileBase, off + 8);
@@ -1845,7 +1914,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // one. The process entry discards the chunk result and exits 0.
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       if (frame.hasSelf) {
-        emitFunctionEpilogue(cg, frame.arenaMark);
+        emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
+                             frame.savesLoopRegs);
       } else {
         emitRootEpilogue(cg, frame.callbackStateSlot);
       }
@@ -2550,13 +2620,24 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
-    dumpPromotedLoops(proto, frame);
+    const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
+      const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
+      const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
+      // The load sits *before* the head label so the back edge skips it; the
+      // publish sits *after* the exit label so every jump into it publishes.
+      if (entering != nullptr) emitPromotedLoad(cg, *entering, frame.fileRegisters);
       cg.bind(labels[i]);
+      if (leaving != nullptr) {
+        emitPromotedPublish(cg, *leaving, frame.fileRegisters);
+        g_promoted = nullptr;
+      }
+      if (entering != nullptr) g_promoted = entering;
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine,
                        jumpTargets.count(i) != 0, rootFusedMembers);
     }
+    g_promoted = nullptr;
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
@@ -2582,7 +2663,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const std::int64_t arenaMark =
         protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
     const std::size_t fnStart = cg.code().size();
-    emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark);
+    FrameInfo frame;
+    frame.fileRegisters = fnRegisters;
+    frame.fileLocals = fnLocals;
+    frame.hasSelf = true;
+    frame.arenaMark = arenaMark;
+    frame.sourceLineSlot = sourceLineSlot;
+    frame.capturedSlots = capturedLocalSlots(fn);
+    const std::vector<PromotedLoop> promoted = promotedLoops(fn, frame);
+    frame.savesLoopRegs = !promoted.empty();
+    emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark, frame.savesLoopRegs);
 
     // Save the closure this frame was entered with (`self`, in rdx) just below
     // the locals. `GETUPVAL`/`SETUPVAL` and a nested `CLOSURE` read the captured
@@ -2623,13 +2713,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.bind(arityOk);
     }
 
-    FrameInfo frame;
-    frame.fileRegisters = fnRegisters;
-    frame.fileLocals = fnLocals;
-    frame.hasSelf = true;
-    frame.arenaMark = arenaMark;
-    frame.sourceLineSlot = sourceLineSlot;
-    frame.capturedSlots = capturedLocalSlots(fn);
 
     // Copy the fixed arguments into the register file. `args` points at the
     // caller's R[a+1]; the file grows *down*, so consecutive registers sit 16
@@ -2663,21 +2746,30 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(fn);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
-    dumpPromotedLoops(fn, frame);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
+      const PromotedLoop* entering = promotedLoopEntering(promoted, i);
+      const PromotedLoop* leaving = promotedLoopLeaving(promoted, i);
+      if (entering != nullptr) emitPromotedLoad(cg, *entering, fnRegisters);
       cg.bind(labels[i]);
+      if (leaving != nullptr) {
+        emitPromotedPublish(cg, *leaving, fnRegisters);
+        g_promoted = nullptr;
+      }
+      if (entering != nullptr) g_promoted = entering;
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
                        fnFusedMembers);
     }
+    g_promoted = nullptr;
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
-    emitFunctionEpilogue(cg, arenaMark);
+    emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs);
     unwind.push_back(
         {fnStart, cg.code().size(),
-         static_cast<std::uint32_t>(frameBytes(fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1))),
+         static_cast<std::uint32_t>(frameBytes(
+             fnRegisters, fnLocals + (arenaMark != 0 ? 2 : 1) + (frame.savesLoopRegs ? 2 : 0))),
          11, false});
   }
 
