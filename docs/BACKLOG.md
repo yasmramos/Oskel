@@ -152,8 +152,9 @@ a section is a closed item.
 8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals + 1)`
    with no overflow check; `subRegImm32` would wrap.
 
-9. **[P2]** `analyze` does not verify `numParams <= numRegisters`; correct by
-   accident via `numRegs = max(...)`, but make it explicit.
+9. **[P2] [done]** `analyze` keeps `numParams <= numRegisters` via
+   `numRegs = max(numRegisters, numParams)`; the site now states that invariant
+   explicitly instead of leaving it to look accidental.
 
 10. **[P2]** `successors` adds `in.jump` even when it is negative or beyond the
     end; filtered later in the fixpoint, but fragile.
