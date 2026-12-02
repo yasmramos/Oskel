@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **Horizontal scrolling for `std.ui.TextField`.** A value wider than the field
+  now scrolls so the caret stays visible instead of being clamped at the right
+  edge. The text, selection, IME composition underline and caret are clipped to
+  the padding box, and a click maps to the nearest visible character. The VM and
+  `oskel build` share the implementation, and `tests/native_build_ui.oskl` pins
+  the scroll offset, clipping, caret bounds and hit testing.
+
 - **Nested struct fields across the FFI (PHASE 7f.18).** A struct field may now
   itself be a struct, in both directions and on both engines. The compiler
   resolves the field recursively, the bytecode serialises it (format version

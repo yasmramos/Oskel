@@ -1523,6 +1523,7 @@ class TextField extends Component {
   compositionLength: int = 0;
   compositionX: int = 0;
   compositionW: int = 0;
+  scrollX: int = 0;
   dragging: bool = false;
   charX: array;
 
@@ -1585,6 +1586,10 @@ class TextField extends Component {
     let shown = self.displayText();
     let minX = x + self.padding;
     let maxX = x + w - self.padding;
+    var innerWidth = w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
     var caretIndex = self.caret;
     self.compositionW = 0;
     if (self.composing()) {
@@ -1593,19 +1598,43 @@ class TextField extends Component {
       self.compositionX = minX + measure(self.value[0:start], self.size);
       self.compositionW = measure(self.composition, self.size);
     }
-    self.caretX = minX + measure(shown[0:caretIndex], self.size);
+    let caretOffset = measure(shown[0:caretIndex], self.size);
+    let textWidth = measure(shown, self.size);
+    if (caretOffset - self.scrollX > innerWidth) {
+      self.scrollX = caretOffset - innerWidth;
+    }
+    if (caretOffset - self.scrollX < 0) {
+      self.scrollX = caretOffset;
+    }
+    var maxScroll = textWidth - innerWidth;
+    if (maxScroll < 0) {
+      maxScroll = 0;
+    }
+    if (self.scrollX > maxScroll) {
+      self.scrollX = maxScroll;
+    }
+    if (self.scrollX < 0) {
+      self.scrollX = 0;
+    }
+    if (self.composing()) {
+      self.compositionX = self.compositionX - self.scrollX;
+    }
+    self.caretX = minX + caretOffset - self.scrollX;
     if (self.caretX > maxX) {
       self.caretX = maxX;
+    }
+    if (self.caretX < minX) {
+      self.caretX = minX;
     }
     self.selectionW = 0;
     if (self.composing()) {
       if (self.compositionLength > 0) {
         let start = self.selectionStart();
         var left = minX + measure(shown[0:start + self.compositionStart],
-                                  self.size);
+                                  self.size) - self.scrollX;
         var right = minX + measure(
           shown[0:start + self.compositionStart + self.compositionLength],
-          self.size);
+          self.size) - self.scrollX;
         if (left < minX) {
           left = minX;
         }
@@ -1618,8 +1647,8 @@ class TextField extends Component {
         }
       }
     } else if (self.hasSelection()) {
-      var left = self.charX[self.selectionStart()];
-      var right = self.charX[self.selectionEnd()];
+      var left = self.charX[self.selectionStart()] - self.scrollX;
+      var right = self.charX[self.selectionEnd()] - self.scrollX;
       if (left < minX) {
         left = minX;
       }
@@ -1644,6 +1673,14 @@ class TextField extends Component {
       fill = self.hoverBackground;
     }
     _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    var innerWidth = self.w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerWidth > 0) {
+      _push(out, "clip", self.x + self.padding, self.y, innerWidth, self.h, 0,
+            "", 0);
+    }
     if (self.selectionW > 0) {
       _push(out, "rect", self.selectionX,
             self.y + int((self.h - self.size) / 2), self.selectionW,
@@ -1655,9 +1692,9 @@ class TextField extends Component {
       shown = self.placeholder;
     }
     let shownColor = placeholderShown ? self.placeholderColor : self.color;
-    _push(out, "text", self.x + self.padding,
+    _push(out, "text", self.x + self.padding - self.scrollX,
           self.y + int((self.h + self.size) / 2),
-          self.w - self.padding * 2, self.size, shownColor, shown, self.size);
+          innerWidth, self.size, shownColor, shown, self.size);
     if (self.compositionW > 0) {
       _push(out, "rect", self.compositionX,
             self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
@@ -1666,6 +1703,11 @@ class TextField extends Component {
     if (self.focus) {
       _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
             self.size, self.color, "", 0);
+    }
+    if (innerWidth > 0) {
+      _push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
+    }
+    if (self.focus) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
@@ -1725,20 +1767,22 @@ class TextField extends Component {
     }
     let left = self.x + self.padding;
     let right = self.x + self.w - self.padding;
-    if (x <= left) {
-      return 0;
+    var target = x;
+    if (target < left) {
+      target = left;
     }
-    if (x >= right) {
-      return len(self.value);
+    if (target > right) {
+      target = right;
     }
+    target = target + self.scrollX;
     var best = 0;
-    var bestDistance = self.charX[0] - x;
+    var bestDistance = self.charX[0] - target;
     if (bestDistance < 0) {
       bestDistance = -bestDistance;
     }
     var i = 1;
     while (i < len(self.charX)) {
-      var distance = self.charX[i] - x;
+      var distance = self.charX[i] - target;
       if (distance < 0) {
         distance = -distance;
       }
