@@ -409,11 +409,11 @@ a section is a closed item.
     parks in `poll(2)`, while Windows and bare metal spin on their monotonic
     clock for the timer and report a descriptor set as unsupported (exit 70,
     `waiting on file descriptors is not supported on this target`), and a
-    **wasm** module has neither a host sleep nor descriptors, so its `$wait`
-    answers false and the prelude's own `clock()` loop spins -- the behaviour
-    every engine had before the hook existed. A real `epoll`/
-    `WaitForMultipleObjects`/`oskel.sleep` binding per target, plus a Windows
-    socket binding, is the next slice. PHASE 11.2.1 makes the type checker enforce opacity
+    **wasm** module parks its timer in the host's `oskel.sleep` import, so it
+    no longer spins; it still has no descriptor binding, so `$wait` with a
+    non-empty set fails cleanly. A real `epoll`/`WaitForMultipleObjects`/
+    descriptor binding per target, plus a Windows socket binding, is the next
+    slice. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -426,6 +426,7 @@ a section is a closed item.
     `tests/native_build_async_scheduler.oskl`,
     `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
+    `tests/native_build_async_event_loop_wasm.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
     and the `oskel.build_binary_async*`/`oskel.build_wasm_async*` fixtures.
     The design and slice table are in `docs/phase11-async-design.md`.
