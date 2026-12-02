@@ -580,6 +580,15 @@ a section is a closed item.
     `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
     `tests/check/asm_*.oskl` pin the slice.
 
+27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
+    handle, and the original pointer is lost. There is no way to release an
+    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
+    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
+    copy instead). The clipboard allocation is therefore released with the
+    process. Closing this needs an ownership distinction on the handle
+    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
+    VM and every AOT target together.
+
 ---
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
@@ -757,11 +766,13 @@ a section is a closed item.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
    `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input, window-resize
-   handling, a clipped vertical `Scroll` with a draggable scrollbar and an
-   `Image` widget; still pending are selection/clipboard/IME editing, further
-   input widgets (slider, list, menu), aspect-ratio image fitting and a
-   dirty-region redraw.
+   focus, a single-line `TextField` with SDL text input, Home/End caret
+   movement, Shift selection and Ctrl+A/C/X/V clipboard editing, window-resize
+   handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
+   widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown
+   page a focused list or menu); still pending are mouse selection, IME
+   composition, keyboard paging of a `Scroll` viewport, aspect-ratio image
+   fitting and a dirty-region redraw.
    See `docs/sdl.md` and `docs/ui.md`.
 
 10. **[P3]** Add `dlopen`/`dlsym` as a builtin for dynamic FFI.
