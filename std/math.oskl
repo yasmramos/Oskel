@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Standard library: math.
 //
 // Imported as `import std.math;` (qualified: `std.math.sqrt`),
@@ -27,11 +26,11 @@ native fn round(x: double): double;
 const PI = 3.141592653589793;
 const E = 2.718281828459045;
 
-fn abs(x) {
+fn abs(x: any): any {
   return x < 0 ? -x : x;
 }
 
-fn min(first, rest...) {
+fn min(first: any, rest: any...): any {
   var best = first;
   for x in rest {
     if (x < best) {
@@ -41,7 +40,7 @@ fn min(first, rest...) {
   return best;
 }
 
-fn max(first, rest...) {
+fn max(first: any, rest: any...): any {
   var best = first;
   for x in rest {
     if (x > best) {
@@ -51,10 +50,10 @@ fn max(first, rest...) {
   return best;
 }
 
-fn clamp(x, lo, hi) {
+fn clamp(x: any, lo: any, hi: any): any {
   return min(max(x, lo), hi);
 }
 
-fn _helper() {
+fn _helper(): string {
   return "private";
 }

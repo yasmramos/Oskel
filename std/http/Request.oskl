@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.http.Request` is a class module: one file, one public class. The
 // PascalCase file name is what makes `import std.http.Request;` bind the class
 // itself instead of the module table (docs/language.md §18.6).
@@ -31,7 +30,7 @@ class Request {
   // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
   // authority (`host:port`, the form `CONNECT` sends). A malformed one is
   // rejected with the message `std.http.parseRequest` would report.
-  fn init(method, url) {
+  fn init(method: string, url: any): void {
     if (!_headers.isValidName(method)) {
       panic("std.http.Request: '" + str(method) + "' is not a valid method");
     }
@@ -49,7 +48,7 @@ class Request {
     self.body = "";
   }
 
-  fn setMethod(method) {
+  fn setMethod(method: string): void {
     if (!_headers.isValidName(method)) {
       panic("std.http.Request: '" + str(method) + "' is not a valid method");
     }
@@ -57,7 +56,7 @@ class Request {
   }
 
   // True when the message carries an authority to send a `Host` field for.
-  fn hasAuthority() {
+  fn hasAuthority(): bool {
     return self.host != nil && str(self.host) != "";
   }
 
@@ -65,7 +64,7 @@ class Request {
   // one. An IPv6 address is always bracketed, port or not: a `Host` field has
   // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
   // port.
-  fn authority() {
+  fn authority(): string? {
     if (!self.hasAuthority()) {
       return nil;
     }
@@ -82,40 +81,40 @@ class Request {
     return _net.joinHostPort(host, self.port);
   }
 
-  fn setHeader(name, value) {
+  fn setHeader(name: string, value: string): void {
     _headers.set(self.headers, name, value);
   }
 
   // Appends `name: value` even when the name is already there, for a
   // repeatable field.
-  fn addHeader(name, value) {
+  fn addHeader(name: string, value: string): void {
     _headers.append(self.headers, name, value);
   }
 
-  fn getHeader(name) {
+  fn getHeader(name: string): string? {
     return _headers.get(self.headers, name);
   }
 
-  fn getAllHeaders(name) {
+  fn getAllHeaders(name: string): array {
     return _headers.getAll(self.headers, name);
   }
 
-  fn hasHeader(name) {
+  fn hasHeader(name: string): bool {
     return _headers.has(self.headers, name);
   }
 
-  fn removeHeader(name) {
+  fn removeHeader(name: string): int {
     return _headers.remove(self.headers, name);
   }
 
-  fn headerNames() {
+  fn headerNames(): array {
     return _headers.names(self.headers);
   }
 
   // The wire text of the message. `Host` is added from the URL when the header
   // block has none, and `Content-Length` from the body's byte length when the
   // message declares neither `Content-Length` nor `Transfer-Encoding`.
-  fn text() {
+  fn text(): string {
     var out = self.method + " " + self.target + " " + self.version + "\r\n";
     if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {
       out = out + "Host: " + self.authority() + "\r\n";

@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `std.http.Response` is a class module: one file, one public class. The
 // PascalCase file name is what makes `import std.http.Response;` bind the class
 // itself instead of the module table (docs/language.md §18.6).
@@ -24,7 +23,7 @@ class Response {
   body: string;
 
   // `status` is a code in 100..599; `body` defaults to the empty string.
-  fn init(status, body) {
+  fn init(status: int, body: any): void {
     if (!_status.isValid(status)) {
       panic("std.http.Response: expected a status in 100..599, got '" + str(status) + "'");
     }
@@ -36,7 +35,7 @@ class Response {
   }
 
   // Changes the code and refreshes the reason phrase from the table.
-  fn setStatus(status) {
+  fn setStatus(status: int): void {
     if (!_status.isValid(status)) {
       panic("std.http.Response: expected a status in 100..599, got '" + str(status) + "'");
     }
@@ -44,55 +43,55 @@ class Response {
     self.reason = _status.statusText(status);
   }
 
-  fn isSuccess() {
+  fn isSuccess(): bool {
     return _status.isSuccess(self.status);
   }
 
-  fn isRedirect() {
+  fn isRedirect(): bool {
     return _status.isRedirect(self.status);
   }
 
-  fn isClientError() {
+  fn isClientError(): bool {
     return _status.isClientError(self.status);
   }
 
-  fn isServerError() {
+  fn isServerError(): bool {
     return _status.isServerError(self.status);
   }
 
-  fn setHeader(name, value) {
+  fn setHeader(name: string, value: string): void {
     _headers.set(self.headers, name, value);
   }
 
   // Appends `name: value` even when the name is already there, which is how a
   // repeated `Set-Cookie` is built.
-  fn addHeader(name, value) {
+  fn addHeader(name: string, value: string): void {
     _headers.append(self.headers, name, value);
   }
 
-  fn getHeader(name) {
+  fn getHeader(name: string): string? {
     return _headers.get(self.headers, name);
   }
 
-  fn getAllHeaders(name) {
+  fn getAllHeaders(name: string): array {
     return _headers.getAll(self.headers, name);
   }
 
-  fn hasHeader(name) {
+  fn hasHeader(name: string): bool {
     return _headers.has(self.headers, name);
   }
 
-  fn removeHeader(name) {
+  fn removeHeader(name: string): int {
     return _headers.remove(self.headers, name);
   }
 
-  fn headerNames() {
+  fn headerNames(): array {
     return _headers.names(self.headers);
   }
 
   // The wire text of the message. `Content-Length` is added from the body's
   // byte length when the message declares neither it nor `Transfer-Encoding`.
-  fn text() {
+  fn text(): string {
     var out = self.version + " " + str(self.status) + " " + self.reason + "\r\n";
     out = out + _headers.text(self.headers);
     if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
