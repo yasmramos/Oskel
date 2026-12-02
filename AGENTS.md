@@ -1143,7 +1143,12 @@ corpus are clean.
   `buildRelocatableObject(Target::macArm64(), ...)` emits `CPU_TYPE_ARM64` and
   the four AArch64 relocation shapes (`BRANCH26`, `PAGE21`, `PAGEOFF12`,
   `UNSIGNED`) through `ExternalRef::kind`; `arm64_object_test` pins them. An
-  arm64 object carries no `__compact_unwind` yet.
+  arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
+  `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
+  stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
+  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
+  the emitter needs them. `link_macho_arm64_test` pins the image structure; it
+  is not executed because there is no arm64 code emitter yet.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
