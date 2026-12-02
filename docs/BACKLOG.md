@@ -527,6 +527,16 @@ a section is a closed item.
     allocation the JIT does, not a per-local promotion. Items (a) and (b) stay
     open for parameters and whole bodies.
 
+    Fusing a comparison into the branch it feeds (`LT; JMP_IF_FALSE` -> `cmp;
+    jcc`) was tried and reverted. The boolean's register is still read at the
+    branch target -- a `&&` chain does exactly that -- so a linear liveness walk
+    either rejects the fusion on the loop that matters or, worse, accepts it and
+    mis-compiles: it shipped a wrong `code >= 0xD800 && code <= 0xDFFF` before
+    the target was checked too. It needs the JIT's real liveness, and even then
+    `arith` measured 128 ms either way, because the boolean was dead only on one
+    path. The next real step is the JIT's whole-body register allocation, not
+    more peepholes over the virtual register file.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
