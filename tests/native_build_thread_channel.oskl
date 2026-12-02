@@ -1,0 +1,105 @@
+// std.thread Channel on the hosted AOT backend (PHASE 15.2c).
+//
+// A channel is a real OS queue -- a mutex and a condition variable around a
+// FIFO -- so a sender parks on a full channel and a receiver parks on an empty
+// one, exactly like the VM's `std::deque` behind a `std::condition_variable`.
+// Every assertion is deterministic: FIFO order fixes what each receive returns,
+// and a worker's total is exact whatever order the threads interleave. The id
+// a channel is handed is never printed: the VM numbers threads, mutexes and
+// channels from one counter while the image keeps one table per surface, so
+// only the values the channel carries are comparable.
+
+import std.thread;
+
+fn main(): void {
+  // An unbounded channel keeps every value, in order, whatever its type.
+  let ch = thread.Channel(0);
+  ch.send(1);
+  ch.send("two");
+  ch.send([3, 4]);
+  ch.send(true);
+  ch.send(nil);
+  print(ch.receive());
+  print(ch.receive());
+  print(ch.receive());
+  print(ch.receive());
+  print(ch.receive());
+
+  // A bounded channel of two: the sixth send of a worker parks until the main
+  // thread drains a slot, and the main thread parks on an empty queue. A lost
+  // or duplicated value would break the total.
+  let bounded = thread.Channel(2);
+  let producer = thread.start(() => {
+    var i = 1;
+    while (i <= 6) {
+      bounded.send(i);
+      i = i + 1;
+    }
+    return "done";
+  });
+  var total = 0;
+  var got = 0;
+  while (got < 6) {
+    total = total + bounded.receive();
+    got = got + 1;
+  }
+  print(producer.join());
+  print(total);
+
+  // A receiver parks until the value arrives, not the other way round.
+  let late = thread.Channel(0);
+  let sender = thread.start(() => {
+    thread.pause(20);
+    late.send(42);
+    return 0;
+  });
+  print(late.receive());
+  sender.join();
+
+  // After `close` the queued values still drain, then `receive` hands back an
+  // error value. The message names the id, so only its tail is comparable.
+  let closing = thread.Channel(0);
+  closing.send("a");
+  closing.send("b");
+  closing.close();
+  print(closing.receive());
+  print(closing.receive());
+  print(closing.receive().message.contains("is closed"));
+
+  // A send to a closed channel raises.
+  let dead = thread.Channel(0);
+  dead.close();
+  print(pcall(() => dead.send(1)).ok);
+
+  // A sender parked on a full channel wakes when the channel closes and fails
+  // instead of hanging: the broadcast reaches it and the loop sees `closed`.
+  let blocked = thread.Channel(1);
+  blocked.send(1);
+  let waiter = thread.start(() => {
+    let result = pcall(() => blocked.send(2));
+    return result.ok;
+  });
+  thread.pause(20);
+  blocked.close();
+  print(waiter.join());
+  print(blocked.receive());
+  print(blocked.receive().message.contains("is closed"));
+
+  // The wrong-count and wrong-type messages word identically on both engines.
+  print(pcall(() => channelCreate()).error.message);
+  print(pcall(() => channelSend(1)).error.message);
+  print(pcall(() => channelReceive()).error.message);
+  print(pcall(() => channelClose()).error.message);
+  print(pcall(() => channelCreate("x")).error.message);
+  print(pcall(() => channelSend("nope", 1)).error.message);
+
+  // A forged id is a clean error, and an id that no channel ever had words the
+  // same on both engines (0 is never handed out: the table is 1-based).
+  print(pcall(() => channelSend(-1, 1)).error.message);
+  print(pcall(() => channelReceive(999)).error.message);
+  print(pcall(() => channelClose(0)).error.message);
+
+  print("std.thread channel aot ok");
+}
+
+main();

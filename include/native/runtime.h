@@ -449,9 +449,9 @@ struct AotRuntimeHandles {
   // The OS-thread builtins (PHASE 15.2a). `threadStart`/`threadJoin`/
   // `threadIsAlive`/`threadYield`/`threadSleep`/`threadCurrentId` are emitted
   // only for a hosted image; a freestanding or WASM build still rejects the
-  // module. `Mutex` and `Channel` are seeded as explicit unsupported stubs
-  // until PHASE 15.2b/15.2c, so `import std.thread` builds for the base API
-  // without pretending the synchronization surface exists.
+  // module. `Mutex` (PHASE 15.2b) and `Channel` (PHASE 15.2c) are real OS
+  // objects behind a fixed handle table, so `import std.thread` gives the same
+  // synchronization surface on both engines.
   CodeGen::Label threadStartBuiltin;
   CodeGen::Label threadJoinBuiltin;
   CodeGen::Label threadIsAliveBuiltin;
@@ -770,6 +770,11 @@ struct AotRuntimeExtras {
   // when the program never creates a mutex. The image has no writable data
   // segment, so the table pointer lives in a global slot the chunk entry zeroes.
   int mutexTableSlot = -1;
+  // The hidden global holding the `Channel` handle table (PHASE 15.2c), or -1
+  // when the program never creates a channel. It is a separate slot from the
+  // mutex table because the two surfaces are independent: a program may use one
+  // and not the other, and each keeps its own image byte for byte.
+  int channelTableSlot = -1;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles,

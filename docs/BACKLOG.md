@@ -922,11 +922,27 @@ git history. Item numbers are stable and never reused.
   1-based indices, so a forged id is a clean error and never a wild read. Two
   threads calling `Mutex()` for the first time at the same instant can race on
   the table (the VM serializes its registry), so create mutexes before starting
-  workers; the table holds 64 mutexes. `Channel` is still an explicit
-  unsupported stub (PHASE 15.2c), so `import std.thread` builds but calling one
-  reports the phase. Freestanding and WASM keep rejecting the
-  module with exit 65. The VM-side GC is quiescent while workers run, so
-  worker-created cycles are reclaimed after the last join. (open: 15.2c).
+  workers; the table holds 64 mutexes. `Channel` (PHASE 15.2c) is a real OS
+  queue behind the same kind of handle table: a record holds the host mutex and
+  condition variable plus head/tail/count/capacity/closed, the queue is a
+  singly-linked list of 24-byte arena nodes recycled through a per-channel
+  free-list, `send` parks while a bounded channel is full and `receive` parks
+  while it is empty, and every mutation broadcasts so the opposite waiter
+  wakes. `send` on a closed channel raises and `receive` returns an error value
+  once the queue drains, which is the VM's asymmetry. The table holds 64
+  channels and its first-use allocation races the same way the mutex table
+  does. Freestanding and WASM keep rejecting the module with exit 65. The
+  VM-side GC is quiescent while workers run, so worker-created cycles are
+  reclaimed after the last join.
+- #43 — VM/AOT divergence in the *value* of a thread, mutex or channel handle:
+  the VM numbers all three surfaces from one `nextId_` counter, while a
+  compiled image keeps one table per surface, so `thread.start(...)` followed
+  by `Mutex()` yields `2` for the mutex in the VM and `1` in the image. The
+  handle is still usable on both engines and every operation behaves
+  identically; only the printed number differs. A fixture must therefore never
+  print a handle, and the error messages that name one (`channel 3 does not
+  exist`) are only comparable by their tail. Unifying the numbering would mean
+  one shared counter in the image across three tables; (open, deliberate).
 - #42 — the AOT register file lives in the frame, so a pure integer loop
   reloads and stores every operand per operation. `arith` (20 000 000
   iterations of `s = s + i * 2`, no allocation) takes 173.8 ms in the

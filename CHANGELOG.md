@@ -11,6 +11,22 @@ may change between minor versions.
 
 ### Added
 
+- **`Channel` on the hosted AOT backend (PHASE 15.2c).** `import std.thread` now
+  gives a compiled binary a real OS channel: `channelCreate` claims a slot in a
+  64-entry handle table and returns a 1-based `int` id, and the record holds the
+  host mutex and condition variable (`pthread_mutex_t`/`pthread_cond_t` on Linux
+  and macOS, `SRWLOCK`/`CONDITION_VARIABLE` on Windows) around a FIFO of
+  24-byte arena nodes recycled through a per-channel free-list. A capacity of
+  `0` is unbounded and a positive one parks `send` while the queue is full;
+  `receive` parks while it is empty. Every mutation broadcasts, so the opposite
+  waiter wakes, and every wait is a predicate loop. `send` after `close` raises
+  and `receive` returns an `error` value once the queue drains, matching the VM.
+  The wrong-count and wrong-type messages word identically on both engines; a
+  handle's numeric value is not comparable (the VM numbers three surfaces from
+  one counter, the image from three tables), which is recorded in
+  `docs/BACKLOG.md` §6. Covered by `tests/native_build_thread_channel.oskl`,
+  which drains an unbounded channel, bounds one at two with a producer and a
+  consumer, and checks the close and error paths on the VM and the hosted image.
 - **`Mutex` on the hosted AOT backend (PHASE 15.2b).** `import std.thread` now
   gives a compiled binary a real OS mutex: `mutexCreate` claims a slot in a
   64-entry handle table and returns a 1-based `int` id, exactly like the VM's
@@ -20,7 +36,7 @@ may change between minor versions.
   `pthread_mutex_t` on Linux and macOS and an `SRWLOCK` on Windows, both
   non-recursive like the VM's `std::mutex`, so `mutex.with(...)` serializes the
   same critical section on both engines and a body that raises still unlocks.
-  `Channel` remains an explicit unsupported stub (PHASE 15.2c). Covered by
+  `Channel` is PHASE 15.2c (above). Covered by
   `tests/native_build_thread_mutex.oskl`, which runs four workers over one
   critical section and asserts the exact total on the VM and the hosted image.
 - **Register allocation for a promoted loop (PHASE 14.2).** A canonical
