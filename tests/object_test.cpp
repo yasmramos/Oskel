@@ -202,10 +202,16 @@ static void testMachOCompactUnwind() {
   check(read32(obj, off + 32 + 8) == 1, "entry 1 covers main");
   check(read32(obj, off + 32 + 12) == 0x01000000, "entry 1 is RBP_FRAME");
 
+  // A local relocation names a section ordinal, not a symbol index, and the
+  // addend lives in the field: entry 0 points at `__text` + 0, entry 1 at
+  // `__text` + 3. The old encoding wrote the symbol index into `r_symbolnum`,
+  // so entry 1 named section 3 and `ld` refused the object.
   check(read32(obj, reloff) == 0, "relocation 0 is at the section start");
-  check((read32(obj, reloff + 4) & 0x00FFFFFFu) == 1, "relocation 0 names oskel_fn0");
+  check((read32(obj, reloff + 4) & 0x00FFFFFFu) == 1, "relocation 0 names section __text");
+  check(read64(obj, off) == 0, "entry 0's addend is the first function's offset");
   check(read32(obj, reloff + 8) == 32, "relocation 1 is at the second entry");
-  check((read32(obj, reloff + 12) & 0x00FFFFFFu) == 3, "relocation 1 names oskel_fn2");
+  check((read32(obj, reloff + 12) & 0x00FFFFFFu) == 1, "relocation 1 names section __text");
+  check(read64(obj, off + 32) == 3, "entry 1's addend is main's offset, not a symbol index");
   check(((read32(obj, reloff + 12) >> 27) & 1) == 0, "the relocation is local (not external)");
   check(((read32(obj, reloff + 12) >> 25) & 3) == 3, "the relocation field is eight bytes");
 }

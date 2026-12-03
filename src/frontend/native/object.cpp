@@ -495,10 +495,13 @@ static std::vector<std::uint8_t> buildMachOObject(
   // `push rbp; mov rbp, rsp[; sub rsp, N]` with no callee-saved pushes. The
   // root chunk pushes rbx/r12-r15 before `mov rbp, rsp`, and a helper that
   // saves registers needs the register bits, so both are left out rather than
-  // described wrongly. Each entry's `functionAddress` is a local relocation to
-  // the function's `oskel_fnN` symbol, which the linker resolves.
+  // described wrongly. Each entry's `functionAddress` is a *local* relocation:
+  // `r_symbolnum` is the ordinal of the `__text` section (always 1) and the
+  // addend in the field is the function's offset inside it. Naming a symbol
+  // index there made the linker read section 2, 3, ... as the target, which is
+  // why `ld` rejected any object with more than one entry with
+  // "address=0x0 points to section(3) with no content".
   struct CompactEntry {
-    std::uint32_t symbolIndex;
     std::uint64_t start;
     std::uint32_t length;
   };
@@ -508,8 +511,7 @@ static std::vector<std::uint8_t> buildMachOObject(
   for (std::size_t i = 0; !arm64 && i < functions.size(); ++i) {
     const FunctionUnwind& f = functions[i];
     if (f.root || !f.pushed.empty() || f.end <= f.start) continue;
-    compact.push_back({static_cast<std::uint32_t>(1 + i), f.start,
-                       static_cast<std::uint32_t>(f.end - f.start)});
+    compact.push_back({f.start, static_cast<std::uint32_t>(f.end - f.start)});
   }
   std::sort(compact.begin(), compact.end(),
             [](const CompactEntry& a, const CompactEntry& b) { return a.start < b.start; });
@@ -518,15 +520,15 @@ static std::vector<std::uint8_t> buildMachOObject(
   std::vector<std::uint8_t> compactRelocs;
   for (std::size_t e = 0; e < compact.size(); ++e) {
     const CompactEntry& entry = compact[e];
-    write64(compactData, 0);  // functionAddress: filled by the relocation
+    write64(compactData, entry.start);  // functionAddress: __text-relative addend
     write32(compactData, entry.length);
     write32(compactData, kCompactUnwindRbpFrame);
     write64(compactData, 0);  // personality
     write64(compactData, 0);  // lsda
-    // A local relocation: r_symbolnum = symbol index, r_pcrel = 0,
-    // r_length = 3 (eight bytes), r_extern = 0, r_type = X86_64_RELOC_UNSIGNED.
+    // A local relocation: r_symbolnum = section ordinal of `__text`, r_pcrel =
+    // 0, r_length = 3 (eight bytes), r_extern = 0, r_type = UNSIGNED.
     write32(compactRelocs, static_cast<std::uint32_t>(e * 32));
-    write32(compactRelocs, entry.symbolIndex | (3u << 25));
+    write32(compactRelocs, kMachOTextSectionOrdinal | (3u << 25));
   }
 
   const bool hasConst = !rodata.empty();

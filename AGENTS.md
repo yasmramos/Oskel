@@ -1158,7 +1158,16 @@ corpus are clean.
   save registers are left out rather than described wrongly), and `oskelld`
   reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level index
   with a sentinel and one regular second-level page). Each entry's
-  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. A
+  `functionAddress` is a **local** relocation, and a local Mach-O relocation
+  names a *section ordinal*, never a symbol index: `r_symbolnum` is 1 (`__text`
+  is always the first section) and the addend in the field is the function's
+  `__text`-relative offset. Writing the symbol index there made entry 1 name
+  section 3, and `ld` refused every object with more than one entry with
+  "address=0x0 points to section(3) with no content" -- which is why twelve
+  macOS hosted tests could not link. The writer and the reader share
+  `kMachOTextSectionOrdinal` (`include/native/object.h`) so they cannot drift
+  apart again, and `testMachOCompactUnwind` asserts the addend, not just the
+  ordinal. A
   fixed-width Mach-O name field need not be NUL-terminated (`__compact_unwind`
   is exactly 16 bytes), so the linker reads section names with a bounded
   `fixedString` -- `Reader::string` overran into the segname and the section

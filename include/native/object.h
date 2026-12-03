@@ -29,6 +29,12 @@
 // The result is fed to the host C compiler, which links it against the system C
 // library. The object carries no program header and no entry point: those are
 // the linker's job, exactly as for an object a C compiler emits.
+// A local Mach-O relocation names a *section ordinal*, never a symbol index.
+// `__text` is always the first section of the object, so its ordinal is 1; the
+// writer (`object.cpp`) and the reader (`macho.cpp`) share this constant so the
+// `__compact_unwind` relocations cannot drift apart again.
+inline constexpr std::uint32_t kMachOTextSectionOrdinal = 1;
+
 std::vector<std::uint8_t> buildRelocatableObject(
     const Target& target, const std::vector<std::uint8_t>& text,
     const std::vector<std::uint8_t>& rodata,
