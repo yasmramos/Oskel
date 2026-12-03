@@ -2018,6 +2018,21 @@ void registerBuiltins(Runtime& in) {
     return makePtr(PtrKind::Buffer, std::vector<char>(static_cast<size_t>(size), '\0'));
   });
 
+  // The explicit unsafe boundary of `std.mem`: a borrowed `void *` into a
+  // buffer at `offset`, for a C call that writes a subrange in place. The
+  // returned handle owns nothing, so `free` on it only retires that handle.
+  in.addNative("bufferPtrAt", [](Runtime& in, Args args) -> Value {
+    need(in, "bufferPtrAt", args, 2);
+    PtrObj& pointer = wantPtr(in, "bufferPtrAt", args[0], "value");
+    int64_t offset = wantInt(in, "bufferPtrAt", args[1], "offset");
+    if (pointer.kind != PtrKind::Buffer) in.fail("bufferPtrAt() needs a buffer");
+    if (offset < 0 || offset >= static_cast<int64_t>(pointer.bytes.size())) {
+      in.fail("bufferPtrAt() offset is out of range");
+    }
+    auto address = reinterpret_cast<int64_t>(pointer.bytes.data() + offset);
+    return makePtr(PtrKind::Void, {}, address);
+  });
+
   // Reads a `cstring`/`buffer` handle back as a Oskel string. A `cstring` stops
   // at the first NUL, like C; a buffer yields all its bytes.
   in.addNative("cstr", [](Runtime& in, Args args) -> Value {

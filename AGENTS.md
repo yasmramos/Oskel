@@ -26,10 +26,15 @@ in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
 ### A pull request is not finished until it is mergeable
 
-Creating the PR is the middle of the task, not the end. Before reporting a PR as
-done, check all of the following, and fix what is not true rather than reporting
-it as a caveat:
+Creating the PR is the middle of the task, not the end. Check all of the
+following when you revisit the PR or when the user asks for its state, and fix
+what is not true rather than reporting it as a caveat:
 
+- **Never block on CI/CD.** After pushing, do not poll, sleep-loop, or keep the
+  session open waiting for workflows to finish. Report the PR URL and which
+  checks are still pending, then continue with the next task or hand off. CI is
+  asynchronous: a failure discovered later is fixed with a follow-up commit on
+  the same branch.
 - **`mergeable` is true and `mergeable_state` is `clean`.** Read it back from the
   API (`GET /repos/{owner}/{repo}/pulls/{n}`) — `gh pr view` and the tool that
   creates the PR both report the state as computed *before* the last push, and
@@ -69,17 +74,26 @@ it as a caveat:
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
-- The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
-  weilnetz's **date-stamped snapshots**, not releases: the pinned `2026.8.11`
-  reports `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the
-  `2026.12.1` snapshot that followed it never returns from `isa-debug-exit`, so
+- Compilation is cached with `hendrikmuhs/ccache-action` (ccache on Unix,
+  sccache on Windows) and CMake's compiler launchers. Unix jobs use Ninja, and
+  both `cmake --build` and `ctest` run with `--parallel`. The ASan/UBSan job is
+  split into four test-number shards (`ctest -I <shard>,,4`): a single serial
+  run took over 30 minutes. Keep the cache keys distinct per job so a Debug
+  sanitizer cache never displaces a Release one.
+- QEMU is installed by `.github/actions/install-qemu`, which caches the apt
+  package, the Homebrew download and the Windows install, and sets
+  `OSKEL_REQUIRE_QEMU`. The Windows runner installs QEMU from Chocolatey, whose
+  `qemu` package tracks weilnetz's **date-stamped snapshots**, not releases: the
+  pinned `2026.8.11` reports
+  `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the `2026.12.1`
+  snapshot that followed it never returns from `isa-debug-exit`, so
   `bare_metal_test` hung until the CTest timeout and turned every Windows job
   red for a reason outside the tree. The same image boots in ~10 s with the
-  macOS runners' 11.1.0 release. The step pins `--version=2026.8.11` and prints
-  the version it installed, so a failure names the emulator; unpin for a
-  **release**, not for a newer snapshot. `bare_metal_test` also carries its own
-  `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
-  the whole job.
+  macOS runners' 11.1.0 release. The composite action pins `--version=2026.8.11`
+  and prints the version it installed, so a failure names the emulator; unpin
+  for a **release**, not for a newer snapshot. `bare_metal_test` also carries
+  its own `TIMEOUT 300`, so the next emulator regression costs five minutes
+  instead of the whole job.
 
 ## Build and tests
 
@@ -1379,14 +1393,22 @@ corpus are clean.
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
   `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
   and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
-  token or runtime type; the module is pure Oskel over `buffer`, `loadByte`,
-  `storeByte`, `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast
-  builtins `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`.
+  token or runtime type; the module is pure Oskel over `buffer`,
+  `bufferPtrAt`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`
+  and the four bit-cast builtins `floatBits`/`bitsFloat`/`doubleBits`/
+  `bitsDouble`.
 - Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
   `ptr` token and the AOT backend can, so accepting one would make the same
   program work under `oskel build` and fail on the VM (or diverge). FFI input
   is an owned `Buffer` passed as an out-parameter (`b.ptr()`); FFI text is
   copied through `CString`/`fromCString`.
+- The one outbound escape is `Buffer.ptrAt(i)`/`Span.ptr()` over the
+  `bufferPtrAt` builtin: a borrowed `Void` handle carrying the address of a
+  byte in storage the program already owns. All three engines return a real
+  address (the VM uses the `PtrObj` vector's data, WASM the linear-memory
+  address), so a hosted `memset` writes into the buffer and the VM sees the
+  same bytes. The handle owns nothing: `free` only retires it, and the caller
+  must not use it after `close` or write past the checked subrange.
 - The `ByteView` trait supplies the typed accessors to both `Buffer` and
   `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
   host-endian default. A 64-bit value above `2^63-1` is the corresponding
@@ -1404,8 +1426,9 @@ corpus are clean.
   byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
   must not outlive its owner; it has no `close`.
 - The module captures the pointer and bit-cast builtins into `_buffer`,
-  `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`, `_byteLen`,
-  `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at load time.
+  `_bufferPtrAt`, `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`,
+  `_byteLen`, `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at
+  load time.
   Builtins and program globals share one namespace, so without the capture a
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
@@ -1413,7 +1436,9 @@ corpus are clean.
 - Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
-  VM byte for byte. A new accessor needs a value in both fixtures.
+  VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
+  `memset` writes through `Buffer.ptrAt`/`Span.ptr` into the buffer. A new
+  accessor needs a value in the shared fixtures.
 
 ## Dynamic FFI (`std/ffi.oskl`)
 
