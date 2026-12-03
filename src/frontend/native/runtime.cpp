@@ -20201,12 +20201,16 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
     // A handle to the image (or to one DLL) exports only its own names, while
     // the VM's `dlsym` searches the process: the C runtime and kernel32 too.
     // Widening the search here keeps `dlsym(dlopen(nil), "strlen")` answering
-    // the same on both engines.
+    // the same on both engines. `LoadLibraryA`, not `GetModuleHandleA`: a hosted
+    // image linked `/MT` carries the C runtime statically, so `ucrtbase.dll` is
+    // not in the process until something asks for it and the handle lookup found
+    // nothing -- `dlsym(self, "strlen")` answered "cannot resolve" on the
+    // Windows runner while the VM, which links the shared CRT, resolved it.
     for (const DataBlob* moduleName :
          {&winModules->kernel32, &winModules->ucrtbase, &winModules->msvcrt}) {
       CodeGen::Label next = cg.newLabel();
       cg.leaRipLabel(arg0, moduleName->label);
-      cg.callExternal("GetModuleHandleA");
+      cg.callExternal("LoadLibraryA");
       cg.testReg(Rax);
       cg.jcc(Jcc::Eq, next);
       cg.movReg(arg0, Rax);
