@@ -1484,6 +1484,8 @@ class Slider extends Component implements Interactive {
   focusWidth: int = 2;
   dragging: bool = false;
   vertical: bool = false;
+  tickStep: int = 0;
+  tickColor: int = 0xFF111827;
 
   fn init(min: int, max: int, value: int, onChange: function) {
     self.min = min;
@@ -1520,6 +1522,19 @@ class Slider extends Component implements Interactive {
     return self;
   }
 
+  fn withTicks(step: int) {
+    self.tickStep = step;
+    if (self.tickStep < 0) {
+      self.tickStep = 0;
+    }
+    return self;
+  }
+
+  fn withTickColor(color: int) {
+    self.tickColor = color;
+    return self;
+  }
+
   fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
     self.trackColor = trackColor;
     self.fillColor = fillColor;
@@ -1551,9 +1566,6 @@ class Slider extends Component implements Interactive {
             "", 0);
       _push(out, "rect", trackX, trackY + length - filled, self.trackHeight,
             filled, fillColor, "", 0);
-      _push(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
-            self.y + self.h - self.thumbSize - filled, self.thumbSize,
-            self.thumbSize, thumb, "", 0);
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
       let trackY = self.y + int((self.h - self.trackHeight) / 2);
@@ -1561,6 +1573,14 @@ class Slider extends Component implements Interactive {
             "", 0);
       _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
             "", 0);
+    }
+    self._collectTicks(out, length);
+    if (self.vertical) {
+      _push(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
+            self.y + self.h - self.thumbSize - filled, self.thumbSize,
+            self.thumbSize, thumb, "", 0);
+    } else {
+      let trackX = self.x + int(self.thumbSize / 2);
       _push(out, "rect", trackX + filled - int(self.thumbSize / 2),
             self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
             self.thumbSize, thumb, "", 0);
@@ -1580,6 +1600,40 @@ class Slider extends Component implements Interactive {
       length = 0;
     }
     return length;
+  }
+
+  fn _collectTicks(out: array, length: int) {
+    if (self.tickStep <= 0 || self.max <= self.min) {
+      return;
+    }
+    let color = self.disabled ? self.disabledColor : self.tickColor;
+    var tick = self.min;
+    var last = self.min;
+    while (tick <= self.max) {
+      self._drawTick(out, tick, length, color);
+      last = tick;
+      tick = tick + self.tickStep;
+    }
+    if (last != self.max) {
+      self._drawTick(out, self.max, length, color);
+    }
+  }
+
+  fn _drawTick(out: array, value: int, length: int, color: int) {
+    let ratio = double(value - self.min) / double(self.max - self.min);
+    let offset = int(double(length) * ratio);
+    if (self.vertical) {
+      let trackX = self.x + int((self.w - self.trackHeight) / 2);
+      let center = self.y + self.h - self.thumbSize - offset +
+                   int(self.thumbSize / 2);
+      _push(out, "rect", trackX - 2, center - 1, self.trackHeight + 4, 2,
+            color, "", 0);
+    } else {
+      let trackX = self.x + int(self.thumbSize / 2);
+      let trackY = self.y + int((self.h - self.trackHeight) / 2);
+      _push(out, "rect", trackX + offset - 1, trackY - 2, 2,
+            self.trackHeight + 4, color, "", 0);
+    }
   }
 
   fn setPressed(x: int, y: int): bool {

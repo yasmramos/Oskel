@@ -26,6 +26,13 @@ may change between minor versions.
   `tests/native_build_ui.oskl` pins the VM/AOT parity and
   `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
 
+- **Tick marks on `std.ui.Slider`.** `withTicks(step)` draws a mark every
+  `step` values on the track, in both orientations, and always marks the
+  maximum even when the step does not land on it; `withTicks(0)` hides them.
+  `withTickColor(color)` sets their colour and a disabled slider paints them
+  muted. `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
+
 ### Fixed
 
 - **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
