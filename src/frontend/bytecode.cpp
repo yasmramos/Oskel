@@ -12,6 +12,7 @@ void bytecodeInit(Bytecode& bc) {
   bc.externs.clear();
   bc.asmFns.clear();
   bc.nativeFns.clear();
+  bc.exportedFns.clear();
   bc.nativeUses.clear();
   bc.usedMethods.clear();
   bc.paramTypes.clear();

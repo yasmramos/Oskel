@@ -775,10 +775,13 @@ a section is a closed item.
     seeds `main` so a program can be linked from the archive alone. What the
     object still exports is `main` and nothing else (`entry.cpp`), so a member
     cannot offer a function another program calls.
-    Closing it needs `export fn name(params): ret` at module level: a new
-    `export` keyword, a flag on `FnDeclStmt`, signature validation against the
-    FFI classes (`ffi::classifyParam`/`classifyReturn`), a C-ABI wrapper per
-    exported function -- the inverse of `emitCallbackBody`, C arguments boxed
+    `export fn name(params): ret` at module level has landed: the keyword, the
+    `FnDeclStmt::isExport` flag, the signature check against the C-representable
+    types and the `Bytecode::exportedFns` metadata are in, and a build that
+    declares one stops with a dedicated message and exit 65 instead of
+    exporting the internal convention. What is still missing is the entry point
+    itself: a C-ABI wrapper per exported function -- the inverse of
+    `emitCallbackBody`, C arguments boxed
     into the argument window, the closure loaded from its global slot, the
     result converted to the declared class -- and the chunk exported as
     `oskel_module_init` instead of `main`, with a once-only guard so the first
@@ -1220,7 +1223,9 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors. (closed).
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
+  `export_fn` is unregistered too: the AOT backend has no C entry point for it
+  yet, and `oskel.build_rejects_export_fn` pins that refusal instead. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).

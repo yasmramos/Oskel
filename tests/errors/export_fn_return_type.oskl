@@ -1,0 +1,7 @@
+// expect-exit: 65
+// expect-message: export fn 'names': return type 'array' cannot cross the C boundary
+// An array has no C representation this ABI defines, so returning one is
+// rejected instead of exported.
+export fn names(): array {
+    return [1, 2, 3];
+}

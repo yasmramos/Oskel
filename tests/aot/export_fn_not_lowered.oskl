@@ -1,0 +1,8 @@
+// `export fn` has no C entry point yet, so `oskel build` reports it and exits
+// 65 instead of exporting a symbol with the internal calling convention, which
+// a C compiler would call wrongly. Driven by `oskel.build_rejects_export_fn`.
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+
+print(add(2, 3));

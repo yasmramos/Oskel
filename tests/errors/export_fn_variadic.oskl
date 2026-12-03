@@ -1,0 +1,7 @@
+// expect-exit: 65
+// expect-message: export fn 'total' cannot be variadic
+// A C caller needs a fixed signature: it has no way to describe an Oskel
+// variadic tail.
+export fn total(rest: int...): int {
+    return len(rest);
+}
