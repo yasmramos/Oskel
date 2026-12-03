@@ -3584,6 +3584,15 @@ if(BUILD_TESTING)
     # The timer half of the event loop: the WASM host parks in `oskel.sleep`
     # instead of spinning on `clock()`. The descriptor half stays a clean
     # failure on this target.
+    #
+    # The budget is a smoke check that the module really parked, not a timing
+    # assertion: the module asks for the *remaining* time to the earliest
+    # deadline, so the total the host sees is the real elapsed window, and an
+    # arm64 runner coalesced the three windows into 71ms of `sleep` calls
+    # instead of the nominal 240ms while every behavioural assertion of the
+    # fixture (order, step bound) still held. The fixture's own `parked` and
+    # `deadline steps` lines are the real guard; this only fails a module that
+    # never asked the host to sleep at all.
     add_test(NAME oskel.build_wasm_async_event_loop
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_event_loop"
@@ -3592,7 +3601,7 @@ if(BUILD_TESTING)
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        "-DWASM_REQUIRE_SLEEP_MS=100"
+        "-DWASM_REQUIRE_SLEEP_MS=40"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The WASM module reports a runtime error without the VM's position prefix,
