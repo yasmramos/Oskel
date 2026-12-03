@@ -82,18 +82,17 @@ what is not true rather than reporting it as a caveat:
   sanitizer cache never displaces a Release one.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
-  `OSKEL_REQUIRE_QEMU`. The Windows runner installs QEMU from Chocolatey, whose
-  `qemu` package tracks weilnetz's **date-stamped snapshots**, not releases: the
-  pinned `2026.8.11` reports
-  `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the `2026.12.1`
-  snapshot that followed it never returns from `isa-debug-exit`, so
-  `bare_metal_test` hung until the CTest timeout and turned every Windows job
-  red for a reason outside the tree. The same image boots in ~10 s with the
-  macOS runners' 11.1.0 release. The composite action pins `--version=2026.8.11`
-  and prints the version it installed, so a failure names the emulator; unpin
-  for a **release**, not for a newer snapshot. `bare_metal_test` also carries
-  its own `TIMEOUT 300`, so the next emulator regression costs five minutes
-  instead of the whole job.
+  `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`
+  **date-stamped snapshot** directly and verifies its SHA512: the Chocolatey
+  `qemu` package points at a `/w64/` URL that now returns 404, and the host
+  certificate is expired, so the installer is fetched with `curl -k` and
+  authenticated by the pinned hash. The snapshot reports
+  `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`. The `2026.12.1`
+  snapshot never returns from `isa-debug-exit`, so `bare_metal_test` hung until
+  the CTest timeout and turned every Windows job red for a reason outside the
+  tree. Unpin only after a newer snapshot is verified to boot.
+  `bare_metal_test` also carries its own `TIMEOUT 300`, so the next emulator
+  regression costs five minutes instead of the whole job.
 
 ## Build and tests
 
