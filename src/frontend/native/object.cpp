@@ -417,108 +417,22 @@ struct MachSymbol {
 
 }  // namespace
 
-static std::vector<std::uint8_t> buildMachOObject(
-    const Target& target, const std::vector<std::uint8_t>& text,
-    const std::vector<std::uint8_t>& rodata,
-    const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports,
-    const std::vector<FunctionUnwind>& functions) {
+static std::vector<std::uint8_t> buildMachOObject(const Target& target,
+                                                  const std::vector<std::uint8_t>& text,
+                                                  const std::vector<std::uint8_t>& rodata,
+                                                  const std::vector<ExternalRef>& externals,
+                                                  const std::vector<ExportedSymbol>& exports,
+                                                  const std::vector<FunctionUnwind>& functions,
+                                                  const std::vector<std::uint8_t>& data) {
   const bool arm64 = target.arch == Arch::Aarch64;
   if (!arm64) requireSupportedTarget(target);
-
-  // The symbol table always starts with the null entry. Defined symbols come
-  // from the exports; undefined ones from the external references. Mach-O
-  // names carry a leading underscore, so the code buffer keeps the C spelling
-  // and only this container adds it.
-  std::vector<MachSymbol> symbols;
-  symbols.push_back(MachSymbol{});  // index 0: the null symbol
-  std::unordered_map<std::string, std::uint32_t> symbolIndex;
-  // Every lowered function becomes a local __text symbol so the executable can
-  // rebuild LC_FUNCTION_STARTS from the symbol table (the object has no
-  // __TEXT-relative address of its own to describe the first function).
-  for (std::size_t i = 0; i < functions.size(); ++i) {
-    MachSymbol symbol;
-    symbol.name = "oskel_fn" + std::to_string(i);
-    symbol.defined = true;
-    symbol.local = true;
-    symbol.section = 1;
-    symbol.value = functions[i].start;
-    symbolIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
-    symbols.push_back(std::move(symbol));
+  // arm64 addresses data through an ADRP/PAGEOFF12 pair, which this writer
+  // does not emit, so a block is rejected rather than described wrongly.
+  if (arm64 && !data.empty()) {
+    throw std::invalid_argument("native/object: writable data is not emitted for arm64 Mach-O yet");
   }
-  for (const ExportedSymbol& exported : exports) {
-    if (symbolIndex.count(exported.name) != 0) continue;
-    MachSymbol symbol;
-    symbol.name = exported.name;
-    symbol.defined = true;
-    symbol.section = 1;
-    symbol.value = exported.offset;
-    symbolIndex.emplace(exported.name, static_cast<std::uint32_t>(symbols.size()));
-    symbols.push_back(std::move(symbol));
-  }
-  for (const ExternalRef& ref : externals) {
-    if (symbolIndex.count(ref.symbol) != 0) continue;
-    MachSymbol symbol;
-    symbol.name = ref.symbol;
-    symbol.defined = false;
-    symbolIndex.emplace(ref.symbol, static_cast<std::uint32_t>(symbols.size()));
-    symbols.push_back(std::move(symbol));
-  }
-
-  StringTable strtab;
-  std::vector<std::uint8_t> symtab;
-  for (const MachSymbol& symbol : symbols) {
-    const std::uint32_t nameOffset =
-        symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
-    write32(symtab, nameOffset);
-    write8(symtab, static_cast<std::uint8_t>(
-                       symbol.defined
-                           ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
-                           : (kMachNUndf | kMachNExt)));
-    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? symbol.section : 0));
-    write16(symtab, 0);  // n_desc
-    write64(symtab, symbol.defined ? symbol.value : 0);
-  }
-
-  std::vector<std::uint8_t> relocs;
-  for (const ExternalRef& ref : externals) {
-    write32(relocs, static_cast<std::uint32_t>(ref.patchAt));
-    const std::uint32_t symbol = symbolIndex.at(ref.symbol);
-    std::uint32_t word = 0;
-    if (arm64) {
-      std::uint32_t type = 0;
-      std::uint32_t pcrel = 0;
-      std::uint32_t length = 2;  // four-byte instruction or field
-      switch (ref.kind) {
-        case RelocKind::Branch26:
-          type = kArm64RelocBranch26;
-          pcrel = 1;
-          break;
-        case RelocKind::Page21:
-          type = kArm64RelocPage21;
-          pcrel = 1;
-          break;
-        case RelocKind::PageOff12:
-          type = kArm64RelocPageOff12;
-          break;
-        case RelocKind::Unsigned:
-          type = kArm64RelocUnsigned;
-          length = 3;  // eight bytes
-          break;
-        case RelocKind::PcRel32:
-          throw std::invalid_argument(
-              "native/object: arm64 object needs an AArch64 relocation kind");
-      }
-      // r_symbolnum:24, r_pcrel:1, r_length:2, r_extern:1, r_type:4.
-      word = symbol | (pcrel << 24) | (length << 25) | (1u << 27) | (type << 28);
-    } else {
-      const std::uint32_t type = ref.call ? kX86_64RelocBranch : kX86_64RelocSigned;
-      // r_symbolnum:24, r_pcrel:1, r_length:2 (four bytes), r_extern:1, r_type:4.
-      word = symbol | (1u << 24) | (2u << 25) | (1u << 27) | (type << 28);
-    }
-    write32(relocs, word);
-  }
-
+  // The section ordinals below depend on which sections exist, so the
+  // `__compact_unwind` entries are resolved before the symbol table is built.
   // `__LD,__compact_unwind` (PHASE 10.3e.1): the input form a linker reads to
   // build the output-only `__unwind_info`. Only the shapes a `RBP_FRAME`
   // encoding describes exactly are listed -- a body whose prologue is
@@ -563,10 +477,138 @@ static std::vector<std::uint8_t> buildMachOObject(
 
   const bool hasConst = !rodata.empty();
   const bool hasCompact = !compact.empty();
+  const bool hasData = !data.empty();
+  // Section ordinals follow the emission order: `__text` is always 1, then
+  // `__const`, `__compact_unwind` and `__data` as they exist.
+  const std::uint8_t dataSection =
+      static_cast<std::uint8_t>(1 + (hasConst ? 1 : 0) + (hasCompact ? 1 : 0) + 1);
+
+  // The symbol table always starts with the null entry. Defined symbols come
+  // from the exports; undefined ones from the external references. Mach-O
+  // names carry a leading underscore, so the code buffer keeps the C spelling
+  // and only this container adds it.
+  std::vector<MachSymbol> symbols;
+  symbols.push_back(MachSymbol{});  // index 0: the null symbol
+  std::unordered_map<std::string, std::uint32_t> symbolIndex;
+  // Every lowered function becomes a local __text symbol so the executable can
+  // rebuild LC_FUNCTION_STARTS from the symbol table (the object has no
+  // __TEXT-relative address of its own to describe the first function).
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    MachSymbol symbol;
+    symbol.name = "oskel_fn" + std::to_string(i);
+    symbol.defined = true;
+    symbol.local = true;
+    symbol.section = 1;
+    symbol.value = functions[i].start;
+    symbolIndex.emplace(symbol.name, static_cast<std::uint32_t>(symbols.size()));
+    symbols.push_back(std::move(symbol));
+  }
+  for (const ExportedSymbol& exported : exports) {
+    if (symbolIndex.count(exported.name) != 0) continue;
+    MachSymbol symbol;
+    symbol.name = exported.name;
+    symbol.defined = true;
+    symbol.section = 1;
+    symbol.value = exported.offset;
+    symbolIndex.emplace(exported.name, static_cast<std::uint32_t>(symbols.size()));
+    symbols.push_back(std::move(symbol));
+  }
+  // A reference to the object's own writable data names one local symbol at
+  // the base of `__data`; the offset travels in the field, which the linker
+  // reads as the addend.
+  const std::size_t dataSymbol = symbols.size();
+  if (hasData) {
+    MachSymbol symbol;
+    symbol.name = "oskel_data";
+    symbol.defined = true;
+    symbol.local = true;
+    symbol.section = dataSection;
+    symbols.push_back(std::move(symbol));
+  }
+  for (const ExternalRef& ref : externals) {
+    if (ref.sectionRelative) continue;
+    if (symbolIndex.count(ref.symbol) != 0) continue;
+    MachSymbol symbol;
+    symbol.name = ref.symbol;
+    symbol.defined = false;
+    symbolIndex.emplace(ref.symbol, static_cast<std::uint32_t>(symbols.size()));
+    symbols.push_back(std::move(symbol));
+  }
+
+  StringTable strtab;
+  std::vector<std::uint8_t> symtab;
+  for (const MachSymbol& symbol : symbols) {
+    const std::uint32_t nameOffset =
+        symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
+    write32(symtab, nameOffset);
+    write8(symtab, static_cast<std::uint8_t>(
+                       symbol.defined
+                           ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
+                           : (kMachNUndf | kMachNExt)));
+    write8(symtab, static_cast<std::uint8_t>(symbol.defined ? symbol.section : 0));
+    write16(symtab, 0);  // n_desc
+    write64(symtab, symbol.defined ? symbol.value : 0);
+  }
+
+  // Mach-O has no addend slot either: the field holds it and the linker adds
+  // it to the symbol address, so a reference to `__data + offset` writes the
+  // offset into the instruction.
+  std::vector<std::uint8_t> body = text;
+  std::vector<std::uint8_t> relocs;
+  for (const ExternalRef& ref : externals) {
+    write32(relocs, static_cast<std::uint32_t>(ref.patchAt));
+    std::uint32_t symbol = 0;
+    if (ref.sectionRelative) {
+      symbol = static_cast<std::uint32_t>(dataSymbol);
+      const std::int32_t addend = static_cast<std::int32_t>(ref.addend);
+      for (int i = 0; i < 4; ++i) {
+        body[ref.patchAt + static_cast<std::size_t>(i)] =
+            static_cast<std::uint8_t>((addend >> (8 * i)) & 0xFF);
+      }
+    } else {
+      symbol = symbolIndex.at(ref.symbol);
+    }
+    std::uint32_t word = 0;
+    if (arm64) {
+      std::uint32_t type = 0;
+      std::uint32_t pcrel = 0;
+      std::uint32_t length = 2;  // four-byte instruction or field
+      switch (ref.kind) {
+        case RelocKind::Branch26:
+          type = kArm64RelocBranch26;
+          pcrel = 1;
+          break;
+        case RelocKind::Page21:
+          type = kArm64RelocPage21;
+          pcrel = 1;
+          break;
+        case RelocKind::PageOff12:
+          type = kArm64RelocPageOff12;
+          break;
+        case RelocKind::Unsigned:
+          type = kArm64RelocUnsigned;
+          length = 3;  // eight bytes
+          break;
+        case RelocKind::PcRel32:
+          throw std::invalid_argument(
+              "native/object: arm64 object needs an AArch64 relocation kind");
+      }
+      // r_symbolnum:24, r_pcrel:1, r_length:2, r_extern:1, r_type:4.
+      word = symbol | (pcrel << 24) | (length << 25) | (1u << 27) | (type << 28);
+    } else {
+      const std::uint32_t type = ref.call ? kX86_64RelocBranch : kX86_64RelocSigned;
+      // r_symbolnum:24, r_pcrel:1, r_length:2 (four bytes), r_extern:1, r_type:4.
+      word = symbol | (1u << 24) | (2u << 25) | (1u << 27) | (type << 28);
+    }
+    write32(relocs, word);
+  }
+
   const std::uint32_t sectionCount =
       1u + (hasConst ? 1u : 0u) + (hasCompact ? 1u : 0u);
   const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
-  const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
+  // `__data` lives in its own `__DATA` segment, the way a compiler emits it.
+  const std::uint32_t dataSegmentCommandSize = hasData ? 72u + 80u : 0u;
+  const std::uint32_t sizeofcmds = segmentCommandSize + dataSegmentCommandSize + 24u + 24u;
 
   std::uint64_t textOffset = 32u + sizeofcmds;
   textOffset = (textOffset + 15u) / 16u * 16u;
@@ -580,6 +622,11 @@ static std::vector<std::uint8_t> buildMachOObject(
   if (hasCompact) {
     compactOffset = (cursor + 7u) / 8u * 8u;
     cursor = compactOffset + compactData.size();
+  }
+  std::uint64_t dataOffset = 0;
+  if (hasData) {
+    dataOffset = (cursor + 7u) / 8u * 8u;
+    cursor = dataOffset + data.size();
   }
   const std::uint64_t sectionEnd = cursor;
   const std::uint64_t relocOffset = (sectionEnd + 7u) / 8u * 8u;
@@ -597,7 +644,7 @@ static std::vector<std::uint8_t> buildMachOObject(
   write32(out, arm64 ? kCpuTypeArm64 : kCpuTypeX86_64);
   write32(out, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   write32(out, kMachHeaderObject);
-  write32(out, 3);  // ncmds: segment, build version, symtab
+  write32(out, hasData ? 4 : 3);  // ncmds: segments, build version, symtab
   write32(out, sizeofcmds);
   write32(out, kMachSubsectionsViaSymbols);
   write32(out, 0);  // reserved
@@ -660,6 +707,33 @@ static std::vector<std::uint8_t> buildMachOObject(
     write32(out, 0);
   }
 
+  if (hasData) {
+    write32(out, kLcSegment64);
+    write32(out, dataSegmentCommandSize);
+    appendFixedName(out, "__DATA", 16);
+    write64(out, 0);  // vmaddr
+    write64(out, data.size());
+    write64(out, dataOffset);
+    write64(out, data.size());
+    write32(out, 3);  // maxprot: read/write
+    write32(out, 3);  // initprot: read/write
+    write32(out, 1);  // nsects
+    write32(out, 0);  // flags
+
+    appendFixedName(out, "__data", 16);
+    appendFixedName(out, "__DATA", 16);
+    write64(out, 0);  // addr, relative to the segment
+    write64(out, data.size());
+    write32(out, static_cast<std::uint32_t>(dataOffset));
+    write32(out, 3);  // align: 2^3
+    write32(out, 0);  // reloff
+    write32(out, 0);  // nreloc
+    write32(out, 0);  // flags
+    write32(out, 0);
+    write32(out, 0);
+    write32(out, 0);
+  }
+
   // LC_BUILD_VERSION: macOS, 10.15. The object itself is platform-tagged so a
   // linker does not have to infer the platform from the host.
   write32(out, kLcBuildVersion);
@@ -680,11 +754,13 @@ static std::vector<std::uint8_t> buildMachOObject(
   if (out.size() != textOffset) {
     throw std::logic_error("native/object: internal error, Mach-O header size mismatch");
   }
-  out.insert(out.end(), text.begin(), text.end());
+  out.insert(out.end(), body.begin(), body.end());
   padTo(out, 8);
   if (hasConst) out.insert(out.end(), rodata.begin(), rodata.end());
   padTo(out, 8);
   if (hasCompact) out.insert(out.end(), compactData.begin(), compactData.end());
+  padTo(out, 8);
+  if (hasData) out.insert(out.end(), data.begin(), data.end());
   padTo(out, 8);
   out.insert(out.end(), relocs.begin(), relocs.end());
   padTo(out, 8);
@@ -938,22 +1014,12 @@ std::vector<std::uint8_t> buildRelocatableObject(const Target& target,
     if (target.os != Os::MacOs || target.abi != Abi::Aapcs64) {
       throw std::invalid_argument("native/object: arm64 objects are Mach-O only");
     }
-    if (!data.empty()) {
-      throw std::invalid_argument(
-          "native/object: writable data is not emitted for arm64 Mach-O yet");
-    }
-    return buildMachOObject(target, text, rodata, externals, exports, functions);
+    return buildMachOObject(target, text, rodata, externals, exports, functions, data);
   }
   requireSupportedTarget(target);
   (void)functions;  // only the Mach-O container records function starts
   if (target.os == Os::MacOs) {
-    if (!data.empty()) {
-      // A Mach-O object would need a second `LC_SEGMENT_64`, and the linker
-      // that closes it has no writable segment to place it in, so a block here
-      // is rejected rather than dropped (BACKLOG section 6 item 28).
-      throw std::invalid_argument("native/object: writable data is not emitted for Mach-O yet");
-    }
-    return buildMachOObject(target, text, rodata, externals, exports, functions);
+    return buildMachOObject(target, text, rodata, externals, exports, functions, data);
   }
   if (target.os == Os::Windows) {
     return buildCoffObject(target, text, rodata, externals, exports, data);
