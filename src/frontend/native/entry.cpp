@@ -1721,7 +1721,9 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
   code.subRegImm32(X64Reg::Rsp, 16);
-  code.movImm(X64Reg::Rdi, 1);            // CLOCK_MONOTONIC
+  // Darwin numbers CLOCK_MONOTONIC 6; Linux numbers it 1. Passing Linux's
+  // value leaves the frame untouched and breaks every timer on macOS.
+  code.movImm(X64Reg::Rdi, macos ? 6 : 1);
   code.movReg(X64Reg::Rsi, X64Reg::Rsp);
   code.callExternal("clock_gettime");
   code.movFromMem(X64Reg::R8, X64Reg::Rsp, 0);   // tv_sec
