@@ -24,6 +24,7 @@ for language in languages {
 - First-class functions, recursion, `=>` lambdas (`x => x * 2`) and variadic `rest...` parameters.
 - Optional types and nullability: annotations (`let x: int = 5`), local inference, nullable `T?`, unions (`T | E`) and the null-safe expressions `?.`, `??` and `!!`.
 - `struct` declarations (data only, no methods) checked against their literal at compile time.
+- Generic functions and structs (post-1.0, type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
@@ -71,7 +72,7 @@ for language in languages {
 
 ## Status
 
-Version **0.5.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+Version **0.6.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
 
 ## Requirements
 
@@ -369,7 +370,7 @@ for name in args() {
 Running `oskel` with no arguments opens the REPL:
 
 ```text
-Oskel 0.5.0 - a small scripting language written in C++
+Oskel 0.6.0 - a small scripting language written in C++
 Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2
@@ -423,7 +424,7 @@ oskel build examples/calc.oskl -o calc && ./calc
 ```oskel
 // Variables: var is mutable, let is immutable, const is a compile-time constant
 let name = "world";
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 
 // Functions and closures
 fn makeCounter() {
@@ -476,7 +477,8 @@ needs the bundled SDL3 and Skia libraries.
 
 - Arithmetic, comparisons, logical and bitwise operators, control flow
   (`if`/`while`/`for`/`for-in`/`switch`), functions, closures, `defer`,
-  `struct`, `class`, `interface`/`trait`, `enum`, `async fn`/`await`
+  `struct`, generic functions and structs, `class`, `interface`/`trait`, `enum`,
+  `async fn`/`await`
   (`spawn`/`yield` scheduler, real suspension at `await`/`yield`), ranges,
   slicing and string interpolation.
 - Arrays and maps (literals, indexing, `in`, `for-in`, printing, and `+` to
@@ -706,7 +708,7 @@ Editor support: a VS Code syntax-highlighting extension lives in
 
 ## Releases
 
-**0.5.0 is the current release.** Prebuilt packages are published on the
+**0.6.0 is the current release.** Prebuilt packages are published on the
 [releases page](https://github.com/yasmramos/Oskel/releases):
 
 | Platform | Asset |

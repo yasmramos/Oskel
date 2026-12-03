@@ -1,0 +1,95 @@
+// post-1.0 generics: generic functions and generic structs.
+//
+// Generics are compile-time metadata, like the rest of a type annotation. A
+// generic declaration is compiled once and each call (or literal) substitutes
+// its type parameters, so the runtime value is still the same dynamic value and
+// no opcode or VM change is involved. This is the type-erasure form: there is
+// no monomorphized copy per instantiation.
+
+// A generic function infers its type argument from the argument, and an
+// explicit `<...>` overrides the inference.
+fn identity<T>(x: T): T {
+  return x;
+}
+assertEq(identity(1), 1);
+assertEq(identity("text"), "text");
+assertEq(identity< int >(2), 2);
+
+// Several type parameters, each inferred independently.
+fn pair<A, B>(a: A, b: B): A {
+  return a;
+}
+assertEq(pair(1, "one"), 1);
+assertEq(pair("one", 1), "one");
+
+// A type parameter may appear nested inside another generic type.
+fn firstOf<T>(p: Pair<T, string>): T {
+  return p.first;
+}
+
+// A generic struct literal infers its arguments from the field values.
+struct Box<T> {
+  value: T;
+}
+let inferred = Box { value: 7 };
+let inferredText = Box { value: "seven" };
+assertEq(inferred.value, 7);
+assertEq(inferredText.value, "seven");
+assertEq(type(inferred), "map");
+
+// An explicit instantiation is checked against the declaration.
+let explicit: Box<int> = Box<int> { value: 8 };
+assertEq(explicit.value, 8);
+
+// Generic types nest, including the `>>` token the lexer folds into a shift.
+let nested: Box<Box<int>> = Box<Box<int>> { value: Box<int> { value: 9 } };
+assertEq(nested.value.value, 9);
+
+// A generic struct used as a field type and as a function return type.
+struct Pair<A, B> {
+  first: A;
+  second: B;
+}
+fn makePair<A, B>(a: A, b: B): Pair<A, B> {
+  return Pair<A, B> { first: a, second: b };
+}
+let made = makePair(10, "ten");
+assertEq(made.first, 10);
+assertEq(made.second, "ten");
+assertEq(firstOf(Pair { first: 11, second: "eleven" }), 11);
+
+// A generic function can return a generic struct and the inferred type flows
+// into a later member access.
+fn boxOf<T>(value: T): Box<T> {
+  return Box<T> { value: value };
+}
+let boxed = boxOf("boxed");
+let boxedText: string = boxed.value;
+assertEq(boxedText, "boxed");
+
+// `any` is a valid explicit argument and turns the parameter check off.
+let anything: any = identity<any>(42);
+assertEq(anything, 42);
+
+// A generic async function substitutes its payload type at the await site.
+async fn asyncIdentity<T>(x: T): T {
+  return x;
+}
+async fn asyncMain(): void {
+  let n: int = await asyncIdentity(13);
+  assertEq(n, 13);
+  let s: string = await asyncIdentity<string>("thirteen");
+  assertEq(s, "thirteen");
+}
+asyncMain();
+
+// Generic declarations are values like any other function or map.
+assertEq(type(identity), "function");
+
+// Inference works through a chain: `identity(Box { value: 1 })` has type
+// `Box<int>`, so its field is an `int`.
+let chained = identity(Box { value: 12 });
+let chainedInt: int = chained.value;
+assertEq(chainedInt, 12);
+
+print("generics ok");

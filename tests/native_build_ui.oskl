@@ -1060,6 +1060,77 @@ assertEq(rowList.adjust(1), false);
 assertEq(rowList.selectFirst(), false);
 assertEq(rowList.selectLast(), false);
 
+// A Table is a read-only grid: a header row plus one clipped text command per
+// cell. It takes no focus, so a click falls through to the widget behind it.
+let table = ui.Table(["Name", "Role", "Age"],
+  [["Ada", "Engineer", "36"],
+   ["Linus", "Maintainer", "54"],
+   ["Grace", "Admiral", "85"]]);
+let tableRoot = ui.Window("Table", 300, 140, table);
+ui.layout(tableRoot, 300, 140);
+assertEq(type(table), "Table");
+assertEq(table.measure(300, (text: any, size: any) => len(text) * size)[0], 320);
+assertEq(table.measure(300, (text: any, size: any) => len(text) * size)[1], 116);
+let tableCommands = ui.commands(table);
+assertEq(len(tableCommands), 38);
+assertEq(tableCommands[0].kind, "rect");
+assertEq(tableCommands[0].w, 300);
+assertEq(tableCommands[0].h, 140);
+assertEq(tableCommands[1].kind, "rect");
+assertEq(tableCommands[1].y, 8);
+assertEq(tableCommands[1].h, 28);
+assertEq(tableCommands[1].color, 0xFFE5E7EB);
+assertEq(tableCommands[2].kind, "clip");
+assertEq(tableCommands[2].w, 94);
+assertEq(tableCommands[4].kind, "clipEnd");
+let nameHeader = findText(tableCommands, "Name");
+assert(nameHeader != nil);
+assertEq(nameHeader.x, 16);
+assertEq(nameHeader.y, 29);
+assertEq(nameHeader.w, 78);
+assertEq(nameHeader.color, 0xFF374151);
+let roleHeader = findText(tableCommands, "Role");
+assertEq(roleHeader.x, 110);
+let ageHeader = findText(tableCommands, "Age");
+assertEq(ageHeader.x, 204);
+assertEq(ageHeader.w, 80);
+let adaCell = findText(tableCommands, "Ada");
+assertEq(adaCell.x, 16);
+assertEq(adaCell.y, 55);
+assertEq(adaCell.color, 0xFF111827);
+let graceCell = findText(tableCommands, "Grace");
+assertEq(graceCell.y, 103);
+assert(table.hitTest(10, 10) == nil);
+assert(ui.focusNext(tableRoot) == nil);
+assertEq(ui.pointerDown(tableRoot, 10, 10), false);
+assertEq(ui.pointerMove(tableRoot, 10, 10), false);
+assertEq(ui.click(tableRoot, 10, 10), false);
+
+// A short row leaves the missing cell blank instead of reading past its end.
+let shortTable = ui.Table(["A", "B"], [["only"]]);
+let shortRoot = ui.Window("Short table", 160, 80, shortTable);
+ui.layout(shortRoot, 160, 80);
+let shortCommands = ui.commands(shortTable);
+assert(findText(shortCommands, "only") != nil);
+assert(findText(shortCommands, "B") != nil);
+
+// Cell text is clipped to its column, and an empty table has no header.
+let clippedTable = ui.Table(["Header"],
+                            [["A very long cell that cannot fit"]]);
+let clippedRoot = ui.Window("Clipped table", 80, 80, clippedTable);
+ui.layout(clippedRoot, 80, 80);
+let clippedCommands = ui.commands(clippedTable);
+let clippedText = findText(clippedCommands, "A very long cell that cannot fit");
+assert(clippedText != nil);
+assertEq(clippedText.w, 48);
+assert(findCommand(clippedCommands, "clip") != nil);
+assert(findCommand(clippedCommands, "clipEnd") != nil);
+let emptyTable = ui.Table([], []);
+assertEq(emptyTable.measure(160, (text: any, size: any) => len(text) * size)[1], 16);
+let emptyTableRoot = ui.Window("Empty table", 160, 60, emptyTable);
+ui.layout(emptyTableRoot, 160, 60);
+assertEq(len(ui.commands(emptyTable)), 1);
+
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
 let menuRoot = ui.Window("Menu", 160, 100, menu);

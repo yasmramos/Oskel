@@ -170,6 +170,24 @@ _ = ui.pointerUp(listRoot, 100, 20);
 listCanvas.close();
 listSurface.close();
 
+// A Table paints its header and body; it is display-only, so a click falls
+// through instead of changing state.
+let table = ui.Table(["Name", "Age"], [["Ada", "36"], ["Linus", "54"]]);
+let tableRoot = ui.Window("Table", 160, 100, table);
+ui.layout(tableRoot, 160, 100);
+let tableSurface = skia.Surfaces.raster(160, 100);
+let tableCanvas = tableSurface.getCanvas();
+skia_ui.render(ui.commands(tableRoot), tableCanvas);
+let tableImage = tableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(tableImage, 100, 20), 0xFFE5E7EB);
+assertEq(skia.imagePixel(tableImage, 100, 44), 0xFFFFFFFF);
+assertEq(skia.imagePixel(tableImage, 100, 68), 0xFFFFFFFF);
+tableImage.close();
+assert(!ui.pointerDown(tableRoot, 100, 44));
+assert(!ui.pointerMove(tableRoot, 100, 44));
+tableCanvas.close();
+tableSurface.close();
+
 // A Menu moves its single active-row background with the pointer; only the
 // click that activates a row runs the callback.
 var menuPicks = 0;

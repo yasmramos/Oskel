@@ -139,6 +139,17 @@ class Compiler {
     return names;
   }
 
+  // The arity of every generic struct in the session, for the same REPL
+  // hand-off as `structNames`: a later entry's parser needs it to accept
+  // `Box<int>` and reject a wrong argument count.
+  std::unordered_map<std::string, std::size_t> genericStructArities() const {
+    std::unordered_map<std::string, std::size_t> arities;
+    for (const auto& entry : structTypeParams_) {
+      if (!entry.second.empty()) arities[entry.first] = entry.second.size();
+    }
+    return arities;
+  }
+
   // The `class` names declared so far in the session, for the same reason as
   // `structNames`: a class is erased to a plain constructor `fn`, so the parser
   // only learns the name denotes a type if the REPL seeds it (see
@@ -538,6 +549,17 @@ class Compiler {
   // a module boundary all clear or save it.
   std::unordered_map<std::string, std::vector<Param>> functionParams_;
 
+  // Type parameters of every generic function in scope, keyed by name
+  // (post-1.0 generics). A call substitutes them from its explicit type arguments or
+  // from the argument types; the body itself is compiled once. Shares the
+  // lifecycle of `functionParams_`.
+  std::unordered_map<std::string, std::vector<std::string>> functionTypeParams_;
+
+  // Type parameters of every generic struct, keyed by name (post-1.0 generics). A
+  // literal substitutes them from its explicit type arguments or its field
+  // values; the value remains a plain map.
+  std::unordered_map<std::string, std::vector<std::string>> structTypeParams_;
+
   // The declared field of `fields` closest to `name` within two edits, or an
   // empty string when none is close enough. Used to turn a mistyped field
   // assignment on a class instance into a warning (PHASE 6.8.1).
@@ -722,7 +744,26 @@ class Compiler {
   // a different shape (`Param` with `variadic` vs `NativeSig` with `cVariadic`),
   // but they word every diagnostic the same way.
   void checkUserCall(const std::string& name, const std::vector<Param>& params,
-                     const NativeCallArgs& args, int line, int col);
+                     const std::vector<std::string>& typeParams,
+                     const std::vector<TypeRef>& typeArgs, const NativeCallArgs& args, int line,
+                     int col);
+
+  // Best-effort type-argument inference for a generic call or struct literal
+  // (post-1.0 generics). Returns false when a type parameter cannot be inferred or two
+  // arguments contradict each other; the caller decides whether that is an
+  // error or just "unknown".
+  bool inferGenericBindings(const std::vector<std::string>& typeParams,
+                            const std::vector<Param>& params,
+                            const std::vector<TypeRef>& explicitArgs, const NativeCallArgs& args,
+                            std::unordered_map<std::string, TypeRef>& bindings) const;
+
+  // Type of a generic struct literal after inferring its arguments from the
+  // field values. Returns an unknown TypeRef when they cannot be inferred.
+  TypeRef inferStructLiteralType(const StructLitExpr& literal) const;
+
+  // Declared return type of a user call, with a generic function's type
+  // parameters substituted from the call site.
+  TypeRef inferUserCallReturn(const CallExpr& call, const std::string& name) const;
 
   // Infers the type of every argument of `call` and records its position. The
   // types must be captured while the call site's scopes are open, because a
@@ -965,6 +1006,8 @@ class Compiler {
     std::unordered_map<std::string, TypeRef> functionReturnTypes;
     std::unordered_map<std::string, TypeRef> asyncReturnTypes;
     std::unordered_map<std::string, std::vector<Param>> functionParams;
+    std::unordered_map<std::string, std::vector<std::string>> functionTypeParams;
+    std::unordered_map<std::string, std::vector<std::string>> structTypeParams;
     std::unordered_map<std::string, NativeSig> nativeSigs;
     std::unordered_map<std::string, std::string> externSignatures;
     std::unordered_set<std::string> mustUseGlobals;

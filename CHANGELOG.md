@@ -9,7 +9,28 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
 ### Added
+
+- **Generic functions and generic structs (post-1.0).** A `fn` or `struct`
+  declares type parameters with `fn identity<T>(x: T): T` and
+  `struct Box<T> { value: T }`. A call infers the arguments from the annotated
+  parameters (`identity(1)`) or takes them explicitly (`identity<int>(1)`), and
+  a struct literal does the same (`Box { value: 1 }`, `Box<int> { value: 1 }`).
+  The compiler substitutes the type parameters, checks the substituted
+  signature, rejects a wrong type-argument count, a conflicting inference and a
+  missing inference, and flows the instantiated type into member access and
+  return-type checking. This is type erasure: the value is still a plain map or
+  closure, so the VM and the AOT backend need no new opcode. `tests/92_generics.oskl`
+  pins the VM/AOT parity.
+
+- **Read-only `Table` widget in `std.ui`.** `Table(columns, rows)` paints a
+  header row and one string cell per column, shares the available width equally
+  between columns and clips each cell to its column. It is deliberately
+  non-interactive, so a click falls through, and it is meant to sit inside a
+  `Scroll` when the rows overflow. `tests/native_build_ui.oskl` pins the VM/AOT
+  parity and `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
 
 - **Multi-line `Input` widget in `std.ui`.** `Input` extends `TextField` with
   hard newlines, `withRows(n)`, `withPreferredWidth(px)` and vertical scrolling
@@ -3357,7 +3378,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0

@@ -46,9 +46,16 @@ struct TypeRef {
   std::vector<std::string> callbackParams = {};
   std::string callbackReturn = "";  // "void" for a callback that returns nothing
 
+  // Generic type arguments (`Box<int>`, post-1.0 generics): the actual types substituted
+  // for a generic struct's parameters. Empty for a non-generic type. Like the
+  // rest of a TypeRef, this is compile-time metadata and is erased before the
+  // bytecode.
+  std::vector<TypeRef> typeArgs = {};
+
   bool isPresent() const { return !name.empty(); }
   bool isCallback() const { return name == "fn"; }
   bool isUnion() const { return !alternatives.empty(); }
+  bool isGeneric() const { return !typeArgs.empty(); }
 
   // Every member of the union, primary first. A non-union yields just `name`.
   std::vector<std::string> members() const {
@@ -124,6 +131,14 @@ inline std::string describeType(const TypeRef& type) {
     return out;
   }
   std::string base = type.name;
+  if (type.isGeneric()) {
+    base += "<";
+    for (std::size_t i = 0; i < type.typeArgs.size(); ++i) {
+      if (i != 0) base += ", ";
+      base += describeType(type.typeArgs[i]);
+    }
+    base += ">";
+  }
   if (type.isUnion()) {
     for (const std::string& alternative : type.alternatives) {
       base += " | " + alternative;
@@ -230,6 +245,9 @@ struct StructLitEntry {
 struct StructLitExpr {
   std::string typeName;
   std::vector<StructLitEntry> entries;
+  // Explicit instantiation (`Box<int> { ... }`, post-1.0 generics). Empty means the
+  // compiler infers the arguments from the field values.
+  std::vector<TypeRef> typeArgs = {};
 };
 
 struct UnaryExpr {
@@ -272,6 +290,9 @@ struct TernaryExpr {
 struct CallExpr {
   ExprPtr callee;
   std::vector<ExprPtr> args;
+  // Explicit type arguments (`identity<int>(x)`, post-1.0 generics). Empty means the
+  // compiler infers them from the arguments.
+  std::vector<TypeRef> typeArgs = {};
 };
 
 struct IndexExpr {
@@ -584,6 +605,10 @@ struct FnDeclStmt {
   // a used one. The body is module-level metadata, like `extern "C"`.
   bool isAsm = false;
   std::vector<AsmInstruction> asmBody{};
+  // Type parameters of a generic function (`fn identity<T>(x: T): T`,
+  // post-1.0 generics). Empty for an ordinary function. Compile-time metadata only: the
+  // function is compiled once and every call substitutes the arguments.
+  std::vector<std::string> typeParams{};
   // `export fn name(params): ret { ... }` (PHASE 10.5): the function is also an
   // entry point of a library build, callable from C. It stays an ordinary
   // function for Oskel code -- the modifier adds an external symbol, not a new
@@ -603,6 +628,9 @@ struct StructDeclStmt {
   std::vector<StructField> fields;
   // `@Route(...) struct S { ... }`: compile-time metadata only.
   std::vector<AnnotationUse> annotations{};
+  // Type parameters of a generic struct (`struct Box<T> { value: T; }`,
+  // post-1.0 generics). Compile-time metadata only: a value is still a plain map.
+  std::vector<std::string> typeParams{};
 };
 
 // One member of an `enum` declaration. `value` is the folded integer value:

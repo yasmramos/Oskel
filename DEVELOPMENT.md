@@ -3058,6 +3058,12 @@ rejections. See `docs/language.md` §4.8.1.
 
 ### Post-1.0 — Other features
 
+- **Generics** (type erasure): `fn identity<T>(x: T): T` and
+  `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`,
+  `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type
+  arguments. The compiler substitutes and checks the instantiated signature;
+  the runtime value stays a closure or a plain map, so no opcode and no AOT
+  specialization is involved. `tests/92_generics.oskl` pins the VM/AOT parity.
 - **Cosmopolitan (APE)** for CLI multi-platform (optional).
 - **Dynamic FFI** (`dlopen`, `dlsym`, runtime stubs with the project's own JIT).
 - **Hot reload** (1.1+).
@@ -3075,10 +3081,9 @@ rejections. See `docs/language.md` §4.8.1.
 - Static by default, `@Dynamic` for dynamic parts.
 - Type inference, and monomorphization of **concrete, annotated types only**:
   the compiler specializes a call site against the types written or inferred
-  there. There are **no user-defined generics**; a generic container is
-  specialized over the concrete element type at the call site. This is the
-  single direction: `generics` stays in the "out of scope" table (§6), and 2.0
-  does not change that.
+  there. User-defined generics already exist as **type erasure** (see
+  "Post-1.0 — Other features"); 2.0 may add monomorphization on top of the same
+  syntax, but the erased form remains the portable baseline.
 - Requires: types (6.5), FFI (6.6), AOT (7).
 
 ### Current status
@@ -3102,7 +3107,7 @@ Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--link
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
-Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
+Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
 
@@ -3171,7 +3176,7 @@ and is no longer in the tree.
 | Superinstructions | Violate the 40-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
-| Generics, full pattern matching, generators, transactions | Out of scope (2.0 monomorphizes concrete, annotated types only; no user-defined generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional. |
+| Full pattern matching, generators, transactions | Out of scope (2.0 may monomorphize concrete, annotated types on top of the post-1.0 erased generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional. |
 
 **Note**: there is **no** host FFI dependency. The development engine emits its
 own x86-64 descriptor/closure stubs; the machine-code emitter, the static
@@ -3404,7 +3409,7 @@ the heap and the global table, with no GIL.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` |
 
-**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.5.0**:
+**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.6.0**:
 
 ```text
 myapp.oskpkg

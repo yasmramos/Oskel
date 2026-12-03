@@ -64,6 +64,12 @@ class Parser {
     structNames_.insert(names.begin(), names.end());
   }
 
+  // Generic struct arities from earlier REPL entries, so `Box<int>` is accepted
+  // (and a wrong argument count rejected) after the declaration's entry ended.
+  void seedGenericStructArities(const std::unordered_map<std::string, std::size_t>& arities) {
+    genericStructArities_.insert(arities.begin(), arities.end());
+  }
+
   // Makes the `class` names declared by earlier REPL entries visible to this
   // parser, so a class name used as a type annotation in a later entry is still
   // recognized (a class desugars to a top-level `fn`, so the parser has no
@@ -543,7 +549,8 @@ class Parser {
   // Parses the `{ field: value, ... }` body of a struct literal whose type
   // name has already been consumed. The parser only builds the node; checking
   // the field names and types against the declaration is the compiler's job.
-  ExprPtr parseStructLiteralBody(const std::string& typeName, int line, int col);
+  ExprPtr parseStructLiteralBody(const std::string& typeName, std::vector<TypeRef> typeArgs,
+                                 int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
   bool atLambda(std::size_t offset = 0) const;
   bool skipLambdaAnnotation(std::size_t& index) const;
@@ -557,4 +564,21 @@ class Parser {
   TypeRef parseTypeAnnotation(bool allowVoid = false);
   // One alternative of a union type (or a whole type when there is no `|`).
   TypeRef parseTypeAlternative(bool allowVoid);
+  // `<T, U>` after a `fn` or `struct` name (post-1.0 generics). Adds the names to the
+  // current type-parameter scope and returns them in declaration order.
+  std::vector<std::string> parseTypeParamList(const std::string& what);
+  // `<int, Box<string>>` in a type annotation, struct literal or call. The
+  // caller has already consumed nothing; this consumes the angle brackets.
+  std::vector<TypeRef> parseTypeArgumentList(const std::string& context);
+  // Consumes one `>` and splits a `>>` token when two generic lists close at
+  // once (`Box<Box<int>>`), leaving the second `>` for the outer list.
+  void consumeTypeArgumentClose();
+  // True when `name` is a type parameter in the current declaration.
+  bool isTypeParam(const std::string& name) const { return typeParams_.count(name) != 0; }
+  // Type parameters visible while parsing one generic declaration. The parser
+  // restores the previous set when the declaration ends.
+  std::unordered_set<std::string> typeParams_;
+  // Arity of every generic struct visible here, so an annotation can reject a
+  // missing or extra type argument before the compiler sees it.
+  std::unordered_map<std::string, std::size_t> genericStructArities_;
 };

@@ -1,0 +1,4 @@
+// expect-exit: 65
+// An explicit instantiation fixes each field's type.
+struct Box<T> { value: T; }
+let b: Box<int> = Box<int> { value: "one" };

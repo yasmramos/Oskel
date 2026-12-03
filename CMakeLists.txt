@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.5.0 LANGUAGES CXX)
+project(oskel VERSION 0.6.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -2948,7 +2948,7 @@ if(BUILD_TESTING)
       73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem native_build_cli native_build_hash native_build_http native_build_log
+      85_std_http 85_std_mem 92_generics native_build_cli native_build_hash native_build_http native_build_log
       native_build_net native_build_semver native_build_string_iteration native_build_terminal native_build_url native_build_uuid
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)

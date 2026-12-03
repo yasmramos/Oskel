@@ -38,6 +38,84 @@ bool isFutureType(const TypeRef& type) {
   return false;
 }
 
+// Compile-time substitution for generic declarations (post-1.0 generics). A type
+// parameter is just a name in the current declaration's scope; the runtime
+// value is still dynamic, so a generic function is compiled once and every call
+// only checks its arguments against the substituted signature.
+using TypeBindings = std::unordered_map<std::string, TypeRef>;
+
+bool isTypeParameter(const std::string& name, const std::vector<std::string>& params) {
+  return std::find(params.begin(), params.end(), name) != params.end();
+}
+
+bool sameInferredType(const TypeRef& a, const TypeRef& b) {
+  if (!a.isPresent() || !b.isPresent()) return true;
+  if (a.name != b.name || a.nullable != b.nullable || a.typeArgs.size() != b.typeArgs.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.typeArgs.size(); ++i) {
+    if (!sameInferredType(a.typeArgs[i], b.typeArgs[i])) return false;
+  }
+  return true;
+}
+
+TypeRef substituteType(const TypeRef& type, const TypeBindings& bindings) {
+  if (!type.isPresent()) return type;
+  auto bound = bindings.find(type.name);
+  if (bound != bindings.end()) {
+    TypeRef result = bound->second;
+    result.nullable = result.nullable || type.nullable;
+    return result;
+  }
+  TypeRef result = type;
+  for (TypeRef& arg : result.typeArgs) arg = substituteType(arg, bindings);
+  for (std::string& alternative : result.alternatives) {
+    auto replacement = bindings.find(alternative);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      alternative = replacement->second.name;
+    }
+  }
+  for (std::string& callbackParam : result.callbackParams) {
+    auto replacement = bindings.find(callbackParam);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      callbackParam = replacement->second.name;
+    }
+  }
+  if (!result.callbackReturn.empty()) {
+    auto replacement = bindings.find(result.callbackReturn);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      result.callbackReturn = replacement->second.name;
+    }
+  }
+  return result;
+}
+
+// Infers the type arguments of a generic declaration from one parameter
+// pattern and one actual argument. A parameter that is not a type parameter is
+// not a constraint here: the ordinary assignability check runs after the
+// substitution. Returns false when an already-bound parameter is contradicted.
+bool unifyType(const TypeRef& pattern, const TypeRef& actual,
+               const std::vector<std::string>& typeParams, TypeBindings& bindings) {
+  if (!pattern.isPresent() || pattern.name == "any") return true;
+  if (isTypeParameter(pattern.name, typeParams)) {
+    if (!actual.isPresent() || actual.name == "nil") return true;
+    auto found = bindings.find(pattern.name);
+    if (found == bindings.end()) {
+      bindings[pattern.name] = actual;
+      return true;
+    }
+    return sameInferredType(found->second, actual);
+  }
+  if (!actual.isPresent() || pattern.name != actual.name ||
+      pattern.typeArgs.size() != actual.typeArgs.size()) {
+    return true;
+  }
+  for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
+    if (!unifyType(pattern.typeArgs[i], actual.typeArgs[i], typeParams, bindings)) return false;
+  }
+  return true;
+}
+
 // Cancellation (PHASE 11.2.5b) and chaining (PHASE 11.2.6). These are the
 // members a `Future` exposes; the factory stores a bound closure for each, so
 // the method form needs no static type. Mentioning one is a use of the
@@ -1413,7 +1491,22 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
            context + ": an enum value is not an int (convert it explicitly with 'int(...)')";
   }
 
-  if (from.name == to.name) return "";
+  if (from.name == to.name) {
+    // A bare generic name is the unknown instantiation, like `any`; an explicit
+    // one is checked argument by argument (`Box<int>` is not `Box<string>`).
+    if (from.typeArgs.empty() || to.typeArgs.empty()) return "";
+    if (from.typeArgs.size() != to.typeArgs.size()) {
+      return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+             context + ": different generic arity";
+    }
+    for (std::size_t i = 0; i < to.typeArgs.size(); ++i) {
+      if (!assignError(from.typeArgs[i], to.typeArgs[i], context).empty()) {
+        return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+               context;
+      }
+    }
+    return "";
+  }
 
   // A class instance is a plain map at run time, but its declared hierarchy is
   // still known: a child fits a base class and any interface its base (or the
@@ -1518,8 +1611,37 @@ void Compiler::checkNativeCall(const std::string& name, const NativeSig& sig,
 // It never rejects a call whose callee the table does not know: an indirect
 // call (`let g = f; g(...)`) and a reassigned name both fall through to the
 // run-time guard, which keeps the exact `f() expects N argument(s)` message.
+bool Compiler::inferGenericBindings(const std::vector<std::string>& typeParams,
+                                    const std::vector<Param>& params,
+                                    const std::vector<TypeRef>& explicitArgs,
+                                    const NativeCallArgs& args,
+                                    std::unordered_map<std::string, TypeRef>& bindings) const {
+  bindings.clear();
+  if (typeParams.empty()) return true;
+  if (!explicitArgs.empty()) {
+    if (explicitArgs.size() != typeParams.size()) return false;
+    for (std::size_t i = 0; i < typeParams.size(); ++i) {
+      bindings[typeParams[i]] = explicitArgs[i];
+    }
+    return true;
+  }
+  if (params.empty()) return true;
+  const bool variadic = !params.empty() && params.back().variadic;
+  const std::size_t required = params.size() - (variadic ? 1 : 0);
+  for (std::size_t i = 0; i < args.types.size(); ++i) {
+    const std::size_t slot = (variadic && i >= required) ? params.size() - 1 : i;
+    if (slot >= params.size()) break;
+    const TypeRef& param = params[slot].type;
+    if (!param.isPresent()) continue;
+    if (!unifyType(param, args.types[i], typeParams, bindings)) return false;
+  }
+  return true;
+}
+
 void Compiler::checkUserCall(const std::string& name, const std::vector<Param>& params,
-                             const NativeCallArgs& args, int line, int col) {
+                             const std::vector<std::string>& typeParams,
+                             const std::vector<TypeRef>& typeArgs, const NativeCallArgs& args,
+                             int line, int col) {
   const bool variadic = !params.empty() && params.back().variadic;
   const std::size_t required = params.size() - (variadic ? 1 : 0);
   const std::size_t got = args.types.size();
@@ -1530,16 +1652,95 @@ void Compiler::checkUserCall(const std::string& name, const std::vector<Param>& 
              std::to_string(got),
          line, col);
   }
+
+  TypeBindings bindings;
+  if (typeParams.empty()) {
+    if (!typeArgs.empty()) {
+      fail("'" + name + "' is not generic; remove the type arguments", line, col);
+    }
+  } else {
+    if (!typeArgs.empty() && typeArgs.size() != typeParams.size()) {
+      fail("'" + name + "' expects " + std::to_string(typeParams.size()) + " type argument" +
+               (typeParams.size() == 1 ? "" : "s") + ", got " + std::to_string(typeArgs.size()),
+           line, col);
+    }
+    if (!inferGenericBindings(typeParams, params, typeArgs, args, bindings)) {
+      fail("cannot infer the type arguments of '" + name +
+               "': the arguments disagree; write them explicitly",
+           line, col);
+    }
+    for (const std::string& param : typeParams) {
+      if (bindings.find(param) == bindings.end()) {
+        fail("cannot infer type parameter '" + param + "' of '" + name + "'; write '" + name +
+                 "<...>(...)' explicitly",
+             line, col);
+      }
+    }
+  }
+
   // Every supplied argument is checked; for a variadic call the extras all bind
-  // the element type of the last parameter.
+  // the element type of the last parameter. A generic parameter is replaced by
+  // the type inferred (or written) at this call site.
   for (std::size_t i = 0; i < got; ++i) {
     const std::size_t slot = (variadic && i >= required) ? params.size() - 1 : i;
-    const TypeRef& param = params[slot].type;
+    TypeRef param = substituteType(params[slot].type, bindings);
     if (!param.isPresent()) continue;
     checkArgumentAssignable(args.types[i], param,
                             "argument " + std::to_string(i + 1) + " of '" + name + "'",
                             args.lines[i], args.cols[i]);
   }
+}
+
+TypeRef Compiler::inferUserCallReturn(const CallExpr& call, const std::string& name) const {
+  auto returns = functionReturnTypes_.find(name);
+  if (returns == functionReturnTypes_.end()) return TypeRef{};
+  auto params = functionParams_.find(name);
+  auto typeParams = functionTypeParams_.find(name);
+  if (params == functionParams_.end() || typeParams == functionTypeParams_.end() ||
+      typeParams->second.empty()) {
+    return returns->second;
+  }
+  TypeBindings bindings;
+  if (!inferGenericBindings(typeParams->second, params->second, call.typeArgs,
+                            captureCallArgs(call), bindings)) {
+    return TypeRef{};
+  }
+  for (const std::string& param : typeParams->second) {
+    if (bindings.find(param) == bindings.end()) return TypeRef{};
+  }
+  return substituteType(returns->second, bindings);
+}
+
+TypeRef Compiler::inferStructLiteralType(const StructLitExpr& literal) const {
+  TypeRef result{literal.typeName, false};
+  auto typeParams = structTypeParams_.find(literal.typeName);
+  if (typeParams == structTypeParams_.end() || typeParams->second.empty()) return result;
+  if (!literal.typeArgs.empty()) {
+    result.typeArgs = literal.typeArgs;
+    return result;
+  }
+  auto fields = structDefs_.find(literal.typeName);
+  if (fields == structDefs_.end()) return TypeRef{};
+  TypeBindings bindings;
+  for (const StructLitEntry& entry : literal.entries) {
+    const StructField* field = nullptr;
+    for (const StructField& candidate : fields->second) {
+      if (candidate.name == entry.name) {
+        field = &candidate;
+        break;
+      }
+    }
+    if (field == nullptr || !field->type.isPresent()) continue;
+    if (!unifyType(field->type, inferExprType(*entry.value), typeParams->second, bindings)) {
+      return TypeRef{};
+    }
+  }
+  for (const std::string& param : typeParams->second) {
+    auto found = bindings.find(param);
+    if (found == bindings.end()) return TypeRef{};
+    result.typeArgs.push_back(found->second);
+  }
+  return result;
 }
 
 // Infers the type of every argument of `call` and records its position. The
@@ -1858,7 +2059,7 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   // A struct literal has the struct's own type, so `let p: Point = Point { ... }`
   // is checked like any other annotated binding.
   if (const auto* literal = std::get_if<StructLitExpr>(&expr.node)) {
-    return TypeRef{literal->typeName, false};
+    return inferStructLiteralType(*literal);
   }
   // `a!!` narrows away the nullability of its operand (PHASE 6.5).
   if (const auto* assertion = std::get_if<NonNullExpr>(&expr.node)) {
@@ -1877,7 +2078,23 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (const auto* call = std::get_if<CallExpr>(&awaited->operand->node)) {
       if (const auto* callee = std::get_if<VariableExpr>(&call->callee->node)) {
         auto found = asyncReturnTypes_.find(callee->name);
-        if (found != asyncReturnTypes_.end()) return found->second;
+        if (found != asyncReturnTypes_.end()) {
+          auto typeParams = functionTypeParams_.find(callee->name);
+          auto params = functionParams_.find(callee->name);
+          if (typeParams == functionTypeParams_.end() || typeParams->second.empty() ||
+              params == functionParams_.end()) {
+            return found->second;
+          }
+          TypeBindings bindings;
+          if (!inferGenericBindings(typeParams->second, params->second, call->typeArgs,
+                                    captureCallArgs(*call), bindings)) {
+            return TypeRef{};
+          }
+          for (const std::string& param : typeParams->second) {
+            if (bindings.find(param) == bindings.end()) return TypeRef{};
+          }
+          return substituteType(found->second, bindings);
+        }
       }
     }
     return TypeRef{};
@@ -1938,10 +2155,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
       }
       // A user function with a declared return type gives the call a type, so
       // `let c = make(); c.field = ...` is checked against the field's
-      // annotation. An unannotated function stays unknown.
-      auto returns = functionReturnTypes_.find(callee->name);
-      if (returns != functionReturnTypes_.end() && !resolveLocal(callee->name, local)) {
-        return returns->second;
+      // annotation. An unannotated function stays unknown. A generic function's
+      // type parameters are substituted from this call site (post-1.0 generics).
+      if (!resolveLocal(callee->name, local)) {
+        TypeRef inferred = inferUserCallReturn(*call, callee->name);
+        if (inferred.isPresent()) return inferred;
       }
     }
   }
@@ -1958,7 +2176,18 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (!objectType.isPresent() || objectType.nullable || objectType.isUnion()) return TypeRef{};
     if (const auto* fields = lookupAggregateFields(objectType.name)) {
       for (const StructField& field : *fields) {
-        if (field.name == member->name) return field.type;
+        if (field.name != member->name) continue;
+        TypeRef fieldType = field.type;
+        auto typeParams = structTypeParams_.find(objectType.name);
+        if (typeParams != structTypeParams_.end() &&
+            typeParams->second.size() == objectType.typeArgs.size()) {
+          TypeBindings bindings;
+          for (std::size_t i = 0; i < typeParams->second.size(); ++i) {
+            bindings[typeParams->second[i]] = objectType.typeArgs[i];
+          }
+          fieldType = substituteType(fieldType, bindings);
+        }
+        return fieldType;
       }
     }
   }
@@ -2095,6 +2324,8 @@ void Compiler::clearSession() {
   asyncPrelude_ = false;
   asyncPreludeEmitted_ = false;
   functionParams_.clear();
+  functionTypeParams_.clear();
+  structTypeParams_.clear();
   externSignatures_.clear();
   mustUseGlobals_.clear();
   loadedModules_.clear();
@@ -2269,6 +2500,8 @@ Compiler::SessionSnapshot Compiler::snapshotSession() const {
   snapshot.functionReturnTypes = functionReturnTypes_;
   snapshot.asyncReturnTypes = asyncReturnTypes_;
   snapshot.functionParams = functionParams_;
+  snapshot.functionTypeParams = functionTypeParams_;
+  snapshot.structTypeParams = structTypeParams_;
   snapshot.nativeSigs = nativeSigs_;
   snapshot.externSignatures = externSignatures_;
   snapshot.mustUseGlobals = mustUseGlobals_;
@@ -2297,6 +2530,8 @@ void Compiler::restoreSession(SessionSnapshot snapshot) {
   functionReturnTypes_ = std::move(snapshot.functionReturnTypes);
   asyncReturnTypes_ = std::move(snapshot.asyncReturnTypes);
   functionParams_ = std::move(snapshot.functionParams);
+  functionTypeParams_ = std::move(snapshot.functionTypeParams);
+  structTypeParams_ = std::move(snapshot.structTypeParams);
   nativeSigs_ = std::move(snapshot.nativeSigs);
   externSignatures_ = std::move(snapshot.externSignatures);
   mustUseGlobals_ = std::move(snapshot.mustUseGlobals);
@@ -2651,6 +2886,7 @@ void Compiler::compileLet(const LetStmt& s) {
     nativeSigs_.erase(s.name);
     functionReturnTypes_.erase(s.name);
     functionParams_.erase(s.name);
+    functionTypeParams_.erase(s.name);
     // The binding is no longer the `@MustUse` function it may have shadowed.
     mustUseGlobals_.erase(s.name);
   } else {
@@ -3622,6 +3858,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
       functionReturnTypes_.erase(fn.name);
       asyncReturnTypes_.erase(fn.name);
       functionParams_.erase(fn.name);
+      functionTypeParams_.erase(fn.name);
     } else {
       if (fn.isAsync) {
         // An async function returns `Future` at the call site; its annotation
@@ -3641,6 +3878,11 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
       // parameter's type. A function defined inside another body is *not*
       // global, so its entry must not leak a signature to the enclosing scope.
       functionParams_[fn.name] = fn.params;
+      if (fn.typeParams.empty()) {
+        functionTypeParams_.erase(fn.name);
+      } else {
+        functionTypeParams_[fn.name] = fn.typeParams;
+      }
       nativeSigs_.erase(fn.name);
     }
     // `@MustUse` (PHASE 6.7.5) is tracked separately from the signature: a
@@ -3720,6 +3962,11 @@ void Compiler::compileStructDecl(const StructDeclStmt& decl, int line, int col) 
          line, col);
   }
   structDefs_[decl.name] = decl.fields;
+  if (!decl.typeParams.empty()) {
+    structTypeParams_[decl.name] = decl.typeParams;
+  } else {
+    structTypeParams_.erase(decl.name);
+  }
 }
 
 // Registers every `struct` declared directly in `block` before anything else in
@@ -3731,6 +3978,11 @@ void Compiler::registerStructDecls(const BlockStmt& block) {
     if (!child) continue;
     if (const auto* decl = std::get_if<StructDeclStmt>(&child->node)) {
       structDefs_[decl->name] = decl->fields;
+      if (!decl->typeParams.empty()) {
+        structTypeParams_[decl->name] = decl->typeParams;
+      } else {
+        structTypeParams_.erase(decl->name);
+      }
     }
   }
 }
@@ -5122,6 +5374,9 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   // Types are metadata only, so the emitted code is the same either way.
   if (const auto* callee = std::get_if<VariableExpr>(&call.callee->node)) {
     if (const NativeSig* sig = nativeSigFor(callee->name)) {
+      if (!call.typeArgs.empty()) {
+        fail("'" + callee->name + "' is not generic; remove the type arguments", line, col);
+      }
       checkNativeCall(callee->name, *sig, captureCallArgs(call), line, col);
     } else if (LocalVar shadowing; !resolveLocal(callee->name, shadowing)) {
       // A direct call to a user function is checked the same way, using the
@@ -5132,7 +5387,11 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
       // still the declared function.
       auto params = functionParams_.find(callee->name);
       if (params != functionParams_.end()) {
-        checkUserCall(callee->name, params->second, captureCallArgs(call), line, col);
+        auto typeParams = functionTypeParams_.find(callee->name);
+        static const std::vector<std::string> noTypeParams;
+        checkUserCall(callee->name, params->second,
+                      typeParams == functionTypeParams_.end() ? noTypeParams : typeParams->second,
+                      call.typeArgs, captureCallArgs(call), line, col);
       }
     }
   }
@@ -5277,6 +5536,7 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       // run-time guard rather than be rejected against a stale signature.
       if (!isLocal && upvalueSlot < 0) {
         functionParams_.erase(name);
+        functionTypeParams_.erase(name);
       }
     }
 
@@ -5589,6 +5849,49 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
     }
   }
 
+  // Resolve the generic arguments of `Box<int> { ... }` (post-1.0 generics). An explicit
+  // list is used as written; otherwise each field value contributes to the
+  // inference (`Box { value: 1 }` gives `Box<int>`). The value itself stays a
+  // plain map: the arguments are erased after this check.
+  TypeBindings bindings;
+  auto typeParams = structTypeParams_.find(literal.typeName);
+  const bool generic = typeParams != structTypeParams_.end() && !typeParams->second.empty();
+  if (!literal.typeArgs.empty()) {
+    if (!generic) {
+      fail("struct '" + literal.typeName + "' is not generic; remove the type arguments", line,
+           col);
+    }
+    if (literal.typeArgs.size() != typeParams->second.size()) {
+      fail("struct '" + literal.typeName + "' expects " +
+               std::to_string(typeParams->second.size()) + " type argument" +
+               (typeParams->second.size() == 1 ? "" : "s") + ", got " +
+               std::to_string(literal.typeArgs.size()),
+           line, col);
+    }
+    for (std::size_t i = 0; i < typeParams->second.size(); ++i) {
+      bindings[typeParams->second[i]] = literal.typeArgs[i];
+    }
+  } else if (generic) {
+    for (const StructField& field : fields) {
+      if (!field.type.isPresent()) continue;
+      auto entry = provided.find(field.name);
+      if (entry == provided.end()) continue;
+      if (!unifyType(field.type, inferExprType(*entry->second->value), typeParams->second,
+                     bindings)) {
+        fail("cannot infer the type arguments of struct '" + literal.typeName +
+                 "': the fields disagree; write them explicitly",
+             line, col);
+      }
+    }
+    for (const std::string& param : typeParams->second) {
+      if (bindings.find(param) == bindings.end()) {
+        fail("cannot infer type parameter '" + param + "' of struct '" + literal.typeName +
+                 "'; write '" + literal.typeName + "<...> { ... }' explicitly",
+             line, col);
+      }
+    }
+  }
+
   // Lower to a map, in declaration order so the runtime table has a stable
   // shape. Each value is checked against its field's annotation when it has
   // one.
@@ -5600,9 +5903,10 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
     // literal is byte-identical to the map literal it lowers to.
     int key = -addString(field.name) - 1;
     int value = compileExpr(*entry.value);
-    if (field.type.isPresent()) {
+    TypeRef fieldType = substituteType(field.type, bindings);
+    if (fieldType.isPresent()) {
       TypeRef valueType = inferExprType(*entry.value);
-      checkAssignable(valueType, field.type, "field '" + field.name + "'", entry.value->line,
+      checkAssignable(valueType, fieldType, "field '" + field.name + "'", entry.value->line,
                       entry.value->col);
     }
     emit(OpCode::SETTABLE, value, table, key);

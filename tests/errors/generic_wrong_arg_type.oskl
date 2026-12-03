@@ -1,0 +1,5 @@
+// expect-exit: 65
+// An explicit type argument fixes the parameter type, so a mismatched
+// argument is rejected at the call site.
+fn identity<T>(x: T): T { return x; }
+let x = identity<int>("one");
