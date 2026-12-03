@@ -172,7 +172,9 @@ static void testCoffArchive() {
   check(first.name == "/", "the .lib leads with the first linker member");
   const MemberView second = readMember(archive, first.next);
   check(second.name == "/", "the .lib carries the second linker member");
-  check(second.data.size() >= 12, "the second linker member has the member index");
+  check(second.data.size() >= 14, "the second linker member has the member index");
+  check(read16(second.data, 0) == 1, "the second linker member indexes one object");
+  check(read16(second.data, 12) == 1, "the symbol's member index is one-based");
 
   const MemberView member = readMember(archive, second.next);
   check(member.name == "main.obj/", "the COFF member follows the linker members");
