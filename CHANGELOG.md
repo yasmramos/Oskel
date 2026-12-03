@@ -19,6 +19,12 @@ may change between minor versions.
   pins the VM/AOT parity and `tests/cxxbind/skia_ui_test.oskl` checks the
   selected-row pixels.
 
+### Fixed
+
+- **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
+  retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
+  that cannot resolve `github.com` for a moment does not fail the release job.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
