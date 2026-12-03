@@ -207,7 +207,9 @@ popup. A popup menu should be attached with `Window.withOverlay(menu, x, y)`:
 the overlay is painted after the content, hit-tested first, clipped to the
 window and included in focus traversal. Right/Left open, enter and close the
 popup; Up/Down move inside it; a click outside it, or Escape, closes it. A child
-menu may itself be a popup, so nested popups work.
+menu may itself be a popup, so nested popups work. Moving the pointer across
+the top-level headers of an open popup switches the open submenu, and the
+previous child's nested popups close.
 
 The `with...` row builders (`withDisabledItem`, `withSeparator`,
 `withCheckedItem`, `withSubmenu` and `withSubmenuExpanded`) address the
