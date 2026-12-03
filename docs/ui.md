@@ -143,8 +143,8 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
-| `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
+| `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
+| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` renders a child menu inline; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
@@ -167,6 +167,31 @@ and turns every pointer, keyboard, drag and IME handler into a no-op. The
 display list still contains the widget, but it paints `disabledBackground` and
 `disabledColor` and never appends a `focus` command. `withDisabled(false)`
 restores the normal behaviour without moving the widget in the layout.
+
+`List` and `Menu` can also disable individual rows. `withDisabledItem(index,
+disabled)` toggles one row, `withDisabledItems(indexes)` disables a set and
+`isItemDisabled(index)` reports the state. A disabled row paints `disabledColor`,
+receives no hover or selected background, and is skipped by pointer selection,
+the arrow keys, Home/End/PageUp/PageDown and `selectFirst`/`selectLast`. A
+disabled `Menu` row cannot be highlighted and `activate` ignores it; disabling
+the active row clears the highlight. A whole widget disabled with
+`withDisabled(true)` still makes every row inert.
+
+`Menu` also supports separators, checked items and inline submenus.
+`withSeparator(index, true)` (or `withSeparators([...])`) turns a row into a
+non-selectable divider. `withCheckedItem(index, checked)` makes a row checkable
+and paints `[x]` or `[ ]`; activating it toggles the state and then calls
+`onSelect(index)`, while `withCheckedItems([...])` marks several checked.
+`withSubmenu(index, child)` attaches a child `Menu`; the parent row is a
+non-selectable header drawn with `>`, and the child rows are indented and
+selectable. A child row calls the child menu's `onSelect`, not the parent's.
+Submenus are inline: there is no popup or overlay. A disabled parent hides its
+child rows, and keyboard and pointer navigation skip separators and headers.
+The `with...` row builders (`withDisabledItem`, `withSeparator`,
+`withCheckedItem` and `withSubmenu`) address the top-level `items` array. The
+interactive state (`selected`, `hoverIndex`, `select` and `adjust`) addresses
+the flattened visible rows, so a submenu shifts the indexes of the rows after
+it.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
@@ -306,10 +331,13 @@ build.
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
-  `Menu` is a flat action list: it has no submenus, separators, checked items,
-  per-item disabled state or popup/overlay placement, so build those from
-  widgets or keep the menu inline. A whole `Menu` can be disabled with
-  `withDisabled(true)`.
+  A row can be disabled with `withDisabledItem(index, true)` or a set with
+  `withDisabledItems(indexes)`; a disabled row is skipped by clicks and
+  keyboard navigation.
+  `Menu` supports inline submenus, separators and checked items, but has no
+  popup/overlay placement and no expand/collapse: a submenu is always expanded
+  under its header. Rows can be disabled individually with `withDisabledItem`/
+  `withDisabledItems`, and a whole `Menu` with `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
@@ -317,9 +345,12 @@ build.
   `checked`, `onChange`, `hover`, `pressed`, `focus` and `disabled`; a `Slider`
   stores `min`, `max`, `value`, `step`, `onChange`, `dragging`, `hover`,
   `pressed`, `focus` and `disabled`; a `List` stores `items`, `selected`,
-  `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `hover`, `pressed`, `focus`
-  and `disabled`; `Menu` reuses those fields and treats `selected` as the active
-  row, but only `activate` calls `onSelect`. A `TextField` stores `value`,
+  `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `disabledItems`, `hover`,
+  `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
+  `selected` as the active row, but only `activate` calls `onSelect`; it also
+  stores `submenus`, `separators`, `checkedItems`, `separatorColor`,
+  `indentWidth`, `checkWidth` and `arrowWidth`. A
+  `TextField` stores `value`,
   `caret`, `anchor`, `onChange`, `onSubmit`, `hover`, `pressed`, `dragging`,
   `focus` and `disabled`; `anchor` is the fixed end of a selection, so
   `selectionStart`/`selectionEnd` are the ordered pair and the selection is

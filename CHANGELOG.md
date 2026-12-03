@@ -11,6 +11,24 @@ may change between minor versions.
 
 ### Added
 
+- **Menu separators, checked items and inline submenus in `std.ui`.** `Menu`
+  gains `withSeparator`/`withSeparators`, `withCheckedItem`/`withCheckedItems`,
+  `isItemChecked`, `withSubmenu`, `hasSubmenu` and `submenuAt`. A separator is
+  not selectable; a checkable row paints `[x]` or `[ ]` and toggles on
+  activation before `onSelect`; a submenu renders inline with indented child
+  rows and calls the child menu's `onSelect`. Navigation skips separators and
+  headers, and disabling a parent hides its child rows.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
+- **Per-item disabled rows in `std.ui`.** `List` and `Menu` gain
+  `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and
+  `isItemDisabled(index)`. A disabled row paints `disabledColor`, takes no
+  hover or selection background, and is skipped by clicks, the arrow keys,
+  Home/End/PageUp/PageDown and `selectFirst`/`selectLast`; a disabled `Menu`
+  row cannot be highlighted or activated. A whole widget disabled with
+  `withDisabled(true)` still makes every row inert.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
 - **Borrowed pointers for C writes (PHASE 14.3).** `std.mem` gains
   `Buffer.ptrAt(i)` and `Span.ptr()`, a bounds-checked `ptr` to storage the
   program already owns, so a C function such as `memset` writes a subrange in

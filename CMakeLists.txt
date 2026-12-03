@@ -569,28 +569,19 @@ if(OSKEL_SKIA_FOUND)
     # Skia port's usage requirements name only its own tree. The facade's Linux
     # font-manager port header (`include/ports/SkFontMgr_fontconfig.h`) includes
     # `<fontconfig/fontconfig.h>`, which the fontconfig port installs at the
-    # prefix root -- without this the shim cannot compile on Linux. The prefix is
-    # read from the imported target, because a `CMAKE_PREFIX_PATH` exported
-    # through the environment is consumed by `find_package` and never copied
-    # into the cache variable; the release workflow exports it that way.
-    set(_skia_prefix_dirs ${CMAKE_PREFIX_PATH})
-    get_target_property(_skia_includes "${OSKEL_SKIA_TARGET}" INTERFACE_INCLUDE_DIRECTORIES)
-    if(_skia_includes)
-      foreach(_skia_inc IN LISTS _skia_includes)
-        if(NOT _skia_inc MATCHES "\\$<")
-          get_filename_component(_skia_inc "${_skia_inc}" ABSOLUTE)
-          get_filename_component(_skia_inc "${_skia_inc}" DIRECTORY)  # drop `skia`
-          list(APPEND _skia_prefix_dirs "${_skia_inc}")
-        endif()
-      endforeach()
+    # prefix root -- without this the shim cannot compile on Linux.
+    # `CMAKE_PREFIX_PATH` is a CMake list, but the environment variable of the
+    # same name uses the platform path separator, and CMake does not copy it
+    # into the variable. Read both and normalize the Unix form.
+    set(_skia_prefixes "${CMAKE_PREFIX_PATH}")
+    if(DEFINED ENV{CMAKE_PREFIX_PATH})
+      list(APPEND _skia_prefixes "$ENV{CMAKE_PREFIX_PATH}")
     endif()
-    if(WIN32)
-      list(APPEND _skia_prefix_dirs "$ENV{CMAKE_PREFIX_PATH}")
-    else()
-      string(REPLACE ":" ";" _skia_env_prefixes "$ENV{CMAKE_PREFIX_PATH}")
-      list(APPEND _skia_prefix_dirs ${_skia_env_prefixes})
+    if(UNIX)
+      string(REPLACE ":" ";" _skia_prefixes "${_skia_prefixes}")
     endif()
-    foreach(_skia_prefix IN LISTS _skia_prefix_dirs)
+    list(REMOVE_DUPLICATES _skia_prefixes)
+    foreach(_skia_prefix IN LISTS _skia_prefixes)
       if(_skia_prefix AND EXISTS "${_skia_prefix}/include")
         target_include_directories(skia_shim PRIVATE "${_skia_prefix}/include")
       endif()

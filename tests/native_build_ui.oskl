@@ -17,6 +17,15 @@ fn findCommand(commands: array, kind: string): any {
   return nil;
 }
 
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
 fn findCaret(commands: array): any {
   for i in 0..len(commands) {
     if (commands[i].kind == "rect" && commands[i].w == 1) {
@@ -989,6 +998,68 @@ assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
 
+// A List can disable individual rows: they paint muted, take no hover or
+// selection background, and are skipped by clicks and keyboard navigation.
+var rowPickCount = 0;
+var lastRowPick = -1;
+fn onRowPick(index: int): void {
+  rowPickCount = rowPickCount + 1;
+  lastRowPick = index;
+}
+let rowList = ui.List(["Zero", "One", "Two", "Three"], 0, onRowPick)
+  .withDisabledItems([1, 2]);
+let rowListRoot = ui.Window("Disabled rows", 160, 120, rowList);
+ui.layout(rowListRoot, 160, 120);
+assertEq(rowList.isItemDisabled(0), false);
+assertEq(rowList.isItemDisabled(1), true);
+assertEq(rowList.isItemDisabled(2), true);
+assertEq(rowList.isItemDisabled(3), false);
+assertEq(rowList.select(1), false);
+assertEq(rowList.selected, 0);
+assertEq(rowList.select(2), false);
+assertEq(rowList.select(3), true);
+assertEq(rowList.selected, 3);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 3);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.adjust(-1), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.adjust(1), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.selectLast(), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, -1);
+assertEq(rowList.setHover(20, 20), true);
+assertEq(rowList.hoverIndex, 0);
+let rowCommands = ui.commands(rowList);
+assertEq(rowCommands[3].color, rowList.disabledColor);
+assertEq(rowCommands[4].color, rowList.disabledColor);
+assertEq(rowCommands[5].color, rowList.color);
+rowPickCount = 0;
+lastRowPick = -1;
+assert(ui.pointerDown(rowListRoot, 20, 44));
+assertEq(rowList.selected, 0);
+assertEq(ui.pointerUp(rowListRoot, 20, 44), false);
+assertEq(rowPickCount, 0);
+_ = rowList.withDisabledItem(1, false);
+assertEq(rowList.isItemDisabled(1), false);
+assertEq(rowList.select(1), true);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 1);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, 1);
+_ = rowList.withDisabledItem(1, true);
+assertEq(rowList.hoverIndex, -1);
+_ = rowList.withDisabledItems([0, 1, 2, 3]);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.selectFirst(), false);
+assertEq(rowList.selectLast(), false);
+
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
 let menuRoot = ui.Window("Menu", 160, 100, menu);
@@ -1072,6 +1143,198 @@ assertEq(styledMenu.select(0), true);
 assertEq(ui.commands(styledMenu)[0].color, 0xFF010101);
 assertEq(ui.commands(styledMenu)[1].color, 0xFF020202);
 assertEq(ui.commands(styledMenu)[2].color, 0xFF040404);
+
+// A Menu skips disabled rows for hover, keyboard movement and activation.
+var menuRowCount = 0;
+var lastMenuRow = -1;
+fn onMenuRow(index: int): void {
+  menuRowCount = menuRowCount + 1;
+  lastMenuRow = index;
+}
+let rowMenu = ui.Menu(["New", "Open", "Quit"], onMenuRow)
+  .withDisabledItem(1, true);
+let rowMenuRoot = ui.Window("Disabled menu rows", 160, 100, rowMenu);
+ui.layout(rowMenuRoot, 160, 100);
+assertEq(rowMenu.isItemDisabled(0), false);
+assertEq(rowMenu.isItemDisabled(1), true);
+assertEq(rowMenu.isItemDisabled(2), false);
+assertEq(type(ui.focusNext(rowMenuRoot)), "Menu");
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.hoverIndex, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 68));
+assertEq(rowMenu.selected, 2);
+assert(ui.pointerMove(rowMenuRoot, 20, 20));
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(menuRowCount, 0);
+assertEq(ui.activateFocused(rowMenuRoot), true);
+assertEq(menuRowCount, 1);
+assertEq(lastMenuRow, 2);
+assertEq(ui.adjustFocused(rowMenuRoot, -1), true);
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, 2);
+_ = rowMenu.withDisabledItem(2, true);
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.activate(), false);
+assert(ui.pointerDown(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(ui.pointerUp(rowMenuRoot, 20, 44), false);
+assertEq(menuRowCount, 1);
+_ = rowMenu.withDisabledItem(2, false);
+assertEq(rowMenu.select(2), true);
+assertEq(rowMenu.activate(), true);
+assertEq(menuRowCount, 2);
+assertEq(lastMenuRow, 2);
+_ = rowMenu.withDisabledItems([0, 1, 2]);
+assertEq(rowMenu.adjust(1), false);
+assertEq(rowMenu.selectFirst(), false);
+assertEq(rowMenu.selectLast(), false);
+
+// A Menu can carry separators, checked items and inline submenus. Separators
+// and submenu headers are not selectable; a child row activates the child menu.
+var advancedCount = 0;
+var lastAdvanced = -1;
+fn onAdvanced(index: int): void {
+  advancedCount = advancedCount + 1;
+  lastAdvanced = index;
+}
+var hierarchyCount = 0;
+var lastHierarchy = -1;
+fn onHierarchy(index: int): void {
+  hierarchyCount = hierarchyCount + 1;
+  lastHierarchy = index;
+}
+let advanced = ui.Menu(["Small", "Large"], onAdvanced)
+  .withCheckedItem(0, true);
+let hierarchy = ui.Menu(["New", "Open", "Divider", "Advanced", "Quit"],
+                        onHierarchy)
+  .withSeparator(2, true)
+  .withSubmenu(3, advanced)
+  .withCheckedItem(0, true)
+  .withCheckedItem(4, false);
+let hierarchyRoot = ui.Window("Hierarchy", 220, 220, hierarchy);
+ui.layout(hierarchyRoot, 220, 220);
+assertEq(hierarchy.isSeparator(2), true);
+assertEq(hierarchy.hasSubmenu(3), true);
+assert(hierarchy.submenuAt(3) != nil);
+_ = hierarchy.withSubmenu(2, advanced);
+assertEq(hierarchy.hasSubmenu(2), false);
+_ = hierarchy.withSubmenu(0, hierarchy);
+assertEq(hierarchy.hasSubmenu(0), false);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.isItemCheckable(4), true);
+assertEq(hierarchy.isItemChecked(4), false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+let hierarchyCommands = ui.commands(hierarchy);
+assertEq(len(hierarchyCommands), 12);
+assertEq(findText(hierarchyCommands, "[x]").x, 8);
+assertEq(findText(hierarchyCommands, "New").x, 32);
+assertEq(findText(hierarchyCommands, "Advanced").x, 8);
+assertEq(findText(hierarchyCommands, ">").x, 200);
+assertEq(findText(hierarchyCommands, "Small").x, 44);
+assertEq(findText(hierarchyCommands, "[ ]").x, 8);
+assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
+assertEq(findColor(hierarchyCommands, hierarchy.selectedBackground), nil);
+
+assertEq(type(ui.focusNext(hierarchyRoot)), "Menu");
+assertEq(hierarchy.selected, -1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 0);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 6);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), false);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(hierarchy.selectFirst(), true);
+assertEq(hierarchy.selected, 0);
+assertEq(hierarchy.selectLast(), true);
+assertEq(hierarchy.selected, 6);
+assertEq(hierarchy.select(2), false);
+assertEq(hierarchy.select(3), false);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+
+assertEq(hierarchy.setHover(20, 68), true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.hoverIndex, -1);
+assertEq(hierarchy.setHover(20, 92), false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.setHover(20, 116), true);
+assertEq(hierarchy.selected, 4);
+assertEq(hierarchy.setHover(20, 20), true);
+assertEq(hierarchy.selected, 0);
+
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchyCount, 1);
+assertEq(lastHierarchy, 0);
+assertEq(hierarchy.isItemChecked(0), false);
+_ = hierarchy.withCheckedItem(0, true);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.select(4), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 1);
+assertEq(lastAdvanced, 0);
+assertEq(advanced.isItemChecked(0), false);
+assertEq(hierarchyCount, 1);
+assertEq(hierarchy.select(5), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 2);
+assertEq(lastAdvanced, 1);
+assertEq(hierarchy.select(6), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchy.isItemChecked(4), true);
+assertEq(hierarchyCount, 2);
+assertEq(lastHierarchy, 4);
+
+hierarchy.selected = 2;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = 3;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = -1;
+
+_ = hierarchy.withDisabledItem(3, true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.isItemDisabled(3), true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+_ = hierarchy.withDisabledItem(3, false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = advanced.withDisabled(true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+_ = advanced.withDisabled(false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = hierarchy.withSeparators([1]);
+assertEq(hierarchy.isSeparator(1), true);
+assertEq(hierarchy.selected, -1);
+_ = hierarchy.withSeparator(1, false);
+assertEq(hierarchy.isSeparator(1), false);
+_ = hierarchy.withCheckedItems([1, 4]);
+assertEq(hierarchy.isItemChecked(1), true);
+assertEq(hierarchy.isItemChecked(4), true);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so
