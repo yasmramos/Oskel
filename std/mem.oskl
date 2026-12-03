@@ -30,6 +30,7 @@ import std.bytes;
 // `buffer`, `free` or `loadByte` would otherwise shadow the builtin inside the
 // module, because builtins and globals share one namespace.
 let _buffer = buffer;
+let _bufferPtrAt = bufferPtrAt;
 let _free = free;
 let _loadByte = loadByte;
 let _storeByte = storeByte;
@@ -406,6 +407,14 @@ class Span implements ByteView {
     return self._owner;
   }
 
+  // A borrowed `ptr` to the first byte of this view. It is only meaningful
+  // while the owner is open; passing it to C that writes past `length()` is
+  // the caller's responsibility. This is the explicit unsafe boundary.
+  fn ptr(): ptr {
+    self._checkRange(0, 1);
+    return _bufferPtrAt(self._owner._handle, self._start);
+  }
+
   // A sub-view, relative to this view. `end` is exclusive.
   fn slice(start: int, end: int): Span {
     self._owner._checkOpen();
@@ -762,6 +771,14 @@ class Buffer implements ByteView {
   fn ptr(): ptr {
     self._checkOpen();
     return self._handle;
+  }
+
+  // A borrowed `ptr` to byte `index`, for a C call that writes a subrange in
+  // place. The range is checked here; the caller owns the C-side bounds. This
+  // is the explicit unsafe boundary.
+  fn ptrAt(index: int): ptr {
+    self._checkRange(index, 1);
+    return _bufferPtrAt(self._handle, index);
   }
 
   // A borrowed view over `[start, end)`. No copy.

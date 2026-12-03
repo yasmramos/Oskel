@@ -397,6 +397,7 @@ struct AotRuntimeHandles {
   CodeGen::Label cstrBuiltin;      // AotValue oskel_builtin_cstr(...)
   CodeGen::Label cstrAtBuiltin;    // AotValue oskel_builtin_cstr_at(...)
   CodeGen::Label bufferBuiltin;    // AotValue oskel_builtin_buffer(...)
+  CodeGen::Label bufferPtrAtBuiltin;  // AotValue oskel_builtin_buffer_ptr_at(...)
   CodeGen::Label byteLenBuiltin;   // AotValue oskel_builtin_byte_len(...)
   CodeGen::Label loadByteBuiltin;  // AotValue oskel_builtin_load_byte(...)
   CodeGen::Label storeByteBuiltin; // AotValue oskel_builtin_store_byte(...)

@@ -17,7 +17,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
-| Safe memory (`std.mem`, PHASE 14.1/14.2) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer` and `f32`/`f64` accessors over the opaque pointer handle | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
+| Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
@@ -522,6 +522,7 @@ these builtins:
 | `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. |
 | `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
+| `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer, for C that writes a subrange in place. The handle owns nothing; `free` on it only retires the handle. |
 | `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
 | `storeByte(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). |
@@ -3172,6 +3173,7 @@ are never a machine address the program can dereference.
 | `cstr(p)` | Reads a `cstring`/buffer back as a string (a `cstring` stops at the first NUL). |
 | `cstrAt(p, offset)` | Reads the C string pointer stored at `offset` inside a handle. |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
+| `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer; the handle owns nothing. |
 | `byteLen(p)` | Bytes the handle owns. |
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
 | `storeByte(p, i, b)` | Writes a byte into a buffer. |
@@ -3193,6 +3195,7 @@ new runtime type:
 | --- | --- |
 | `Buffer(n)` | Owns `n` zero-initialised bytes; `close()` releases them. |
 | `Buffer.length()` / `isClosed()` / `ptr()` | Size, state and the FFI handle. |
+| `Buffer.ptrAt(i)` / `Span.ptr()` | A borrowed `ptr` to byte `i` / the view's first byte, for C that writes in place. The range is checked; the handle owns nothing. |
 | `Buffer.at(i)` / `setAt(i, byte)` | One byte, bounds-checked. |
 | `Buffer.u8`, `u16LE`, `u16BE`, `u32LE`, `u32BE`, `u64LE`, `u64BE` | Unsigned reads. |
 | `Buffer.i8`, `i16LE`, `i16BE`, `i32LE`, `i32BE`, `i64LE`, `i64BE` | Signed reads. |
@@ -3214,8 +3217,16 @@ Every accessor names its endianness and checks the bounds. `Buffer` owns its
 storage; `Span` borrows it and becomes unusable when the owner closes; `close`
 is idempotent. There is no pointer arithmetic, no cast from an integer and no
 `Buffer.wrap(rawPtr)`: the VM cannot dereference an opaque token, and allowing
-it would break VM/AOT parity. To let C write, pass `b.ptr()` as an
-out-parameter; to read a C string, use `CString` or `fromCString`.
+it would break VM/AOT parity. To let C write the whole buffer, pass `b.ptr()`
+as an out-parameter; for a subrange, use `b.ptrAt(i)` or `s.ptr()`. To read a C
+string, use `CString` or `fromCString`.
+
+The one outbound escape is `Buffer.ptrAt(i)` / `Span.ptr()`. It returns a
+borrowed `ptr` to a byte inside storage the program already owns, which is what
+a C function such as `memset` needs to write a subrange in place. The range is
+checked before the pointer is handed out, but the handle owns nothing: `free`
+on it only retires that handle, and it must not be used after the buffer closes.
+This is the explicit unsafe boundary, not a general dereference operator.
 
 ```oskel
 import std.mem;
@@ -3247,9 +3258,9 @@ builtins: `f32` is stored as a binary32 bit pattern and returned as a `float`,
 over either a `Buffer` or a `Span`; they check the range before moving, so a
 failed read or write leaves `position` unchanged.
 
-The module is pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`,
-`cstr`, `byteLen`, `free` and the four bit-cast builtins, so it behaves
-identically on the VM, under `oskel build` and on WebAssembly.
+The module is pure Oskel over `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`,
+`cstring`, `cstr`, `byteLen`, `free` and the four bit-cast builtins, so it
+behaves identically on the VM, under `oskel build` and on WebAssembly.
 
 ### 12.8.2 `std.thread` — OS threads, mutexes and channels
 
