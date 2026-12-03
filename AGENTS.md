@@ -26,10 +26,15 @@ in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
 ### A pull request is not finished until it is mergeable
 
-Creating the PR is the middle of the task, not the end. Before reporting a PR as
-done, check all of the following, and fix what is not true rather than reporting
-it as a caveat:
+Creating the PR is the middle of the task, not the end. Check all of the
+following when you revisit the PR or when the user asks for its state, and fix
+what is not true rather than reporting it as a caveat:
 
+- **Never block on CI/CD.** After pushing, do not poll, sleep-loop, or keep the
+  session open waiting for workflows to finish. Report the PR URL and which
+  checks are still pending, then continue with the next task or hand off. CI is
+  asynchronous: a failure discovered later is fixed with a follow-up commit on
+  the same branch.
 - **`mergeable` is true and `mergeable_state` is `clean`.** Read it back from the
   API (`GET /repos/{owner}/{repo}/pulls/{n}`) — `gh pr view` and the tool that
   creates the PR both report the state as computed *before* the last push, and
