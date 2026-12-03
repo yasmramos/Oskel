@@ -1515,6 +1515,7 @@ class List extends Component implements Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   hoverIndex: int = -1;
+  disabledItems: map = {};
 
   fn init(items: array, selected: int, onSelect: function) {
     self.items = items;
@@ -1558,6 +1559,31 @@ class List extends Component implements Interactive {
     return self;
   }
 
+  fn withDisabledItem(index: int, disabled: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.disabledItems[str(index)] = disabled;
+    if (disabled && self.hoverIndex == index) {
+      self.hoverIndex = -1;
+    }
+    return self;
+  }
+
+  fn withDisabledItems(indexes: array) {
+    for index in indexes {
+      _ = self.withDisabledItem(index, true);
+    }
+    return self;
+  }
+
+  fn isItemDisabled(index: int): bool {
+    if (index < 0 || index >= len(self.items)) {
+      return false;
+    }
+    return self.disabledItems[str(index)] == true;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
             len(self.items) * self.rowHeight + self.padding * 2];
@@ -1573,7 +1599,8 @@ class List extends Component implements Interactive {
     var rowY = self.y + self.padding;
     var index = 0;
     for item in self.items {
-      if (!self.disabled) {
+      let itemDisabled = self.isItemDisabled(index);
+      if (!self.disabled && !itemDisabled) {
         if (index == self.selected) {
           _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
                 self.selectedBackground, "", 0);
@@ -1582,8 +1609,10 @@ class List extends Component implements Interactive {
                 self.hoverBackground, "", 0);
         }
       }
-      var textColor = self.disabled ? self.disabledColor : self.color;
-      if (!self.disabled && index == self.selected) {
+      var textColor = self.color;
+      if (self.disabled || itemDisabled) {
+        textColor = self.disabledColor;
+      } else if (index == self.selected) {
         textColor = self.selectedColor;
       }
       _push(out, "text", self.x + self.padding,
@@ -1611,7 +1640,10 @@ class List extends Component implements Interactive {
       }
       return changed;
     }
-    let index = self._rowAt(x, y);
+    var index = self._rowAt(x, y);
+    if (index >= 0 && self.isItemDisabled(index)) {
+      index = -1;
+    }
     var changed = false;
     if (self.hoverIndex != index) {
       self.hoverIndex = index;
@@ -1635,7 +1667,7 @@ class List extends Component implements Interactive {
     }
     var changed = false;
     let row = self._rowAt(x, y);
-    if (row < 0) {
+    if (row < 0 || self.isItemDisabled(row)) {
       if (self.pressed) {
         self.pressed = false;
         changed = true;
@@ -1652,31 +1684,64 @@ class List extends Component implements Interactive {
     return changed;
   }
 
+  fn _enabledFrom(start: int, delta: int): int {
+    var index = start + delta;
+    while (index >= 0 && index < len(self.items)) {
+      if (!self.isItemDisabled(index)) {
+        return index;
+      }
+      index = index + delta;
+    }
+    return -1;
+  }
+
   // Moves the selection by `delta` rows; the window loop maps the arrow keys to
   // this through `adjustFocused`.
   fn adjust(delta: int): bool {
     if (self.disabled || len(self.items) == 0 || delta == 0) {
       return false;
     }
-    var index = self.selected;
-    if (index < 0) {
+    var target = self.selected;
+    if (target < 0) {
       if (delta < 0) {
-        index = len(self.items) - 1;
+        target = len(self.items) - 1;
       } else {
-        index = 0;
+        target = 0;
       }
     } else {
-      index = index + delta;
+      target = target + delta;
+      if (target < 0) {
+        target = 0;
+      }
+      if (target >= len(self.items)) {
+        target = len(self.items) - 1;
+      }
+    }
+    let direction = delta < 0 ? -1 : 1;
+    var next = self._enabledFrom(target - direction, direction);
+    if (next < 0) {
+      next = self._enabledFrom(target, -direction);
+    }
+    if (next < 0) {
+      return false;
+    }
+    return self.select(next);
+  }
+
+  fn selectFirst(): bool {
+    let index = self._enabledFrom(-1, 1);
+    if (index < 0) {
+      return false;
     }
     return self.select(index);
   }
 
-  fn selectFirst(): bool {
-    return self.select(0);
-  }
-
   fn selectLast(): bool {
-    return self.select(len(self.items) - 1);
+    let index = self._enabledFrom(len(self.items), -1);
+    if (index < 0) {
+      return false;
+    }
+    return self.select(index);
   }
 
   // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
@@ -1704,6 +1769,9 @@ class List extends Component implements Interactive {
     }
     if (next >= len(self.items)) {
       next = len(self.items) - 1;
+    }
+    if (self.isItemDisabled(next)) {
+      return false;
     }
     if (next == self.selected) {
       return false;
@@ -1765,12 +1833,23 @@ class Menu extends List {
     return self;
   }
 
+  fn withDisabledItem(index: int, disabled: bool) {
+    super.withDisabledItem(index, disabled);
+    if (disabled && self.selected == index) {
+      self.selected = -1;
+    }
+    return self;
+  }
+
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       return super.setHover(x, y);
     }
     var changed = super.setHover(x, y);
-    let index = self._rowAt(x, y);
+    var index = self._rowAt(x, y);
+    if (index >= 0 && self.isItemDisabled(index)) {
+      index = -1;
+    }
     if (self.selected != index) {
       self.selected = index;
       changed = true;
@@ -1790,6 +1869,9 @@ class Menu extends List {
     if (next >= len(self.items)) {
       next = len(self.items) - 1;
     }
+    if (self.isItemDisabled(next)) {
+      return false;
+    }
     if (next == self.selected) {
       return false;
     }
@@ -1799,7 +1881,8 @@ class Menu extends List {
 
   fn activate(): bool {
     if (self.disabled || self.selected < 0 ||
-        self.selected >= len(self.items)) {
+        self.selected >= len(self.items) ||
+        self.isItemDisabled(self.selected)) {
       return false;
     }
     if (self.onSelect != nil) {
