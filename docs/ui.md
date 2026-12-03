@@ -197,8 +197,8 @@ the menu's measured height shrinks. A disabled parent hides its child rows, and
 keyboard and pointer navigation skip separators and headers.
 
 Right/Left also expand and collapse the header that owns the active row through
-`expandFocused`/`collapseFocused`; they fall back to moving the selection when
-there is no header to toggle.
+`expandFocused`/`collapseFocused`; when the active row is a plain item, Right
+opens the first header and Left falls back to moving the selection.
 
 `withPopup(true)` turns submenus into floating panels. The menu then keeps only
 its top-level rows; `openSubmenu(index)` opens the child beside the header,
