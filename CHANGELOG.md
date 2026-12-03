@@ -46,7 +46,10 @@ may change between minor versions.
   escape the content tree. Right/Left open, enter and close the popup; a click
   outside it, or Escape, closes it. Headers stay non-selectable: a click toggles
   an inline header, and `expandFocused`/`collapseFocused` handle the keyboard.
-  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+  A popup flips to the header's left when the right edge would overflow and the
+  left side fits, and shifts up at the bottom edge; a popup larger than the
+  window is clipped at the edge. `tests/native_build_ui.oskl` pins the VM/AOT
+  parity.
 
 - **Per-item disabled rows in `std.ui`.** `List` and `Menu` gain
   `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and

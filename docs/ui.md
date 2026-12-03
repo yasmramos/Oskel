@@ -372,10 +372,12 @@ build.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
-  `withPopup(true)` plus `Window.withOverlay` and have no automatic edge
-  flipping, so a popup that would cross the window edge is clipped. Rows can be
-  disabled individually with `withDisabledItem`/`withDisabledItems`, and a whole
-  `Menu` with `withDisabled(true)`.
+  `withPopup(true)` plus `Window.withOverlay`; a popup opens to the right of its
+  header, flips to the left when the right edge would overflow and the left
+  side fits, and shifts up when the bottom edge would overflow. A popup wider
+  or taller than the window is clipped at the window edge. Rows can be disabled
+  individually with `withDisabledItem`/`withDisabledItems`, and a whole `Menu`
+  with `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores

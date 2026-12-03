@@ -73,8 +73,22 @@ class Component implements Widget {
   pressed: bool = false;
   focus: bool = false;
   disabled: bool = false;
+  viewX: int = 0;
+  viewY: int = 0;
+  viewW: int = 0;
+  viewH: int = 0;
 
   fn init() {}
+
+  // The rectangle a floating child must stay inside. Zero width or height
+  // means unbounded, which keeps a standalone widget layout unchanged.
+  fn withViewport(x: int, y: int, w: int, h: int) {
+    self.viewX = x;
+    self.viewY = y;
+    self.viewW = w;
+    self.viewH = h;
+    return self;
+  }
 
   fn withDisabled(enabled: bool) {
     self.disabled = enabled;
@@ -181,6 +195,7 @@ class Window extends Component {
     self.child.place(x, y, self.width, self.height, measure);
     if (self.overlay != nil) {
       let size = self.overlay.measure(self.width, measure);
+      _ = self.overlay.withViewport(x, y, self.width, self.height);
       self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
                          measure);
     }
@@ -2293,7 +2308,33 @@ class Menu extends List {
     let row = self._rowForItem(self.openIndex);
     let rowIndex = row >= 0 ? row : self.openIndex;
     let rowY = self.y + self.padding + rowIndex * self.rowHeight;
-    child.place(self.x + self.w, rowY, size[0], size[1], measure);
+    var popupX = self.x + self.w;
+    var popupY = rowY;
+    if (self.viewW > 0) {
+      let right = self.viewX + self.viewW;
+      if (popupX + size[0] > right) {
+        let flippedX = self.x - size[0];
+        if (flippedX >= self.viewX) {
+          popupX = flippedX;
+        } else {
+          popupX = right - size[0];
+        }
+      }
+      if (popupX < self.viewX) {
+        popupX = self.viewX;
+      }
+    }
+    if (self.viewH > 0) {
+      let bottom = self.viewY + self.viewH;
+      if (popupY + size[1] > bottom) {
+        popupY = bottom - size[1];
+      }
+      if (popupY < self.viewY) {
+        popupY = self.viewY;
+      }
+    }
+    _ = child.withViewport(self.viewX, self.viewY, self.viewW, self.viewH);
+    child.place(popupX, popupY, size[0], size[1], measure);
   }
 
   fn collect(out: array) {
