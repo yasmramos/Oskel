@@ -106,6 +106,9 @@ struct LoweredChunk {
   std::vector<ExportedSymbol> exports;
   // The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
   std::vector<FunctionUnwind> functions;
+  // Writable state the code reaches with `CodeGen::leaRipData`. Empty unless
+  // the program has to keep something between calls from outside.
+  std::vector<std::uint8_t> data;
 };
 
 // Where the source of a lowered program came from, so a runtime error can name

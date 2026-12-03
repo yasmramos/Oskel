@@ -241,13 +241,14 @@ int main() {
   check(read64(obj, 24) == 0, "e_entry is 0 (the linker picks it)");
   check(read64(obj, 32) == 0, "e_phoff is 0 (an object has no program headers)");
   check(read16(obj, 56) == 0, "e_phnum is 0");
-  check(read16(obj, 60) == 7, "e_shnum is 7");
+  check(read16(obj, 60) == 8, "e_shnum is 8 (the empty .data included)");
 
   // --- Section table ---
   check(findSection(obj, ".text") != 0, ".text section exists");
   check(findSection(obj, ".rela.text") != 0, ".rela.text section exists");
   check(findSection(obj, ".symtab") != 0, ".symtab section exists");
   check(findSection(obj, ".strtab") != 0, ".strtab section exists");
+  check(findSection(obj, ".data") != 0, ".data section exists");
 
   const std::uint16_t relaIndex = findSection(obj, ".rela.text");
   const std::uint64_t relaOff =
@@ -263,20 +264,25 @@ int main() {
   check(read64(obj, relaOff + 16) == static_cast<std::uint64_t>(-4),
         "relocation addend is -4 (PC-relative)");
 
-  // --- Symbol table: null, the .text section symbol, main, write ---
+  // --- Symbol table: null, the .text section symbol, the .data section
+  // symbol, main, write ---
   const std::uint16_t symIndex = findSection(obj, ".symtab");
   const std::uint64_t symOff =
       read64(obj, read64(obj, 40) + static_cast<std::uint64_t>(symIndex) * 64 + 24);
   const std::uint64_t symSize =
       read64(obj, read64(obj, 40) + static_cast<std::uint64_t>(symIndex) * 64 + 32);
-  check(symSize == 4 * 24, ".symtab holds four entries (null, .text, main, write)");
-  // Entry 2 is `main`: global function, defined in section 1, value 0.
-  check(read16(obj, symOff + 2 * 24 + 6) == 1, "main is defined in section 1 (.text)");
-  check(read64(obj, symOff + 2 * 24 + 8) == 0, "main has value 0");
-  check((obj[symOff + 2 * 24 + 4] >> 4) == 1, "main is a global symbol");
-  // Entry 3 is `write`: global function, undefined.
-  check(read16(obj, symOff + 3 * 24 + 6) == 0, "write is undefined (SHN_UNDEF)");
-  check((obj[symOff + 3 * 24 + 4] >> 4) == 1, "write is a global symbol");
+  check(symSize == 5 * 24, ".symtab holds five entries (null, .text, .data, main, write)");
+  // Entry 2 is the `.data` section symbol a writable reference names.
+  check(read16(obj, symOff + 2 * 24 + 6) == 4, "the .data symbol is section 4");
+  check((obj[symOff + 2 * 24 + 4] & 0x0F) == 3, "the .data symbol is STT_SECTION");
+  check((obj[symOff + 2 * 24 + 4] >> 4) == 0, "the .data symbol is local");
+  // Entry 3 is `main`: global function, defined in section 1, value 0.
+  check(read16(obj, symOff + 3 * 24 + 6) == 1, "main is defined in section 1 (.text)");
+  check(read64(obj, symOff + 3 * 24 + 8) == 0, "main has value 0");
+  check((obj[symOff + 3 * 24 + 4] >> 4) == 1, "main is a global symbol");
+  // Entry 4 is `write`: global function, undefined.
+  check(read16(obj, symOff + 4 * 24 + 6) == 0, "write is undefined (SHN_UNDEF)");
+  check((obj[symOff + 4 * 24 + 4] >> 4) == 1, "write is a global symbol");
 
   testMachO();
   testMachOCompactUnwind();

@@ -107,7 +107,9 @@ The tag push triggers `.github/workflows/artifacts.yml`, which:
    extension;
 3. creates the GitHub Release with `--generate-notes` and a `SHA256SUMS` file.
 
-Branch pushes and pull requests stop at the artifacts; only a tag publishes.
+Only a tag publishes. The workflow does not run on a pull request or a branch
+push: it also runs nightly at 02:00 UTC and on a manual `workflow_dispatch`,
+and those two stop at the artifacts.
 
 Do **not** create the release in the GitHub UI first. The workflow creates it
 from the tag, and it now reuses an existing release instead of failing, but a

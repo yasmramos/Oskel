@@ -73,6 +73,11 @@ struct ExternalRef {
   std::string symbol;       // the undefined symbol's name (e.g. "write")
   bool call = false;        // x86-64: true -> PLT32/BRANCH, false -> PC32/SIGNED
   RelocKind kind = RelocKind::PcRel32;  // arm64: the AArch64 relocation shape
+  // A reference to this object's own writable data instead of an undefined
+  // symbol: the relocation names the `.data` section and `addend` is the byte
+  // offset inside it. `symbol` is unused then.
+  bool sectionRelative = false;
+  std::int64_t addend = 0;
 };
 
 // A symbol the object defines and exports, resolved at `finalize()` (PHASE
@@ -166,6 +171,10 @@ class CodeGen {
   // address constant data emitted inline (error messages): unlike `leaRip`
   // the distance is not known when the instruction is emitted.
   void leaRipLabel(X64Reg dst, Label label);
+  // `lea dst, [rip + .data + offset]`: the address of writable state the
+  // object carries in `.data`. The relocation is a PC-relative reference to
+  // the section, so the linker can place the block anywhere.
+  void leaRipData(X64Reg dst, std::int64_t offset);
   // `lea dst, [base + disp]`: a full 64-bit address computed without touching
   // the flags or loading memory. Used to pass `&R[a]` (a register-file slot) to
   // a helper, e.g. the pointer to a call's argument window.
