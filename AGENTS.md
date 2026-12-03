@@ -1620,13 +1620,27 @@ corpus are clean.
   language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
-- The supported surface is straight-line and GPR-only: `mov` (register,
-  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+- The supported surface is GPR-only: `mov` (register, immediate,
+  `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
   sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
   `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register, an
-  indexed memory operand, a label/branch or an SSE register is a clear build
-  error (exit 65) with the instruction's line and column.
+  `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
+  `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family with the Intel
+  aliases. A 32-bit sub-register, an indexed memory operand or an SSE register
+  is a clear build error (exit 65) with the instruction's line and column.
+- Labels and branches (PHASE 16.1) are part of that surface: `@name:` defines
+  a target, `jmp`/`jcc` take one as their only operand, and every label is
+  bound to a `CodeGen::Label` before the first instruction is emitted, so a
+  forward jump resolves and an unused label emits nothing. An unknown label, a
+  duplicate definition and a label in a data position are exit-65 errors that
+  name the label. The condition-code table lives in `conditionCode`; a new
+  spelling belongs there, not in `emitInstruction`.
+- `test` exists because a poll loop needs a flag-only bit probe: `and al, 0x20`
+  destroys the byte under test. `CodeGen::testReg` tests a register against
+  itself and so only answers "is the whole value zero", which is why the
+  two-register form is the separate `testRegReg`. A fixture with
+  `test rdi, rsi` where both values are non-zero passes under either, so a
+  body that pins it must AND to zero on one of its cases.
 - The AOT backend emits each body through the ordinary scalar `extern "C"`
   thunk, with `AotExternThunk::target` bound to a local label instead of an
   external symbol. `native_asm::emitAsmFunction` writes the prologue
@@ -1634,14 +1648,24 @@ corpus are clean.
   aligned), the body and the epilogue. A body must not `ret` or `leave` (the
   compiler emits the epilogue) and must not write `rbp`/`rsp`; the assembler
   rejects all three.
+- A body names its arguments with the System V registers on every target, so
+  the prologue takes the `Abi` and, on Microsoft x64, moves `rcx`/`rdx`/`r8`/`r9`
+  into `rdi`/`rsi`/`rdx`/`rcx` before the body runs. Without it a body read
+  whatever the thunk left in `rdi` — `build_asm` is Linux-only, so no body had
+  ever executed on Windows and the gap survived. The move order reads each
+  source before it is overwritten (`rdi`/`rsi` first, then `rdx`/`rcx`), which
+  only a body with three or four parameters pins. A fifth argument is at
+  `[rbp+16]` on System V and `[rbp+48]` on Microsoft x64, after the 32-byte
+  shadow space; no fixture uses five yet.
 - The VM seeds a native trap for every declaration in the proto tree, so a call
   reports `asm function '<name>' requires a native build` and exit 70; an
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 5: version 4 added the proto parameter/return types and
-  version 5 the resolved callback parameter shapes; version 3 carries the
-  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
+- `.oskc` is version 7: version 7 added the asm label definitions and the
+  label operand kind, version 6 the channel/thread runtime tables, version 5
+  the resolved callback parameter shapes, version 4 the proto
+  parameter/return types, version 3 the bodies and version 2 `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1649,8 +1673,13 @@ corpus are clean.
   a golden output and asserts the ELF is static; it deliberately does **not**
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
-  `native_build_asm` and `asm_bad_mnemonic`; `asm_parse.oskl` and
-  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
+  `asm_frame*`, `asm_high_byte`, `asm_mem_base32` and the three
+  `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay in it
+  because they only declare asm functions. `native_build_asm_branches` is the
+  only body that runs on Windows (the macOS runners are arm64 and cannot
+  execute an x86-64 image), and it runs through `asm_case.cmake` and through
+  `asm_oskc_roundtrip.cmake` so a label survives the image.
   `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
   `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
   end.
