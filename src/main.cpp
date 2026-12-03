@@ -69,7 +69,8 @@ const char* kUsage =
     "\n"
     "`oskelc <file.oskl> -o <out>` is the compiler without the interpreter.\n"
     "`oskelld <object.o>... [-o <out>]` links objects and ar archives;\n"
-    "`oskelld -r <object.o>...` combines them into a new relocatable object.\n";
+    "`oskelld -r <object.o>...` combines them into a new relocatable object;\n"
+    "`oskelld --emit-archive <object.o>...` packs them into a library.\n";
 
 // Runs a compiled chunk on the VM. Shared by the source path and by
 // `oskel app.oskc`, so a chunk behaves the same however it was produced.
