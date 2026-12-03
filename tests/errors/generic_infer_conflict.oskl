@@ -1,0 +1,4 @@
+// expect-exit: 65
+// Two arguments bind the same type parameter to different types.
+fn same<T>(a: T, b: T): T { return a; }
+let x = same(1, "one");

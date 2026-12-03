@@ -12,6 +12,7 @@ The language surface this reference documents is implemented on the development 
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
+| Generic functions and structs (post-1.0, type erasure) | ✅ explicit and inferred type arguments, substituted signature checks | ✅ erased before lowering; no new opcode |
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
@@ -31,6 +32,7 @@ The language surface this reference documents is implemented on the development 
 4. [Variables and scope](#4-variables-and-scope)
    - [4.6 Type annotations](#46-type-annotations)
    - [4.7 `struct`](#47-struct)
+   - [4.7.1 Generics](#471-generics)
    - [4.8 `class`](#48-class)
    - [4.8.1 `extends` and `super`](#481-extends-and-super)
    - [4.8.2 `interface` and `trait`](#482-interface-and-trait)
@@ -983,6 +985,91 @@ a plain map (it cannot write `Point { ... }` unless it declares its own
 therefore exports **constructor functions** rather than the type name:
 `std.datetime` (§12.10) declares `struct Date`/`struct DateTime` and exports
 `date`/`datetime`, which return the maps.
+
+### 4.7.1 Generics
+
+A `fn` or `struct` may declare **type parameters** after its name. They are
+compile-time names the body may use as annotations, and every call or literal
+substitutes them. This is **type erasure**, not monomorphization: a generic
+function is compiled once, a generic struct value is still a plain map, and no
+opcode, VM path or AOT path is specialized per instantiation.
+
+```oskel
+fn identity<T>(x: T): T {
+  return x;
+}
+
+struct Box<T> {
+  value: T;
+}
+
+let a = identity(1);                 // T inferred as int
+let b: string = identity("text");    // T inferred as string
+let c = identity<int>(2);            // explicit type argument
+let box = Box { value: 7 };          // Box<int>, inferred from the field
+let typed: Box<string> = Box<string> { value: "seven" };
+```
+
+A **generic function** infers each type argument from the annotated parameter
+it appears in. If a type parameter does not appear in any parameter, write it
+explicitly:
+
+```oskel
+fn empty<T>(): T? {
+  return nil;
+}
+
+let n: int? = empty<int>();
+```
+
+A **generic struct** infers its arguments from its typed fields when the
+literal omits them. Every type parameter must be inferable, or the literal must
+write the arguments:
+
+```oskel
+struct Pair<A, B> { first: A; second: B; }
+
+let p = Pair { first: 1, second: "one" };       // Pair<int, string>
+let q = Pair<int, string> { first: 2, second: "two" };
+```
+
+The substituted types flow through expressions. `Box { value: 1 }.value` is an
+`int`, and a generic function that returns `Box<T>` gives its caller a
+`Box<int>` when called with an `int`:
+
+```oskel
+fn boxOf<T>(value: T): Box<T> {
+  return Box<T> { value: value };
+}
+
+let boxed = boxOf(3);
+let n: int = boxed.value;   // checked as int
+```
+
+The usual annotation rules apply to the substituted signature. A call with
+conflicting inference, a missing inference, the wrong number of type
+arguments, or an argument that does not fit the substituted parameter is a
+compile error:
+
+```oskel
+fn same<T>(a: T, b: T): T { return a; }
+
+let ok = same(1, 2);
+let bad = same(1, "one");        // error: the arguments disagree
+let alsoBad = identity<int>("x"); // error: cannot assign 'string' to 'int'
+```
+
+A type parameter is a type name only inside its declaration. It has no bounds,
+and the body is compiled once against the parameter names, not once per
+instantiation: an operation on a `T` is not re-checked for every call, so it
+still relies on the dynamic run-time check. The runtime value remains dynamic,
+so a generic container can still hold any value if its annotation says `any`.
+
+Current limits: generic **classes** are not supported, a generic type may not
+appear as a member of a union (write a non-generic wrapper or use `any`), and
+generic declarations are not exported by `import` (export constructor
+functions, like a struct). The AOT backend needs no special case: the
+annotations are erased before lowering.
 
 ### 4.8 `class`
 

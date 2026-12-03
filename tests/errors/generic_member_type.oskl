@@ -1,0 +1,5 @@
+// expect-exit: 65
+// The instantiated field type flows into a later member access.
+struct Box<T> { value: T; }
+let b: Box<int> = Box<int> { value: 1 };
+let s: string = b.value;

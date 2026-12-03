@@ -1,0 +1,4 @@
+// expect-exit: 65
+// A generic struct literal takes exactly as many type arguments as it declares.
+struct Box<T> { value: T; }
+let b = Box<int, string> { value: 1 };
