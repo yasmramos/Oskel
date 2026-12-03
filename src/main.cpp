@@ -312,6 +312,7 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
       installModuleProbes(parser, fileScanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
+      parser.seedGenericStructArities(compiler.genericStructArities());
       parser.seedClassNames(compiler.classNames());
       parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
@@ -427,6 +428,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
         installModuleProbes(expressionParser, scanners);
         expressionParser.seedInterfaces(replInterfaces);
         expressionParser.seedStructNames(compiler.structNames());
+        expressionParser.seedGenericStructArities(compiler.genericStructArities());
         expressionParser.seedClassNames(compiler.classNames());
         expressionParser.seedClassInfos(compiler.classInfos());
         expressionParser.seedEnumNames(compiler.enumNames());
@@ -453,6 +455,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
       installModuleProbes(parser, scanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
+      parser.seedGenericStructArities(compiler.genericStructArities());
       parser.seedClassNames(compiler.classNames());
       parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
@@ -470,6 +473,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
           installModuleProbes(parser, scanners);
           parser.seedInterfaces(replInterfaces);
           parser.seedStructNames(compiler.structNames());
+          parser.seedGenericStructArities(compiler.genericStructArities());
           parser.seedClassNames(compiler.classNames());
           parser.seedClassInfos(compiler.classInfos());
           parser.seedEnumNames(compiler.enumNames());

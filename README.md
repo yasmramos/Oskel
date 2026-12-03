@@ -24,6 +24,7 @@ for language in languages {
 - First-class functions, recursion, `=>` lambdas (`x => x * 2`) and variadic `rest...` parameters.
 - Optional types and nullability: annotations (`let x: int = 5`), local inference, nullable `T?`, unions (`T | E`) and the null-safe expressions `?.`, `??` and `!!`.
 - `struct` declarations (data only, no methods) checked against their literal at compile time.
+- Generic functions and structs (post-1.0, type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
@@ -476,7 +477,8 @@ needs the bundled SDL3 and Skia libraries.
 
 - Arithmetic, comparisons, logical and bitwise operators, control flow
   (`if`/`while`/`for`/`for-in`/`switch`), functions, closures, `defer`,
-  `struct`, `class`, `interface`/`trait`, `enum`, `async fn`/`await`
+  `struct`, generic functions and structs, `class`, `interface`/`trait`, `enum`,
+  `async fn`/`await`
   (`spawn`/`yield` scheduler, real suspension at `await`/`yield`), ranges,
   slicing and string interpolation.
 - Arrays and maps (literals, indexing, `in`, `for-in`, printing, and `+` to

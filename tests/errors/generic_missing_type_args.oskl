@@ -1,0 +1,4 @@
+// expect-exit: 65
+// A generic struct used in an annotation must write its type arguments.
+struct Box<T> { value: T; }
+let b: Box = Box { value: 1 };

@@ -1,0 +1,4 @@
+// expect-exit: 65
+// Only a generic function accepts explicit type arguments.
+fn plain(x: int): int { return x; }
+let x = plain<int>(1);
