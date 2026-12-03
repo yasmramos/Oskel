@@ -560,6 +560,16 @@ if(OSKEL_SKIA_FOUND)
     "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia")
   if(OSKEL_SKIA_TARGET)
     target_link_libraries(skia_shim PRIVATE "${OSKEL_SKIA_TARGET}")
+    # A vcpkg prefix keeps every dependency's headers beside `skia/`, and the
+    # Skia port's usage requirements name only its own tree. The facade's Linux
+    # font-manager port header (`include/ports/SkFontMgr_fontconfig.h`) includes
+    # `<fontconfig/fontconfig.h>`, which the fontconfig port installs at the
+    # prefix root -- without this the shim cannot compile on Linux.
+    foreach(_skia_prefix IN LISTS CMAKE_PREFIX_PATH)
+      if(EXISTS "${_skia_prefix}/include")
+        target_include_directories(skia_shim PRIVATE "${_skia_prefix}/include")
+      endif()
+    endforeach()
   else()
     target_include_directories(skia_shim PRIVATE "${OSKEL_SKIA_DIR}")
     if(WIN32)
