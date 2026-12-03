@@ -1501,6 +1501,27 @@ assertEq(ui.pointerDown(popupRoot, 250, 150), true);
 assertEq(popupMenu.openIndex, -1);
 _ = ui.pointerUp(popupRoot, 250, 150);
 
+// A separator before the header shifts the flattened row, so the popup must
+// follow the header row rather than the item index.
+let offsetChild = ui.Menu(["One", "Two"], (index: any) => nil);
+let offsetMenu = ui.Menu(["Divider", "More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSeparator(0, true)
+  .withSubmenu(1, offsetChild);
+let offsetRoot = ui.Window("OffsetPopup", 300, 200, ui.Button("B", () => nil))
+  .withOverlay(offsetMenu, 10, 10);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetMenu.openSubmenu(1), true);
+assertEq(offsetMenu.selected, 1);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetChild.x, 170);
+assertEq(offsetChild.y, 42);
+assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
+assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, true);
+assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, false);
+
 // Nested inline headers collapse and expand at the level that owns them, and
 // popup submenus can open another popup beside themselves.
 let nestedInlineChild = ui.Menu(["Deep A", "Deep B"], (index: any) => nil);
