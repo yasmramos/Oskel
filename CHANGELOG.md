@@ -19,6 +19,13 @@ may change between minor versions.
   pins the VM/AOT parity and `tests/cxxbind/skia_ui_test.oskl` checks the
   selected-row pixels.
 
+- **Vertical `Slider` in `std.ui`.** `withVertical(true)` turns a slider
+  vertical: it fills upward from the bottom, maps a click or drag to the
+  pointer's y, swaps its preferred dimensions to 24 × 160, and makes Up
+  increase while Down decreases. The default stays horizontal.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
+
 ### Fixed
 
 - **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`

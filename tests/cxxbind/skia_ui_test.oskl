@@ -139,6 +139,21 @@ _ = ui.pointerUp(sliderRoot, 60, 12);
 sliderCanvas.close();
 sliderSurface.close();
 
+// A vertical slider fills from the bottom and places the thumb at the value.
+let vslider = ui.Slider(0, 100, 50, (value: any) => nil).withVertical(true);
+let vsliderRoot = ui.Window("Vertical slider", 24, 160, vslider);
+ui.layout(vsliderRoot, 24, 160);
+let vsliderSurface = skia.Surfaces.raster(24, 160);
+let vsliderCanvas = vsliderSurface.getCanvas();
+skia_ui.render(ui.commands(vsliderRoot), vsliderCanvas);
+let vsliderImage = vsliderSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(vsliderImage, 11, 20), 0xFFE5E7EB);
+assertEq(skia.imagePixel(vsliderImage, 11, 140), 0xFF2563EB);
+assertEq(skia.imagePixel(vsliderImage, 11, 80), 0xFFFFFFFF);
+vsliderImage.close();
+vsliderCanvas.close();
+vsliderSurface.close();
+
 // A List paints each row and gives the selected row its own background; a
 // click moves the selection to the row under the pointer.
 let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index: any) => nil);

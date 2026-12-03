@@ -853,6 +853,63 @@ assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
 assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
 assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
 
+// A vertical slider maps the pointer to y, fills upward from the bottom and
+// swaps its preferred dimensions; Up increases and Down decreases.
+var verticalCount = 0;
+var lastVertical = 0;
+fn onVertical(value: int): void {
+  verticalCount = verticalCount + 1;
+  lastVertical = value;
+}
+let vertical = ui.Slider(0, 100, 50, onVertical).withVertical(true);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         24);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         160);
+let verticalRoot = ui.Window("Vertical slider", 24, 160, vertical);
+ui.layout(verticalRoot, 24, 160);
+let verticalCommands = ui.commands(vertical);
+assertEq(len(verticalCommands), 3);
+assertEq(verticalCommands[0].kind, "rect");
+assertEq(verticalCommands[0].x, 9);
+assertEq(verticalCommands[0].y, 8);
+assertEq(verticalCommands[0].w, 6);
+assertEq(verticalCommands[0].h, 144);
+assertEq(verticalCommands[1].x, 9);
+assertEq(verticalCommands[1].y, 80);
+assertEq(verticalCommands[1].w, 6);
+assertEq(verticalCommands[1].h, 72);
+assertEq(verticalCommands[2].x, 4);
+assertEq(verticalCommands[2].y, 72);
+assertEq(verticalCommands[2].w, 16);
+assertEq(verticalCommands[2].h, 16);
+assertEq(type(ui.hitTest(verticalRoot, 11, 80)), "Slider");
+
+assertEq(type(ui.focusNext(verticalRoot)), "Slider");
+assert(ui.pointerDown(verticalRoot, 11, 8));
+assertEq(vertical.value, 100);
+assertEq(verticalCount, 1);
+assertEq(lastVertical, 100);
+assert(ui.pointerDrag(verticalRoot, 11, 80));
+assertEq(vertical.value, 50);
+assertEq(verticalCount, 2);
+assert(ui.pointerDrag(verticalRoot, 11, 152));
+assertEq(vertical.value, 0);
+assertEq(verticalCount, 3);
+assertEq(ui.pointerUp(verticalRoot, 11, 152), false);
+assert(!vertical.pressed);
+assert(!vertical.dragging);
+assertEq(ui.adjustFocused(verticalRoot, -1), true);
+assertEq(vertical.value, 1);
+assertEq(ui.adjustFocused(verticalRoot, 1), true);
+assertEq(vertical.value, 0);
+assertEq(ui.adjustFocused(verticalRoot, 1), false);
+_ = vertical.withVertical(false);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         160);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         24);
+
 // A List selects a row with a click or the arrow keys and reports the index.
 var pickCount = 0;
 var lastPick = -1;

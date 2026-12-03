@@ -146,7 +146,7 @@ they are not part of the public API and are not documented for users.
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
-| `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
+| `Slider(min, max, value, onChange)` | integer slider, horizontal by default; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withVertical(true)` makes it vertical, fills upward from the bottom and swaps its preferred dimensions (24 × 160 by default); Up increases and Down decreases. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
 | `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. Put it inside a `Scroll` when the rows overflow |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
@@ -377,8 +377,8 @@ build.
   `withScrollbar(false)` hides both bars. PageUp/PageDown page the enclosing
   `Scroll` vertically when a descendant has focus, while a focused `List`,
   `Table`, `Menu` or `Input` pages its own selection first.
-  `Slider` is horizontal and integer-only;
-  a vertical slider, floating-point values and tick marks are not implemented.
+  `Slider` is integer-only; `withVertical(true)` makes it vertical, while
+  floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
   A row can be disabled with `withDisabledItem(index, true)` or a set with
@@ -403,8 +403,8 @@ build.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
   `onClick`, `hover`, `pressed`, `focus` and `disabled`; a `Checkbox` stores
   `checked`, `onChange`, `hover`, `pressed`, `focus` and `disabled`; a `Slider`
-  stores `min`, `max`, `value`, `step`, `onChange`, `dragging`, `hover`,
-  `pressed`, `focus` and `disabled`; a `List` stores `items`, `selected`,
+  stores `min`, `max`, `value`, `step`, `vertical`, `onChange`, `dragging`,
+  `hover`, `pressed`, `focus` and `disabled`; a `List` stores `items`, `selected`,
   `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `disabledItems`, `hover`,
   `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
   `selected` as the active row, but only `activate` calls `onSelect`; it also
