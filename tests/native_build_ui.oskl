@@ -910,6 +910,66 @@ assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
 assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
          24);
 
+// Tick marks sit on the track every `tickStep` values in both orientations;
+// the maximum is always marked even when the step does not land on it.
+var tickCount = 0;
+fn onTick(value: int): void {
+  tickCount = tickCount + 1;
+}
+let ticked = ui.Slider(0, 100, 50, onTick).withStep(10).withTicks(25);
+let tickedRoot = ui.Window("Ticks", 200, 24, ticked);
+ui.layout(tickedRoot, 200, 24);
+let tickCommands = ui.commands(ticked);
+assertEq(len(tickCommands), 8);
+assertEq(tickCommands[2].kind, "rect");
+assertEq(tickCommands[2].x, 7);
+assertEq(tickCommands[2].y, 7);
+assertEq(tickCommands[2].w, 2);
+assertEq(tickCommands[2].h, 10);
+assertEq(tickCommands[3].x, 53);
+assertEq(tickCommands[4].x, 99);
+assertEq(tickCommands[5].x, 145);
+assertEq(tickCommands[6].x, 191);
+assertEq(tickCommands[7].x, 92);
+assertEq(tickCommands[7].y, 4);
+assertEq(tickCommands[2].color, 0xFF111827);
+_ = ticked.withTickColor(0xFFABCDEF);
+assertEq(ui.commands(ticked)[2].color, 0xFFABCDEF);
+_ = ticked.withTicks(0);
+assertEq(len(ui.commands(ticked)), 3);
+
+let uneven = ui.Slider(0, 10, 5, onTick).withTicks(4);
+let unevenRoot = ui.Window("Uneven ticks", 200, 24, uneven);
+ui.layout(unevenRoot, 200, 24);
+let unevenCommands = ui.commands(uneven);
+assertEq(len(unevenCommands), 7);
+assertEq(unevenCommands[3].x, 80);
+assertEq(unevenCommands[4].x, 154);
+assertEq(unevenCommands[5].x, 191);
+
+let verticalTicked = ui.Slider(0, 100, 50, onTick)
+  .withVertical(true)
+  .withTicks(50);
+let verticalTickedRoot = ui.Window("Vertical ticks", 24, 160, verticalTicked);
+ui.layout(verticalTickedRoot, 24, 160);
+let verticalTickCommands = ui.commands(verticalTicked);
+assertEq(len(verticalTickCommands), 6);
+assertEq(verticalTickCommands[2].x, 7);
+assertEq(verticalTickCommands[2].y, 151);
+assertEq(verticalTickCommands[2].w, 10);
+assertEq(verticalTickCommands[2].h, 2);
+assertEq(verticalTickCommands[3].y, 79);
+assertEq(verticalTickCommands[4].y, 7);
+assertEq(verticalTickCommands[5].x, 4);
+assertEq(verticalTickCommands[5].y, 72);
+
+let disabledTicked = ui.Slider(0, 100, 50, onTick)
+  .withTicks(50)
+  .withDisabled(true);
+let disabledTickedRoot = ui.Window("Disabled ticks", 200, 24, disabledTicked);
+ui.layout(disabledTickedRoot, 200, 24);
+assertEq(ui.commands(disabledTicked)[2].color, 0xFF9CA3AF);
+
 // A List selects a row with a click or the arrow keys and reports the index.
 var pickCount = 0;
 var lastPick = -1;

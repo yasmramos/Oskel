@@ -154,6 +154,21 @@ vsliderImage.close();
 vsliderCanvas.close();
 vsliderSurface.close();
 
+// Tick marks paint on the track at each interval; the thumb covers the middle
+// tick, so the endpoints prove the marks are present.
+let ticked = ui.Slider(0, 100, 50, (value: any) => nil).withTicks(50);
+let tickedRoot = ui.Window("Ticks", 120, 24, ticked);
+ui.layout(tickedRoot, 120, 24);
+let tickedSurface = skia.Surfaces.raster(120, 24);
+let tickedCanvas = tickedSurface.getCanvas();
+skia_ui.render(ui.commands(tickedRoot), tickedCanvas);
+let tickedImage = tickedSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(tickedImage, 8, 8), 0xFF111827);
+assertEq(skia.imagePixel(tickedImage, 112, 8), 0xFF111827);
+tickedImage.close();
+tickedCanvas.close();
+tickedSurface.close();
+
 // A List paints each row and gives the selected row its own background; a
 // click moves the selection to the row under the pointer.
 let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index: any) => nil);
