@@ -20034,8 +20034,7 @@ struct WinLoaderModules {
 void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
                       const DataBlob& msgHandleType, const DataBlob& msgNameType,
-                      const DataBlob& msgResolve, bool win64,
-                      const WinLoaderModules* winModules) {
+                      const DataBlob& msgResolve, bool win64, const WinLoaderModules* winModules) {
   constexpr std::int32_t kLib = -24;
   constexpr std::int32_t kName = -32;
   constexpr std::int32_t kCStr = -40;
