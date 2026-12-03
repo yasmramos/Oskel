@@ -72,7 +72,7 @@ for language in languages {
 
 ## Status
 
-Version **0.5.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+Version **0.6.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
 
 ## Requirements
 
@@ -370,7 +370,7 @@ for name in args() {
 Running `oskel` with no arguments opens the REPL:
 
 ```text
-Oskel 0.5.0 - a small scripting language written in C++
+Oskel 0.6.0 - a small scripting language written in C++
 Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2
@@ -424,7 +424,7 @@ oskel build examples/calc.oskl -o calc && ./calc
 ```oskel
 // Variables: var is mutable, let is immutable, const is a compile-time constant
 let name = "world";
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 
 // Functions and closures
 fn makeCounter() {
@@ -708,7 +708,7 @@ Editor support: a VS Code syntax-highlighting extension lives in
 
 ## Releases
 
-**0.5.0 is the current release.** Prebuilt packages are published on the
+**0.6.0 is the current release.** Prebuilt packages are published on the
 [releases page](https://github.com/yasmramos/Oskel/releases):
 
 | Platform | Asset |
