@@ -1818,15 +1818,20 @@ class List extends Component implements Interactive {
 // row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
 // `List`, the highlight is not a persistent selection: it follows the pointer
 // and the keyboard, and only activation calls back. A menu can also carry
-// separators, checked items and inline submenus.
+// separators, checked items and inline submenus that expand or collapse under
+// their header.
 class Menu extends List {
   submenus: map = {};
+  expanded: map = {};
   separators: map = {};
   checkedItems: map = {};
   separatorColor: int = 0xFFE5E7EB;
   indentWidth: int = 12;
   checkWidth: int = 24;
   arrowWidth: int = 12;
+  pendingMenu: any = nil;
+  pendingIndex: int = -1;
+  pendingRow: int = -1;
 
   fn init(items: array, onSelect: function) {
     super(items, -1, onSelect);
@@ -1846,12 +1851,18 @@ class Menu extends List {
     super.withDisabled(enabled);
     if (enabled) {
       self.selected = -1;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
     }
     return self;
   }
 
   fn withDisabledItem(index: int, disabled: bool) {
     super.withDisabledItem(index, disabled);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
     self.selected = -1;
     return self;
   }
@@ -1862,6 +1873,7 @@ class Menu extends List {
       return self;
     }
     self.submenus[str(index)] = menu;
+    self.expanded[str(index)] = true;
     self.hoverIndex = -1;
     self.selected = -1;
     return self;
@@ -1873,6 +1885,47 @@ class Menu extends List {
 
   fn submenuAt(index: int): any {
     return self.submenus[str(index)];
+  }
+
+  fn withSubmenuExpanded(index: int, expanded: bool) {
+    if (!self.hasSubmenu(index)) {
+      return self;
+    }
+    self.expanded[str(index)] = expanded;
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSubmenuCollapsed(index: int) {
+    return self.withSubmenuExpanded(index, false);
+  }
+
+  fn isSubmenuExpanded(index: int): bool {
+    if (!self.hasSubmenu(index)) {
+      return false;
+    }
+    return self.expanded[str(index)] != false;
+  }
+
+  fn toggleSubmenu(index: int): bool {
+    if (self.disabled || self.isItemDisabled(index)) {
+      return false;
+    }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
+      return false;
+    }
+    self.expanded[str(index)] = !self.isSubmenuExpanded(index);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return true;
   }
 
   fn withSeparator(index: int, separator: bool) {
@@ -1942,7 +1995,8 @@ class Menu extends List {
           out[len(out)] = {kind: "header", label: item, index: index,
                            menu: self, depth: depth, disabled: itemDisabled,
                            checkable: false, checked: false};
-          if (!itemDisabled && !child.disabled) {
+          if (!itemDisabled && !child.disabled &&
+              self.isSubmenuExpanded(index)) {
             child._appendRows(out, depth + 1, itemDisabled || child.disabled);
           }
         } else {
@@ -2041,9 +2095,10 @@ class Menu extends List {
               rowY + int((self.rowHeight + self.size) / 2),
               textWidth, self.size, textColor, row.label, self.size);
         if (row.kind == "header") {
+          let arrow = row.menu.isSubmenuExpanded(row.index) ? "v" : ">";
           _push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
                 rowY + int((self.rowHeight + self.size) / 2),
-                self.arrowWidth, self.size, textColor, ">", self.size);
+                self.arrowWidth, self.size, textColor, arrow, self.size);
         }
       }
       rowY = rowY + self.rowHeight;
@@ -2057,6 +2112,12 @@ class Menu extends List {
 
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
+    if (self.pendingMenu != nil && self._rowAt(x, y) != self.pendingRow) {
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      self.pressed = false;
+    }
     if (self.disabled) {
       return changed;
     }
@@ -2086,6 +2147,33 @@ class Menu extends List {
     return row;
   }
 
+  // A header is not selectable, but pressing it arms the expand/collapse that
+  // `activate` performs on release. The pending pair survives `clearPressed`
+  // (the pointer-up path clears `pressed` before calling `activate`); moving
+  // outside the menu or pressing another row drops it.
+  fn setPressed(x: int, y: int): bool {
+    if (!self.disabled) {
+      let row = self._rowAt(x, y);
+      if (row >= 0) {
+        let info = self._rows()[row];
+        if (info.kind == "header" && !info.disabled && !info.menu.disabled) {
+          self.pendingMenu = info.menu;
+          self.pendingIndex = info.index;
+          self.pendingRow = row;
+          if (!self.pressed) {
+            self.pressed = true;
+            return true;
+          }
+          return false;
+        }
+      }
+    }
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    return super.setPressed(x, y);
+  }
+
   // The highlight is the menu's active row; changing it never runs the action.
   fn select(index: int): bool {
     if (self.disabled || self._rowCount() == 0) {
@@ -2109,6 +2197,17 @@ class Menu extends List {
   }
 
   fn activate(): bool {
+    if (self.pendingMenu != nil) {
+      let menu = self.pendingMenu;
+      let index = self.pendingIndex;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      let changed = menu.toggleSubmenu(index);
+      self.selected = -1;
+      self.hoverIndex = -1;
+      return changed;
+    }
     if (self.disabled || self.selected < 0) {
       return false;
     }

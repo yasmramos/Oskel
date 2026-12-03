@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Collapsible inline submenus in `std.ui`.** `Menu` gains
+  `withSubmenuExpanded(index, expanded)`, `withSubmenuCollapsed(index)`,
+  `isSubmenuExpanded(index)` and `toggleSubmenu(index)`. Clicking a submenu
+  header toggles it; a collapsed submenu's rows leave the layout and the
+  display list, so the menu's measured height shrinks, and the header arrow
+  changes from `v` to `>`. The submenu stays inline; popup/overlay placement
+  remains future work. `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
 - **Menu separators, checked items and inline submenus in `std.ui`.** `Menu`
   gains `withSeparator`/`withSeparators`, `withCheckedItem`/`withCheckedItems`,
   `isItemChecked`, `withSubmenu`, `hasSubmenu` and `submenuAt`. A separator is
