@@ -34,15 +34,26 @@ runs:
       if: runner.os == 'Windows'
       uses: actions/cache@v4
       with:
-        path: |
-          C:/Program Files/qemu
-          C:/ProgramData/chocolatey/lib/qemu
+        path: C:/Program Files/qemu
         key: windows-qemu-2026.8.11
 
     - name: Install QEMU (Windows)
       if: runner.os == 'Windows' && steps.qemu-cache.outputs.cache-hit != 'true'
-      shell: bash
-      run: choco install qemu --version=2026.8.11 --allow-downgrade -y --no-progress
+      shell: pwsh
+      run: |
+        # The Chocolatey package points at the old /w64/ URL, which now returns
+        # 404, and its fallback host certificate is expired. Download the
+        # pinned snapshot directly and verify the SHA512 from the package so
+        # the installer is authenticated even with -k.
+        $url = 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe'
+        $installer = Join-Path $env:RUNNER_TEMP 'qemu-setup-20260811.exe'
+        curl.exe -k -L --fail --retry 3 -o $installer $url
+        $expected = '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543'
+        $actual = (Get-FileHash -Algorithm SHA512 $installer).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+          throw "QEMU installer checksum mismatch: $actual"
+        }
+        Start-Process -FilePath $installer -ArgumentList '/S' -Wait
 
     - name: Expose QEMU (Windows)
       if: runner.os == 'Windows'
