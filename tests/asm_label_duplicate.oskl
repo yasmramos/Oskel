@@ -1,0 +1,12 @@
+// Two definitions of the same label would bind whichever came last, so the
+// assembler rejects the second one instead of silently picking a target.
+
+asm fn broken(x: int64): int64 {
+    mov rax, 0;
+@again:
+    add rax, 1;
+@again:
+    add rax, 2;
+}
+
+print(broken(1));

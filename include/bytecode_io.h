@@ -92,9 +92,11 @@
 // contract the source declared instead of re-deriving it. Version 5 adds the
 // resolved callback parameter shapes (PHASE 7f.13). Version 6 adds the nested
 // shape of an FFI struct field (PHASE 7f.18), written recursively after each
-// field's scalar name. A reader rejects any other version, so an older image
-// does not silently decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 6;
+// field's scalar name. Version 7 adds the `asm fn` label definitions and the
+// label operand kind (PHASE 16.1), so a branch target survives the round trip.
+// A reader rejects any other version, so an older image does not silently
+// decode with a trailing section missing.
+constexpr std::uint32_t kOskcVersion = 7;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

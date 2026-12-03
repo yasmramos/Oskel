@@ -3158,6 +3158,56 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=a memory operand's base must be a 64-bit register"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    # Labels and branches (PHASE 16.1). The fixture uses no syscall, so it runs
+    # wherever a freestanding x86-64 image can run: Linux and Windows. The macOS
+    # runners are arm64 and cannot execute it, and the three rejection fixtures
+    # are build-only, so they are registered everywhere.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+      add_test(NAME oskel.build_asm_branches
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_branches"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_branches.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_branches_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+
+      # The same fixture through `.oskc`: a label definition and a label operand
+      # must survive the image, or a branch would build from source and break
+      # from the image.
+      add_test(NAME oskel.build_asm_branches_oskc
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_branches_oskc"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_branches.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_branches_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_oskc_roundtrip.cmake")
+    endif()
+
+    add_test(NAME oskel.build_asm_label_unknown
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_unknown"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_unknown.oskl"
+        "-DEXPECTED_MESSAGE=unknown label '@missing'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_label_duplicate
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_duplicate"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_duplicate.oskl"
+        "-DEXPECTED_MESSAGE=duplicate label '@again'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_label_as_data
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_as_data"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_as_data.oskl"
+        "-DEXPECTED_MESSAGE=a label is only the target of a jump"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
 # A builtin is a global, so a declaration with a builtin's name replaces it
     # (language.md §4.2). `collectGlobals` pre-assigns the builtin slots first,
     # so the user's assignment reuses that slot: the value read back is the
@@ -4042,9 +4092,15 @@ if(BUILD_TESTING)
     # `asm_parse` and `asm_privileged`
     # stay in the glob: they only declare asm functions and never call one, so
     # the VM runs them and covers the parser on every platform.
+    # `native_build_asm_branches` calls one too, and the three
+    # `asm_label_*` fixtures are rejections. Every label case is therefore
+    # driven by its own runner.
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
-       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32")
+       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "native_build_asm_branches"
+       OR name STREQUAL "asm_label_unknown" OR name STREQUAL "asm_label_duplicate"
+       OR name STREQUAL "asm_label_as_data")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library

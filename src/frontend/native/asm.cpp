@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -303,8 +304,90 @@ void emitShift(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruc
   cg.shiftSized(dst.reg, left, false, static_cast<std::uint8_t>(src.imm), operandSize(dst.width));
 }
 
-void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction) {
+// `test` sets the flags from a bitwise AND without writing a destination, which
+// is what a poll loop needs: `and al, 0x20` would destroy the byte under test.
+// Only the forms `CodeGen` emits exactly are accepted.
+void emitTest(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction) {
+  requireOperands(fn, instruction, 2);
+  const AsmOperand& dst = instruction.operands[0];
+  const AsmOperand& src = instruction.operands[1];
+  if (dst.kind != AsmOperand::Kind::Register) {
+    reject(fn, instruction, "'test' needs a register destination");
+  }
+  if (dst.name == "al" && src.kind == AsmOperand::Kind::Immediate) {
+    cg.testAlImm8(static_cast<std::uint8_t>(immediate8Bits(fn, instruction, 1)));
+    return;
+  }
+  const AsmRegister target = parseRegister(fn, instruction, dst.name);
+  if (target.width != RegWidth::Qword && target.width != RegWidth::Dword) {
+    reject(fn, instruction,
+           "the supported forms are 'test al, imm8', 'test r64, imm' and 'test r64, r64'");
+  }
+  if (src.kind == AsmOperand::Kind::Register) {
+    const AsmRegister source = parseRegister(fn, instruction, src.name);
+    if (source.width != RegWidth::Qword) {
+      reject(fn, instruction, "'test' with two registers takes 64-bit registers");
+    }
+    cg.testRegReg(target.reg, source.reg);
+    return;
+  }
+  if (src.kind == AsmOperand::Kind::Immediate) {
+    cg.testImm32(target.reg, immediate32Bits(fn, instruction, 1));
+    return;
+  }
+  reject(fn, instruction, "unsupported 'test' operand combination");
+}
+
+// `jmp`/`jcc` take a label operand; a label is never data.
+using LabelMap = std::unordered_map<std::string, CodeGen::Label>;
+
+CodeGen::Label labelOperand(const AsmFunction& fn, const AsmInstruction& instruction,
+                            const LabelMap& labels) {
+  requireOperands(fn, instruction, 1);
+  const AsmOperand& operand = instruction.operands[0];
+  if (operand.kind != AsmOperand::Kind::Label) {
+    reject(fn, instruction, "'" + instruction.mnemonic + "' expects a label, written '@name'");
+  }
+  const auto it = labels.find(operand.name);
+  if (it == labels.end()) {
+    reject(fn, instruction, "unknown label '@" + operand.name + "'");
+  }
+  return it->second;
+}
+
+// The condition-code spellings, mapped to the opcode low nibble. The aliases
+// follow Intel's pairs (`je`/`jz`), so a body written either way assembles.
+std::optional<Jcc> conditionCode(const std::string& op) {
+  if (op == "je" || op == "jz") return Jcc::Eq;
+  if (op == "jne" || op == "jnz") return Jcc::Ne;
+  if (op == "jl" || op == "jnge") return Jcc::Lt;
+  if (op == "jle" || op == "jng") return Jcc::Le;
+  if (op == "jg" || op == "jnle") return Jcc::Gt;
+  if (op == "jge" || op == "jnl") return Jcc::Ge;
+  if (op == "jb" || op == "jc" || op == "jnae") return Jcc::B;
+  if (op == "jbe" || op == "jna") return Jcc::Be;
+  if (op == "ja" || op == "jnbe") return Jcc::A;
+  if (op == "jae" || op == "jnb" || op == "jnc") return Jcc::Ae;
+  return std::nullopt;
+}
+
+void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction,
+                     const LabelMap& labels) {
   const std::string& op = instruction.mnemonic;
+  if (op == "jmp") {
+    cg.jmp(labelOperand(fn, instruction, labels));
+    return;
+  }
+  if (const std::optional<Jcc> cc = conditionCode(op)) {
+    cg.jcc(*cc, labelOperand(fn, instruction, labels));
+    return;
+  }
+  for (const AsmOperand& operand : instruction.operands) {
+    if (operand.kind == AsmOperand::Kind::Label) {
+      reject(fn, instruction, "a label is only the target of a jump");
+    }
+  }
+  if (op == "test") return emitTest(cg, fn, instruction);
   if (op == "mov") return emitMov(cg, fn, instruction);
   if (op == "add" || op == "sub" || op == "and" || op == "or" || op == "xor" || op == "cmp") {
     return emitAlu(cg, fn, instruction);
@@ -424,7 +507,7 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
 
 }  // namespace
 
-void emitAsmFunction(CodeGen& cg, const AsmFunction& fn) {
+void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
   // The prologue saves every callee-saved register of both x86-64 ABIs and
   // keeps the stack 16-byte aligned at a `call` (entry rsp % 16 == 8; nine
   // pushes bring it back to 0). `r11` is caller-saved on both, but is pushed as
@@ -444,8 +527,33 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn) {
   cg.push(X64Reg::R14);
   cg.push(X64Reg::R15);
 
+  // A body names its arguments with the System V registers. Microsoft x64
+  // passes the first four in rcx/rdx/r8/r9, so move them across; each source is
+  // read before it is overwritten, which is why rdi/rsi come before rdx/rcx.
+  // A fifth argument and later sit at [rbp+48] there, not at [rbp+16]: the
+  // 32-byte shadow space separates the return address from the stack arguments.
+  if (abi == Abi::Win64) {
+    cg.movReg(X64Reg::Rdi, X64Reg::Rcx);
+    cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+    cg.movReg(X64Reg::Rdx, X64Reg::R8);
+    cg.movReg(X64Reg::Rcx, X64Reg::R9);
+  }
+
+  // Every label is bound to a `CodeGen::Label` before the first instruction is
+  // emitted, so a forward jump resolves. An unused label emits nothing.
+  LabelMap labels;
   for (const AsmInstruction& instruction : fn.body) {
-    emitInstruction(cg, fn, instruction);
+    if (instruction.label.empty()) continue;
+    const auto [it, inserted] = labels.try_emplace(instruction.label, cg.newLabel());
+    if (!inserted) reject(fn, instruction, "duplicate label '@" + instruction.label + "'");
+  }
+
+  for (const AsmInstruction& instruction : fn.body) {
+    if (!instruction.label.empty()) {
+      cg.bind(labels.at(instruction.label));
+      continue;
+    }
+    emitInstruction(cg, fn, instruction, labels);
   }
 
   cg.pop(X64Reg::R15);
