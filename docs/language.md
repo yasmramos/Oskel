@@ -17,7 +17,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
-| Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
+| Safe memory (`std.mem`, PHASE 14.1/14.2) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer` and `f32`/`f64` accessors over the opaque pointer handle | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
@@ -526,6 +526,8 @@ these builtins:
 | `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
 | `storeByte(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). |
 | `intToPtr(n)` / `ptrToInt(p)` | Wraps and reads the opaque integer token a native returns. |
+| `doubleBits(x)` / `bitsDouble(n)` | Reads/writes the binary64 IEEE-754 bit pattern of a `float`/`double` as an `int`. |
+| `floatBits(x)` / `bitsFloat(n)` | Reads/writes the binary32 IEEE-754 bit pattern; the result is a `float`. |
 | `free(p)` | Releases the handle's storage; a later use is a runtime error. |
 | `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`); hosted images only, since the slot belongs to the C library. `std.clib` wraps the pair. |
 
@@ -3175,6 +3177,8 @@ are never a machine address the program can dereference.
 | `storeByte(p, i, b)` | Writes a byte into a buffer. |
 | `intToPtr(n)` | Wraps an opaque integer token in a `ptr`. |
 | `ptrToInt(p)` | Reads the opaque integer token back. |
+| `doubleBits(x)` / `bitsDouble(n)` | Moves a binary64 IEEE-754 pattern between a `float`/`double` and an `int`. |
+| `floatBits(x)` / `bitsFloat(n)` | Moves a binary32 IEEE-754 pattern; `bitsFloat` returns a `float`. |
 | `free(p)` | Releases the handle's storage. |
 | `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`). Hosted images only: the slot belongs to the C library, and each one names its accessor differently (`__errno_location`, `__error`, `_errno`), so the compiler binds it. `std.clib` is the ergonomic surface over the pair. |
 
@@ -3192,10 +3196,15 @@ new runtime type:
 | `Buffer.at(i)` / `setAt(i, byte)` | One byte, bounds-checked. |
 | `Buffer.u8`, `u16LE`, `u16BE`, `u32LE`, `u32BE`, `u64LE`, `u64BE` | Unsigned reads. |
 | `Buffer.i8`, `i16LE`, `i16BE`, `i32LE`, `i32BE`, `i64LE`, `i64BE` | Signed reads. |
+| `Buffer.f32LE` / `f32BE` / `f64LE` / `f64BE` | IEEE-754 reads; `f32` returns `float`, `f64` returns `double`. |
 | `Buffer.setU8`, `setU16LE`, ... | Writes; a value outside the width is an error. |
+| `Buffer.setF32LE` / `setF32BE` / `setF64LE` / `setF64BE` | IEEE-754 writes, narrowed or widened by the builtin. |
 | `Buffer.slice(start, end)` | A `Span` over `[start, end)`; no copy. |
 | `Buffer.bytes()` / `toString()` / `copy()` / `fill(byte)` / `copyFrom(span, offset)` | Bulk helpers. |
 | `Span` | A borrowed view with the same read/write surface; `slice` is relative. |
+| `Reader(view)` / `Writer(view)` | Forward cursors over a `Buffer` or `Span`, with `position`, `remaining`, `isAtEnd`, `seek` and `skip`. |
+| `Reader.readU8` ... `readF64BE` | Read and advance by the accessor's width; `readBytes`, `readString` and `readRemaining` cover bulk reads. |
+| `Writer.writeU8` ... `writeF64BE` | Write and advance; `writeBytes` and `writeString` cover bulk writes. A write past the end is an error. |
 | `CString(text)` / `CString(value)` | Owns a string, or borrows an existing `cstring`; `close()` releases an owned one. |
 | `CString.length()` / `isClosed()` / `at(i)` / `bytes()` / `toString()` / `ptr()` | C string access; `toString` stops at NUL. |
 | `fromString(s)` / `fromBytes(bytes)` / `fromCString(cs)` | Owned `Buffer` factories. |
@@ -3222,14 +3231,25 @@ fn main() {
   print(view.bytes());             // [79, 83, 75, 69, 1, 0]
   view.setU8(4, 2);
   print(b.u8(4));                  // 2
+
+  b.setF32LE(8, 1.5);
+  b.setF64BE(0, 3.5);
+  let r = mem.Reader(b);
+  print(r.readF64BE(), r.readF32LE());   // 3.5 1.5
 }
 ```
 
 `u64LE`/`u64BE` return the signed 64-bit `int` with those bytes: a value above
-`2^63-1` appears negative, and `i64LE`/`i64BE` are the same read. The module is
-pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
-and `free`, so it behaves identically on the VM, under `oskel build` and on
-WebAssembly.
+`2^63-1` appears negative, and `i64LE`/`i64BE` are the same read. The float
+accessors go through the `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`
+builtins: `f32` is stored as a binary32 bit pattern and returned as a `float`,
+`f64` as a binary64 returned as a `double`. `Reader` and `Writer` are cursors
+over either a `Buffer` or a `Span`; they check the range before moving, so a
+failed read or write leaves `position` unchanged.
+
+The module is pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`,
+`cstr`, `byteLen`, `free` and the four bit-cast builtins, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
 
 ### 12.8.2 `std.thread` — OS threads, mutexes and channels
 

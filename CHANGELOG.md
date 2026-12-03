@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Memory cursors and float accessors (PHASE 14.2).** `std.mem` now has
+  `Reader(view)` and `Writer(view)` cursors over any `Buffer` or `Span`, with
+  `position`, `remaining`, `isAtEnd`, `seek`, `skip`, the `read*`/`write*`
+  integer and float families, `readBytes`/`readString`/`readRemaining` and
+  `writeBytes`/`writeString`. `ByteView` also gains `f32LE`/`f32BE`/`f64LE`/
+  `f64BE` and their `set` forms. Four new builtins back them:
+  `doubleBits`/`bitsDouble` and `floatBits`/`bitsFloat`, lowered on the VM,
+  the x86-64 AOT backend and WebAssembly. A failed cursor operation checks the
+  range before it moves, so `position` stays unchanged.
+
 - **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
   argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
   body that reads `rdi` or `rsi` sees its arguments there instead of whatever
