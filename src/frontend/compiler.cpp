@@ -3758,6 +3758,13 @@ namespace {
 bool isExportTypeName(const std::string& name) {
   return name == "int" || name == "double" || name == "bool" || name == "cstring" || name == "ptr";
 }
+// A `ptr` is accepted as a parameter -- the caller's address is boxed into a
+// handle Oskel can use -- but not as a return: the C caller would receive the
+// arena handle, not the address it gave. A `cstring` has a real C spelling in
+// both directions, so it stays.
+bool isExportReturnTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring";
+}
 }  // namespace
 
 void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
@@ -3784,10 +3791,10 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
                          line, col};
     }
     if (fn.returnType.isPresent() && fn.returnType.name != "void" &&
-        !isExportTypeName(fn.returnType.name)) {
+        !isExportReturnTypeName(fn.returnType.name)) {
       throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name +
                              "' cannot cross the C boundary; an export returns int, double, "
-                             "bool, cstring, ptr or nothing",
+                             "bool, cstring or nothing",
                          line, col};
     }
     if (!fn.params.empty() && fn.params.back().variadic) {

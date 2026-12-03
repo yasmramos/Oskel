@@ -1,0 +1,8 @@
+// expect-exit: 65
+// expect-message: export fn 'giveBack': return type 'ptr' cannot cross the C boundary
+// A `ptr` return would hand the C caller an arena handle instead of the address
+// it passed, so an export cannot return one. A `ptr` parameter is accepted: the
+// caller's address becomes a handle Oskel can use.
+export fn giveBack(p: ptr): ptr {
+    return p;
+}
