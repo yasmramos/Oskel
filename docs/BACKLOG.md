@@ -1264,3 +1264,27 @@ git history. Item numbers are stable and never reused.
   messages and the import that works. `installModuleProbes` installs the probes
   and their failure log in one call. (closed).
 - #30 — `oskelp metadata` landed: a stable JSON view of the workspace root, target directory, packages, `bin`/`test`/`bench` targets and resolved graph. `--no-deps` reads only manifests, `--package` narrows to one member and its closure, `--format-version` accepts `1`, and the full form refreshes `oskel.lock` without materialising `.oskel/deps`. (closed).
+- #31 — **macOS x86-64**: a hosted image that starts and joins threads dies
+  with `SIGBUS` *after* printing its whole, correct output, so
+  `oskel.build_hosted_thread_mutex`, `_channel`, `_sync`, `_pcall` and
+  `oskel.build_hosted_sqlite` fail on `macos-15-intel` while every one of them
+  passes on Linux. The crash is at process exit: the last line the fixture
+  prints is present, `pthread_join` has returned, and nothing of the program is
+  left to run. The same set is red on `develop` (PR #662's macOS job failed on
+  it, 13 tests red, before the branch that found it existed), so it is not a
+  regression from the loader work. Ruled out locally on Linux: valgrind reports
+  no invalid access, and the binary still passes with `ulimit -s 512`, so a
+  shallow worker stack is not it. Next step needs a macOS host: run
+  `tests/native_build_thread_mutex.oskl` as a hosted image under `lldb` and
+  read the faulting frame, which the CI log cannot show. `build_hosted_thread`
+  (start/join only, no primitive to create or destroy) passes, so the search
+  starts at what the failing fixtures do on top of it.
+- #32 — **Windows**: `cxxbind.skia` fails `measureText` (the assertion reads 0)
+  while drawing works, which is the signature of a null platform font manager:
+  `SkFontMgr_New_DirectWrite()` returns nothing, `SkTypeface::MakeEmpty()` takes
+  over and every advance reads 0. The facade already initializes COM before
+  asking DirectWrite and the shim links `ole32`, so the apartment is not the
+  only variable. The fixture now names the advance it measured instead of
+  failing a bare `assert`, so the next Windows run reports the value; if it is
+  still 0 the manager itself is empty and the vcpkg Skia build's font-manager
+  options are the thing to check. Linux and macOS measure text correctly.

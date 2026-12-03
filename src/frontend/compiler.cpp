@@ -503,7 +503,19 @@ fn __oskel_async_drain() {
       // cannot settle. `await` and `finish` report it as a deadlock.
       return;
     }
-    $wait(__oskel_async_park_fds, __oskel_async_park_ms);
+    let woke = $wait(__oskel_async_park_fds, __oskel_async_park_ms);
+    // A descriptor wake-up does not say which task owns it. Requeue every
+    // task waiting on a descriptor so each can re-check its own `$wait([f], 0)`;
+    // the ones whose descriptor is still idle publish it again and yield. A
+    // timer wake-up leaves them parked, because their deadline may be later.
+    if (woke && __oskel_async_park_fds.length > 0) {
+      for task in __oskel_async_ready {
+        if (task["waitFds"] != nil) {
+          task["waitFds"] = nil;
+          task["deadline"] = nil;
+        }
+      }
+    }
   }
 }
 

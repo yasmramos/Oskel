@@ -102,7 +102,7 @@ a headless test can drive the same state:
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
-| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `TextField`, `Slider`, `List` and `Menu` in tree order |
+| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `TextField`, `Slider`, `List`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
 | `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, or no-op on a text field, slider or list |
 | `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; buttons, checkboxes and menus behave like `activateFocused` |
@@ -118,8 +118,8 @@ a headless test can drive the same state:
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
-| `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
-| `expandFocused(root)` / `collapseFocused(root)` | open or close the focused menu's submenu; Left/Right call them before falling back to list adjustment |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/menu by `delta` rows, or the focused `MenuBar` by `delta` headers |
+| `expandFocused(root)` / `collapseFocused(root)` | open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
 | `dismissPopups(root)` | close every open popup submenu in the tree; Escape and a click outside the popup call it |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
@@ -165,8 +165,8 @@ outside the base. `type(node)` reports the concrete class name, so a `Checkbox`
 is a `Checkbox`, not a map with a `kind`. Oskel erases classes to maps with a
 method table, so the VM and `oskel build` run the same code.
 
-`withDisabled(true)` is meaningful on the six interactive widgets (`Button`,
-`Checkbox`, `Slider`, `List`, `Menu` and `TextField`). It clears hover, pressed
+`withDisabled(true)` is meaningful on the seven interactive widgets (`Button`,
+`Checkbox`, `Slider`, `List`, `Menu`, `MenuBar` and `TextField`). It clears hover, pressed
 and focus, makes `hitTest` return `nil`, removes the widget from focus traversal,
 and turns every pointer, keyboard, drag and IME handler into a no-op. The
 display list still contains the widget, but it paints `disabledBackground` and
@@ -208,7 +208,17 @@ popup. A popup menu should be attached with `Window.withOverlay(menu, x, y)`:
 the overlay is painted after the content, hit-tested first, clipped to the
 window and included in focus traversal. Right/Left open, enter and close the
 popup; Up/Down move inside it; a click outside it, or Escape, closes it. A child
-menu may itself be a popup, so nested popups work.
+menu may itself be a popup, so nested popups work. Moving the pointer across
+the top-level headers of an open popup switches the open submenu, and the
+previous child's nested popups close.
+
+`MenuBar(labels, menus)` puts top-level menus in a horizontal bar. Attach it
+with `Window.withMenuBar(bar)`: the bar takes its `height` from the top of the
+window, the content is placed below it, and the open popup is painted after
+both the content and the overlay. A click opens or toggles a header, hovering
+another header switches the open menu, Left/Right switch menus from the
+keyboard, Up/Down move inside the open menu, Enter activates the active row and
+selecting any item closes the bar.
 
 The `with...` row builders (`withDisabledItem`, `withSeparator`,
 `withCheckedItem`, `withSubmenu` and `withSubmenuExpanded`) address the
@@ -221,11 +231,11 @@ flattened rows are the top-level rows because the child rows live in the popup.
 `commands` reads the frames and returns new maps, so drawing never mutates the
 tree. Every `Component` carries `hover`, `pressed`, `focus` and `disabled`, which
 the pointer and keyboard primitives mutate; only `Button`, `Checkbox`,
-`TextField`, `Input`, `Slider`, `List` and `Menu` use them for colour and focus. A widget
-that is not interactive overrides `hitTest` to return `nil`, which also keeps
-the inherited pointer helpers inert. A button or checkbox fill comes from
-`background`, `hoverBackground` or `pressedBackground` in that precedence, and a
-focused widget emits a `focus` command. A disabled widget uses
+`TextField`, `Input`, `Slider`, `List`, `Menu` and `MenuBar` use them for colour and
+focus. A widget that is not interactive overrides `hitTest` to return `nil`,
+which also keeps the inherited pointer helpers inert. A button or checkbox
+fill comes from `background`, `hoverBackground` or `pressedBackground` in that
+precedence, and a focused widget emits a `focus` command. A disabled widget uses
 `disabledBackground`/`disabledColor` instead and emits no `focus` command. A
 checked checkbox paints a filled square inside the box. A wrapped `Text` caches
 the lines its last measure or place produced and emits one `text` command per
@@ -372,10 +382,12 @@ build.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
-  `withPopup(true)` plus `Window.withOverlay` and have no automatic edge
-  flipping, so a popup that would cross the window edge is clipped. Rows can be
-  disabled individually with `withDisabledItem`/`withDisabledItems`, and a whole
-  `Menu` with `withDisabled(true)`.
+  `withPopup(true)` plus `Window.withOverlay`; a popup opens to the right of its
+  header, flips to the left when the right edge would overflow and the left
+  side fits, and shifts up when the bottom edge would overflow. A popup wider
+  or taller than the window is clipped at the window edge. Rows can be disabled
+  individually with `withDisabledItem`/`withDisabledItems`, and a whole `Menu`
+  with `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores

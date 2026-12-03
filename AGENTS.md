@@ -66,10 +66,15 @@ what is not true rather than reporting it as a caveat:
 ## CI
 
 - Two workflows: `cmake-multi-platform.yml` builds and runs the full CTest
-  suite, and `artifacts.yml` builds the release artifacts. Both cover Linux,
-  Windows and macOS — keep the three in step. A platform missing from the
-  `cmake-multi-platform.yml` matrix passes CI while never being built, which
-  is how a macOS-only break slips through.
+  suite on every pull request, and `artifacts.yml` builds the release
+  artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
+  platform missing from the `cmake-multi-platform.yml` matrix passes CI while
+  never being built, which is how a macOS-only break slips through.
+- `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
+  tag publishes, and a nightly run at 02:00 UTC (plus a manual
+  `workflow_dispatch`) keeps the packaging path honest without building
+  installers on every PR. The gate for a pull request is
+  `cmake-multi-platform.yml` alone.
 - The `cmake-multi-platform.yml` matrix is `os` × `c_compiler` with
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
@@ -1991,7 +1996,8 @@ corpus are clean.
   (`packaging/windows/oskel.iss`, `packaging/linux/package-linux.sh`,
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
-  tag releases; branch pushes and pull requests stop at the artifacts.
+  tag releases; the nightly and a manual run stop at the artifacts, and a pull
+  request or a branch push does not trigger the workflow at all.
 - **The icon is generated, never edited.** `assets/make-icons.py` (standard
   library only, no dependency) renders one piece of geometry into the PNG set,
   `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the

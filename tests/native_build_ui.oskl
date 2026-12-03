@@ -1461,7 +1461,7 @@ assertEq(popupMenu.popupFocus, true);
 assertEq(popupMenu.popupChild(), popupChild);
 assertEq(popupChild.selected, 0);
 ui.layout(popupRoot, 300, 200);
-assertEq(popupChild.x, 170);
+assertEq(popupChild.x, 140);
 assertEq(popupChild.y, 18);
 assertEq(popupChild.w, 160);
 assertEq(popupChild.h, 64);
@@ -1514,13 +1514,140 @@ ui.layout(offsetRoot, 300, 200);
 assertEq(offsetMenu.openSubmenu(1), true);
 assertEq(offsetMenu.selected, 1);
 ui.layout(offsetRoot, 300, 200);
-assertEq(offsetChild.x, 170);
+assertEq(offsetChild.x, 140);
 assertEq(offsetChild.y, 42);
 assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
 assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, true);
 assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, false);
+
+// Moving across the headers of an open popup switches the open submenu, the
+// way a menu bar behaves; the previous child's nested popups close.
+let switchChildA = ui.Menu(["A1", "A2"], (index: any) => nil);
+let switchChildB = ui.Menu(["B1", "B2"], (index: any) => nil);
+let switchMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, switchChildA)
+  .withSubmenu(1, switchChildB);
+let switchRoot = ui.Window("Switch", 400, 200, ui.Button("Behind", () => nil))
+  .withOverlay(switchMenu, 10, 10);
+assertEq(switchMenu.openSubmenu(0), true);
+ui.layout(switchRoot, 400, 200);
+assertEq(switchMenu.openIndex, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 50), true);
+assertEq(switchMenu.openIndex, 1);
+assertEq(switchMenu.popupChild(), switchChildB);
+assertEq(switchChildB.selected, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 30), true);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.popupChild(), switchChildA);
+assertEq(switchChildA.selected, 0);
+_ = ui.pointerMove(switchRoot, 20, 30);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.selected, 0);
+
+// A MenuBar owns the top-level popups: the window gives it the top strip and
+// paints its panel after the content. Hover switches menus, a click on an open
+// header closes it, and a selection closes the whole bar.
+var barPicks = 0;
+fn onBar(index: int): void {
+  barPicks = barPicks + 1;
+}
+let barFile = ui.Menu(["New", "Open"], onBar);
+let barEdit = ui.Menu(["Copy", "Paste"], onBar);
+let bar = ui.MenuBar(["File", "Edit"], [barFile, barEdit]);
+let barButton = ui.Button("Behind", () => nil);
+let barRoot = ui.Window("MenuBar", 400, 200, barButton).withMenuBar(bar);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.y, 0);
+assertEq(bar.h, 28);
+assertEq(barButton.y, 28);
+assertEq(barButton.h, 172);
+assertEq(type(ui.hitTest(barRoot, 10, 10)), "MenuBar");
+assertEq(type(ui.hitTest(barRoot, 10, 40)), "Button");
+assertEq(ui.click(barRoot, 20, 14), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 0);
+assertEq(barFile.selected, 0);
+assertEq(ui.pointerMove(barRoot, 80, 14), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 1);
+assertEq(barEdit.selected, 0);
+assertEq(ui.click(barRoot, 80, 14), true);
+assertEq(bar.openIndex, -1);
+
+_ = ui.clearFocus(barRoot);
+assertEq(type(ui.focusNext(barRoot)), "MenuBar");
+bar.selected = 0;
+assertEq(ui.expandFocused(barRoot), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 0);
+assertEq(ui.expandFocused(barRoot), true);
+assertEq(bar.openIndex, 1);
+assertEq(ui.collapseFocused(barRoot), true);
+assertEq(bar.openIndex, 0);
+assertEq(ui.adjustFocused(barRoot, 1), true);
+assertEq(barFile.selected, 1);
+assertEq(ui.activateFocused(barRoot), true);
+assertEq(barPicks, 1);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(0), true);
+ui.layout(barRoot, 400, 200);
+assertEq(ui.click(barRoot, 20, 40), true);
+assertEq(barPicks, 2);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(0), true);
+ui.layout(barRoot, 400, 200);
+assertEq(ui.click(barRoot, 300, 150), true);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(1), true);
+assertEq(ui.dismissPopups(barRoot), true);
+assertEq(bar.openIndex, -1);
+assertEq(ui.dismissPopups(barRoot), false);
+
+// A MenuBar popup near the right edge clamps to the window.
+let edgeBarFile = ui.Menu(["New"], (index: any) => nil);
+let edgeBarEdit = ui.Menu(["Copy"], (index: any) => nil);
+let edgeBarHelp = ui.Menu(["About"], (index: any) => nil);
+let edgeBar = ui.MenuBar(["File", "Edit", "Help"],
+                         [edgeBarFile, edgeBarEdit, edgeBarHelp]);
+let edgeBarRoot = ui.Window("EdgeBar", 200, 200, ui.Button("B", () => nil))
+  .withMenuBar(edgeBar);
+ui.layout(edgeBarRoot, 200, 200);
+assertEq(ui.click(edgeBarRoot, 100, 14), true);
+ui.layout(edgeBarRoot, 200, 200);
+assertEq(edgeBar.openIndex, 2);
+assertEq(edgeBarHelp.x, 40);
+assertEq(edgeBarHelp.y, 28);
+
+// A popup that would cross the right edge flips to the header's left when it
+// fits there; one that would cross the bottom is shifted up.
+let flipChild = ui.Menu(["A", "B"], (index: any) => nil);
+let flipMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, flipChild);
+let flipRoot = ui.Window("FlipPopup", 500, 200, ui.Button("B", () => nil))
+  .withOverlay(flipMenu, 200, 10);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipMenu.openSubmenu(0), true);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipChild.x, 40);
+assertEq(ui.hitTest(flipRoot, 50, 30), flipChild);
+
+let clampChild = ui.Menu(["A", "B"], (index: any) => nil);
+let clampMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, clampChild);
+let clampRoot = ui.Window("ClampPopup", 300, 100, ui.Button("B", () => nil))
+  .withOverlay(clampMenu, 10, 50);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampMenu.openSubmenu(0), true);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampChild.y, 36);
 
 // Nested inline headers collapse and expand at the level that owns them, and
 // popup submenus can open another popup beside themselves.

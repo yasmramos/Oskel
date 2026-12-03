@@ -788,6 +788,7 @@ if(BUILD_TESTING)
   if(WIN32)
     add_test(NAME oskel.build_hosted_own_windows
       COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_own_windows"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_windows.oskl"
         "-DOSKEL_EXPECTED_OUTPUT=windows own linker"
@@ -796,6 +797,7 @@ if(BUILD_TESTING)
     # quoted argument with a space survives as one element.
     add_test(NAME oskel.build_hosted_own_windows_args
       COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_own_windows_args"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_windows_args.oskl"
         "-DOSKEL_EXPECTED_OUTPUT=2 <one><two words>"
@@ -806,6 +808,7 @@ if(BUILD_TESTING)
     # here too.
     add_test(NAME oskel.build_hosted_own_windows_arena_growth
       COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_own_windows_arena_growth"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_growth.oskl"
         "-DOSKEL_EXPECTED_OUTPUT=arena 19999900000 200000 abcd 449985000 30000"
