@@ -355,8 +355,16 @@ fn run(title, root, width, height, maxFrames): int {
         let scroll = ui.scrollAt(root, int(sdl.wheelMouseX(event)),
                                  int(sdl.wheelMouseY(event)));
         if (scroll != nil) {
-          let delta = -int(sdl.wheelY(event) * float(scroll.step));
-          if (scroll.scrollBy(delta)) {
+          let deltaX = -int(sdl.wheelX(event) * float(scroll.step));
+          let deltaY = -int(sdl.wheelY(event) * float(scroll.step));
+          var changed = false;
+          if (deltaX != 0 && scroll.scrollByX(deltaX)) {
+            changed = true;
+          }
+          if (deltaY != 0 && scroll.scrollBy(deltaY)) {
+            changed = true;
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         }

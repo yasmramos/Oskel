@@ -9,6 +9,16 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Horizontal `std.ui.Scroll`.** `Scroll(...).withHorizontal(true)` now keeps
+  the child's measured width, translates it by `offsetX`, clips it to the
+  viewport and draws a bottom scrollbar when the content is wider. The new
+  `scrollByX`, `scrollToX`, `maxOffsetX`, `hTrackRect` and `hThumbRect` mirror
+  the vertical API, `ui.wheelX` drives the horizontal offset, and the window
+  loop forwards SDL's horizontal wheel delta. Vertical-only Scrolls keep their
+  previous layout and display list unchanged.
+
 ### Changed
 
 - **Windows installer.** The setup now offers a per-user install for accounts
