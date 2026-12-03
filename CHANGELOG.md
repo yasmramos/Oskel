@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Multi-line `Input` widget in `std.ui`.** `Input` extends `TextField` with
+  hard newlines, `withRows(n)`, `withPreferredWidth(px)` and vertical scrolling
+  that keeps the caret visible; a row wider than the field scrolls
+  horizontally. A click places the caret, a drag selects across rows, Home/End
+  stay on the caret's row, Up/Down move by row and PageUp/PageDown move by one
+  viewport. Editing, selection, clipboard and IME composition are inherited
+  from `TextField`; Return inserts a newline unless `withSubmit` installed
+  `onSubmit`. `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
 - **Collapsible inline submenus in `std.ui`.** `Menu` gains
   `withSubmenuExpanded(index, expanded)`, `withSubmenuCollapsed(index)`,
   `isSubmenuExpanded(index)` and `toggleSubmenu(index)`. Clicking a submenu
