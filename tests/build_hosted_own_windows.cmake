@@ -5,7 +5,11 @@ if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT)
   message(FATAL_ERROR "OSKEL_EXE and OSKEL_SCRIPT are required")
 endif()
 
-set(work "${CMAKE_CURRENT_BINARY_DIR}/own_windows")
+# CTest runs these fixtures concurrently, so each script needs its own work
+# directory; a shared `own_windows/app.exe` made one job fail to write the
+# image another was still creating.
+get_filename_component(fixture "${OSKEL_SCRIPT}" NAME_WE)
+set(work "${CMAKE_CURRENT_BINARY_DIR}/own_windows/${fixture}")
 file(REMOVE_RECURSE "${work}")
 file(MAKE_DIRECTORY "${work}")
 set(output "${work}/app.exe")
