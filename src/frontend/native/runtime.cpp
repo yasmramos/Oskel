@@ -20806,7 +20806,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // interned whenever a body is emitted -- not only when an `extern "C"` block
   // exists. A program with neither keeps every blob unbound and its image byte
   // for byte.
-  const bool hasCallbackBodies = externThunks != nullptr || (callbacks != nullptr && !callbacks->empty());
+  const bool hasCallbackBodies =
+      externThunks != nullptr || (callbacks != nullptr && !callbacks->empty());
   DataBlob msgExternType;
   if (hasCallbackBodies) {
     msgExternType = addText("argument type does not match the extern \"C\" declaration");
@@ -21414,8 +21415,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       for (const AotExternThunk& thunk : *externThunks) {
         emitExternThunk(cg, thunk, fail, handles.alloc, handles.memberGet, handles.tableNew,
                         handles.memberSet, voidPtrBox, msgArity, msgExternType, msgOom,
-                        msgCStringTooLong, callbacks, callbackCreate,
-                        extras.callbackStateSlot, extras.abi);
+                        msgCStringTooLong, callbacks, callbackCreate, extras.callbackStateSlot,
+                        extras.abi);
       }
     }
   }

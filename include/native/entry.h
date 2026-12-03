@@ -248,8 +248,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
 // `main`, so a C program can link it without a duplicate symbol, and
 // `programEntry` is left unbound.
 std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                CodeGen::Label programEntry, bool macos,
-                                bool exportMain = true);
+                                CodeGen::Label programEntry, bool macos, bool exportMain = true);
 
 // Windows hosted entry prelude. Same contract as `emitHostedRuntime` -- it
 // exports the program entry as the C `main` and returns its offset -- but the

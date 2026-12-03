@@ -3570,8 +3570,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         signature.returns = ffi::ReturnClass::Void;
       } else if (!ffi::classifyReturn(fn.returnType, signature.returns) ||
                  signature.returns == ffi::ReturnClass::Struct) {
-        throw LoweringError("lowering: export fn '" + fn.name + "': return type '" +
-                            fn.returnType + "' cannot cross the C boundary");
+        throw LoweringError("lowering: export fn '" + fn.name + "': return type '" + fn.returnType +
+                            "' cannot cross the C boundary");
       }
       int gpr = 0;
       int sse = 0;
