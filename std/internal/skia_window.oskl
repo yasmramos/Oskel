@@ -193,7 +193,11 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_KEY_DOWN) {
         let key = sdl.keyCode(event);
         if (key == sdl.SDLK_ESCAPE) {
-          running = false;
+          if (ui.dismissPopups(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          } else {
+            running = false;
+          }
         } else if (key == sdl.SDLK_TAB) {
           if (sdl.shiftDown()) {
             _ = ui.focusPrevious(root);
@@ -268,7 +272,9 @@ fn run(title, root, width, height, maxFrames): int {
           if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, -1);
           } else {
-            changed = ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1);
+            changed = ui.moveCaretFocused(root, -1) ||
+                      ui.collapseFocused(root) ||
+                      ui.adjustFocused(root, -1);
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
@@ -278,7 +284,9 @@ fn run(title, root, width, height, maxFrames): int {
           if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, 1);
           } else {
-            changed = ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1);
+            changed = ui.moveCaretFocused(root, 1) ||
+                      ui.expandFocused(root) ||
+                      ui.adjustFocused(root, 1);
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);

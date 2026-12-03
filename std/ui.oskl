@@ -14,6 +14,8 @@
 // The display list carries `rect`, `text`, `focus`, `image`, `clip` and
 // `clipEnd` commands. `clip` opens a rectangular clip that stays active until
 // the matching `clipEnd`; a renderer must restore the previous clip there.
+// `Window.withOverlay` adds a second layer that is painted after the content
+// and hit-tested first, which is how a popup escapes the content tree.
 //
 //   import std.ui as ui;
 //
@@ -149,6 +151,9 @@ class Window extends Component {
   width: int;
   height: int;
   child;
+  overlay;
+  overlayX: int = 0;
+  overlayY: int = 0;
   background: int = 0xFFFFFFFF;
 
   fn init(title: string, width: int, height: int, child) {
@@ -158,6 +163,15 @@ class Window extends Component {
     self.child = child;
   }
 
+  // A second layer drawn above `child` and hit-tested first, for popups and
+  // menus that must escape the content tree. It is clipped to the window.
+  fn withOverlay(child, x: int, y: int) {
+    self.overlay = child;
+    self.overlayX = x;
+    self.overlayY = y;
+    return self;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.width, self.height];
   }
@@ -165,31 +179,90 @@ class Window extends Component {
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, self.width, self.height, measure);
     self.child.place(x, y, self.width, self.height, measure);
+    if (self.overlay != nil) {
+      let size = self.overlay.measure(self.width, measure);
+      self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
+                         measure);
+    }
     return self;
   }
 
   fn collect(out: array) {
     _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
     self.child.collect(out);
+    if (self.overlay != nil) {
+      _push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+      self.overlay.collect(out);
+      _push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+    }
   }
 
   fn hitTest(x: int, y: int) {
     if (!_contains(self, x, y)) {
       return nil;
     }
+    if (self.overlay != nil) {
+      let hit = self.overlay.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
     return self.child.hitTest(x, y);
   }
 
   fn setHover(x: int, y: int): bool {
-    return self.child.setHover(x, y);
+    var changed = false;
+    if (self.overlay != nil) {
+      if (self.overlay.hitTest(x, y) != nil) {
+        if (self.overlay.setHover(x, y)) {
+          changed = true;
+        }
+        if (self.child.setHover(-1, -1)) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.overlay.setHover(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.child.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
   }
 
   fn setPressed(x: int, y: int): bool {
-    return self.child.setPressed(x, y);
+    var changed = false;
+    if (self.overlay != nil) {
+      if (self.overlay.hitTest(x, y) != nil) {
+        if (self.overlay.setPressed(x, y)) {
+          changed = true;
+        }
+        if (self.child.clearPressed()) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.overlay.setPressed(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.child.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
   }
 
   fn clearPressed(): bool {
-    return self.child.clearPressed();
+    var changed = false;
+    if (self.overlay != nil && self.overlay.clearPressed()) {
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
   }
 }
 
@@ -1818,13 +1891,16 @@ class List extends Component implements Interactive {
 // row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
 // `List`, the highlight is not a persistent selection: it follows the pointer
 // and the keyboard, and only activation calls back. A menu can also carry
-// separators, checked items and inline submenus that expand or collapse under
-// their header.
+// separators, checked items and submenus, either inline or as a popup attached
+// to `Window.withOverlay`.
 class Menu extends List {
   submenus: map = {};
   expanded: map = {};
   separators: map = {};
   checkedItems: map = {};
+  popup: bool = false;
+  openIndex: int = -1;
+  popupFocus: bool = false;
   separatorColor: int = 0xFFE5E7EB;
   indentWidth: int = 12;
   checkWidth: int = 24;
@@ -1854,6 +1930,7 @@ class Menu extends List {
       self.pendingMenu = nil;
       self.pendingIndex = -1;
       self.pendingRow = -1;
+      _ = self.dismissPopups();
     }
     return self;
   }
@@ -1863,14 +1940,36 @@ class Menu extends List {
     self.pendingMenu = nil;
     self.pendingIndex = -1;
     self.pendingRow = -1;
+    if (self.openIndex == index) {
+      _ = self.closePopup();
+    }
     self.selected = -1;
     return self;
+  }
+
+  // A popup menu renders its submenus as floating panels instead of inline
+  // rows. Attach it to `Window.withOverlay` so the panel paints above the
+  // content tree.
+  fn withPopup(enabled: bool) {
+    self.popup = enabled;
+    self.openIndex = -1;
+    self.popupFocus = false;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn isPopup(): bool {
+    return self.popup;
   }
 
   fn withSubmenu(index: int, menu: Menu) {
     if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
         menu == self) {
       return self;
+    }
+    if (self.openIndex == index) {
+      _ = self.closePopup();
     }
     self.submenus[str(index)] = menu;
     self.expanded[str(index)] = true;
@@ -1887,9 +1986,19 @@ class Menu extends List {
     return self.submenus[str(index)];
   }
 
+  fn popupChild(): any {
+    if (!self.popup || self.openIndex < 0) {
+      return nil;
+    }
+    return self.submenuAt(self.openIndex);
+  }
+
   fn withSubmenuExpanded(index: int, expanded: bool) {
     if (!self.hasSubmenu(index)) {
       return self;
+    }
+    if (self.openIndex == index && !expanded) {
+      _ = self.closePopup();
     }
     self.expanded[str(index)] = expanded;
     self.pendingMenu = nil;
@@ -1919,6 +2028,12 @@ class Menu extends List {
     if (child == nil || child.disabled) {
       return false;
     }
+    if (self.popup) {
+      if (self.openIndex == index) {
+        return self.closePopup();
+      }
+      return self.openSubmenu(index);
+    }
     self.expanded[str(index)] = !self.isSubmenuExpanded(index);
     self.pendingMenu = nil;
     self.pendingIndex = -1;
@@ -1928,11 +2043,68 @@ class Menu extends List {
     return true;
   }
 
+  fn openSubmenu(index: int): bool {
+    if (!self.popup || index < 0 || index >= len(self.items) ||
+        self.isSeparator(index) || !self.hasSubmenu(index) ||
+        self.isItemDisabled(index)) {
+      return false;
+    }
+    if (self.openIndex == index) {
+      return false;
+    }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
+      return false;
+    }
+    self.openIndex = index;
+    _ = child.dismissPopups();
+    _ = child.selectFirst();
+    self.popupFocus = true;
+    self.selected = index;
+    return true;
+  }
+
+  fn closePopup(): bool {
+    if (self.openIndex < 0) {
+      return false;
+    }
+    let index = self.openIndex;
+    let child = self.submenuAt(index);
+    if (child != nil) {
+      child.focus = false;
+      _ = child.clearPressed();
+      _ = child.dismissPopups();
+    }
+    self.openIndex = -1;
+    self.popupFocus = false;
+    if (index >= 0 && index < self._rowCount()) {
+      self.selected = index;
+    }
+    return true;
+  }
+
+  fn dismissPopups(): bool {
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.dismissPopups()) {
+        changed = true;
+      }
+      if (self.closePopup()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   fn withSeparator(index: int, separator: bool) {
     if (index < 0 || index >= len(self.items)) {
       return self;
     }
     self.separators[str(index)] = separator;
+    if (separator && self.openIndex == index) {
+      _ = self.closePopup();
+    }
     self.hoverIndex = -1;
     self.selected = -1;
     return self;
@@ -1995,7 +2167,7 @@ class Menu extends List {
           out[len(out)] = {kind: "header", label: item, index: index,
                            menu: self, depth: depth, disabled: itemDisabled,
                            checkable: false, checked: false};
-          if (!itemDisabled && !child.disabled &&
+          if (!self.popup && !itemDisabled && !child.disabled &&
               self.isSubmenuExpanded(index)) {
             child._appendRows(out, depth + 1, itemDisabled || child.disabled);
           }
@@ -2032,9 +2204,91 @@ class Menu extends List {
     return self.disabled || row.disabled;
   }
 
+  fn _headerForRow(row: int): int {
+    let rows = self._rows();
+    if (row < 0 || row >= len(rows)) {
+      return -1;
+    }
+    if (rows[row].kind == "header") {
+      return row;
+    }
+    let depth = rows[row].depth;
+    var i = row - 1;
+    while (i >= 0) {
+      if (rows[i].kind == "header" && rows[i].depth < depth) {
+        return i;
+      }
+      i = i - 1;
+    }
+    return -1;
+  }
+
+  fn _firstHeaderRow(): int {
+    let rows = self._rows();
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.kind == "header" && !row.disabled && !row.menu.disabled) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn _firstChildRowFor(owner: any, index: int): int {
+    let rows = self._rows();
+    var header = -1;
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.kind == "header" && row.menu == owner && row.index == index) {
+        header = i;
+        break;
+      }
+      i = i + 1;
+    }
+    if (header < 0) {
+      return -1;
+    }
+    let child = owner.submenuAt(index);
+    let depth = rows[header].depth;
+    i = header + 1;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.depth <= depth) {
+        return -1;
+      }
+      if (row.kind == "item" && row.menu == child && !row.disabled) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
             self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self._placePopup(measure);
+    return self;
+  }
+
+  fn _placePopup(measure: function) {
+    if (!self.popup || self.openIndex < 0) {
+      return;
+    }
+    let child = self.submenuAt(self.openIndex);
+    if (child == nil) {
+      return;
+    }
+    let size = child.measure(self.preferredWidth, measure);
+    let rowY = self.y + self.padding + self.openIndex * self.rowHeight;
+    child.place(self.x + self.w, rowY, size[0], size[1], measure);
   }
 
   fn collect(out: array) {
@@ -2095,7 +2349,10 @@ class Menu extends List {
               rowY + int((self.rowHeight + self.size) / 2),
               textWidth, self.size, textColor, row.label, self.size);
         if (row.kind == "header") {
-          let arrow = row.menu.isSubmenuExpanded(row.index) ? "v" : ">";
+          var arrow = ">";
+          if (!self.popup && row.menu.isSubmenuExpanded(row.index)) {
+            arrow = "v";
+          }
           _push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
                 rowY + int((self.rowHeight + self.size) / 2),
                 self.arrowWidth, self.size, textColor, arrow, self.size);
@@ -2108,18 +2365,69 @@ class Menu extends List {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        child.collect(out);
+      }
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        let hit = child.hitTest(x, y);
+        if (hit != nil) {
+          return hit;
+        }
+      }
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
+    return nil;
   }
 
   fn setHover(x: int, y: int): bool {
-    var changed = super.setHover(x, y);
+    if (self.disabled) {
+      return super.setHover(x, y);
+    }
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        let over = child.hitTest(x, y) != nil;
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+        if (over) {
+          if (self.hover || self.hoverIndex != -1) {
+            self.hover = false;
+            self.hoverIndex = -1;
+            changed = true;
+          }
+          if (self.selected != self.openIndex) {
+            self.selected = self.openIndex;
+            changed = true;
+          }
+          self.popupFocus = true;
+          return changed;
+        }
+        self.popupFocus = false;
+      }
+    }
+    if (super.setHover(x, y)) {
+      changed = true;
+    }
     if (self.pendingMenu != nil && self._rowAt(x, y) != self.pendingRow) {
       self.pendingMenu = nil;
       self.pendingIndex = -1;
       self.pendingRow = -1;
       self.pressed = false;
-    }
-    if (self.disabled) {
-      return changed;
     }
     let index = self.hoverIndex;
     if (self.selected != index) {
@@ -2152,6 +2460,30 @@ class Menu extends List {
   // (the pointer-up path clears `pressed` before calling `activate`); moving
   // outside the menu or pressing another row drops it.
   fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child.hitTest(x, y) != nil) {
+          self.popupFocus = true;
+          return child.setPressed(x, y);
+        }
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+        self.popupFocus = false;
+      }
+      if (self.contains(x, y)) {
+        let row = self._rowAt(x, y);
+        if (row >= 0 && row != self.openIndex) {
+          if (self.dismissPopups()) {
+            changed = true;
+          }
+        }
+      } else if (self.dismissPopups()) {
+        changed = true;
+      }
+    }
     if (!self.disabled) {
       let row = self._rowAt(x, y);
       if (row >= 0) {
@@ -2164,14 +2496,17 @@ class Menu extends List {
             self.pressed = true;
             return true;
           }
-          return false;
+          return changed;
         }
       }
     }
     self.pendingMenu = nil;
     self.pendingIndex = -1;
     self.pendingRow = -1;
-    return super.setPressed(x, y);
+    if (super.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
   }
 
   // The highlight is the menu's active row; changing it never runs the action.
@@ -2196,6 +2531,124 @@ class Menu extends List {
     return true;
   }
 
+  fn selectFirst(): bool {
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selectFirst()) {
+        self.popupFocus = true;
+        return true;
+      }
+    }
+    return super.selectFirst();
+  }
+
+  fn selectLast(): bool {
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selectLast()) {
+        self.popupFocus = true;
+        return true;
+      }
+    }
+    return super.selectLast();
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child._enabledFrom(-1, 1) < 0) {
+          return self.closePopup();
+        }
+        if (child.adjust(delta)) {
+          self.popupFocus = true;
+          return true;
+        }
+        if (delta < 0) {
+          return self.closePopup();
+        }
+        return false;
+      }
+    }
+    return super.adjust(delta);
+  }
+
+  fn expand(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child.selected < 0 && child.selectFirst()) {
+          self.popupFocus = true;
+          return true;
+        }
+        if (!self.popupFocus) {
+          self.popupFocus = true;
+          return true;
+        }
+      }
+      return false;
+    }
+    var header = self._headerForRow(self.selected);
+    if (header < 0) {
+      header = self._firstHeaderRow();
+    }
+    if (header < 0) {
+      return false;
+    }
+    let row = self._rows()[header];
+    let owner = row.menu;
+    if (owner.popup) {
+      return owner.openSubmenu(row.index);
+    }
+    if (owner.isSubmenuExpanded(row.index)) {
+      let first = self._firstChildRowFor(owner, row.index);
+      if (first >= 0 && self.selected != first) {
+        self.selected = first;
+        return true;
+      }
+      return false;
+    }
+    owner.expanded[str(row.index)] = true;
+    let first = self._firstChildRowFor(owner, row.index);
+    if (first >= 0) {
+      self.selected = first;
+    }
+    return true;
+  }
+
+  fn collapse(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      return self.closePopup();
+    }
+    let header = self._headerForRow(self.selected);
+    if (header < 0) {
+      return false;
+    }
+    let row = self._rows()[header];
+    let owner = row.menu;
+    if (owner.popup) {
+      if (owner.openIndex != row.index) {
+        return false;
+      }
+      return owner.closePopup();
+    }
+    if (!owner.isSubmenuExpanded(row.index)) {
+      return false;
+    }
+    owner.expanded[str(row.index)] = false;
+    self.selected = header;
+    return true;
+  }
+
   fn activate(): bool {
     if (self.pendingMenu != nil) {
       let menu = self.pendingMenu;
@@ -2208,7 +2661,16 @@ class Menu extends List {
       self.hoverIndex = -1;
       return changed;
     }
-    if (self.disabled || self.selected < 0) {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selected >= 0) {
+        return child.activate();
+      }
+    }
+    if (self.selected < 0) {
       return false;
     }
     let rows = self._rows();
@@ -2230,10 +2692,6 @@ class Menu extends List {
     return true;
   }
 }
-
-// A single-line text input. The value is edited at `caret`; `onChange` sees the
-// new value after every edit and `onSubmit` runs on Return. A TextField takes
-// focus from Tab or a click, and the window loop feeds it SDL text input.
 class TextField extends Component {
   value: string;
   placeholder: string;
@@ -2836,15 +3294,31 @@ fn _contains(node, x, y) {
 // a method every container has to forward.
 fn _collectFocusable(node, out) {
   let kind = type(node);
+  if (kind == "Menu") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    let popup = node.popupChild();
+    if (popup != nil) {
+      _collectFocusable(popup, out);
+    }
+    return;
+  }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Slider" || kind == "List" || kind == "Menu") {
+      kind == "Slider" || kind == "List") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
     return;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel" ||
-      kind == "Scroll") {
+  if (kind == "Window") {
+    _collectFocusable(node.child, out);
+    if (node.overlay != nil) {
+      _collectFocusable(node.overlay, out);
+    }
+    return;
+  }
+  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
     _collectFocusable(node.child, out);
     return;
   }
@@ -3495,6 +3969,26 @@ fn adjustFocused(root, delta): bool {
   return node.adjust(delta);
 }
 
+// Right/Left on a focused Menu move into or out of a submenu. Other widgets
+// keep the old Left/Right behaviour (caret movement or list adjustment).
+@MustUse
+fn expandFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "Menu") {
+    return false;
+  }
+  return node.expand();
+}
+
+@MustUse
+fn collapseFocused(root): bool {
+  let node = _focusedNode(root);
+  if (node == nil || type(node) != "Menu") {
+    return false;
+  }
+  return node.collapse();
+}
+
 // The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
 // widget's `step` before calling `scrollBy`.
 @MustUse
@@ -3560,6 +4054,40 @@ fn pointerCancel(root): bool {
   let hovered = root.setHover(-1, -1);
   let pressed = root.clearPressed();
   return hovered || pressed;
+}
+
+fn _dismissPopups(node): bool {
+  let kind = type(node);
+  if (kind == "Menu") {
+    return node.dismissPopups();
+  }
+  if (kind == "Window") {
+    var changed = _dismissPopups(node.child);
+    if (node.overlay != nil && _dismissPopups(node.overlay)) {
+      changed = true;
+    }
+    return changed;
+  }
+  if (kind == "Column" || kind == "Row") {
+    var changed = false;
+    for child in node.children {
+      if (_dismissPopups(child)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
+    return _dismissPopups(node.child);
+  }
+  return false;
+}
+
+// Closes every open popup submenu in the tree; Escape and an outside click use
+// it. Returns whether a popup was open.
+@MustUse
+fn dismissPopups(root): bool {
+  return _dismissPopups(root);
 }
 
 // Releases the pointer. A button's `onClick` or a checkbox's `onChange` runs

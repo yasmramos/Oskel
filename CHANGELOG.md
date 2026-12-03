@@ -16,8 +16,8 @@ may change between minor versions.
   `isSubmenuExpanded(index)` and `toggleSubmenu(index)`. Clicking a submenu
   header toggles it; a collapsed submenu's rows leave the layout and the
   display list, so the menu's measured height shrinks, and the header arrow
-  changes from `v` to `>`. The submenu stays inline; popup/overlay placement
-  remains future work. `tests/native_build_ui.oskl` pins the VM/AOT parity.
+  changes from `v` to `>`. The submenu stays inline. `tests/native_build_ui.oskl`
+  pins the VM/AOT parity.
 
 - **Menu separators, checked items and inline submenus in `std.ui`.** `Menu`
   gains `withSeparator`/`withSeparators`, `withCheckedItem`/`withCheckedItems`,
@@ -26,6 +26,17 @@ may change between minor versions.
   activation before `onSelect`; a submenu renders inline with indented child
   rows and calls the child menu's `onSelect`. Navigation skips separators and
   headers, and disabling a parent hides its child rows.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
+- **Menu popups and overlays in `std.ui`.** `Menu` gains `withPopup(true)`,
+  `openSubmenu(index)`, `closePopup()`, `dismissPopups()`, `popupChild()` and
+  `isPopup()`. A popup submenu renders as a floating panel beside its header,
+  and a child menu can itself be a popup, so nested popups work.
+  `Window.withOverlay(child, x, y)` adds a layer painted above the content,
+  hit-tested first and clipped to the window, which is what makes a popup
+  escape the content tree. Right/Left open, enter and close the popup; a click
+  outside it, or Escape, closes it. Headers stay non-selectable: a click toggles
+  an inline header, and `expandFocused`/`collapseFocused` handle the keyboard.
   `tests/native_build_ui.oskl` pins the VM/AOT parity.
 
 - **Per-item disabled rows in `std.ui`.** `List` and `Menu` gain
