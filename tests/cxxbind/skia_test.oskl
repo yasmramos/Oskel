@@ -58,7 +58,10 @@ green.close();
 // A default-constructed Skia font has no typeface on modern releases, so a
 // drawString call would silently draw nothing. Both the advance and the pixels
 // must be non-empty.
-assert(skia.measureText("A", 24.0) > 0.0);
+let advance = skia.measureText("A", 24.0);
+if (advance <= 0.0) {
+  panic("the platform font manager supplied no typeface (advance " + str(advance) + ")");
+}
 let textSurface = skia.Surfaces.raster(32, 32);
 let textCanvas = textSurface.getCanvas();
 textCanvas.clear(0xFFFFFFFF);
