@@ -2192,18 +2192,16 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.retInsn();
 
   // --- the per-thread pcall handler (PHASE 15.2b) ---
-  // `pthread_key_create` stores the key in the hidden slot the lowering
-  // reserved; every `pcall` and the error sink then use that thread's value, so
-  // two workers can catch errors at the same time.
+  // `pthread_key_create` writes the key through rdi and returns a status, so
+  // the out-parameter is the value to keep; storing rax would replace the key
+  // with 0, which only works on hosts whose first key happens to be 0 (glibc).
+  // Every `pcall` and the error sink read that thread-local slot, so two
+  // workers can catch errors at the same time.
   code.bind(handles.tlsInit);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 16);
-  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot, across the call
-  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);        // destructor = NULL
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // destructor = NULL
   code.callExternal("pthread_key_create");
-  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
-  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();

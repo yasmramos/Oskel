@@ -1461,7 +1461,7 @@ assertEq(popupMenu.popupFocus, true);
 assertEq(popupMenu.popupChild(), popupChild);
 assertEq(popupChild.selected, 0);
 ui.layout(popupRoot, 300, 200);
-assertEq(popupChild.x, 170);
+assertEq(popupChild.x, 140);
 assertEq(popupChild.y, 18);
 assertEq(popupChild.w, 160);
 assertEq(popupChild.h, 64);
@@ -1514,13 +1514,38 @@ ui.layout(offsetRoot, 300, 200);
 assertEq(offsetMenu.openSubmenu(1), true);
 assertEq(offsetMenu.selected, 1);
 ui.layout(offsetRoot, 300, 200);
-assertEq(offsetChild.x, 170);
+assertEq(offsetChild.x, 140);
 assertEq(offsetChild.y, 42);
 assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
 assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, true);
 assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, false);
+
+// A popup that would cross the right edge flips to the header's left when it
+// fits there; one that would cross the bottom is shifted up.
+let flipChild = ui.Menu(["A", "B"], (index: any) => nil);
+let flipMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, flipChild);
+let flipRoot = ui.Window("FlipPopup", 500, 200, ui.Button("B", () => nil))
+  .withOverlay(flipMenu, 200, 10);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipMenu.openSubmenu(0), true);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipChild.x, 40);
+assertEq(ui.hitTest(flipRoot, 50, 30), flipChild);
+
+let clampChild = ui.Menu(["A", "B"], (index: any) => nil);
+let clampMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, clampChild);
+let clampRoot = ui.Window("ClampPopup", 300, 100, ui.Button("B", () => nil))
+  .withOverlay(clampMenu, 10, 50);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampMenu.openSubmenu(0), true);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampChild.y, 36);
 
 // Nested inline headers collapse and expand at the level that owns them, and
 // popup submenus can open another popup beside themselves.
