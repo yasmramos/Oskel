@@ -1,9 +1,24 @@
 # Building a library
 
-`oskel build` produces an executable. The pieces that make a **library** are the
-other half, and they are landing one at a time (PHASE 10.4/10.5).
+`oskel build` produces an executable. A **library** is the other half
+(PHASE 10.4/10.5): a relocatable object that a C program links and calls.
 
-## What exists today
+```sh
+oskel build --mode hosted --emit-object -o mylib.o mylib.oskl
+cc -o app main.c mylib.o -lm
+```
+
+```oskel
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+```
+
+`export fn` changes nothing about the function itself: Oskel code calls it like
+any other function, and the VM runs it unchanged. It adds one thing — a C entry
+point under the function's own name.
+
+## What the object contains
 
 | Piece | Where | Status |
 |-------|-------|--------|
@@ -12,56 +27,88 @@ other half, and they are landing one at a time (PHASE 10.4/10.5).
 | Multi-object link (`-r`, several inputs) | `linkRelocatable` | ELF, COFF |
 | Writable `.data` in the object | `buildRelocatableObject(..., data)` | ELF, COFF, Mach-O |
 | `export fn` in the language | parser, compiler, `Bytecode::exportedFns` | parsed and validated |
-| C entry point per `export fn` | — | **not emitted yet** |
+| C entry point per `export fn` | `emitCallbackBody`, `AotCallbackSignature::libraryState` | emitted |
+| `oskel_module_init` | `lowerToX64` | emitted |
 | Shared library (`.so`/`.dylib`/`.dll`) | — | planned |
 
-A build that declares an `export fn` stops with a dedicated message and exit
-code 65, because the internal calling convention is not a C ABI: exporting it
-would produce a symbol a C compiler calls wrongly.
+A library object **defines no `main`** — a C program supplies its own — and
+exports one symbol per `export fn` plus:
+
+```c
+void oskel_module_init(void);
+```
+
+It is idempotent and runs the module body (the top-level statements, including
+the arena and global-table setup). Every entry point calls it first, so a caller
+never has to; calling it explicitly is how a caller surfaces a module-level
+failure before the first real call.
+
+`--emit-object` requires `--mode hosted`: a freestanding image is a closed
+binary with no host and no linker, so a build that declares an `export fn` there
+stops with a dedicated message and exit 65. It must not export the internal
+convention, which a C compiler would call wrongly.
 
 ## Why the object needs writable state
 
 While the chunk runs, the global table lives in `r15` and the arena cursor and
 end in `r13`/`r14`. A C caller enters a library later, from a stack frame the
 program never set up, so those registers hold whatever the caller had. The
-library therefore keeps them in a **static block** in `.data`, which is why the
-object writer takes a `data` block at all:
+library therefore keeps them in a **static block** in `.data` (48 bytes,
+`kLibraryStateSize`), which is why the object writer takes a `data` block at
+all:
 
 ```text
 oskel_data
-  +0   global table pointer
-  +8   arena cursor
-  +16  arena end
-  +24  initialized flag
+  +0   closure tag      (unused: each export reads its own global slot)
+  +8   closure payload
+  +16  global table base  -- also the "the body has run" flag
+  +24  pointer to the arena state (+32)
+  +32  arena cursor
+  +40  arena end
 ```
+
+The layout is deliberately the one a **callback context** has, so an export and
+a callback share one body emitter (`emitCallbackBody`) and cannot drift: the
+only difference is where the context address comes from — `r10` for a
+registration, `lea [rip + oskel_data]` for an export — and the extra first-call
+step.
 
 Each entry point, on entry:
 
-1. checks the initialized flag; when it is clear, runs the module body once,
-   allocates the arena and the global table, and sets the flag;
-2. converts the C arguments into an argument window (the inverse of
-   `emitCallbackBody`);
-3. loads the closure from its global slot and calls it through `oskel_call`;
-4. converts the result to the declared C class;
-5. publishes the advanced arena cursor/end back into the block, so the next
+1. **stages the C arguments first** (they live in caller-saved registers);
+2. checks `+16`; when it is clear, calls `oskel_module_init`, which runs the
+   module body once. The body publishes the program state into the block on
+   every root exit, which is what fills `+16`, `+24` and the arena words;
+3. loads the global base, arena cursor and arena end from the block;
+4. boxes each C argument into the argument window (`args[i]` at
+   `args - 16*i`, the same shape a callback uses);
+5. loads the closure from the export's global slot and calls it through
+   `oskel_call`;
+6. converts the returned `AotValue` to the declared C class;
+7. publishes the advanced arena cursor/end back into the block, so the next
    call resumes from the program's current arena.
 
-The callback stub (`oskel_callback_create`) already does 2 and 4 for one call;
-a library entry point is the same conversion with the state in a static instead
-of a context block, plus step 1.
+Steps 4 and 6 are the callback body unchanged; step 1 must come before step 2
+because the module body clobbers every caller-saved register.
 
 ## The signature surface
 
-An `export fn` parameter or return value is one of:
+An `export fn` parameter is one of:
 
 | Oskel | C | Notes |
 |-------|-----|-------|
-| `int` | `int64_t` | the only integer width; `int32`/`uint8`… are FFI-only spellings |
+| `int` | `int` | a C `int` is 32 bits; the payload is sign-extended |
 | `double` | `double` | |
-| `bool` | `bool` | |
+| `bool` | `bool` | 0 or 1 |
 | `cstring` | `const char *` | a NUL-terminated byte string |
-| `ptr` | `void *` | an opaque handle; `nil` is NULL |
-| *(nothing)* | `void` | |
+| `ptr` | `void *` | the address is boxed into a handle Oskel can use |
+
+and the return type is one of `int`, `double`, `bool`, `cstring`, or nothing.
+
+`ptr` is accepted as a **parameter but not as a return**: a `ptr` return would
+hand the caller an arena handle, not the address it passed, and a caller that
+treated it as a pointer would corrupt memory. A `cstring` has a real C spelling
+in both directions, so it stays.
 
 Everything else is rejected at compile time with a message naming the type. The
 restriction is deliberate: a `string` needs a length and an ownership rule, an
@@ -70,21 +117,29 @@ needs a layout this ABI does not define. Exporting one would be a promise the
 object cannot keep, and the failure would show up as a corrupted caller rather
 than an error.
 
-## What a caller will look like
+## What a caller looks like
 
 ```c
-#include "mylib.h"
+#include <stdio.h>
+
+int add(int a, int b);
+void oskel_module_init(void);
 
 int main(void) {
-    mylib_init();                 /* idempotent; also called by the entries */
-    printf("%lld\n", add(2, 3));
+    oskel_module_init();          /* optional: every entry runs it on first call */
+    printf("%d\n", add(2, 3));
     return 0;
 }
 ```
 
-The header is generated from the same signature the compiler validated, so the
-two cannot drift: `bindgen` already turns a declaration into Oskel, and the
-reverse direction is the natural place for it.
+The library keeps its state between calls, so a module-level `var counter`
+advances across `bump()` calls exactly as it does in the VM. That state is
+process-lifetime: it is never freed, because C may hold a pointer the library
+returned.
+
+A generated header (the inverse of `bindgen`) is not written yet; the
+declarations above are the ones the compiler validated, and
+`tests/hosted/export_fn_caller.c` is the reference.
 
 ## Not to do
 
@@ -94,3 +149,7 @@ reverse direction is the natural place for it.
   pointer the library returned, so the state must outlive the call.
 - Do not free the state when an entry point returns, for the same reason the
   callback page is process-lifetime: C may store what it was handed.
+- Do not stage the C arguments after the module init. The body clobbers every
+  caller-saved register, so an argument read afterwards is whatever the body
+  left there — a `cstring` parameter arrived as garbage and the process
+  segfaulted.
