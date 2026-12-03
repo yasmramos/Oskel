@@ -2520,19 +2520,46 @@ target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slices are straight-line and general-purpose-register only. They
-support `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/
-`xor`/`cmp` (register or immediate), `shl`/`shr` (imm8 or `cl`), `lea`
-(64/32/16-bit destination), `push`/`pop` (64-bit or 16-bit register),
-`syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
-`out dx, al`, `cpuid` and `rdtsc`. A 32-bit write zero-extends into the 64-bit
-register; a 16-bit or 8-bit write leaves the upper bits alone. The operands of
-one instruction must have the same width. The high-byte registers (`ah`, `ch`,
-`dh`, `bh`), an indexed memory operand (`[rax+rbx*8]`), a label or a branch is
-a compile error with the instruction's source position, not a mis-encoded
-instruction. A floating-point, struct or callback parameter/return and a C
-variadic are rejected at compile time, because the body's ABI is the scalar
-integer path; a `ptr` or `cstring` parameter travels as the raw address.
+The first slices are general-purpose-register only. They support `mov`
+(register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
+(register or immediate), `shl`/`shr` (imm8 or `cl`), `lea` (64/32/16-bit
+destination), `push`/`pop` (64-bit or 16-bit register), `syscall`, `nop`, `hlt`,
+`cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`, `out dx, al`, `cpuid`,
+`rdtsc` and `test` (`test al, imm8`, `test r64, imm`, `test r64, r64`) — the
+flag-only bit probe a poll loop needs, since `and al, 0x20` would destroy the
+byte it examines. A 32-bit write zero-extends into the 64-bit register; a 16-bit or
+8-bit write leaves the upper bits alone. The operands of one instruction must
+have the same width. The high-byte registers (`ah`, `ch`, `dh`, `bh`) and an
+indexed memory operand (`[rax+rbx*8]`) are a compile error with the
+instruction's source position, not a mis-encoded instruction. A floating-point,
+struct or callback parameter/return and a C variadic are rejected at compile
+time, because the body's ABI is the scalar integer path; a `ptr` or `cstring`
+parameter travels as the raw address.
+
+A body may define branch targets and jump to them (PHASE 16.1). `@name:`
+defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
+or a conditional tail is written in the body itself:
+
+```oskel
+asm fn waitReady(): void {
+    mov dx, 0x3FD;
+@poll:
+    in al, dx;
+    test al, 0x20;
+    jz @poll;
+}
+```
+
+The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
+`jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
+`jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the
+first instruction is emitted, so a forward jump resolves. A jump to a name the
+body never defines (`unknown label '@x'`), a second definition of the same name
+(`duplicate label '@x'`) and a label used as a data operand (`a label is only
+the target of a jump`) are compile errors with the instruction's source
+position, not a silently wrong relative offset. An unused label emits nothing.
+A `call`/`ret` pair inside a body is still out of scope: the compiler emits the
+epilogue, so a body must not `ret` (BACKLOG §6).
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a

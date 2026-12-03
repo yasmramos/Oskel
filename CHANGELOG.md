@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **Labels and branches in `asm fn` (PHASE 16.1).** A body may define branch
+  targets with `@name:` and jump to them with `jmp` or any of `je`/`jz`,
+  `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`, `jbe`, `ja`, `jae`, so a poll
+  loop or a conditional tail is written in the body itself. Every label is
+  bound before the first instruction is emitted, so a forward jump resolves.
+  An unknown label, a duplicate definition and a label used as a data operand
+  are compile errors that name the offending label. The new `test` forms
+  (`test al, imm8`, `test r64, imm`, `test r64, r64`) set the flags without
+  destroying the value under test. Labels survive an `.oskc` round trip
+  (format version 7). The VM still reports that an `asm fn` needs a native
+  build, and WebAssembly still rejects a used declaration.
+
 - **Horizontal `std.ui.Scroll`.** `Scroll(...).withHorizontal(true)` now keeps
   the child's measured width, translates it by `offsetX`, clips it to the
   viewport and draws a bottom scrollbar when the content is wider. The new

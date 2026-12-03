@@ -1,0 +1,220 @@
+// Fixture for `asm fn` labels and branches (PHASE 16.1). Built and run by
+// `tests/asm_case.cmake`; not a VM test, because the VM cannot execute x86-64
+// assembly (it seeds a trap and reports the limitation).
+//
+// Every body here uses `@label:` definitions and `jmp`/`jcc`, including forward
+// jumps, so the golden file pins the fixup resolution as well as each condition
+// code. The unsigned forms are checked against a value that is negative when
+// read as signed, which is the case a wrongly selected opcode would flip.
+
+asm fn sumTo(n: int64): int64 {
+    mov rax, 0;
+    mov rcx, 0;
+@loop:
+    cmp rcx, rdi;
+    jge @done;
+    add rax, rcx;
+    add rcx, 1;
+    jmp @loop;
+@done:
+}
+
+asm fn sign(x: int64): int64 {
+    cmp rdi, 0;
+    je @zero;
+    jl @negative;
+    mov rax, 1;
+    jmp @end;
+@negative:
+    mov rax, 0;
+    sub rax, 1;
+    jmp @end;
+@zero:
+    mov rax, 0;
+@end:
+}
+
+asm fn maxUnsigned(a: int64, b: int64): int64 {
+    mov rax, rdi;
+    cmp rdi, rsi;
+    jae @keepFirst;
+    mov rax, rsi;
+@keepFirst:
+}
+
+asm fn pickLess(a: int64, b: int64): int64 {
+    cmp rdi, rsi;
+    jl @yes;
+    jmp @no;
+@yes:
+    mov rax, 1;
+    jmp @end;
+@no:
+    mov rax, 0;
+@end:
+}
+
+asm fn skipOver(): int64 {
+    mov rax, 7;
+    jmp @after;
+    mov rax, 99;
+@after:
+}
+
+asm fn entryLabel(): int64 {
+    jmp @entry;
+    mov rax, 5;
+@entry:
+    mov rax, 42;
+}
+
+asm fn onlyWhenThree(x: int64): int64 {
+    mov rax, 0;
+    cmp rdi, 3;
+    jnz @done;
+    mov rax, 1;
+@done:
+}
+
+asm fn belowTen(x: int64): int64 {
+    cmp rdi, 10;
+    jb @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn atMostTen(x: int64): int64 {
+    cmp rdi, 10;
+    jbe @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn aboveTen(x: int64): int64 {
+    cmp rdi, 10;
+    ja @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn signedGreater(a: int64, b: int64): int64 {
+    cmp rdi, rsi;
+    jg @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn signedAtLeast(a: int64, b: int64): int64 {
+    cmp rdi, rsi;
+    jge @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn signedAtMost(a: int64, b: int64): int64 {
+    cmp rdi, rsi;
+    jle @yes;
+    mov rax, 0;
+    jmp @end;
+@yes:
+    mov rax, 1;
+@end:
+}
+
+asm fn multiply(a: int64, b: int64): int64 {
+    mov rax, 0;
+    mov rcx, 0;
+@again:
+    cmp rcx, rsi;
+    jge @done;
+    add rax, rdi;
+    add rcx, 1;
+    jmp @again;
+@done:
+}
+
+print(sumTo(5));
+print(sumTo(0));
+print(sumTo(100));
+print(sign(7));
+print(sign(-7));
+print(sign(0));
+print(maxUnsigned(1, -1));
+print(pickLess(1, 2));
+print(pickLess(2, 1));
+print(skipOver());
+print(entryLabel());
+print(onlyWhenThree(3));
+print(onlyWhenThree(4));
+print(belowTen(5));
+print(belowTen(10));
+print(belowTen(11));
+print(atMostTen(10));
+print(atMostTen(11));
+print(aboveTen(11));
+print(aboveTen(10));
+print(signedGreater(5, 3));
+print(signedGreater(3, 5));
+print(signedGreater(-1, -2));
+print(signedAtLeast(3, 3));
+print(signedAtMost(3, 3));
+print(signedAtMost(4, 3));
+asm fn lowBitSet(x: int64): int64 {
+    mov rax, 0;
+    test rdi, 1;
+    jz @clear;
+    mov rax, 1;
+@clear:
+}
+
+asm fn byteBitSet(x: int64): int64 {
+    test al, 8;
+    jz @clear;
+    mov rax, 1;
+    jmp @done;
+@clear:
+    mov rax, 0;
+@done:
+}
+
+asm fn mask64(x: int64): int64 {
+    mov rax, 0;
+    test rdi, 16;
+    jz @none;
+    mov rax, 1;
+@none:
+}
+
+asm fn bothBits(x: int64, y: int64): int64 {
+    mov rax, 0;
+    test rdi, rsi;
+    jz @none;
+    mov rax, 1;
+@none:
+}
+
+print(multiply(6, 7));
+print(multiply(0, 5));
+print(lowBitSet(3));
+print(lowBitSet(4));
+print(byteBitSet(8));
+print(byteBitSet(7));
+print(mask64(16));
+print(mask64(15));
+print(bothBits(6, 3));
+print(bothBits(4, 3));

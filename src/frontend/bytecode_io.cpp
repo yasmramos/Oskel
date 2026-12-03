@@ -238,6 +238,7 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
     appendU32(out, static_cast<std::uint32_t>(fn.body.size()));
     for (const AsmInstruction& instruction : fn.body) {
       appendString(out, instruction.mnemonic);
+      appendString(out, instruction.label);
       appendU32(out, static_cast<std::uint32_t>(instruction.operands.size()));
       for (const AsmOperand& operand : instruction.operands) {
         appendU8(out, static_cast<std::uint8_t>(operand.kind));
@@ -632,12 +633,13 @@ Bytecode readChunk(Reader& reader, int depth) {
     for (std::uint32_t j = 0; j < instructionCount; ++j) {
       AsmInstruction instruction;
       instruction.mnemonic = reader.str("asm mnemonic");
+      instruction.label = reader.str("asm label");
       const std::uint32_t operandCount = reader.u32("asm operand count");
       instruction.operands.reserve(operandCount);
       for (std::uint32_t k = 0; k < operandCount; ++k) {
         AsmOperand operand;
         const std::uint8_t kind = reader.u8("asm operand kind");
-        if (kind > 2) throw BytecodeIoError("invalid asm operand kind " + std::to_string(kind));
+        if (kind > 3) throw BytecodeIoError("invalid asm operand kind " + std::to_string(kind));
         operand.kind = static_cast<AsmOperand::Kind>(kind);
         operand.name = reader.str("asm operand name");
         operand.imm = static_cast<std::int64_t>(reader.u64("asm immediate"));

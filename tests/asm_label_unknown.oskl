@@ -1,0 +1,9 @@
+// A jump to a label the body never defines is a clean build failure that names
+// the label, not a silently mis-encoded relative offset.
+
+asm fn broken(x: int64): int64 {
+    mov rax, 0;
+    jmp @missing;
+}
+
+print(broken(1));
