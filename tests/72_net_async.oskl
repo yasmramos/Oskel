@@ -35,7 +35,16 @@ async fn main(): void {
   assert(elapsed >= 15, "recvSome timed out after " + str(elapsed) + "ms");
 
   let sender = spawn sendLater(peer);
+  let beforeSteps = __oskel_async_steps;
+  let recvStarted = clock();
   let got = await async_net.recvExact(client, 5, 1000);
+  let recvMs = int((clock() - recvStarted) * 1000);
+  let steps = __oskel_async_steps - beforeSteps;
+  // A descriptor wake-up must run the waiting task, not spin until its
+  // deadline: the reply arrives after 30ms, so a read that waits the full
+  // second is the scheduler failing to dispatch on readiness.
+  assert(recvMs < 500, "recvExact took " + str(recvMs) + "ms");
+  assert(steps < 50, "recvExact used " + str(steps) + " scheduler steps");
   assertEq(got.ok, true);
   assertEq(got.data, "hello");
   await sender;
