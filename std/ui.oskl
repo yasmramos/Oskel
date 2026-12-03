@@ -1895,9 +1895,9 @@ class List extends Component implements Interactive {
 // to `Window.withOverlay`.
 class Menu extends List {
   submenus: map = {};
+  expanded: map = {};
   separators: map = {};
   checkedItems: map = {};
-  expanded: map = {};
   popup: bool = false;
   openIndex: int = -1;
   popupFocus: bool = false;
@@ -1905,6 +1905,9 @@ class Menu extends List {
   indentWidth: int = 12;
   checkWidth: int = 24;
   arrowWidth: int = 12;
+  pendingMenu: any = nil;
+  pendingIndex: int = -1;
+  pendingRow: int = -1;
 
   fn init(items: array, onSelect: function) {
     super(items, -1, onSelect);
@@ -1924,6 +1927,9 @@ class Menu extends List {
     super.withDisabled(enabled);
     if (enabled) {
       self.selected = -1;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
       _ = self.dismissPopups();
     }
     return self;
@@ -1931,6 +1937,9 @@ class Menu extends List {
 
   fn withDisabledItem(index: int, disabled: bool) {
     super.withDisabledItem(index, disabled);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
     if (self.openIndex == index) {
       _ = self.closePopup();
     }
@@ -1954,33 +1963,6 @@ class Menu extends List {
     return self.popup;
   }
 
-  fn withExpanded(index: int, expanded: bool) {
-    if (index < 0 || index >= len(self.items) || self.isSeparator(index)) {
-      return self;
-    }
-    self.expanded[str(index)] = expanded;
-    if (!expanded) {
-      let header = self._headerRow(self, index);
-      if (header >= 0) {
-        self.selected = header;
-      } else {
-        self.selected = -1;
-      }
-    }
-    return self;
-  }
-
-  fn isExpanded(index: int): bool {
-    if (self.popup) {
-      return false;
-    }
-    let value = self.expanded[str(index)];
-    if (value == nil) {
-      return true;
-    }
-    return value == true;
-  }
-
   fn withSubmenu(index: int, menu: Menu) {
     if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
         menu == self) {
@@ -1990,6 +1972,7 @@ class Menu extends List {
       _ = self.closePopup();
     }
     self.submenus[str(index)] = menu;
+    self.expanded[str(index)] = true;
     self.hoverIndex = -1;
     self.selected = -1;
     return self;
@@ -2010,33 +1993,74 @@ class Menu extends List {
     return self.submenuAt(self.openIndex);
   }
 
-  fn openSubmenu(index: int): bool {
-    if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
-        !self.hasSubmenu(index) || self.isItemDisabled(index)) {
+  fn withSubmenuExpanded(index: int, expanded: bool) {
+    if (!self.hasSubmenu(index)) {
+      return self;
+    }
+    if (self.openIndex == index && !expanded) {
+      _ = self.closePopup();
+    }
+    self.expanded[str(index)] = expanded;
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSubmenuCollapsed(index: int) {
+    return self.withSubmenuExpanded(index, false);
+  }
+
+  fn isSubmenuExpanded(index: int): bool {
+    if (!self.hasSubmenu(index)) {
+      return false;
+    }
+    return self.expanded[str(index)] != false;
+  }
+
+  fn toggleSubmenu(index: int): bool {
+    if (self.disabled || self.isItemDisabled(index)) {
+      return false;
+    }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
       return false;
     }
     if (self.popup) {
       if (self.openIndex == index) {
-        return false;
+        return self.closePopup();
       }
-      self.openIndex = index;
-      let child = self.submenuAt(index);
-      if (child != nil) {
-        _ = child.dismissPopups();
-        _ = child.selectFirst();
-      }
-      self.popupFocus = true;
-      self.selected = index;
-      return true;
+      return self.openSubmenu(index);
     }
-    if (self.isExpanded(index)) {
+    self.expanded[str(index)] = !self.isSubmenuExpanded(index);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return true;
+  }
+
+  fn openSubmenu(index: int): bool {
+    if (!self.popup || index < 0 || index >= len(self.items) ||
+        self.isSeparator(index) || !self.hasSubmenu(index) ||
+        self.isItemDisabled(index)) {
       return false;
     }
-    self.expanded[str(index)] = true;
-    let first = self._firstChildRow(index);
-    if (first >= 0) {
-      self.selected = first;
+    if (self.openIndex == index) {
+      return false;
     }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
+      return false;
+    }
+    self.openIndex = index;
+    _ = child.dismissPopups();
+    _ = child.selectFirst();
+    self.popupFocus = true;
+    self.selected = index;
     return true;
   }
 
@@ -2129,34 +2153,29 @@ class Menu extends List {
     }
   }
 
-  fn _appendRows(out: array, depth: int, inheritedDisabled: bool,
-                  parentMenu: any, parentIndex: int) {
+  fn _appendRows(out: array, depth: int, inheritedDisabled: bool) {
     var index = 0;
     for item in self.items {
-      let itemDisabled = inheritedDisabled || self.isItemDisabled(index);
       if (self.isSeparator(index)) {
         out[len(out)] = {kind: "separator", label: "", index: index,
-                         menu: self, depth: depth, disabled: itemDisabled,
-                         checkable: false, checked: false,
-                         parentMenu: parentMenu, parentIndex: parentIndex};
+                         menu: self, depth: depth, disabled: inheritedDisabled,
+                         checkable: false, checked: false};
       } else {
+        let itemDisabled = inheritedDisabled || self.isItemDisabled(index);
         let child = self.submenuAt(index);
         if (child != nil) {
           out[len(out)] = {kind: "header", label: item, index: index,
                            menu: self, depth: depth, disabled: itemDisabled,
-                           checkable: false, checked: false,
-                           parentMenu: parentMenu, parentIndex: parentIndex};
-          if (!self.popup && self.isExpanded(index) && !itemDisabled &&
-              !child.disabled) {
-            child._appendRows(out, depth + 1, itemDisabled || child.disabled,
-                              self, index);
+                           checkable: false, checked: false};
+          if (!self.popup && !itemDisabled && !child.disabled &&
+              self.isSubmenuExpanded(index)) {
+            child._appendRows(out, depth + 1, itemDisabled || child.disabled);
           }
         } else {
           out[len(out)] = {kind: "item", label: item, index: index,
                            menu: self, depth: depth, disabled: itemDisabled,
                            checkable: self.isItemCheckable(index),
-                           checked: self.isItemChecked(index),
-                           parentMenu: parentMenu, parentIndex: parentIndex};
+                           checked: self.isItemChecked(index)};
         }
       }
       index = index + 1;
@@ -2165,7 +2184,7 @@ class Menu extends List {
 
   fn _rows(): array {
     var rows = [];
-    self._appendRows(rows, 0, self.disabled, nil, -1);
+    self._appendRows(rows, 0, self.disabled);
     return rows;
   }
 
@@ -2179,18 +2198,37 @@ class Menu extends List {
       return true;
     }
     let row = rows[index];
-    if (row.kind == "separator") {
+    if (row.kind != "item") {
       return true;
     }
     return self.disabled || row.disabled;
   }
 
-  fn _headerRow(owner: any, index: int): int {
+  fn _headerForRow(row: int): int {
+    let rows = self._rows();
+    if (row < 0 || row >= len(rows)) {
+      return -1;
+    }
+    if (rows[row].kind == "header") {
+      return row;
+    }
+    let depth = rows[row].depth;
+    var i = row - 1;
+    while (i >= 0) {
+      if (rows[i].kind == "header" && rows[i].depth < depth) {
+        return i;
+      }
+      i = i - 1;
+    }
+    return -1;
+  }
+
+  fn _firstHeaderRow(): int {
     let rows = self._rows();
     var i = 0;
     while (i < len(rows)) {
       let row = rows[i];
-      if (row.kind == "header" && row.menu == owner && row.index == index) {
+      if (row.kind == "header" && !row.disabled && !row.menu.disabled) {
         return i;
       }
       i = i + 1;
@@ -2198,22 +2236,27 @@ class Menu extends List {
     return -1;
   }
 
-  fn _firstChildRow(index: int): int {
-    return self._firstChildRowFor(self, index);
-  }
-
   fn _firstChildRowFor(owner: any, index: int): int {
     let rows = self._rows();
-    let header = self._headerRow(owner, index);
+    var header = -1;
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.kind == "header" && row.menu == owner && row.index == index) {
+        header = i;
+        break;
+      }
+      i = i + 1;
+    }
     if (header < 0) {
       return -1;
     }
     let child = owner.submenuAt(index);
-    let headerDepth = rows[header].depth;
-    var i = header + 1;
+    let depth = rows[header].depth;
+    i = header + 1;
     while (i < len(rows)) {
       let row = rows[i];
-      if (row.depth <= headerDepth) {
+      if (row.depth <= depth) {
         return -1;
       }
       if (row.kind == "item" && row.menu == child && !row.disabled) {
@@ -2222,30 +2265,6 @@ class Menu extends List {
       i = i + 1;
     }
     return -1;
-  }
-
-  fn _expandInline(owner: any, index: int): bool {
-    if (owner.popup || owner.isExpanded(index)) {
-      return false;
-    }
-    owner.expanded[str(index)] = true;
-    let first = self._firstChildRowFor(owner, index);
-    if (first >= 0) {
-      self.selected = first;
-    }
-    return true;
-  }
-
-  fn _collapseInline(owner: any, index: int): bool {
-    if (owner.popup || !owner.isExpanded(index)) {
-      return false;
-    }
-    owner.expanded[str(index)] = false;
-    let header = self._headerRow(owner, index);
-    if (header >= 0) {
-      self.selected = header;
-    }
-    return true;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -2294,11 +2313,10 @@ class Menu extends List {
       } else {
         let indent = row.depth * self.indentWidth;
         let itemDisabled = self.disabled || row.disabled;
-        if (!itemDisabled && row.kind != "separator" &&
-            index == self.selected) {
+        if (!itemDisabled && row.kind == "item" && index == self.selected) {
           _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
                 self.selectedBackground, "", 0);
-        } else if (!itemDisabled && row.kind != "separator" &&
+        } else if (!itemDisabled && row.kind == "item" &&
                    index == self.hoverIndex) {
           _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
                 self.hoverBackground, "", 0);
@@ -2306,7 +2324,7 @@ class Menu extends List {
         var textColor = self.color;
         if (itemDisabled) {
           textColor = self.disabledColor;
-        } else if (row.kind != "separator" && index == self.selected) {
+        } else if (row.kind == "item" && index == self.selected) {
           textColor = self.selectedColor;
         }
         var textX = self.x + self.padding + indent;
@@ -2331,13 +2349,13 @@ class Menu extends List {
               rowY + int((self.rowHeight + self.size) / 2),
               textWidth, self.size, textColor, row.label, self.size);
         if (row.kind == "header") {
-          var marker = ">";
-          if (!self.popup && self.isExpanded(row.index)) {
-            marker = "v";
+          var arrow = ">";
+          if (!self.popup && row.menu.isSubmenuExpanded(row.index)) {
+            arrow = "v";
           }
           _push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
                 rowY + int((self.rowHeight + self.size) / 2),
-                self.arrowWidth, self.size, textColor, marker, self.size);
+                self.arrowWidth, self.size, textColor, arrow, self.size);
         }
       }
       rowY = rowY + self.rowHeight;
@@ -2405,6 +2423,12 @@ class Menu extends List {
     if (super.setHover(x, y)) {
       changed = true;
     }
+    if (self.pendingMenu != nil && self._rowAt(x, y) != self.pendingRow) {
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      self.pressed = false;
+    }
     let index = self.hoverIndex;
     if (self.selected != index) {
       self.selected = index;
@@ -2413,6 +2437,28 @@ class Menu extends List {
     return changed;
   }
 
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+
+  // A header is not selectable, but pressing it arms the expand/collapse that
+  // `activate` performs on release. The pending pair survives `clearPressed`
+  // (the pointer-up path clears `pressed` before calling `activate`); moving
+  // outside the menu or pressing another row drops it.
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     if (self.popup && self.openIndex >= 0) {
@@ -2438,28 +2484,29 @@ class Menu extends List {
         changed = true;
       }
     }
+    if (!self.disabled) {
+      let row = self._rowAt(x, y);
+      if (row >= 0) {
+        let info = self._rows()[row];
+        if (info.kind == "header" && !info.disabled && !info.menu.disabled) {
+          self.pendingMenu = info.menu;
+          self.pendingIndex = info.index;
+          self.pendingRow = row;
+          if (!self.pressed) {
+            self.pressed = true;
+            return true;
+          }
+          return changed;
+        }
+      }
+    }
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
     if (super.setPressed(x, y)) {
       changed = true;
     }
     return changed;
-  }
-
-  fn _rowAt(x: int, y: int): int {
-    if (!self.contains(x, y)) {
-      return -1;
-    }
-    if (self.rowHeight < 1) {
-      return -1;
-    }
-    let top = self.y + self.padding;
-    if (y < top) {
-      return -1;
-    }
-    let row = int((y - top) / self.rowHeight);
-    if (row < 0 || row >= self._rowCount()) {
-      return -1;
-    }
-    return row;
   }
 
   // The highlight is the menu's active row; changing it never runs the action.
@@ -2547,19 +2594,19 @@ class Menu extends List {
       }
       return false;
     }
-    let rows = self._rows();
-    if (self.selected < 0 || self.selected >= len(rows)) {
+    var header = self._headerForRow(self.selected);
+    if (header < 0) {
+      header = self._firstHeaderRow();
+    }
+    if (header < 0) {
       return false;
     }
-    let row = rows[self.selected];
-    if (row.kind != "header") {
-      return false;
-    }
+    let row = self._rows()[header];
     let owner = row.menu;
     if (owner.popup) {
       return owner.openSubmenu(row.index);
     }
-    if (owner.isExpanded(row.index)) {
+    if (owner.isSubmenuExpanded(row.index)) {
       let first = self._firstChildRowFor(owner, row.index);
       if (first >= 0 && self.selected != first) {
         self.selected = first;
@@ -2567,7 +2614,12 @@ class Menu extends List {
       }
       return false;
     }
-    return self._expandInline(owner, row.index);
+    owner.expanded[str(row.index)] = true;
+    let first = self._firstChildRowFor(owner, row.index);
+    if (first >= 0) {
+      self.selected = first;
+    }
+    return true;
   }
 
   fn collapse(): bool {
@@ -2577,28 +2629,38 @@ class Menu extends List {
     if (self.popup && self.openIndex >= 0) {
       return self.closePopup();
     }
-    let rows = self._rows();
-    if (self.selected < 0 || self.selected >= len(rows)) {
+    let header = self._headerForRow(self.selected);
+    if (header < 0) {
       return false;
     }
-    let row = rows[self.selected];
-    if (row.kind == "header") {
-      let owner = row.menu;
-      if (owner.popup) {
-        if (owner.openIndex != row.index) {
-          return false;
-        }
-        return owner.closePopup();
+    let row = self._rows()[header];
+    let owner = row.menu;
+    if (owner.popup) {
+      if (owner.openIndex != row.index) {
+        return false;
       }
-      return self._collapseInline(owner, row.index);
+      return owner.closePopup();
     }
-    if (row.depth > 0 && row.parentMenu != nil) {
-      return self._collapseInline(row.parentMenu, row.parentIndex);
+    if (!owner.isSubmenuExpanded(row.index)) {
+      return false;
     }
-    return false;
+    owner.expanded[str(row.index)] = false;
+    self.selected = header;
+    return true;
   }
 
   fn activate(): bool {
+    if (self.pendingMenu != nil) {
+      let menu = self.pendingMenu;
+      let index = self.pendingIndex;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      let changed = menu.toggleSubmenu(index);
+      self.selected = -1;
+      self.hoverIndex = -1;
+      return changed;
+    }
     if (self.disabled) {
       return false;
     }
@@ -2616,19 +2678,6 @@ class Menu extends List {
       return false;
     }
     let row = rows[self.selected];
-    if (row.kind == "header") {
-      let owner = row.menu;
-      if (owner.popup) {
-        if (owner.openIndex == row.index) {
-          return owner.closePopup();
-        }
-        return owner.openSubmenu(row.index);
-      }
-      if (owner.isExpanded(row.index)) {
-        return self._collapseInline(owner, row.index);
-      }
-      return self._expandInline(owner, row.index);
-    }
     if (row.kind != "item" || row.disabled) {
       return false;
     }
@@ -2643,10 +2692,6 @@ class Menu extends List {
     return true;
   }
 }
-
-// A single-line text input. The value is edited at `caret`; `onChange` sees the
-// new value after every edit and `onSubmit` runs on Return. A TextField takes
-// focus from Tab or a click, and the window loop feeds it SDL text input.
 class TextField extends Component {
   value: string;
   placeholder: string;
