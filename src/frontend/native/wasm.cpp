@@ -872,22 +872,17 @@ struct Runtime {
                 sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
                 sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
-  std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
-                sBufferType = 0, sBufferNegative = 0, sCstrArgc = 0,
-                sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
-                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0,
-                sLoadType = 0, sLoadFreed = 0, sLoadNeeds = 0,
-                sLoadIndexType = 0, sLoadRangePrefix = 0,
-                sLoadRangeSuffix = 0, sStoreArgc = 0, sStoreType = 0,
-                sStoreFreed = 0, sStoreNeeds = 0, sStoreIndexType = 0,
-                sStoreByteType = 0, sStoreRangePrefix = 0,
-                sStoreRangeSuffix = 0, sStoreByteRange = 0,
-                sIntToPtrArgc = 0, sIntToPtrType = 0, sPtrToIntArgc = 0,
-                sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
-                sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0,
-                sDoubleBitsArgc = 0, sDoubleBitsType = 0, sBitsDoubleArgc = 0,
-                sBitsDoubleType = 0, sFloatBitsArgc = 0, sFloatBitsType = 0,
-                sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
+  std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
+                sBufferNegative = 0, sCstrArgc = 0, sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
+                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0, sLoadFreed = 0,
+                sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0, sLoadRangeSuffix = 0,
+                sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0, sStoreNeeds = 0,
+                sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
+                sStoreRangeSuffix = 0, sStoreByteRange = 0, sIntToPtrArgc = 0, sIntToPtrType = 0,
+                sPtrToIntArgc = 0, sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
+                sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0, sDoubleBitsArgc = 0,
+                sDoubleBitsType = 0, sBitsDoubleArgc = 0, sBitsDoubleType = 0, sFloatBitsArgc = 0,
+                sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
   std::uint32_t sMessage = 0, sCode = 0, sNoMember = 0, sCannotIndex = 0,
                 sStringImmutable = 0, sIndexRange = 0, sKeyValue = 0;
   std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0,
@@ -15619,14 +15614,14 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",    "write",   "eprint",   "len",       "type",     "str",      "$str",
-      "repr",     "int",     "float",    "double",    "bool",     "chr",      "ord",
-      "floor",    "ceil",    "round",    "sqrt",      "pow",      "sin",      "cos",
-      "tan",      "log",     "exp",      "pcall",     "assert",   "assertEq", "panic",
-      "input",    "args",    "error",    "isError",   "$isError", "$nonNull", "$range",
-      "range",    "exit",    "$slice",   "$setClass", "$wait",    "time",     "clock",
-      "platform", "arch",    "memSize",  "random",    "seed",     "cstring",  "buffer",
-      "cstr",     "byteLen", "loadByte", "storeByte", "intToPtr", "ptrToInt", "free",
+      "print",      "write",      "eprint",    "len",       "type",     "str",      "$str",
+      "repr",       "int",        "float",     "double",    "bool",     "chr",      "ord",
+      "floor",      "ceil",       "round",     "sqrt",      "pow",      "sin",      "cos",
+      "tan",        "log",        "exp",       "pcall",     "assert",   "assertEq", "panic",
+      "input",      "args",       "error",     "isError",   "$isError", "$nonNull", "$range",
+      "range",      "exit",       "$slice",    "$setClass", "$wait",    "time",     "clock",
+      "platform",   "arch",       "memSize",   "random",    "seed",     "cstring",  "buffer",
+      "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt", "free",
       "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;
@@ -15638,16 +15633,16 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",      "eprint",  "input",    "len",      "type",      "str",
-      "$str",      "repr",       "int",     "float",    "double",   "bool",      "chr",
-      "ord",       "floor",      "ceil",    "round",    "sqrt",     "pow",       "sin",
-      "cos",       "tan",        "log",     "exp",      "random",   "seed",      "clock",
-      "time",      "platform",   "arch",    "memSize",  "assert",   "assertEq",  "panic",
-      "pcall",     "error",      "isError", "$isError", "exit",     "args",      "readFile",
-      "writeFile", "fileExists", "fsOpen",  "fsRead",   "fsWrite",  "fsSeek",    "fsClose",
-      "fsRemove",  "fsRename",   "fsMkdir", "fsRmdir",  "fsList",   "fsStat",    "fsCwd",
-      "fsChdir",   "range",      "$range",  "$nonNull", "$slice",   "$setClass", "$wait",
-      "cstring",   "buffer",     "cstr",    "byteLen",  "loadByte", "storeByte", "intToPtr",
+      "print",     "write",      "eprint",     "input",      "len",       "type",      "str",
+      "$str",      "repr",       "int",        "float",      "double",    "bool",      "chr",
+      "ord",       "floor",      "ceil",       "round",      "sqrt",      "pow",       "sin",
+      "cos",       "tan",        "log",        "exp",        "random",    "seed",      "clock",
+      "time",      "platform",   "arch",       "memSize",    "assert",    "assertEq",  "panic",
+      "pcall",     "error",      "isError",    "$isError",   "exit",      "args",      "readFile",
+      "writeFile", "fileExists", "fsOpen",     "fsRead",     "fsWrite",   "fsSeek",    "fsClose",
+      "fsRemove",  "fsRename",   "fsMkdir",    "fsRmdir",    "fsList",    "fsStat",    "fsCwd",
+      "fsChdir",   "range",      "$range",     "$nonNull",   "$slice",    "$setClass", "$wait",
+      "cstring",   "buffer",     "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr",
       "ptrToInt",  "free",       "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;

@@ -21310,14 +21310,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgIntToPtrType, msgOom);
   emitPtrToIntBuiltin(cg, handles.ptrToIntBuiltin, fail, msgPtrToIntArgc,
                       msgPtrToIntType, msgPtrToIntFreed);
-  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, fail, msgDoubleBitsArgc,
-                        msgDoubleBitsType);
-  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, fail, msgBitsDoubleArgc,
-                        msgBitsDoubleType);
-  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, fail, msgFloatBitsArgc,
-                       msgFloatBitsType);
-  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, fail, msgBitsFloatArgc,
-                       msgBitsFloatType);
+  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, fail, msgDoubleBitsArgc, msgDoubleBitsType);
+  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, fail, msgBitsDoubleArgc, msgBitsDoubleType);
+  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, fail, msgFloatBitsArgc, msgFloatBitsType);
+  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, fail, msgBitsFloatArgc, msgBitsFloatType);
   emitFreeBuiltin(cg, handles.freeBuiltin, fail, msgFreeArgc, msgFreeType, msgFreeFreed);
   // `cErrno()`/`cSetErrno(code)` read and write the C library's error slot, the
   // out-of-band channel `std.clib` exposes. Only a hosted image has a C library
