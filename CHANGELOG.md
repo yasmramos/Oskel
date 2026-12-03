@@ -44,7 +44,9 @@ may change between minor versions.
   `Window.withOverlay(child, x, y)` adds a layer painted above the content,
   hit-tested first and clipped to the window, which is what makes a popup
   escape the content tree. Right/Left open, enter and close the popup; a click
-  outside it, or Escape, closes it. Headers stay non-selectable: a click toggles
+  outside it, or Escape, closes it. Moving the pointer across the top-level
+  headers of an open popup switches the open submenu, and the previous child's
+  nested popups close. Headers stay non-selectable: a click toggles
   an inline header, and `expandFocused`/`collapseFocused` handle the keyboard.
   A popup flips to the header's left when the right edge would overflow and the
   left side fits, and shifts up at the bottom edge; a popup larger than the

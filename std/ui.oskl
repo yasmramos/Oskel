@@ -2072,6 +2072,14 @@ class Menu extends List {
     if (child == nil || child.disabled) {
       return false;
     }
+    if (self.openIndex >= 0) {
+      let previous = self.submenuAt(self.openIndex);
+      if (previous != nil) {
+        previous.focus = false;
+        _ = previous.clearPressed();
+        _ = previous.dismissPopups();
+      }
+    }
     self.openIndex = index;
     _ = child.dismissPopups();
     _ = child.selectFirst();
@@ -2476,10 +2484,34 @@ class Menu extends List {
       self.pendingRow = -1;
       self.pressed = false;
     }
+    let hoverRow = self._rowAt(x, y);
+    var overPopupHeader = false;
+    if (self.popup && self.openIndex >= 0 && hoverRow >= 0) {
+      let hovered = self._rows()[hoverRow];
+      overPopupHeader = hovered.kind == "header" && hovered.menu == self;
+    }
     let index = self.hoverIndex;
-    if (self.selected != index) {
+    if (!overPopupHeader && self.selected != index) {
       self.selected = index;
       changed = true;
+    }
+    // Moving across the headers of an open popup switches the open submenu,
+    // the way a menu bar behaves. The child path above already handled a
+    // pointer inside the popup itself; this runs after the generic row
+    // selection so the header stays highlighted.
+    if (overPopupHeader) {
+      let row = self._rows()[hoverRow];
+      if (row.index != self.openIndex && !row.disabled && !row.menu.disabled) {
+        if (self.openSubmenu(row.index)) {
+          changed = true;
+        }
+      } else if (row.index == self.openIndex) {
+        let openRow = self._rowForItem(self.openIndex);
+        if (openRow >= 0 && self.selected != openRow) {
+          self.selected = openRow;
+          changed = true;
+        }
+      }
     }
     return changed;
   }

@@ -1522,6 +1522,31 @@ assertEq(offsetChild.pressed, true);
 assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, false);
 
+// Moving across the headers of an open popup switches the open submenu, the
+// way a menu bar behaves; the previous child's nested popups close.
+let switchChildA = ui.Menu(["A1", "A2"], (index: any) => nil);
+let switchChildB = ui.Menu(["B1", "B2"], (index: any) => nil);
+let switchMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, switchChildA)
+  .withSubmenu(1, switchChildB);
+let switchRoot = ui.Window("Switch", 400, 200, ui.Button("Behind", () => nil))
+  .withOverlay(switchMenu, 10, 10);
+assertEq(switchMenu.openSubmenu(0), true);
+ui.layout(switchRoot, 400, 200);
+assertEq(switchMenu.openIndex, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 50), true);
+assertEq(switchMenu.openIndex, 1);
+assertEq(switchMenu.popupChild(), switchChildB);
+assertEq(switchChildB.selected, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 30), true);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.popupChild(), switchChildA);
+assertEq(switchChildA.selected, 0);
+_ = ui.pointerMove(switchRoot, 20, 30);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.selected, 0);
+
 // A popup that would cross the right edge flips to the header's left when it
 // fits there; one that would cross the bottom is shifted up.
 let flipChild = ui.Menu(["A", "B"], (index: any) => nil);
