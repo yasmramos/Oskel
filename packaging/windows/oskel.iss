@@ -144,7 +144,7 @@ const
 var
   PreviousInstall: Boolean;
 
-function PathRoot: HKEY;
+function PathRoot: Integer;
 begin
   if IsAdminInstallMode then
     Result := HKEY_LOCAL_MACHINE
@@ -152,7 +152,7 @@ begin
     Result := HKEY_CURRENT_USER;
 end;
 
-function EnvironmentKeyFor(Root: HKEY): String;
+function EnvironmentKeyFor(Root: Integer): String;
 begin
   if Root = HKEY_LOCAL_MACHINE then
     Result := EnvironmentKeyMachine
@@ -179,7 +179,7 @@ end;
 { True when `Path` is not already a whole entry of the PATH value under
   `Root`. Empty entries are ignored, and a quoted entry is compared without
   its quotes. }
-function NeedsAddPath(Root: HKEY; const Path: String): Boolean;
+function NeedsAddPath(Root: Integer; const Path: String): Boolean;
 var
   Paths, Entry: String;
   P: Integer;
@@ -209,7 +209,7 @@ begin
   end;
 end;
 
-function EnvAddPath(Root: HKEY; const Path: String): Boolean;
+function EnvAddPath(Root: Integer; const Path: String): Boolean;
 var
   Paths: String;
 begin
@@ -229,7 +229,7 @@ end;
 { Rebuilds PATH without every occurrence of `Path`. Deleting a fixed slice
   at Pos(';' + Path + ';') removes the preceding entry when the target is in
   the middle and corrupts the value for a trailing entry. }
-procedure EnvRemovePath(Root: HKEY; const Path: String);
+procedure EnvRemovePath(Root: Integer; const Path: String);
 var
   Paths, Remaining, Entry: String;
   P: Integer;
@@ -273,7 +273,7 @@ end;
 { Finds the hive where a previous install recorded that it added the PATH
   entry. The uninstaller may run in a different install mode than the original
   setup, so both hives are checked. }
-function StoredPathRoot: HKEY;
+function StoredPathRoot: Integer;
 var
   Added: Cardinal;
 begin
@@ -304,7 +304,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Root: HKEY;
+  Root: Integer;
   BinDir: String;
 begin
   if CurStep = ssInstall then
@@ -337,7 +337,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Root: HKEY;
+  Root: Integer;
 begin
   if CurUninstallStep <> usPostUninstall then
     exit;
