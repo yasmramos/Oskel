@@ -19,8 +19,9 @@ async fn main(): void {
   log.push("zero");
   assertEq(log, ["zero"]);
 
-  // A cancelled sleeper never wakes.
-  let cancelled = napper("cancelled", 5);
+  // A cancelled sleeper never wakes. The deadline is far enough away that a
+  // loaded CI runner cannot let it expire between `yield` and `cancel`.
+  let cancelled = napper("cancelled", 1000);
   yield();
   assertEq(cancelled.cancel(), true);
   await cancelled;
