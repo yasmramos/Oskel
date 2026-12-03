@@ -1238,7 +1238,7 @@ assertEq(len(hierarchyCommands), 12);
 assertEq(findText(hierarchyCommands, "[x]").x, 8);
 assertEq(findText(hierarchyCommands, "New").x, 32);
 assertEq(findText(hierarchyCommands, "Advanced").x, 8);
-assertEq(findText(hierarchyCommands, ">").x, 200);
+assertEq(findText(hierarchyCommands, "v").x, 200);
 assertEq(findText(hierarchyCommands, "Small").x, 44);
 assertEq(findText(hierarchyCommands, "[ ]").x, 8);
 assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
@@ -1335,6 +1335,59 @@ assertEq(hierarchy.isSeparator(1), false);
 _ = hierarchy.withCheckedItems([1, 4]);
 assertEq(hierarchy.isItemChecked(1), true);
 assertEq(hierarchy.isItemChecked(4), true);
+
+// A submenu can be collapsed in place. Its rows leave the measured height and
+// the display list, the header arrow flips, and a header click toggles it
+// without calling either menu's onSelect.
+var collapseCount = 0;
+fn onCollapse(index: int): void {
+  collapseCount = collapseCount + 1;
+}
+let collapseChild = ui.Menu(["One", "Two"], onCollapse);
+let collapsible = ui.Menu(["A", "More", "B"], onCollapse)
+  .withSubmenu(1, collapseChild);
+let collapseRoot = ui.Window("Collapse", 200, 200, collapsible);
+ui.layout(collapseRoot, 200, 200);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         136);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(findText(ui.commands(collapsible), "v").x, 180);
+
+_ = collapsible.withSubmenuCollapsed(1);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         88);
+let collapsed = ui.commands(collapsible);
+assert(findText(collapsed, "One") == nil);
+assertEq(findText(collapsed, ">").x, 180);
+assertEq(findText(collapsed, "v"), nil);
+
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapseCount, 0);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapseCount, 0);
+
+assertEq(collapsible.toggleSubmenu(0), false);
+assertEq(collapsible.toggleSubmenu(1), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withSubmenuExpanded(0, false);
+assertEq(collapsible.isSubmenuExpanded(0), false);
+_ = collapsible.withDisabledItem(1, true);
+assertEq(collapsible.toggleSubmenu(1), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withDisabledItem(1, false);
+
+// A header press only toggles when the release stays on that header.
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 20, 8 + 48 + 12), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 300, 300), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so

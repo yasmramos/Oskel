@@ -144,7 +144,7 @@ they are not part of the public API and are not documented for users.
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
-| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` renders a child menu inline; put it inside a `Scroll` when the rows overflow |
+| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` renders a child menu inline, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; clicking a header also toggles it; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
@@ -183,15 +183,19 @@ non-selectable divider. `withCheckedItem(index, checked)` makes a row checkable
 and paints `[x]` or `[ ]`; activating it toggles the state and then calls
 `onSelect(index)`, while `withCheckedItems([...])` marks several checked.
 `withSubmenu(index, child)` attaches a child `Menu`; the parent row is a
-non-selectable header drawn with `>`, and the child rows are indented and
-selectable. A child row calls the child menu's `onSelect`, not the parent's.
-Submenus are inline: there is no popup or overlay. A disabled parent hides its
-child rows, and keyboard and pointer navigation skip separators and headers.
-The `with...` row builders (`withDisabledItem`, `withSeparator`,
-`withCheckedItem` and `withSubmenu`) address the top-level `items` array. The
-interactive state (`selected`, `hoverIndex`, `select` and `adjust`) addresses
-the flattened visible rows, so a submenu shifts the indexes of the rows after
-it.
+non-selectable header drawn with `v` when expanded or `>` when collapsed, and
+the child rows are indented and selectable. A child row calls the child menu's
+`onSelect`, not the parent's. Clicking a header toggles its submenu;
+`withSubmenuExpanded(index, expanded)` and `withSubmenuCollapsed(index)` set the
+state directly, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)`
+flips it. A collapsed submenu's rows leave the layout and the display list, so
+the menu's measured height shrinks. Submenus are inline: there is no popup or
+overlay. A disabled parent hides its child rows, and keyboard and pointer
+navigation skip separators and headers. The `with...` row builders
+(`withDisabledItem`, `withSeparator`, `withCheckedItem`, `withSubmenu` and
+`withSubmenuExpanded`) address the top-level `items` array. The interactive
+state (`selected`, `hoverIndex`, `select` and `adjust`) addresses the flattened
+visible rows, so an expanded submenu shifts the indexes of the rows after it.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
@@ -334,10 +338,11 @@ build.
   A row can be disabled with `withDisabledItem(index, true)` or a set with
   `withDisabledItems(indexes)`; a disabled row is skipped by clicks and
   keyboard navigation.
-  `Menu` supports inline submenus, separators and checked items, but has no
-  popup/overlay placement and no expand/collapse: a submenu is always expanded
-  under its header. Rows can be disabled individually with `withDisabledItem`/
-  `withDisabledItems`, and a whole `Menu` with `withDisabled(true)`.
+  `Menu` supports inline submenus, separators and checked items; a submenu can
+  be expanded or collapsed in place, and a header click toggles it, but there is
+  no popup/overlay placement. Rows can be disabled individually with
+  `withDisabledItem`/`withDisabledItems`, and a whole `Menu` with
+  `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
