@@ -1003,7 +1003,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
       // relocations; from here either the host C compiler or the project's own
       // linker resolves them and writes the executable.
       std::vector<std::uint8_t> object = buildRelocatableObject(
-          target, chunk.code, {}, chunk.externals, chunk.exports, chunk.functions);
+          target, chunk.code, {}, chunk.externals, chunk.exports, chunk.functions, chunk.data);
       if (emitObject) {
         // `--emit-object` stops before the link. The object is the input of
         // `oskelld`, and in PHASE 10.2 it becomes the unit of a relocatable

@@ -35,9 +35,15 @@
 // `__compact_unwind` relocations cannot drift apart again.
 inline constexpr std::uint32_t kMachOTextSectionOrdinal = 1;
 
-std::vector<std::uint8_t> buildRelocatableObject(
-    const Target& target, const std::vector<std::uint8_t>& text,
-    const std::vector<std::uint8_t>& rodata,
-    const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports,
-    const std::vector<FunctionUnwind>& functions = {});
+// `data` is the object's writable state: bytes that live in `.data` and that
+// the code reaches with `CodeGen::leaRipData`. It is how a module keeps the
+// global table and the arena cursor between calls from outside. The ELF
+// container emits it; the COFF and Mach-O writers reject a non-empty block
+// rather than drop it (BACKLOG section 6 item 28).
+std::vector<std::uint8_t> buildRelocatableObject(const Target& target,
+                                                 const std::vector<std::uint8_t>& text,
+                                                 const std::vector<std::uint8_t>& rodata,
+                                                 const std::vector<ExternalRef>& externals,
+                                                 const std::vector<ExportedSymbol>& exports,
+                                                 const std::vector<FunctionUnwind>& functions = {},
+                                                 const std::vector<std::uint8_t>& data = {});

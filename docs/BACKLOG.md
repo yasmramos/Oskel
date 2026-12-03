@@ -787,9 +787,13 @@ a section is a closed item.
     the global table and the arena cursor/end live in registers (`r15`,
     `r13`/`r14`) while the chunk runs, and a C caller entering later must find
     them again. A callback solves this with a context block; a library needs
-    the same block in a static, which means `.data`/`.bss` in all three object
-    containers (ELF, COFF, Mach-O) -- today `buildRelocatableObject` emits
-    `.text` and `.rodata` only.
+    the same block in a static. The plumbing exists -- `buildRelocatableObject`
+    takes a `data` block, `CodeGen::leaRipData` addresses it and
+    `LoweredChunk::data` carries it -- and the ELF container emits `.data`; the
+    COFF and Mach-O writers reject a non-empty block with a dedicated message
+    rather than drop it, so the next step is `__data`/`.data` there (Mach-O
+    needs a second `LC_SEGMENT_64`, since the object puts everything in
+    `__TEXT` today).
     Then a shared library: `oskel build --emit-shared` delegating to
     `$CC -shared`/`cl /LD`/`-dynamiclib` until the own linker grows `ET_DYN`,
     a `SONAME` and GOT-based PIC. Nothing here is VM-visible: `export fn` is

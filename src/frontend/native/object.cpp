@@ -23,6 +23,7 @@ constexpr std::uint32_t kShtSymtab = 2;
 constexpr std::uint32_t kShtStrtab = 3;
 constexpr std::uint32_t kShtRela = 4;
 
+constexpr std::uint64_t kShfWrite = 0x1;
 constexpr std::uint64_t kShfAlloc = 0x2;
 constexpr std::uint64_t kShfExecInstr = 0x4;
 
@@ -47,10 +48,11 @@ constexpr std::int64_t kPcRelativeAddend = -4;
 constexpr std::uint16_t kSecText = 1;
 [[maybe_unused]] constexpr std::uint16_t kSecRelaText = 2;
 [[maybe_unused]] constexpr std::uint16_t kSecRodata = 3;
-constexpr std::uint16_t kSecSymtab = 4;
-constexpr std::uint16_t kSecStrtab = 5;
-constexpr std::uint16_t kSecShstrtab = 6;
-constexpr std::uint16_t kSectionCount = 7;
+constexpr std::uint16_t kSecData = 4;
+constexpr std::uint16_t kSecSymtab = 5;
+constexpr std::uint16_t kSecStrtab = 6;
+constexpr std::uint16_t kSecShstrtab = 7;
+constexpr std::uint16_t kSectionCount = 8;
 
 // A string table that hands back the offset it stored each name at. ELF string
 // tables start with a NUL byte, so offset 0 is the empty string.
@@ -130,11 +132,12 @@ void writeSymbol(std::vector<std::uint8_t>& out, const Symbol& sym) {
 
 }  // namespace
 
-static std::vector<std::uint8_t> buildElfObject(
-    const Target& target, const std::vector<std::uint8_t>& text,
-    const std::vector<std::uint8_t>& rodata,
-    const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports) {
+static std::vector<std::uint8_t> buildElfObject(const Target& target,
+                                                const std::vector<std::uint8_t>& text,
+                                                const std::vector<std::uint8_t>& rodata,
+                                                const std::vector<ExternalRef>& externals,
+                                                const std::vector<ExportedSymbol>& exports,
+                                                const std::vector<std::uint8_t>& data) {
   requireSupportedTarget(target);
 
   // --- Symbol table ---
@@ -151,6 +154,15 @@ static std::vector<std::uint8_t> buildElfObject(
   textSection.info = static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection);
   textSection.shndx = kSecText;
   symbols.push_back(textSection);
+
+  // A reference from `.text` to the object's own writable data is a PC-relative
+  // relocation against the `.data` section symbol, with the offset in the
+  // addend.
+  Symbol dataSection;
+  dataSection.info = static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection);
+  dataSection.shndx = kSecData;
+  const std::uint32_t dataSectionSymbol = static_cast<std::uint32_t>(symbols.size());
+  symbols.push_back(dataSection);
 
   const std::uint32_t firstGlobal = static_cast<std::uint32_t>(symbols.size());
 
@@ -171,6 +183,7 @@ static std::vector<std::uint8_t> buildElfObject(
   }
 
   for (const ExternalRef& ref : externals) {
+    if (ref.sectionRelative) continue;
     if (symbolIndex.count(ref.symbol) != 0) continue;
     Symbol sym;
     sym.name = strtab.add(ref.symbol);
@@ -183,11 +196,14 @@ static std::vector<std::uint8_t> buildElfObject(
   // --- Relocations ---
   std::vector<std::uint8_t> rela;
   for (const ExternalRef& ref : externals) {
-    const std::uint32_t symbol = symbolIndex.at(ref.symbol);
+    const std::uint32_t symbol =
+        ref.sectionRelative ? dataSectionSymbol : symbolIndex.at(ref.symbol);
     const std::uint32_t type = ref.call ? kR_x86_64Plt32 : kR_x86_64Pc32;
+    const std::int64_t addend =
+        ref.sectionRelative ? ref.addend + kPcRelativeAddend : kPcRelativeAddend;
     write64(rela, ref.patchAt);                                  // r_offset
     write64(rela, (static_cast<std::uint64_t>(symbol) << 32) | type);  // r_info
-    write64(rela, static_cast<std::uint64_t>(kPcRelativeAddend));      // r_addend
+    write64(rela, static_cast<std::uint64_t>(addend));                 // r_addend
   }
 
   // --- Section name table ---
@@ -195,6 +211,7 @@ static std::vector<std::uint8_t> buildElfObject(
   const std::uint32_t nameText = shstrtab.add(".text");
   const std::uint32_t nameRela = shstrtab.add(".rela.text");
   const std::uint32_t nameRodata = shstrtab.add(".rodata");
+  const std::uint32_t nameData = shstrtab.add(".data");
   const std::uint32_t nameSymtab = shstrtab.add(".symtab");
   const std::uint32_t nameStrtab = shstrtab.add(".strtab");
   const std::uint32_t nameShstrtab = shstrtab.add(".shstrtab");
@@ -210,6 +227,10 @@ static std::vector<std::uint8_t> buildElfObject(
   padTo(out, 8);
   const std::uint64_t rodataOffset = out.size();
   out.insert(out.end(), rodata.begin(), rodata.end());
+
+  padTo(out, 8);
+  const std::uint64_t dataOffset = out.size();
+  out.insert(out.end(), data.begin(), data.end());
 
   padTo(out, 8);
   const std::uint64_t relaOffset = out.size();
@@ -259,6 +280,15 @@ static std::vector<std::uint8_t> buildElfObject(
   rodataHdr.size = rodata.size();
   rodataHdr.addralign = 8;
   writeSectionHeader(out, rodataHdr);
+
+  SectionHeader dataHdr;
+  dataHdr.name = nameData;
+  dataHdr.type = kShtProgbits;
+  dataHdr.flags = kShfAlloc | kShfWrite;
+  dataHdr.offset = dataOffset;
+  dataHdr.size = data.size();
+  dataHdr.addralign = 8;
+  writeSectionHeader(out, dataHdr);
 
   SectionHeader symtabHdr;
   symtabHdr.name = nameSymtab;
@@ -825,25 +855,36 @@ static std::vector<std::uint8_t> buildCoffObject(
   return out;
 }
 
-std::vector<std::uint8_t> buildRelocatableObject(
-    const Target& target, const std::vector<std::uint8_t>& text,
-    const std::vector<std::uint8_t>& rodata,
-    const std::vector<ExternalRef>& externals,
-    const std::vector<ExportedSymbol>& exports,
-    const std::vector<FunctionUnwind>& functions) {
+std::vector<std::uint8_t> buildRelocatableObject(const Target& target,
+                                                 const std::vector<std::uint8_t>& text,
+                                                 const std::vector<std::uint8_t>& rodata,
+                                                 const std::vector<ExternalRef>& externals,
+                                                 const std::vector<ExportedSymbol>& exports,
+                                                 const std::vector<FunctionUnwind>& functions,
+                                                 const std::vector<std::uint8_t>& data) {
   if (target.arch == Arch::Aarch64) {
     if (target.os != Os::MacOs || target.abi != Abi::Aapcs64) {
       throw std::invalid_argument("native/object: arm64 objects are Mach-O only");
+    }
+    if (!data.empty()) {
+      throw std::invalid_argument(
+          "native/object: writable data is not emitted for arm64 Mach-O yet");
     }
     return buildMachOObject(target, text, rodata, externals, exports, functions);
   }
   requireSupportedTarget(target);
   (void)functions;  // only the Mach-O container records function starts
   if (target.os == Os::MacOs) {
+    if (!data.empty()) {
+      throw std::invalid_argument("native/object: writable data is not emitted for Mach-O yet");
+    }
     return buildMachOObject(target, text, rodata, externals, exports, functions);
   }
   if (target.os == Os::Windows) {
+    if (!data.empty()) {
+      throw std::invalid_argument("native/object: writable data is not emitted for COFF yet");
+    }
     return buildCoffObject(target, text, rodata, externals, exports);
   }
-  return buildElfObject(target, text, rodata, externals, exports);
+  return buildElfObject(target, text, rodata, externals, exports, data);
 }
