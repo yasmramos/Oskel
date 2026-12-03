@@ -1483,6 +1483,7 @@ class Slider extends Component implements Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   dragging: bool = false;
+  vertical: bool = false;
 
   fn init(min: int, max: int, value: int, onChange: function) {
     self.min = min;
@@ -1509,6 +1510,16 @@ class Slider extends Component implements Interactive {
     return self;
   }
 
+  fn withVertical(enabled: bool) {
+    if (self.vertical != enabled) {
+      let width = self.preferredWidth;
+      self.preferredWidth = self.preferredHeight;
+      self.preferredHeight = width;
+      self.vertical = enabled;
+    }
+    return self;
+  }
+
   fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
     self.trackColor = trackColor;
     self.fillColor = fillColor;
@@ -1521,15 +1532,6 @@ class Slider extends Component implements Interactive {
   }
 
   fn collect(out: array) {
-    var trackWidth = self.w - self.thumbSize;
-    if (trackWidth < 0) {
-      trackWidth = 0;
-    }
-    let trackX = self.x + int(self.thumbSize / 2);
-    let trackY = self.y + int((self.h - self.trackHeight) / 2);
-    let filled = int(double(trackWidth) * self._fraction());
-    let thumbX = trackX + filled - int(self.thumbSize / 2);
-    let thumbY = self.y + int((self.h - self.thumbSize) / 2);
     var thumb = self.thumbColor;
     if (self.disabled) {
       thumb = self.disabledBackground;
@@ -1540,16 +1542,44 @@ class Slider extends Component implements Interactive {
     }
     let trackColor = self.disabled ? self.disabledBackground : self.trackColor;
     let fillColor = self.disabled ? self.disabledColor : self.fillColor;
-    _push(out, "rect", trackX, trackY, trackWidth, self.trackHeight,
-          trackColor, "", 0);
-    _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
-          "", 0);
-    _push(out, "rect", thumbX, thumbY, self.thumbSize, self.thumbSize, thumb,
-          "", 0);
+    let length = self._trackLength();
+    let filled = int(double(length) * self._fraction());
+    if (self.vertical) {
+      let trackX = self.x + int((self.w - self.trackHeight) / 2);
+      let trackY = self.y + int(self.thumbSize / 2);
+      _push(out, "rect", trackX, trackY, self.trackHeight, length, trackColor,
+            "", 0);
+      _push(out, "rect", trackX, trackY + length - filled, self.trackHeight,
+            filled, fillColor, "", 0);
+      _push(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
+            self.y + self.h - self.thumbSize - filled, self.thumbSize,
+            self.thumbSize, thumb, "", 0);
+    } else {
+      let trackX = self.x + int(self.thumbSize / 2);
+      let trackY = self.y + int((self.h - self.trackHeight) / 2);
+      _push(out, "rect", trackX, trackY, length, self.trackHeight, trackColor,
+            "", 0);
+      _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
+            "", 0);
+      _push(out, "rect", trackX + filled - int(self.thumbSize / 2),
+            self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
+            self.thumbSize, thumb, "", 0);
+    }
     if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
+  }
+
+  fn _trackLength(): int {
+    var length = self.w - self.thumbSize;
+    if (self.vertical) {
+      length = self.h - self.thumbSize;
+    }
+    if (length < 0) {
+      length = 0;
+    }
+    return length;
   }
 
   fn setPressed(x: int, y: int): bool {
@@ -1558,7 +1588,7 @@ class Slider extends Component implements Interactive {
     }
     self.pressed = true;
     self.dragging = true;
-    _ = self._setFromX(x);
+    _ = self._setFromPosition(x, y);
     return true;
   }
 
@@ -1566,7 +1596,7 @@ class Slider extends Component implements Interactive {
     if (self.disabled || !self.dragging) {
       return false;
     }
-    return self._setFromX(x);
+    return self._setFromPosition(x, y);
   }
 
   fn clearPressed(): bool {
@@ -1588,7 +1618,11 @@ class Slider extends Component implements Interactive {
     if (self.disabled || delta == 0) {
       return false;
     }
-    let next = self._snap(self.value + delta * self.step);
+    var steps = delta;
+    if (self.vertical) {
+      steps = -steps;
+    }
+    let next = self._snap(self.value + steps * self.step);
     if (next == self.value) {
       return false;
     }
@@ -1626,6 +1660,13 @@ class Slider extends Component implements Interactive {
     return next;
   }
 
+  fn _setFromPosition(x: int, y: int): bool {
+    if (self.vertical) {
+      return self._setFromY(y);
+    }
+    return self._setFromX(x);
+  }
+
   fn _setFromX(x: int): bool {
     if (self.disabled) {
       return false;
@@ -1634,6 +1675,32 @@ class Slider extends Component implements Interactive {
     let span = self.w - self.thumbSize;
     if (span > 0 && self.max > self.min) {
       var ratio = double(x - (self.x + int(self.thumbSize / 2))) / double(span);
+      if (ratio < 0.0) {
+        ratio = 0.0;
+      }
+      if (ratio > 1.0) {
+        ratio = 1.0;
+      }
+      next = self.min + int(ratio * double(self.max - self.min) + 0.5);
+    }
+    next = self._snap(next);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+
+  fn _setFromY(y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    var next = self.value;
+    let span = self.h - self.thumbSize;
+    if (span > 0 && self.max > self.min) {
+      let top = self.y + int(self.thumbSize / 2);
+      var ratio = 1.0 - double(y - top) / double(span);
       if (ratio < 0.0) {
         ratio = 0.0;
       }

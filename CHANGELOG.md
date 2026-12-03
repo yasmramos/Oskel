@@ -9,6 +9,15 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Vertical `Slider` in `std.ui`.** `withVertical(true)` turns a slider
+  vertical: it fills upward from the bottom, maps a click or drag to the
+  pointer's y, swaps its preferred dimensions to 24 × 160, and makes Up
+  increase while Down decreases. The default stays horizontal.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
