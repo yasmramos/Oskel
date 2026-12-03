@@ -2609,8 +2609,12 @@ void testExternRejectsLargeStructAtCompileTime() {
   // Accepted where the stub-backed marshalling expresses class MEMORY.
   compileSource(source);
 #else
+  // Two wordings reach this branch: an ABI that passes register structs but has
+  // no MEMORY class, and one with no struct-by-value marshalling at all (arm64,
+  // whose message says the value cannot cross the boundary). Both refuse the
+  // declaration and name the struct, and neither mis-compiles it.
   const std::string message = compileErrorMessage(source);
-  assert(message.find("MEMORY") != std::string::npos);
+  assert(message.find("struct") != std::string::npos);
 #endif
 }
 
@@ -2618,10 +2622,19 @@ void testExternAcceptsNestedStructField() {
   TEST_SCOPE();
   // A struct field may itself be a struct: the layout is recursive and the
   // leaves decide the eightbyte classes.
-  compileSource(
+  const std::string source =
       "struct Inner { a: int; b: int; }\n"
       "struct Outer { p: Inner; q: int; }\n"
-      "extern \"C\" { fn f(x: Outer): int; }\n");
+      "extern \"C\" { fn f(x: Outer): int; }\n";
+#if OSKEL_FFI_STRUCT_BY_VALUE
+  compileSource(source);
+#else
+  // arm64 has no struct-by-value marshalling, so the nested layout is never
+  // described -- the declaration is refused, which is the clean failure the
+  // capability promises.
+  const std::string message = compileErrorMessage(source);
+  assert(message.find("by value") != std::string::npos);
+#endif
 }
 
 void testExternRejectsNullAddress() {

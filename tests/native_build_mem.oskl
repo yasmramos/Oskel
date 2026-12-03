@@ -79,6 +79,18 @@ fn main(): void {
   fromBuf.close();
   bufText.close();
 
+  let at = b.ptrAt(4);
+  print("ptrAt =", type(at), at != nil);
+  print("spanPtr =", type(s.ptr()), s.ptr() != nil);
+  let ptrEnd = pcall(() => b.ptrAt(32));
+  print("ptrAt end =", ptrEnd.ok, ptrEnd.error.message);
+  let badPtr = pcall(() => bufferPtrAt(1, 0));
+  print("ptrAt bad =", badPtr.ok, badPtr.error.message);
+  let badOffset = pcall(() => bufferPtrAt(b.ptr(), "x"));
+  print("ptrAt offset =", badOffset.ok, badOffset.error.message);
+  let needsBuffer = pcall(() => bufferPtrAt(cstring("x"), 0));
+  print("ptrAt needs =", needsBuffer.ok, needsBuffer.error.message);
+
   print("closed =", b.isClosed(), s.isClosed());
   b.close();
   print("closed2 =", b.isClosed(), s.isClosed());

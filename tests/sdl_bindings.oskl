@@ -111,17 +111,34 @@ fn drain(event: ptr): void {
   }
 }
 
+// `drain` leaves the last polled event in the buffer, and a synthetic event
+// only writes the fields its own kind uses, so every other field would keep the
+// previous event's bytes. The accessors read fixed offsets out of the union, so
+// a stale pointer at the text offset made `textEditing` read freed memory on
+// Windows and arm64 (the assertion saw a garbage byte instead of the empty
+// string). Zeroing the whole buffer makes the synthetic events independent of
+// what the driver happened to deliver before them.
+fn clearEvent(event: ptr): void {
+  var byte = 0;
+  while (byte < std.internal.sdl.SDL_EVENT_BYTES) {
+    storeByte(event, byte, 0);
+    byte = byte + 1;
+  }
+}
+
 let event = std.internal.sdl.eventBuffer();
 let received = std.internal.sdl.eventBuffer();
 
 // Quit.
 drain(event);
+clearEvent(event);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_QUIT);
 assertEq(std.internal.sdl.SDL_PushEvent(event), true);
 assertEq(pollType(received, std.internal.sdl.SDL_EVENT_QUIT), true);
 
 // Key down: the keycode and the scancode sit at different offsets.
 drain(event);
+clearEvent(event);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_KEY_DOWN);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_SCANCODE_OFFSET, 41);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_KEY_OFFSET, std.internal.sdl.SDLK_ESCAPE);
@@ -133,6 +150,7 @@ assertEq(std.internal.sdl.keyScancode(received), 41);
 // Mouse motion: the coordinates are floats, and a negative one exercises the
 // sign bit.
 drain(event);
+clearEvent(event);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_MOUSE_MOTION);
 std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_MOTION_X_OFFSET, 12.5f);
 std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_MOTION_Y_OFFSET, -7.25f);
@@ -144,6 +162,7 @@ assertEq(std.internal.sdl.mouseY(received), -7.25f);
 // Mouse wheel: the scroll amount and the pointer position are four separate
 // floats in SDL_MouseWheelEvent, not the motion offsets.
 drain(event);
+clearEvent(event);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_MOUSE_WHEEL);
 std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_X_OFFSET, 2.5f);
 std.internal.sdl.storeF32(event, std.internal.sdl.SDL_EVENT_WHEEL_Y_OFFSET, -1.5f);
@@ -160,6 +179,7 @@ assertEq(std.internal.sdl.wheelMouseY(received), 34.0f);
 // the selected range follows it as two Sint32 values. A negative -1 must survive
 // the unsigned load.
 drain(event);
+clearEvent(event);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET,
                           std.internal.sdl.SDL_EVENT_TEXT_EDITING);
 std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TEXT_START_OFFSET,
@@ -183,6 +203,7 @@ storeByte(textBuffer, 2, 0);
 let textToken = ptrToInt(textBuffer);
 if (textToken != 0) {
   drain(event);
+clearEvent(event);
   std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_TEXT_INPUT);
   var textByte = 0;
   while (textByte < 8) {
@@ -195,6 +216,7 @@ if (textToken != 0) {
   assertEq(std.internal.sdl.textInput(received), "Hi");
 
   drain(event);
+clearEvent(event);
   std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET,
                             std.internal.sdl.SDL_EVENT_TEXT_EDITING);
   textByte = 0;

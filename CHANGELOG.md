@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Borrowed pointers for C writes (PHASE 14.3).** `std.mem` gains
+  `Buffer.ptrAt(i)` and `Span.ptr()`, a bounds-checked `ptr` to storage the
+  program already owns, so a C function such as `memset` writes a subrange in
+  place without a copy. The new `bufferPtrAt(handle, offset)` builtin is
+  lowered on the VM, the x86-64 AOT backend and WebAssembly; the returned
+  handle owns nothing, so `free` on it only retires that handle. This is the
+  explicit unsafe boundary: the caller owns the C-side bounds and must not use
+  the pointer after the buffer closes.
+
 - **Memory cursors and float accessors (PHASE 14.2).** `std.mem` now has
   `Reader(view)` and `Writer(view)` cursors over any `Buffer` or `Span`, with
   `position`, `remaining`, `isAtEnd`, `seek`, `skip`, the `read*`/`write*`

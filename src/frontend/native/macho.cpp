@@ -1,5 +1,7 @@
 #include "native/macho.h"
 
+#include "native/object.h"
+
 #include "native/codesign.h"
 
 #include <algorithm>
@@ -302,18 +304,17 @@ MachObject parseMachObject(const LinkInput& input) {
         const std::uint64_t base = compactRelocOffset + r * 8;
         if (reader.u32(base) != e * 32) continue;
         const std::uint32_t info = reader.u32(base + 4);
-        const std::uint32_t symbolIndex = info & 0x00FFFFFF;
         if (((info >> 27) & 1) != 0) {
           throw LinkError("a __compact_unwind relocation must be local");
         }
-        if (symbolIndex >= object.symbols.size()) {
-          throw LinkError("a __compact_unwind relocation names an out-of-range symbol");
+        // A local relocation names a *section ordinal*, not a symbol: the
+        // target is the section base plus the addend in the field. Reading the
+        // field as a symbol index made entry 1 name section 3, which is what
+        // `ld` reported as "points to section(3) with no content".
+        if ((info & 0x00FFFFFF) != kMachOTextSectionOrdinal) {
+          throw LinkError("a __compact_unwind entry does not point into __text");
         }
-        const MachSymbol& symbol = object.symbols[symbolIndex];
-        if (!symbol.defined || symbol.section != 1) {
-          throw LinkError("a __compact_unwind entry names a symbol outside __text");
-        }
-        compact.textOffset = static_cast<std::uint32_t>(symbol.value);
+        compact.textOffset = static_cast<std::uint32_t>(reader.u64(entry));
         resolved = true;
         break;
       }

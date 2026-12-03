@@ -164,7 +164,10 @@ DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
   `RBP_FRAME` encoding describes exactly (`push rbp; mov rbp, rsp[; sub rsp,
   N]` with no callee-saved pushes; the root chunk and helpers that save
   registers are left out rather than described wrongly). Each entry's
-  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. The
+  `functionAddress` is a **local** relocation, so `r_symbolnum` names a
+  *section ordinal* (1, `__text`) and the field holds the function's
+  `__text`-relative offset. A symbol index there makes the linker read section
+  2, 3, ... as the target. The
   linker reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level
   index with a sentinel and one regular second-level page). A fixed-width
   Mach-O name field need not be NUL-terminated (`__compact_unwind` is exactly

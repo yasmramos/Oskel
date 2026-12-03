@@ -34,6 +34,24 @@ namespace fs = std::filesystem;
 
 bool isFileFd(int fd) { return fd > Platform::kStderr; }
 
+#ifdef _WIN32
+// The NT layer's own CRT table (`ntdll.dll`) is not the program's C runtime: it
+// is a private copy whose `sprintf` has no floating-point conversions. Module
+// names are compared case-insensitively because the loader keeps the spelling
+// the image was built with.
+bool isPrivateNtLayer(const char* moduleName) {
+  constexpr const char* kName = "ntdll.dll";
+  if (moduleName == nullptr) return false;
+  for (std::size_t i = 0;; ++i) {
+    const char a = moduleName[i];
+    const char b = kName[i];
+    const char lowerA = (a >= 'A' && a <= 'Z') ? static_cast<char>(a - 'A' + 'a') : a;
+    if (lowerA != b) return false;
+    if (b == '\0') return true;
+  }
+}
+#endif
+
 int seekWhence(Platform::SeekOrigin origin) {
   switch (origin) {
     case Platform::SeekOrigin::Start:
@@ -281,23 +299,36 @@ void* PlatformPosix::lookupSymbol(const char* name) {
         return reinterpret_cast<void*>(found);
       }
     }
-    HMODULE runtime = GetModuleHandleA("ucrtbase.dll");
-    if (runtime == nullptr) runtime = GetModuleHandleA("msvcrt.dll");
-    if (runtime != nullptr) {
-      if (FARPROC found = GetProcAddress(runtime, symbol)) {
-        return reinterpret_cast<void*>(found);
+    // Both C runtimes are tried, in that order: a UCRT program has `ucrtbase`
+    // loaded and may still link a library built against `msvcrt`, and neither
+    // is a substitute for the other when it does not export the name.
+    for (const char* crt : {"ucrtbase.dll", "msvcrt.dll"}) {
+      HMODULE runtime = GetModuleHandleA(crt);
+      if (runtime != nullptr) {
+        if (FARPROC found = GetProcAddress(runtime, symbol)) {
+          return reinterpret_cast<void*>(found);
+        }
       }
     }
     // A third-party library the host loaded (`SDL3.dll`, a plugin, ...) is not
     // one of the modules above. Walk every module the process has loaded; the
     // snapshot is kernel32's own, so no extra library is needed. The fast paths
     // above stay first because they cover the common case without the walk.
+    //
+    // `ntdll.dll` is skipped: it carries the NT layer's *private* copy of the C
+    // library, whose formatting is not the program's (`sprintf` there supports
+    // no floating point and prints the conversion letter instead), and ntdll is
+    // the first module in the walk, so it shadowed the CRT for every name it
+    // happens to export -- `dlsym(self, "sprintf")` bound it and
+    // `"%s-%d-%.1f"` produced `"id-7-f"`. Wine exposes the same table, which is
+    // how the bug was reproduced without a Windows host.
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
     if (snapshot != INVALID_HANDLE_VALUE) {
       MODULEENTRY32 entry;
       entry.dwSize = sizeof(entry);
       if (Module32First(snapshot, &entry)) {
         do {
+          if (isPrivateNtLayer(entry.szModule)) continue;
           if (FARPROC found = GetProcAddress(entry.hModule, symbol)) {
             CloseHandle(snapshot);
             return reinterpret_cast<void*>(found);

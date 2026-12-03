@@ -26,10 +26,15 @@ in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
 ### A pull request is not finished until it is mergeable
 
-Creating the PR is the middle of the task, not the end. Before reporting a PR as
-done, check all of the following, and fix what is not true rather than reporting
-it as a caveat:
+Creating the PR is the middle of the task, not the end. Check all of the
+following when you revisit the PR or when the user asks for its state, and fix
+what is not true rather than reporting it as a caveat:
 
+- **Never block on CI/CD.** After pushing, do not poll, sleep-loop, or keep the
+  session open waiting for workflows to finish. Report the PR URL and which
+  checks are still pending, then continue with the next task or hand off. CI is
+  asynchronous: a failure discovered later is fixed with a follow-up commit on
+  the same branch.
 - **`mergeable` is true and `mergeable_state` is `clean`.** Read it back from the
   API (`GET /repos/{owner}/{repo}/pulls/{n}`) — `gh pr view` and the tool that
   creates the PR both report the state as computed *before* the last push, and
@@ -1158,7 +1163,16 @@ corpus are clean.
   save registers are left out rather than described wrongly), and `oskelld`
   reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level index
   with a sentinel and one regular second-level page). Each entry's
-  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. A
+  `functionAddress` is a **local** relocation, and a local Mach-O relocation
+  names a *section ordinal*, never a symbol index: `r_symbolnum` is 1 (`__text`
+  is always the first section) and the addend in the field is the function's
+  `__text`-relative offset. Writing the symbol index there made entry 1 name
+  section 3, and `ld` refused every object with more than one entry with
+  "address=0x0 points to section(3) with no content" -- which is why twelve
+  macOS hosted tests could not link. The writer and the reader share
+  `kMachOTextSectionOrdinal` (`include/native/object.h`) so they cannot drift
+  apart again, and `testMachOCompactUnwind` asserts the addend, not just the
+  ordinal. A
   fixed-width Mach-O name field need not be NUL-terminated (`__compact_unwind`
   is exactly 16 bytes), so the linker reads section names with a bounded
   `fixedString` -- `Reader::string` overran into the segname and the section
@@ -1370,14 +1384,22 @@ corpus are clean.
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
   `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
   and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
-  token or runtime type; the module is pure Oskel over `buffer`, `loadByte`,
-  `storeByte`, `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast
-  builtins `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`.
+  token or runtime type; the module is pure Oskel over `buffer`,
+  `bufferPtrAt`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`
+  and the four bit-cast builtins `floatBits`/`bitsFloat`/`doubleBits`/
+  `bitsDouble`.
 - Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
   `ptr` token and the AOT backend can, so accepting one would make the same
   program work under `oskel build` and fail on the VM (or diverge). FFI input
   is an owned `Buffer` passed as an out-parameter (`b.ptr()`); FFI text is
   copied through `CString`/`fromCString`.
+- The one outbound escape is `Buffer.ptrAt(i)`/`Span.ptr()` over the
+  `bufferPtrAt` builtin: a borrowed `Void` handle carrying the address of a
+  byte in storage the program already owns. All three engines return a real
+  address (the VM uses the `PtrObj` vector's data, WASM the linear-memory
+  address), so a hosted `memset` writes into the buffer and the VM sees the
+  same bytes. The handle owns nothing: `free` only retires it, and the caller
+  must not use it after `close` or write past the checked subrange.
 - The `ByteView` trait supplies the typed accessors to both `Buffer` and
   `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
   host-endian default. A 64-bit value above `2^63-1` is the corresponding
@@ -1395,8 +1417,9 @@ corpus are clean.
   byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
   must not outlive its owner; it has no `close`.
 - The module captures the pointer and bit-cast builtins into `_buffer`,
-  `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`, `_byteLen`,
-  `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at load time.
+  `_bufferPtrAt`, `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`,
+  `_byteLen`, `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at
+  load time.
   Builtins and program globals share one namespace, so without the capture a
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
@@ -1404,7 +1427,9 @@ corpus are clean.
 - Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
-  VM byte for byte. A new accessor needs a value in both fixtures.
+  VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
+  `memset` writes through `Buffer.ptrAt`/`Span.ptr` into the buffer. A new
+  accessor needs a value in the shared fixtures.
 
 ## Dynamic FFI (`std/ffi.oskl`)
 
@@ -1425,6 +1450,26 @@ corpus are clean.
   refusals stay in `native_build_dyn_ffi.oskl` (freestanding), `_cfn.oskl`
   (every target) and `native_build_std_ffi.oskl` (hosted rejects the module's
   `cfn` capture, freestanding its `dlopen`).
+- The Windows half of the loader is not the POSIX half with different symbol
+  names. `dlopen(nil)` is `GetModuleHandleA(NULL)` there, because
+  `LoadLibraryA(NULL)` fails; a module handle exports only its own names, so
+  `dlsym` widens the search to `kernel32.dll`, `ucrtbase.dll` and `msvcrt.dll`
+  in the VM's `lookupSymbol` order -- without it `dlsym(dlopen(nil), "strlen")`
+  answered nothing while the VM answered the address. `ntdll.dll` stays out of
+  that list: its private CRT copy has no floating-point `sprintf`. Three more
+  traps: the builtins call the host directly, so a Win64 body needs `Rcx`/`Rdx`
+  and 32 bytes of shadow space at the bottom of its frame (the System V
+  `Rdi`/`Rsi` registers are the *internal* convention, not the C one); the
+  data pool packs blobs back to back, so a module name has to carry its own
+  NUL (`addCStringText`, not `addText`) or `GetModuleHandleA` receives the
+  concatenation of every name in the pool; and a `cstring` name takes its
+  pointer straight from the argument, while the message path needs `kName`
+  cleared or it reads an unwritten slot and page-faults on a failed resolve.
+  The `void*` box is shared with the extern thunks: a program with both an
+  `extern "C"` binding and `dlopen` used to die with "codegen: label bound
+  twice", so the loader emits it only when the extern block did not, and
+  `tests/native_build_dyn_ffi_loader.oskl` now declares a `ptr`-returning
+  binding beside the loader to keep that pinned.
 - Two failure policies, and they are the point of the module: `open`, `symbol`,
   `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
   path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`

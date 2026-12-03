@@ -873,11 +873,13 @@ struct Runtime {
                 sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
-                sBufferNegative = 0, sCstrArgc = 0, sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
-                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0, sLoadFreed = 0,
-                sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0, sLoadRangeSuffix = 0,
-                sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0, sStoreNeeds = 0,
-                sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
+                sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
+                sBufferPtrAtFreed = 0, sBufferPtrAtNeeds = 0, sBufferPtrAtOffsetType = 0,
+                sBufferPtrAtRange = 0, sCstrArgc = 0, sCstrType = 0, sCstrFreed = 0,
+                sByteLenArgc = 0, sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0,
+                sLoadFreed = 0, sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0,
+                sLoadRangeSuffix = 0, sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0,
+                sStoreNeeds = 0, sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
                 sStoreRangeSuffix = 0, sStoreByteRange = 0, sIntToPtrArgc = 0, sIntToPtrType = 0,
                 sPtrToIntArgc = 0, sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
                 sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0, sDoubleBitsArgc = 0,
@@ -1082,6 +1084,12 @@ struct Runtime {
     sBufferArgc = pool.addString("buffer() expects 1 argument");
     sBufferType = pool.addString("buffer() expects an integer size");
     sBufferNegative = pool.addString("buffer() size must not be negative");
+    sBufferPtrAtArgc = pool.addString("bufferPtrAt() expects 2 arguments");
+    sBufferPtrAtType = pool.addString("bufferPtrAt() expects a pointer value");
+    sBufferPtrAtFreed = pool.addString("bufferPtrAt() used a pointer after it was freed");
+    sBufferPtrAtNeeds = pool.addString("bufferPtrAt() needs a buffer");
+    sBufferPtrAtOffsetType = pool.addString("bufferPtrAt() expects an integer offset");
+    sBufferPtrAtRange = pool.addString("bufferPtrAt() offset is out of range");
     sCstrArgc = pool.addString("cstr() expects 1 argument");
     sCstrType = pool.addString("cstr() expects a pointer argument");
     sCstrFreed = pool.addString("cstr() used a pointer after it was freed");
@@ -15146,6 +15154,75 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "bufferPtrAt") {
+    arityMsg(2, sBufferPtrAtArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kPtr));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sBufferPtrAtType, 0);
+    f.end();
+    argTag(1);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sBufferPtrAtOffsetType, 1);
+    f.end();
+    std::uint32_t header = f.addLocal(kI32), kind = f.addLocal(kI64), length = f.addLocal(kI64),
+                  offset = f.addLocal(kI64), data = f.addLocal(kI32);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lset(header);
+    f.lget(header);
+    f.i64Load(kPtrReleasedOffset);
+    f.i64c(0);
+    f.i64Ne();
+    f.if_();
+    emitFailStatic(f, sBufferPtrAtFreed);
+    f.end();
+    f.lget(header);
+    f.i64Load(kPtrKindOffset);
+    f.lset(kind);
+    f.lget(kind);
+    f.i64c(static_cast<std::int64_t>(kPtrKindBuffer));
+    f.i64Ne();
+    f.if_();
+    emitFailStatic(f, sBufferPtrAtNeeds);
+    f.end();
+    argPayload(1);
+    f.lset(offset);
+    f.lget(header);
+    f.i64Load(kPtrLengthOffset);
+    f.lset(length);
+    f.lget(offset);
+    f.i64c(0);
+    f.i64LtS();
+    f.if_();
+    emitFailStatic(f, sBufferPtrAtRange);
+    f.end();
+    f.lget(offset);
+    f.lget(length);
+    f.i64GeS();
+    f.if_();
+    emitFailStatic(f, sBufferPtrAtRange);
+    f.end();
+    f.lget(header);
+    f.i64Load(kPtrDataOffset);
+    f.i32WrapI64();
+    f.lget(offset);
+    f.i32WrapI64();
+    f.i32Add();
+    f.lset(data);
+    f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
+    f.lget(data);
+    f.i64ExtendI32U();
+    f.i64c(0);
+    f.call(newPtr);
+    return index;
+  }
+
   if (name == "cstr") {
     arityMsg(1, sCstrArgc);
     argTag(0);
@@ -15614,15 +15691,15 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",      "write",      "eprint",    "len",       "type",     "str",      "$str",
-      "repr",       "int",        "float",     "double",    "bool",     "chr",      "ord",
-      "floor",      "ceil",       "round",     "sqrt",      "pow",      "sin",      "cos",
-      "tan",        "log",        "exp",       "pcall",     "assert",   "assertEq", "panic",
-      "input",      "args",       "error",     "isError",   "$isError", "$nonNull", "$range",
-      "range",      "exit",       "$slice",    "$setClass", "$wait",    "time",     "clock",
-      "platform",   "arch",       "memSize",   "random",    "seed",     "cstring",  "buffer",
-      "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt", "free",
-      "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",       "write",      "eprint",     "len",       "type",      "str",      "$str",
+      "repr",        "int",        "float",      "double",    "bool",      "chr",      "ord",
+      "floor",       "ceil",       "round",      "sqrt",      "pow",       "sin",      "cos",
+      "tan",         "log",        "exp",        "pcall",     "assert",    "assertEq", "panic",
+      "input",       "args",       "error",      "isError",   "$isError",  "$nonNull", "$range",
+      "range",       "exit",       "$slice",     "$setClass", "$wait",     "time",     "clock",
+      "platform",    "arch",       "memSize",    "random",    "seed",      "cstring",  "buffer",
+      "bufferPtrAt", "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt",
+      "free",        "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;
 }
@@ -15633,17 +15710,19 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",      "eprint",     "input",      "len",       "type",      "str",
-      "$str",      "repr",       "int",        "float",      "double",    "bool",      "chr",
-      "ord",       "floor",      "ceil",       "round",      "sqrt",      "pow",       "sin",
-      "cos",       "tan",        "log",        "exp",        "random",    "seed",      "clock",
-      "time",      "platform",   "arch",       "memSize",    "assert",    "assertEq",  "panic",
-      "pcall",     "error",      "isError",    "$isError",   "exit",      "args",      "readFile",
-      "writeFile", "fileExists", "fsOpen",     "fsRead",     "fsWrite",   "fsSeek",    "fsClose",
-      "fsRemove",  "fsRename",   "fsMkdir",    "fsRmdir",    "fsList",    "fsStat",    "fsCwd",
-      "fsChdir",   "range",      "$range",     "$nonNull",   "$slice",    "$setClass", "$wait",
-      "cstring",   "buffer",     "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr",
-      "ptrToInt",  "free",       "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",     "write",      "eprint",     "input",     "len",       "type",
+      "str",       "$str",       "repr",       "int",       "float",     "double",
+      "bool",      "chr",        "ord",        "floor",     "ceil",      "round",
+      "sqrt",      "pow",        "sin",        "cos",       "tan",       "log",
+      "exp",       "random",     "seed",       "clock",     "time",      "platform",
+      "arch",      "memSize",    "assert",     "assertEq",  "panic",     "pcall",
+      "error",     "isError",    "$isError",   "exit",      "args",      "readFile",
+      "writeFile", "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
+      "fsClose",   "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
+      "fsStat",    "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
+      "$slice",    "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
+      "cstr",      "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
+      "free",      "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;
 }

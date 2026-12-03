@@ -3,6 +3,13 @@
 // symbols are ones every hosted engine exports (`strlen`, `abs`), and the
 // handle is the running process, so no library name is platform-specific.
 
+// A `ptr`-returning binding and the loader share one `void*` box in the AOT
+// image, and emitting it twice was a codegen error, so the two live in the
+// same fixture on purpose.
+extern "C" {
+  fn malloc(size: int): ptr;
+}
+
 let lib = dlopen(nil);
 print(type(lib));
 print(ptrToInt(lib) != 0);
@@ -15,3 +22,8 @@ let missing = pcall(() => dlsym(lib, "oskel_no_such_symbol"));
 print(missing.ok);
 
 print(dlsym(dlopen(nil), "abs") != nil);
+
+let block = malloc(8);
+print(type(block));
+print(ptrToInt(block) != 0);
+free(block);

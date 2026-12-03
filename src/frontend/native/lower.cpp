@@ -3286,6 +3286,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       {"cstr", rt.cstrBuiltin},
       {"cstrAt", rt.cstrAtBuiltin},
       {"buffer", rt.bufferBuiltin},
+      {"bufferPtrAt", rt.bufferPtrAtBuiltin},
       {"byteLen", rt.byteLenBuiltin},
       {"loadByte", rt.loadByteBuiltin},
       {"storeByte", rt.storeByteBuiltin},

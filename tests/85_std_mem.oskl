@@ -321,6 +321,49 @@ assertEq(badBitsFloat.ok, false);
 assertEq(badBitsFloat.error.message,
   "bitsFloat() expects an integer argument, got 'double'");
 
+// The borrowed pointer boundary is bounds-checked before it is handed out.
+let at = b.ptrAt(4);
+assertEq(type(at), "ptr");
+assertEq(at != nil, true);
+assertEq(type(s.ptr()), "ptr");
+assertEq(s.ptr() != nil, true);
+
+let ptrAtEnd = pcall(() => b.ptrAt(32));
+assertEq(ptrAtEnd.ok, false);
+assertEq(ptrAtEnd.error.message,
+  "mem.Buffer: byte range 32..33 is outside a 32-byte buffer");
+
+let ptrAtNegative = pcall(() => b.ptrAt(-1));
+assertEq(ptrAtNegative.ok, false);
+assertEq(ptrAtNegative.error.message,
+  "mem.Buffer: byte range -1..0 is outside a 32-byte buffer");
+
+let emptySpanPtr = pcall(() => b.slice(0, 0).ptr());
+assertEq(emptySpanPtr.ok, false);
+assertEq(emptySpanPtr.error.message,
+  "mem.Span: byte range 0..1 is outside a 0-byte span");
+
+let badPtrAt = pcall(() => bufferPtrAt(1, 0));
+assertEq(badPtrAt.ok, false);
+assertEq(badPtrAt.error.message,
+  "bufferPtrAt() expects a pointer value, got 'int'");
+
+let badPtrAtOffset = pcall(() => bufferPtrAt(b.ptr(), "x"));
+assertEq(badPtrAtOffset.ok, false);
+assertEq(badPtrAtOffset.error.message,
+  "bufferPtrAt() expects an integer offset, got 'string'");
+
+let needsBuffer = pcall(() => bufferPtrAt(cstring("x"), 0));
+assertEq(needsBuffer.ok, false);
+assertEq(needsBuffer.error.message, "bufferPtrAt() needs a buffer");
+
+let dead = buffer(1);
+free(dead);
+let freedPtrAt = pcall(() => bufferPtrAt(dead, 0));
+assertEq(freedPtrAt.ok, false);
+assertEq(freedPtrAt.error.message,
+  "bufferPtrAt() used a pointer after it was freed");
+
 fb.close();
 
 // --- zero size and close ----------------------------------------------------
@@ -353,5 +396,9 @@ assertEq(closedSpan.error.message, "mem.Buffer: the buffer was closed");
 let closedPtr = pcall(() => b.ptr());
 assertEq(closedPtr.ok, false);
 assertEq(closedPtr.error.message, "mem.Buffer: the buffer was closed");
+
+let closedPtrAt = pcall(() => b.ptrAt(0));
+assertEq(closedPtrAt.ok, false);
+assertEq(closedPtrAt.error.message, "mem.Buffer: the buffer was closed");
 
 print("std.mem ok");
