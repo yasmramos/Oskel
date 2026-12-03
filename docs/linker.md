@@ -44,6 +44,7 @@ options:
   -v, --version              show the version
   -o, --output <file>        output path (default: a.out)
   -r, --relocatable          combine the inputs into a new ET_REL object
+  --emit-archive             pack the inputs into a library archive
   --target <name>            target (default: x86_64-linux-sysv)
   --link-lib <name>          shared library to link (repeatable), e.g. SDL3
   -L, --library-path <dir>   where to find lib<name>.so (repeatable)
@@ -54,9 +55,37 @@ System V/GNU `ar` archives. An archive member is pulled in only when it defines
 a still-undefined symbol; a thin archive is rejected. `-r` leaves external
 symbols undefined, so `--link-lib`/`-L` apply only to an executable link.
 
+An executable link seeds `main`, the symbol the generated `_start` calls, so
+`oskelld libprogram.a -o program` links a program whose only object lives in an
+archive. Without the seed no object would ever request `main` and the archive
+would contribute nothing; `-r` passes no seed and keeps leaving every symbol
+undefined.
+
 `oskel build` also accepts `--emit-object` (write the relocatable object
 instead of linking), `--link-object <file>` (repeatable, merge a pre-built
 object through either linker) and `--link-lib <name>` / `-L <dir>`.
+
+### Libraries (`--emit-archive`)
+
+`oskelld --emit-archive <objects> -o libfoo.a` packs relocatable objects into
+the container a linker consumes as one library:
+
+| target | container | index |
+|--------|-----------|-------|
+| `x86_64-linux-sysv` | System V/GNU `ar` | `/` symbol index (big-endian) |
+| `x86_64-macos-sysv` | System V/GNU `ar` | `/` symbol index (big-endian) |
+| `x86_64-windows-win64` | MSVC `.lib` | both linker members |
+
+The symbol index is what lets `ld`/`cl` pull a member in by name without a
+separate `ranlib`/`lib` step; the own linker ignores it and scans each member
+own symbol table instead, so one file serves both. A long member name goes to
+the `//` table (`name/\n` for `ar`, `name` + NUL for `.lib`) and the header
+references it as `/N`. Members are stored with a fixed mode and a zero
+timestamp/uid/gid, so two runs over the same objects are byte-identical.
+
+A library is only as useful as the symbols its members export, and today the
+emitted object exports `main` alone: `--emit-archive` packages objects, while
+a C-callable export surface (`export fn`) is still to come (BACKLOG §6).
 
 ## Targets
 
@@ -202,6 +231,10 @@ lowering/link messages and never writes a mis-compiled binary.
   data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature.
 - `link_macho_arm64_test` — arm64 `MH_OBJECT`/`MH_EXECUTE` structure (header,
   `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature); not executed.
+- `archive_test` — the archive writer: `ar`/`.lib` container, `/` symbol
+  index, `//` long-name table, determinism, and a link from the archive alone.
+- `oskel.build_archive` — `--emit-object` → `--emit-archive` → `oskelld lib.a`
+  → run, compared with the VM.
 - `oskel.build_hosted_own`, `oskel.build_hosted_own_windows`,
   `oskel.build_hosted_own_macos` — end to end, compared with the VM. The macOS
   one runs the image on `macos-15-intel` and checks `otool -l`/`unwinddump`.
