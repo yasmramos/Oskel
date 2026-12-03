@@ -11,12 +11,15 @@ may change between minor versions.
 
 ### Added
 
-- **Read-only `Table` widget in `std.ui`.** `Table(columns, rows)` paints a
-  header row and one string cell per column, shares the available width equally
-  between columns and clips each cell to its column. It is deliberately
-  non-interactive, so a click falls through, and it is meant to sit inside a
-  `Scroll` when the rows overflow. `tests/native_build_ui.oskl` pins the VM/AOT
-  parity and `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
+- **`Table` widget in `std.ui`.** `Table(columns, rows)` paints a header row
+  and one string cell per column, shares the available width equally between
+  columns and clips each cell to its column. It is display-only by default, so
+  a click falls through, and it is meant to sit inside a `Scroll` when the rows
+  overflow. `withSelectable(onSelect)` adds row selection: a click, the arrow
+  keys, Home/End and PageUp/PageDown move the selection, `select(index)` sets it
+  directly, and `withSelectable(nil)` returns the table to display-only mode.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
 
 - **Multi-line `Input` widget in `std.ui`.** `Input` extends `TextField` with
   hard newlines, `withRows(n)`, `withPreferredWidth(px)` and vertical scrolling
