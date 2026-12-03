@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **Generic functions and generic structs (post-1.0).** A `fn` or `struct`
+  declares type parameters with `fn identity<T>(x: T): T` and
+  `struct Box<T> { value: T }`. A call infers the arguments from the annotated
+  parameters (`identity(1)`) or takes them explicitly (`identity<int>(1)`), and
+  a struct literal does the same (`Box { value: 1 }`, `Box<int> { value: 1 }`).
+  The compiler substitutes the type parameters, checks the substituted
+  signature, rejects a wrong type-argument count, a conflicting inference and a
+  missing inference, and flows the instantiated type into member access and
+  return-type checking. This is type erasure: the value is still a plain map or
+  closure, so the VM and the AOT backend need no new opcode. `tests/92_generics.oskl`
+  pins the VM/AOT parity.
+
 - **Read-only `Table` widget in `std.ui`.** `Table(columns, rows)` paints a
   header row and one string cell per column, shares the available width equally
   between columns and clips each cell to its column. It is deliberately

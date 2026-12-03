@@ -1,0 +1,4 @@
+// expect-exit: 65
+// A generic function takes exactly as many type arguments as it declares.
+fn identity<T>(x: T): T { return x; }
+let x = identity<int, string>(1);
