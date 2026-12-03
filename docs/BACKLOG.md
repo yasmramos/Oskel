@@ -769,7 +769,32 @@ a section is a closed item.
     copy instead). The clipboard allocation is therefore released with the
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
-    VM and every AOT target together.
+28. **[P1] A library has no C-callable export surface yet.** `oskelld
+    --emit-archive` (PHASE 10.4) packs relocatable objects into an `ar`/`.lib`
+    archive with the symbol index `ld`/`cl` read, and an executable link now
+    seeds `main` so a program can be linked from the archive alone. What the
+    object still exports is `main` and nothing else (`entry.cpp`), so a member
+    cannot offer a function another program calls.
+    Closing it needs `export fn name(params): ret` at module level: a new
+    `export` keyword, a flag on `FnDeclStmt`, signature validation against the
+    FFI classes (`ffi::classifyParam`/`classifyReturn`), a C-ABI wrapper per
+    exported function -- the inverse of `emitCallbackBody`, C arguments boxed
+    into the argument window, the closure loaded from its global slot, the
+    result converted to the declared class -- and the chunk exported as
+    `oskel_module_init` instead of `main`, with a once-only guard so the first
+    call runs the module body.
+    The wrapper also needs writable state the emitted object does not have:
+    the global table and the arena cursor/end live in registers (`r15`,
+    `r13`/`r14`) while the chunk runs, and a C caller entering later must find
+    them again. A callback solves this with a context block; a library needs
+    the same block in a static, which means `.data`/`.bss` in all three object
+    containers (ELF, COFF, Mach-O) -- today `buildRelocatableObject` emits
+    `.text` and `.rodata` only.
+    Then a shared library: `oskel build --emit-shared` delegating to
+    `$CC -shared`/`cl /LD`/`-dynamiclib` until the own linker grows `ET_DYN`,
+    a `SONAME` and GOT-based PIC. Nothing here is VM-visible: `export fn` is
+    an AOT build directive, and the VM runs such a function as an ordinary
+    one.
 
 ---
 ## 7. FFI (`src/runtime/ffi.cpp`)

@@ -772,6 +772,7 @@ if(BUILD_TESTING)
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
   oskel_add_cpp_test(link_macho_arm64_test)
+  oskel_add_cpp_test(archive_test)
   if(APPLE)
     add_test(NAME oskel.build_hosted_own_macos
       COMMAND ${CMAKE_COMMAND}
@@ -1879,6 +1880,16 @@ if(BUILD_TESTING)
             "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${own_fixture}.oskl"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own.cmake")
       endforeach()
+      # PHASE 10.4: the archive writer. One object becomes a library, and the
+      # executable is linked from that library alone -- the link seeds `main`,
+      # so the member is pulled in even though no other object asks for it.
+      add_test(NAME oskel.build_archive
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_archive"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_archive.cmake")
       # A shared library no system library provides: `--link-lib` is what makes
       # the symbol resolve, so this exercises the SONAME lookup and the
       # `.dynsym` check instead of libm (which the linker detects on its own).

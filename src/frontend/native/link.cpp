@@ -578,7 +578,13 @@ bool isDefinedGlobal(const ObjectSymbol& symbol) {
 
 // Expands explicit objects and archives into the objects to link, pulling an
 // archive member only when it defines a symbol that is still undefined.
-std::vector<ObjectFile> resolveInputs(const std::vector<LinkInput>& inputs) {
+// `seeds` are symbols the link needs before any object asks for them. An
+// executable link seeds `main`, because the `_start` this linker writes calls
+// it: without the seed an archive holding the program's only member would
+// contribute nothing, since no object would ever request `main`. A `-r` link
+// passes no seed and leaves every symbol undefined.
+std::vector<ObjectFile> resolveInputs(const std::vector<LinkInput>& inputs,
+                                      const std::vector<std::string>& seeds = {}) {
   std::vector<ObjectFile> objects;
   struct Archive {
     std::string name;
@@ -630,6 +636,9 @@ std::vector<ObjectFile> resolveInputs(const std::vector<LinkInput>& inputs) {
   while (changed) {
     changed = false;
     std::unordered_set<std::string> undefined;
+    for (const std::string& seed : seeds) {
+      if (definedNames.count(seed) == 0) undefined.insert(seed);
+    }
     const auto collectUndefined = [&](const ObjectFile& object) {
       for (const ObjectSymbol& symbol : object.symbols) {
         if (symbol.name.empty() || symbol.shndx != kShnUndef) continue;
@@ -881,7 +890,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
     throw LinkError(
         "the own linker supports x86_64-linux-sysv, x86_64-windows-win64 and x86_64-macos-sysv");
   }
-  std::vector<ObjectFile> objects = resolveInputs(inputs);
+  std::vector<ObjectFile> objects = resolveInputs(inputs, {"main"});
   if (objects.empty()) throw LinkError("no input objects");
 
   std::uint64_t textSize = 0;
