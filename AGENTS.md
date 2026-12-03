@@ -74,17 +74,26 @@ what is not true rather than reporting it as a caveat:
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
   or the product grows dead jobs.
-- The Windows runner installs QEMU from Chocolatey, whose `qemu` package tracks
-  weilnetz's **date-stamped snapshots**, not releases: the pinned `2026.8.11`
-  reports `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the
-  `2026.12.1` snapshot that followed it never returns from `isa-debug-exit`, so
+- Compilation is cached with `hendrikmuhs/ccache-action` (ccache on Unix,
+  sccache on Windows) and CMake's compiler launchers. Unix jobs use Ninja, and
+  both `cmake --build` and `ctest` run with `--parallel`. The ASan/UBSan job is
+  split into four test-number shards (`ctest -I <shard>,,4`): a single serial
+  run took over 30 minutes. Keep the cache keys distinct per job so a Debug
+  sanitizer cache never displaces a Release one.
+- QEMU is installed by `.github/actions/install-qemu`, which caches the apt
+  package, the Homebrew download and the Windows install, and sets
+  `OSKEL_REQUIRE_QEMU`. The Windows runner installs QEMU from Chocolatey, whose
+  `qemu` package tracks weilnetz's **date-stamped snapshots**, not releases: the
+  pinned `2026.8.11` reports
+  `QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)`, and the `2026.12.1`
+  snapshot that followed it never returns from `isa-debug-exit`, so
   `bare_metal_test` hung until the CTest timeout and turned every Windows job
   red for a reason outside the tree. The same image boots in ~10 s with the
-  macOS runners' 11.1.0 release. The step pins `--version=2026.8.11` and prints
-  the version it installed, so a failure names the emulator; unpin for a
-  **release**, not for a newer snapshot. `bare_metal_test` also carries its own
-  `TIMEOUT 300`, so the next emulator regression costs five minutes instead of
-  the whole job.
+  macOS runners' 11.1.0 release. The composite action pins `--version=2026.8.11`
+  and prints the version it installed, so a failure names the emulator; unpin
+  for a **release**, not for a newer snapshot. `bare_metal_test` also carries
+  its own `TIMEOUT 300`, so the next emulator regression costs five minutes
+  instead of the whole job.
 
 ## Build and tests
 

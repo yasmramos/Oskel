@@ -8,6 +8,10 @@ on:
   pull_request:
     branches: [ "main", "develop" ]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
@@ -59,8 +63,18 @@ jobs:
           - os: macos-15-intel
             c_compiler: cl
 
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
     steps:
     - uses: actions/checkout@v4
+
+    - name: Set up compiler cache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: ${{ runner.os }}-${{ matrix.c_compiler }}
+        variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+        max-size: 1G
 
     - name: Set reusable strings
       # Turn repeated input strings (such as the build output directory) into step outputs. These step outputs can be used throughout the workflow file.
@@ -70,15 +84,24 @@ jobs:
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
 
     - name: Configure CMake
-      # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
-      # See https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html?highlight=cmake_build_type
-      run: >
-        cmake -B ${{ steps.strings.outputs.build-output-dir }}
-        -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
-        -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
-        -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-        -DOSKEL_WERROR=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
-        -S ${{ github.workspace }}
+      # Ninja is used on Unix. Windows keeps the Visual Studio generator so CMake
+      # finds the MSVC toolchain without a developer prompt.
+      shell: bash
+      run: |
+        args=(
+          -B "${{ steps.strings.outputs.build-output-dir }}"
+          -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
+          -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          -DOSKEL_WERROR=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+          -S "${{ github.workspace }}"
+        )
+        if [ "$RUNNER_OS" != "Windows" ]; then
+          args+=(-G Ninja)
+        fi
+        cmake "${args[@]}"
 
     - name: Show compiler warnings as annotations
       # Registers the problem matcher, so every warning in the Build step is
@@ -88,53 +111,21 @@ jobs:
 
     - name: Build
       # Build your program with the given configuration. Note that --config is needed because the default Windows generator is a multi-config generator (Visual Studio generator).
-      run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }}
+      run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel
 
     - name: Install QEMU for the bare-metal boot tests
       # The bare-metal target boots its image under `qemu-system-x86_64`. QEMU
       # emulates x86-64 on any host, so every runner can run the boot tests --
-      # including the arm64 macOS image. `OSKEL_REQUIRE_QEMU` makes a missing
-      # binary fail the test instead of skipping it, so the boot path cannot
-      # quietly rot on a platform whose emulator was never installed.
-      shell: bash
-      run: |
-        if [ "$RUNNER_OS" = "Linux" ]; then
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86
-        elif [ "$RUNNER_OS" = "macOS" ]; then
-          brew install qemu
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-        elif [ "$RUNNER_OS" = "Windows" ]; then
-          # The Chocolatey package runs QEMU's NSIS installer, which does not
-          # put the binary on PATH. Locate it instead of hard-coding the
-          # install directory, then hand the runner a Windows-style path.
-          #
-          # The version is pinned on purpose. `2026.12.1` never finishes a
-          # boot: the guest publishes its exit code on `isa-debug-exit` and the
-          # emulator used to stop there, but with that snapshot
-          # `bare_metal_test` hangs until the CTest timeout. It is the Windows
-          # build, not the image and not QEMU in general -- the same test
-          # passed in 9.14 s on this runner with `2026.8.11` and in 10.8 s on
-          # the macOS runners with QEMU 11.1.0. Unpin once a newer snapshot is
-          # verified to boot; the version is printed below so the next
-          # regression has a date to bisect from.
-          choco install qemu --version=2026.8.11 --allow-downgrade -y --no-progress
-          qemu_dir="$(dirname "$(find '/c/Program Files' -maxdepth 2 \
-            -iname 'qemu-system-x86_64.exe' 2>/dev/null | head -n 1)")"
-          if [ -z "$qemu_dir" ] || [ "$qemu_dir" = "." ]; then
-            echo "::error::qemu-system-x86_64.exe not found after choco install"
-            exit 1
-          fi
-          "$qemu_dir/qemu-system-x86_64.exe" --version | head -n 1
-          cygpath -w "$qemu_dir" >> "$GITHUB_PATH"
-        fi
-        echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"
+      # including the arm64 macOS image. The composite action caches the
+      # package and sets `OSKEL_REQUIRE_QEMU`, so a missing binary fails the
+      # test instead of quietly skipping it.
+      uses: ./.github/actions/install-qemu
 
     - name: Test
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
       # Execute tests defined by the CMake configuration. Note that --build-config is needed because the default Windows generator is a multi-config generator (Visual Studio generator).
       # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
-      run: ctest --build-config ${{ matrix.build_type }} --output-on-failure
+      run: ctest --build-config ${{ matrix.build_type }} --parallel --output-on-failure
 
   sanitizers:
     # AddressSanitizer + UndefinedBehaviorSanitizer on the single platform the
@@ -142,18 +133,33 @@ jobs:
     # this job proves it is memory-safe, which matters for the refcount and
     # cycle-collector paths. `-fno-sanitize-recover=all` turns a UBSan report
     # into a non-zero exit so a regression fails the job instead of scrolling
-    # past in the log.
-    name: ASan/UBSan (ubuntu-latest)
+    # past in the log. The suite is sharded by test number: one serial run took
+    # over 30 minutes, four shards cut the wall clock without dropping a test.
+    name: ASan/UBSan (ubuntu-latest, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
     - uses: actions/checkout@v4
+
+    - name: Set up compiler cache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: asan
+        max-size: 1G
+        save: ${{ matrix.shard == 1 }}
 
     - name: Configure CMake
       run: >
         cmake -B build-asan
+        -G Ninja
         -DCMAKE_BUILD_TYPE=Debug
         -DCMAKE_C_COMPILER=gcc
         -DCMAKE_CXX_COMPILER=g++
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g"
         -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
         -DOSKEL_WERROR=ON
@@ -167,16 +173,13 @@ jobs:
 
     - name: Install QEMU for the bare-metal boot tests
       # Same reason as the Release matrix: the boot tests must run, not skip.
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y qemu-system-x86
-        echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"
+      uses: ./.github/actions/install-qemu
 
     - name: Test
       working-directory: build-asan
       env:
         UBSAN_OPTIONS: print_stacktrace=1
-      run: ctest --output-on-failure
+      run: ctest --parallel 2 --output-on-failure -I ${{ matrix.shard }},,4
 
   gc-stress:
     # `OSKEL_GC_STRESS` collects at every safe point instead of when enough
@@ -190,12 +193,21 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    - name: Set up compiler cache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: gc-stress
+        max-size: 1G
+
     - name: Configure CMake
       run: >
         cmake -B build-gc-stress
+        -G Ninja
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_C_COMPILER=gcc
         -DCMAKE_CXX_COMPILER=g++
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DOSKEL_GC_STRESS=ON
         -DOSKEL_WERROR=ON
         -S ${{ github.workspace }}
@@ -208,4 +220,4 @@ jobs:
 
     - name: Test
       working-directory: build-gc-stress
-      run: ctest --output-on-failure -LE gc-stress-slow
+      run: ctest --parallel --output-on-failure -LE gc-stress-slow

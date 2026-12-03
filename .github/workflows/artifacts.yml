@@ -65,8 +65,18 @@ jobs:
             artifact: oskel-macos-x64
             archive: oskel-macos-x64.tar.gz
 
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2.26
+        with:
+          key: artifacts-${{ runner.os }}-${{ matrix.artifact }}
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          max-size: 1G
 
       - name: Install Linux UI build dependencies
         if: runner.os == 'Linux'
@@ -98,17 +108,26 @@ jobs:
             --github-env "$GITHUB_ENV"
 
       - name: Configure CMake
-        # The default generator is Visual Studio on Windows (multi-config) and
-        # Unix Makefiles / Ninja elsewhere (single-config); the configuration
-        # is chosen at build/install time with --config either way. CMake reads
-        # the CMAKE_PREFIX_PATH exported by the dependency step.
-        run: >
-          cmake -B build
-          -DCMAKE_BUILD_TYPE=Release
-          -S .
+        # Ninja on Unix, Visual Studio on Windows (multi-config). The
+        # configuration is chosen at build/install time with --config either
+        # way. CMake reads the CMAKE_PREFIX_PATH exported by the dependency
+        # step.
+        shell: bash
+        run: |
+          args=(
+            -B build
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+            -DCMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+            -S "$GITHUB_WORKSPACE"
+          )
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            args+=(-G Ninja)
+          fi
+          cmake "${args[@]}"
 
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Test
         # The FFI callback and struct-by-value tests are excluded by the build
@@ -116,7 +135,7 @@ jobs:
         # SDL3 end-to-end tests run on every x86-64 job, including the Intel
         # macOS runner; arm64 macOS runs their VM half only.
         working-directory: build
-        run: ctest --build-config Release --output-on-failure
+        run: ctest --build-config Release --parallel --output-on-failure
 
       - name: Install into a staging prefix
         # `cmake --install` produces the same layout as `make install`:
