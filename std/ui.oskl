@@ -1973,6 +1973,127 @@ class List extends Component implements Interactive {
   }
 }
 
+// A read-only data table. `columns` holds the header labels and `rows` holds
+// one array of cell strings per row. Columns share the available width
+// equally; a cell is clipped to its column and is never wrapped or edited.
+// The table is deliberately not interactive: a click falls through to the
+// widget behind it. Wrap it in a `Scroll` when the rows overflow.
+class Table extends Component {
+  columns: array;
+  rows: array;
+  rowHeight: int = 24;
+  headerHeight: int = 28;
+  padding: int = 8;
+  size: int = 14;
+  preferredWidth: int = 320;
+  background: int = 0xFFFFFFFF;
+  headerBackground: int = 0xFFE5E7EB;
+  headerColor: int = 0xFF374151;
+  color: int = 0xFF111827;
+  _widths: array = [];
+
+  fn init(columns: array, rows: array) {
+    self.columns = columns;
+    self.rows = rows;
+  }
+
+  fn _headerSize(): int {
+    if (len(self.columns) == 0) {
+      return 0;
+    }
+    return self.headerHeight;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            self.padding * 2 + self._headerSize() +
+              len(self.rows) * self.rowHeight];
+  }
+
+  fn _computeWidths(contentW: int): array {
+    var widths = [];
+    let count = len(self.columns);
+    if (count == 0) {
+      return widths;
+    }
+    if (contentW < 0) {
+      contentW = 0;
+    }
+    let base = int(contentW / count);
+    var index = 0;
+    while (index < count) {
+      var width = base;
+      if (index == count - 1) {
+        width = contentW - base * (count - 1);
+      }
+      widths[len(widths)] = width;
+      index = index + 1;
+    }
+    return widths;
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self._widths = self._computeWidths(self.w - self.padding * 2);
+    return self;
+  }
+
+  fn collect(out: array) {
+    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    let headerY = self.y + self.padding;
+    let headerSize = self._headerSize();
+    if (headerSize > 0) {
+      _push(out, "rect", self.x, headerY, self.w, headerSize,
+            self.headerBackground, "", 0);
+      var headerX = self.x + self.padding;
+      var column = 0;
+      while (column < len(self.columns)) {
+        let columnW = widths[column];
+        let innerW = columnW - self.padding * 2;
+        if (innerW > 0) {
+          _push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
+          _push(out, "text", headerX + self.padding,
+                headerY + int((headerSize + self.size) / 2),
+                innerW, self.size, self.headerColor,
+                self.columns[column], self.size);
+          _push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
+                0);
+        }
+        headerX = headerX + columnW;
+        column = column + 1;
+      }
+    }
+    var rowY = headerY + headerSize;
+    for row in self.rows {
+      var cellX = self.x + self.padding;
+      var column = 0;
+      while (column < len(self.columns)) {
+        let columnW = widths[column];
+        let innerW = columnW - self.padding * 2;
+        if (innerW > 0 && column < len(row)) {
+          _push(out, "clip", cellX, rowY, columnW, self.rowHeight, 0, "", 0);
+          _push(out, "text", cellX + self.padding,
+                rowY + int((self.rowHeight + self.size) / 2),
+                innerW, self.size, self.color, row[column], self.size);
+          _push(out, "clipEnd", cellX, rowY, columnW, self.rowHeight, 0, "",
+                0);
+        }
+        cellX = cellX + columnW;
+        column = column + 1;
+      }
+      rowY = rowY + self.rowHeight;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}
+
 // A vertical action menu. Hovering or moving with the arrow keys highlights a
 // row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
 // `List`, the highlight is not a persistent selection: it follows the pointer
