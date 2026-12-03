@@ -28,6 +28,13 @@ export fn ident(s: cstring): cstring {
     return s;
 }
 
+// A `ptr` parameter is boxed as a handle; the payload is the caller's own
+// address, which `ptrToInt` reads back. A `ptr` *return* is rejected by the
+// compiler: the caller would receive the handle, not its pointer.
+export fn addr(p: ptr): int {
+    return ptrToInt(p);
+}
+
 var counter = 0;
 
 export fn bump(): int {
