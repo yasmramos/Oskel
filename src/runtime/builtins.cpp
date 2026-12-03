@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -1224,6 +1225,49 @@ void registerBuiltins(Runtime& in) {
       return Value(result);
     }
     in.fail("cannot convert '" + std::string(value.typeName()) + "' to double");
+  });
+
+  // The bit-cast builtins behind `std.mem`'s `f32`/`f64` accessors. A `Float`
+  // value holds a binary32 widened to binary64, so `floatBits` narrows first;
+  // `doubleBits` reads the binary64 payload as it is.
+  in.addNative("doubleBits", [](Runtime& in, Args args) -> Value {
+    need(in, "doubleBits", args, 1);
+    if (!args[0].isFloat() && !args[0].isDouble()) {
+      in.fail("doubleBits() expects a float or double argument, got '" +
+              std::string(args[0].typeName()) + "'");
+    }
+    double number = args[0].number();
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &number, sizeof(bits));
+    return Value(static_cast<std::int64_t>(bits));
+  });
+
+  in.addNative("bitsDouble", [](Runtime& in, Args args) -> Value {
+    need(in, "bitsDouble", args, 1);
+    std::uint64_t bits = static_cast<std::uint64_t>(wantInt(in, "bitsDouble", args[0]));
+    double number = 0;
+    std::memcpy(&number, &bits, sizeof(number));
+    return Value(number);
+  });
+
+  in.addNative("floatBits", [](Runtime& in, Args args) -> Value {
+    need(in, "floatBits", args, 1);
+    if (!args[0].isFloat() && !args[0].isDouble()) {
+      in.fail("floatBits() expects a float or double argument, got '" +
+              std::string(args[0].typeName()) + "'");
+    }
+    float number = static_cast<float>(args[0].number());
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &number, sizeof(bits));
+    return Value(static_cast<std::int64_t>(bits));
+  });
+
+  in.addNative("bitsFloat", [](Runtime& in, Args args) -> Value {
+    need(in, "bitsFloat", args, 1);
+    std::uint32_t bits = static_cast<std::uint32_t>(wantInt(in, "bitsFloat", args[0]));
+    float number = 0;
+    std::memcpy(&number, &bits, sizeof(number));
+    return Value::fromFloat(number);
   });
 
   in.addNative("bool", [](Runtime& in, Args args) -> Value {

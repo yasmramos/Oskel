@@ -1324,6 +1324,16 @@ corpus are clean.
   skips `memory.copy` for a zero length (a `void *` token can point past linear
   memory), and `ptrToInt` returns a token only for `kPtrKindVoid`, because the
   VM returns `0` for a buffer or a cstring.
+- The bit-cast builtins are `doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`.
+  The VM uses `memcpy` on the host representation; the AOT backend narrows with
+  `cvtsd2ss` and widens with `cvtss2sd`; WASM uses
+  `f64.reinterpret_i64`/`i64.reinterpret_f64` plus
+  `f32.demote_f64`/`f64.promote_f32` and `i32.reinterpret_f32`/
+  `f32.reinterpret_i32`. `Float` holds a binary32 widened to binary64 in every
+  engine, so `floatBits` must narrow before it reads and `bitsFloat` must widen
+  after it writes. `floatBits` also has to clear the upper 32 bits that
+  `cvtsd2ss` leaves behind before it tags the result `Int`. All four appear in
+  the VS Code grammar and the builtin parity check.
 - A construct the backend cannot lower yet must fail cleanly, never emit a
   mis-compiled module: an unbound builtin is seeded as a trapping closure, and
   a used `extern "C"`/`native fn` symbol with no stub is a build error (exit
@@ -1360,8 +1370,9 @@ corpus are clean.
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
   `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
   and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
-  token or runtime type, and no backend change; the module is pure Oskel over
-  `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen` and `free`.
+  token or runtime type; the module is pure Oskel over `buffer`, `loadByte`,
+  `storeByte`, `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast
+  builtins `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`.
 - Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
   `ptr` token and the AOT backend can, so accepting one would make the same
   program work under `oskel build` and fail on the VM (or diverge). FFI input
@@ -1371,11 +1382,21 @@ corpus are clean.
   `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
   host-endian default. A 64-bit value above `2^63-1` is the corresponding
   negative `int`; `i64LE`/`i64BE` are the same read.
+- The float accessors are `f32LE`/`f32BE`/`f64LE`/`f64BE` and
+  `setF32LE`/`setF32BE`/`setF64LE`/`setF64BE`. `f32` returns a `float`
+  (binary32 widened to binary64) and `f64` a `double`. They read and write the
+  integer accessors around the bit-cast builtins, so the host byte order never
+  leaks into the representation.
+- `Reader(view)` and `Writer(view)` are cursors over any `ByteView`. `_take`
+  checks the range before moving `position`, so a failed read or write leaves
+  the cursor where it was. `writeBytes` validates the whole array before it
+  writes, so a bad element does not leave a partial write.
 - `Buffer` owns its storage and `Span` borrows it. `close` is idempotent; a
   byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
   must not outlive its owner; it has no `close`.
-- The module captures the pointer builtins into `_buffer`, `_free`,
-  `_loadByte`, `_storeByte`, `_cstring`, `_cstr` and `_byteLen` at load time.
+- The module captures the pointer and bit-cast builtins into `_buffer`,
+  `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`, `_byteLen`,
+  `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at load time.
   Builtins and program globals share one namespace, so without the capture a
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
@@ -1472,6 +1493,15 @@ corpus are clean.
   exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
   runtime guarantees atomic ownership transfer and a safe collector, not
   synchronization of arbitrary writes.
+- PHASE 15.3 adds `Atomic`, `Condition`, `RwLock` and `thread.scope` as a plain
+  Oskel layer over the same builtins; no new runtime type or opcode. `Atomic`
+  serializes its read-modify-write operations with a `Mutex` (correct, not
+  lock-free), `Condition.wait(lock)` releases `lock`, parks on a `Channel` and
+  reacquires `lock`, and `RwLock` uses a `Mutex` plus a `Condition` with a
+  writer-preference count. A condition signal posts a generation token and a
+  waiter accepts only a newer token, so a stale token cannot wake a later
+  waiter. `thread.scope(threads)` joins every thread in a `defer`, including
+  when the block exits through a raised error.
 - `ThreadManager` owns the thread records, the mutex registry and the channel
   queues. `threadStart` forks the VM before starting the thread; `join` waits on
   the record and erases it after `std::thread::join`, so a second join returns
@@ -1480,9 +1510,10 @@ corpus are clean.
   AOT backend seeds the base surface (PHASE 15.2a), `Mutex` (15.2b) and
   `Channel` (15.2c), while a freestanding or WASM destination rejects the module
   by name with a dedicated message and exit 65.
-- Tests: `tests/87_std_thread.oskl` (VM),
+- Tests: `tests/87_std_thread.oskl` and `tests/88_std_thread_sync.oskl` (VM),
   `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl`,
-  `tests/native_build_thread_channel.oskl` and
+  `tests/native_build_thread_channel.oskl`,
+  `tests/native_build_thread_sync.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in

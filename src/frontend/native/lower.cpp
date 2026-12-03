@@ -3291,6 +3291,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       {"storeByte", rt.storeByteBuiltin},
       {"intToPtr", rt.intToPtrBuiltin},
       {"ptrToInt", rt.ptrToIntBuiltin},
+      {"doubleBits", rt.doubleBitsBuiltin},
+      {"bitsDouble", rt.bitsDoubleBuiltin},
+      {"floatBits", rt.floatBitsBuiltin},
+      {"bitsFloat", rt.bitsFloatBuiltin},
       {"free", rt.freeBuiltin},
       // `clock()`: elapsed seconds since the program started, from the
       // `entry.monotonic` handle every prelude binds.
