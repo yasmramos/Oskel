@@ -16,6 +16,11 @@ async fn sendLater(fd: int): void {
   net.sendAll(fd, "llo");
 }
 
+async fn readOne(fd: int, timeoutMs: int): string {
+  let result = await async_net.recvSome(fd, 5, timeoutMs);
+  return (result.ok ? "ok:" : "no:") + result.data;
+}
+
 async fn main(): void {
   let server = net.listenIPv4("127.0.0.1", 0, 8);
   assertEq(server.fd >= 0, true);
@@ -56,6 +61,31 @@ async fn main(): void {
   assertEq(eof.error, "closed");
   assertEq(eof.data, "");
 
+  // Two readers park on two descriptors in one poll call. Only the second one
+  // gets data; the first must time out on its own deadline, not hold the
+  // second until that deadline expires.
+  let a = net.tcpSocket();
+  assertEq(net.connectIPv4(a, "127.0.0.1", server.port), 0);
+  let aPeer = net.accept(server.fd, nil, nil);
+  let b = net.tcpSocket();
+  assertEq(net.connectIPv4(b, "127.0.0.1", server.port), 0);
+  let bPeer = net.accept(server.fd, nil, nil);
+  let multiStarted = clock();
+  let first = spawn readOne(a, 150);
+  let second = spawn readOne(b, 1000);
+  await sleep(10);
+  assertEq(net.sendAll(bPeer, "two!!"), 5);
+  let firstText = await first;
+  let secondText = await second;
+  let multiMs = int((clock() - multiStarted) * 1000);
+  assert(multiMs < 500, "two-reader wait took " + str(multiMs) + "ms");
+  assertEq(firstText, "no:");
+  assertEq(secondText, "ok:two!!");
+
+  net.closeSocket(aPeer);
+  net.closeSocket(bPeer);
+  net.closeSocket(a);
+  net.closeSocket(b);
   net.closeSocket(client);
   net.closeSocket(server.fd);
   print("net async ok");
