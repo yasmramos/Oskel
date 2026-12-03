@@ -11,14 +11,18 @@ may change between minor versions.
 
 ### Added
 
-- **Menu separators, checked items and inline submenus in `std.ui`.** `Menu`
+- **Menu separators, checked items, submenus and overlays in `std.ui`.** `Menu`
   gains `withSeparator`/`withSeparators`, `withCheckedItem`/`withCheckedItems`,
   `isItemChecked`, `withSubmenu`, `hasSubmenu` and `submenuAt`. A separator is
   not selectable; a checkable row paints `[x]` or `[ ]` and toggles on
-  activation before `onSelect`; a submenu renders inline with indented child
-  rows and calls the child menu's `onSelect`. Navigation skips separators and
-  headers, and disabling a parent hides its child rows.
-  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+  activation before `onSelect`; a header is selectable and opens or closes its
+  child rows. Inline submenus expand and collapse with `withExpanded`/
+  `isExpanded` and Right/Left (`expandFocused`/`collapseFocused`); `withPopup`
+  switches them to floating panels opened by `openSubmenu` and closed by
+  `closePopup`/`dismissPopups`. `Window.withOverlay(child, x, y)` adds a layer
+  painted above the content, hit-tested first and clipped to the window, which
+  is what makes a popup escape the content tree. A click outside the popup or
+  Escape closes it. `tests/native_build_ui.oskl` pins the VM/AOT parity.
 
 - **Per-item disabled rows in `std.ui`.** `List` and `Menu` gain
   `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and

@@ -1238,7 +1238,7 @@ assertEq(len(hierarchyCommands), 12);
 assertEq(findText(hierarchyCommands, "[x]").x, 8);
 assertEq(findText(hierarchyCommands, "New").x, 32);
 assertEq(findText(hierarchyCommands, "Advanced").x, 8);
-assertEq(findText(hierarchyCommands, ">").x, 200);
+assertEq(findText(hierarchyCommands, "v").x, 200);
 assertEq(findText(hierarchyCommands, "Small").x, 44);
 assertEq(findText(hierarchyCommands, "[ ]").x, 8);
 assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
@@ -1251,6 +1251,8 @@ assertEq(hierarchy.selected, 0);
 assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
 assertEq(hierarchy.selected, 1);
 assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 3);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
 assertEq(hierarchy.selected, 4);
 assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
 assertEq(hierarchy.selected, 5);
@@ -1262,21 +1264,24 @@ assertEq(hierarchy.selected, 5);
 assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
 assertEq(hierarchy.selected, 4);
 assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 3);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
 assertEq(hierarchy.selected, 1);
 assertEq(hierarchy.selectFirst(), true);
 assertEq(hierarchy.selected, 0);
 assertEq(hierarchy.selectLast(), true);
 assertEq(hierarchy.selected, 6);
 assertEq(hierarchy.select(2), false);
-assertEq(hierarchy.select(3), false);
+assertEq(hierarchy.select(3), true);
+assertEq(hierarchy.selected, 3);
 assertEq(hierarchy.select(4), true);
 assertEq(hierarchy.selected, 4);
 
 assertEq(hierarchy.setHover(20, 68), true);
 assertEq(hierarchy.selected, -1);
 assertEq(hierarchy.hoverIndex, -1);
-assertEq(hierarchy.setHover(20, 92), false);
-assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.setHover(20, 92), true);
+assertEq(hierarchy.selected, 3);
 assertEq(hierarchy.setHover(20, 116), true);
 assertEq(hierarchy.selected, 4);
 assertEq(hierarchy.setHover(20, 20), true);
@@ -1307,7 +1312,14 @@ assertEq(lastHierarchy, 4);
 hierarchy.selected = 2;
 assertEq(hierarchy.activate(), false);
 hierarchy.selected = 3;
-assertEq(hierarchy.activate(), false);
+assertEq(hierarchy.activate(), true);
+assertEq(hierarchy.isExpanded(3), false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+assertEq(hierarchy.activate(), true);
+assertEq(hierarchy.isExpanded(3), true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
 hierarchy.selected = -1;
 
 _ = hierarchy.withDisabledItem(3, true);
@@ -1335,6 +1347,161 @@ assertEq(hierarchy.isSeparator(1), false);
 _ = hierarchy.withCheckedItems([1, 4]);
 assertEq(hierarchy.isItemChecked(1), true);
 assertEq(hierarchy.isItemChecked(4), true);
+
+// Inline submenus expand and collapse with Right/Left, and a header is
+// selectable even though it only opens or closes its children.
+let inlineChild = ui.Menu(["New", "Open"], (index: any) => nil);
+let inlineMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withSubmenu(0, inlineChild)
+  .withExpanded(0, false);
+let inlineRoot = ui.Window("Inline", 200, 160, inlineMenu);
+ui.layout(inlineRoot, 200, 160);
+assertEq(inlineMenu.isExpanded(0), false);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         64);
+assertEq(type(ui.focusNext(inlineRoot)), "Menu");
+inlineMenu.selected = -1;
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 0);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.isExpanded(0), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         112);
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 2);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.isExpanded(0), false);
+assertEq(inlineMenu.selected, 0);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 0);
+
+// A popup menu lives in Window's overlay layer: it paints above the content,
+// hit-tests first, clips to the window and opens its submenu beside the row.
+var popupPicks = 0;
+var popupChildPicks = 0;
+fn onPopup(index: int): void {
+  popupPicks = popupPicks + 1;
+}
+fn onPopupChild(index: int): void {
+  popupChildPicks = popupChildPicks + 1;
+}
+let popupChild = ui.Menu(["Small", "Large"], onPopupChild)
+  .withCheckedItem(0, true);
+let popupMenu = ui.Menu(["File", "Edit", "Help"], onPopup)
+  .withPopup(true)
+  .withSubmenu(0, popupChild)
+  .withSeparator(2, true);
+let popupButton = ui.Button("Behind", () => nil);
+let popupRoot = ui.Window("Popup", 300, 200, popupButton)
+  .withOverlay(popupMenu, 10, 10);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupMenu.isPopup(), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.measure(300, (text: any, size: any) => len(text) * size)[1],
+         88);
+let popupCommands = ui.commands(popupRoot);
+assert(findCommand(popupCommands, "clip") != nil);
+assert(findCommand(popupCommands, "clipEnd") != nil);
+assert(findText(popupCommands, "File") != nil);
+assert(findText(popupCommands, "Behind") != nil);
+assertEq(type(ui.hitTest(popupRoot, 20, 20)), "Menu");
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Menu");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(popupMenu.selected, 0);
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(popupMenu.popupFocus, true);
+assertEq(popupChild.selected, 0);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupChild.x, 170);
+assertEq(popupChild.y, 18);
+assertEq(popupChild.w, 160);
+assertEq(popupChild.h, 64);
+let openCommands = ui.commands(popupRoot);
+assert(findText(openCommands, "Small") != nil);
+assert(findText(openCommands, "Large") != nil);
+assertEq(ui.hitTest(popupRoot, 180, 30), popupChild);
+assertEq(ui.hitTest(popupRoot, 20, 20), popupMenu);
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(popupChild.selected, 1);
+assertEq(ui.adjustFocused(popupRoot, 1), false);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupChild.selected, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.selected, 0);
+assertEq(popupMenu.popupFocus, false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.activateFocused(popupRoot), true);
+assertEq(popupChildPicks, 1);
+assertEq(popupChild.isItemChecked(0), false);
+assertEq(popupPicks, 0);
+assertEq(ui.dismissPopups(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.dismissPopups(popupRoot), false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.collapseFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.pointerDown(popupRoot, 250, 150), true);
+assertEq(popupMenu.openIndex, -1);
+_ = ui.pointerUp(popupRoot, 250, 150);
+
+// Nested inline headers collapse and expand at the level that owns them, and
+// popup submenus can open another popup beside themselves.
+let nestedInlineChild = ui.Menu(["Deep A", "Deep B"], (index: any) => nil);
+let nestedInlineMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineChild);
+let nestedInline = ui.Menu(["Root"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineMiddle);
+let nestedInlineRoot = ui.Window("NestedInline", 220, 200, nestedInline);
+ui.layout(nestedInlineRoot, 220, 200);
+assertEq(ui.focusNext(nestedInlineRoot), nestedInline);
+nestedInline.selected = 1;
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isExpanded(0), false);
+assertEq(nestedInline.selected, 1);
+assertEq(ui.expandFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isExpanded(0), true);
+assertEq(nestedInline.selected, 2);
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInline.selected, 1);
+
+let nestedPopupChild = ui.Menu(["Nested A", "Nested B"], (index: any) => nil);
+let nestedPopupMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupChild);
+let nestedPopupTop = ui.Menu(["Root", "Exit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupMiddle);
+let nestedPopupRoot = ui.Window("NestedPopup", 500, 200,
+                                ui.Button("B", () => nil))
+  .withOverlay(nestedPopupTop, 10, 10);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupTop.openSubmenu(0), true);
+nestedPopupMiddle.selected = 0;
+assertEq(nestedPopupMiddle.openSubmenu(0), true);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupMiddle.x, 170);
+assertEq(nestedPopupChild.x, 330);
+assertEq(nestedPopupChild.y, 26);
+assertEq(ui.hitTest(nestedPopupRoot, 340, 30), nestedPopupChild);
+assert(findText(ui.commands(nestedPopupRoot), "Nested A") != nil);
+assertEq(ui.dismissPopups(nestedPopupRoot), true);
+assertEq(nestedPopupTop.openIndex, -1);
+assertEq(nestedPopupMiddle.openIndex, -1);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so
