@@ -1370,14 +1370,22 @@ corpus are clean.
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
   `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
   and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
-  token or runtime type; the module is pure Oskel over `buffer`, `loadByte`,
-  `storeByte`, `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast
-  builtins `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`.
+  token or runtime type; the module is pure Oskel over `buffer`,
+  `bufferPtrAt`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`
+  and the four bit-cast builtins `floatBits`/`bitsFloat`/`doubleBits`/
+  `bitsDouble`.
 - Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
   `ptr` token and the AOT backend can, so accepting one would make the same
   program work under `oskel build` and fail on the VM (or diverge). FFI input
   is an owned `Buffer` passed as an out-parameter (`b.ptr()`); FFI text is
   copied through `CString`/`fromCString`.
+- The one outbound escape is `Buffer.ptrAt(i)`/`Span.ptr()` over the
+  `bufferPtrAt` builtin: a borrowed `Void` handle carrying the address of a
+  byte in storage the program already owns. All three engines return a real
+  address (the VM uses the `PtrObj` vector's data, WASM the linear-memory
+  address), so a hosted `memset` writes into the buffer and the VM sees the
+  same bytes. The handle owns nothing: `free` only retires it, and the caller
+  must not use it after `close` or write past the checked subrange.
 - The `ByteView` trait supplies the typed accessors to both `Buffer` and
   `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
   host-endian default. A 64-bit value above `2^63-1` is the corresponding
@@ -1395,8 +1403,9 @@ corpus are clean.
   byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
   must not outlive its owner; it has no `close`.
 - The module captures the pointer and bit-cast builtins into `_buffer`,
-  `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`, `_byteLen`,
-  `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at load time.
+  `_bufferPtrAt`, `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`,
+  `_byteLen`, `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at
+  load time.
   Builtins and program globals share one namespace, so without the capture a
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
@@ -1404,7 +1413,9 @@ corpus are clean.
 - Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
-  VM byte for byte. A new accessor needs a value in both fixtures.
+  VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
+  `memset` writes through `Buffer.ptrAt`/`Span.ptr` into the buffer. A new
+  accessor needs a value in the shared fixtures.
 
 ## Dynamic FFI (`std/ffi.oskl`)
 

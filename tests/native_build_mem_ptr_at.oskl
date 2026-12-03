@@ -1,0 +1,48 @@
+// Fixture for the borrowed-pointer boundary of `std.mem` (PHASE 14.3).
+//
+// `Buffer.ptrAt` and `Span.ptr` hand a real C address to an `extern "C"` call,
+// so `memset` writing through it must be visible in the buffer. The VM returns
+// the same address for a `Buffer`, so this fixture is also the parity proof for
+// the hosted image; the test runner uses `OSKEL_EXPECTED_OUTPUT` because the
+// VM's host registry is not available on every platform.
+
+import std.mem;
+
+extern "C" {
+  fn memset(p: ptr, c: int, n: size_t): ptr;
+}
+
+fn main(): void {
+  let b = mem.Buffer(8);
+  b.fill(65);
+
+  memset(b.ptrAt(2), 66, 4);
+  assertEq(b.bytes(), [65, 65, 66, 66, 66, 66, 65, 65]);
+
+  let s = b.slice(2, 6);
+  memset(s.ptr(), 67, 2);
+  assertEq(b.bytes(), [65, 65, 67, 67, 66, 66, 65, 65]);
+
+  // A borrowed handle owns nothing: freeing it must not release the buffer.
+  let borrowed = b.ptrAt(0);
+  free(borrowed);
+  b.setU8(0, 1);
+  assertEq(b.u8(0), 1);
+
+  let end = pcall(() => b.ptrAt(8));
+  assertEq(end.ok, false);
+  assertEq(end.error.message, "mem.Buffer: byte range 8..9 is outside a 8-byte buffer");
+
+  let negative = pcall(() => b.ptrAt(-1));
+  assertEq(negative.ok, false);
+  assertEq(negative.error.message, "mem.Buffer: byte range -1..0 is outside a 8-byte buffer");
+
+  let empty = pcall(() => b.slice(0, 0).ptr());
+  assertEq(empty.ok, false);
+  assertEq(empty.error.message, "mem.Span: byte range 0..1 is outside a 0-byte span");
+
+  b.close();
+  print("ptrAt ok");
+}
+
+main();

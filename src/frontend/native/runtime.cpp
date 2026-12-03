@@ -16967,6 +16967,80 @@ void emitBufferBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
   epilogue(cg);
 }
 
+// `bufferPtrAt(handle, offset)`: a borrowed `Void` handle whose token is the
+// address of a byte inside a buffer. It owns nothing, so `free` on it only
+// retires that handle; the buffer keeps its storage.
+void emitBufferPtrAtBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
+                            CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgType,
+                            const DataBlob& msgFreed, const DataBlob& msgNeeds,
+                            const DataBlob& msgOffsetType, const DataBlob& msgRange,
+                            const DataBlob& msgOom) {
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label offsetOk = cg.newLabel();
+  CodeGen::Label writable = cg.newLabel();
+  CodeGen::Label offsetNonNeg = cg.newLabel();
+  CodeGen::Label inRange = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(argcOk);
+  emitPtrArgCheck(cg, Rdi, 0, Rbx, fail, msgType, msgFreed);
+  cg.movFromMem(Rax, Rdi, -16);  // args[1].tag
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, offsetOk);
+  cg.movFromMem(Rdx, Rdi, -8);  // args[1].payload, for the quoted type
+  emitFailGotType(cg, cg.newLabel(), gMsgText.failDynamic, gMsgText.sbNew, gMsgText.sbAppend,
+                  msgOffsetType, *gMsgText.textGot, *gMsgText.quoteClose, *gMsgText.names, Rax,
+                  Rdx);
+
+  cg.bind(offsetOk);
+  cg.movFromMem(R12, Rdi, -8);  // the offset
+  cg.movFromMem(Rax, Rbx, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindBuffer));
+  cg.jcc(Jcc::Eq, writable);
+  emitFailCall(cg, fail, msgNeeds);
+
+  cg.bind(writable);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Ge, offsetNonNeg);
+  emitFailCall(cg, fail, msgRange);
+
+  cg.bind(offsetNonNeg);
+  cg.movFromMem(Rax, Rbx, kPtrLengthOffset);
+  cg.cmpReg(R12, Rax);
+  cg.jcc(Jcc::B, inRange);
+  emitFailCall(cg, fail, msgRange);
+
+  cg.bind(inRange);
+  cg.movImm(Rdi, kPtrKindVoid);
+  cg.xorReg(Rsi, Rsi);
+  cg.callLabel(ptrNew);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rdx, Rax);  // the new header
+  cg.movFromMem(R8, Rbx, kPtrDataOffset);
+  cg.addReg(R8, R12);
+  cg.movToMem(Rdx, kPtrDataOffset, R8);
+  cg.movImm(Rax, kTagPtr);
+  cg.jmp(done);
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+
+  cg.bind(done);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // `cstr(handle)`: the handle's bytes as an Oskel string.
 void emitCstrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
                      CodeGen::Label ptrTextLen, CodeGen::Label fail,
@@ -17360,8 +17434,8 @@ void emitPtrToIntBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 }
 
 // `doubleBits(number)`: read the binary64 payload of a float or double.
-void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                           const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                           const DataBlob& msgType) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isNumber = cg.newLabel();
 
@@ -17386,8 +17460,8 @@ void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fai
 }
 
 // `bitsDouble(bits)`: reinterpret the low 64 bits as a binary64 value.
-void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                           const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                           const DataBlob& msgType) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isInt = cg.newLabel();
 
@@ -17412,8 +17486,8 @@ void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fai
 // `floatBits(number)`: narrow to binary32 and read its bits. A Float payload
 // already holds a binary32 widened to binary64; the narrowing makes a Double
 // round the same way the hosted `float` conversion does.
-void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                          const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                          const DataBlob& msgType) {
   constexpr int Xmm0 = kXmmBase + 0;
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isNumber = cg.newLabel();
@@ -17446,8 +17520,8 @@ void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail
 
 // `bitsFloat(bits)`: reinterpret the low 32 bits as a binary32 value, widened
 // to the Float payload the hosted engine stores.
-void emitBitsFloatBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                          const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitBitsFloatBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                          const DataBlob& msgType) {
   constexpr int Xmm0 = kXmmBase + 0;
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isInt = cg.newLabel();
@@ -20454,6 +20528,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgBufferArgc = addText("buffer() expects 1 argument");
   DataBlob msgBufferType = addText("buffer() expects an integer size");
   DataBlob msgBufferNegative = addText("buffer() size must not be negative");
+  DataBlob msgBufferPtrAtArgc = addText("bufferPtrAt() expects 2 arguments");
+  DataBlob msgBufferPtrAtType = addText("bufferPtrAt() expects a pointer value");
+  DataBlob msgBufferPtrAtFreed = addText("bufferPtrAt() used a pointer after it was freed");
+  DataBlob msgBufferPtrAtNeeds = addText("bufferPtrAt() needs a buffer");
+  DataBlob msgBufferPtrAtOffsetType = addText("bufferPtrAt() expects an integer offset");
+  DataBlob msgBufferPtrAtRange = addText("bufferPtrAt() offset is out of range");
   DataBlob msgCstrArgc = addText("cstr() expects 1 argument");
   DataBlob msgCstrType = addText("cstr() expects a pointer argument");
   DataBlob msgCstrFreed = addText("cstr() used a pointer after it was freed");
@@ -21294,6 +21374,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                      msgCStringType, msgOom);
   emitBufferBuiltin(cg, handles.bufferBuiltin, ptrNew, fail, msgBufferArgc,
                     msgBufferType, msgBufferNegative, msgOom);
+  emitBufferPtrAtBuiltin(cg, handles.bufferPtrAtBuiltin, ptrNew, fail, msgBufferPtrAtArgc,
+                         msgBufferPtrAtType, msgBufferPtrAtFreed, msgBufferPtrAtNeeds,
+                         msgBufferPtrAtOffsetType, msgBufferPtrAtRange, msgOom);
   emitCstrBuiltin(cg, handles.cstrBuiltin, strNew, ptrTextLen, fail, msgCstrArgc,
                   msgCstrType, msgCstrFreed);
   emitCstrAtBuiltin(cg, handles.cstrAtBuiltin, strNew, fail, msgCstrAtArgc, msgCstrAtType,
@@ -21310,10 +21393,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgIntToPtrType, msgOom);
   emitPtrToIntBuiltin(cg, handles.ptrToIntBuiltin, fail, msgPtrToIntArgc,
                       msgPtrToIntType, msgPtrToIntFreed);
-  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, fail, msgDoubleBitsArgc, msgDoubleBitsType);
-  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, fail, msgBitsDoubleArgc, msgBitsDoubleType);
-  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, fail, msgFloatBitsArgc, msgFloatBitsType);
-  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, fail, msgBitsFloatArgc, msgBitsFloatType);
+  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, msgDoubleBitsArgc, msgDoubleBitsType);
+  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, msgBitsDoubleArgc, msgBitsDoubleType);
+  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, msgFloatBitsArgc, msgFloatBitsType);
+  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, msgBitsFloatArgc, msgBitsFloatType);
   emitFreeBuiltin(cg, handles.freeBuiltin, fail, msgFreeArgc, msgFreeType, msgFreeFreed);
   // `cErrno()`/`cSetErrno(code)` read and write the C library's error slot, the
   // out-of-band channel `std.clib` exposes. Only a hosted image has a C library

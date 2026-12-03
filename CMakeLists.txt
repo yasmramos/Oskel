@@ -1786,6 +1786,17 @@ if(BUILD_TESTING)
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_fs.oskl"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+
+      # `Buffer.ptrAt`/`Span.ptr` are the explicit unsafe boundary: C writes
+      # through the borrowed address and the buffer sees the bytes. The runner
+      # skips the VM reference because the host registry is not uniform.
+      add_test(NAME oskel.build_hosted_mem_ptr_at
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_mem_ptr_at"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_mem_ptr_at.oskl"
+          "-DOSKEL_EXPECTED_OUTPUT=ptrAt ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     endif()
 
     # A scalar `extern "C"` declaration resolves through the system linker in
@@ -4162,12 +4173,13 @@ if(BUILD_TESTING)
     endif()
     # `native_build_extern` is an input for `tests/build_error.cmake`. It also
     # runs on the VM as an ordinary script, but only where the host resolves
-    # its `extern "C"` symbol (`getpid`): on Windows the VM cannot bind it, so
-    # the script is skipped there. The hosted fixture binds the same libc
-    # symbols, so it is skipped there for the same reason.
+    # its `extern "C"` symbol (`getpid`/`memset`): on Windows the VM cannot
+    # bind it, so the script is skipped there. The hosted fixture binds the same
+    # libc symbols, so it is skipped there for the same reason.
     if((name STREQUAL "native_build_extern" OR
         name STREQUAL "native_build_extern_hosted" OR
-        name STREQUAL "native_build_extern_ptr_return") AND WIN32)
+        name STREQUAL "native_build_extern_ptr_return" OR
+        name STREQUAL "native_build_mem_ptr_at") AND WIN32)
       continue()
     endif()
     # The variadic fixture uses `snprintf`, which the VM's Windows symbol lookup

@@ -3272,7 +3272,8 @@ every platform, including the ones where the x86-64 backend does not execute.
 The FFI handle is intentionally opaque: `ptr`/`cstring` cross the C boundary but
 a program never dereferences one. PHASE 14 adds the ergonomic layer without a
 new runtime type or opcode; 14.2 adds four bit-cast builtins with their VM,
-AOT and WASM lowering.
+AOT and WASM lowering, and 14.3 adds one borrowed-pointer builtin with the same
+three lowerings.
 
 - **14.1 (done) — `Buffer`, `Span` and `CString`.** `std/mem.oskl` is pure
   Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
@@ -3307,8 +3308,19 @@ AOT and WASM lowering.
   a failed read or write leaves `position` unchanged.
   Tests: `tests/85_std_mem.oskl` (VM, including the cursor and type errors
   through `pcall`) and `tests/native_build_mem.oskl` (AOT and WASM parity).
-- **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
-  a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
+- **14.3 (done) — borrowed pointers for C writes.** `Buffer.ptrAt(i)` and
+  `Span.ptr()` return a bounds-checked `ptr` to storage the program already
+  owns, so a C function such as `memset` can write a subrange in place without
+  a copy. The new `bufferPtrAt(handle, offset)` builtin backs both: the VM
+  returns the address of the buffer's bytes, the x86-64 AOT backend allocates a
+  `Void` handle carrying the buffer address plus the offset, and WebAssembly
+  does the same over linear memory. The returned handle owns nothing, so `free`
+  on it only retires that handle; the buffer keeps its storage. This is the
+  documented unsafe boundary, not a general dereference operator.
+  Tests: `tests/85_std_mem.oskl` (success and error paths on the VM and AOT),
+  `tests/native_build_mem.oskl` (AOT and WASM parity) and
+  `tests/native_build_mem_ptr_at.oskl` (a hosted `memset` writes through the
+  borrowed address and the buffer sees the bytes).
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
