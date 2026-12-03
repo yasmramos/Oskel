@@ -19789,8 +19789,7 @@ void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot, std::int32_
 // process, exactly like C's `dlopen(NULL)`.
 void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                        CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
-                       const DataBlob& msgType, const DataBlob& msgOpen, const DataBlob& msgOom,
-                       bool win64) {
+                       const DataBlob& msgType, const DataBlob& msgOpen, bool win64) {
   constexpr std::int32_t kPath = -24;
   constexpr std::int32_t kCStr = -32;
   constexpr std::int32_t kBuilder = -40;
@@ -19886,7 +19885,7 @@ void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLa
 void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
                       const DataBlob& msgHandleType, const DataBlob& msgNameType,
-                      const DataBlob& msgResolve, const DataBlob& msgOom, bool win64) {
+                      const DataBlob& msgResolve, bool win64) {
   constexpr std::int32_t kLib = -24;
   constexpr std::int32_t kName = -32;
   constexpr std::int32_t kCStr = -40;
@@ -21217,9 +21216,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
     const bool winAbi = extras.abi == Abi::Win64;
     emitDlopenBuiltin(cg, handles.dlopenBuiltin, handles.alloc, voidPtrBox, fail, msgDlopenArgc,
-                      msgDlopenType, msgDlopenOpen, msgOom, winAbi);
+                      msgDlopenType, msgDlopenOpen, winAbi);
     emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
-                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, msgOom, winAbi);
+                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.

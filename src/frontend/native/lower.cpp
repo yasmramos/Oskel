@@ -4067,7 +4067,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // forward references from the thunks and are patched by `finalize`.
   for (const auto& entry : asmBodies) {
     cg.bind(entry.first);
-    native_asm::emitAsmFunction(cg, *entry.second);
+    native_asm::emitAsmFunction(cg, *entry.second, target.abi);
   }
   // String constants last: their bytes are addressed by `lea` from the code
   // above, and no path falls through into them.

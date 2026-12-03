@@ -11,6 +11,24 @@ may change between minor versions.
 
 ### Added
 
+- **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
+  argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
+  body that reads `rdi` or `rsi` sees its arguments there instead of whatever
+  the thunk left behind. The first body to execute on Windows is
+  `tests/native_build_asm_branches.oskl`, which pins a four-argument call.
+
+- **Labels and branches in `asm fn` (PHASE 16.1).** A body may define branch
+  targets with `@name:` and jump to them with `jmp` or any of `je`/`jz`,
+  `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`, `jbe`, `ja`, `jae`, so a poll
+  loop or a conditional tail is written in the body itself. Every label is
+  bound before the first instruction is emitted, so a forward jump resolves.
+  An unknown label, a duplicate definition and a label used as a data operand
+  are compile errors that name the offending label. The new `test` forms
+  (`test al, imm8`, `test r64, imm`, `test r64, r64`) set the flags without
+  destroying the value under test. Labels survive an `.oskc` round trip
+  (format version 7). The VM still reports that an `asm fn` needs a native
+  build, and WebAssembly still rejects a used declaration.
+
 - **Disabled UI widgets.** `Component.withDisabled(true)` now disables the six
   interactive widgets (`Button`, `Checkbox`, `Slider`, `List`, `Menu` and
   `TextField`). A disabled widget is not hit, takes no focus and turns every

@@ -902,6 +902,15 @@ void CodeGen::testReg(X64Reg reg) {
   emitByte(static_cast<std::uint8_t>(0xC0 | ((r & 0x07) << 3) | (r & 0x07)));
 }
 
+void CodeGen::testRegReg(X64Reg rmReg, X64Reg regReg) {
+  // 85 /r: the reg field holds the second operand, rm the first.
+  std::uint8_t rm = enc(rmReg);
+  std::uint8_t reg = enc(regReg);
+  rex(true, reg, false, 0, rm);
+  emitByte(0x85);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((reg & 0x07) << 3) | (rm & 0x07)));
+}
+
 void CodeGen::testImm32(X64Reg reg, std::int32_t value) {
   // F7 /0: test r/m64, imm32. The /0 extension sits in the reg field, the
   // operand in rm; REX.W makes it a 64-bit test.

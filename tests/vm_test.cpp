@@ -52,8 +52,9 @@ Bytecode compileSource(const std::string& source) {
 }
 
 // Compiles `source` expecting a `CompileError`, returning its message. The
-// caller asserts on the text; a successful compile aborts the test.
-std::string compileErrorMessage(const std::string& source) {
+// caller asserts on the text; a successful compile aborts the test. Only the
+// builds without class-MEMORY marshalling use it, so the others must not warn.
+[[maybe_unused]] std::string compileErrorMessage(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<vm-test>");
   auto program = parser.parseProgram();

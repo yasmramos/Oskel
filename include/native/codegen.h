@@ -290,6 +290,9 @@ class CodeGen {
   void cmpReg(X64Reg lhs, X64Reg rhs);
   void cmpImm32(X64Reg lhs, std::int32_t value);  // cmp r/m64, imm32
   void testReg(X64Reg reg);
+  // `85 /r`: test r/m64, r64. `testReg` above tests a register against
+  // itself, which sets ZF only when the whole register is zero.
+  void testRegReg(X64Reg rm, X64Reg reg);
   void testImm32(X64Reg reg, std::int32_t value);  // test r/m64, imm32 (F7 /0)
   // `test al, imm8` (A8 ib): the 8-bit form the serial prelude needs to poll
   // the 16550 line-status register, whose ready bit lives in the low byte.

@@ -489,20 +489,24 @@ struct ClassInfo {
 // x86-64 assembler resolves the names and rejects a form it does not support;
 // the VM and the WebAssembly backend never look at the body.
 struct AsmOperand {
-  enum class Kind { Register, Immediate, Memory };
+  enum class Kind { Register, Immediate, Memory, Label };
 
   Kind kind = Kind::Register;
-  std::string name;       // Register: the register spelling
+  std::string name;       // Register: the register spelling; Label: the target
   std::int64_t imm = 0;   // Immediate: the value
   std::string base;       // Memory: the base register
   std::int64_t disp = 0;  // Memory: the displacement
 };
 
 // One instruction of an `asm fn` body: a mnemonic plus its operands, each with
-// the source position of the instruction for diagnostics.
+// the source position of the instruction for diagnostics. A `@name:` definition
+// (PHASE 16.1) carries the name in `label` and an empty `mnemonic`; the
+// assembler binds every label before it emits the body, so a forward jump
+// resolves.
 struct AsmInstruction {
   std::string mnemonic;
   std::vector<AsmOperand> operands;
+  std::string label;
   int line = 1;
   int col = 1;
 };
