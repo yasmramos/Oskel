@@ -307,6 +307,25 @@ class Compiler {
     size_t deferMinDepth = 0;
   };
 
+  // Pushes the `Loop` for one loop body and pops it on scope exit. `finish()`
+  // returns the collected jumps before the guard pops the entry; the destructor
+  // also runs when compiling the body throws, so a compile error cannot leave a
+  // stale loop on the stack.
+  class LoopScope {
+   public:
+    LoopScope(std::vector<Loop>& loops, size_t deferMinDepth) : loops_(loops) {
+      loops_.push_back(Loop{});
+      loops_.back().deferMinDepth = deferMinDepth;
+    }
+    ~LoopScope() { loops_.pop_back(); }
+    LoopScope(const LoopScope&) = delete;
+    LoopScope& operator=(const LoopScope&) = delete;
+    Loop finish() { return std::move(loops_.back()); }
+
+   private:
+    std::vector<Loop>& loops_;
+  };
+
   // Marks that the deferred body currently being emitted is a `defer`
   // boundary. A `break`/`continue` that would leave that boundary is rejected,
   // because the deferred block runs at a scope exit and letting it jump out
