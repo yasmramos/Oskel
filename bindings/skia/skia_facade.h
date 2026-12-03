@@ -64,8 +64,23 @@ inline sk_sp<SkTypeface> defaultTypeface() {
     if (manager == nullptr) {
       return SkTypeface::MakeEmpty();
     }
+#if defined(_WIN32)
+    // DirectWrite's `onMatchFamily` returns null for a null family name, so
+    // `matchFamilyStyle(nullptr, ...)` never reaches the default family the
+    // way fontconfig and CoreText do. Try the Windows UI face first, then the
+    // compatibility face every installation carries.
+    const char* families[] = {"Segoe UI", "Arial"};
+    for (const char* family : families) {
+      sk_sp<SkTypeface> match = manager->matchFamilyStyle(family, SkFontStyle());
+      if (match != nullptr) {
+        return match;
+      }
+    }
+    return SkTypeface::MakeEmpty();
+#else
     sk_sp<SkTypeface> match = manager->matchFamilyStyle(nullptr, SkFontStyle());
     return match != nullptr ? match : SkTypeface::MakeEmpty();
+#endif
   }();
   return typeface;
 }
