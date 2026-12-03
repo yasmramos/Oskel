@@ -1,0 +1,136 @@
+// std.thread synchronization primitives (PHASE 15.3).
+//
+// `Atomic`, `Condition`, `RwLock` and `thread.scope` are plain Oskel over the
+// existing thread, mutex and channel surface, so the VM and a hosted AOT image
+// must agree. Every assertion is deterministic: the totals do not depend on
+// the order the workers interleave.
+
+import std.thread;
+
+// --- Atomic ----------------------------------------------------------------
+
+let counter = thread.Atomic(0);
+let workers = [];
+var i = 0;
+while (i < 4) {
+  workers.push(thread.start(() => {
+    var k = 0;
+    while (k < 250) {
+      counter.increment();
+      k = k + 1;
+    }
+    return 0;
+  }));
+  i = i + 1;
+}
+thread.scope(workers);
+assertEq(counter.load(), 1000);
+
+assertEq(counter.exchange(7), 1000);
+assertEq(counter.load(), 7);
+assertEq(counter.compareExchange(7, 9), 7);
+assertEq(counter.load(), 9);
+assertEq(counter.compareExchange(1, 2), 9);
+assertEq(counter.load(), 9);
+assertEq(counter.add(3), 12);
+assertEq(counter.sub(2), 10);
+assertEq(counter.decrement(), 9);
+
+// --- Condition: signal wakes one waiter ------------------------------------
+
+let condition = thread.Condition();
+let guard = thread.Mutex();
+let registered = thread.Atomic(0);
+var woke = 0;
+let waiter = thread.start(() => {
+  guard.lock();
+  registered.increment();
+  condition.wait(guard);
+  woke = woke + 1;
+  guard.unlock();
+  return 0;
+});
+while (registered.load() < 1) {
+  thread.pause(1);
+}
+guard.lock();
+condition.signal();
+guard.unlock();
+waiter.join();
+assertEq(woke, 1);
+
+// --- Condition: broadcast wakes every waiter --------------------------------
+
+let broadcast = thread.Condition();
+let broadcastGuard = thread.Mutex();
+let broadcastRegistered = thread.Atomic(0);
+var broadcastWoke = 0;
+let waiters = [];
+i = 0;
+while (i < 3) {
+  waiters.push(thread.start(() => {
+    broadcastGuard.lock();
+    broadcastRegistered.increment();
+    broadcast.wait(broadcastGuard);
+    broadcastWoke = broadcastWoke + 1;
+    broadcastGuard.unlock();
+    return 0;
+  }));
+  i = i + 1;
+}
+while (broadcastRegistered.load() < 3) {
+  thread.pause(1);
+}
+broadcastGuard.lock();
+broadcast.broadcast();
+broadcastGuard.unlock();
+thread.scope(waiters);
+assertEq(broadcastWoke, 3);
+
+// --- RwLock ----------------------------------------------------------------
+
+let rw = thread.RwLock();
+var shared = 0;
+assertEq(rw.withRead(() => shared), 0);
+rw.withWrite(() => {
+  shared = 42;
+});
+assertEq(rw.withRead(() => shared), 42);
+
+let readers = [];
+i = 0;
+while (i < 4) {
+  readers.push(thread.start(() => rw.withRead(() => {
+    thread.pause(1);
+    return shared;
+  })));
+  i = i + 1;
+}
+thread.scope(readers);
+assertEq(shared, 42);
+
+let failing = pcall(() => rw.withWrite(() => {
+  panic("writer body");
+}));
+assertEq(failing.ok, false);
+assertEq(failing.error.message, "writer body");
+assertEq(rw.withRead(() => 1), 1);
+
+// --- scope joins on block exit, including a raised error --------------------
+
+let scopeThread = thread.start(() => 21);
+let scoped = thread.scope([scopeThread]);
+assertEq(len(scoped), 1);
+assertEq(scoped[0].isAlive(), false);
+
+let raised = pcall(() => {
+  thread.scope([thread.start(() => {
+    thread.pause(5);
+    return 1;
+  })]);
+  panic("scope body");
+});
+assertEq(raised.ok, false);
+assertEq(raised.error.message, "scope body");
+
+print("std.thread sync ok");

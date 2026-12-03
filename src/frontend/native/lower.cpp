@@ -3291,6 +3291,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       {"storeByte", rt.storeByteBuiltin},
       {"intToPtr", rt.intToPtrBuiltin},
       {"ptrToInt", rt.ptrToIntBuiltin},
+      {"doubleBits", rt.doubleBitsBuiltin},
+      {"bitsDouble", rt.bitsDoubleBuiltin},
+      {"floatBits", rt.floatBitsBuiltin},
+      {"bitsFloat", rt.bitsFloatBuiltin},
       {"free", rt.freeBuiltin},
       // `clock()`: elapsed seconds since the program started, from the
       // `entry.monotonic` handle every prelude binds.
@@ -4067,7 +4071,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // forward references from the thunks and are patched by `finalize`.
   for (const auto& entry : asmBodies) {
     cg.bind(entry.first);
-    native_asm::emitAsmFunction(cg, *entry.second);
+    native_asm::emitAsmFunction(cg, *entry.second, target.abi);
   }
   // String constants last: their bytes are addressed by `lea` from the code
   // above, and no path falls through into them.

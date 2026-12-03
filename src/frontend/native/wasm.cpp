@@ -597,6 +597,8 @@ class Func {
   void f32DemoteF64() { op(0xB6); }
   void f64ReinterpretI64() { op(0xBF); }
   void i64ReinterpretF64() { op(0xBD); }
+  void f32ReinterpretI32() { op(0xBE); }
+  void i32ReinterpretF32() { op(0xBC); }
   void i64TruncSatF64S() {
     op(0xFC);
     uleb(body_.code, 0x06);
@@ -870,20 +872,17 @@ struct Runtime {
                 sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
                 sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
-  std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0,
-                sBufferType = 0, sBufferNegative = 0, sCstrArgc = 0,
-                sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
-                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0,
-                sLoadType = 0, sLoadFreed = 0, sLoadNeeds = 0,
-                sLoadIndexType = 0, sLoadRangePrefix = 0,
-                sLoadRangeSuffix = 0, sStoreArgc = 0, sStoreType = 0,
-                sStoreFreed = 0, sStoreNeeds = 0, sStoreIndexType = 0,
-                sStoreByteType = 0, sStoreRangePrefix = 0,
-                sStoreRangeSuffix = 0, sStoreByteRange = 0,
-                sIntToPtrArgc = 0, sIntToPtrType = 0, sPtrToIntArgc = 0,
-                sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
-                sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0,
-                sOutOfMemory = 0;
+  std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
+                sBufferNegative = 0, sCstrArgc = 0, sCstrType = 0, sCstrFreed = 0, sByteLenArgc = 0,
+                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0, sLoadFreed = 0,
+                sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0, sLoadRangeSuffix = 0,
+                sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0, sStoreNeeds = 0,
+                sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
+                sStoreRangeSuffix = 0, sStoreByteRange = 0, sIntToPtrArgc = 0, sIntToPtrType = 0,
+                sPtrToIntArgc = 0, sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
+                sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0, sDoubleBitsArgc = 0,
+                sDoubleBitsType = 0, sBitsDoubleArgc = 0, sBitsDoubleType = 0, sFloatBitsArgc = 0,
+                sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
   std::uint32_t sMessage = 0, sCode = 0, sNoMember = 0, sCannotIndex = 0,
                 sStringImmutable = 0, sIndexRange = 0, sKeyValue = 0;
   std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0,
@@ -1110,6 +1109,14 @@ struct Runtime {
     sPtrToIntArgc = pool.addString("ptrToInt() expects 1 argument");
     sPtrToIntType = pool.addString("ptrToInt() expects a pointer argument");
     sPtrToIntFreed = pool.addString("ptrToInt() used a pointer after it was freed");
+    sDoubleBitsArgc = pool.addString("doubleBits() expects 1 argument");
+    sDoubleBitsType = pool.addString("doubleBits() expects a float or double argument");
+    sBitsDoubleArgc = pool.addString("bitsDouble() expects 1 argument");
+    sBitsDoubleType = pool.addString("bitsDouble() expects an integer argument");
+    sFloatBitsArgc = pool.addString("floatBits() expects 1 argument");
+    sFloatBitsType = pool.addString("floatBits() expects a float or double argument");
+    sBitsFloatArgc = pool.addString("bitsFloat() expects 1 argument");
+    sBitsFloatType = pool.addString("bitsFloat() expects an integer argument");
     sFreeArgc = pool.addString("free() expects 1 argument");
     sFreeType = pool.addString("free() expects a pointer");
     sFreeFreed = pool.addString("free() used a pointer after it was freed");
@@ -15489,6 +15496,84 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "doubleBits") {
+    arityMsg(1, sDoubleBitsArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kFloat));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.i32c(1);
+    f.else_();
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    f.i64Eq();
+    f.end();
+    f.i32Eqz();
+    f.if_();
+    emitFailArgTyped(f, sDoubleBitsType, 0);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    argPayload(0);
+    return index;
+  }
+
+  if (name == "bitsDouble") {
+    arityMsg(1, sBitsDoubleArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sBitsDoubleType, 0);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    argPayload(0);
+    return index;
+  }
+
+  if (name == "floatBits") {
+    arityMsg(1, sFloatBitsArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kFloat));
+    f.i64Eq();
+    f.ifResult(kI32);
+    f.i32c(1);
+    f.else_();
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    f.i64Eq();
+    f.end();
+    f.i32Eqz();
+    f.if_();
+    emitFailArgTyped(f, sFloatBitsType, 0);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    argPayload(0);
+    f.f64ReinterpretI64();
+    f.f32DemoteF64();
+    f.i32ReinterpretF32();
+    f.i64ExtendI32U();
+    return index;
+  }
+
+  if (name == "bitsFloat") {
+    arityMsg(1, sBitsFloatArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sBitsFloatType, 0);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kFloat));
+    argPayload(0);
+    f.i32WrapI64();
+    f.f32ReinterpretI32();
+    f.f64PromoteF32();
+    f.i64ReinterpretF64();
+    return index;
+  }
+
   if (name == "free") {
     arityMsg(1, sFreeArgc);
     argTag(0);
@@ -15529,14 +15614,15 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",    "write",   "eprint",   "len",       "type",     "str",      "$str",
-      "repr",     "int",     "float",    "double",    "bool",     "chr",      "ord",
-      "floor",    "ceil",    "round",    "sqrt",      "pow",      "sin",      "cos",
-      "tan",      "log",     "exp",      "pcall",     "assert",   "assertEq", "panic",
-      "input",    "args",    "error",    "isError",   "$isError", "$nonNull", "$range",
-      "range",    "exit",    "$slice",   "$setClass", "$wait",    "time",     "clock",
-      "platform", "arch",    "memSize",  "random",    "seed",     "cstring",  "buffer",
-      "cstr",     "byteLen", "loadByte", "storeByte", "intToPtr", "ptrToInt", "free",
+      "print",      "write",      "eprint",    "len",       "type",     "str",      "$str",
+      "repr",       "int",        "float",     "double",    "bool",     "chr",      "ord",
+      "floor",      "ceil",       "round",     "sqrt",      "pow",      "sin",      "cos",
+      "tan",        "log",        "exp",       "pcall",     "assert",   "assertEq", "panic",
+      "input",      "args",       "error",     "isError",   "$isError", "$nonNull", "$range",
+      "range",      "exit",       "$slice",    "$setClass", "$wait",    "time",     "clock",
+      "platform",   "arch",       "memSize",   "random",    "seed",     "cstring",  "buffer",
+      "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt", "free",
+      "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;
 }
@@ -15547,17 +15633,17 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",      "eprint",  "input",    "len",      "type",      "str",
-      "$str",      "repr",       "int",     "float",    "double",   "bool",      "chr",
-      "ord",       "floor",      "ceil",    "round",    "sqrt",     "pow",       "sin",
-      "cos",       "tan",        "log",     "exp",      "random",   "seed",      "clock",
-      "time",      "platform",   "arch",    "memSize",  "assert",   "assertEq",  "panic",
-      "pcall",     "error",      "isError", "$isError", "exit",     "args",      "readFile",
-      "writeFile", "fileExists", "fsOpen",  "fsRead",   "fsWrite",  "fsSeek",    "fsClose",
-      "fsRemove",  "fsRename",   "fsMkdir", "fsRmdir",  "fsList",   "fsStat",    "fsCwd",
-      "fsChdir",   "range",      "$range",  "$nonNull", "$slice",   "$setClass", "$wait",
-      "cstring",   "buffer",     "cstr",    "byteLen",  "loadByte", "storeByte", "intToPtr",
-      "ptrToInt",  "free",
+      "print",     "write",      "eprint",     "input",      "len",       "type",      "str",
+      "$str",      "repr",       "int",        "float",      "double",    "bool",      "chr",
+      "ord",       "floor",      "ceil",       "round",      "sqrt",      "pow",       "sin",
+      "cos",       "tan",        "log",        "exp",        "random",    "seed",      "clock",
+      "time",      "platform",   "arch",       "memSize",    "assert",    "assertEq",  "panic",
+      "pcall",     "error",      "isError",    "$isError",   "exit",      "args",      "readFile",
+      "writeFile", "fileExists", "fsOpen",     "fsRead",     "fsWrite",   "fsSeek",    "fsClose",
+      "fsRemove",  "fsRename",   "fsMkdir",    "fsRmdir",    "fsList",    "fsStat",    "fsCwd",
+      "fsChdir",   "range",      "$range",     "$nonNull",   "$slice",    "$setClass", "$wait",
+      "cstring",   "buffer",     "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr",
+      "ptrToInt",  "free",       "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
   };
   return names;
 }

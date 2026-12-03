@@ -403,6 +403,13 @@ struct AotRuntimeHandles {
   CodeGen::Label intToPtrBuiltin;  // AotValue oskel_builtin_int_to_ptr(...)
   CodeGen::Label ptrToIntBuiltin;  // AotValue oskel_builtin_ptr_to_int(...)
   CodeGen::Label freeBuiltin;      // AotValue oskel_builtin_free(...)
+  // The bit-cast builtins behind `std.mem`'s `f32`/`f64` accessors. A `Float`
+  // holds a binary32 widened to binary64, so `floatBits` narrows before it
+  // reads the payload; the other three move bits without arithmetic.
+  CodeGen::Label doubleBitsBuiltin;  // AotValue oskel_builtin_double_bits(...)
+  CodeGen::Label bitsDoubleBuiltin;  // AotValue oskel_builtin_bits_double(...)
+  CodeGen::Label floatBitsBuiltin;   // AotValue oskel_builtin_float_bits(...)
+  CodeGen::Label bitsFloatBuiltin;   // AotValue oskel_builtin_bits_float(...)
   // `cErrno()`/`cSetErrno(code)`: the C library's per-thread error slot. It is
   // not a symbol (`errno` is a macro over a function that returns its address)
   // and that function is spelled `__errno_location` on glibc and musl,

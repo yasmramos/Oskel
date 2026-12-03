@@ -2,6 +2,7 @@
 
 #include "bytecode.h"
 #include "native/codegen.h"
+#include "native/target.h"
 
 // x86-64 inline-assembly backend (PHASE 13).
 //
@@ -29,6 +30,9 @@ namespace native_asm {
 // registers -- System V AMD64 (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) or
 // Win64 (`rcx`, `rdx`, `r8`, `r9`) -- and returns in `rax`; the compiler emits
 // the epilogue, so a body must not `ret`, `leave` or write `rbp`/`rsp`.
-void emitAsmFunction(CodeGen& cg, const AsmFunction& fn);
+// `abi` decides how the incoming arguments are normalized: a body names its
+// arguments with the System V registers, so a Microsoft x64 target copies
+// rcx/rdx/r8/r9 into rdi/rsi/rdx/rcx before the body runs.
+void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi);
 
 }  // namespace native_asm

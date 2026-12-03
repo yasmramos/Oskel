@@ -1,0 +1,10 @@
+// A label is a code address, not a value: using it where an operand is expected
+// is rejected with a dedicated message instead of assembling a garbage operand.
+
+asm fn broken(x: int64): int64 {
+    mov rax, 0;
+    add rax, @target;
+@target:
+}
+
+print(broken(1));

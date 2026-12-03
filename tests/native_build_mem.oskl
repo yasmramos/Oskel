@@ -87,6 +87,39 @@ fn main(): void {
   print("zero =", zero.length(), zero.bytes());
   zero.close();
 
+  let floats = mem.Buffer(32);
+  floats.setF32LE(0, 1.5);
+  floats.setF32BE(4, -2.25);
+  floats.setF64LE(8, 3.5);
+  floats.setF64BE(16, -0.5);
+  print("floats =", floats.f32LE(0), floats.f32BE(4), floats.f64LE(8), floats.f64BE(16));
+  print("floatBits =", floats.u32LE(0), floats.u32BE(4));
+
+  let reader = mem.Reader(floats);
+  print("reader =", reader.readF32LE(), reader.readF32BE(), reader.readF64LE(),
+    reader.readF64BE(), reader.position(), reader.remaining(), reader.isAtEnd());
+  reader.seek(0);
+  print("reader byte =", reader.readU8());
+
+  let writer = mem.Writer(floats);
+  writer.seek(0);
+  writer.writeU8(7);
+  writer.writeU16LE(0x1234);
+  writer.writeString("ok");
+  print("writer =", writer.position(), writer.remaining(), floats.u8(0),
+    floats.u16LE(1), floats.u8(3), floats.u8(4));
+
+  let cursor = mem.Reader(floats);
+  print("cursor =", cursor.readU8(), cursor.readU16LE(), cursor.readString(2));
+
+  let spanReader = mem.Reader(floats.slice(0, 3));
+  print("spanReader =", spanReader.readU8(), spanReader.readU16LE());
+
+  let spanWriter = mem.Writer(floats.slice(0, 4));
+  spanWriter.writeU32BE(0x01020304);
+  print("spanWriter =", floats.u32BE(0));
+  floats.close();
+
   print("mem ok");
 }
 

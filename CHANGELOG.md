@@ -11,6 +11,54 @@ may change between minor versions.
 
 ### Added
 
+- **Memory cursors and float accessors (PHASE 14.2).** `std.mem` now has
+  `Reader(view)` and `Writer(view)` cursors over any `Buffer` or `Span`, with
+  `position`, `remaining`, `isAtEnd`, `seek`, `skip`, the `read*`/`write*`
+  integer and float families, `readBytes`/`readString`/`readRemaining` and
+  `writeBytes`/`writeString`. `ByteView` also gains `f32LE`/`f32BE`/`f64LE`/
+  `f64BE` and their `set` forms. Four new builtins back them:
+  `doubleBits`/`bitsDouble` and `floatBits`/`bitsFloat`, lowered on the VM,
+  the x86-64 AOT backend and WebAssembly. A failed cursor operation checks the
+  range before it moves, so `position` stays unchanged.
+
+- **Thread synchronization primitives (PHASE 15.3).** `std.thread` now exports
+  `Atomic` (`load`/`store`/`exchange`/`compareExchange`/`add`/`sub`/
+  `increment`/`decrement`), `Condition` (`wait`/`signal`/`broadcast`), `RwLock`
+  (`readLock`/`readUnlock`/`writeLock`/`writeUnlock` plus `withRead`/
+  `withWrite`) and `thread.scope`, which joins a thread array when its block
+  exits. They are plain Oskel over the existing mutex and channel surface, so
+  the VM and a hosted native image agree; `Atomic` serializes its
+  read-modify-write operations with a mutex, and `Condition` parks on a channel
+  and reacquires the caller's mutex. Covered by `tests/88_std_thread_sync.oskl`
+  (VM) and `tests/native_build_thread_sync.oskl` (hosted AOT parity).
+
+- **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
+  argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
+  body that reads `rdi` or `rsi` sees its arguments there instead of whatever
+  the thunk left behind. The first body to execute on Windows is
+  `tests/native_build_asm_branches.oskl`, which pins a four-argument call.
+
+- **Labels and branches in `asm fn` (PHASE 16.1).** A body may define branch
+  targets with `@name:` and jump to them with `jmp` or any of `je`/`jz`,
+  `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`, `jbe`, `ja`, `jae`, so a poll
+  loop or a conditional tail is written in the body itself. Every label is
+  bound before the first instruction is emitted, so a forward jump resolves.
+  An unknown label, a duplicate definition and a label used as a data operand
+  are compile errors that name the offending label. The new `test` forms
+  (`test al, imm8`, `test r64, imm`, `test r64, r64`) set the flags without
+  destroying the value under test. Labels survive an `.oskc` round trip
+  (format version 7). The VM still reports that an `asm fn` needs a native
+  build, and WebAssembly still rejects a used declaration.
+
+- **Disabled UI widgets.** `Component.withDisabled(true)` now disables the six
+  interactive widgets (`Button`, `Checkbox`, `Slider`, `List`, `Menu` and
+  `TextField`). A disabled widget is not hit, takes no focus and turns every
+  pointer, keyboard, drag and IME handler into a no-op; it paints its
+  `disabledBackground`/`disabledColor` instead of the normal state colours and
+  emits no `focus` command. `withDisabled(false)` restores it without changing
+  the layout. `tests/native_build_ui.oskl` covers the visual and behavioural
+  halves on the VM and under `oskel build`.
+
 - **Horizontal `std.ui.Scroll`.** `Scroll(...).withHorizontal(true)` now keeps
   the child's measured width, translates it by `offsetX`, clips it to the
   viewport and draws a bottom scrollbar when the content is wider. The new

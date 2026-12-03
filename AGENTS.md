@@ -1333,6 +1333,16 @@ corpus are clean.
   skips `memory.copy` for a zero length (a `void *` token can point past linear
   memory), and `ptrToInt` returns a token only for `kPtrKindVoid`, because the
   VM returns `0` for a buffer or a cstring.
+- The bit-cast builtins are `doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`.
+  The VM uses `memcpy` on the host representation; the AOT backend narrows with
+  `cvtsd2ss` and widens with `cvtss2sd`; WASM uses
+  `f64.reinterpret_i64`/`i64.reinterpret_f64` plus
+  `f32.demote_f64`/`f64.promote_f32` and `i32.reinterpret_f32`/
+  `f32.reinterpret_i32`. `Float` holds a binary32 widened to binary64 in every
+  engine, so `floatBits` must narrow before it reads and `bitsFloat` must widen
+  after it writes. `floatBits` also has to clear the upper 32 bits that
+  `cvtsd2ss` leaves behind before it tags the result `Int`. All four appear in
+  the VS Code grammar and the builtin parity check.
 - A construct the backend cannot lower yet must fail cleanly, never emit a
   mis-compiled module: an unbound builtin is seeded as a trapping closure, and
   a used `extern "C"`/`native fn` symbol with no stub is a build error (exit
@@ -1369,8 +1379,9 @@ corpus are clean.
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
   `buffer(n)` handle, `Span` is a non-owning view returned by `Buffer.slice`,
   and `CString` wraps a `cstring`. There is no new opcode, AST node, lexer
-  token or runtime type, and no backend change; the module is pure Oskel over
-  `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen` and `free`.
+  token or runtime type; the module is pure Oskel over `buffer`, `loadByte`,
+  `storeByte`, `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast
+  builtins `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`.
 - Do **not** add `Buffer.wrap(rawPtr, n)`. The VM cannot dereference an opaque
   `ptr` token and the AOT backend can, so accepting one would make the same
   program work under `oskel build` and fail on the VM (or diverge). FFI input
@@ -1380,11 +1391,21 @@ corpus are clean.
   `Span`; the suffix is uppercase (`u16LE`, `u32BE`, `setI64LE`), never a
   host-endian default. A 64-bit value above `2^63-1` is the corresponding
   negative `int`; `i64LE`/`i64BE` are the same read.
+- The float accessors are `f32LE`/`f32BE`/`f64LE`/`f64BE` and
+  `setF32LE`/`setF32BE`/`setF64LE`/`setF64BE`. `f32` returns a `float`
+  (binary32 widened to binary64) and `f64` a `double`. They read and write the
+  integer accessors around the bit-cast builtins, so the host byte order never
+  leaks into the representation.
+- `Reader(view)` and `Writer(view)` are cursors over any `ByteView`. `_take`
+  checks the range before moving `position`, so a failed read or write leaves
+  the cursor where it was. `writeBytes` validates the whole array before it
+  writes, so a bad element does not leave a partial write.
 - `Buffer` owns its storage and `Span` borrows it. `close` is idempotent; a
   byte access after close raises `mem.Buffer: the buffer was closed`. A `Span`
   must not outlive its owner; it has no `close`.
-- The module captures the pointer builtins into `_buffer`, `_free`,
-  `_loadByte`, `_storeByte`, `_cstring`, `_cstr` and `_byteLen` at load time.
+- The module captures the pointer and bit-cast builtins into `_buffer`,
+  `_free`, `_loadByte`, `_storeByte`, `_cstring`, `_cstr`, `_byteLen`,
+  `_floatBits`, `_bitsFloat`, `_doubleBits` and `_bitsDouble` at load time.
   Builtins and program globals share one namespace, so without the capture a
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
@@ -1501,6 +1522,15 @@ corpus are clean.
   exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
   runtime guarantees atomic ownership transfer and a safe collector, not
   synchronization of arbitrary writes.
+- PHASE 15.3 adds `Atomic`, `Condition`, `RwLock` and `thread.scope` as a plain
+  Oskel layer over the same builtins; no new runtime type or opcode. `Atomic`
+  serializes its read-modify-write operations with a `Mutex` (correct, not
+  lock-free), `Condition.wait(lock)` releases `lock`, parks on a `Channel` and
+  reacquires `lock`, and `RwLock` uses a `Mutex` plus a `Condition` with a
+  writer-preference count. A condition signal posts a generation token and a
+  waiter accepts only a newer token, so a stale token cannot wake a later
+  waiter. `thread.scope(threads)` joins every thread in a `defer`, including
+  when the block exits through a raised error.
 - `ThreadManager` owns the thread records, the mutex registry and the channel
   queues. `threadStart` forks the VM before starting the thread; `join` waits on
   the record and erases it after `std::thread::join`, so a second join returns
@@ -1509,9 +1539,10 @@ corpus are clean.
   AOT backend seeds the base surface (PHASE 15.2a), `Mutex` (15.2b) and
   `Channel` (15.2c), while a freestanding or WASM destination rejects the module
   by name with a dedicated message and exit 65.
-- Tests: `tests/87_std_thread.oskl` (VM),
+- Tests: `tests/87_std_thread.oskl` and `tests/88_std_thread_sync.oskl` (VM),
   `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl`,
-  `tests/native_build_thread_channel.oskl` and
+  `tests/native_build_thread_channel.oskl`,
+  `tests/native_build_thread_sync.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
@@ -1649,13 +1680,27 @@ corpus are clean.
   language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
-- The supported surface is straight-line and GPR-only: `mov` (register,
-  immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
+- The supported surface is GPR-only: `mov` (register, immediate,
+  `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
   sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
   `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-  `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. A 32-bit sub-register, an
-  indexed memory operand, a label/branch or an SSE register is a clear build
-  error (exit 65) with the instruction's line and column.
+  `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
+  `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family with the Intel
+  aliases. A 32-bit sub-register, an indexed memory operand or an SSE register
+  is a clear build error (exit 65) with the instruction's line and column.
+- Labels and branches (PHASE 16.1) are part of that surface: `@name:` defines
+  a target, `jmp`/`jcc` take one as their only operand, and every label is
+  bound to a `CodeGen::Label` before the first instruction is emitted, so a
+  forward jump resolves and an unused label emits nothing. An unknown label, a
+  duplicate definition and a label in a data position are exit-65 errors that
+  name the label. The condition-code table lives in `conditionCode`; a new
+  spelling belongs there, not in `emitInstruction`.
+- `test` exists because a poll loop needs a flag-only bit probe: `and al, 0x20`
+  destroys the byte under test. `CodeGen::testReg` tests a register against
+  itself and so only answers "is the whole value zero", which is why the
+  two-register form is the separate `testRegReg`. A fixture with
+  `test rdi, rsi` where both values are non-zero passes under either, so a
+  body that pins it must AND to zero on one of its cases.
 - The AOT backend emits each body through the ordinary scalar `extern "C"`
   thunk, with `AotExternThunk::target` bound to a local label instead of an
   external symbol. `native_asm::emitAsmFunction` writes the prologue
@@ -1663,14 +1708,24 @@ corpus are clean.
   aligned), the body and the epilogue. A body must not `ret` or `leave` (the
   compiler emits the epilogue) and must not write `rbp`/`rsp`; the assembler
   rejects all three.
+- A body names its arguments with the System V registers on every target, so
+  the prologue takes the `Abi` and, on Microsoft x64, moves `rcx`/`rdx`/`r8`/`r9`
+  into `rdi`/`rsi`/`rdx`/`rcx` before the body runs. Without it a body read
+  whatever the thunk left in `rdi` — `build_asm` is Linux-only, so no body had
+  ever executed on Windows and the gap survived. The move order reads each
+  source before it is overwritten (`rdi`/`rsi` first, then `rdx`/`rcx`), which
+  only a body with three or four parameters pins. A fifth argument is at
+  `[rbp+16]` on System V and `[rbp+48]` on Microsoft x64, after the 32-byte
+  shadow space; no fixture uses five yet.
 - The VM seeds a native trap for every declaration in the proto tree, so a call
   reports `asm function '<name>' requires a native build` and exit 70; an
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 5: version 4 added the proto parameter/return types and
-  version 5 the resolved callback parameter shapes; version 3 carries the
-  bodies and version 2 added `sourcePath`. `oskelc -c` writes them
+- `.oskc` is version 7: version 7 added the asm label definitions and the
+  label operand kind, version 6 the channel/thread runtime tables, version 5
+  the resolved callback parameter shapes, version 4 the proto
+  parameter/return types, version 3 the bodies and version 2 `sourcePath`. `oskelc -c` writes them
   and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1678,8 +1733,13 @@ corpus are clean.
   a golden output and asserts the ELF is static; it deliberately does **not**
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
-  `native_build_asm` and `asm_bad_mnemonic`; `asm_parse.oskl` and
-  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
+  `asm_frame*`, `asm_high_byte`, `asm_mem_base32` and the three
+  `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay in it
+  because they only declare asm functions. `native_build_asm_branches` is the
+  only body that runs on Windows (the macOS runners are arm64 and cannot
+  execute an x86-64 image), and it runs through `asm_case.cmake` and through
+  `asm_oskc_roundtrip.cmake` so a label survives the image.
   `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
   `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
   end.

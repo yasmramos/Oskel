@@ -13,9 +13,11 @@
 //
 // `Buffer` owns a `buffer(n)` handle, `Span` is a non-owning view over a
 // `Buffer` (no copy and no pointer arithmetic) and `CString` wraps a C string.
-// Every access is bounds-checked and every integer accessor names its
-// endianness. The module is pure Oskel over the portable primitive surface, so
-// the VM, `oskel build` and WebAssembly agree by construction.
+// `Reader` and `Writer` are forward cursors over either view, and the float
+// accessors read and write IEEE-754 binary32/binary64 patterns. Every access is
+// bounds-checked and every accessor names its endianness. The module is pure
+// Oskel over the portable primitive surface, so the VM, `oskel build` and
+// WebAssembly agree by construction.
 //
 // A raw pointer returned by C cannot be wrapped: the VM has no way to
 // dereference an opaque token while the AOT backend does, so allowing it would
@@ -34,6 +36,10 @@ let _storeByte = storeByte;
 let _cstring = cstring;
 let _cstr = cstr;
 let _byteLen = byteLen;
+let _doubleBits = doubleBits;
+let _bitsDouble = bitsDouble;
+let _floatBits = floatBits;
+let _bitsFloat = bitsFloat;
 
 // The read/write surface shared by `Buffer` and `Span`. A class supplies
 // `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
@@ -263,6 +269,51 @@ trait ByteView {
     self.setU64BE(index, value);
   }
 
+  // --- floating point -------------------------------------------------------
+
+  // IEEE-754 binary32, widened to the language's `float`. The bytes are read
+  // and written through the integer accessors, so the host's byte order never
+  // matters.
+  fn f32LE(index: int): float {
+    self._checkRange(index, 4);
+    return _bitsFloat(self.u32LE(index));
+  }
+
+  fn f32BE(index: int): float {
+    self._checkRange(index, 4);
+    return _bitsFloat(self.u32BE(index));
+  }
+
+  fn f64LE(index: int): double {
+    self._checkRange(index, 8);
+    return _bitsDouble(self.u64LE(index));
+  }
+
+  fn f64BE(index: int): double {
+    self._checkRange(index, 8);
+    return _bitsDouble(self.u64BE(index));
+  }
+
+  fn setF32LE(index: int, value: double): void {
+    self._checkRange(index, 4);
+    self.setU32LE(index, _floatBits(value));
+  }
+
+  fn setF32BE(index: int, value: double): void {
+    self._checkRange(index, 4);
+    self.setU32BE(index, _floatBits(value));
+  }
+
+  fn setF64LE(index: int, value: double): void {
+    self._checkRange(index, 8);
+    self.setU64LE(index, _doubleBits(value));
+  }
+
+  fn setF64BE(index: int, value: double): void {
+    self._checkRange(index, 8);
+    self.setU64BE(index, _doubleBits(value));
+  }
+
   // --- views and bulk helpers ----------------------------------------------
 
   // A copy of the bytes in this view, composable with `std.bytes`.
@@ -363,6 +414,293 @@ class Span implements ByteView {
         + " is outside a " + str(self._size) + "-byte span");
     }
     return Span(self._owner, self._start + start, end - start);
+  }
+}
+
+// A forward cursor over a `Buffer` or `Span`.
+//
+//   let r = Reader(buffer);
+//   let tag = r.readU32BE();
+//   let name = r.readString(r.readU8());
+//
+// Reads advance `position` by their width. The underlying view stays
+// bounds-checked, so a read past the end raises the view's own error.
+class Reader {
+  _view: ByteView;
+  _position: int;
+
+  fn init(view: ByteView) {
+    self._view = view;
+    self._position = 0;
+  }
+
+  fn position(): int {
+    return self._position;
+  }
+
+  fn remaining(): int {
+    return self._view.length() - self._position;
+  }
+
+  fn isAtEnd(): bool {
+    return self._position >= self._view.length();
+  }
+
+  fn seek(position: int): void {
+    self._view._checkRange(position, 0);
+    self._position = position;
+  }
+
+  fn skip(count: int): void {
+    if (count < 0) {
+      panic("mem.Reader: count must not be negative");
+    }
+    self._view._checkRange(self._position, count);
+    self._position = self._position + count;
+  }
+
+  // Reserves `width` bytes and returns the index where they start. The view
+  // check happens before the cursor moves, so a failed read leaves it intact.
+  fn _take(width: int): int {
+    if (width < 0) {
+      panic("mem.Reader: width must not be negative");
+    }
+    let start = self._position;
+    self._view._checkRange(start, width);
+    self._position = start + width;
+    return start;
+  }
+
+  fn readU8(): int {
+    return self._view.u8(self._take(1));
+  }
+
+  fn readU16LE(): int {
+    return self._view.u16LE(self._take(2));
+  }
+
+  fn readU16BE(): int {
+    return self._view.u16BE(self._take(2));
+  }
+
+  fn readU32LE(): int {
+    return self._view.u32LE(self._take(4));
+  }
+
+  fn readU32BE(): int {
+    return self._view.u32BE(self._take(4));
+  }
+
+  fn readU64LE(): int {
+    return self._view.u64LE(self._take(8));
+  }
+
+  fn readU64BE(): int {
+    return self._view.u64BE(self._take(8));
+  }
+
+  fn readI8(): int {
+    return self._view.i8(self._take(1));
+  }
+
+  fn readI16LE(): int {
+    return self._view.i16LE(self._take(2));
+  }
+
+  fn readI16BE(): int {
+    return self._view.i16BE(self._take(2));
+  }
+
+  fn readI32LE(): int {
+    return self._view.i32LE(self._take(4));
+  }
+
+  fn readI32BE(): int {
+    return self._view.i32BE(self._take(4));
+  }
+
+  fn readI64LE(): int {
+    return self._view.i64LE(self._take(8));
+  }
+
+  fn readI64BE(): int {
+    return self._view.i64BE(self._take(8));
+  }
+
+  fn readF32LE(): float {
+    return self._view.f32LE(self._take(4));
+  }
+
+  fn readF32BE(): float {
+    return self._view.f32BE(self._take(4));
+  }
+
+  fn readF64LE(): double {
+    return self._view.f64LE(self._take(8));
+  }
+
+  fn readF64BE(): double {
+    return self._view.f64BE(self._take(8));
+  }
+
+  fn readBytes(count: int): array {
+    let start = self._take(count);
+    var out = [];
+    var i = 0;
+    while (i < count) {
+      out[len(out)] = self._view.at(start + i);
+      i = i + 1;
+    }
+    return out;
+  }
+
+  fn readString(count: int): string {
+    return std.bytes.toString(self.readBytes(count));
+  }
+
+  fn readRemaining(): array {
+    return self.readBytes(self.remaining());
+  }
+}
+
+// A forward cursor that writes into a `Buffer` or `Span`.
+//
+//   let w = Writer(buffer);
+//   w.writeU8(3);
+//   w.writeString("osl");
+//
+// Writes advance `position` by their width and never resize the view; running
+// out of room raises the view's bounds error.
+class Writer {
+  _view: ByteView;
+  _position: int;
+
+  fn init(view: ByteView) {
+    self._view = view;
+    self._position = 0;
+  }
+
+  fn position(): int {
+    return self._position;
+  }
+
+  fn remaining(): int {
+    return self._view.length() - self._position;
+  }
+
+  fn isAtEnd(): bool {
+    return self._position >= self._view.length();
+  }
+
+  fn seek(position: int): void {
+    self._view._checkRange(position, 0);
+    self._position = position;
+  }
+
+  fn skip(count: int): void {
+    if (count < 0) {
+      panic("mem.Writer: count must not be negative");
+    }
+    self._view._checkRange(self._position, count);
+    self._position = self._position + count;
+  }
+
+  fn _take(width: int): int {
+    if (width < 0) {
+      panic("mem.Writer: width must not be negative");
+    }
+    let start = self._position;
+    self._view._checkRange(start, width);
+    self._position = start + width;
+    return start;
+  }
+
+  fn writeU8(value: int): void {
+    self._view.setU8(self._take(1), value);
+  }
+
+  fn writeU16LE(value: int): void {
+    self._view.setU16LE(self._take(2), value);
+  }
+
+  fn writeU16BE(value: int): void {
+    self._view.setU16BE(self._take(2), value);
+  }
+
+  fn writeU32LE(value: int): void {
+    self._view.setU32LE(self._take(4), value);
+  }
+
+  fn writeU32BE(value: int): void {
+    self._view.setU32BE(self._take(4), value);
+  }
+
+  fn writeU64LE(value: int): void {
+    self._view.setU64LE(self._take(8), value);
+  }
+
+  fn writeU64BE(value: int): void {
+    self._view.setU64BE(self._take(8), value);
+  }
+
+  fn writeI8(value: int): void {
+    self._view.setI8(self._take(1), value);
+  }
+
+  fn writeI16LE(value: int): void {
+    self._view.setI16LE(self._take(2), value);
+  }
+
+  fn writeI16BE(value: int): void {
+    self._view.setI16BE(self._take(2), value);
+  }
+
+  fn writeI32LE(value: int): void {
+    self._view.setI32LE(self._take(4), value);
+  }
+
+  fn writeI32BE(value: int): void {
+    self._view.setI32BE(self._take(4), value);
+  }
+
+  fn writeI64LE(value: int): void {
+    self._view.setI64LE(self._take(8), value);
+  }
+
+  fn writeI64BE(value: int): void {
+    self._view.setI64BE(self._take(8), value);
+  }
+
+  fn writeF32LE(value: double): void {
+    self._view.setF32LE(self._take(4), value);
+  }
+
+  fn writeF32BE(value: double): void {
+    self._view.setF32BE(self._take(4), value);
+  }
+
+  fn writeF64LE(value: double): void {
+    self._view.setF64LE(self._take(8), value);
+  }
+
+  fn writeF64BE(value: double): void {
+    self._view.setF64BE(self._take(8), value);
+  }
+
+  fn writeBytes(values: array): void {
+    if (!std.bytes.isValid(values)) {
+      panic("mem.Writer: expected an array of bytes (integers in 0..255)");
+    }
+    let start = self._take(len(values));
+    var i = 0;
+    while (i < len(values)) {
+      self._view.setAt(start + i, values[i]);
+      i = i + 1;
+    }
+  }
+
+  fn writeString(text: string): void {
+    self.writeBytes(std.bytes.fromString(text));
   }
 }
 
