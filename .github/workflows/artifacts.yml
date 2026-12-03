@@ -21,16 +21,23 @@
 #   5. oskel-vscode-extension    - the packaged VS Code extension (`.vsix`),
 #                                 platform-independent, built once.
 #
-# This is separate from `cmake-multi-platform.yml`, which only builds and tests
-# on three toolchains: this one's job is to publish runnable artifacts.
+# This is separate from `cmake-multi-platform.yml`, which builds and tests on
+# three toolchains and is the gate for a pull request: this one's job is to
+# publish runnable artifacts, so it runs on a release tag and on the nightly
+# schedule, never on a pull request.
 name: Artifacts and release
 
 on:
+  # A `v*` tag is what publishes: it builds every platform and attaches the
+  # artifacts to a GitHub Release.
   push:
-    branches: ["main", "develop"]
     tags: ["v*"]
-  pull_request:
-    branches: ["main", "develop"]
+  # The nightly build keeps the packaging path honest -- a toolchain change on
+  # a runner shows up here, on a schedule nobody is waiting on, instead of
+  # during a release.
+  schedule:
+    - cron: "0 2 * * *"  # 02:00 UTC every day
+  # A manual run, for the same reason. Never triggered automatically.
   workflow_dispatch:
 
 # One run per ref: a new push cancels the previous, still-running build.
@@ -275,7 +282,7 @@ jobs:
   release:
     name: Publish release
     needs: build
-    # Only a `v*` tag publishes; branch pushes and pull requests stop at the
+    # Only a `v*` tag publishes; the nightly and a manual run stop at the
     # artifacts above.
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
