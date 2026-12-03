@@ -70,8 +70,20 @@ class Component implements Widget {
   hover: bool = false;
   pressed: bool = false;
   focus: bool = false;
+  disabled: bool = false;
 
   fn init() {}
+
+  fn withDisabled(enabled: bool) {
+    self.disabled = enabled;
+    if (enabled) {
+      self.hover = false;
+      self.pressed = false;
+      self.focus = false;
+      _ = self.clearPressed();
+    }
+    return self;
+  }
 
   fn contains(x: int, y: int): bool {
     return x >= self.x && x < self.x + self.w &&
@@ -93,6 +105,9 @@ class Component implements Widget {
   fn collect(out: array) {}
 
   fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
     if (self.contains(x, y)) {
       return self;
     }
@@ -1162,6 +1177,8 @@ class Button extends Component implements Interactive {
   hoverBackground: int = 0xFF1D4ED8;
   pressedBackground: int = 0xFF1E40AF;
   color: int = 0xFFFFFFFF;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
 
@@ -1189,21 +1206,27 @@ class Button extends Component implements Interactive {
 
   fn collect(out: array) {
     var fill = self.background;
-    if (self.pressed) {
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
       fill = self.pressedBackground;
     } else if (self.hover) {
       fill = self.hoverBackground;
     }
+    let textColor = self.disabled ? self.disabledColor : self.color;
     _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
     _push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
-          self.w - 24, self.size, self.color, self.label, self.size);
-    if (self.focus) {
+          self.w - 24, self.size, textColor, self.label, self.size);
+    if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
   }
 
   fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
     self.onClick();
     return true;
   }
@@ -1223,6 +1246,8 @@ class Checkbox extends Component implements Interactive {
   pressedBackground: int = 0xFF9CA3AF;
   checkedColor: int = 0xFF2563EB;
   color: int = 0xFF000000;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
 
@@ -1240,7 +1265,9 @@ class Checkbox extends Component implements Interactive {
 
   fn collect(out: array) {
     var fill = self.background;
-    if (self.pressed) {
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
       fill = self.pressedBackground;
     } else if (self.hover) {
       fill = self.hoverBackground;
@@ -1248,20 +1275,25 @@ class Checkbox extends Component implements Interactive {
     _push(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0);
     if (self.checked) {
       let inset = int(self.box / 4);
+      let checkedFill = self.disabled ? self.disabledColor : self.checkedColor;
       _push(out, "rect", self.x + inset, self.y + inset,
-            self.box - inset * 2, self.box - inset * 2, self.checkedColor, "", 0);
+            self.box - inset * 2, self.box - inset * 2, checkedFill, "", 0);
     }
+    let textColor = self.disabled ? self.disabledColor : self.color;
     _push(out, "text", self.x + self.box + self.gap,
           self.y + int((self.h + self.size) / 2),
-          self.w - self.box - self.gap, self.size, self.color, self.label,
+          self.w - self.box - self.gap, self.size, textColor, self.label,
           self.size);
-    if (self.focus) {
+    if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
   }
 
   fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
     self.checked = !self.checked;
     self.onChange(self.checked);
     return true;
@@ -1287,6 +1319,8 @@ class Slider extends Component implements Interactive {
   thumbColor: int = 0xFFFFFFFF;
   thumbHoverColor: int = 0xFFF3F4F6;
   thumbPressedColor: int = 0xFFD1D5DB;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   dragging: bool = false;
@@ -1338,25 +1372,29 @@ class Slider extends Component implements Interactive {
     let thumbX = trackX + filled - int(self.thumbSize / 2);
     let thumbY = self.y + int((self.h - self.thumbSize) / 2);
     var thumb = self.thumbColor;
-    if (self.pressed) {
+    if (self.disabled) {
+      thumb = self.disabledBackground;
+    } else if (self.pressed) {
       thumb = self.thumbPressedColor;
     } else if (self.hover) {
       thumb = self.thumbHoverColor;
     }
+    let trackColor = self.disabled ? self.disabledBackground : self.trackColor;
+    let fillColor = self.disabled ? self.disabledColor : self.fillColor;
     _push(out, "rect", trackX, trackY, trackWidth, self.trackHeight,
-          self.trackColor, "", 0);
-    _push(out, "rect", trackX, trackY, filled, self.trackHeight, self.fillColor,
+          trackColor, "", 0);
+    _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
           "", 0);
     _push(out, "rect", thumbX, thumbY, self.thumbSize, self.thumbSize, thumb,
           "", 0);
-    if (self.focus) {
+    if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
   }
 
   fn setPressed(x: int, y: int): bool {
-    if (!self.contains(x, y)) {
+    if (self.disabled || !self.contains(x, y)) {
       return false;
     }
     self.pressed = true;
@@ -1366,7 +1404,7 @@ class Slider extends Component implements Interactive {
   }
 
   fn dragTo(x: int, y: int): bool {
-    if (!self.dragging) {
+    if (self.disabled || !self.dragging) {
       return false;
     }
     return self._setFromX(x);
@@ -1388,7 +1426,7 @@ class Slider extends Component implements Interactive {
   // Moves the value by `delta` steps; the window loop maps the arrow keys to
   // this when the focused widget is a Slider.
   fn adjust(delta: int): bool {
-    if (delta == 0) {
+    if (self.disabled || delta == 0) {
       return false;
     }
     let next = self._snap(self.value + delta * self.step);
@@ -1430,6 +1468,9 @@ class Slider extends Component implements Interactive {
   }
 
   fn _setFromX(x: int): bool {
+    if (self.disabled) {
+      return false;
+    }
     var next = self.value;
     let span = self.w - self.thumbSize;
     if (span > 0 && self.max > self.min) {
@@ -1469,6 +1510,8 @@ class List extends Component implements Interactive {
   selectedBackground: int = 0xFFDBEAFE;
   color: int = 0xFF111827;
   selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   hoverIndex: int = -1;
@@ -1507,13 +1550,22 @@ class List extends Component implements Interactive {
     return self;
   }
 
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+    }
+    return self;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
             len(self.items) * self.rowHeight + self.padding * 2];
   }
 
   fn collect(out: array) {
-    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    let background = self.disabled ? self.disabledBackground : self.background;
+    _push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
     var textWidth = self.w - self.padding * 2;
     if (textWidth < 0) {
       textWidth = 0;
@@ -1521,15 +1573,17 @@ class List extends Component implements Interactive {
     var rowY = self.y + self.padding;
     var index = 0;
     for item in self.items {
-      if (index == self.selected) {
-        _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-              self.selectedBackground, "", 0);
-      } else if (index == self.hoverIndex) {
-        _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-              self.hoverBackground, "", 0);
+      if (!self.disabled) {
+        if (index == self.selected) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
       }
-      var textColor = self.color;
-      if (index == self.selected) {
+      var textColor = self.disabled ? self.disabledColor : self.color;
+      if (!self.disabled && index == self.selected) {
         textColor = self.selectedColor;
       }
       _push(out, "text", self.x + self.padding,
@@ -1538,13 +1592,25 @@ class List extends Component implements Interactive {
       rowY = rowY + self.rowHeight;
       index = index + 1;
     }
-    if (self.focus) {
+    if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
   }
 
   fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = false;
+      if (self.hover) {
+        self.hover = false;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
     let index = self._rowAt(x, y);
     var changed = false;
     if (self.hoverIndex != index) {
@@ -1560,6 +1626,13 @@ class List extends Component implements Interactive {
   }
 
   fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      if (self.pressed) {
+        self.pressed = false;
+        return true;
+      }
+      return false;
+    }
     var changed = false;
     let row = self._rowAt(x, y);
     if (row < 0) {
@@ -1582,7 +1655,7 @@ class List extends Component implements Interactive {
   // Moves the selection by `delta` rows; the window loop maps the arrow keys to
   // this through `adjustFocused`.
   fn adjust(delta: int): bool {
-    if (len(self.items) == 0 || delta == 0) {
+    if (self.disabled || len(self.items) == 0 || delta == 0) {
       return false;
     }
     var index = self.selected;
@@ -1622,7 +1695,7 @@ class List extends Component implements Interactive {
   }
 
   fn select(index: int): bool {
-    if (len(self.items) == 0) {
+    if (self.disabled || len(self.items) == 0) {
       return false;
     }
     var next = index;
@@ -1684,7 +1757,18 @@ class Menu extends List {
     return self;
   }
 
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.selected = -1;
+    }
+    return self;
+  }
+
   fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      return super.setHover(x, y);
+    }
     var changed = super.setHover(x, y);
     let index = self._rowAt(x, y);
     if (self.selected != index) {
@@ -1696,7 +1780,7 @@ class Menu extends List {
 
   // The highlight is the menu's active row; changing it never runs the action.
   fn select(index: int): bool {
-    if (len(self.items) == 0) {
+    if (self.disabled || len(self.items) == 0) {
       return false;
     }
     var next = index;
@@ -1714,7 +1798,8 @@ class Menu extends List {
   }
 
   fn activate(): bool {
-    if (self.selected < 0 || self.selected >= len(self.items)) {
+    if (self.disabled || self.selected < 0 ||
+        self.selected >= len(self.items)) {
       return false;
     }
     if (self.onSelect != nil) {
@@ -1740,6 +1825,8 @@ class TextField extends Component {
   pressedBackground: int = 0xFFE5E7EB;
   color: int = 0xFF111827;
   placeholderColor: int = 0xFF9CA3AF;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   caret: int = 0;
@@ -1780,6 +1867,14 @@ class TextField extends Component {
     self.focusBackground = focusBackground;
     self.color = color;
     self.placeholderColor = placeholderColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      _ = self.clearComposition();
+    }
     return self;
   }
 
@@ -1895,7 +1990,9 @@ class TextField extends Component {
 
   fn collect(out: array) {
     var fill = self.background;
-    if (self.pressed) {
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
       fill = self.pressedBackground;
     } else if (self.focus) {
       fill = self.focusBackground;
@@ -1911,33 +2008,36 @@ class TextField extends Component {
       _push(out, "clip", self.x + self.padding, self.y, innerWidth, self.h, 0,
             "", 0);
     }
-    if (self.selectionW > 0) {
+    if (!self.disabled && self.selectionW > 0) {
       _push(out, "rect", self.selectionX,
             self.y + int((self.h - self.size) / 2), self.selectionW,
             self.size, self.selectionColor, "", 0);
     }
-    var shown = self.displayText();
+    var shown = self.disabled ? self.value : self.displayText();
     let placeholderShown = shown == "";
     if (placeholderShown) {
       shown = self.placeholder;
     }
-    let shownColor = placeholderShown ? self.placeholderColor : self.color;
+    var shownColor = placeholderShown ? self.placeholderColor : self.color;
+    if (self.disabled) {
+      shownColor = self.disabledColor;
+    }
     _push(out, "text", self.x + self.padding - self.scrollX,
           self.y + int((self.h + self.size) / 2),
           innerWidth, self.size, shownColor, shown, self.size);
-    if (self.compositionW > 0) {
+    if (!self.disabled && self.compositionW > 0) {
       _push(out, "rect", self.compositionX,
             self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
             self.color, "", 0);
     }
-    if (self.focus) {
+    if (!self.disabled && self.focus) {
       _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
             self.size, self.color, "", 0);
     }
     if (innerWidth > 0) {
       _push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
     }
-    if (self.focus) {
+    if (!self.disabled && self.focus) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
@@ -1950,6 +2050,9 @@ class TextField extends Component {
   }
 
   fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
     let over = self.contains(x, y);
     var changed = self.clearComposition();
     if (self.pressed != over) {
@@ -1971,7 +2074,7 @@ class TextField extends Component {
   }
 
   fn dragTo(x: int, y: int): bool {
-    if (!self.dragging) {
+    if (self.disabled || !self.dragging) {
       return false;
     }
     return self.selectTo(self._indexAt(x));
@@ -2047,6 +2150,9 @@ class TextField extends Component {
   // will replace. SDL uses -1 for "not set", so both map to a caret at the end
   // of the composition.
   fn setComposition(text: string, start: int, length: int): bool {
+    if (self.disabled) {
+      return false;
+    }
     if (text == "") {
       return self.clearComposition();
     }
@@ -2094,6 +2200,9 @@ class TextField extends Component {
   }
 
   fn _replaceRange(start: int, end: int, text: string): bool {
+    if (self.disabled) {
+      return false;
+    }
     var changed = self.clearComposition();
     if (start == end && text == "") {
       return changed;
@@ -2108,6 +2217,9 @@ class TextField extends Component {
   }
 
   fn insert(text: string): bool {
+    if (self.disabled) {
+      return false;
+    }
     if (text == "") {
       return self.clearComposition();
     }
@@ -2115,7 +2227,7 @@ class TextField extends Component {
   }
 
   fn backspace(): bool {
-    if (self.composing()) {
+    if (self.disabled || self.composing()) {
       return false;
     }
     if (self.hasSelection()) {
@@ -2128,7 +2240,7 @@ class TextField extends Component {
   }
 
   fn deleteForward(): bool {
-    if (self.composing()) {
+    if (self.disabled || self.composing()) {
       return false;
     }
     if (self.hasSelection()) {
@@ -2141,6 +2253,9 @@ class TextField extends Component {
   }
 
   fn setCaret(index: int, extend: bool): bool {
+    if (self.disabled) {
+      return false;
+    }
     var changed = self.clearComposition();
     var next = index;
     if (next < 0) {
@@ -2181,6 +2296,9 @@ class TextField extends Component {
   }
 
   fn selectAll(): bool {
+    if (self.disabled) {
+      return false;
+    }
     var changed = self.clearComposition();
     if (len(self.value) == 0) {
       return changed;
@@ -2198,6 +2316,9 @@ class TextField extends Component {
   }
 
   fn cut(): string {
+    if (self.disabled) {
+      return "";
+    }
     let text = self.selectedText();
     if (text == "") {
       _ = self.clearComposition();
@@ -2212,7 +2333,7 @@ class TextField extends Component {
   }
 
   fn submit(): bool {
-    if (self.onSubmit == nil) {
+    if (self.disabled || self.onSubmit == nil) {
       return false;
     }
     self.onSubmit(self.value);
@@ -2295,7 +2416,9 @@ fn _collectFocusable(node, out) {
   let kind = type(node);
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
       kind == "Slider" || kind == "List" || kind == "Menu") {
-    out[len(out)] = node;
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
     return;
   }
   if (kind == "Window" || kind == "Padding" || kind == "Panel" ||

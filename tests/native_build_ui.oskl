@@ -1332,6 +1332,175 @@ assertEq(ui.pageFocused(listScrollRoot, 1), true);
 assertEq(listScroll.offset, 208);
 assertEq(ui.pageFocused(listScrollRoot, 1), false);
 
+// A disabled widget is inert: it is not hit, does not take focus and paints
+// muted colors. `withDisabled(false)` restores the normal behavior.
+var disabledClicks = 0;
+fn onDisabledClick(): void {
+  disabledClicks = disabledClicks + 1;
+}
+let offButton = ui.Button("Off", onDisabledClick).withDisabled(true);
+let offButtonRoot = ui.Window("Disabled button", 100, 40, offButton);
+ui.layout(offButtonRoot, 100, 40);
+assertEq(offButton.disabled, true);
+assert(ui.hitTest(offButtonRoot, 10, 10) == nil);
+assertEq(ui.click(offButtonRoot, 10, 10), false);
+assertEq(disabledClicks, 0);
+assertEq(offButton.hover, false);
+assertEq(offButton.pressed, false);
+assert(ui.focusNext(offButtonRoot) == nil);
+let offButtonCommands = ui.commands(offButtonRoot);
+assert(findColor(offButtonCommands, offButton.disabledBackground) != nil);
+assertEq(findCommand(offButtonCommands, "text").color, offButton.disabledColor);
+assert(findCommand(offButtonCommands, "focus") == nil);
+_ = offButton.withDisabled(false);
+assertEq(ui.click(offButtonRoot, 10, 10), true);
+assertEq(disabledClicks, 1);
+
+var disabledChecks = 0;
+fn onDisabledCheck(value: bool): void {
+  disabledChecks = disabledChecks + 1;
+}
+let offCheck = ui.Checkbox("Off", false, onDisabledCheck).withDisabled(true);
+let offCheckRoot = ui.Window("Disabled checkbox", 180, 30, offCheck);
+ui.layout(offCheckRoot, 180, 30);
+assertEq(ui.click(offCheckRoot, 8, 8), false);
+assertEq(offCheck.checked, false);
+assertEq(disabledChecks, 0);
+assertEq(offCheck.activate(), false);
+assert(ui.focusNext(offCheckRoot) == nil);
+let offCheckCommands = ui.commands(offCheckRoot);
+assertEq(offCheckCommands[1].color, offCheck.disabledBackground);
+assertEq(findCommand(offCheckCommands, "text").color, offCheck.disabledColor);
+assert(findCommand(offCheckCommands, "focus") == nil);
+
+var disabledSlides = 0;
+fn onDisabledSlide(value: int): void {
+  disabledSlides = disabledSlides + 1;
+}
+let offSlider = ui.Slider(0, 100, 50, onDisabledSlide).withDisabled(true);
+let offSliderRoot = ui.Window("Disabled slider", 200, 24, offSlider);
+ui.layout(offSliderRoot, 200, 24);
+assertEq(ui.click(offSliderRoot, 100, 12), false);
+assertEq(offSlider.value, 50);
+assertEq(disabledSlides, 0);
+assert(ui.focusNext(offSliderRoot) == nil);
+assertEq(offSlider.adjust(1), false);
+assertEq(offSlider.setPressed(100, 12), false);
+assertEq(offSlider.dragTo(100, 12), false);
+let offSliderCommands = ui.commands(offSliderRoot);
+assert(findColor(offSliderCommands, offSlider.disabledColor) != nil);
+assert(findColor(offSliderCommands, 0xFF2563EB) == nil);
+assert(findCommand(offSliderCommands, "focus") == nil);
+
+var disabledPicks = 0;
+fn onDisabledPick(index: int): void {
+  disabledPicks = disabledPicks + 1;
+}
+let offList = ui.List(["A", "B"], 0, onDisabledPick).withDisabled(true);
+let offListRoot = ui.Window("Disabled list", 160, 64, offList);
+ui.layout(offListRoot, 160, 64);
+assertEq(ui.click(offListRoot, 10, 20), false);
+assertEq(offList.selected, 0);
+assertEq(disabledPicks, 0);
+assert(ui.focusNext(offListRoot) == nil);
+assertEq(offList.select(1), false);
+assertEq(offList.adjust(1), false);
+let offListCommands = ui.commands(offListRoot);
+assert(findColor(offListCommands, offList.disabledBackground) != nil);
+assert(findColor(offListCommands, 0xFFDBEAFE) == nil);
+assertEq(findCommand(offListCommands, "text").color, offList.disabledColor);
+assert(findCommand(offListCommands, "focus") == nil);
+
+var disabledActions = 0;
+fn onDisabledAction(index: int): void {
+  disabledActions = disabledActions + 1;
+}
+let offMenu = ui.Menu(["A", "B"], onDisabledAction).withDisabled(true);
+let offMenuRoot = ui.Window("Disabled menu", 160, 64, offMenu);
+ui.layout(offMenuRoot, 160, 64);
+assertEq(ui.pointerMove(offMenuRoot, 10, 20), false);
+assertEq(offMenu.selected, -1);
+assertEq(ui.click(offMenuRoot, 10, 20), false);
+assertEq(disabledActions, 0);
+assert(ui.focusNext(offMenuRoot) == nil);
+assertEq(offMenu.activate(), false);
+assertEq(offMenu.select(0), false);
+let offMenuCommands = ui.commands(offMenuRoot);
+assert(findColor(offMenuCommands, 0xFFF3F4F6) == nil);
+assert(findColor(offMenuCommands, 0xFFDBEAFE) == nil);
+
+var disabledEdits = 0;
+var disabledSubmits = 0;
+fn onDisabledEdit(value: string): void {
+  disabledEdits = disabledEdits + 1;
+}
+fn onDisabledSubmit(value: string): void {
+  disabledSubmits = disabledSubmits + 1;
+}
+let offField = ui.TextField("abc", "", onDisabledEdit)
+  .withSubmit(onDisabledSubmit)
+  .withDisabled(true);
+let offFieldRoot = ui.Window("Disabled field", 200, 40, offField);
+ui.layout(offFieldRoot, 200, 40);
+assertEq(ui.click(offFieldRoot, 10, 10), false);
+assert(!offField.focus);
+assert(ui.focusNext(offFieldRoot) == nil);
+assertEq(ui.insertText(offFieldRoot, "x"), false);
+assertEq(offField.value, "abc");
+assertEq(ui.backspaceFocused(offFieldRoot), false);
+assertEq(ui.deleteFocused(offFieldRoot), false);
+assertEq(ui.composeFocused(offFieldRoot, "x", 0, 1), false);
+assertEq(ui.moveCaretFocused(offFieldRoot, -1), false);
+assertEq(offField.insert("x"), false);
+assertEq(offField.backspace(), false);
+assertEq(offField.deleteForward(), false);
+assertEq(offField.setCaret(0, false), false);
+assertEq(offField.selectAll(), false);
+assertEq(offField.cut(), "");
+assertEq(offField.paste("x"), false);
+assertEq(offField.submit(), false);
+assertEq(disabledEdits, 0);
+assertEq(disabledSubmits, 0);
+assertEq(len(ui.textInputArea(offFieldRoot)), 0);
+let offFieldCommands = ui.commands(offFieldRoot);
+assert(findColor(offFieldCommands, offField.disabledBackground) != nil);
+assertEq(findCommand(offFieldCommands, "text").color, offField.disabledColor);
+assert(findCaret(offFieldCommands) == nil);
+assert(findCommand(offFieldCommands, "focus") == nil);
+_ = offField.withDisabled(false);
+assertEq(ui.click(offFieldRoot, 100, 10), false);
+assert(offField.focus);
+assertEq(ui.insertText(offFieldRoot, "x"), true);
+assertEq(offField.value, "abcx");
+assertEq(disabledEdits, 1);
+
+// Focus traversal skips a disabled widget and still cycles through the enabled
+// one when it is the only candidate.
+let offFirst = ui.Button("Off", onDisabledClick).withDisabled(true);
+let onSecond = ui.Button("On", onDisabledClick);
+let mixedRoot = ui.Window("Mixed", 200, 40,
+  ui.Row(8, [offFirst, onSecond]));
+ui.layout(mixedRoot, 200, 40);
+_ = ui.focusNext(mixedRoot);
+assert(onSecond.focus);
+assert(!offFirst.focus);
+_ = ui.focusNext(mixedRoot);
+assert(onSecond.focus);
+assert(!offFirst.focus);
+
+// Disabling a widget that already has focus clears it immediately.
+let focusButton = ui.Button("Focus", onDisabledClick);
+let focusRoot = ui.Window("Focus", 100, 40, focusButton);
+ui.layout(focusRoot, 100, 40);
+_ = ui.focusNext(focusRoot);
+assert(focusButton.focus);
+_ = focusButton.withDisabled(true);
+assert(!focusButton.focus);
+assert(ui.focusNext(focusRoot) == nil);
+_ = focusButton.withDisabled(false);
+_ = ui.focusNext(focusRoot);
+assert(focusButton.focus);
+
 // An Image is a portable display-list command; the renderer resolves the path.
 let image = ui.Image("logo.png", 20, 10);
 let imageRoot = ui.Window("Image", 40, 20, image);
