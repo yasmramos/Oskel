@@ -17,17 +17,22 @@ async fn sendLater(fd: int): void {
 }
 
 async fn main(): void {
+  print("net async: listen");
   let server = net.listenIPv4("127.0.0.1", 0, 8);
   assertEq(server.fd >= 0, true);
   let client = net.tcpSocket();
   assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+  print("net async: connected");
   let peer = net.accept(server.fd, nil, nil);
   assertEq(peer >= 0, true);
+  print("net async: accepted");
 
   // Nothing has been written yet, so the read parks on the descriptor and the
   // timer, then reports the timeout without consuming a byte.
   let started = clock();
+  print("net async: first wait");
   let timeout = await async_net.recvSome(client, 5, 20);
+  print("net async: first wait done", timeout.ok);
   let elapsed = int((clock() - started) * 1000);
   assertEq(timeout.ok, false);
   assertEq(timeout.error, "timeout");
@@ -35,14 +40,19 @@ async fn main(): void {
   assert(elapsed >= 15, "recvSome timed out after " + str(elapsed) + "ms");
 
   let sender = spawn sendLater(peer);
+  print("net async: spawned sender");
   let got = await async_net.recvExact(client, 5, 1000);
+  print("net async: recvExact done", got.ok);
   assertEq(got.ok, true);
   assertEq(got.data, "hello");
   await sender;
+  print("net async: sender done");
 
   // EOF is a closed result, not a partial read.
   net.closeSocket(peer);
+  print("net async: eof wait");
   let eof = await async_net.recvSome(client, 5, 1000);
+  print("net async: eof done", eof.ok);
   assertEq(eof.ok, false);
   assertEq(eof.error, "closed");
   assertEq(eof.data, "");
