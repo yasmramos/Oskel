@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
+  argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
+  body that reads `rdi` or `rsi` sees its arguments there instead of whatever
+  the thunk left behind. The first body to execute on Windows is
+  `tests/native_build_asm_branches.oskl`, which pins a four-argument call.
+
 - **Labels and branches in `asm fn` (PHASE 16.1).** A body may define branch
   targets with `@name:` and jump to them with `jmp` or any of `je`/`jz`,
   `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`, `jbe`, `ja`, `jae`, so a poll

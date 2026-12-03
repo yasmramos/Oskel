@@ -216,5 +216,13 @@ print(byteBitSet(8));
 print(byteBitSet(7));
 print(mask64(16));
 print(mask64(15));
+asm fn quadSum(a: int64, b: int64, c: int64, d: int64): int64 {
+    mov rax, rdi;
+    add rax, rsi;
+    add rax, rdx;
+    add rax, rcx;
+}
+
 print(bothBits(6, 3));
 print(bothBits(4, 3));
+print(quadSum(1, 2, 3, 4));

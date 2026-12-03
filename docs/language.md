@@ -2550,6 +2550,12 @@ asm fn waitReady(): void {
 }
 ```
 
+A body names its arguments with the System V registers on both targets: a
+Microsoft x64 build copies `rcx`/`rdx`/`r8`/`r9` into `rdi`/`rsi`/`rdx`/`rcx`
+before the body runs, so one body is correct on Linux and Windows. A fifth
+argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
+x64, where the 32-byte shadow space separates them from the return address.
+
 The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
 `jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
 `jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the

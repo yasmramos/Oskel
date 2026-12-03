@@ -507,7 +507,7 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
 
 }  // namespace
 
-void emitAsmFunction(CodeGen& cg, const AsmFunction& fn) {
+void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
   // The prologue saves every callee-saved register of both x86-64 ABIs and
   // keeps the stack 16-byte aligned at a `call` (entry rsp % 16 == 8; nine
   // pushes bring it back to 0). `r11` is caller-saved on both, but is pushed as
@@ -526,6 +526,18 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn) {
   cg.push(X64Reg::R13);
   cg.push(X64Reg::R14);
   cg.push(X64Reg::R15);
+
+  // A body names its arguments with the System V registers. Microsoft x64
+  // passes the first four in rcx/rdx/r8/r9, so move them across; each source is
+  // read before it is overwritten, which is why rdi/rsi come before rdx/rcx.
+  // A fifth argument and later sit at [rbp+48] there, not at [rbp+16]: the
+  // 32-byte shadow space separates the return address from the stack arguments.
+  if (abi == Abi::Win64) {
+    cg.movReg(X64Reg::Rdi, X64Reg::Rcx);
+    cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+    cg.movReg(X64Reg::Rdx, X64Reg::R8);
+    cg.movReg(X64Reg::Rcx, X64Reg::R9);
+  }
 
   // Every label is bound to a `CodeGen::Label` before the first instruction is
   // emitted, so a forward jump resolves. An unused label emits nothing.
