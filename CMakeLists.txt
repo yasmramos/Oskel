@@ -1249,12 +1249,17 @@ if(BUILD_TESTING)
   # build. The wrapper that turns a C call into an Oskel call is not emitted
   # yet, so `oskel build` reports it and exits 65 instead of exporting a symbol
   # with the internal convention, which a C compiler would call wrongly.
-  add_test(NAME oskel.build_rejects_export_fn
+  # A freestanding image is a closed binary with no host and no linker, so an
+  # `export fn` has nowhere to put a C caller: the build reports it and exits 65
+  # instead of exporting a symbol with the internal calling convention, which a C
+  # compiler would call wrongly. The hosted library build is
+  # `oskel.build_library`.
+  add_test(NAME oskel.build_rejects_freestanding_export_fn
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_TEST_NAME=oskel.build_rejects_export_fn"
+      "-DOSKEL_TEST_NAME=oskel.build_rejects_freestanding_export_fn"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/export_fn_not_lowered.oskl"
-      "-DEXPECTED_MESSAGE=export fn 'add' has no C entry point yet"
+      "-DEXPECTED_MESSAGE=export fn 'add' needs a hosted library build"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
   # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
@@ -2054,6 +2059,19 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/many_args_helper.c"
           "-DOSKEL_EXPECTED_OUTPUT=ffi many args ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      # `export fn` makes the object a library (PHASE 10.5): one C entry point
+      # per export plus `oskel_module_init`, and no `main`. A C program links it
+      # and calls every class the compiler accepts, so the object container, the
+      # symbols, the ABI and the state that survives between calls are all
+      # exercised end to end.
+      add_test(NAME oskel.build_library
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
@@ -2173,6 +2191,20 @@ if(BUILD_TESTING)
           "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
           "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}")
       endif()
+      # A library object (PHASE 10.5) is a Mach-O `MH_OBJECT` with the state
+      # block in `__DATA,__data`; the C caller links it through libSystem. The
+      # Linux registration pins the run and the values, so an arm64 host stops
+      # after the link.
+      add_test(NAME oskel.build_library_macos
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_macos"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
     endif()
 
     # Windows x86-64 has the same hosted link, but the Microsoft x64 ABI:
@@ -2217,6 +2249,19 @@ if(BUILD_TESTING)
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
+      # A library object (PHASE 10.5) is a COFF `IMAGE_FILE_MACHINE_AMD64`
+      # object whose `.data` holds the state block; the `REL32` against the
+      # section symbol is what the PE linker resolves, so the Windows runner is
+      # the execution gate for the Win64 side.
+      add_test(NAME oskel.build_library_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
     endif()
 
     # The call-site checks (arity and argument types) are compile-time metadata:

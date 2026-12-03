@@ -244,8 +244,12 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
 //
 // Returns the offset of the exported `main`, which the caller may record as the
 // program entry; the object's real entry point is the linker's `_start`.
+// `exportMain` is false for a library (PHASE 10.5): the object then defines no
+// `main`, so a C program can link it without a duplicate symbol, and
+// `programEntry` is left unbound.
 std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                CodeGen::Label programEntry, bool macos);
+                                CodeGen::Label programEntry, bool macos,
+                                bool exportMain = true);
 
 // Windows hosted entry prelude. Same contract as `emitHostedRuntime` -- it
 // exports the program entry as the C `main` and returns its offset -- but the
@@ -256,4 +260,4 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
 // counter (the CRT has no `clock_gettime`). The embedded runtime itself keeps
 // the lowering's System V convention; only these thunks cross the ABI.
 std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                       CodeGen::Label programEntry);
+                                       CodeGen::Label programEntry, bool exportMain = true);

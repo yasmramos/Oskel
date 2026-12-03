@@ -664,6 +664,16 @@ struct AotCallbackSignature {
   bool returnMemory = false;
   AotStructLayout returnStruct;
   CodeGen::Label body;                 // bound by `emitAotRuntime`
+  // A library export (PHASE 10.5): the state comes from the object's static
+  // block in `.data` instead of a per-registration context, and the first call
+  // runs the module body through `moduleInit`. Everything else -- the argument
+  // window, the return classes, both ABIs -- is the callback body unchanged.
+  bool libraryState = false;
+  CodeGen::Label moduleInit;
+  // The global slot holding this export's closure. A registration carries the
+  // closure in its context; an export reads it from the module's global table,
+  // which is where the module body stored it.
+  int librarySlot = -1;
 };
 
 struct AotExternThunk {

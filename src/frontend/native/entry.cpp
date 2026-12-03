@@ -1587,7 +1587,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
 }
 
 std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                CodeGen::Label programEntry, bool macos) {
+                                CodeGen::Label programEntry, bool macos, bool exportMain) {
   // --- long oskel_write(long fd, const char* buf, long len) ---
   // libc's `write` may write fewer bytes than asked (a pipe, a signal), so the
   // Platform contract's "no short writes" is honoured here, exactly like the
@@ -2255,14 +2255,16 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   // already gives it the `int main(void)` shape (no arguments, an `int`
   // result), so no thunk is needed. `_start` -- which crt1.o defines -- reaches
   // it through `__libc_start_main`, so the object exports the symbol rather than
-  // naming an entry offset.
+  // naming an entry offset. A library exports the module initializer instead and
+  // defines no `main` at all.
+  if (!exportMain) return 0;
   const std::size_t mainOffset = code.labelOffset(programEntry);
   code.exportSymbol("main", mainOffset);
   return mainOffset;
 }
 
 std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                       CodeGen::Label programEntry) {
+                                       CodeGen::Label programEntry, bool exportMain) {
   // Every call into the UCRT is a Microsoft x64 call: the first four integer
   // arguments travel in rcx/rdx/r8/r9 and the caller reserves 32 bytes of
   // shadow space. `sub rsp, 32` after the frame leaves rsp 16-byte aligned at
@@ -3073,7 +3075,8 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   // x64 convention: argc in rcx, argv in rdx. The Oskel chunk reads rdi/rsi,
   // so a two-instruction wrapper moves them before the chunk. The `jmp` keeps
   // the caller's return address, so the chunk returns straight to the CRT or
-  // `_start`.
+  // `_start`. A library defines no `main`, so a C program can link it.
+  if (!exportMain) return 0;
   CodeGen::Label main = code.newLabel();
   code.bind(main);
   code.movReg(X64Reg::Rdi, X64Reg::Rcx);

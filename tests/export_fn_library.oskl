@@ -1,0 +1,36 @@
+// PHASE 10.5: the library half of `export fn`. `oskel build --mode hosted
+// --emit-object` turns this file into an object that exports `add`, `scale`,
+// `isPositive`, `noop`, `ident`, `bump` and `oskel_module_init`, and defines no
+// `main`, so a C program links it and calls each one
+// (`tests/hosted/export_fn_caller.c`, driven by `oskel.build_library`).
+//
+// The module keeps state between calls (`counter`), which is what the C side
+// checks after three `bump()` calls: the program's arena, global table and
+// cursor live in the object's `.data` block, not in a per-call frame. The VM
+// runs the same file as an ordinary script, so this fixture covers both halves.
+
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+
+export fn scale(value: double, factor: double): double {
+    return value * factor;
+}
+
+export fn isPositive(n: int): bool {
+    return n > 0;
+}
+
+export fn noop(): void {
+}
+
+export fn ident(s: cstring): cstring {
+    return s;
+}
+
+var counter = 0;
+
+export fn bump(): int {
+    counter = counter + 1;
+    return counter;
+}

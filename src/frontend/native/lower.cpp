@@ -279,7 +279,14 @@ void emitRootPrologue(CodeGen& cg, int fileRegisters, int fileLocals) {
   cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, fileLocals) + 8));
 }
 
-void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1) {
+// The state block a library build keeps in `.data` (PHASE 10.5). It has the
+// same layout as a callback's context -- the closure words, the global base and
+// a pointer to the arena state -- so `emitCallbackBody` can serve both once the
+// context address is loaded from `.data` instead of r10. The arena state is the
+// 16 bytes at +32, which the block points at with its +24 word.
+constexpr std::int64_t kLibraryStateSize = 48;
+
+void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1, bool libraryState = false) {
   // A stored callback may run after the chunk returns (`atexit`), so publish
   // the final arena cursor/end before the frame restores the process-boundary
   // registers. A program that never registered a callback leaves the slot nil.
@@ -291,6 +298,17 @@ void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1) {
     cg.movToMem(X64Reg::R10, 0, X64Reg::R13);
     cg.movToMem(X64Reg::R10, 8, X64Reg::R14);
     cg.bind(noState);
+  }
+  // A library's static block is the same shape, and it is the only way the
+  // state survives: the pops below put back the C caller's r13/r14/r15, so a
+  // wrapper entering later has nowhere else to read the program's from.
+  if (libraryState) {
+    cg.leaRipData(X64Reg::R10, 0);
+    cg.movToMem(X64Reg::R10, 16, X64Reg::R15);
+    cg.leaMem(X64Reg::R11, X64Reg::R10, 32);
+    cg.movToMem(X64Reg::R10, 24, X64Reg::R11);
+    cg.movToMem(X64Reg::R11, 0, X64Reg::R13);
+    cg.movToMem(X64Reg::R11, 8, X64Reg::R14);
   }
   cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
   cg.pop(X64Reg::R15);
@@ -1299,6 +1317,9 @@ struct FrameInfo {
   // The root chunk's shared callback arena-state slot, or -1. A child proto
   // never runs the root epilogue, so it stays -1 there.
   int callbackStateSlot = -1;
+  // True in a library build: the root exit also publishes the program state
+  // into the object's static block (PHASE 10.5).
+  bool libraryState = false;
   // The frame slot holding the arena cursor on entry, or 0 when this proto
   // cannot hand the arena back (PHASE 14.1). The epilogue rewinds to it.
   std::int64_t arenaMark = 0;
@@ -2701,7 +2722,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // System V ABI's two-register return), so the test harness can read both
       // the tag and the payload. The process entry discards it and exits 0.
       loadValue(cg, 0, X64Reg::Rax, X64Reg::Rdx);
-      emitRootEpilogue(cg, frame.callbackStateSlot);
+      emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
       break;
 
     // Globals (7c.2a), locals (7c.2b) and calls/closures (7c.2c.1) are lowered.
@@ -2910,7 +2931,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
                              frame.savesLoopRegs);
       } else {
-        emitRootEpilogue(cg, frame.callbackStateSlot);
+        emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
       }
       break;
     case OpCode::CLOSURE: {
@@ -3153,14 +3174,15 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   requireSupportedTarget(target);
   requireSupportedLinkMode(target, mode);
 
-  // `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
-  // build. The wrapper that turns a C call into an Oskel call -- the module
-  // state block, the argument conversion and the return conversion -- is not
-  // emitted yet, and the internal convention is not a C ABI, so the build stops
-  // here rather than export a symbol a C compiler would call wrongly.
-  if (!proto.exportedFns.empty()) {
+  // `export fn` (PHASE 10.5) makes the image a library: each export gets a C
+  // entry point and the object exports the module initializer instead of `main`.
+  // A freestanding image is a closed binary with no host and no linker, so it has
+  // nowhere to put a C caller -- the same reason an `extern "C"` use is refused
+  // there.
+  const bool library = !proto.exportedFns.empty();
+  if (library && mode != LinkMode::Hosted) {
     throw LoweringError("lowering: export fn '" + proto.exportedFns.front().name +
-                        "' has no C entry point yet; a library build is not supported");
+                        "' needs a hosted library build; a freestanding image has no C entry");
   }
 
   CodeGen cg(target);
@@ -3173,6 +3195,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   bool needsThreadRuntime = false;
   CodeGen::Label chunkEntry = cg.newLabel();
   CodeGen::Label mainEntry = cg.newLabel();
+  // A library build binds the module initializer (which runs the chunk once) and
+  // one wrapper per export; `main` is neither emitted nor exported.
+  CodeGen::Label moduleInit = cg.newLabel();
+  std::vector<std::pair<std::string, CodeGen::Label>> libraryExports;
   std::vector<StringConstant> stringConstants;
 
   // The bare-metal prelude is a multiboot kernel header followed by a 32-bit
@@ -3525,6 +3551,76 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
   }
 
+  const std::size_t librarySigBase = callbackSignatures.size();
+  // A library export is a callback body with a static state block: the C side of
+  // the signature is classified by the same ABI rules, so `emitCallbackBody`
+  // serves both and the two cannot drift. The compiler has already rejected the
+  // types a C caller cannot describe, so a failure here is an internal one.
+  if (library) {
+    const bool win64 = target.abi == Abi::Win64;
+    for (const ExportedFunction& fn : proto.exportedFns) {
+      AotCallbackSignature signature;
+      signature.win64 = win64;
+      signature.libraryState = true;
+      signature.moduleInit = moduleInit;
+      signature.body = cg.newLabel();
+      signature.arity = fn.paramTypes.size();
+      signature.returnType = fn.returnType;
+      if (fn.returnType.empty() || fn.returnType == "void") {
+        signature.returns = ffi::ReturnClass::Void;
+      } else if (!ffi::classifyReturn(fn.returnType, signature.returns) ||
+                 signature.returns == ffi::ReturnClass::Struct) {
+        throw LoweringError("lowering: export fn '" + fn.name + "': return type '" +
+                            fn.returnType + "' cannot cross the C boundary");
+      }
+      int gpr = 0;
+      int sse = 0;
+      int position = 0;
+      std::int64_t stack = 0;
+      for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+        const std::string& type = fn.paramTypes[i];
+        ffi::ParamClass cls = ffi::ParamClass::Int;
+        if (!ffi::classifyParam(type, cls)) {
+          throw LoweringError("lowering: export fn '" + fn.name + "': parameter type '" + type +
+                              "' cannot cross the C boundary");
+        }
+        AotCallbackParam param;
+        param.cls = cls;
+        param.type = type;
+        param.argIndex = static_cast<int>(i);
+        const bool floating = cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double;
+        if (win64) {
+          if (position < 4) {
+            if (floating) {
+              param.sse = position;
+            } else {
+              param.gpr = position;
+            }
+          } else {
+            param.stackOffset = stack;
+            stack += 8;
+          }
+          ++position;
+        } else if (floating) {
+          if (sse < 8) {
+            param.sse = sse++;
+          } else {
+            param.stackOffset = stack;
+            stack += 8;
+          }
+        } else if (gpr < 6) {
+          param.gpr = gpr++;
+        } else {
+          param.stackOffset = stack;
+          stack += 8;
+        }
+        signature.params.push_back(std::move(param));
+      }
+      libraryExports.emplace_back(fn.name, signature.body);
+      callbackSignatures.push_back(std::move(signature));
+    }
+  }
+
   // `asm fn` bodies (PHASE 13) are local code, so they need a thunk in both link
   // modes. The thunk is the ordinary C-ABI marshaller with `target` bound to
   // the body's label instead of `symbol`; `collectExternThunks` builds it from
@@ -3559,6 +3655,17 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns);
+  // An export's closure is read from the global the module body stored it in, so
+  // the slot is resolved here, where the table exists. The signatures were
+  // appended in declaration order after `librarySigBase`.
+  for (std::size_t i = 0; i < proto.exportedFns.size(); ++i) {
+    const auto slot = globals.slotOfName.find(proto.exportedFns[i].name);
+    if (slot == globals.slotOfName.end()) {
+      throw LoweringError("lowering: export fn '" + proto.exportedFns[i].name +
+                          "' is not bound to a global");
+    }
+    callbackSignatures[librarySigBase + i].librarySlot = slot->second;
+  }
 
   // The slots the chunk fills before the program runs: a builtin with a stub, a
   // resolved `extern "C"` thunk, and (below) the hidden runtime slots. A read of
@@ -3794,6 +3901,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.fileLocals = rootLocals;
     frame.hasSelf = false;
     frame.callbackStateSlot = callbackStateSlot;
+    frame.libraryState = library;
     frame.sourceLineSlot = sourceLineSlot;
     frame.capturedSlots = capturedLocalSlots(proto);
     std::vector<CodeGen::Label> labels;
@@ -3837,7 +3945,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
-    emitRootEpilogue(cg, frame.callbackStateSlot);
+    emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
     unwind.push_back(
         {rootStart,
          cg.code().size(),
@@ -4008,28 +4116,56 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // (emitted by `emitFreestandingRuntime`) calls this and exits with its
   // result. The frame keeps rsp 16-byte aligned at the `call` into the chunk,
   // which the System V ABI requires (a callee sees rsp % 16 == 8 at entry).
-  const std::size_t mainStart = cg.code().size();
-  cg.bind(mainEntry);
-  cg.push(X64Reg::Rbp);
-  cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  // `rdi`/`rsi` are still the `(argc, argv)` the process entry handed this
-  // function -- `_start` on Linux, the C runtime in the hosted mode -- and the
-  // chunk reads them to build `args()`. `push rbp`/`mov rbp, rsp` touch neither,
-  // so they reach the chunk intact. A Windows hosted `main` receives them in
-  // the Microsoft x64 registers instead, so they are moved to the lowering's
-  // own pair before the chunk sees them. On freestanding Windows and bare metal
-  // the entry passes nothing and `args` is not seeded there.
-  if (mode == LinkMode::Hosted && target.os == Os::Windows) {
-    cg.movReg(X64Reg::Rdi, X64Reg::Rcx);
-    cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+  if (library) {
+    // `void oskel_module_init(void)`: run the module body once. The chunk
+    // publishes the program state into the static block on its way out, so the
+    // block's global-base word doubles as the "already ran" flag: every export
+    // calls this first, and a C caller may call it itself to warm the library
+    // up (or to surface an error before the first real call).
+    const std::size_t initStart = cg.code().size();
+    CodeGen::Label ready = cg.newLabel();
+    cg.bind(moduleInit);
+    cg.push(X64Reg::Rbp);
+    cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    cg.leaRipData(X64Reg::R10, 0);
+    cg.movFromMem(X64Reg::R11, X64Reg::R10, 16);
+    cg.testReg(X64Reg::R11);
+    cg.jcc(Jcc::Ne, ready);
+    // A library has no command line: `args()` is empty rather than a stale
+    // argc/argv pair inherited from whoever linked the object.
+    cg.xorReg(X64Reg::Rdi, X64Reg::Rdi);
+    cg.xorReg(X64Reg::Rsi, X64Reg::Rsi);
+    cg.callLabel(chunkEntry);
+    cg.bind(ready);
+    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    cg.pop(X64Reg::Rbp);
+    cg.retInsn();
+    unwind.push_back({initStart, cg.code().size(), 0, 4, false, {}, {}});
+    cg.exportSymbol("oskel_module_init", initStart);
+  } else {
+    const std::size_t mainStart = cg.code().size();
+    cg.bind(mainEntry);
+    cg.push(X64Reg::Rbp);
+    cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    // `rdi`/`rsi` are still the `(argc, argv)` the process entry handed this
+    // function -- `_start` on Linux, the C runtime in the hosted mode -- and the
+    // chunk reads them to build `args()`. `push rbp`/`mov rbp, rsp` touch
+    // neither, so they reach the chunk intact. A Windows hosted `main` receives
+    // them in the Microsoft x64 registers instead, so they are moved to the
+    // lowering's own pair before the chunk sees them. On freestanding Windows
+    // and bare metal the entry passes nothing and `args` is not seeded there.
+    if (mode == LinkMode::Hosted && target.os == Os::Windows) {
+      cg.movReg(X64Reg::Rdi, X64Reg::Rcx);
+      cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+    }
+    cg.callLabel(chunkEntry);
+    cg.xorReg(X64Reg::Rax, X64Reg::Rax);
+    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    cg.pop(X64Reg::Rbp);
+    cg.retInsn();
+    // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
+    unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});
   }
-  cg.callLabel(chunkEntry);
-  cg.xorReg(X64Reg::Rax, X64Reg::Rax);
-  cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  cg.pop(X64Reg::Rbp);
-  cg.retInsn();
-  // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
-  unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});
 
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,
@@ -4042,9 +4178,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // already references (write/exit/init_arena).
   std::uint64_t startOffset = bareMetalEntry;
   if (mode == LinkMode::Hosted && target.os == Os::Windows) {
-    startOffset = emitWindowsHostedRuntime(cg, entry, mainEntry);
+    startOffset = emitWindowsHostedRuntime(cg, entry, mainEntry, !library);
   } else if (mode == LinkMode::Hosted) {
-    startOffset = emitHostedRuntime(cg, entry, mainEntry, target.os == Os::MacOs);
+    startOffset = emitHostedRuntime(cg, entry, mainEntry, target.os == Os::MacOs, !library);
   } else if (target.os == Os::Windows) {
     startOffset = emitWindowsRuntime(cg, entry, mainEntry);
   } else if (target.os == Os::Freestanding) {
@@ -4084,6 +4220,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.bind(entry.first);
     native_asm::emitAsmFunction(cg, *entry.second, target.abi);
   }
+  // A library's export symbols are bound by the bodies emitted above, so they
+  // are exported once every label is known. The module initializer was exported
+  // with its body.
+  for (const auto& [name, label] : libraryExports) {
+    cg.exportSymbol(name, cg.labelOffset(label));
+  }
   // String constants last: their bytes are addressed by `lea` from the code
   // above, and no path falls through into them.
   for (const Bytecode* child : protos) {
@@ -4105,5 +4247,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   result.externals = cg.externalRefs();
   result.exports = cg.exportedSymbols();
   result.functions = std::move(unwind);
+  // A library keeps its program state between C calls in a static block the
+  // object places in `.data`; every other build leaves the section out, so its
+  // image stays byte for byte what it was.
+  if (library) result.data.assign(static_cast<std::size_t>(kLibraryStateSize), 0);
   return result;
 }
