@@ -9,6 +9,28 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
+  `export fn` marks a function a C caller reaches, and
+  `oskel build --mode hosted --emit-object` turns the module into a library
+  object: one C entry point per export under the function's own name,
+  `oskel_module_init` (idempotent; every entry point runs it on the first call),
+  and no `main`. The program state -- the global table and the arena cursor and
+  end -- lives in a 48-byte block in `.data`, so a module-level `var` advances
+  across calls exactly as in the VM, and the argument window and return
+  conversion are the callback body, not a second implementation. The signature
+  surface is `int`, `double`, `bool`, `cstring` and `ptr` as a parameter, and
+  the first four as a return: a `ptr` return would hand the caller an arena
+  handle instead of its own address, and a `string`, an array, a map, a struct
+  or a class has no C representation this ABI defines, so the compiler rejects
+  it by name. A freestanding build still refuses an `export fn` with a dedicated
+  message and exit 65 -- that image has no host and no linker -- instead of
+  exporting the internal calling convention. `tests/hosted/export_fn_caller.c`
+  calls every class against the library `tests/export_fn_library.oskl` builds
+  (`oskel.build_library`, plus the macOS and Windows registrations), and the VM
+  runs the same fixture.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
