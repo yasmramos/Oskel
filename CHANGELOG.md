@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Per-item disabled rows in `std.ui`.** `List` and `Menu` gain
+  `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and
+  `isItemDisabled(index)`. A disabled row paints `disabledColor`, takes no
+  hover or selection background, and is skipped by clicks, the arrow keys,
+  Home/End/PageUp/PageDown and `selectFirst`/`selectLast`; a disabled `Menu`
+  row cannot be highlighted or activated. A whole widget disabled with
+  `withDisabled(true)` still makes every row inert.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity.
+
 - **Borrowed pointers for C writes (PHASE 14.3).** `std.mem` gains
   `Buffer.ptrAt(i)` and `Span.ptr()`, a bounds-checked `ptr` to storage the
   program already owns, so a C function such as `memset` writes a subrange in

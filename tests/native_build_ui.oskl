@@ -989,6 +989,68 @@ assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
 
+// A List can disable individual rows: they paint muted, take no hover or
+// selection background, and are skipped by clicks and keyboard navigation.
+var rowPickCount = 0;
+var lastRowPick = -1;
+fn onRowPick(index: int): void {
+  rowPickCount = rowPickCount + 1;
+  lastRowPick = index;
+}
+let rowList = ui.List(["Zero", "One", "Two", "Three"], 0, onRowPick)
+  .withDisabledItems([1, 2]);
+let rowListRoot = ui.Window("Disabled rows", 160, 120, rowList);
+ui.layout(rowListRoot, 160, 120);
+assertEq(rowList.isItemDisabled(0), false);
+assertEq(rowList.isItemDisabled(1), true);
+assertEq(rowList.isItemDisabled(2), true);
+assertEq(rowList.isItemDisabled(3), false);
+assertEq(rowList.select(1), false);
+assertEq(rowList.selected, 0);
+assertEq(rowList.select(2), false);
+assertEq(rowList.select(3), true);
+assertEq(rowList.selected, 3);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 3);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.adjust(-1), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.adjust(1), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.selectLast(), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, -1);
+assertEq(rowList.setHover(20, 20), true);
+assertEq(rowList.hoverIndex, 0);
+let rowCommands = ui.commands(rowList);
+assertEq(rowCommands[3].color, rowList.disabledColor);
+assertEq(rowCommands[4].color, rowList.disabledColor);
+assertEq(rowCommands[5].color, rowList.color);
+rowPickCount = 0;
+lastRowPick = -1;
+assert(ui.pointerDown(rowListRoot, 20, 44));
+assertEq(rowList.selected, 0);
+assertEq(ui.pointerUp(rowListRoot, 20, 44), false);
+assertEq(rowPickCount, 0);
+_ = rowList.withDisabledItem(1, false);
+assertEq(rowList.isItemDisabled(1), false);
+assertEq(rowList.select(1), true);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 1);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, 1);
+_ = rowList.withDisabledItem(1, true);
+assertEq(rowList.hoverIndex, -1);
+_ = rowList.withDisabledItems([0, 1, 2, 3]);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.selectFirst(), false);
+assertEq(rowList.selectLast(), false);
+
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
 let menuRoot = ui.Window("Menu", 160, 100, menu);
@@ -1072,6 +1134,59 @@ assertEq(styledMenu.select(0), true);
 assertEq(ui.commands(styledMenu)[0].color, 0xFF010101);
 assertEq(ui.commands(styledMenu)[1].color, 0xFF020202);
 assertEq(ui.commands(styledMenu)[2].color, 0xFF040404);
+
+// A Menu skips disabled rows for hover, keyboard movement and activation.
+var menuRowCount = 0;
+var lastMenuRow = -1;
+fn onMenuRow(index: int): void {
+  menuRowCount = menuRowCount + 1;
+  lastMenuRow = index;
+}
+let rowMenu = ui.Menu(["New", "Open", "Quit"], onMenuRow)
+  .withDisabledItem(1, true);
+let rowMenuRoot = ui.Window("Disabled menu rows", 160, 100, rowMenu);
+ui.layout(rowMenuRoot, 160, 100);
+assertEq(rowMenu.isItemDisabled(0), false);
+assertEq(rowMenu.isItemDisabled(1), true);
+assertEq(rowMenu.isItemDisabled(2), false);
+assertEq(type(ui.focusNext(rowMenuRoot)), "Menu");
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.hoverIndex, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 68));
+assertEq(rowMenu.selected, 2);
+assert(ui.pointerMove(rowMenuRoot, 20, 20));
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(menuRowCount, 0);
+assertEq(ui.activateFocused(rowMenuRoot), true);
+assertEq(menuRowCount, 1);
+assertEq(lastMenuRow, 2);
+assertEq(ui.adjustFocused(rowMenuRoot, -1), true);
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, 2);
+_ = rowMenu.withDisabledItem(2, true);
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.activate(), false);
+assert(ui.pointerDown(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(ui.pointerUp(rowMenuRoot, 20, 44), false);
+assertEq(menuRowCount, 1);
+_ = rowMenu.withDisabledItem(2, false);
+assertEq(rowMenu.select(2), true);
+assertEq(rowMenu.activate(), true);
+assertEq(menuRowCount, 2);
+assertEq(lastMenuRow, 2);
+_ = rowMenu.withDisabledItems([0, 1, 2]);
+assertEq(rowMenu.adjust(1), false);
+assertEq(rowMenu.selectFirst(), false);
+assertEq(rowMenu.selectLast(), false);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so
