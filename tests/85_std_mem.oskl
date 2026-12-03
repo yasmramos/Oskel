@@ -236,6 +236,93 @@ assertEq(fromBuffer.toString(), "buffer");
 fromBuffer.close();
 bufText.close();
 
+// --- floating point and cursors --------------------------------------------
+
+let fb = mem.Buffer(32);
+fb.setF32LE(0, 1.5);
+fb.setF32BE(4, -2.25);
+fb.setF64LE(8, 3.5);
+fb.setF64BE(16, -0.5);
+assertEq(fb.f32LE(0), 1.5);
+assertEq(fb.f32BE(4), -2.25);
+assertEq(fb.f64LE(8), 3.5);
+assertEq(fb.f64BE(16), -0.5);
+assertEq(fb.u32LE(0), 1069547520);
+assertEq(fb.u32BE(4), 3222274048);
+
+let reader = mem.Reader(fb);
+assertEq(reader.position(), 0);
+assertEq(reader.remaining(), 32);
+assertEq(reader.isAtEnd(), false);
+assertEq(reader.readF32LE(), 1.5);
+assertEq(reader.readF32BE(), -2.25);
+assertEq(reader.readF64LE(), 3.5);
+assertEq(reader.readF64BE(), -0.5);
+assertEq(reader.position(), 24);
+assertEq(reader.remaining(), 8);
+assertEq(reader.isAtEnd(), false);
+reader.skip(8);
+assertEq(reader.isAtEnd(), true);
+reader.seek(0);
+assertEq(reader.readU8(), 0);
+
+let writer = mem.Writer(fb);
+writer.seek(0);
+writer.writeU8(7);
+writer.writeU16LE(0x1234);
+writer.writeString("ok");
+assertEq(writer.position(), 5);
+assertEq(writer.remaining(), 27);
+assertEq(fb.u8(0), 7);
+assertEq(fb.u16LE(1), 0x1234);
+assertEq(fb.u8(3), 111);
+assertEq(fb.u8(4), 107);
+
+let cursor = mem.Reader(fb);
+assertEq(cursor.readU8(), 7);
+assertEq(cursor.readU16LE(), 0x1234);
+assertEq(cursor.readString(2), "ok");
+
+let spanReader = mem.Reader(fb.slice(0, 3));
+assertEq(spanReader.readU8(), 7);
+assertEq(spanReader.readU16LE(), 0x1234);
+
+let spanWriter = mem.Writer(fb.slice(0, 4));
+spanWriter.writeU32BE(0x01020304);
+assertEq(fb.u32BE(0), 0x01020304);
+
+let readPastEnd = pcall(() => mem.Reader(mem.Buffer(2)).readU32LE());
+assertEq(readPastEnd.ok, false);
+assertEq(readPastEnd.error.message,
+  "mem.Buffer: byte range 0..4 is outside a 2-byte buffer");
+
+let seekPastEnd = pcall(() => mem.Reader(fb).seek(33));
+assertEq(seekPastEnd.ok, false);
+assertEq(seekPastEnd.error.message,
+  "mem.Buffer: byte range 33..33 is outside a 32-byte buffer");
+
+let writePastEnd = pcall(() => mem.Writer(mem.Buffer(2)).writeU32LE(1));
+assertEq(writePastEnd.ok, false);
+assertEq(writePastEnd.error.message,
+  "mem.Buffer: byte range 0..4 is outside a 2-byte buffer");
+
+let badBytes = pcall(() => mem.Writer(fb).writeBytes([0, 256]));
+assertEq(badBytes.ok, false);
+assertEq(badBytes.error.message,
+  "mem.Writer: expected an array of bytes (integers in 0..255)");
+
+let badDoubleBits = pcall(() => doubleBits(1));
+assertEq(badDoubleBits.ok, false);
+assertEq(badDoubleBits.error.message,
+  "doubleBits() expects a float or double argument, got 'int'");
+
+let badBitsFloat = pcall(() => bitsFloat(1.5));
+assertEq(badBitsFloat.ok, false);
+assertEq(badBitsFloat.error.message,
+  "bitsFloat() expects an integer argument, got 'double'");
+
+fb.close();
+
 // --- zero size and close ----------------------------------------------------
 
 let zero = mem.Buffer(0);

@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Memory cursors and float accessors (PHASE 14.2).** `std.mem` now has
+  `Reader(view)` and `Writer(view)` cursors over any `Buffer` or `Span`, with
+  `position`, `remaining`, `isAtEnd`, `seek`, `skip`, the `read*`/`write*`
+  integer and float families, `readBytes`/`readString`/`readRemaining` and
+  `writeBytes`/`writeString`. `ByteView` also gains `f32LE`/`f32BE`/`f64LE`/
+  `f64BE` and their `set` forms. Four new builtins back them:
+  `doubleBits`/`bitsDouble` and `floatBits`/`bitsFloat`, lowered on the VM,
+  the x86-64 AOT backend and WebAssembly. A failed cursor operation checks the
+  range before it moves, so `position` stays unchanged.
+
 - **Thread synchronization primitives (PHASE 15.3).** `std.thread` now exports
   `Atomic` (`load`/`store`/`exchange`/`compareExchange`/`add`/`sub`/
   `increment`/`decrement`), `Condition` (`wait`/`signal`/`broadcast`), `RwLock`

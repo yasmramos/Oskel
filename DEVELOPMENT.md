@@ -3095,7 +3095,7 @@ Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF an
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
-Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
+Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
@@ -3267,11 +3267,12 @@ and `tests/asm_wasm_reject.cmake` pin the two engine rejections.
 `tests/asm_parse.oskl` and `tests/check/asm_*.oskl` cover the front end on
 every platform, including the ones where the x86-64 backend does not execute.
 
-### PHASE 14 — Safe memory (`std.mem`) 🔶 in progress
+### PHASE 14 — Safe memory (`std.mem`) ✅
 
 The FFI handle is intentionally opaque: `ptr`/`cstring` cross the C boundary but
 a program never dereferences one. PHASE 14 adds the ergonomic layer without a
-new runtime type, opcode or backend path.
+new runtime type or opcode; 14.2 adds four bit-cast builtins with their VM,
+AOT and WASM lowering.
 
 - **14.1 (done) — `Buffer`, `Span` and `CString`.** `std/mem.oskl` is pure
   Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
@@ -3291,9 +3292,21 @@ new runtime type, opcode or backend path.
   Tests: `tests/85_std_mem.oskl` (VM, including the error paths through
   `pcall`), `tests/native_build_mem.oskl` (the same happy-path surface on the
   AOT and WASM backends, compared byte for byte with the VM).
-- **14.2 (future)** — `Reader`/`Writer` cursors and `f32`/`f64` accessors (the
-  latter need `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble` builtins with
-  their AOT/WASM lowering).
+- **14.2 (done) — `Reader`/`Writer` cursors and `f32`/`f64` accessors.**
+  `ByteView` gains `f32LE`/`f32BE`/`f64LE`/`f64BE` and their `set` forms, backed
+  by four new builtins: `floatBits`/`bitsFloat` and `doubleBits`/`bitsDouble`.
+  A `Float` payload is a binary32 widened to binary64, so `floatBits` narrows
+  before reading and `bitsFloat` widens after writing; `doubleBits` and
+  `bitsDouble` move the binary64 pattern unchanged. The VM uses `memcpy` on the
+  host representation, the AOT backend uses `cvtsd2ss`/`cvtss2sd` around the
+  payload, and WASM uses `f32.demote_f64`/`f64.promote_f32` plus the two
+  reinterpret opcodes. `Reader(view)` and `Writer(view)` are cursors over any
+  `ByteView` with `position`, `remaining`, `isAtEnd`, `seek`, `skip`, the
+  `read*`/`write*` families, `readBytes`/`readString`/`readRemaining` and
+  `writeBytes`/`writeString`. The range check runs before the cursor moves, so
+  a failed read or write leaves `position` unchanged.
+  Tests: `tests/85_std_mem.oskl` (VM, including the cursor and type errors
+  through `pcall`) and `tests/native_build_mem.oskl` (AOT and WASM parity).
 - **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
   a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
 
