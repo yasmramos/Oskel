@@ -34,10 +34,6 @@ static void check(bool condition, const char* what) {
   }
 }
 
-static std::uint16_t read16(const std::vector<std::uint8_t>& b, std::size_t off) {
-  return static_cast<std::uint16_t>(b[off] | (b[off + 1] << 8));
-}
-
 static std::uint32_t readBig32(const std::vector<std::uint8_t>& b, std::size_t off) {
   return (static_cast<std::uint32_t>(b[off]) << 24) |
          (static_cast<std::uint32_t>(b[off + 1]) << 16) |
