@@ -20,6 +20,16 @@ may change between minor versions.
   from `TextField`; Return inserts a newline unless `withSubmit` installed
   `onSubmit`. `tests/native_build_ui.oskl` pins the VM/AOT parity.
 
+- **Horizontal menu bars in `std.ui`.** `MenuBar(labels, menus)` places
+  top-level menus in a bar attached with `Window.withMenuBar(bar)`. The bar
+  takes its `height` from the top of the window and the content is placed below
+  it; the open popup is painted after both the content and the overlay, so it
+  never disappears behind a sibling. A click opens or toggles a header, hovering
+  another header switches the open menu, Left/Right switch menus from the
+  keyboard, Up/Down move inside the open menu, Enter activates the active row
+  and selecting any item closes the bar. `tests/native_build_ui.oskl` pins the
+  VM/AOT parity.
+
 - **Collapsible inline submenus in `std.ui`.** `Menu` gains
   `withSubmenuExpanded(index, expanded)`, `withSubmenuCollapsed(index)`,
   `isSubmenuExpanded(index)` and `toggleSubmenu(index)`. Clicking a submenu
