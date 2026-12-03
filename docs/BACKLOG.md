@@ -65,10 +65,6 @@ a section is a closed item.
 
 ## 3. Compiler (`src/frontend/compiler.cpp`)
 
-2. **[P1]** `compileBlockBody` concentrates hoisting, slot pre-reservation,
-   visibility restore, nil-cell creation and three passes over `block.stmts`;
-   it is the place a capture bug will hurt. Split it.
-
 3. **[P1]** `predeclaredLetSlots_`/`predeclaredFnSlots_` key on the AST node
    pointer, an implicit "the AST never moves" coupling. Put the slot on the
    node.
@@ -1027,6 +1023,7 @@ git history. Item numbers are stable and never reused.
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
+- #2 — `compileBlockBody` split into `registerBlockMetadata`, `hoistBlockFunctions` and `compileBlockStatements`. (closed).
 - #1 — `checkAssignable` and `assignError` duplicate logic; a change in one can be missed in the other. (closed).
 - #5 — `compileImport` does not reject an alias that collides with a declared struct (an alias `Point` and a `struct Point` coexist; the winner is... (closed).
 - #6 — `compileTry`/`compileReturn` emit `emitDeferredBlocks(1)` before `RETURN`; the interaction of `try` inside a block with a `defer` was untested. (closed).

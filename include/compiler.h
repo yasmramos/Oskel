@@ -887,6 +887,12 @@ class Compiler {
 
   void compileStmt(const Stmt& stmt);
   void compileBlockBody(const BlockStmt& block);
+  // The three passes of `compileBlockBody`: register the block's compile-time
+  // declarations, reserve slots and compile hoisted functions, then compile
+  // the remaining statements in source order.
+  void registerBlockMetadata(const BlockStmt& block);
+  void hoistBlockFunctions(const BlockStmt& block);
+  void compileBlockStatements(const BlockStmt& block);
   void compileScopedBlock(const Stmt& stmt);
   void compileLet(const LetStmt& stmt);
   void compileFnDecl(const FnDeclStmt& fn, int line, int col);

@@ -2625,6 +2625,12 @@ Bytecode compileProgram(const StmtPtr& program) { return Compiler{}.compile(prog
 // ----------------------------------------------------------------- statements
 
 void Compiler::compileBlockBody(const BlockStmt& block) {
+  registerBlockMetadata(block);
+  hoistBlockFunctions(block);
+  compileBlockStatements(block);
+}
+
+void Compiler::registerBlockMetadata(const BlockStmt& block) {
   // A `struct` is compile-time metadata, so register the whole block's shapes
   // before compiling anything: a hoisted function that builds a literal must
   // already see them.
@@ -2640,6 +2646,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
   // recorded (PHASE 7f.2). Imports are top-level only, so a nested block has
   // none and the call is a no-op.
   registerImportBindings(block);
+}
+
+void Compiler::hoistBlockFunctions(const BlockStmt& block) {
   // Function declarations are hoisted within their block, so a call can appear
   // before the declaration and mutually recursive local functions can resolve
   // each other. Block-local `let`/`var` declarations also need their slots
@@ -2777,6 +2786,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
       }
     }
   }
+}
+
+void Compiler::compileBlockStatements(const BlockStmt& block) {
   for (const auto& child : block.stmts) {
     if (!child) continue;
     if (std::holds_alternative<FnDeclStmt>(child->node)) continue;
