@@ -676,7 +676,16 @@ a section is a closed item.
     fixture into a hosted parity run with a helper that reads both the struct and
     the tail.
 
-46. **[P1] (decision changed) The dynamic-FFI builtins are VM-only today, and
+46. **[P1] (increment 1 landed) The dynamic-FFI builtins are no longer
+    VM-only.** `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on
+    Linux, macOS x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin` in
+    `src/frontend/native/runtime.cpp`, seeded by `lower.cpp` under
+    `extras.dynamicLoader`); `tests/native_build_dyn_ffi_loader.oskl` is the
+    VM/AOT parity fixture. Only `cfn` keeps the dedicated refusal, on every
+    target — increment 2 (a thunk per literal signature) is still open.
+    The original reasoning follows.
+
+    The dynamic-FFI builtins were VM-only, and
     that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
     §20 item 10) ask the host for a loader at run time, and a freestanding image
     has none — its C symbols are link-time relocations, which is what an
@@ -714,7 +723,9 @@ a section is a closed item.
     immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
     sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
-    `in al, dx`, `out dx, al`, `cpuid` and `rdtsc`. The sub-register surface
+    `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
+    `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family (PHASE
+    16.1). The sub-register surface
     covers the 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte
     (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) names; a 32-bit write
     zero-extends into the 64-bit register, a 16/8-bit write leaves the upper
@@ -724,26 +735,32 @@ a section is a closed item.
       turn them into the low-byte REX forms, so they are rejected by name.
     - The SSE/XMM registers and the other operand widths (for example an
       explicit size on a memory-immediate form).
-    - Labels, branches, loops, `call` to a symbol and the `ret`/`leave`
-      epilogue. A body is straight-line and the compiler emits the epilogue.
+    - An internal `call` to a label and its `ret`: a body is entered and left
+      through the compiler's prologue and epilogue, so `ret`/`leave` is still
+      rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
+      loop no longer needs them.
     - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
       symbol operand (`call printf`); only `[base+disp]` is parsed.
     - A floating-point or struct parameter/return, a callback parameter and a
       C variadic. The compiler rejects them because the body's ABI is the
       scalar GPR path; supporting them needs an XMM/stack-argument prologue.
     - The VM seeds a trap (exit 70) and WebAssembly rejects a used declaration
-      (exit 65). A body is x86-64 machine code, so neither can execute it; the
-      VM could only grow an interpreter for the same instruction list, which is
-      not planned.
-    - The `.oskc` format is version 5; an older image is rejected rather
-      than decoded with a missing section. There is no compatibility reader for
-      older images (the format is still pre-1.0).
+      (exit 65). A body is x86-64 machine code, so the VM can only grow an
+      interpreter for the same instruction list; that interpreter, with a
+      virtual port space for `in`/`out`, is PHASE 16.5, and until it lands the
+      "one file, three modes" story holds for two.
+    - The `.oskc` format is version 7 (version 7 added the asm label
+      definitions and the label operand kind); an older image is rejected
+      rather than decoded with a missing section. There is no compatibility
+      reader for older images (the format is still pre-1.0).
     Each unsupported shape fails with the instruction's source position and
     exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
+    `tests/native_build_asm_branches.oskl`,
     `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
     `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
-    `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
-    `tests/check/asm_*.oskl` pin the slice.
+    `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
+    `tests/asm_label_as_data.oskl`, `tests/asm_vm_trap.cmake`,
+    `tests/asm_wasm_reject.cmake` and `tests/check/asm_*.oskl` pin the slice.
 
 27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
     handle, and the original pointer is lost. There is no way to release an
@@ -934,7 +951,8 @@ a section is a closed item.
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
    mouse click/drag selection and Ctrl+A/C/X/V clipboard editing, window-resize
-   handling, a clipped vertical `Scroll` with a draggable scrollbar, an `Image`
+   handling, a clipped `Scroll` with vertical and opt-in horizontal scrolling
+   and draggable scrollbars, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the

@@ -63,7 +63,8 @@ on the same widget runs a button's
 outside the widget cancels the click, except that a text-field drag keeps
 extending the selection after the pointer leaves the field. A press on a
 `TextField` places its caret. The mouse wheel scrolls the deepest `Scroll`
-under the pointer by whole `step`s.
+under the pointer by whole `step`s; a horizontal wheel delta moves it sideways
+when the Scroll has `withHorizontal(true)`.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -118,6 +119,7 @@ a headless test can drive the same state:
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
+| `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
 
 `std.internal.sdl`, `std.internal.skia`, `std.internal.skia_ui` and
 `std.internal.skia_window` are implementation details. They are importable, but
@@ -143,7 +145,7 @@ they are not part of the public API and are not documented for users.
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; put it inside a `Scroll` when the rows overflow |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
-| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides it. PageUp/PageDown page it while a descendant has focus |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
 
@@ -231,9 +233,10 @@ hovered row background and one text command per row, a text field emits its
 background, text or placeholder, caret and focus ring, and containers emit their
 children. A focused button, checkbox, slider, list or text field appends one
 `focus` command, which the Skia backend draws as four border rectangles. A
-`Scroll` wraps its child in one `clip`/`clipEnd` pair. When the content
-overflows it also emits the scrollbar track and thumb as two `rect` commands
-inside that pair, after the child so the bar paints on top. A renderer must
+`Scroll` wraps its child in one `clip`/`clipEnd` pair. When an axis
+overflows it also emits that axis's scrollbar track and thumb as two `rect`
+commands inside that pair, after the child so the bars paint on top; the
+vertical bar comes before the horizontal one. A renderer must
 save the clip state at `clip` and restore it at `clipEnd`; commands between
 them, including nested clips, stay inside the rectangle.
 
@@ -283,10 +286,11 @@ build.
   redraw. `Image` loads from a file path, scales into its box and silently draws
   nothing when the renderer cannot decode the file; `withFit("contain")` and
   `withFit("cover")` preserve the source ratio once the renderer knows the
-  decoded dimensions. `Scroll` has a vertical scrollbar only; a horizontal
-  scroller is still missing. PageUp/PageDown page the enclosing `Scroll` when a
-  descendant has focus, while a focused `List` or `Menu` pages its own selection
-  first.
+  decoded dimensions. `Scroll` scrolls vertically by default and horizontally
+  only with `withHorizontal(true)`; both axes can overflow at once, and
+  `withScrollbar(false)` hides both bars. PageUp/PageDown page the enclosing
+  `Scroll` vertically when a descendant has focus, while a focused `List` or
+  `Menu` pages its own selection first.
   `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
@@ -336,7 +340,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |

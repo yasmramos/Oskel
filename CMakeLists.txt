@@ -2718,20 +2718,23 @@ if(BUILD_TESTING)
     # hosted mode too -- and the message names the builtin the program read, so
     # a typo and a missing feature stay distinguishable. The second fixture
     # binds through `cfn` alone, so the two names are covered separately.
-    foreach(dyn_mode "" "hosted")
+    foreach(dyn_mode "")
       set(mode_suffix "")
       set(mode_args "")
       if(NOT dyn_mode STREQUAL "")
         set(mode_suffix "_${dyn_mode}")
         set(mode_args "-DOSKEL_BUILD_MODE=${dyn_mode}")
       endif()
+      # A hosted image seeds `dlopen`/`dlsym`, so only a freestanding target
+      # rejects the loader; the `cfn` fixture below covers the hosted half.
+      set(dyn_expected "dlopen\\(\\) needs a host dynamic loader")
       add_test(NAME "oskel.build_dyn_ffi${mode_suffix}_error"
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi${mode_suffix}_error"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi.oskl"
           ${mode_args}
-          "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+          "-DEXPECTED_MESSAGE=${dyn_expected}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     endforeach()
     add_test(NAME oskel.build_dyn_ffi_wasm_error
@@ -2742,12 +2745,21 @@ if(BUILD_TESTING)
         "-DOSKEL_TARGET=wasm32-freestanding-wasm"
         "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # The happy path of the loader: a hosted image opens the running process
+    # and resolves a symbol, and the answers must match the VM's.
+    add_test(NAME oskel.build_hosted_dyn_ffi_loader
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_dyn_ffi_loader"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_loader.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+
     add_test(NAME oskel.build_dyn_ffi_cfn_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi_cfn_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_cfn.oskl"
-        "-DEXPECTED_MESSAGE=cfn\\(\\) needs a host dynamic loader"
+        "-DEXPECTED_MESSAGE=cfn\\(\\) binds an address to a C prototype"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     # `std.ffi` is the named layer over those three builtins, so it inherits
@@ -2758,9 +2770,13 @@ if(BUILD_TESTING)
     foreach(std_ffi_mode "" "hosted")
       set(std_ffi_suffix "")
       set(std_ffi_args "")
+      set(std_ffi_expected "dlopen\\(\\) needs a host dynamic loader")
       if(NOT std_ffi_mode STREQUAL "")
         set(std_ffi_suffix "_${std_ffi_mode}")
         set(std_ffi_args "-DOSKEL_BUILD_MODE=${std_ffi_mode}")
+        # A hosted image seeds `dlopen`/`dlsym`; the module's `cfn` capture is
+        # what it rejects there.
+        set(std_ffi_expected "cfn\\(\\) binds an address to a C prototype")
       endif()
       add_test(NAME "oskel.build_std_ffi${std_ffi_suffix}_error"
         COMMAND ${CMAKE_COMMAND}
@@ -2768,7 +2784,7 @@ if(BUILD_TESTING)
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
           ${std_ffi_args}
-          "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+          "-DEXPECTED_MESSAGE=${std_ffi_expected}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     endforeach()
     add_test(NAME oskel.build_std_ffi_wasm_error
@@ -3140,6 +3156,56 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_base32.oskl"
         "-DEXPECTED_MESSAGE=a memory operand's base must be a 64-bit register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    # Labels and branches (PHASE 16.1). The fixture uses no syscall, so it runs
+    # wherever a freestanding x86-64 image can run: Linux and Windows. The macOS
+    # runners are arm64 and cannot execute it, and the three rejection fixtures
+    # are build-only, so they are registered everywhere.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+      add_test(NAME oskel.build_asm_branches
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_branches"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_branches.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_branches_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+
+      # The same fixture through `.oskc`: a label definition and a label operand
+      # must survive the image, or a branch would build from source and break
+      # from the image.
+      add_test(NAME oskel.build_asm_branches_oskc
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_branches_oskc"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_branches.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_branches_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_oskc_roundtrip.cmake")
+    endif()
+
+    add_test(NAME oskel.build_asm_label_unknown
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_unknown"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_unknown.oskl"
+        "-DEXPECTED_MESSAGE=unknown label '@missing'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_label_duplicate
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_duplicate"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_duplicate.oskl"
+        "-DEXPECTED_MESSAGE=duplicate label '@again'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_label_as_data
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_label_as_data"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_as_data.oskl"
+        "-DEXPECTED_MESSAGE=a label is only the target of a jump"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
 # A builtin is a global, so a declaration with a builtin's name replaces it
@@ -4026,9 +4092,15 @@ if(BUILD_TESTING)
     # `asm_parse` and `asm_privileged`
     # stay in the glob: they only declare asm functions and never call one, so
     # the VM runs them and covers the parser on every platform.
+    # `native_build_asm_branches` calls one too, and the three
+    # `asm_label_*` fixtures are rejections. Every label case is therefore
+    # driven by its own runner.
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
-       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32")
+       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "native_build_asm_branches"
+       OR name STREQUAL "asm_label_unknown" OR name STREQUAL "asm_label_duplicate"
+       OR name STREQUAL "asm_label_as_data")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library

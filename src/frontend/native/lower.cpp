@@ -3471,15 +3471,28 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
                           "does not have");
     }
   }
-  // Dynamic FFI (BACKLOG §20 item 10) needs a host loader at run time, and a
-  // native image has none: its C symbols are link-time relocations resolved by
-  // the linker, which is exactly what an `extern "C"` declaration produces. The
-  // three names are rejected on every target, hosted included, so the failure
-  // points at the missing feature instead of the generic "read but never
-  // assigned" a typo produces.
-  for (const char* name : {"dlopen", "dlsym", "cfn"}) {
-    if (!unassignedRead(name)) continue;
-    throw LoweringError(dynamicFfiRefusal(name));
+  // Dynamic FFI (BACKLOG §6 item 46). A **hosted** image has a loader, so
+  // `dlopen`/`dlsym` are seeded there and reach the host's C library. A
+  // freestanding image has none -- its C symbols are link-time relocations,
+  // which is what an `extern "C"` declaration produces -- so the two names are
+  // rejected with a message that points at the missing feature instead of the
+  // generic "read but never assigned" a typo produces. `cfn` needs a call thunk
+  // the backend can only emit for a signature known at compile time, so it
+  // stays rejected on every target.
+  if (mode == LinkMode::Hosted) {
+    builtins.emplace("dlopen", rt.dlopenBuiltin);
+    builtins.emplace("dlsym", rt.dlsymBuiltin);
+  } else {
+    for (const char* name : {"dlopen", "dlsym"}) {
+      if (!unassignedRead(name)) continue;
+      throw LoweringError(dynamicFfiRefusal(name));
+    }
+  }
+  if (unassignedRead("cfn")) {
+    throw LoweringError(
+        "lowering: cfn() binds an address to a C prototype at run time; a native build needs "
+        "the prototype at link time, so declare the function in an 'extern \"C\"' block "
+        "instead (BACKLOG §6 item 46)");
   }
 
   // The scalar `extern "C"` surface, hosted only (PHASE 7f.5): each symbol gets
@@ -4025,6 +4038,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     startOffset = emitFreestandingRuntime(cg, entry, mainEntry);
   }
   AotRuntimeExtras extras;
+  // The loader bodies are emitted only when the program reads one of the two
+  // names, so a program that does not keeps its byte-for-byte image.
+  extras.dynamicLoader =
+      mode == LinkMode::Hosted && (unassignedRead("dlopen") || unassignedRead("dlsym"));
   extras.clockOriginSlot = clockOriginSlot;
   extras.argsSlot = argsSlot;
   extras.hasArgv = hasArgv;
@@ -4050,7 +4067,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // forward references from the thunks and are patched by `finalize`.
   for (const auto& entry : asmBodies) {
     cg.bind(entry.first);
-    native_asm::emitAsmFunction(cg, *entry.second);
+    native_asm::emitAsmFunction(cg, *entry.second, target.abi);
   }
   // String constants last: their bytes are addressed by `lea` from the code
   // above, and no path falls through into them.

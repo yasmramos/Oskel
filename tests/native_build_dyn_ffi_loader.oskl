@@ -1,0 +1,17 @@
+// `dlopen`/`dlsym` in a hosted native image (BACKLOG §6 item 46): the loader
+// asks the host, so the binary must answer exactly what the VM answers. The
+// symbols are ones every hosted engine exports (`strlen`, `abs`), and the
+// handle is the running process, so no library name is platform-specific.
+
+let lib = dlopen(nil);
+print(type(lib));
+print(ptrToInt(lib) != 0);
+
+let p = dlsym(lib, "strlen");
+print(type(p));
+print(ptrToInt(p) != 0);
+
+let missing = pcall(() => dlsym(lib, "oskel_no_such_symbol"));
+print(missing.ok);
+
+print(dlsym(dlopen(nil), "abs") != nil);

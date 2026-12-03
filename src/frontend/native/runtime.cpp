@@ -19739,6 +19739,235 @@ void emitThreadRuntime(
                       msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
                       msgChannelIsClosed, channelTableSlot, msgUnsupported);
 }
+// Appends the failing path/name to the message builder and raises it. `pathSlot`
+// holds the `AotString*` when the argument was a `string` (0 otherwise), and
+// `cstrSlot` always holds the NUL-terminated C string. The prefix is the VM's
+// (`dlopen() cannot open '`), so the text a `pcall` sees starts identically.
+void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot, std::int32_t cstrSlot,
+                    std::int32_t builderSlot, const DataBlob& prefix) {
+  CodeGen::Label appendCStr = cg.newLabel();
+  CodeGen::Label doAppend = cg.newLabel();
+  CodeGen::Label scan = cg.newLabel();
+  CodeGen::Label scanned = cg.newLabel();
+
+  cg.callLabel(gMsgText.sbNew);
+  cg.movToMem(base, builderSlot, Rax);
+  emitAppendBlob(cg, gMsgText.sbAppend, builderSlot, prefix);
+  cg.movFromMem(Rax, base, pathSlot);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, appendCStr);
+  cg.movFromMem(Rdx, Rax, 0);  // the byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.jmp(doAppend);
+  cg.bind(appendCStr);
+  cg.movFromMem(Rsi, base, cstrSlot);
+  cg.movReg(R10, Rsi);
+  cg.xorReg(Rdx, Rdx);
+  cg.bind(scan);
+  cg.movzxFromMem(R11, R10, 0);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, scanned);
+  cg.addImm32(Rdx, 1);
+  cg.addImm32(R10, 1);
+  cg.jmp(scan);
+  cg.bind(scanned);
+  cg.bind(doAppend);
+  cg.movFromMem(Rdi, base, builderSlot);
+  cg.callLabel(gMsgText.sbAppend);
+  emitAppendBlob(cg, gMsgText.sbAppend, builderSlot, *gMsgText.quoteClose);
+  cg.movFromMem(Rax, base, builderSlot);
+  cg.movFromMem(Rdi, Rax, kSbDataOffset);
+  cg.movFromMem(Rsi, Rax, kSbLengthOffset);
+  cg.callLabel(gMsgText.failDynamic);
+  cg.ud2();
+}
+
+// `AotValue oskel_builtin_dlopen(AotValue* args, long argc, AotClosure* self)`:
+// open a shared library. Hosted only -- a freestanding image has no loader and
+// the lowerer rejects the name there. `nil` (or no argument) is the running
+// process, exactly like C's `dlopen(NULL)`.
+void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
+                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
+                       const DataBlob& msgType, const DataBlob& msgOpen, bool win64) {
+  constexpr std::int32_t kPath = -24;
+  constexpr std::int32_t kCStr = -32;
+  constexpr std::int32_t kBuilder = -40;
+
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label nilPath = cg.newLabel();
+  CodeGen::Label strPath = cg.newLabel();
+  CodeGen::Label ptrPath = cg.newLabel();
+  CodeGen::Label havePath = cg.newLabel();
+  CodeGen::Label openFail = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 48);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, nilPath);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(argcOk);
+  cg.movFromMem(Rbx, Rdi, 0);
+  cg.movFromMem(R12, Rdi, 8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagNil));
+  cg.jcc(Jcc::Eq, nilPath);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, strPath);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, ptrPath);
+  emitTypeTailFail(cg, msgType, Rbx, R12);
+  cg.ud2();
+
+  cg.bind(strPath);
+  cg.movToMem(Rbp, kPath, R12);
+  cg.movFromMem(Rsi, R12, 0);
+  cg.movReg(Rdi, Rsi);
+  cg.addImm32(Rdi, 1);
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, fail);
+  cg.movReg(Rbx, Rax);
+  cg.movReg(Rdi, Rax);
+  cg.movReg(Rsi, R12);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rcx, R12, 0);
+  cg.cld();
+  cg.repMovsb();
+  cg.movImmByteToMem(Rdi, 0, 0);
+  cg.movToMem(Rbp, kCStr, Rbx);
+  cg.jmp(havePath);
+
+  cg.bind(ptrPath);
+  cg.movFromMem(Rax, R12, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindCString));
+  cg.jcc(Jcc::Ne, strPath);
+  cg.movImmToMem(Rbp, kPath, 0);
+  cg.movFromMem(Rax, R12, kPtrDataOffset);
+  cg.movToMem(Rbp, kCStr, Rax);
+  cg.jmp(havePath);
+
+  cg.bind(nilPath);
+  cg.movImmToMem(Rbp, kPath, 0);
+  cg.movImmToMem(Rbp, kCStr, 0);
+
+  cg.bind(havePath);
+  cg.movFromMem(Rdi, Rbp, kCStr);
+  if (win64) {
+    cg.callExternal("LoadLibraryA");
+  } else {
+    cg.movImm(Rsi, 2);  // RTLD_NOW
+    cg.callExternal("dlopen");
+  }
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, openFail);
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(voidPtrBox);
+  cg.jmp(done);
+
+  cg.bind(openFail);
+  emitLoaderFail(cg, Rbp, kPath, kCStr, kBuilder, msgOpen);
+
+  cg.bind(done);
+  cg.addImm32(Rsp, 48);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `AotValue oskel_builtin_dlsym(AotValue* args, long argc, AotClosure* self)`:
+// resolve a symbol in a library the program opened.
+void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
+                      CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
+                      const DataBlob& msgHandleType, const DataBlob& msgNameType,
+                      const DataBlob& msgResolve, bool win64) {
+  constexpr std::int32_t kLib = -24;
+  constexpr std::int32_t kName = -32;
+  constexpr std::int32_t kCStr = -40;
+  constexpr std::int32_t kBuilder = -48;
+
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label strName = cg.newLabel();
+  CodeGen::Label ptrName = cg.newLabel();
+  CodeGen::Label haveName = cg.newLabel();
+  CodeGen::Label resolveFail = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 64);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(argcOk);
+  cg.movFromMem(Rbx, Rdi, 0);
+  cg.movFromMem(R12, Rdi, 8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, strName);
+  emitTypeTailFail(cg, msgHandleType, Rbx, R12);
+  cg.ud2();
+
+  cg.bind(strName);
+  cg.movFromMem(Rax, R12, kPtrDataOffset);
+  cg.movToMem(Rbp, kLib, Rax);
+  cg.movFromMem(Rbx, Rdi, -16);
+  cg.movFromMem(R12, Rdi, -8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, ptrName);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, haveName);
+  emitTypeTailFail(cg, msgNameType, Rbx, R12);
+  cg.ud2();
+
+  cg.bind(ptrName);
+  cg.movToMem(Rbp, kName, R12);
+  cg.movFromMem(Rsi, R12, 0);
+  cg.movReg(Rdi, Rsi);
+  cg.addImm32(Rdi, 1);
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, fail);
+  cg.movReg(Rbx, Rax);
+  cg.movReg(Rdi, Rax);
+  cg.movReg(Rsi, R12);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rcx, R12, 0);
+  cg.cld();
+  cg.repMovsb();
+  cg.movImmByteToMem(Rdi, 0, 0);
+  cg.movToMem(Rbp, kCStr, Rbx);
+  cg.jmp(haveName);
+
+  cg.bind(haveName);
+  cg.movFromMem(Rdi, Rbp, kLib);
+  cg.movFromMem(Rsi, Rbp, kCStr);
+  if (win64) {
+    cg.callExternal("GetProcAddress");
+  } else {
+    cg.callExternal("dlsym");
+  }
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, resolveFail);
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(voidPtrBox);
+  cg.jmp(done);
+
+  cg.bind(resolveFail);
+  emitLoaderFail(cg, Rbp, kName, kCStr, kBuilder, msgResolve);
+
+  cg.bind(done);
+  cg.addImm32(Rsp, 64);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
 
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
                     const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
@@ -20839,6 +21068,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       extras.callbackStateSlot, extras.abi);
     }
   }
+  // `dlopen`/`dlsym` return a `void*` boxed by the same helper the extern
+  // thunks use. That block only runs for a program with an `extern "C"`
+  // declaration, so the loader emits its own copy of the box here.
+  if (extras.dynamicLoader) emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
   emitPrintStrEsc(cg, printStrEsc, entry.write, textQuote, textEscQuote,
                   textEscBackslash, textEscNL, textEscTab, textEscCR, textHexPrefix);
   // The string builder and the recursive repr are shared by `print` and `$str`:
@@ -20969,6 +21202,23 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitCErrnoBuiltin(cg, handles.cErrnoBuiltin, accessor, win64, msgCErrnoArgc);
     emitCSetErrnoBuiltin(cg, handles.cSetErrnoBuiltin, accessor, win64, msgCSetErrnoArgc,
                          msgCSetErrnoType);
+  }
+  // The dynamic loader (BACKLOG §6 item 46): a hosted image asks the host for
+  // a library. The two bodies are emitted only there, because a freestanding
+  // image has no loader -- the lowerer rejects the names instead.
+  if (extras.dynamicLoader) {
+    const DataBlob msgDlopenArgc = addText("dlopen() expects between 0 and 1 arguments");
+    const DataBlob msgDlopenType = addText("dlopen() expects a string library path");
+    const DataBlob msgDlopenOpen = addText("dlopen() cannot open '");
+    const DataBlob msgDlsymArgc = addText("dlsym() expects 2 arguments");
+    const DataBlob msgDlsymHandleType = addText("dlsym() expects a pointer handle");
+    const DataBlob msgDlsymNameType = addText("dlsym() expects a string symbol");
+    const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
+    const bool winAbi = extras.abi == Abi::Win64;
+    emitDlopenBuiltin(cg, handles.dlopenBuiltin, handles.alloc, voidPtrBox, fail, msgDlopenArgc,
+                      msgDlopenType, msgDlopenOpen, winAbi);
+    emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
+                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.

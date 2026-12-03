@@ -18,7 +18,7 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1) | ✅ `Buffer`/`Span`/`CString` over the opaque pointer handle | ✅ pure Oskel over the pointer builtins; WebAssembly too |
-| Dynamic FFI (`std.ffi`, BACKLOG §20 item 10) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ❌ development engine only: a native image has no loader and gets the dedicated refusal (exit 65); WebAssembly too |
+| Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
@@ -2520,19 +2520,52 @@ target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
 Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
 prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slices are straight-line and general-purpose-register only. They
-support `mov` (register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/
-`xor`/`cmp` (register or immediate), `shl`/`shr` (imm8 or `cl`), `lea`
-(64/32/16-bit destination), `push`/`pop` (64-bit or 16-bit register),
-`syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
-`out dx, al`, `cpuid` and `rdtsc`. A 32-bit write zero-extends into the 64-bit
-register; a 16-bit or 8-bit write leaves the upper bits alone. The operands of
-one instruction must have the same width. The high-byte registers (`ah`, `ch`,
-`dh`, `bh`), an indexed memory operand (`[rax+rbx*8]`), a label or a branch is
-a compile error with the instruction's source position, not a mis-encoded
-instruction. A floating-point, struct or callback parameter/return and a C
-variadic are rejected at compile time, because the body's ABI is the scalar
-integer path; a `ptr` or `cstring` parameter travels as the raw address.
+The first slices are general-purpose-register only. They support `mov`
+(register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
+(register or immediate), `shl`/`shr` (imm8 or `cl`), `lea` (64/32/16-bit
+destination), `push`/`pop` (64-bit or 16-bit register), `syscall`, `nop`, `hlt`,
+`cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`, `out dx, al`, `cpuid`,
+`rdtsc` and `test` (`test al, imm8`, `test r64, imm`, `test r64, r64`) — the
+flag-only bit probe a poll loop needs, since `and al, 0x20` would destroy the
+byte it examines. A 32-bit write zero-extends into the 64-bit register; a 16-bit or
+8-bit write leaves the upper bits alone. The operands of one instruction must
+have the same width. The high-byte registers (`ah`, `ch`, `dh`, `bh`) and an
+indexed memory operand (`[rax+rbx*8]`) are a compile error with the
+instruction's source position, not a mis-encoded instruction. A floating-point,
+struct or callback parameter/return and a C variadic are rejected at compile
+time, because the body's ABI is the scalar integer path; a `ptr` or `cstring`
+parameter travels as the raw address.
+
+A body may define branch targets and jump to them (PHASE 16.1). `@name:`
+defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
+or a conditional tail is written in the body itself:
+
+```oskel
+asm fn waitReady(): void {
+    mov dx, 0x3FD;
+@poll:
+    in al, dx;
+    test al, 0x20;
+    jz @poll;
+}
+```
+
+A body names its arguments with the System V registers on both targets: a
+Microsoft x64 build copies `rcx`/`rdx`/`r8`/`r9` into `rdi`/`rsi`/`rdx`/`rcx`
+before the body runs, so one body is correct on Linux and Windows. A fifth
+argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
+x64, where the 32-byte shadow space separates them from the return address.
+
+The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
+`jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
+`jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the
+first instruction is emitted, so a forward jump resolves. A jump to a name the
+body never defines (`unknown label '@x'`), a second definition of the same name
+(`duplicate label '@x'`) and a label used as a data operand (`a label is only
+the target of a jump`) are compile errors with the instruction's source
+position, not a silently wrong relative offset. An unused label emits nothing.
+A `call`/`ret` pair inside a body is still out of scope: the compiler emits the
+epilogue, so a body must not `ret` (BACKLOG §6).
 
 The body is assembled for the x86-64 target only. `oskel build` (either link
 mode) emits it and calls it through the ordinary scalar thunk; the VM binds a
@@ -3364,10 +3397,14 @@ naming the library or the symbol — a missing library, a missing symbol, a
 malformed signature, a null address — which `pcall` can recover from.
 
 Three limits are deliberate. A library is never unloaded: a bound function keeps
-the code mapped for the life of the process, and there is no `dlclose`. Dynamic
-FFI is a development-engine feature: `oskel build` rejects `dlopen`, `dlsym` and
-`cfn` on every target with a message pointing at `extern "C"`, because a native
-image has no loader — its C symbols are resolved by the linker. And on Windows
+the code mapped for the life of the process, and there is no `dlclose`. A native
+image resolves its C symbols at link time, so a **hosted** image asks the host
+for the loader: `dlopen` and `dlsym` are seeded there (Linux, macOS x86-64 and
+Windows), and `dlopen(nil)`/`dlsym` behave exactly as they do in the VM. A
+freestanding image and WebAssembly reject the two names with a message pointing
+at `extern "C"`. `cfn` is rejected everywhere, because the call thunk needs the
+prototype at compile time — declare the function in an `extern "C"` block
+instead (BACKLOG §6 item 46). And on Windows
 only an *exported* symbol of a loaded module can be found: `dlopen(nil)` walks
 the process image, `kernel32.dll`, the CRT and every loaded module, so a
 function the host's CRT keeps internal — anything in a statically linked image,
@@ -5214,13 +5251,13 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
   focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a vertical action `Menu`, a clipped vertical `Scroll` and
-  an `Image` widget, all
+  a selectable `List`, a vertical action `Menu`, a clipped `Scroll` with
+  vertical and opt-in horizontal scrolling and an `Image` widget, all
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
-  resize. Multi-line fields, horizontal scrolling and animation remain
+  resize. Multi-line fields and animation remain
   post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.

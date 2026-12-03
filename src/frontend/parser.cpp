@@ -1567,6 +1567,18 @@ StmtPtr Parser::parseAsmDecl() {
 }
 
 AsmInstruction Parser::parseAsmInstruction() {
+  // `@name:` defines a branch target (PHASE 16.1). The assembler collects every
+  // label before it emits the body, so a jump may name one that appears later.
+  if (check(Tok::At)) {
+    const Token& at = advance();
+    const Token& name = consume(Tok::Ident, "expected a label name after '@'");
+    consume(Tok::Colon, "expected ':' after the label name");
+    AsmInstruction definition;
+    definition.label = name.lexeme;
+    definition.line = at.line;
+    definition.col = at.col;
+    return definition;
+  }
   // A mnemonic is a word, not necessarily an identifier token: `in` and `int`
   // are keywords of the language, and an assembly body must still be able to
   // spell them. Anything that is not a word (punctuation, a literal) is
@@ -1590,6 +1602,12 @@ AsmInstruction Parser::parseAsmInstruction() {
 
 AsmOperand Parser::parseAsmOperand() {
   AsmOperand operand;
+  if (match(Tok::At)) {
+    const Token& name = consume(Tok::Ident, "expected a label name after '@'");
+    operand.kind = AsmOperand::Kind::Label;
+    operand.name = name.lexeme;
+    return operand;
+  }
   if (match(Tok::LBracket)) {
     operand.kind = AsmOperand::Kind::Memory;
     const Token& base = consume(Tok::Ident, "expected a base register in a memory operand");

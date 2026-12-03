@@ -8,9 +8,11 @@
 #                                 looks for, so `import std.math` resolves from
 #                                 the unpacked archive. Linux x64, Windows x64,
 #                                 macOS arm64 and macOS x64.
-#   2. oskel-windows-x64-setup   - an Inno Setup installer that puts the engine
-#                                 in `Program Files`, adds it to the system
-#                                 PATH and optionally associates `.oskl` files.
+#   2. oskel-windows-x64-setup   - an Inno Setup installer that installs under
+#                                 Program Files by default (or Local AppData
+#                                 for a per-user install), adds the chosen PATH,
+#                                 optionally associates `.oskl` files and can
+#                                 add a desktop shortcut.
 #   3. oskel-linux-packages      - `.deb` and `.rpm` packages that install into
 #                                 `/usr`, so `/usr/bin/oskel` finds
 #                                 `/usr/share/oskel/std`.

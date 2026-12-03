@@ -1,9 +1,10 @@
 // Fixture for the `oskel build` rejection of dynamic FFI (BACKLOG §20 item 10).
 //
-// `dlopen`/`dlsym`/`cfn` bind a C symbol at run time, which needs a host
-// loader. A native image has none: its C symbols are link-time relocations, so
-// the declaration to write is an `extern "C"` block. The build must fail with
-// the dedicated message on every target, hosted included.
+// `dlopen`/`dlsym` bind a C symbol at run time, which needs a host loader. A
+// hosted image has one and seeds both names (BACKLOG §6 item 46); a
+// freestanding image does not, and its C symbols are link-time relocations, so
+// the declaration to write there is an `extern "C"` block. This fixture pins
+// that rejection, and `native_build_dyn_ffi_cfn.oskl` the `cfn` one.
 //
 // The development engine runs it as an ordinary program, so the same file also
 // pins the VM half: `dlopen(nil)` is the running process and returns a `ptr`.

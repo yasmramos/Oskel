@@ -9,6 +9,44 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
+  argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
+  body that reads `rdi` or `rsi` sees its arguments there instead of whatever
+  the thunk left behind. The first body to execute on Windows is
+  `tests/native_build_asm_branches.oskl`, which pins a four-argument call.
+
+- **Labels and branches in `asm fn` (PHASE 16.1).** A body may define branch
+  targets with `@name:` and jump to them with `jmp` or any of `je`/`jz`,
+  `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`, `jbe`, `ja`, `jae`, so a poll
+  loop or a conditional tail is written in the body itself. Every label is
+  bound before the first instruction is emitted, so a forward jump resolves.
+  An unknown label, a duplicate definition and a label used as a data operand
+  are compile errors that name the offending label. The new `test` forms
+  (`test al, imm8`, `test r64, imm`, `test r64, r64`) set the flags without
+  destroying the value under test. Labels survive an `.oskc` round trip
+  (format version 7). The VM still reports that an `asm fn` needs a native
+  build, and WebAssembly still rejects a used declaration.
+
+- **Horizontal `std.ui.Scroll`.** `Scroll(...).withHorizontal(true)` now keeps
+  the child's measured width, translates it by `offsetX`, clips it to the
+  viewport and draws a bottom scrollbar when the content is wider. The new
+  `scrollByX`, `scrollToX`, `maxOffsetX`, `hTrackRect` and `hThumbRect` mirror
+  the vertical API, `ui.wheelX` drives the horizontal offset, and the window
+  loop forwards SDL's horizontal wheel delta. Vertical-only Scrolls keep their
+  previous layout and display list unchanged.
+
+### Changed
+
+- **Windows installer.** The setup now offers a per-user install for accounts
+  that cannot elevate, records whether it added the PATH entry and removes only
+  that entry on uninstall, rebuilds PATH entry by entry instead of deleting a
+  fixed slice (the old code could remove the preceding entry or leave a broken
+  trailing entry), notifies the shell after changing the `.oskl` association,
+  adds an optional desktop shortcut, ships every staged `bin\*.exe` and
+  `bin\*.dll`, and sets the Product/Text version metadata.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added
@@ -36,6 +74,16 @@ may change between minor versions.
   `docs/BACKLOG.md` §6. Covered by `tests/native_build_thread_channel.oskl`,
   which drains an unbounded channel, bounds one at two with a producer and a
   consumer, and checks the close and error paths on the VM and the hosted image.
+- **Dynamic FFI in a hosted native image.** `dlopen` and `dlsym` are now AOT
+  builtins in `oskel build --mode hosted` on Linux, macOS x86-64 and Windows, so
+  `std.ffi`'s `open`/`symbol`/`has` and the `*OrNil` probes work in a binary.
+  The failure text starts with the VM's (`dlopen() cannot open '<path>'`), the
+  handle is boxed like `intToPtr` so `ptrToInt` and an `extern "C"` parameter
+  accept it, and `dlopen(nil)` is the running process. `cfn` (and therefore
+  `bind`/`bindNamed`/`resolve`) still refuses on every target, because the call
+  thunk needs the prototype at compile time; a freestanding image and
+  WebAssembly refuse the loader too (BACKLOG §6 item 46).
+
 - **Inline array store and `push` (PHASE 14.8).** A `xs[i] = v` whose receiver
   is an array, whose index is an integer and whose array already has the
   capacity is written inline: the helper's job on that path is a capacity check
