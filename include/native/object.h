@@ -37,10 +37,10 @@ inline constexpr std::uint32_t kMachOTextSectionOrdinal = 1;
 
 // `data` is the object's writable state: bytes that live in `.data` and that
 // the code reaches with `CodeGen::leaRipData`. It is how a module keeps the
-// global table and the arena cursor between calls from outside. The ELF and
-// COFF containers emit it; the Mach-O writer rejects a non-empty block rather
-// than drop it, because the Mach-O *linker* has no writable segment yet
-// (BACKLOG section 6 item 28).
+// global table and the arena cursor between calls from outside. Every x86-64
+// container emits it -- ELF `.data`, COFF `.data`, Mach-O `__DATA,__data` --
+// and the arm64 Mach-O writer rejects a block, because it addresses data
+// through an ADRP/PAGEOFF12 pair it does not emit (BACKLOG section 6 item 28).
 std::vector<std::uint8_t> buildRelocatableObject(const Target& target,
                                                  const std::vector<std::uint8_t>& text,
                                                  const std::vector<std::uint8_t>& rodata,

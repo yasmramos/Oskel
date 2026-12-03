@@ -246,10 +246,15 @@ lowering/link messages and never writes a mis-compiled binary.
 - TLS and the C++ runtime are not supported on ELF; a symbol defined in an
   ignored section is reported by name.
 - The Mach-O executable link takes one object (use `-r` to combine several).
-- Writable data (`.data`) is emitted for the ELF and COFF objects, and both
-  linkers place it: the ELF image in its RW `PT_LOAD`, the PE image in a
-  writable `.data` section. A Mach-O object rejects a non-empty block with a
-  dedicated message instead of dropping it, because the Mach-O linker has no
-  writable segment yet; nothing lowers a program with writable state, so the
-  gap is not reachable (BACKLOG section 6 item 28).
+- Writable data is emitted for every x86-64 object and placed by every linker:
+  ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,
+  Mach-O `__DATA,__data` after `__got` in the `__DATA` segment. The reference
+  names one local symbol at the base of the block (`oskel_data`) and carries
+  its offset in the field, because neither COFF nor Mach-O has an addend slot:
+  the linker reads the field and adds it, so a `lea` into the middle of the
+  block resolves without a second symbol. The arm64 Mach-O writer still
+  rejects a block -- data there needs an ADRP/PAGEOFF12 pair it does not emit
+  -- and so does the Mach-O `-r` merge, which would have to rename each
+  object's `oskel_data`. Nothing lowers a program with writable state yet, so
+  neither gap is reachable (BACKLOG section 6 item 28).
 - `-r` does not carry `__compact_unwind` into a combined Mach-O object yet.

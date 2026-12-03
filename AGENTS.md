@@ -1056,7 +1056,18 @@ corpus are clean.
   `sh_offset` may equal the following non-alloc section's offset.
 - The data helper is built twice, `-fno-pie` and `-fPIC`, to exercise direct
   `PC32`/`R_X86_64_64` and `GOTPCREL`; both are `-fno-sanitize=all` under ASan
-  because they are linked into a plain emitted binary.
+  because they are linked into a plain emitted binary.- Writable state travels the same way in every x86-64 container:
+  `buildRelocatableObject` takes a `data` block, `CodeGen::leaRipData` reaches
+  it and `LoweredChunk::data` carries it. ELF emits `.data` with a relocation
+  whose addend stays in `r_addend`; COFF and Mach-O have no addend slot, so the
+  reference names one local symbol at the base of the block (`oskel_data` on
+  Mach-O) and the offset travels in the field, which both linkers read as the
+  addend. That is why `tests/link_macho_test.cpp` spells the `lea` with its
+  full four-byte displacement: a short field is read as a non-zero addend.
+  The arm64 Mach-O writer rejects a block (it would need an ADRP/PAGEOFF12
+  pair) and so does the Mach-O `-r` merge (it would have to rename each
+  object's `oskel_data`); neither is reachable today, since nothing lowers a
+  program with writable state yet (BACKLOG section 6 item 28).
 
 ## The own Windows PE linker (PHASE 10.3a)
 
