@@ -10,7 +10,9 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <sys/stat.h>
 #include <utility>
 #include <vector>
 
@@ -452,6 +454,48 @@ static void testMultipleObjects() {
   check(duplicate, "a duplicate global symbol across objects is rejected");
 }
 
+// The object carries eight bytes of writable state in `.data`; `main` stores
+// 42 into it, reads it back and returns it, so the process exit status proves
+// the block survived the link and was writable.
+static void testDataSection() {
+  std::vector<std::uint8_t> text = {
+      0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00,  // lea rax, [rip + .data+0]
+      0x48, 0xC7, 0x00, 0x2A, 0x00, 0x00, 0x00,  // mov qword [rax], 42
+      0x48, 0x8B, 0x00,                          // mov rax, [rax]
+      0xC3};                                     // ret
+  ExternalRef toData;
+  toData.patchAt = 3;
+  toData.sectionRelative = true;
+  toData.addend = 0;
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::linuxX64(), text, {}, {toData}, {{"main", 0}}, {}, std::vector<std::uint8_t>(8, 0));
+  check(object.size() > 64, "an object with writable data is emitted");
+
+  std::vector<std::uint8_t> image;
+  try {
+    image = linkHostedExecutable(std::vector<LinkInput>{{"data.o", object}}, LinkOptions{});
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!image.empty(), "the linker places the writable block");
+
+  // Running it is the only proof the relocation reached the right bytes.
+  const char* path = "/tmp/oskel_link_data_test.bin";
+  bool ran = false;
+  if (!image.empty()) {
+    std::FILE* file = std::fopen(path, "wb");
+    if (file != nullptr) {
+      std::fwrite(image.data(), 1, image.size(), file);
+      std::fclose(file);
+      chmod(path, 0755);
+      const int status = std::system(path);
+      ran = status != -1 && ((status >> 8) & 0xFF) == 42;
+      std::remove(path);
+    }
+  }
+  check(ran, "the program writes and reads its own .data at run time");
+}
+
 static void testArchive() {
   const std::vector<std::uint8_t> mainObject = makeCallingObject("helper");
   const std::vector<std::uint8_t> helperObject =
@@ -571,6 +615,7 @@ int main() {
   testExternalCall();
   testErrors();
   testMultipleObjects();
+  testDataSection();
   testArchive();
   testRelocatable();
 #else

@@ -1179,6 +1179,23 @@ void CodeGen::leaRipExternal(X64Reg dst, const std::string& symbol) {
   externalRefs_.push_back(std::move(ref));
 }
 
+// `lea dst, [rip + .data + offset]`: the same encoding as `leaRipExternal`,
+// but the relocation names the object's own `.data` section and carries the
+// offset as its addend.
+void CodeGen::leaRipData(X64Reg dst, std::int64_t offset) {
+  std::uint8_t d = enc(dst);
+  rex(true, d, false, 0, 5);
+  emitByte(0x8D);
+  emitByte(static_cast<std::uint8_t>((0x00 << 6) | ((d & 0x07) << 3) | 0x05));
+  ExternalRef ref;
+  ref.patchAt = code_.size();
+  ref.call = false;
+  ref.sectionRelative = true;
+  ref.addend = offset;
+  for (int i = 0; i < 4; ++i) put8(code_, 0);
+  externalRefs_.push_back(std::move(ref));
+}
+
 void CodeGen::exportSymbol(const std::string& name, std::size_t offset) {
   exportedSymbols_.push_back(ExportedSymbol{name, offset});
 }
