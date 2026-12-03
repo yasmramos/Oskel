@@ -2973,9 +2973,14 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   SDL3 events and dispatches a left click through `hitTest`.
   `tests/native_build_ui.oskl` proves the tree on the VM and under `oskel build`;
   `tests/cxxbind/skia_window_test.oskl` proves the window path on both engines.
-  A horizontal `Slider`, a selectable `List` and a vertical action `Menu` with
-  separators, checked items and collapsible inline submenus are implemented;
-  a general `Input` widget and popup submenus are still pending.
+  A horizontal `Slider`, a selectable `List`, a vertical action `Menu` with
+  separators, checked items, collapsible inline submenus and popup submenus,
+  and a general multi-line `Input` are implemented.
+  `tests/native_build_ui.oskl` covers the `Input` rows, pointer placement,
+  Home/End, Up/Down, PageUp/PageDown, selection, clipboard, IME composition,
+  vertical scrolling and disabled state, plus popup placement, hit-test
+  priority, keyboard navigation, nested popups and outside-click dismissal,
+  on the VM and the hosted AOT binary.
 
 ### PHASE 12.1/12.2 — Interfaces and traits ✅
 
