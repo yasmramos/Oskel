@@ -790,14 +790,15 @@ a section is a closed item.
     the same block in a static. The plumbing is in place --
     `buildRelocatableObject` takes a `data` block, `CodeGen::leaRipData`
     addresses it and `LoweredChunk::data` carries it -- and both x86-64
-    containers that matter on the development host place it: ELF emits `.data`
-    and the ELF linker puts it in the RW `PT_LOAD`, COFF emits `.data` (with the
-    section symbol and its auxiliary record) and the PE linker puts it in a
-    writable section, with the addend written into the field because COFF has
-    no addend slot. The Mach-O writer still rejects a non-empty block: the
-    object would need a second `LC_SEGMENT_64` and the Mach-O linker has no
-    writable segment to put it in, so that is the remaining piece before
-    `export fn` can be built on macOS.
+    containers place it: ELF emits `.data` and the ELF linker puts it in the RW
+    `PT_LOAD`; COFF emits `.data` (with the section symbol and its auxiliary
+    record) and the PE linker puts it in a writable section; Mach-O emits
+    `__DATA,__data` in its own segment and the Mach-O linker places it after
+    `__got`. COFF and Mach-O have no addend slot, so the reference names one
+    local symbol at the base of the block and the offset travels in the field,
+    which both linkers now read as the addend. Two pieces remain: the arm64
+    Mach-O writer needs an ADRP/PAGEOFF12 pair, and the Mach-O `-r` merge needs
+    to rename each object's `oskel_data` before it can combine blocks.
     Then a shared library: `oskel build --emit-shared` delegating to
     `$CC -shared`/`cl /LD`/`-dynamiclib` until the own linker grows `ET_DYN`,
     a `SONAME` and GOT-based PIC. Nothing here is VM-visible: `export fn` is
