@@ -570,8 +570,19 @@ if(OSKEL_SKIA_FOUND)
     # font-manager port header (`include/ports/SkFontMgr_fontconfig.h`) includes
     # `<fontconfig/fontconfig.h>`, which the fontconfig port installs at the
     # prefix root -- without this the shim cannot compile on Linux.
-    foreach(_skia_prefix IN LISTS CMAKE_PREFIX_PATH)
-      if(EXISTS "${_skia_prefix}/include")
+    # `CMAKE_PREFIX_PATH` is a CMake list, but the environment variable of the
+    # same name uses the platform path separator, and CMake does not copy it
+    # into the variable. Read both and normalize the Unix form.
+    set(_skia_prefixes "${CMAKE_PREFIX_PATH}")
+    if(DEFINED ENV{CMAKE_PREFIX_PATH})
+      list(APPEND _skia_prefixes "$ENV{CMAKE_PREFIX_PATH}")
+    endif()
+    if(UNIX)
+      string(REPLACE ":" ";" _skia_prefixes "${_skia_prefixes}")
+    endif()
+    list(REMOVE_DUPLICATES _skia_prefixes)
+    foreach(_skia_prefix IN LISTS _skia_prefixes)
+      if(_skia_prefix AND EXISTS "${_skia_prefix}/include")
         target_include_directories(skia_shim PRIVATE "${_skia_prefix}/include")
       endif()
     endforeach()
