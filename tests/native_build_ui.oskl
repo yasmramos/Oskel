@@ -853,6 +853,123 @@ assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
 assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
 assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
 
+// A vertical slider maps the pointer to y, fills upward from the bottom and
+// swaps its preferred dimensions; Up increases and Down decreases.
+var verticalCount = 0;
+var lastVertical = 0;
+fn onVertical(value: int): void {
+  verticalCount = verticalCount + 1;
+  lastVertical = value;
+}
+let vertical = ui.Slider(0, 100, 50, onVertical).withVertical(true);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         24);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         160);
+let verticalRoot = ui.Window("Vertical slider", 24, 160, vertical);
+ui.layout(verticalRoot, 24, 160);
+let verticalCommands = ui.commands(vertical);
+assertEq(len(verticalCommands), 3);
+assertEq(verticalCommands[0].kind, "rect");
+assertEq(verticalCommands[0].x, 9);
+assertEq(verticalCommands[0].y, 8);
+assertEq(verticalCommands[0].w, 6);
+assertEq(verticalCommands[0].h, 144);
+assertEq(verticalCommands[1].x, 9);
+assertEq(verticalCommands[1].y, 80);
+assertEq(verticalCommands[1].w, 6);
+assertEq(verticalCommands[1].h, 72);
+assertEq(verticalCommands[2].x, 4);
+assertEq(verticalCommands[2].y, 72);
+assertEq(verticalCommands[2].w, 16);
+assertEq(verticalCommands[2].h, 16);
+assertEq(type(ui.hitTest(verticalRoot, 11, 80)), "Slider");
+
+assertEq(type(ui.focusNext(verticalRoot)), "Slider");
+assert(ui.pointerDown(verticalRoot, 11, 8));
+assertEq(vertical.value, 100);
+assertEq(verticalCount, 1);
+assertEq(lastVertical, 100);
+assert(ui.pointerDrag(verticalRoot, 11, 80));
+assertEq(vertical.value, 50);
+assertEq(verticalCount, 2);
+assert(ui.pointerDrag(verticalRoot, 11, 152));
+assertEq(vertical.value, 0);
+assertEq(verticalCount, 3);
+assertEq(ui.pointerUp(verticalRoot, 11, 152), false);
+assert(!vertical.pressed);
+assert(!vertical.dragging);
+assertEq(ui.adjustFocused(verticalRoot, -1), true);
+assertEq(vertical.value, 1);
+assertEq(ui.adjustFocused(verticalRoot, 1), true);
+assertEq(vertical.value, 0);
+assertEq(ui.adjustFocused(verticalRoot, 1), false);
+_ = vertical.withVertical(false);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         160);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         24);
+
+// Tick marks sit on the track every `tickStep` values in both orientations;
+// the maximum is always marked even when the step does not land on it.
+var tickCount = 0;
+fn onTick(value: int): void {
+  tickCount = tickCount + 1;
+}
+let ticked = ui.Slider(0, 100, 50, onTick).withStep(10).withTicks(25);
+let tickedRoot = ui.Window("Ticks", 200, 24, ticked);
+ui.layout(tickedRoot, 200, 24);
+let tickCommands = ui.commands(ticked);
+assertEq(len(tickCommands), 8);
+assertEq(tickCommands[2].kind, "rect");
+assertEq(tickCommands[2].x, 7);
+assertEq(tickCommands[2].y, 7);
+assertEq(tickCommands[2].w, 2);
+assertEq(tickCommands[2].h, 10);
+assertEq(tickCommands[3].x, 53);
+assertEq(tickCommands[4].x, 99);
+assertEq(tickCommands[5].x, 145);
+assertEq(tickCommands[6].x, 191);
+assertEq(tickCommands[7].x, 92);
+assertEq(tickCommands[7].y, 4);
+assertEq(tickCommands[2].color, 0xFF111827);
+_ = ticked.withTickColor(0xFFABCDEF);
+assertEq(ui.commands(ticked)[2].color, 0xFFABCDEF);
+_ = ticked.withTicks(0);
+assertEq(len(ui.commands(ticked)), 3);
+
+let uneven = ui.Slider(0, 10, 5, onTick).withTicks(4);
+let unevenRoot = ui.Window("Uneven ticks", 200, 24, uneven);
+ui.layout(unevenRoot, 200, 24);
+let unevenCommands = ui.commands(uneven);
+assertEq(len(unevenCommands), 7);
+assertEq(unevenCommands[3].x, 80);
+assertEq(unevenCommands[4].x, 154);
+assertEq(unevenCommands[5].x, 191);
+
+let verticalTicked = ui.Slider(0, 100, 50, onTick)
+  .withVertical(true)
+  .withTicks(50);
+let verticalTickedRoot = ui.Window("Vertical ticks", 24, 160, verticalTicked);
+ui.layout(verticalTickedRoot, 24, 160);
+let verticalTickCommands = ui.commands(verticalTicked);
+assertEq(len(verticalTickCommands), 6);
+assertEq(verticalTickCommands[2].x, 7);
+assertEq(verticalTickCommands[2].y, 151);
+assertEq(verticalTickCommands[2].w, 10);
+assertEq(verticalTickCommands[2].h, 2);
+assertEq(verticalTickCommands[3].y, 79);
+assertEq(verticalTickCommands[4].y, 7);
+assertEq(verticalTickCommands[5].x, 4);
+assertEq(verticalTickCommands[5].y, 72);
+
+let disabledTicked = ui.Slider(0, 100, 50, onTick)
+  .withTicks(50)
+  .withDisabled(true);
+let disabledTickedRoot = ui.Window("Disabled ticks", 200, 24, disabledTicked);
+ui.layout(disabledTickedRoot, 200, 24);
+assertEq(ui.commands(disabledTicked)[2].color, 0xFF9CA3AF);
+
 // A List selects a row with a click or the arrow keys and reports the index.
 var pickCount = 0;
 var lastPick = -1;
@@ -1130,6 +1247,72 @@ assertEq(emptyTable.measure(160, (text: any, size: any) => len(text) * size)[1],
 let emptyTableRoot = ui.Window("Empty table", 160, 60, emptyTable);
 ui.layout(emptyTableRoot, 160, 60);
 assertEq(len(ui.commands(emptyTable)), 1);
+
+// `withSelectable` turns the table into a focusable widget: a click, the
+// arrow keys, Home/End and PageUp/PageDown move the row selection.
+var tablePickCount = 0;
+var lastTablePick = -1;
+fn onTableSelect(index: int): void {
+  tablePickCount = tablePickCount + 1;
+  lastTablePick = index;
+}
+let selectableTable = ui.Table(["Name", "Age"],
+  [["Ada", "36"], ["Linus", "54"], ["Grace", "85"]])
+  .withSelectable(onTableSelect);
+let selectableRoot = ui.Window("Selectable table", 160, 120, selectableTable);
+ui.layout(selectableRoot, 160, 120);
+assertEq(selectableTable.selected, -1);
+assertEq(type(ui.focusNext(selectableRoot)), "Table");
+assert(selectableTable.focus);
+assert(findCommand(ui.commands(selectableTable), "focus") != nil);
+assertEq(ui.pointerDown(selectableRoot, 20, 44), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 1);
+assertEq(lastTablePick, 0);
+assertEq(ui.pointerUp(selectableRoot, 20, 44), false);
+let selectedRow = findColor(ui.commands(selectableTable),
+                            selectableTable.selectedBackground);
+assert(selectedRow != nil);
+assertEq(selectedRow.y, 36);
+assertEq(selectedRow.h, 24);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 1);
+assertEq(tablePickCount, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), false);
+assertEq(ui.endFocused(selectableRoot), false);
+assertEq(ui.homeFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 4);
+assertEq(ui.endFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 5);
+assertEq(ui.pageFocused(selectableRoot, -1), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 6);
+assertEq(ui.pageFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 7);
+
+// A disabled row is skipped by clicks and keyboard navigation, and
+// `withSelectable(nil)` returns the table to display-only mode.
+_ = selectableTable.withDisabledItem(1, true);
+assertEq(selectableTable.select(1), false);
+assertEq(selectableTable.select(0), true);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+let picksBeforeDisabledClick = tablePickCount;
+assert(ui.pointerDown(selectableRoot, 20, 68));
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, picksBeforeDisabledClick);
+assertEq(ui.pointerUp(selectableRoot, 20, 68), false);
+let inertTable = ui.Table(["A"], [["x"]]).withSelectable(nil);
+let inertRoot = ui.Window("Inert table", 80, 80, inertTable);
+ui.layout(inertRoot, 80, 80);
+assert(inertTable.hitTest(10, 10) == nil);
+assert(ui.focusNext(inertRoot) == nil);
+assertEq(ui.pointerDown(inertRoot, 10, 10), false);
 
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);

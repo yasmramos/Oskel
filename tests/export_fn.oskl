@@ -1,0 +1,51 @@
+// `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
+// build. For Oskel code it is an ordinary function -- the modifier adds an
+// external symbol, it does not create a new kind of callable -- so the VM runs
+// it like any other. This fixture is the VM half; `oskel.build_rejects_export_fn`
+// pins the AOT half, which fails cleanly until the C entry point is emitted.
+
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+
+export fn scale(value: double, factor: double): double {
+    return value * factor;
+}
+
+export fn isPositive(n: int): bool {
+    return n > 0;
+}
+
+// A recursive export is still an ordinary function: nothing about the modifier
+// changes how a body calls itself or how a closure captures it.
+export fn factorial(n: int): int {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+// An export may return nothing.
+var calls = 0;
+
+export fn bump(): void {
+    calls = calls + 1;
+}
+
+print(add(2, 3));
+print(scale(1.5, 4.0));
+print(isPositive(-1));
+print(isPositive(7));
+print(factorial(5));
+
+// Callable through a value, like any other function.
+let twice = add;
+print(twice(20, 22));
+
+// Callable from a closure that captures it.
+let plusOne = n: any => add(n, 1);
+print(plusOne(41));
+
+bump();
+bump();
+print(calls);

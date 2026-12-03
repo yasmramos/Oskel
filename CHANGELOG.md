@@ -9,6 +9,56 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
+  `export fn` marks a function a C caller reaches, and
+  `oskel build --mode hosted --emit-object` turns the module into a library
+  object: one C entry point per export under the function's own name,
+  `oskel_module_init` (idempotent; every entry point runs it on the first call),
+  and no `main`. The program state -- the global table and the arena cursor and
+  end -- lives in a 48-byte block in `.data`, so a module-level `var` advances
+  across calls exactly as in the VM, and the argument window and return
+  conversion are the callback body, not a second implementation. The signature
+  surface is `int`, `double`, `bool`, `cstring` and `ptr` as a parameter, and
+  the first four as a return: a `ptr` return would hand the caller an arena
+  handle instead of its own address, and a `string`, an array, a map, a struct
+  or a class has no C representation this ABI defines, so the compiler rejects
+  it by name. A freestanding build still refuses an `export fn` with a dedicated
+  message and exit 65 -- that image has no host and no linker -- instead of
+  exporting the internal calling convention. `tests/hosted/export_fn_caller.c`
+  calls every class against the library `tests/export_fn_library.oskl` builds
+  (`oskel.build_library`, plus the macOS and Windows registrations), and the VM
+  runs the same fixture.
+
+- **Row selection in `std.ui.Table`.** `withSelectable(onSelect)` turns a table
+  into a focusable widget: a click, the arrow keys, Home/End and PageUp/PageDown
+  move the selection, `select(index)` sets it directly, and `withSelectable(nil)`
+  returns it to display-only mode. A disabled row is skipped. The default
+  `Table(columns, rows)` stays non-interactive. `tests/native_build_ui.oskl`
+  pins the VM/AOT parity and `tests/cxxbind/skia_ui_test.oskl` checks the
+  selected-row pixels.
+
+- **Vertical `Slider` in `std.ui`.** `withVertical(true)` turns a slider
+  vertical: it fills upward from the bottom, maps a click or drag to the
+  pointer's y, swaps its preferred dimensions to 24 × 160, and makes Up
+  increase while Down decreases. The default stays horizontal.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
+
+- **Tick marks on `std.ui.Slider`.** `withTicks(step)` draws a mark every
+  `step` values on the track, in both orientations, and always marks the
+  maximum even when the step does not land on it; `withTicks(0)` hides them.
+  `withTickColor(color)` sets their colour and a disabled slider paints them
+  muted. `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
+
+### Fixed
+
+- **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
+  retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
+  that cannot resolve `github.com` for a moment does not fail the release job.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added

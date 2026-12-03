@@ -1,0 +1,11 @@
+// expect-exit: 65
+// expect-message: 'export fn' is only allowed at the top level of a module
+// An exported name has to be a module-level global, because that is what the
+// object's symbol table describes.
+fn outer(): int {
+    export fn inner(): int {
+        return 1;
+    }
+    return inner();
+}
+print(outer());

@@ -1,0 +1,10 @@
+// A freestanding image has no host and no linker, so an `export fn` has nowhere
+// to put a C caller: the build reports it and exits 65 instead of exporting a
+// symbol with the internal calling convention, which a C compiler would call
+// wrongly. Driven by `oskel.build_rejects_freestanding_export_fn`; the hosted
+// library build is `oskel.build_library`.
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+
+print(add(2, 3));

@@ -65,17 +65,9 @@ a section is a closed item.
 
 ## 3. Compiler (`src/frontend/compiler.cpp`)
 
-2. **[P1]** `compileBlockBody` concentrates hoisting, slot pre-reservation,
-   visibility restore, nil-cell creation and three passes over `block.stmts`;
-   it is the place a capture bug will hurt. Split it.
-
 3. **[P1]** `predeclaredLetSlots_`/`predeclaredFnSlots_` key on the AST node
    pointer, an implicit "the AST never moves" coupling. Put the slot on the
    node.
-
-4. **[P1]** `compileWhile`/`compileFor`/`compileDoWhile` repeat the same
-   `loops_.push_back` / `deferMinDepth` / `compileScopedBlock` / `pop` pattern
-   five times. Extract one helper.
 
 9. **[P2]** `inferExprType` for a `CatchExpr` with one unknown side returns
    untyped, losing check opportunities. Infer the known side when possible.
@@ -769,42 +761,30 @@ a section is a closed item.
     copy instead). The clipboard allocation is therefore released with the
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
-28. **[P1] A library has no C-callable export surface yet.** `oskelld
-    --emit-archive` (PHASE 10.4) packs relocatable objects into an `ar`/`.lib`
-    archive with the symbol index `ld`/`cl` read, and an executable link now
-    seeds `main` so a program can be linked from the archive alone. What the
-    object still exports is `main` and nothing else (`entry.cpp`), so a member
-    cannot offer a function another program calls.
-    Closing it needs `export fn name(params): ret` at module level: a new
-    `export` keyword, a flag on `FnDeclStmt`, signature validation against the
-    FFI classes (`ffi::classifyParam`/`classifyReturn`), a C-ABI wrapper per
-    exported function -- the inverse of `emitCallbackBody`, C arguments boxed
-    into the argument window, the closure loaded from its global slot, the
-    result converted to the declared class -- and the chunk exported as
-    `oskel_module_init` instead of `main`, with a once-only guard so the first
-    call runs the module body.
-    The wrapper also needs writable state the emitted object does not have:
-    the global table and the arena cursor/end live in registers (`r15`,
-    `r13`/`r14`) while the chunk runs, and a C caller entering later must find
-    them again. A callback solves this with a context block; a library needs
-    the same block in a static. The plumbing is in place --
-    `buildRelocatableObject` takes a `data` block, `CodeGen::leaRipData`
-    addresses it and `LoweredChunk::data` carries it -- and both x86-64
-    containers place it: ELF emits `.data` and the ELF linker puts it in the RW
-    `PT_LOAD`; COFF emits `.data` (with the section symbol and its auxiliary
-    record) and the PE linker puts it in a writable section; Mach-O emits
-    `__DATA,__data` in its own segment and the Mach-O linker places it after
-    `__got`. COFF and Mach-O have no addend slot, so the reference names one
-    local symbol at the base of the block and the offset travels in the field,
-    which both linkers now read as the addend. Two pieces remain: the arm64
-    Mach-O writer needs an ADRP/PAGEOFF12 pair, and the Mach-O `-r` merge needs
-    to rename each object's `oskel_data` before it can combine blocks.
-    Then a shared library: `oskel build --emit-shared` delegating to
-    `$CC -shared`/`cl /LD`/`-dynamiclib` until the own linker grows `ET_DYN`,
-    a `SONAME` and GOT-based PIC. Nothing here is VM-visible: `export fn` is
-    an AOT build directive, and the VM runs such a function as an ordinary
-    one.
-
+28. **[P2] The library surface is emitted; a shared library is not.** `oskel
+    build --mode hosted --emit-object` now turns a module with `export fn` into a
+    library object: one C entry point per export, `oskel_module_init`, and no
+    `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
+    `oskel.build_library`). The wrapper is `emitCallbackBody` with
+    `AotCallbackSignature::libraryState`, so the argument window and the return
+    conversion are the callback code, not a second copy of it. The program state
+    (global table, arena cursor/end) lives in a 48-byte block in `.data`; the
+    module body publishes it on every root exit and each entry reads it back, so
+    a `var counter` advances across calls exactly as in the VM. The C arguments
+    are staged **before** the first-call module init, because the body clobbers
+    every caller-saved register.
+    The signature surface is `int`, `double`, `bool`, `cstring` and `ptr` as a
+    parameter, and the first four as a return -- a `ptr` return would hand C an
+    arena handle instead of its own address
+    (`tests/errors/export_fn_return_ptr.oskl`). A freestanding build still
+    rejects `export fn` with exit 65.
+    What remains: a generated header (the inverse of `bindgen`), the arm64
+    Mach-O writer's ADRP/PAGEOFF12 pair for the state block, the Mach-O `-r`
+    merge renaming each object's `oskel_data`, and the shared library
+    (`--emit-shared` delegating to `$CC -shared`/`cl /LD`/`-dynamiclib` until
+    the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
+    is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
+    function as an ordinary one.
 ---
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -1024,6 +1004,8 @@ git history. Item numbers are stable and never reused.
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
+- #2 — `compileBlockBody` split into `registerBlockMetadata`, `hoistBlockFunctions` and `compileBlockStatements`. (closed).
+- #4 — `compileWhile`/`compileDoWhile`/`compileFor`/`compileForIn` now use one `LoopScope` guard for `loops_.push_back`, `deferMinDepth`, body compilation and `pop`. (closed).
 - #1 — `checkAssignable` and `assignError` duplicate logic; a change in one can be missed in the other. (closed).
 - #5 — `compileImport` does not reject an alias that collides with a declared struct (an alias `Point` and a `struct Point` coexist; the winner is... (closed).
 - #6 — `compileTry`/`compileReturn` emit `emitDeferredBlocks(1)` before `RETURN`; the interaction of `try` inside a block with a `defer` was untested. (closed).
@@ -1220,7 +1202,9 @@ git history. Item numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors. (closed).
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
+  `export_fn` is unregistered too: the AOT backend has no C entry point for it
+  yet, and `oskel.build_rejects_export_fn` pins that refusal instead. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
 - #4 — Add `map`/`filter`/`reduce` tests with a VM closure callback. (closed).
 - #5 — Add an `ITER`-over-a-non-iterable test. (closed).

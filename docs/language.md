@@ -5616,6 +5616,55 @@ class module 'std.io.StringReader' must export exactly one public name 'StringRe
 A class module's module table is not part of its public surface: the class is the
 only export. The module body still runs once, like any other module. A private
 helper (`_helper`) stays reachable from the class methods but is never exported.
+### 18.7 `export fn`: an entry point for a C caller
+
+`export fn` marks a function that is also an entry point of a **library build**,
+callable from C:
+
+```oskel
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+```
+
+It is an ordinary function in every other respect: Oskel code calls it like any
+other function, a closure captures it, and the VM runs it unchanged. The
+modifier adds an external symbol to the emitted object; it does not create a new
+kind of callable, so it adds no opcode and no run-time cost.
+
+Two things are checked at compile time, because a C caller cannot be told about
+them later:
+
+- **The signature must be C-representable.** A parameter is `int`, `double`,
+  `bool`, `cstring` or `ptr`; a return value is one of those except `ptr` (a C
+  caller would receive the arena handle, not the address it passed), or nothing.
+  A `string`, an array, a map, a range, an error, a `Future`, a class or a struct
+  is rejected: it needs a length, an ownership rule or a layout that this ABI
+  does not define, so exporting it would be a promise the object cannot keep.
+- **A variadic tail is rejected.** A C caller has no way to describe an Oskel
+  `rest...` parameter.
+
+`export fn` is only allowed at the **top level of a module**: the name has to be
+a module-level global, which is what an object symbol table describes.
+
+```oskel
+export fn greet(name: string): int { ... }
+// error: export fn 'greet': parameter 'name' has type 'string', which a C
+// caller cannot pass; an export takes int, double, bool, cstring or ptr
+```
+
+`export` is a keyword, so it can no longer name a variable.
+
+`oskel build --mode hosted --emit-object` turns the module into a **library**:
+the object exports one C entry point per `export fn` plus `oskel_module_init`,
+and defines no `main`. The program's state (the global table, the arena cursor
+and its end) lives in a static block in `.data`, so it survives between calls;
+`oskel_module_init` runs the module body once and every entry point calls it on
+the first entry. A **freestanding** build still rejects an `export fn` with a
+dedicated message and exit code 65: that image has no host and no linker, so it
+has nowhere to put a C caller, and exporting the internal calling convention
+would produce a symbol a C compiler calls wrongly. `docs/library.md` has the
+layout, the state block and a complete caller.
 
 ---
 

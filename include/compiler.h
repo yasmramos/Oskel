@@ -307,6 +307,25 @@ class Compiler {
     size_t deferMinDepth = 0;
   };
 
+  // Pushes the `Loop` for one loop body and pops it on scope exit. `finish()`
+  // returns the collected jumps before the guard pops the entry; the destructor
+  // also runs when compiling the body throws, so a compile error cannot leave a
+  // stale loop on the stack.
+  class LoopScope {
+   public:
+    LoopScope(std::vector<Loop>& loops, size_t deferMinDepth) : loops_(loops) {
+      loops_.push_back(Loop{});
+      loops_.back().deferMinDepth = deferMinDepth;
+    }
+    ~LoopScope() { loops_.pop_back(); }
+    LoopScope(const LoopScope&) = delete;
+    LoopScope& operator=(const LoopScope&) = delete;
+    Loop finish() { return std::move(loops_.back()); }
+
+   private:
+    std::vector<Loop>& loops_;
+  };
+
   // Marks that the deferred body currently being emitted is a `defer`
   // boundary. A `break`/`continue` that would leave that boundary is rejected,
   // because the deferred block runs at a scope exit and letting it jump out
@@ -887,6 +906,12 @@ class Compiler {
 
   void compileStmt(const Stmt& stmt);
   void compileBlockBody(const BlockStmt& block);
+  // The three passes of `compileBlockBody`: register the block's compile-time
+  // declarations, reserve slots and compile hoisted functions, then compile
+  // the remaining statements in source order.
+  void registerBlockMetadata(const BlockStmt& block);
+  void hoistBlockFunctions(const BlockStmt& block);
+  void compileBlockStatements(const BlockStmt& block);
   void compileScopedBlock(const Stmt& stmt);
   void compileLet(const LetStmt& stmt);
   void compileFnDecl(const FnDeclStmt& fn, int line, int col);

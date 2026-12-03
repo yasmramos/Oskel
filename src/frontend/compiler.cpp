@@ -2625,6 +2625,12 @@ Bytecode compileProgram(const StmtPtr& program) { return Compiler{}.compile(prog
 // ----------------------------------------------------------------- statements
 
 void Compiler::compileBlockBody(const BlockStmt& block) {
+  registerBlockMetadata(block);
+  hoistBlockFunctions(block);
+  compileBlockStatements(block);
+}
+
+void Compiler::registerBlockMetadata(const BlockStmt& block) {
   // A `struct` is compile-time metadata, so register the whole block's shapes
   // before compiling anything: a hoisted function that builds a literal must
   // already see them.
@@ -2640,6 +2646,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
   // recorded (PHASE 7f.2). Imports are top-level only, so a nested block has
   // none and the call is a no-op.
   registerImportBindings(block);
+}
+
+void Compiler::hoistBlockFunctions(const BlockStmt& block) {
   // Function declarations are hoisted within their block, so a call can appear
   // before the declaration and mutually recursive local functions can resolve
   // each other. Block-local `let`/`var` declarations also need their slots
@@ -2777,6 +2786,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
       }
     }
   }
+}
+
+void Compiler::compileBlockStatements(const BlockStmt& block) {
   for (const auto& child : block.stmts) {
     if (!child) continue;
     if (std::holds_alternative<FnDeclStmt>(child->node)) continue;
@@ -3749,6 +3761,24 @@ void Compiler::compileNameImport(const ImportedModule& module,
   }
 }
 
+namespace {
+// The types a C caller can pass and receive without an object model: a scalar,
+// a NUL-terminated byte string, or an opaque handle. Everything else -- a
+// `str`, an array, a map, a range, an error, a `Future`, a class or a struct --
+// needs a convention this ABI does not define, so an `export fn` that mentions
+// one is rejected instead of exported with a shape C cannot describe.
+bool isExportTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring" || name == "ptr";
+}
+// A `ptr` is accepted as a parameter -- the caller's address is boxed into a
+// handle Oskel can use -- but not as a return: the C caller would receive the
+// arena handle, not the address it gave. A `cstring` has a real C spelling in
+// both directions, so it stays.
+bool isExportReturnTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring";
+}
+}  // namespace
+
 void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
@@ -3759,6 +3789,42 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   // internal mode, so a user cannot reach that escape by naming a function.
   const bool synthesized = fn.isClassConstructor || (!fn.name.empty() && fn.name[0] == '$');
   if (!synthesized) requireAnnotations(fn.params, fn.returnType, "fn '" + fn.name + "'", line, col);
+  if (fn.isExport) {
+    // `export fn` (PHASE 10.5): the function stays ordinary code, but its
+    // signature must be one a C caller can spell, and the name must be unique
+    // among the module's exports. Both are compile-time facts, so they are
+    // reported here rather than at link time.
+    for (const Param& param : fn.params) {
+      if (!param.type.isPresent() || isExportTypeName(param.type.name)) continue;
+      throw CompileError{"export fn '" + fn.name + "': parameter '" + param.name + "' has type '" +
+                             param.type.name +
+                             "', which a C caller cannot pass; an export takes int, double, "
+                             "bool, cstring or ptr",
+                         line, col};
+    }
+    if (fn.returnType.isPresent() && fn.returnType.name != "void" &&
+        !isExportReturnTypeName(fn.returnType.name)) {
+      throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name +
+                             "' cannot cross the C boundary; an export returns int, double, "
+                             "bool, cstring or nothing",
+                         line, col};
+    }
+    if (!fn.params.empty() && fn.params.back().variadic) {
+      throw CompileError{
+          "export fn '" + fn.name + "' cannot be variadic: a C caller needs a fixed signature",
+          line, col};
+    }
+    for (const ExportedFunction& existing : bc_.exportedFns) {
+      if (existing.name == fn.name) {
+        throw CompileError{"export fn '" + fn.name + "' is exported twice", line, col};
+      }
+    }
+    ExportedFunction entry;
+    entry.name = fn.name;
+    entry.returnType = fn.returnType.isPresent() ? fn.returnType.name : std::string("void");
+    for (const Param& param : fn.params) entry.paramTypes.push_back(param.type.name);
+    bc_.exportedFns.push_back(std::move(entry));
+  }
   int reg = allocReg();
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
@@ -4860,14 +4926,12 @@ void Compiler::compileWhile(const WhileStmt& s) {
   int exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
-  loops_.push_back(Loop{});
   // `while` has no scope of its own; the body's scope (pushed by
   // `compileScopedBlock`) is one deeper. A `break`/`continue` unwinds down to
   // it, so a `defer` in the body runs even when the loop is left early.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
@@ -4884,13 +4948,11 @@ void Compiler::compileWhile(const WhileStmt& s) {
 void Compiler::compileDoWhile(const DoWhileStmt& s) {
   int loopStart = currentOffset();
 
-  loops_.push_back(Loop{});
   // The body is a block whose scope is one deeper than the loop's; a
   // `break`/`continue` unwinds down to it so a `defer` in the body runs.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   // The condition is tested after every iteration; `continue` re-tests it.
   int conditionStart = currentOffset();
@@ -4917,13 +4979,11 @@ void Compiler::compileFor(const ForStmt& s) {
     freeReg();
   }
 
-  loops_.push_back(Loop{});
   // Unwind down to the body's scope (one deeper than the `for` scope) so a
   // `defer` in the body runs on `break`/`continue`.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   // `continue` jumps to the step, not to the condition.
   int stepStart = currentOffset();
@@ -4993,10 +5053,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
     }
   }
 
-  loops_.push_back(Loop{});
   // `for-in` compiles the body inline in the loop-variable scope, so that
   // scope (the current one) is the depth `break`/`continue` unwind to.
-  loops_.back().deferMinDepth = scopes_.size();
+  LoopScope loopScope(loops_, scopes_.size());
   if (const auto* block = std::get_if<BlockStmt>(&s.body->node)) {
     compileBlockBody(*block);
   } else {
@@ -5004,8 +5063,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
   }
   // End of a normal iteration: the body's deferred blocks run before looping.
   emitDeferredBlocks(scopes_.size());
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);

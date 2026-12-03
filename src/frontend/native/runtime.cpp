@@ -16333,11 +16333,11 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
     cg.push(Rsi);
   }
   cg.subRegImm32(Rsp, frameBytes + 8);
-  cg.movReg(R12, R10);          // the closure context from the stub
-  cg.movFromMem(R15, R12, 16);  // the Oskel global base
-  cg.movFromMem(R11, R12, 24);  // the shared arena state
-  cg.movFromMem(R13, R11, 0);   // the arena cursor
-  cg.movFromMem(R14, R11, 8);   // the arena end
+  if (sig.libraryState) {
+    cg.leaRipData(R12, 0);  // the object's own `.data` block
+  } else {
+    cg.movReg(R12, R10);  // the closure context from the stub
+  }
 
   // Save the C arguments before any helper call. The SSE slots keep the raw
   // bits: a `float` is narrowed back to binary32 below, a `double` is verbatim.
@@ -16354,6 +16354,22 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
       cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
     }
   }
+
+  // A library export runs the module body on first entry, which clobbers every
+  // caller-saved register -- so it happens only once the C arguments are staged
+  // above. The state is then read from the block the body published into.
+  if (sig.libraryState) {
+    CodeGen::Label ready = cg.newLabel();
+    cg.movFromMem(R11, R12, 16);
+    cg.testReg(R11);
+    cg.jcc(Jcc::Ne, ready);
+    cg.callLabel(sig.moduleInit);
+    cg.bind(ready);
+  }
+  cg.movFromMem(R15, R12, 16);  // the Oskel global base
+  cg.movFromMem(R11, R12, 24);  // the shared arena state
+  cg.movFromMem(R13, R11, 0);   // the arena cursor
+  cg.movFromMem(R14, R11, 8);   // the arena end
 
   // Assemble each struct parameter's C bytes below the window. A register-class
   // struct contributes one eightbyte per entry; a class-MEMORY struct (or one
@@ -16457,9 +16473,16 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
     cg.movToMem(Rbp, slot + 8, Rdx);
   }
 
-  // Call the Oskel closure. The context is an `AotValue` (Func, AotClosure*).
-  cg.movFromMem(Rdi, R12, 0);
-  cg.movFromMem(Rsi, R12, 8);
+  // Call the Oskel closure. A registration keeps it in its context as an
+  // `AotValue` (Func, AotClosure*); a library export reads it from its global
+  // slot, so two exports never share a context word.
+  if (sig.libraryState) {
+    cg.movFromMem(Rdi, R15, 16LL * sig.librarySlot);
+    cg.movFromMem(Rsi, R15, 16LL * sig.librarySlot + 8);
+  } else {
+    cg.movFromMem(Rdi, R12, 0);
+    cg.movFromMem(Rsi, R12, 8);
+  }
   cg.movImm(Rdx, arity);
   cg.leaMem(Rcx, Rbp, kArgs);
   cg.callLabel(call);
@@ -20779,14 +20802,20 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // reference (`var f = abs; f("x")`). The arity message is the shared one; the
   // type message is added only in the hosted mode, so a freestanding image
   // stays byte for byte what it was.
+  // A library export is a callback body, so the messages it can raise are
+  // interned whenever a body is emitted -- not only when an `extern "C"` block
+  // exists. A program with neither keeps every blob unbound and its image byte
+  // for byte.
+  const bool hasCallbackBodies =
+      externThunks != nullptr || (callbacks != nullptr && !callbacks->empty());
   DataBlob msgExternType;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgExternType = addText("argument type does not match the extern \"C\" declaration");
   }
   // The returned-`cstring` scan cap message, hosted only, for the same
   // byte-identity reason.
   DataBlob msgCStringTooLong;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCStringTooLong = addText(
         "a C function returned a 'cstring' longer than 16777216 bytes with no NUL "
         "terminator; the host broke the `const char *` contract");
@@ -20794,7 +20823,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // A callback registration that cannot get its executable stub. Hosted only:
   // the freestanding image has no `extern "C"` surface and no `mmap`.
   DataBlob msgCallback;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCallback = addText("could not allocate a callback trampoline");
   }
   // A callback that returns a struct by value must produce a struct (a map).
@@ -20802,7 +20831,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // AOT sink keeps the fixed prefix, like every other dynamic tail.
   DataBlob msgCallbackStruct;
   DataBlob msgCallbackField;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCallbackStruct = addText("a callback returning a struct must return a struct value");
     msgCallbackField = addText("the struct returned by a callback is missing field");
   }
@@ -21310,15 +21339,31 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // both need the same `void*` box: binding its label twice is a codegen error,
   // so the loader below emits its copy only when the extern block did not.
   bool voidPtrBoxEmitted = false;
-  if (externThunks != nullptr) {
+  // A library export (PHASE 10.5) is a callback body with a static state block,
+  // so the bodies are emitted here even when the program has no `extern "C"`
+  // declaration at all. The stub-page helper belongs to a real registration and
+  // is emitted only when one exists.
+  const bool hasCallbacks = callbacks != nullptr && !callbacks->empty();
+  bool hasRegisteredCallbacks = false;
+  if (hasCallbacks) {
+    for (const AotCallbackSignature& signature : *callbacks) {
+      if (!signature.libraryState) {
+        hasRegisteredCallbacks = true;
+        break;
+      }
+    }
+  }
+  if (externThunks != nullptr || hasCallbacks) {
     // The box is emitted only for a signature that needs it, so a program with
     // no `ptr`-returning binding and no `ptr` callback parameter keeps its
     // binary byte for byte.
     bool needsVoidPtrBox = false;
-    for (const AotExternThunk& thunk : *externThunks) {
-      if (thunk.returns == ffi::ReturnClass::Ptr) {
-        needsVoidPtrBox = true;
-        break;
+    if (externThunks != nullptr) {
+      for (const AotExternThunk& thunk : *externThunks) {
+        if (thunk.returns == ffi::ReturnClass::Ptr) {
+          needsVoidPtrBox = true;
+          break;
+        }
       }
     }
     if (!needsVoidPtrBox && callbacks != nullptr) {
@@ -21351,21 +21396,28 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     // A callback's C function pointer is a runtime stub (the image text is not
     // writable), so the helper and the shared bodies are emitted before the
     // thunks that reference them.
+    // An extern thunk that takes a callback parameter refers to the stub-page
+    // helper even when no signature in `callbacks` is a registration, so it is
+    // emitted whenever a thunk could reach it.
     CodeGen::Label callbackCreate = cg.newLabel();
-    if (callbacks != nullptr && !callbacks->empty()) {
+    if (hasRegisteredCallbacks || externThunks != nullptr) {
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
                          extras.callbackStateSlot, extras.abi, extras.os);
+    }
+    if (hasCallbacks) {
       for (const AotCallbackSignature& signature : *callbacks) {
         emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.tableNew,
                          handles.memberSet, handles.memberGet, voidPtrBox, fail, msgOom,
                          msgExternType, msgCStringTooLong, msgCallbackStruct, msgCallbackField);
       }
     }
-    for (const AotExternThunk& thunk : *externThunks) {
-      emitExternThunk(cg, thunk, fail, handles.alloc, handles.memberGet, handles.tableNew,
-                      handles.memberSet, voidPtrBox, msgArity, msgExternType, msgOom,
-                      msgCStringTooLong, callbacks, callbackCreate,
-                      extras.callbackStateSlot, extras.abi);
+    if (externThunks != nullptr) {
+      for (const AotExternThunk& thunk : *externThunks) {
+        emitExternThunk(cg, thunk, fail, handles.alloc, handles.memberGet, handles.tableNew,
+                        handles.memberSet, voidPtrBox, msgArity, msgExternType, msgOom,
+                        msgCStringTooLong, callbacks, callbackCreate, extras.callbackStateSlot,
+                        extras.abi);
+      }
     }
   }
   // `dlopen`/`dlsym` return a `void*` boxed by the same helper the extern

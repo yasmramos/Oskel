@@ -1067,7 +1067,19 @@ corpus are clean.
   The arm64 Mach-O writer rejects a block (it would need an ADRP/PAGEOFF12
   pair) and so does the Mach-O `-r` merge (it would have to rename each
   object's `oskel_data`); neither is reachable today, since nothing lowers a
-  program with writable state yet (BACKLOG section 6 item 28).
+  program with writable state yet (BACKLOG section 6 item 28).- `export fn` (PHASE 10.5) is the library entry point. It is an ordinary
+  function for Oskel code -- the modifier adds an external symbol, not a new
+  kind of callable -- so it adds no opcode and the VM runs it unchanged. The
+  compiler validates the signature (`int`, `double`, `bool`, `cstring`, `ptr`
+  and nothing) and records `Bytecode::exportedFns`, which is serialized in
+  `bytecode_io` because the wrapper is emitted after the body and must not
+  re-derive the types. `export` is a keyword now, so the VS Code grammar
+  carries it. `oskel build` still stops with "export fn 'X' has no C entry
+  point yet" and exit 65: the wrapper is the remaining piece, and exporting the
+  internal convention would produce a symbol a C compiler calls wrongly.
+  `tests/export_fn.oskl` is the VM half and is deliberately absent from
+  `oskel_aot_parity_fixtures`; `oskel.build_rejects_export_fn` pins the
+  refusal. `docs/library.md` describes the state block the wrapper needs.
 
 ## The own Windows PE linker (PHASE 10.3a)
 
@@ -1239,6 +1251,60 @@ corpus are clean.
 - Every packaging format ships `oskelld` (`/usr/bin/oskelld`,
   `/usr/local/bin/oskelld`, `{app}\bin\oskelld.exe`) beside `oskelc`, `oskelp`
   and `bindgen`, and `oskelc_has_no_vm` scans it for VM/JIT symbols too.
+
+## The library build (PHASE 10.4/10.5)
+
+- A module-level `export fn` is an ordinary Oskel function plus a C entry point.
+  `oskel build --mode hosted --emit-object` emits the object; the VM runs the
+  same file unchanged. The object defines **no `main`** and exports one symbol
+  per `export fn` plus `oskel_module_init`. `--emit-object` requires hosted: a
+  freestanding image has no host and no linker, so an `export fn` there is a
+  dedicated message and exit 65 (`oskel.build_rejects_freestanding_export_fn`),
+  never the internal convention exported.
+- The wrapper **is** `emitCallbackBody` with
+  `AotCallbackSignature::libraryState`: the context address comes from
+  `lea [rip + oskel_data]` instead of `r10`, and the body gains a first-call
+  step. Do not fork a second argument-window/return-conversion emitter -- the
+  two would drift.
+- The state block is 48 bytes of `.data` (`kLibraryStateSize`), deliberately the
+  callback context layout so one emitter serves both: `+16` global table base
+  (also the "body has run" flag), `+24` pointer to the arena state, `+32`
+  cursor, `+40` end. `emitRootEpilogue(cg, callbackStateSlot, libraryState)`
+  publishes it on every root exit, so the next call resumes from the program's
+  current arena. C may hold a pointer the library returned, so the block is
+  process-lifetime.
+- **Stage the C arguments before the module init.** The init runs the module
+  body, which clobbers every caller-saved register; reading an argument
+  afterwards hands the box a stale value. A `cstring` parameter arrived as
+  garbage and the process segfaulted -- the first version had the init before
+  the staging and every scalar test still passed, because `add`/`scale` were
+  called after an explicit `oskel_module_init`.
+- **The callback message blobs are interned when a body is emitted, not when an
+  `extern "C"` block exists.** `msgExternType`, `msgCStringTooLong`,
+  `msgCallback`, `msgCallbackStruct` and `msgCallbackField` were guarded by
+  `externThunks != nullptr`, so a pure library build left `msgExternType`
+  unbound and the body's `bad` path referenced label `-1` ("codegen: finalize
+  with unbound label references"). The guard is now
+  `externThunks != nullptr || !callbacks->empty()`; a program with neither keeps
+  every blob unbound and its image byte for byte.
+- The signature surface: a parameter is `int`, `double`, `bool`, `cstring` or
+  `ptr`; a return is the first four or nothing. `ptr` is parameter-only -- a
+  `ptr` return gives the caller an arena handle, not its own address
+  (`tests/errors/export_fn_return_ptr.oskl`). `int` is a C `int` (32-bit,
+  sign-extended into the payload), matching `extern "C"`.
+- Tests: `tests/export_fn_library.oskl` is both a VM fixture (the `tests/*.oskl`
+  glob) and the library `tests/hosted/export_fn_caller.c` links;
+  `tests/build_library.cmake` drives it and is registered three times --
+  `oskel.build_library` (Linux x86-64, the execution gate),
+  `oskel.build_library_macos` (builds and links on an arm64 host, skips the run)
+  and `oskel.build_library_windows` (MSVC or a POSIX-dialect mingw). The Windows
+  object can be inspected without a Windows host:
+  `oskel build --target x86_64-windows-win64 --mode hosted --emit-object` gives
+  a COFF object with a 48-byte `.data` and one `IMAGE_REL_AMD64_REL32 .data`
+  per entry point.
+- Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
+  ADRP/PAGEOFF12 pair for the block, the Mach-O `-r` rename of `oskel_data`, and
+  the shared library (`--emit-shared`). BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 
