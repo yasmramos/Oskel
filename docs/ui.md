@@ -129,7 +129,8 @@ they are not part of the public API and are not documented for users.
 
 | Class | Meaning |
 | --- | --- |
-| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus` state and no-op defaults; not drawn on its own |
+| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state and no-op defaults; not drawn on its own |
+| `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
 | `Window(title, width, height, child)` | top-level frame and background |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
@@ -151,25 +152,35 @@ they are not part of the public API and are not documented for users.
 
 A widget is a class extending `Component`, which implements the `Widget`
 contract. `Component` owns the frame (`x`, `y`, `w`, `h`), the pointer/focus
-state (`hover`, `pressed`, `focus`) and the no-op defaults for `measure`,
-`place`, `collect`, `hitTest`, `setHover`, `setPressed` and `clearPressed`; a
-subclass overrides only what it needs. It never paints, listens for events or
-knows a backend: the display list and the window loop stay outside the base.
-`type(node)` reports the concrete class name, so a `Checkbox` is a `Checkbox`,
-not a map with a `kind`. Oskel erases classes to maps with a method table, so
-the VM and `oskel build` run the same code.
+state (`hover`, `pressed`, `focus`, `disabled`) and the no-op defaults for
+`measure`, `place`, `collect`, `hitTest`, `setHover`, `setPressed` and
+`clearPressed`; a subclass overrides only what it needs. It never paints,
+listens for events or knows a backend: the display list and the window loop stay
+outside the base. `type(node)` reports the concrete class name, so a `Checkbox`
+is a `Checkbox`, not a map with a `kind`. Oskel erases classes to maps with a
+method table, so the VM and `oskel build` run the same code.
+
+`withDisabled(true)` is meaningful on the six interactive widgets (`Button`,
+`Checkbox`, `Slider`, `List`, `Menu` and `TextField`). It clears hover, pressed
+and focus, makes `hitTest` return `nil`, removes the widget from focus traversal,
+and turns every pointer, keyboard, drag and IME handler into a no-op. The
+display list still contains the widget, but it paints `disabledBackground` and
+`disabledColor` and never appends a `focus` command. `withDisabled(false)`
+restores the normal behaviour without moving the widget in the layout.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
-tree. Every `Component` carries `hover`, `pressed` and `focus`, which the
-pointer and keyboard primitives mutate; only `Button`, `Checkbox`, `TextField`,
-`Slider` and `List` use them for colour and focus. A widget that is not
-interactive overrides `hitTest` to return `nil`, which also keeps the inherited
-pointer helpers inert. A button or checkbox fill comes from `background`,
-`hoverBackground` or `pressedBackground` in that precedence, and a focused
-widget emits a `focus` command. A checked checkbox paints a filled square
-inside the box. A wrapped `Text` caches the lines its last measure or place
-produced and emits one `text` command per line.
+tree. Every `Component` carries `hover`, `pressed`, `focus` and `disabled`, which
+the pointer and keyboard primitives mutate; only `Button`, `Checkbox`,
+`TextField`, `Slider`, `List` and `Menu` use them for colour and focus. A widget
+that is not interactive overrides `hitTest` to return `nil`, which also keeps
+the inherited pointer helpers inert. A button or checkbox fill comes from
+`background`, `hoverBackground` or `pressedBackground` in that precedence, and a
+focused widget emits a `focus` command. A disabled widget uses
+`disabledBackground`/`disabledColor` instead and emits no `focus` command. A
+checked checkbox paints a filled square inside the box. A wrapped `Text` caches
+the lines its last measure or place produced and emits one `text` command per
+line.
 
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
 widgets in tree order; `activateFocused(root)` runs a button or menu action or
@@ -295,20 +306,22 @@ build.
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
-  `Menu` is a flat action list: it has no submenus, separators, checked or
-  disabled items and no popup/overlay placement, so build those from widgets or
-  keep the menu inline.
+  `Menu` is a flat action list: it has no submenus, separators, checked items,
+  per-item disabled state or popup/overlay placement, so build those from
+  widgets or keep the menu inline. A whole `Menu` can be disabled with
+  `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
-  `onClick`, `hover`, `pressed` and `focus`; a `Checkbox` stores `checked`,
-  `onChange`, `hover`, `pressed` and `focus`; a `Slider` stores `min`, `max`,
-  `value`, `step`, `onChange`, `dragging`, `hover`, `pressed` and `focus`; a
-  `List` stores `items`, `selected`, `onSelect`, `rowHeight`, `padding`,
-  `hoverIndex`, `hover`, `pressed` and `focus`; `Menu` reuses those fields and
-  treats `selected` as the active row, but only `activate` calls `onSelect`. A
-  `TextField` stores `value`, `caret`, `anchor`, `onChange`, `onSubmit`, `hover`,
-  `pressed`, `dragging` and `focus`; `anchor` is the fixed end of a selection, so
+  `onClick`, `hover`, `pressed`, `focus` and `disabled`; a `Checkbox` stores
+  `checked`, `onChange`, `hover`, `pressed`, `focus` and `disabled`; a `Slider`
+  stores `min`, `max`, `value`, `step`, `onChange`, `dragging`, `hover`,
+  `pressed`, `focus` and `disabled`; a `List` stores `items`, `selected`,
+  `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `hover`, `pressed`, `focus`
+  and `disabled`; `Menu` reuses those fields and treats `selected` as the active
+  row, but only `activate` calls `onSelect`. A `TextField` stores `value`,
+  `caret`, `anchor`, `onChange`, `onSubmit`, `hover`, `pressed`, `dragging`,
+  `focus` and `disabled`; `anchor` is the fixed end of a selection, so
   `selectionStart`/`selectionEnd` are the ordered pair and the selection is
   empty when it equals `caret`. `selectionX`, `selectionW` and `selectionColor`
   are the painted range and its colour; `scrollX` is the horizontal offset that
@@ -340,7 +353,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
