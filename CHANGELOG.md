@@ -31,6 +31,27 @@ may change between minor versions.
   (`oskel.build_library`, plus the macOS and Windows registrations), and the VM
   runs the same fixture.
 
+- **Row selection in `std.ui.Table`.** `withSelectable(onSelect)` turns a table
+  into a focusable widget: a click, the arrow keys, Home/End and PageUp/PageDown
+  move the selection, `select(index)` sets it directly, and `withSelectable(nil)`
+  returns it to display-only mode. A disabled row is skipped. The default
+  `Table(columns, rows)` stays non-interactive. `tests/native_build_ui.oskl`
+  pins the VM/AOT parity and `tests/cxxbind/skia_ui_test.oskl` checks the
+  selected-row pixels.
+
+- **Vertical `Slider` in `std.ui`.** `withVertical(true)` turns a slider
+  vertical: it fills upward from the bottom, maps a click or drag to the
+  pointer's y, swaps its preferred dimensions to 24 × 160, and makes Up
+  increase while Down decreases. The default stays horizontal.
+  `tests/native_build_ui.oskl` pins the VM/AOT parity and
+  `tests/cxxbind/skia_ui_test.oskl` checks the pixels.
+
+### Fixed
+
+- **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
+  retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
+  that cannot resolve `github.com` for a moment does not fail the release job.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added

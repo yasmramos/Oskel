@@ -1483,6 +1483,7 @@ class Slider extends Component implements Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   dragging: bool = false;
+  vertical: bool = false;
 
   fn init(min: int, max: int, value: int, onChange: function) {
     self.min = min;
@@ -1509,6 +1510,16 @@ class Slider extends Component implements Interactive {
     return self;
   }
 
+  fn withVertical(enabled: bool) {
+    if (self.vertical != enabled) {
+      let width = self.preferredWidth;
+      self.preferredWidth = self.preferredHeight;
+      self.preferredHeight = width;
+      self.vertical = enabled;
+    }
+    return self;
+  }
+
   fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
     self.trackColor = trackColor;
     self.fillColor = fillColor;
@@ -1521,15 +1532,6 @@ class Slider extends Component implements Interactive {
   }
 
   fn collect(out: array) {
-    var trackWidth = self.w - self.thumbSize;
-    if (trackWidth < 0) {
-      trackWidth = 0;
-    }
-    let trackX = self.x + int(self.thumbSize / 2);
-    let trackY = self.y + int((self.h - self.trackHeight) / 2);
-    let filled = int(double(trackWidth) * self._fraction());
-    let thumbX = trackX + filled - int(self.thumbSize / 2);
-    let thumbY = self.y + int((self.h - self.thumbSize) / 2);
     var thumb = self.thumbColor;
     if (self.disabled) {
       thumb = self.disabledBackground;
@@ -1540,16 +1542,44 @@ class Slider extends Component implements Interactive {
     }
     let trackColor = self.disabled ? self.disabledBackground : self.trackColor;
     let fillColor = self.disabled ? self.disabledColor : self.fillColor;
-    _push(out, "rect", trackX, trackY, trackWidth, self.trackHeight,
-          trackColor, "", 0);
-    _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
-          "", 0);
-    _push(out, "rect", thumbX, thumbY, self.thumbSize, self.thumbSize, thumb,
-          "", 0);
+    let length = self._trackLength();
+    let filled = int(double(length) * self._fraction());
+    if (self.vertical) {
+      let trackX = self.x + int((self.w - self.trackHeight) / 2);
+      let trackY = self.y + int(self.thumbSize / 2);
+      _push(out, "rect", trackX, trackY, self.trackHeight, length, trackColor,
+            "", 0);
+      _push(out, "rect", trackX, trackY + length - filled, self.trackHeight,
+            filled, fillColor, "", 0);
+      _push(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
+            self.y + self.h - self.thumbSize - filled, self.thumbSize,
+            self.thumbSize, thumb, "", 0);
+    } else {
+      let trackX = self.x + int(self.thumbSize / 2);
+      let trackY = self.y + int((self.h - self.trackHeight) / 2);
+      _push(out, "rect", trackX, trackY, length, self.trackHeight, trackColor,
+            "", 0);
+      _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
+            "", 0);
+      _push(out, "rect", trackX + filled - int(self.thumbSize / 2),
+            self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
+            self.thumbSize, thumb, "", 0);
+    }
     if (self.focus && !self.disabled) {
       _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
     }
+  }
+
+  fn _trackLength(): int {
+    var length = self.w - self.thumbSize;
+    if (self.vertical) {
+      length = self.h - self.thumbSize;
+    }
+    if (length < 0) {
+      length = 0;
+    }
+    return length;
   }
 
   fn setPressed(x: int, y: int): bool {
@@ -1558,7 +1588,7 @@ class Slider extends Component implements Interactive {
     }
     self.pressed = true;
     self.dragging = true;
-    _ = self._setFromX(x);
+    _ = self._setFromPosition(x, y);
     return true;
   }
 
@@ -1566,7 +1596,7 @@ class Slider extends Component implements Interactive {
     if (self.disabled || !self.dragging) {
       return false;
     }
-    return self._setFromX(x);
+    return self._setFromPosition(x, y);
   }
 
   fn clearPressed(): bool {
@@ -1588,7 +1618,11 @@ class Slider extends Component implements Interactive {
     if (self.disabled || delta == 0) {
       return false;
     }
-    let next = self._snap(self.value + delta * self.step);
+    var steps = delta;
+    if (self.vertical) {
+      steps = -steps;
+    }
+    let next = self._snap(self.value + steps * self.step);
     if (next == self.value) {
       return false;
     }
@@ -1626,6 +1660,13 @@ class Slider extends Component implements Interactive {
     return next;
   }
 
+  fn _setFromPosition(x: int, y: int): bool {
+    if (self.vertical) {
+      return self._setFromY(y);
+    }
+    return self._setFromX(x);
+  }
+
   fn _setFromX(x: int): bool {
     if (self.disabled) {
       return false;
@@ -1634,6 +1675,32 @@ class Slider extends Component implements Interactive {
     let span = self.w - self.thumbSize;
     if (span > 0 && self.max > self.min) {
       var ratio = double(x - (self.x + int(self.thumbSize / 2))) / double(span);
+      if (ratio < 0.0) {
+        ratio = 0.0;
+      }
+      if (ratio > 1.0) {
+        ratio = 1.0;
+      }
+      next = self.min + int(ratio * double(self.max - self.min) + 0.5);
+    }
+    next = self._snap(next);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+
+  fn _setFromY(y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    var next = self.value;
+    let span = self.h - self.thumbSize;
+    if (span > 0 && self.max > self.min) {
+      let top = self.y + int(self.thumbSize / 2);
+      var ratio = 1.0 - double(y - top) / double(span);
       if (ratio < 0.0) {
         ratio = 0.0;
       }
@@ -1973,28 +2040,69 @@ class List extends Component implements Interactive {
   }
 }
 
-// A read-only data table. `columns` holds the header labels and `rows` holds
-// one array of cell strings per row. Columns share the available width
-// equally; a cell is clipped to its column and is never wrapped or edited.
-// The table is deliberately not interactive: a click falls through to the
+// A data table. `columns` holds the header labels and `rows` holds one array
+// of cell strings per row. Columns share the available width equally; a cell
+// is clipped to its column and is never wrapped or edited. The table is
+// display-only until `withSelectable` installs a callback; then a click and
+// the keyboard select a row, and without it a click falls through to the
 // widget behind it. Wrap it in a `Scroll` when the rows overflow.
-class Table extends Component {
+class Table extends List {
   columns: array;
   rows: array;
-  rowHeight: int = 24;
   headerHeight: int = 28;
-  padding: int = 8;
-  size: int = 14;
-  preferredWidth: int = 320;
-  background: int = 0xFFFFFFFF;
   headerBackground: int = 0xFFE5E7EB;
   headerColor: int = 0xFF374151;
-  color: int = 0xFF111827;
+  selectable: bool = false;
   _widths: array = [];
 
   fn init(columns: array, rows: array) {
+    super(rows, -1, nil);
     self.columns = columns;
     self.rows = rows;
+    self.preferredWidth = 320;
+  }
+
+  // A table is display-only until this installs a selection callback. The
+  // inherited selection, hover and keyboard paths stay inert while it is off.
+  fn withSelectable(onSelect: function) {
+    self.onSelect = onSelect;
+    self.selectable = onSelect != nil;
+    if (!self.selectable) {
+      self.selected = -1;
+      self.hoverIndex = -1;
+      self.hover = false;
+      self.pressed = false;
+      self.focus = false;
+    }
+    return self;
+  }
+
+  fn select(index: int): bool {
+    if (!self.selectable) {
+      return false;
+    }
+    return super.select(index);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (!self.selectable) {
+      return false;
+    }
+    return super.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!self.selectable) {
+      return false;
+    }
+    return super.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    if (!self.selectable) {
+      return false;
+    }
+    return super.clearPressed();
   }
 
   fn _headerSize(): int {
@@ -2038,8 +2146,39 @@ class Table extends Component {
     return self;
   }
 
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding + self._headerSize();
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2 - self._headerSize();
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
   fn collect(out: array) {
-    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    let background = self.disabled ? self.disabledBackground : self.background;
+    _push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
     var widths = self._widths;
     if (len(widths) != len(self.columns)) {
       widths = self._computeWidths(self.w - self.padding * 2);
@@ -2047,18 +2186,22 @@ class Table extends Component {
     let headerY = self.y + self.padding;
     let headerSize = self._headerSize();
     if (headerSize > 0) {
+      let headerBackground = self.disabled ? self.disabledBackground
+                                           : self.headerBackground;
       _push(out, "rect", self.x, headerY, self.w, headerSize,
-            self.headerBackground, "", 0);
+            headerBackground, "", 0);
       var headerX = self.x + self.padding;
       var column = 0;
       while (column < len(self.columns)) {
         let columnW = widths[column];
         let innerW = columnW - self.padding * 2;
         if (innerW > 0) {
+          let headerColor = self.disabled ? self.disabledColor
+                                          : self.headerColor;
           _push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
           _push(out, "text", headerX + self.padding,
                 headerY + int((headerSize + self.size) / 2),
-                innerW, self.size, self.headerColor,
+                innerW, self.size, headerColor,
                 self.columns[column], self.size);
           _push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
                 0);
@@ -2068,17 +2211,34 @@ class Table extends Component {
       }
     }
     var rowY = headerY + headerSize;
+    var index = 0;
     for row in self.rows {
+      let rowDisabled = self.isItemDisabled(index);
+      if (self.selectable && !self.disabled && !rowDisabled) {
+        if (index == self.selected) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
+      }
       var cellX = self.x + self.padding;
       var column = 0;
       while (column < len(self.columns)) {
         let columnW = widths[column];
         let innerW = columnW - self.padding * 2;
         if (innerW > 0 && column < len(row)) {
+          var cellColor = self.color;
+          if (self.disabled || rowDisabled) {
+            cellColor = self.disabledColor;
+          } else if (self.selectable && index == self.selected) {
+            cellColor = self.selectedColor;
+          }
           _push(out, "clip", cellX, rowY, columnW, self.rowHeight, 0, "", 0);
           _push(out, "text", cellX + self.padding,
                 rowY + int((self.rowHeight + self.size) / 2),
-                innerW, self.size, self.color, row[column], self.size);
+                innerW, self.size, cellColor, row[column], self.size);
           _push(out, "clipEnd", cellX, rowY, columnW, self.rowHeight, 0, "",
                 0);
         }
@@ -2086,10 +2246,21 @@ class Table extends Component {
         column = column + 1;
       }
       rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.selectable && self.focus && !self.disabled) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
     }
   }
 
   fn hitTest(x: int, y: int) {
+    if (!self.selectable || self.disabled) {
+      return nil;
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
     return nil;
   }
 }
@@ -4622,6 +4793,12 @@ fn _collectFocusable(node, out) {
     }
     return;
   }
+  if (kind == "Table") {
+    if (!node.disabled && node.selectable) {
+      out[len(out)] = node;
+    }
+    return;
+  }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
       kind == "Input" || kind == "Slider" || kind == "List") {
     if (!node.disabled) {
@@ -4685,8 +4862,8 @@ fn _focusHit(root, x, y): bool {
     return false;
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Input" && kind != "Slider" && kind != "List" && kind != "Menu" &&
-      kind != "MenuBar") {
+      kind != "Input" && kind != "Slider" && kind != "List" &&
+      kind != "Table" && kind != "Menu" && kind != "MenuBar") {
     return clearFocus(root);
   }
   var list = [];
@@ -5230,7 +5407,7 @@ fn homeFocused(root): bool {
   if (_isTextInput(node)) {
     return node.home();
   }
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "Menu") {
     return node.selectFirst();
   }
   return false;
@@ -5246,7 +5423,7 @@ fn endFocused(root): bool {
   if (_isTextInput(node)) {
     return node.end();
   }
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "Menu") {
     return node.selectLast();
   }
   return false;
@@ -5326,7 +5503,7 @@ fn pageFocused(root, delta): bool {
     return false;
   }
   let kind = type(node);
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "Menu") {
     if (node.page(delta)) {
       return true;
     }
@@ -5350,8 +5527,8 @@ fn adjustFocused(root, delta): bool {
     return false;
   }
   let kind = type(node);
-  if (kind != "Slider" && kind != "List" && kind != "Menu" &&
-      kind != "Input" && kind != "MenuBar") {
+  if (kind != "Slider" && kind != "List" && kind != "Table" &&
+      kind != "Menu" && kind != "Input" && kind != "MenuBar") {
     return false;
   }
   return node.adjust(delta);
