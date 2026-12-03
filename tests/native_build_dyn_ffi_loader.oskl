@@ -1,7 +1,10 @@
 // `dlopen`/`dlsym` in a hosted native image (BACKLOG §6 item 46): the loader
 // asks the host, so the binary must answer exactly what the VM answers. The
-// symbols are ones every hosted engine exports (`strlen`, `abs`), and the
 // handle is the running process, so no library name is platform-specific.
+//
+// The Windows image links the static CRT (`/MT`), which exports nothing, so a
+// libc name such as `strlen` is not reachable through the process handle. Ask
+// kernel32 for its symbols there, and libc on the platforms that share it.
 
 // A `ptr`-returning binding and the loader share one `void*` box in the AOT
 // image, and emitting it twice was a codegen error, so the two live in the
@@ -10,18 +13,28 @@ extern "C" {
   fn malloc(size: int): ptr;
 }
 
+fn firstSymbol(): string {
+  if (platform() == "windows") { return "GetCurrentProcessId"; }
+  return "strlen";
+}
+
+fn secondSymbol(): string {
+  if (platform() == "windows") { return "GetTickCount"; }
+  return "abs";
+}
+
 let lib = dlopen(nil);
 print(type(lib));
 print(ptrToInt(lib) != 0);
 
-let p = dlsym(lib, "strlen");
+let p = dlsym(lib, firstSymbol());
 print(type(p));
 print(ptrToInt(p) != 0);
 
 let missing = pcall(() => dlsym(lib, "oskel_no_such_symbol"));
 print(missing.ok);
 
-print(dlsym(dlopen(nil), "abs") != nil);
+print(dlsym(dlopen(nil), secondSymbol()) != nil);
 
 let block = malloc(8);
 print(type(block));

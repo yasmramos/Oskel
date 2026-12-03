@@ -5288,16 +5288,16 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
-  focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a vertical action `Menu`, a clipped `Scroll` with
+  focus, pointer hit testing, a single-line `TextField`, a multi-line `Input`,
+  a horizontal `Slider`, a selectable `List`, a vertical action `Menu` with
+  collapsible inline submenus, a clipped `Scroll` with
   vertical and opt-in horizontal scrolling, disabled states for the interactive
   widgets and an `Image` widget, all
   plain Oskel over the portable primitive surface. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
-  resize. Multi-line fields and animation remain
-  post-1.0 work.
+  resize. Animation remains post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.

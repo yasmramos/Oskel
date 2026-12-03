@@ -320,4 +320,34 @@ _ = ui.pointerUp(barRoot, 35, 30);
 barCanvas.close();
 barSurface.close();
 
+// A Window overlay paints above the content, and a popup submenu paints above
+// the overlay menu itself.
+let overlayChild = ui.Menu(["A", "B"], (index: any) => nil)
+  .withMenuStyle(0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827, 0xFF111827);
+let overlayMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, overlayChild);
+let overlayRoot = ui.Window("Overlay", 240, 120,
+                             ui.Button("Behind", () => nil))
+  .withOverlay(overlayMenu, 10, 10);
+ui.layout(overlayRoot, 240, 120);
+let overlaySurface = skia.Surfaces.raster(240, 120);
+let overlayCanvas = overlaySurface.getCanvas();
+skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
+let overlayImage = overlaySurface.makeImageSnapshot();
+assertEq(skia.imagePixel(overlayImage, 12, 12), 0xFFFFFFFF);
+assertEq(skia.imagePixel(overlayImage, 200, 100), 0xFF2563EB);
+overlayImage.close();
+
+overlayMenu.selected = 0;
+assert(overlayMenu.openSubmenu(0));
+ui.layout(overlayRoot, 240, 120);
+skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
+let popupImage = overlaySurface.makeImageSnapshot();
+assertEq(skia.imagePixel(popupImage, 172, 50), 0xFFF3F4F6);
+assertEq(skia.imagePixel(popupImage, 12, 12), 0xFFFFFFFF);
+popupImage.close();
+overlayCanvas.close();
+overlaySurface.close();
+
 print("skia ui ok");

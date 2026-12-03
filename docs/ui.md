@@ -64,7 +64,9 @@ outside the widget cancels the click, except that a text-field drag keeps
 extending the selection after the pointer leaves the field. A press on a
 `TextField` places its caret. The mouse wheel scrolls the deepest `Scroll`
 under the pointer by whole `step`s; a horizontal wheel delta moves it sideways
-when the Scroll has `withHorizontal(true)`.
+when the Scroll has `withHorizontal(true)`. Tab moves focus, Left/Right
+expand or collapse a focused menu's submenu, and Escape closes an open popup
+before it closes the window.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -103,7 +105,7 @@ a headless test can drive the same state:
 | `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `TextField`, `Slider`, `List` and `Menu` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
 | `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, or no-op on a text field, slider or list |
-| `submitFocused(root)` | run a text field's `onSubmit`; buttons, checkboxes and menus behave like `activateFocused` |
+| `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; buttons, checkboxes and menus behave like `activateFocused` |
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
@@ -115,8 +117,10 @@ a headless test can drive the same state:
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
-| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), or page the nearest enclosing `Scroll` when the focused widget has no page action left |
+| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps or the focused list/menu by `delta` rows |
+| `expandFocused(root)` / `collapseFocused(root)` | open or close the focused menu's submenu; Left/Right call them before falling back to list adjustment |
+| `dismissPopups(root)` | close every open popup submenu in the tree; Escape and a click outside the popup call it |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
 | `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
@@ -131,7 +135,7 @@ they are not part of the public API and are not documented for users.
 | --- | --- |
 | `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state and no-op defaults; not drawn on its own |
 | `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
-| `Window(title, width, height, child)` | top-level frame and background |
+| `Window(title, width, height, child)` | top-level frame and background; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `Padding(all, child)` | inset one child |
@@ -144,8 +148,9 @@ they are not part of the public API and are not documented for users.
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | horizontal integer slider; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
-| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` renders a child menu inline; put it inside a `Scroll` when the rows overflow |
+| `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `Input(value, placeholder, onChange)` | multi-line input; explicit newlines split hard rows, `withRows(n)` sets the visible height, the field scrolls vertically to keep the caret visible and the focused row scrolls horizontally. A click places the caret, a drag selects across rows, Home/End move to the row's ends, Up/Down move by row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
@@ -177,27 +182,46 @@ disabled `Menu` row cannot be highlighted and `activate` ignores it; disabling
 the active row clears the highlight. A whole widget disabled with
 `withDisabled(true)` still makes every row inert.
 
-`Menu` also supports separators, checked items and inline submenus.
+`Menu` also supports separators, checked items and submenus.
 `withSeparator(index, true)` (or `withSeparators([...])`) turns a row into a
 non-selectable divider. `withCheckedItem(index, checked)` makes a row checkable
 and paints `[x]` or `[ ]`; activating it toggles the state and then calls
 `onSelect(index)`, while `withCheckedItems([...])` marks several checked.
 `withSubmenu(index, child)` attaches a child `Menu`; the parent row is a
-non-selectable header drawn with `>`, and the child rows are indented and
-selectable. A child row calls the child menu's `onSelect`, not the parent's.
-Submenus are inline: there is no popup or overlay. A disabled parent hides its
-child rows, and keyboard and pointer navigation skip separators and headers.
+non-selectable header drawn with `v` when expanded or `>` when collapsed, and
+the child rows are indented and selectable. A child row calls the child menu's
+`onSelect`, not the parent's. Clicking a header toggles its submenu;
+`withSubmenuExpanded(index, expanded)` and `withSubmenuCollapsed(index)` set the
+state directly, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)`
+flips it. A collapsed submenu's rows leave the layout and the display list, so
+the menu's measured height shrinks. A disabled parent hides its child rows, and
+keyboard and pointer navigation skip separators and headers.
+
+Right/Left also expand and collapse the header that owns the active row through
+`expandFocused`/`collapseFocused`; when the active row is a plain item, Right
+opens the first header and Left falls back to moving the selection.
+
+`withPopup(true)` turns submenus into floating panels. The menu then keeps only
+its top-level rows; `openSubmenu(index)` opens the child beside the header,
+`closePopup()` closes it, and `dismissPopups()` closes it and every nested
+popup. A popup menu should be attached with `Window.withOverlay(menu, x, y)`:
+the overlay is painted after the content, hit-tested first, clipped to the
+window and included in focus traversal. Right/Left open, enter and close the
+popup; Up/Down move inside it; a click outside it, or Escape, closes it. A child
+menu may itself be a popup, so nested popups work.
+
 The `with...` row builders (`withDisabledItem`, `withSeparator`,
-`withCheckedItem` and `withSubmenu`) address the top-level `items` array. The
-interactive state (`selected`, `hoverIndex`, `select` and `adjust`) addresses
-the flattened visible rows, so a submenu shifts the indexes of the rows after
-it.
+`withCheckedItem`, `withSubmenu` and `withSubmenuExpanded`) address the
+top-level `items` array. The interactive state (`selected`, `hoverIndex`,
+`select` and `adjust`) addresses the flattened visible rows, so an expanded
+inline submenu shifts the indexes of the rows after it. In popup mode the
+flattened rows are the top-level rows because the child rows live in the popup.
 
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
 tree. Every `Component` carries `hover`, `pressed`, `focus` and `disabled`, which
 the pointer and keyboard primitives mutate; only `Button`, `Checkbox`,
-`TextField`, `Slider`, `List` and `Menu` use them for colour and focus. A widget
+`TextField`, `Input`, `Slider`, `List` and `Menu` use them for colour and focus. A widget
 that is not interactive overrides `hitTest` to return `nil`, which also keeps
 the inherited pointer helpers inert. A button or checkbox fill comes from
 `background`, `hoverBackground` or `pressedBackground` in that precedence, and a
@@ -209,17 +233,20 @@ line.
 
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
 widgets in tree order; `activateFocused(root)` runs a button or menu action or
-toggles a checkbox, `submitFocused(root)` submits a text field, and `insertText`,
+toggles a checkbox, `submitFocused(root)` submits a text field (or inserts a newline in an `Input` without `onSubmit`), and `insertText`,
 `backspaceFocused`, `deleteFocused`, `moveCaretFocused` and `extendCaretFocused`
 edit the focused field. A pointer press focuses the widget under the cursor and
-clears focus when it lands on a non-interactive widget; on a `TextField` the
-press places the caret, and dragging extends the selection from that anchor.
+clears focus when it lands on a non-interactive widget; on a `TextField` or
+`Input` the press places the caret, and dragging extends the selection from
+that anchor.
 The window loop maps
 Tab (Shift+Tab goes backwards), Return, Space, Backspace, Delete and the arrow
 keys to these helpers; left and right move a text field's caret or adjust a
-focused slider, while up and down move a focused list's selection or a menu's
-highlight. PageUp/PageDown page a focused list/menu, or the nearest enclosing
-`Scroll` when the focused widget has no page action left. Shift+Left/Right and
+focused slider, while up and down move a focused list's selection, a menu's
+highlight or an `Input` caret by one row. PageUp/PageDown page a focused
+list/menu, move an `Input` caret by one viewport, or page the nearest enclosing
+`Scroll` when the focused widget has no page action left. Home/End move a
+focused `Input` caret to the current row's ends. Shift+Left/Right and
 Shift+Home/End extend a field selection; Ctrl+A selects all and
 Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
 
@@ -266,8 +293,9 @@ emits its background rectangle followed by its label, a checkbox emits its box
 (and an inner square when checked) followed by its label, a slider emits its
 track, filled range and thumb, a list emits its background, the selected or
 hovered row background and one text command per row, a text field emits its
-background, text or placeholder, caret and focus ring, and containers emit their
-children. A focused button, checkbox, slider, list or text field appends one
+background, text or placeholder, caret and focus ring (an `Input` emits one
+text command per row), and containers emit their children. A focused button,
+checkbox, slider, list, text field or input appends one
 `focus` command, which the Skia backend draws as four border rectangles. A
 `Scroll` wraps its child in one `clip`/`clipEnd` pair. When an axis
 overflows it also emits that axis's scrollbar track and thumb as two `rect`
@@ -318,6 +346,13 @@ build.
   arrives through `SDL_EVENT_TEXT_EDITING`, is rendered inline with an
   underline and its selected range, and is committed by the final text-input
   event; the candidate window is owned by SDL and the platform IME.
+- An `Input` is multi-line but hard-wrapped: only explicit newlines start a
+  row, and a row wider than the field scrolls horizontally. It scrolls
+  vertically to keep the caret visible; `withRows(n)` sets the visible height
+  and `withPreferredWidth(px)` its intrinsic width when a `Row` measures it.
+  Up/Down preserve the caret's horizontal offset as closely as the target row
+  allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
+  viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
 - There is no alignment, border or animation beyond the window's per-frame
   redraw. `Image` loads from a file path, scales into its box and silently draws
   nothing when the renderer cannot decode the file; `withFit("contain")` and
@@ -325,8 +360,8 @@ build.
   decoded dimensions. `Scroll` scrolls vertically by default and horizontally
   only with `withHorizontal(true)`; both axes can overflow at once, and
   `withScrollbar(false)` hides both bars. PageUp/PageDown page the enclosing
-  `Scroll` vertically when a descendant has focus, while a focused `List` or
-  `Menu` pages its own selection first.
+  `Scroll` vertically when a descendant has focus, while a focused `List`,
+  `Menu` or `Input` pages its own selection first.
   `Slider` is horizontal and integer-only;
   a vertical slider, floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
@@ -334,10 +369,13 @@ build.
   A row can be disabled with `withDisabledItem(index, true)` or a set with
   `withDisabledItems(indexes)`; a disabled row is skipped by clicks and
   keyboard navigation.
-  `Menu` supports inline submenus, separators and checked items, but has no
-  popup/overlay placement and no expand/collapse: a submenu is always expanded
-  under its header. Rows can be disabled individually with `withDisabledItem`/
-  `withDisabledItems`, and a whole `Menu` with `withDisabled(true)`.
+  `Menu` supports inline submenus, separators and checked items; a submenu can
+  be expanded or collapsed in place, and a header click toggles it. Right/Left
+  expand and collapse the header that owns the active row. Popup submenus use
+  `withPopup(true)` plus `Window.withOverlay` and have no automatic edge
+  flipping, so a popup that would cross the window edge is clipped. Rows can be
+  disabled individually with `withDisabledItem`/`withDisabledItems`, and a whole
+  `Menu` with `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
@@ -348,8 +386,9 @@ build.
   `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `disabledItems`, `hover`,
   `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
   `selected` as the active row, but only `activate` calls `onSelect`; it also
-  stores `submenus`, `separators`, `checkedItems`, `separatorColor`,
-  `indentWidth`, `checkWidth` and `arrowWidth`. A
+  stores `submenus`, `separators`, `checkedItems`, `expanded`, `popup`,
+  `openIndex`, `popupFocus`, `separatorColor`, `indentWidth`, `checkWidth` and
+  `arrowWidth`. A
   `TextField` stores `value`,
   `caret`, `anchor`, `onChange`, `onSubmit`, `hover`, `pressed`, `dragging`,
   `focus` and `disabled`; `anchor` is the fixed end of a selection, so
@@ -361,13 +400,16 @@ build.
   `compositionStart`/`compositionLength` hold the IME string and the range the
   IME will replace; `compositionX`/`compositionW` are its painted position and
   width. The composition is drawn after the value prefix with an underline and
-  is not committed until the final text input. The window loop updates the state
-  from mouse and keyboard events, runs the button handler, toggles the
+  is not committed until the final text input. An `Input` adds `rows`,
+  `lineHeight`, `scrollY`, `caretY`, `lineTexts` (one entry per hard row) and
+  `selectionRects` (one painted range per selected row). The window loop
+  updates the state from mouse and keyboard events, runs the button handler, toggles the
   checkbox on release or Space, changes the slider on press, drag or arrow key,
   selects a list row on click, arrow or page key, highlights a menu row on
   hover, arrow or page key, runs a menu action on release or Space, and edits
   the focused field (Home/End move its caret, Shift extends, Ctrl+A/C/X/V
-  select and clipboard).
+  select and clipboard); on an `Input`, Up/Down move by row and PageUp/PageDown
+  by one viewport.
 - The window loop computes one damage rectangle between frames and repaints
   only that region; a frame with no damage is not presented, and each presented
   frame sleeps 16 ms. A `SDL_EVENT_WINDOW_RESIZED` recreates the raster

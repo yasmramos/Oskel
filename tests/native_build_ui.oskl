@@ -1238,7 +1238,7 @@ assertEq(len(hierarchyCommands), 12);
 assertEq(findText(hierarchyCommands, "[x]").x, 8);
 assertEq(findText(hierarchyCommands, "New").x, 32);
 assertEq(findText(hierarchyCommands, "Advanced").x, 8);
-assertEq(findText(hierarchyCommands, ">").x, 200);
+assertEq(findText(hierarchyCommands, "v").x, 200);
 assertEq(findText(hierarchyCommands, "Small").x, 44);
 assertEq(findText(hierarchyCommands, "[ ]").x, 8);
 assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
@@ -1335,6 +1335,347 @@ assertEq(hierarchy.isSeparator(1), false);
 _ = hierarchy.withCheckedItems([1, 4]);
 assertEq(hierarchy.isItemChecked(1), true);
 assertEq(hierarchy.isItemChecked(4), true);
+
+// A submenu can be collapsed in place. Its rows leave the measured height and
+// the display list, the header arrow flips, and a header click toggles it
+// without calling either menu's onSelect.
+var collapseCount = 0;
+fn onCollapse(index: int): void {
+  collapseCount = collapseCount + 1;
+}
+let collapseChild = ui.Menu(["One", "Two"], onCollapse);
+let collapsible = ui.Menu(["A", "More", "B"], onCollapse)
+  .withSubmenu(1, collapseChild);
+let collapseRoot = ui.Window("Collapse", 200, 200, collapsible);
+ui.layout(collapseRoot, 200, 200);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         136);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(findText(ui.commands(collapsible), "v").x, 180);
+
+_ = collapsible.withSubmenuCollapsed(1);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         88);
+let collapsed = ui.commands(collapsible);
+assert(findText(collapsed, "One") == nil);
+assertEq(findText(collapsed, ">").x, 180);
+assertEq(findText(collapsed, "v"), nil);
+
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapseCount, 0);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapseCount, 0);
+
+assertEq(collapsible.toggleSubmenu(0), false);
+assertEq(collapsible.toggleSubmenu(1), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withSubmenuExpanded(0, false);
+assertEq(collapsible.isSubmenuExpanded(0), false);
+_ = collapsible.withDisabledItem(1, true);
+assertEq(collapsible.toggleSubmenu(1), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withDisabledItem(1, false);
+
+// A header press only toggles when the release stays on that header.
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 20, 8 + 48 + 12), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 300, 300), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+
+// Right/Left expand and collapse an inline submenu at the header that owns the
+// active row; the header itself stays non-selectable.
+let inlineChild = ui.Menu(["New", "Open"], (index: any) => nil);
+let inlineMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withSubmenu(0, inlineChild)
+  .withSubmenuCollapsed(0);
+let inlineRoot = ui.Window("Inline", 200, 160, inlineMenu);
+ui.layout(inlineRoot, 200, 160);
+assertEq(inlineMenu.isSubmenuExpanded(0), false);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         64);
+assertEq(type(ui.focusNext(inlineRoot)), "Menu");
+inlineMenu.selected = -1;
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.isSubmenuExpanded(0), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         112);
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 2);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.isSubmenuExpanded(0), false);
+assertEq(inlineMenu.selected, 0);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 0);
+
+// A popup menu lives in Window's overlay layer: it paints above the content,
+// hit-tests first, clips to the window and opens its submenu beside the row.
+var popupPicks = 0;
+var popupChildPicks = 0;
+fn onPopup(index: int): void {
+  popupPicks = popupPicks + 1;
+}
+fn onPopupChild(index: int): void {
+  popupChildPicks = popupChildPicks + 1;
+}
+let popupChild = ui.Menu(["Small", "Large"], onPopupChild)
+  .withCheckedItem(0, true);
+let popupMenu = ui.Menu(["File", "Edit", "Help"], onPopup)
+  .withPopup(true)
+  .withSubmenu(0, popupChild)
+  .withSeparator(2, true);
+let popupButton = ui.Button("Behind", () => nil);
+let popupRoot = ui.Window("Popup", 300, 200, popupButton)
+  .withOverlay(popupMenu, 10, 10);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupMenu.isPopup(), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.popupChild(), nil);
+assertEq(popupMenu.measure(300, (text: any, size: any) => len(text) * size)[1],
+         88);
+let popupCommands = ui.commands(popupRoot);
+assert(findCommand(popupCommands, "clip") != nil);
+assert(findCommand(popupCommands, "clipEnd") != nil);
+assert(findText(popupCommands, "File") != nil);
+assert(findText(popupCommands, "Behind") != nil);
+assertEq(type(ui.hitTest(popupRoot, 20, 20)), "Menu");
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Menu");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(popupMenu.popupFocus, true);
+assertEq(popupMenu.popupChild(), popupChild);
+assertEq(popupChild.selected, 0);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupChild.x, 170);
+assertEq(popupChild.y, 18);
+assertEq(popupChild.w, 160);
+assertEq(popupChild.h, 64);
+let openCommands = ui.commands(popupRoot);
+assert(findText(openCommands, "Small") != nil);
+assert(findText(openCommands, "Large") != nil);
+assertEq(ui.hitTest(popupRoot, 180, 30), popupChild);
+assertEq(ui.hitTest(popupRoot, 20, 20), popupMenu);
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(popupChild.selected, 1);
+assertEq(ui.adjustFocused(popupRoot, 1), false);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupChild.selected, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.selected, 0);
+assertEq(popupMenu.popupFocus, false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.activateFocused(popupRoot), true);
+assertEq(popupChildPicks, 1);
+assertEq(popupChild.isItemChecked(0), false);
+assertEq(popupPicks, 0);
+assertEq(ui.dismissPopups(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.dismissPopups(popupRoot), false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.collapseFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.pointerDown(popupRoot, 250, 150), true);
+assertEq(popupMenu.openIndex, -1);
+_ = ui.pointerUp(popupRoot, 250, 150);
+
+// A separator before the header shifts the flattened row, so the popup must
+// follow the header row rather than the item index.
+let offsetChild = ui.Menu(["One", "Two"], (index: any) => nil);
+let offsetMenu = ui.Menu(["Divider", "More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSeparator(0, true)
+  .withSubmenu(1, offsetChild);
+let offsetRoot = ui.Window("OffsetPopup", 300, 200, ui.Button("B", () => nil))
+  .withOverlay(offsetMenu, 10, 10);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetMenu.openSubmenu(1), true);
+assertEq(offsetMenu.selected, 1);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetChild.x, 170);
+assertEq(offsetChild.y, 42);
+assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
+assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, true);
+assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, false);
+
+// Nested inline headers collapse and expand at the level that owns them, and
+// popup submenus can open another popup beside themselves.
+let nestedInlineChild = ui.Menu(["Deep A", "Deep B"], (index: any) => nil);
+let nestedInlineMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineChild);
+let nestedInline = ui.Menu(["Root"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineMiddle);
+let nestedInlineRoot = ui.Window("NestedInline", 220, 200, nestedInline);
+ui.layout(nestedInlineRoot, 220, 200);
+assertEq(ui.focusNext(nestedInlineRoot), nestedInline);
+nestedInline.selected = 1;
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isSubmenuExpanded(0), false);
+assertEq(nestedInline.selected, 1);
+assertEq(ui.expandFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isSubmenuExpanded(0), true);
+assertEq(nestedInline.selected, 2);
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInline.selected, 1);
+
+let nestedPopupChild = ui.Menu(["Nested A", "Nested B"], (index: any) => nil);
+let nestedPopupMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupChild);
+let nestedPopupTop = ui.Menu(["Root", "Exit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupMiddle);
+let nestedPopupRoot = ui.Window("NestedPopup", 500, 200,
+                                ui.Button("B", () => nil))
+  .withOverlay(nestedPopupTop, 10, 10);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupTop.openSubmenu(0), true);
+nestedPopupMiddle.selected = 0;
+assertEq(nestedPopupMiddle.openSubmenu(0), true);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupMiddle.x, 170);
+assertEq(nestedPopupChild.x, 330);
+assertEq(nestedPopupChild.y, 26);
+assertEq(ui.hitTest(nestedPopupRoot, 340, 30), nestedPopupChild);
+assert(findText(ui.commands(nestedPopupRoot), "Nested A") != nil);
+assertEq(ui.dismissPopups(nestedPopupRoot), true);
+assertEq(nestedPopupTop.openIndex, -1);
+assertEq(nestedPopupMiddle.openIndex, -1);
+// Input is the multi-line text field. Newlines split hard rows, Home/End act
+// on the caret's row, Up/Down move by row, and Return inserts a newline unless
+// an onSubmit callback was installed.
+var inputChanges = 0;
+var inputSubmitted = 0;
+fn onInputChange(value: string): void {
+  inputChanges = inputChanges + 1;
+}
+fn onInputSubmit(value: string): void {
+  inputSubmitted = inputSubmitted + 1;
+}
+let input = ui.Input("ab\ncdef", "Type", onInputChange).withRows(3);
+let inputRoot = ui.Window("Input", 200, 120, ui.Column(0, [input]));
+ui.layout(inputRoot, 200, 120);
+assertEq(type(input), "Input");
+assertEq(input.rows, 3);
+assertEq(input.lineHeight, 19);
+assertEq(input.measure(200, (text: any, size: any) => len(text) * size)[1],
+         81);
+assertEq(len(input.lineTexts), 2);
+assertEq(input.lineTexts[0], "ab");
+assertEq(input.lineTexts[1], "cdef");
+assertEq(input.caret, 7);
+let inputCommands = ui.commands(inputRoot);
+assert(findText(inputCommands, "ab") != nil);
+assert(findText(inputCommands, "cdef") != nil);
+assertEq(findCommand(inputCommands, "clip").h, 57);
+
+assertEq(ui.click(inputRoot, 12, 12), false);
+assertEq(input.caret, 0);
+assertEq(input.focus, true);
+ui.layout(inputRoot, 200, 120);
+assertEq(findCaret(ui.commands(inputRoot)).h, 14);
+assertEq(ui.click(inputRoot, 28, 31), false);
+assertEq(input.caret, 5);
+assertEq(ui.homeFocused(inputRoot), true);
+assertEq(input.caret, 3);
+assertEq(ui.endFocused(inputRoot), true);
+assertEq(input.caret, 7);
+assertEq(ui.adjustFocused(inputRoot, -1), true);
+assertEq(input.caret, 2);
+assertEq(ui.adjustFocused(inputRoot, 1), true);
+assertEq(input.caret, 5);
+assertEq(ui.adjustFocused(inputRoot, -1), true);
+assertEq(ui.adjustFocused(inputRoot, -1), false);
+
+assertEq(ui.selectAllFocused(inputRoot), true);
+assertEq(ui.copyFocused(inputRoot), "ab\ncdef");
+ui.layout(inputRoot, 200, 120);
+assertEq(len(input.selectionRects), 2);
+assertEq(ui.insertText(inputRoot, "Z"), true);
+assertEq(input.value, "Z");
+assertEq(inputChanges, 1);
+assertEq(ui.submitFocused(inputRoot), true);
+assertEq(input.value, "Z\n");
+assertEq(inputSubmitted, 0);
+_ = input.withSubmit(onInputSubmit);
+assertEq(ui.submitFocused(inputRoot), true);
+assertEq(inputSubmitted, 1);
+
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z");
+assertEq(input.caret, 1);
+assertEq(ui.insertText(inputRoot, "\nQ"), true);
+assertEq(input.value, "Z\nQ");
+assertEq(input.caret, 3);
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z\n");
+assertEq(input.caret, 2);
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z");
+assertEq(input.caret, 1);
+assertEq(ui.deleteFocused(inputRoot), false);
+assertEq(ui.selectAllFocused(inputRoot), true);
+assertEq(ui.cutFocused(inputRoot), "Z");
+assertEq(input.value, "");
+ui.layout(inputRoot, 200, 120);
+assert(findText(ui.commands(inputRoot), "Type") != nil);
+
+_ = input.withDisabled(true);
+assertEq(ui.click(inputRoot, 12, 12), false);
+assertEq(input.focus, false);
+ui.layout(inputRoot, 200, 120);
+assertEq(findCaret(ui.commands(inputRoot)), nil);
+_ = input.withDisabled(false);
+assertEq(type(ui.focusNext(inputRoot)), "Input");
+assertEq(ui.composeFocused(inputRoot, "kana", 0, 0), true);
+assertEq(ui.composing(inputRoot), true);
+ui.layout(inputRoot, 200, 120);
+assert(findText(ui.commands(inputRoot), "kana") != nil);
+assertEq(ui.cancelCompositionFocused(inputRoot), true);
+assertEq(ui.composing(inputRoot), false);
+assertEq(ui.pasteFocused(inputRoot, "hi\nthere"), true);
+assertEq(input.value, "hi\nthere");
+ui.layout(inputRoot, 200, 120);
+assertEq(len(input.lineTexts), 2);
+assertEq(len(ui.textInputArea(inputRoot)), 5);
+
+// A field with more rows than its viewport scrolls vertically to keep the
+// caret visible, and PageUp/PageDown move the caret by one viewport.
+let tall = ui.Input("1\n2\n3\n4\n5\n6", "", (value: string) => nil).withRows(2);
+let tallRoot = ui.Window("Tall", 200, 120, ui.Column(0, [tall]));
+ui.layout(tallRoot, 200, 120);
+assertEq(tall.scrollY, 76);
+assert(tall.caretY >= 12);
+assertEq(type(ui.focusNext(tallRoot)), "Input");
+assertEq(ui.pageFocused(tallRoot, -1), true);
+assertEq(tall.caret, 7);
+assertEq(ui.pageFocused(tallRoot, 1), true);
+assertEq(tall.caret, 11);
+assertEq(type(ui.focusNext(tallRoot)), "Input");
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so
