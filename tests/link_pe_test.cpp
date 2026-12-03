@@ -388,6 +388,51 @@ void testRelocatable() {
         "the helper body is at its merged offset");
 }
 
+// The object carries sixteen bytes of writable state; `main` is a `lea` into
+// the middle of it, so the displacement the linker writes proves the
+// relocation named `.data` and not something else.
+void testCoffDataSection() {
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0x00,
+                                          0x00, 0x00, 0x00,  // lea rax, [rip + .data+8]
+                                          0xC3};             // ret
+  ExternalRef toData;
+  toData.patchAt = 3;
+  toData.sectionRelative = true;
+  toData.addend = 8;
+  std::vector<std::uint8_t> block(16);
+  for (std::size_t i = 0; i < block.size(); ++i) {
+    block[i] = static_cast<std::uint8_t>(0xA0 + i);
+  }
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, {toData}, {{"main", 0}}, {}, block);
+
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"data.obj", object}}, options);
+
+  const std::size_t data = findSection(pe, ".data");
+  check(data != 0, "the COFF .data becomes a PE .data section");
+  if (data == 0) return;
+  const std::uint32_t dataRva = read32(pe, data + 12);
+  const std::uint32_t dataSize = read32(pe, data + 16);
+  const std::uint32_t dataRaw = read32(pe, data + 20);
+  check(dataSize >= block.size(), "the writable block is placed whole");
+  check(std::memcmp(pe.data() + dataRaw, block.data(), block.size()) == 0,
+        "the writable block reaches the image byte for byte");
+  check((read32(pe, data + 36) & 0x80000000u) != 0, "the .data section is writable");
+
+  const std::size_t textSection = findSection(pe, ".text");
+  check(textSection != 0, "the image has a .text section");
+  if (textSection == 0) return;
+  const std::uint32_t textRva = read32(pe, textSection + 12);
+  const std::uint32_t textRaw = read32(pe, textSection + 20);
+  const std::int32_t displacement = static_cast<std::int32_t>(read32(pe, textRaw + 3));
+  const std::uint64_t target =
+      static_cast<std::uint64_t>(static_cast<std::int64_t>(textRva) + 3 + 4 + displacement);
+  check(target == static_cast<std::uint64_t>(dataRva) + 8,
+        "the lea displacement lands on .data + 8");
+}
 
 void appendArchiveMember(std::vector<std::uint8_t>& archive,
                          const std::string& name,
@@ -759,6 +804,7 @@ int main() {
   testTlsCallbacks();
   testAotUnwind();
   testRelocatable();
+  testCoffDataSection();
   testArchive();
   testContainerStructure();
   return failures == 0 ? 0 : 1;
