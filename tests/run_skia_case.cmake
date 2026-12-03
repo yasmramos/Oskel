@@ -186,6 +186,7 @@ if(RUN_AOT)
 
   execute_process(
     COMMAND "${BUILD_DIR}/skia_test${exe_suffix}"
+    WORKING_DIRECTORY "${BUILD_DIR}"
     RESULT_VARIABLE native_exit
     OUTPUT_VARIABLE native_stdout
     ERROR_VARIABLE native_stderr
