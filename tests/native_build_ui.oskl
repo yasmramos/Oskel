@@ -17,6 +17,15 @@ fn findCommand(commands: array, kind: string): any {
   return nil;
 }
 
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
 fn findCaret(commands: array): any {
   for i in 0..len(commands) {
     if (commands[i].kind == "rect" && commands[i].w == 1) {
@@ -1187,6 +1196,145 @@ _ = rowMenu.withDisabledItems([0, 1, 2]);
 assertEq(rowMenu.adjust(1), false);
 assertEq(rowMenu.selectFirst(), false);
 assertEq(rowMenu.selectLast(), false);
+
+// A Menu can carry separators, checked items and inline submenus. Separators
+// and submenu headers are not selectable; a child row activates the child menu.
+var advancedCount = 0;
+var lastAdvanced = -1;
+fn onAdvanced(index: int): void {
+  advancedCount = advancedCount + 1;
+  lastAdvanced = index;
+}
+var hierarchyCount = 0;
+var lastHierarchy = -1;
+fn onHierarchy(index: int): void {
+  hierarchyCount = hierarchyCount + 1;
+  lastHierarchy = index;
+}
+let advanced = ui.Menu(["Small", "Large"], onAdvanced)
+  .withCheckedItem(0, true);
+let hierarchy = ui.Menu(["New", "Open", "Divider", "Advanced", "Quit"],
+                        onHierarchy)
+  .withSeparator(2, true)
+  .withSubmenu(3, advanced)
+  .withCheckedItem(0, true)
+  .withCheckedItem(4, false);
+let hierarchyRoot = ui.Window("Hierarchy", 220, 220, hierarchy);
+ui.layout(hierarchyRoot, 220, 220);
+assertEq(hierarchy.isSeparator(2), true);
+assertEq(hierarchy.hasSubmenu(3), true);
+assert(hierarchy.submenuAt(3) != nil);
+_ = hierarchy.withSubmenu(2, advanced);
+assertEq(hierarchy.hasSubmenu(2), false);
+_ = hierarchy.withSubmenu(0, hierarchy);
+assertEq(hierarchy.hasSubmenu(0), false);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.isItemCheckable(4), true);
+assertEq(hierarchy.isItemChecked(4), false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+let hierarchyCommands = ui.commands(hierarchy);
+assertEq(len(hierarchyCommands), 12);
+assertEq(findText(hierarchyCommands, "[x]").x, 8);
+assertEq(findText(hierarchyCommands, "New").x, 32);
+assertEq(findText(hierarchyCommands, "Advanced").x, 8);
+assertEq(findText(hierarchyCommands, ">").x, 200);
+assertEq(findText(hierarchyCommands, "Small").x, 44);
+assertEq(findText(hierarchyCommands, "[ ]").x, 8);
+assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
+assertEq(findColor(hierarchyCommands, hierarchy.selectedBackground), nil);
+
+assertEq(type(ui.focusNext(hierarchyRoot)), "Menu");
+assertEq(hierarchy.selected, -1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 0);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 6);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), false);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(hierarchy.selectFirst(), true);
+assertEq(hierarchy.selected, 0);
+assertEq(hierarchy.selectLast(), true);
+assertEq(hierarchy.selected, 6);
+assertEq(hierarchy.select(2), false);
+assertEq(hierarchy.select(3), false);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+
+assertEq(hierarchy.setHover(20, 68), true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.hoverIndex, -1);
+assertEq(hierarchy.setHover(20, 92), false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.setHover(20, 116), true);
+assertEq(hierarchy.selected, 4);
+assertEq(hierarchy.setHover(20, 20), true);
+assertEq(hierarchy.selected, 0);
+
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchyCount, 1);
+assertEq(lastHierarchy, 0);
+assertEq(hierarchy.isItemChecked(0), false);
+_ = hierarchy.withCheckedItem(0, true);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.select(4), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 1);
+assertEq(lastAdvanced, 0);
+assertEq(advanced.isItemChecked(0), false);
+assertEq(hierarchyCount, 1);
+assertEq(hierarchy.select(5), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 2);
+assertEq(lastAdvanced, 1);
+assertEq(hierarchy.select(6), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchy.isItemChecked(4), true);
+assertEq(hierarchyCount, 2);
+assertEq(lastHierarchy, 4);
+
+hierarchy.selected = 2;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = 3;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = -1;
+
+_ = hierarchy.withDisabledItem(3, true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.isItemDisabled(3), true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+_ = hierarchy.withDisabledItem(3, false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = advanced.withDisabled(true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+_ = advanced.withDisabled(false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = hierarchy.withSeparators([1]);
+assertEq(hierarchy.isSeparator(1), true);
+assertEq(hierarchy.selected, -1);
+_ = hierarchy.withSeparator(1, false);
+assertEq(hierarchy.isSeparator(1), false);
+_ = hierarchy.withCheckedItems([1, 4]);
+assertEq(hierarchy.isItemChecked(1), true);
+assertEq(hierarchy.isItemChecked(4), true);
 
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so

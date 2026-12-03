@@ -1584,9 +1584,17 @@ class List extends Component implements Interactive {
     return self.disabledItems[str(index)] == true;
   }
 
+  fn _rowCount(): int {
+    return len(self.items);
+  }
+
+  fn _rowDisabled(index: int): bool {
+    return self.isItemDisabled(index);
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
-            len(self.items) * self.rowHeight + self.padding * 2];
+            self._rowCount() * self.rowHeight + self.padding * 2];
   }
 
   fn collect(out: array) {
@@ -1641,7 +1649,7 @@ class List extends Component implements Interactive {
       return changed;
     }
     var index = self._rowAt(x, y);
-    if (index >= 0 && self.isItemDisabled(index)) {
+    if (index >= 0 && self._rowDisabled(index)) {
       index = -1;
     }
     var changed = false;
@@ -1667,7 +1675,7 @@ class List extends Component implements Interactive {
     }
     var changed = false;
     let row = self._rowAt(x, y);
-    if (row < 0 || self.isItemDisabled(row)) {
+    if (row < 0 || self._rowDisabled(row)) {
       if (self.pressed) {
         self.pressed = false;
         changed = true;
@@ -1686,8 +1694,8 @@ class List extends Component implements Interactive {
 
   fn _enabledFrom(start: int, delta: int): int {
     var index = start + delta;
-    while (index >= 0 && index < len(self.items)) {
-      if (!self.isItemDisabled(index)) {
+    while (index >= 0 && index < self._rowCount()) {
+      if (!self._rowDisabled(index)) {
         return index;
       }
       index = index + delta;
@@ -1698,13 +1706,13 @@ class List extends Component implements Interactive {
   // Moves the selection by `delta` rows; the window loop maps the arrow keys to
   // this through `adjustFocused`.
   fn adjust(delta: int): bool {
-    if (self.disabled || len(self.items) == 0 || delta == 0) {
+    if (self.disabled || self._rowCount() == 0 || delta == 0) {
       return false;
     }
     var target = self.selected;
     if (target < 0) {
       if (delta < 0) {
-        target = len(self.items) - 1;
+        target = self._rowCount() - 1;
       } else {
         target = 0;
       }
@@ -1713,8 +1721,8 @@ class List extends Component implements Interactive {
       if (target < 0) {
         target = 0;
       }
-      if (target >= len(self.items)) {
-        target = len(self.items) - 1;
+      if (target >= self._rowCount()) {
+        target = self._rowCount() - 1;
       }
     }
     let direction = delta < 0 ? -1 : 1;
@@ -1737,7 +1745,7 @@ class List extends Component implements Interactive {
   }
 
   fn selectLast(): bool {
-    let index = self._enabledFrom(len(self.items), -1);
+    let index = self._enabledFrom(self._rowCount(), -1);
     if (index < 0) {
       return false;
     }
@@ -1760,17 +1768,17 @@ class List extends Component implements Interactive {
   }
 
   fn select(index: int): bool {
-    if (self.disabled || len(self.items) == 0) {
+    if (self.disabled || self._rowCount() == 0) {
       return false;
     }
     var next = index;
     if (next < 0) {
       next = 0;
     }
-    if (next >= len(self.items)) {
-      next = len(self.items) - 1;
+    if (next >= self._rowCount()) {
+      next = self._rowCount() - 1;
     }
-    if (self.isItemDisabled(next)) {
+    if (self._rowDisabled(next)) {
       return false;
     }
     if (next == self.selected) {
@@ -1799,7 +1807,7 @@ class List extends Component implements Interactive {
       return -1;
     }
     let row = int((y - top) / self.rowHeight);
-    if (row < 0 || row >= len(self.items)) {
+    if (row < 0 || row >= self._rowCount()) {
       return -1;
     }
     return row;
@@ -1809,8 +1817,17 @@ class List extends Component implements Interactive {
 // A vertical action menu. Hovering or moving with the arrow keys highlights a
 // row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
 // `List`, the highlight is not a persistent selection: it follows the pointer
-// and the keyboard, and only activation calls back.
+// and the keyboard, and only activation calls back. A menu can also carry
+// separators, checked items and inline submenus.
 class Menu extends List {
+  submenus: map = {};
+  separators: map = {};
+  checkedItems: map = {};
+  separatorColor: int = 0xFFE5E7EB;
+  indentWidth: int = 12;
+  checkWidth: int = 24;
+  arrowWidth: int = 12;
+
   fn init(items: array, onSelect: function) {
     super(items, -1, onSelect);
   }
@@ -1835,21 +1852,215 @@ class Menu extends List {
 
   fn withDisabledItem(index: int, disabled: bool) {
     super.withDisabledItem(index, disabled);
-    if (disabled && self.selected == index) {
-      self.selected = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSubmenu(index: int, menu: Menu) {
+    if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
+        menu == self) {
+      return self;
+    }
+    self.submenus[str(index)] = menu;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn hasSubmenu(index: int): bool {
+    return self.submenus[str(index)] != nil;
+  }
+
+  fn submenuAt(index: int): any {
+    return self.submenus[str(index)];
+  }
+
+  fn withSeparator(index: int, separator: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.separators[str(index)] = separator;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSeparators(indexes: array) {
+    for index in indexes {
+      _ = self.withSeparator(index, true);
     }
     return self;
   }
 
+  fn isSeparator(index: int): bool {
+    if (index < 0 || index >= len(self.items)) {
+      return false;
+    }
+    return self.separators[str(index)] == true;
+  }
+
+  fn withCheckedItem(index: int, checked: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.checkedItems[str(index)] = checked;
+    return self;
+  }
+
+  fn withCheckedItems(indexes: array) {
+    for index in indexes {
+      _ = self.withCheckedItem(index, true);
+    }
+    return self;
+  }
+
+  fn isItemChecked(index: int): bool {
+    return self.checkedItems[str(index)] == true;
+  }
+
+  fn isItemCheckable(index: int): bool {
+    return self.checkedItems[str(index)] != nil;
+  }
+
+  fn _toggleChecked(index: int) {
+    if (self.isItemCheckable(index)) {
+      self.checkedItems[str(index)] = !self.isItemChecked(index);
+    }
+  }
+
+  fn _appendRows(out: array, depth: int, inheritedDisabled: bool) {
+    var index = 0;
+    for item in self.items {
+      if (self.isSeparator(index)) {
+        out[len(out)] = {kind: "separator", label: "", index: index,
+                         menu: self, depth: depth, disabled: inheritedDisabled,
+                         checkable: false, checked: false};
+      } else {
+        let itemDisabled = inheritedDisabled || self.isItemDisabled(index);
+        let child = self.submenuAt(index);
+        if (child != nil) {
+          out[len(out)] = {kind: "header", label: item, index: index,
+                           menu: self, depth: depth, disabled: itemDisabled,
+                           checkable: false, checked: false};
+          if (!itemDisabled && !child.disabled) {
+            child._appendRows(out, depth + 1, itemDisabled || child.disabled);
+          }
+        } else {
+          out[len(out)] = {kind: "item", label: item, index: index,
+                           menu: self, depth: depth, disabled: itemDisabled,
+                           checkable: self.isItemCheckable(index),
+                           checked: self.isItemChecked(index)};
+        }
+      }
+      index = index + 1;
+    }
+  }
+
+  fn _rows(): array {
+    var rows = [];
+    self._appendRows(rows, 0, self.disabled);
+    return rows;
+  }
+
+  fn _rowCount(): int {
+    return len(self._rows());
+  }
+
+  fn _rowDisabled(index: int): bool {
+    let rows = self._rows();
+    if (index < 0 || index >= len(rows)) {
+      return true;
+    }
+    let row = rows[index];
+    if (row.kind != "item") {
+      return true;
+    }
+    return self.disabled || row.disabled;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    _push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
+    let rows = self._rows();
+    var rowY = self.y + self.padding;
+    var index = 0;
+    for row in rows {
+      if (row.kind == "separator") {
+        var lineColor = self.separatorColor;
+        if (self.disabled) {
+          lineColor = self.disabledColor;
+        }
+        var lineWidth = self.w - self.padding * 2;
+        if (lineWidth < 0) {
+          lineWidth = 0;
+        }
+        _push(out, "rect", self.x + self.padding,
+              rowY + int(self.rowHeight / 2),
+              lineWidth, 1, lineColor, "", 0);
+      } else {
+        let indent = row.depth * self.indentWidth;
+        let itemDisabled = self.disabled || row.disabled;
+        if (!itemDisabled && row.kind == "item" && index == self.selected) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (!itemDisabled && row.kind == "item" &&
+                   index == self.hoverIndex) {
+          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
+        var textColor = self.color;
+        if (itemDisabled) {
+          textColor = self.disabledColor;
+        } else if (row.kind == "item" && index == self.selected) {
+          textColor = self.selectedColor;
+        }
+        var textX = self.x + self.padding + indent;
+        if (row.checkable) {
+          let mark = row.checked ? "[x]" : "[ ]";
+          _push(out, "text", textX,
+                rowY + int((self.rowHeight + self.size) / 2),
+                self.checkWidth, self.size, textColor, mark, self.size);
+          textX = textX + self.checkWidth;
+        }
+        var textWidth = self.w - self.padding * 2 - indent;
+        if (row.checkable) {
+          textWidth = textWidth - self.checkWidth;
+        }
+        if (row.kind == "header") {
+          textWidth = textWidth - self.arrowWidth;
+        }
+        if (textWidth < 0) {
+          textWidth = 0;
+        }
+        _push(out, "text", textX,
+              rowY + int((self.rowHeight + self.size) / 2),
+              textWidth, self.size, textColor, row.label, self.size);
+        if (row.kind == "header") {
+          _push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
+                rowY + int((self.rowHeight + self.size) / 2),
+                self.arrowWidth, self.size, textColor, ">", self.size);
+        }
+      }
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus && !self.disabled) {
+      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
   fn setHover(x: int, y: int): bool {
-    if (self.disabled) {
-      return super.setHover(x, y);
-    }
     var changed = super.setHover(x, y);
-    var index = self._rowAt(x, y);
-    if (index >= 0 && self.isItemDisabled(index)) {
-      index = -1;
+    if (self.disabled) {
+      return changed;
     }
+    let index = self.hoverIndex;
     if (self.selected != index) {
       self.selected = index;
       changed = true;
@@ -1857,19 +2068,37 @@ class Menu extends List {
     return changed;
   }
 
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+
   // The highlight is the menu's active row; changing it never runs the action.
   fn select(index: int): bool {
-    if (self.disabled || len(self.items) == 0) {
+    if (self.disabled || self._rowCount() == 0) {
       return false;
     }
     var next = index;
     if (next < 0) {
       next = 0;
     }
-    if (next >= len(self.items)) {
-      next = len(self.items) - 1;
+    if (next >= self._rowCount()) {
+      next = self._rowCount() - 1;
     }
-    if (self.isItemDisabled(next)) {
+    if (self._rowDisabled(next)) {
       return false;
     }
     if (next == self.selected) {
@@ -1880,13 +2109,24 @@ class Menu extends List {
   }
 
   fn activate(): bool {
-    if (self.disabled || self.selected < 0 ||
-        self.selected >= len(self.items) ||
-        self.isItemDisabled(self.selected)) {
+    if (self.disabled || self.selected < 0) {
       return false;
     }
-    if (self.onSelect != nil) {
-      self.onSelect(self.selected);
+    let rows = self._rows();
+    if (self.selected >= len(rows)) {
+      return false;
+    }
+    let row = rows[self.selected];
+    if (row.kind != "item" || row.disabled) {
+      return false;
+    }
+    let owner = row.menu;
+    if (owner.disabled) {
+      return false;
+    }
+    owner._toggleChecked(row.index);
+    if (owner.onSelect != nil) {
+      owner.onSelect(row.index);
     }
     return true;
   }
