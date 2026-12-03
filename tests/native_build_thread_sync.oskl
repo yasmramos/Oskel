@@ -1,0 +1,100 @@
+// std.thread synchronization primitives on the hosted AOT backend (PHASE 15.3).
+//
+// `Atomic`, `Condition`, `RwLock` and `thread.scope` are plain Oskel over the
+// mutex and channel builtins the hosted backend already seeds, so this fixture
+// prints the same lines under the VM and as a native image. The totals are
+// independent of the order the workers interleave.
+
+import std.thread;
+
+fn main(): void {
+  let counter = thread.Atomic(0);
+  let workers = [];
+  var i = 0;
+  while (i < 4) {
+    workers.push(thread.start(() => {
+      var k = 0;
+      while (k < 250) {
+        counter.increment();
+        k = k + 1;
+      }
+      return 0;
+    }));
+    i = i + 1;
+  }
+  thread.scope(workers);
+  print("atomic =", counter.load());
+
+  print("exchange =", counter.exchange(7), counter.load());
+  print("cas =", counter.compareExchange(7, 9), counter.load());
+  print("cas miss =", counter.compareExchange(1, 2), counter.load());
+  print("add =", counter.add(3), counter.sub(2), counter.decrement());
+
+  let condition = thread.Condition();
+  let guard = thread.Mutex();
+  let registered = thread.Atomic(0);
+  var woke = 0;
+  let waiter = thread.start(() => {
+    guard.lock();
+    registered.increment();
+    condition.wait(guard);
+    woke = woke + 1;
+    guard.unlock();
+    return 0;
+  });
+  while (registered.load() < 1) {
+    thread.pause(1);
+  }
+  guard.lock();
+  condition.signal();
+  guard.unlock();
+  waiter.join();
+  print("signal woke =", woke);
+
+  let broadcast = thread.Condition();
+  let broadcastGuard = thread.Mutex();
+  let broadcastRegistered = thread.Atomic(0);
+  var broadcastWoke = 0;
+  let waiters = [];
+  i = 0;
+  while (i < 3) {
+    waiters.push(thread.start(() => {
+      broadcastGuard.lock();
+      broadcastRegistered.increment();
+      broadcast.wait(broadcastGuard);
+      broadcastWoke = broadcastWoke + 1;
+      broadcastGuard.unlock();
+      return 0;
+    }));
+    i = i + 1;
+  }
+  while (broadcastRegistered.load() < 3) {
+    thread.pause(1);
+  }
+  broadcastGuard.lock();
+  broadcast.broadcast();
+  broadcastGuard.unlock();
+  thread.scope(waiters);
+  print("broadcast woke =", broadcastWoke);
+
+  let rw = thread.RwLock();
+  var shared = 0;
+  print("read =", rw.withRead(() => shared));
+  rw.withWrite(() => {
+    shared = 42;
+  });
+  print("write =", rw.withRead(() => shared));
+
+  let failing = pcall(() => rw.withWrite(() => {
+    panic("writer body");
+  }));
+  print("raise =", failing.ok, failing.error.message);
+  print("after raise =", rw.withRead(() => 1));
+
+  let scoped = thread.scope([thread.start(() => 21)]);
+  print("scope =", len(scoped), scoped[0].isAlive());
+
+  print("std.thread sync aot ok");
+}
+
+main();

@@ -3276,11 +3276,17 @@ while (j < len(workers)) {
 | `thread.pause(ms)` | Sleeps the calling thread; `0` just yields. |
 | `thread.Mutex()` | A non-reentrant mutex. `lock`, `unlock`, and `with(body)` (which unlocks even when the body raises). |
 | `thread.Channel(capacity)` | A FIFO channel. `0` is unbounded; a positive capacity blocks `send` while full. `send`, `receive` and `close`. |
+| `thread.Atomic(value)` | A shared value whose operations are serialized by a mutex. `load`, `store`, `exchange`, `compareExchange(expected, replacement)`, `add`, `sub`, `increment`, `decrement`. |
+| `thread.Condition()` | A condition variable over a `Mutex`. `wait(lock)` releases the lock, parks until a signal, and reacquires it; `signal()` wakes one waiter and `broadcast()` wakes every waiter. |
+| `thread.RwLock()` | A readers-writer lock. `readLock`/`readUnlock`, `writeLock`/`writeUnlock`, and `withRead(body)`/`withWrite(body)` (which unlock even when the body raises). A waiting writer blocks new readers. |
+| `thread.scope(threads)` | Joins every thread in the array when the surrounding block exits, including when it exits through a raised error, and returns the array. |
 
-`Mutex` and `Channel` are the synchronization points. A worker may read and
-write any captured local, global, array or map, but an unsynchronized write
-from two workers is a data race and remains a program error, exactly as it is
-in Java. The runtime makes the **value graph** safe to move between threads:
+`Mutex`, `Channel`, `Atomic`, `Condition` and `RwLock` are the synchronization
+points. A worker may read and write any captured local, global, array or map,
+but an unsynchronized write from two workers is a data race and remains a
+program error, exactly as it is in Java. `Atomic` is mutex-backed rather than
+lock-free, so it is correct but not a substitute for a tight numeric loop.
+The runtime makes the **value graph** safe to move between threads:
 reference counts are atomic, and the cycle collector stays quiescent while a
 worker is alive, so workers can allocate freely. Cycles created by workers are
 reclaimed after the last join.
@@ -3290,7 +3296,7 @@ forever, as they do in Java. `Channel.receive` after `close` drains the queued
 values and then returns an `error` value; `send` after `close` is a runtime
 error.
 
-The hosted AOT backend has the whole surface (PHASE 15.2a-c): `start`,
+The hosted AOT backend has the whole surface (PHASE 15.2a-c and 15.3): `start`,
 `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` run on real
 OS threads, each worker gets its own arena and the global table stays shared, and
 a `Mutex` is a real OS mutex (a `pthread_mutex_t` on Linux and macOS, an
@@ -5237,15 +5243,16 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
-- `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c): real OS
-  threads share the heap and global table, and `threadStart`/`threadJoin`/
-  `threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield` plus
-  `mutexCreate`/`mutexLock`/`mutexUnlock` and `channelCreate`/`channelSend`/
-  `channelReceive`/`channelClose` are seeded for a hosted image, each surface
-  behind its own fixed handle table. Freestanding and WASM reject the module
-  with a dedicated message and exit 65. The VM numbers the three surfaces from
-  one counter and the image from three tables, so a handle's value is not
-  comparable across engines (BACKLOG §6).
+- `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c and 15.3):
+  real OS threads share the heap and global table, and `threadStart`/
+  `threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield`
+  plus `mutexCreate`/`mutexLock`/`mutexUnlock` and `channelCreate`/
+  `channelSend`/`channelReceive`/`channelClose` are seeded for a hosted image,
+  each surface behind its own fixed handle table. `Atomic`, `Condition`,
+  `RwLock` and `thread.scope` are plain Oskel over that surface. Freestanding
+  and WASM reject the module with a dedicated message and exit 65. The VM
+  numbers the three surfaces from one counter and the image from three tables,
+  so a handle's value is not comparable across engines (BACKLOG §6).
 - A function's text representation is the same on both engines: `<fn name>` for a named function, `<native fn name>` for a host binding (a builtin, a `native fn`, an `extern "C"` symbol or a bound collection method such as `<native fn array.map>`), and `<fn <anonymous>>` for a lambda. The AOT closure carries a `display` pointer to a static `AotString` with that exact text, so `print`, `repr`, `str` and string interpolation all agree byte for byte (BACKLOG §6.22, `tests/native_build_function_repr.oskl`).
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a

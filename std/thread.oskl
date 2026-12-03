@@ -131,6 +131,207 @@ class Channel {
   }
 }
 
+// A shared value whose read-modify-write operations are serialized. The
+// implementation uses a mutex, so the operations are atomic on both engines;
+// it is not a lock-free atomic and is not meant for a tight numeric loop.
+class Atomic {
+  _mutex: Mutex;
+  _value: any;
+
+  fn init(value: any): void {
+    self._mutex = Mutex();
+    self._value = value;
+  }
+
+  fn load(): any {
+    return self._mutex.with(() => self._value);
+  }
+
+  fn store(value: any): void {
+    self._mutex.with(() => {
+      self._value = value;
+    });
+  }
+
+  // Stores `value` and returns the previous one.
+  fn exchange(value: any): any {
+    return self._mutex.with(() => {
+      let previous = self._value;
+      self._value = value;
+      return previous;
+    });
+  }
+
+  // Stores `replacement` only when the current value equals `expected`, and
+  // returns the value that was current before the call.
+  fn compareExchange(expected: any, replacement: any): any {
+    return self._mutex.with(() => {
+      let previous = self._value;
+      if (previous == expected) {
+        self._value = replacement;
+      }
+      return previous;
+    });
+  }
+
+  fn add(delta: any): any {
+    return self._mutex.with(() => {
+      self._value = self._value + delta;
+      return self._value;
+    });
+  }
+
+  fn sub(delta: any): any {
+    return self._mutex.with(() => {
+      self._value = self._value - delta;
+      return self._value;
+    });
+  }
+
+  fn increment(): any {
+    return self.add(1);
+  }
+
+  fn decrement(): any {
+    return self.sub(1);
+  }
+}
+
+// A condition variable over a `Mutex`. `wait(lock)` releases `lock`, parks the
+// caller until a matching `signal`/`broadcast`, and reacquires `lock` before it
+// returns. The caller must hold `lock` when it calls `wait`.
+//
+// The queue is a `Channel`: a signal posts a generation token and a waiter
+// accepts only a token newer than the generation it saw when it registered, so
+// a token left by an earlier broadcast cannot wake a later waiter spuriously.
+class Condition {
+  _guard: Mutex;
+  _waiters: int;
+  _generation: int;
+  _signals: Channel;
+
+  fn init(): void {
+    self._guard = Mutex();
+    self._waiters = 0;
+    self._generation = 0;
+    self._signals = Channel(0);
+  }
+
+  fn wait(lock: Mutex): void {
+    let generation = self._guard.with(() => {
+      self._waiters = self._waiters + 1;
+      return self._generation;
+    });
+    lock.unlock();
+    var token = 0;
+    while (true) {
+      token = self._signals.receive();
+      if (token > generation) {
+        break;
+      }
+    }
+    lock.lock();
+    self._guard.with(() => {
+      self._waiters = self._waiters - 1;
+    });
+  }
+
+  fn signal(): void {
+    self._guard.with(() => {
+      if (self._waiters > 0) {
+        self._generation = self._generation + 1;
+        self._signals.send(self._generation);
+      }
+    });
+  }
+
+  fn broadcast(): void {
+    self._guard.with(() => {
+      var remaining = self._waiters;
+      while (remaining > 0) {
+        self._generation = self._generation + 1;
+        self._signals.send(self._generation);
+        remaining = remaining - 1;
+      }
+    });
+  }
+}
+
+// A readers-writer lock. Readers run concurrently; a writer runs alone and a
+// waiting writer blocks new readers so it cannot starve. `withRead` and
+// `withWrite` release the lock even when the body raises.
+class RwLock {
+  _guard: Mutex;
+  _changed: Condition;
+  _readers: int;
+  _writer: bool;
+  _waitingWriters: int;
+
+  fn init(): void {
+    self._guard = Mutex();
+    self._changed = Condition();
+    self._readers = 0;
+    self._writer = false;
+    self._waitingWriters = 0;
+  }
+
+  fn readLock(): void {
+    self._guard.lock();
+    while (self._writer || self._waitingWriters > 0) {
+      self._changed.wait(self._guard);
+    }
+    self._readers = self._readers + 1;
+    self._guard.unlock();
+  }
+
+  fn readUnlock(): void {
+    self._guard.lock();
+    self._readers = self._readers - 1;
+    if (self._readers == 0) {
+      self._changed.broadcast();
+    }
+    self._guard.unlock();
+  }
+
+  fn writeLock(): void {
+    self._guard.lock();
+    self._waitingWriters = self._waitingWriters + 1;
+    while (self._writer || self._readers > 0) {
+      self._changed.wait(self._guard);
+    }
+    self._waitingWriters = self._waitingWriters - 1;
+    self._writer = true;
+    self._guard.unlock();
+  }
+
+  fn writeUnlock(): void {
+    self._guard.lock();
+    self._writer = false;
+    self._changed.broadcast();
+    self._guard.unlock();
+  }
+
+  fn withRead(body: fn(): any): any {
+    self.readLock();
+    let result = _pcall(body);
+    self.readUnlock();
+    if (!result.ok) {
+      _panic(result.error.message);
+    }
+    return result.value;
+  }
+
+  fn withWrite(body: fn(): any): any {
+    self.writeLock();
+    let result = _pcall(body);
+    self.writeUnlock();
+    if (!result.ok) {
+      _panic(result.error.message);
+    }
+    return result.value;
+  }
+}
+
 // Starts `body` on a new OS thread. The closure shares the program's globals
 // and heap; pass its inputs through `startWith` when they are not captured.
 fn start(body: fn(): any): Thread {
@@ -154,4 +355,17 @@ fn pause(ms: int): void {
 // A stable identifier for the calling OS thread.
 fn currentId(): int {
   return _threadCurrentId();
+}
+
+// Joins every thread in `threads` when the surrounding block exits, including
+// when it exits through a raised error, and returns the same array.
+fn scope(threads: array): array {
+  defer {
+    var i = 0;
+    while (i < len(threads)) {
+      threads[i].join();
+      i = i + 1;
+    }
+  }
+  return threads;
 }
