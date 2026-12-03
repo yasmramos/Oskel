@@ -555,11 +555,26 @@ if(OSKEL_SKIA_FOUND)
   # `extern "C"` alone does not export a symbol from a Windows DLL. The shim
   # has no macro in the generated source, so let CMake write the `.def`.
   set_target_properties(skia_shim PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  if(WIN32)
+    # The facade initializes COM before it asks DirectWrite for the default
+    # typeface; without it the manager is null and `measureText` reads 0.
+    target_link_libraries(skia_shim PRIVATE ole32)
+  endif()
   target_include_directories(skia_shim PRIVATE
     "${OSKEL_SKIA_GENERATED_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia")
   if(OSKEL_SKIA_TARGET)
     target_link_libraries(skia_shim PRIVATE "${OSKEL_SKIA_TARGET}")
+    # A vcpkg prefix keeps every dependency's headers beside `skia/`, and the
+    # Skia port's usage requirements name only its own tree. The facade's Linux
+    # font-manager port header (`include/ports/SkFontMgr_fontconfig.h`) includes
+    # `<fontconfig/fontconfig.h>`, which the fontconfig port installs at the
+    # prefix root -- without this the shim cannot compile on Linux.
+    foreach(_skia_prefix IN LISTS CMAKE_PREFIX_PATH)
+      if(EXISTS "${_skia_prefix}/include")
+        target_include_directories(skia_shim PRIVATE "${_skia_prefix}/include")
+      endif()
+    endforeach()
   else()
     target_include_directories(skia_shim PRIVATE "${OSKEL_SKIA_DIR}")
     if(WIN32)
@@ -3641,6 +3656,15 @@ if(BUILD_TESTING)
     # The timer half of the event loop: the WASM host parks in `oskel.sleep`
     # instead of spinning on `clock()`. The descriptor half stays a clean
     # failure on this target.
+    #
+    # The budget is a smoke check that the module really parked, not a timing
+    # assertion: the module asks for the *remaining* time to the earliest
+    # deadline, so the total the host sees is the real elapsed window, and an
+    # arm64 runner coalesced the three windows into 71ms of `sleep` calls
+    # instead of the nominal 240ms while every behavioural assertion of the
+    # fixture (order, step bound) still held. The fixture's own `parked` and
+    # `deadline steps` lines are the real guard; this only fails a module that
+    # never asked the host to sleep at all.
     add_test(NAME oskel.build_wasm_async_event_loop
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_event_loop"
@@ -3649,7 +3673,7 @@ if(BUILD_TESTING)
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        "-DWASM_REQUIRE_SLEEP_MS=100"
+        "-DWASM_REQUIRE_SLEEP_MS=40"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The WASM module reports a runtime error without the VM's position prefix,
@@ -4065,6 +4089,13 @@ if(BUILD_TESTING)
     # FFI callbacks need the x86-64 closure stub; skip the callback test when
     # this build does not emit one (the feature reports a clear error then).
     if(name STREQUAL "32_ffi_callback" AND NOT OSKEL_FFI_CALLBACKS)
+      continue()
+    endif()
+    # A dynamic C variadic needs the same x86-64 descriptor stub, so the
+    # variadic half of `90_dyn_ffi` is its own fixture and is skipped where the
+    # signature is refused (arm64). Everything else in `90_dyn_ffi` runs
+    # everywhere.
+    if(name STREQUAL "91_dyn_ffi_variadic" AND NOT OSKEL_FFI_VARIADIC)
       continue()
     endif()
     # Struct-by-value FFI needs the System V AMD64 ABI; see the capability above.

@@ -19951,9 +19951,13 @@ void emitLoaderFail(CodeGen& cg, X64Reg base, std::int32_t pathSlot, std::int32_
   cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
   cg.jmp(doAppend);
   cg.bind(appendCStr);
-  cg.movFromMem(Rsi, base, cstrSlot);
-  cg.movReg(R10, Rsi);
+  // A nil path has no C string either (a failed `dlopen(nil)`): scanning a NULL
+  // pointer is a page fault, and appending with a stale length copies from it.
   cg.xorReg(Rdx, Rdx);
+  cg.movFromMem(Rsi, base, cstrSlot);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, doAppend);
+  cg.movReg(R10, Rsi);
   cg.bind(scan);
   cg.movzxFromMem(R11, R10, 0);
   cg.testReg(R11);
@@ -19992,11 +19996,18 @@ void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLa
   CodeGen::Label openFail = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
+  // A Win64 frame keeps the 32-byte shadow space the host call requires at the
+  // bottom, clear of the locals above it. The C argument registers are Rcx/Rdx
+  // there, not the System V Rdi/Rsi.
+  const std::int32_t frameBytes = win64 ? 80 : 48;
+  const X64Reg arg0 = win64 ? Rcx : Rdi;
+  const X64Reg arg1 = win64 ? Rdx : Rsi;
+
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 48);
+  cg.subRegImm32(Rsp, frameBytes);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Eq, nilPath);
   cg.cmpImm32(Rsi, 1);
@@ -20047,11 +20058,24 @@ void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLa
   cg.movImmToMem(Rbp, kCStr, 0);
 
   cg.bind(havePath);
-  cg.movFromMem(Rdi, Rbp, kCStr);
   if (win64) {
+    // `LoadLibraryA(NULL)` fails on Windows, while `dlopen(NULL)` means the
+    // running process: the image handle is the equivalent, and `dlsym` widens
+    // the search from it to the modules a C name can live in.
+    CodeGen::Label openImage = cg.newLabel();
+    CodeGen::Label opened = cg.newLabel();
+    cg.movFromMem(arg0, Rbp, kCStr);
+    cg.testReg(arg0);
+    cg.jcc(Jcc::Eq, openImage);
     cg.callExternal("LoadLibraryA");
+    cg.jmp(opened);
+    cg.bind(openImage);
+    cg.xorReg(arg0, arg0);
+    cg.callExternal("GetModuleHandleA");
+    cg.bind(opened);
   } else {
-    cg.movImm(Rsi, 2);  // RTLD_NOW
+    cg.movFromMem(arg0, Rbp, kCStr);
+    cg.movImm(arg1, 2);  // RTLD_NOW
     cg.callExternal("dlopen");
   }
   cg.testReg(Rax);
@@ -20064,25 +20088,42 @@ void emitDlopenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLa
   emitLoaderFail(cg, Rbp, kPath, kCStr, kBuilder, msgOpen);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 48);
+  cg.addImm32(Rsp, frameBytes);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
 }
+
+// The modules a Windows `dlsym` widens its search to when the handle itself does
+// not export the name, in the order the VM's `lookupSymbol` uses. `ntdll` is
+// deliberately absent: its private CRT copy has no floating-point `sprintf`.
+struct WinLoaderModules {
+  DataBlob kernel32;
+  DataBlob ucrtbase;
+  DataBlob msvcrt;
+};
 
 // `AotValue oskel_builtin_dlsym(AotValue* args, long argc, AotClosure* self)`:
 // resolve a symbol in a library the program opened.
 void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
                       const DataBlob& msgHandleType, const DataBlob& msgNameType,
-                      const DataBlob& msgResolve, bool win64) {
+                      const DataBlob& msgResolve, bool win64,
+                      const WinLoaderModules* winModules) {
   constexpr std::int32_t kLib = -24;
   constexpr std::int32_t kName = -32;
   constexpr std::int32_t kCStr = -40;
   constexpr std::int32_t kBuilder = -48;
+  // Win64 keeps the 32-byte shadow space at the bottom of the frame and takes
+  // its C arguments in Rcx/Rdx.
+  const std::int32_t frameBytes = win64 ? 96 : 64;
+  const X64Reg arg0 = win64 ? Rcx : Rdi;
+  const X64Reg arg1 = win64 ? Rdx : Rsi;
 
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label strName = cg.newLabel();
+  CodeGen::Label cstrName = cg.newLabel();
+  CodeGen::Label nameTypeFail = cg.newLabel();
   CodeGen::Label ptrName = cg.newLabel();
   CodeGen::Label haveName = cg.newLabel();
   CodeGen::Label resolveFail = cg.newLabel();
@@ -20092,7 +20133,7 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 64);
+  cg.subRegImm32(Rsp, frameBytes);
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::Eq, argcOk);
   emitArityFailCall(cg, msgArgc);
@@ -20112,7 +20153,22 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
   cg.jcc(Jcc::Eq, ptrName);
   cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
-  cg.jcc(Jcc::Eq, haveName);
+  cg.jcc(Jcc::Eq, cstrName);
+  emitTypeTailFail(cg, msgNameType, Rbx, R12);
+  cg.ud2();
+
+  // A `cstring` names the symbol with its own bytes. Any other pointer carries
+  // no name, so it is the same type error a number would be.
+  cg.bind(cstrName);
+  cg.movFromMem(Rax, R12, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindCString));
+  cg.jcc(Jcc::Ne, nameTypeFail);
+  cg.movImmToMem(Rbp, kName, 0);  // the message appends the C string instead
+  cg.movFromMem(Rax, R12, kPtrDataOffset);
+  cg.movToMem(Rbp, kCStr, Rax);
+  cg.jmp(haveName);
+
+  cg.bind(nameTypeFail);
   emitTypeTailFail(cg, msgNameType, Rbx, R12);
   cg.ud2();
 
@@ -20136,15 +20192,38 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   cg.jmp(haveName);
 
   cg.bind(haveName);
-  cg.movFromMem(Rdi, Rbp, kLib);
-  cg.movFromMem(Rsi, Rbp, kCStr);
+  cg.movFromMem(arg0, Rbp, kLib);
+  cg.movFromMem(arg1, Rbp, kCStr);
   if (win64) {
+    CodeGen::Label resolved = cg.newLabel();
     cg.callExternal("GetProcAddress");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Ne, resolved);
+    // A handle to the image (or to one DLL) exports only its own names, while
+    // the VM's `dlsym` searches the process: the C runtime and kernel32 too.
+    // Widening the search here keeps `dlsym(dlopen(nil), "strlen")` answering
+    // the same on both engines.
+    for (const DataBlob* moduleName :
+         {&winModules->kernel32, &winModules->ucrtbase, &winModules->msvcrt}) {
+      CodeGen::Label next = cg.newLabel();
+      cg.leaRipLabel(arg0, moduleName->label);
+      cg.callExternal("GetModuleHandleA");
+      cg.testReg(Rax);
+      cg.jcc(Jcc::Eq, next);
+      cg.movReg(arg0, Rax);
+      cg.movFromMem(arg1, Rbp, kCStr);
+      cg.callExternal("GetProcAddress");
+      cg.testReg(Rax);
+      cg.jcc(Jcc::Ne, resolved);
+      cg.bind(next);
+    }
+    cg.jmp(resolveFail);
+    cg.bind(resolved);
   } else {
     cg.callExternal("dlsym");
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Eq, resolveFail);
   }
-  cg.testReg(Rax);
-  cg.jcc(Jcc::Eq, resolveFail);
   cg.movReg(Rdi, Rax);
   cg.callLabel(voidPtrBox);
   cg.jmp(done);
@@ -20153,7 +20232,7 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   emitLoaderFail(cg, Rbp, kName, kCStr, kBuilder, msgResolve);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 64);
+  cg.addImm32(Rsp, frameBytes);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -20168,6 +20247,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
     DataBlob blob{cg.newLabel(), std::string(text)};
+    data.push_back(std::move(blob));
+    return data.back();
+  };
+  // The same, with the trailing NUL a C API needs: the pool packs blobs back to
+  // back, so `addText` alone leaves no terminator for `GetModuleHandleA`.
+  auto addCStringText = [&](const char* text) {
+    DataBlob blob{cg.newLabel(), std::string(text, std::strlen(text) + 1)};
     data.push_back(std::move(blob));
     return data.back();
   };
@@ -21217,6 +21303,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
                       msgChannelIsClosed, extras.channelTableSlot, msgThreadUnsupported);
   }
+  // A program can have both an `extern "C"` binding and `dlopen`/`dlsym`, and
+  // both need the same `void*` box: binding its label twice is a codegen error,
+  // so the loader below emits its copy only when the extern block did not.
+  bool voidPtrBoxEmitted = false;
   if (externThunks != nullptr) {
     // The box is emitted only for a signature that needs it, so a program with
     // no `ptr`-returning binding and no `ptr` callback parameter keeps its
@@ -21250,7 +21340,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
         if (needsVoidPtrBox) break;
       }
     }
-    if (needsVoidPtrBox) emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
+    if (needsVoidPtrBox) {
+      emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
+      voidPtrBoxEmitted = true;
+    }
 
     // A callback's C function pointer is a runtime stub (the image text is not
     // writable), so the helper and the shared bodies are emitted before the
@@ -21273,9 +21366,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     }
   }
   // `dlopen`/`dlsym` return a `void*` boxed by the same helper the extern
-  // thunks use. That block only runs for a program with an `extern "C"`
-  // declaration, so the loader emits its own copy of the box here.
-  if (extras.dynamicLoader) emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
+  // thunks use, so the loader emits the box only when the block above did not.
+  if (extras.dynamicLoader && !voidPtrBoxEmitted) {
+    emitVoidPtrBox(cg, voidPtrBox, ptrNew, fail, msgOom);
+  }
   emitPrintStrEsc(cg, printStrEsc, entry.write, textQuote, textEscQuote,
                   textEscBackslash, textEscNL, textEscTab, textEscCR, textHexPrefix);
   // The string builder and the recursive repr are shared by `print` and `$str`:
@@ -21426,10 +21520,19 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgDlsymNameType = addText("dlsym() expects a string symbol");
     const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
     const bool winAbi = extras.abi == Abi::Win64;
+    // Only a Win64 image widens the `dlsym` search; the blob labels would be
+    // emitted as dead data on the other targets.
+    WinLoaderModules winModules{};
+    if (winAbi) {
+      winModules.kernel32 = addCStringText("kernel32.dll");
+      winModules.ucrtbase = addCStringText("ucrtbase.dll");
+      winModules.msvcrt = addCStringText("msvcrt.dll");
+    }
     emitDlopenBuiltin(cg, handles.dlopenBuiltin, handles.alloc, voidPtrBox, fail, msgDlopenArgc,
                       msgDlopenType, msgDlopenOpen, winAbi);
     emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
-                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi);
+                     msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi,
+                     winAbi ? &winModules : nullptr);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.

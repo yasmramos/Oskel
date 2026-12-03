@@ -1158,7 +1158,16 @@ corpus are clean.
   save registers are left out rather than described wrongly), and `oskelld`
   reads it and synthesises `__TEXT,__unwind_info` (version 1, a two-level index
   with a sentinel and one regular second-level page). Each entry's
-  `functionAddress` is a **local** relocation to its `oskel_fnN` symbol. A
+  `functionAddress` is a **local** relocation, and a local Mach-O relocation
+  names a *section ordinal*, never a symbol index: `r_symbolnum` is 1 (`__text`
+  is always the first section) and the addend in the field is the function's
+  `__text`-relative offset. Writing the symbol index there made entry 1 name
+  section 3, and `ld` refused every object with more than one entry with
+  "address=0x0 points to section(3) with no content" -- which is why twelve
+  macOS hosted tests could not link. The writer and the reader share
+  `kMachOTextSectionOrdinal` (`include/native/object.h`) so they cannot drift
+  apart again, and `testMachOCompactUnwind` asserts the addend, not just the
+  ordinal. A
   fixed-width Mach-O name field need not be NUL-terminated (`__compact_unwind`
   is exactly 16 bytes), so the linker reads section names with a bounded
   `fixedString` -- `Reader::string` overran into the segname and the section
@@ -1436,6 +1445,26 @@ corpus are clean.
   refusals stay in `native_build_dyn_ffi.oskl` (freestanding), `_cfn.oskl`
   (every target) and `native_build_std_ffi.oskl` (hosted rejects the module's
   `cfn` capture, freestanding its `dlopen`).
+- The Windows half of the loader is not the POSIX half with different symbol
+  names. `dlopen(nil)` is `GetModuleHandleA(NULL)` there, because
+  `LoadLibraryA(NULL)` fails; a module handle exports only its own names, so
+  `dlsym` widens the search to `kernel32.dll`, `ucrtbase.dll` and `msvcrt.dll`
+  in the VM's `lookupSymbol` order -- without it `dlsym(dlopen(nil), "strlen")`
+  answered nothing while the VM answered the address. `ntdll.dll` stays out of
+  that list: its private CRT copy has no floating-point `sprintf`. Three more
+  traps: the builtins call the host directly, so a Win64 body needs `Rcx`/`Rdx`
+  and 32 bytes of shadow space at the bottom of its frame (the System V
+  `Rdi`/`Rsi` registers are the *internal* convention, not the C one); the
+  data pool packs blobs back to back, so a module name has to carry its own
+  NUL (`addCStringText`, not `addText`) or `GetModuleHandleA` receives the
+  concatenation of every name in the pool; and a `cstring` name takes its
+  pointer straight from the argument, while the message path needs `kName`
+  cleared or it reads an unwritten slot and page-faults on a failed resolve.
+  The `void*` box is shared with the extern thunks: a program with both an
+  `extern "C"` binding and `dlopen` used to die with "codegen: label bound
+  twice", so the loader emits it only when the extern block did not, and
+  `tests/native_build_dyn_ffi_loader.oskl` now declares a `ptr`-returning
+  binding beside the loader to keep that pinned.
 - Two failure policies, and they are the point of the module: `open`, `symbol`,
   `bind`, `bindNamed` and `resolve` raise the loader's runtime error naming the
   path, the symbol or the signature; `openOrNil`, `symbolOrNil` and `has`

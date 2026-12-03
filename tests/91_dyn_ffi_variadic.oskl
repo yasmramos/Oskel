@@ -1,0 +1,25 @@
+// A dynamic C variadic (BACKLOG §20 item 10): `cfn` reads the same trailing
+// `...` a declaration does, and the tail goes through the descriptor stub with
+// the default argument promotions. The stub is an x86-64 emitter, so a build
+// without it refuses the signature at compile time with a dedicated message --
+// this fixture is skipped there (`OSKEL_FFI_VARIADIC` in CMakeLists.txt) rather
+// than asserting a behaviour the engine cannot have.
+//
+// It is a fixture of its own, not part of `90_dyn_ffi.oskl`, because everything
+// else in that file works on every destination: only the variadic needs the
+// descriptor stub.
+//
+// `sprintf` rather than `snprintf`: a C89 name is exported by every CRT, while
+// a C99 name may not be in the Windows runtime the host links.
+
+let self = dlopen(nil);
+let sprintf = cfn(dlsym(self, "sprintf"), "int(cstring,cstring,...)", "sprintf");
+let buffer = cstring("                                                                                                    ");
+
+// A string, an integer and a double in one call: the promotions widen `7` to
+// `int` and pass `2.5` as a `double`, and on Microsoft x64 the double is
+// duplicated in the integer register of its position so `va_arg` finds it.
+assertEq(sprintf(buffer, "%s-%d-%.1f", "id", 7, 2.5), 8);
+assertEq(cstr(buffer), "id-7-2.5");
+
+print("dynamic ffi variadic ok");
