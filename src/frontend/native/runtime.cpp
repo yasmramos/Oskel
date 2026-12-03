@@ -17434,8 +17434,8 @@ void emitPtrToIntBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 }
 
 // `doubleBits(number)`: read the binary64 payload of a float or double.
-void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                           const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                           const DataBlob& msgType) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isNumber = cg.newLabel();
 
@@ -17460,8 +17460,8 @@ void emitDoubleBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fai
 }
 
 // `bitsDouble(bits)`: reinterpret the low 64 bits as a binary64 value.
-void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                           const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                           const DataBlob& msgType) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isInt = cg.newLabel();
 
@@ -17486,8 +17486,8 @@ void emitBitsDoubleBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fai
 // `floatBits(number)`: narrow to binary32 and read its bits. A Float payload
 // already holds a binary32 widened to binary64; the narrowing makes a Double
 // round the same way the hosted `float` conversion does.
-void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                          const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                          const DataBlob& msgType) {
   constexpr int Xmm0 = kXmmBase + 0;
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isNumber = cg.newLabel();
@@ -17520,8 +17520,8 @@ void emitFloatBitsBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail
 
 // `bitsFloat(bits)`: reinterpret the low 32 bits as a binary32 value, widened
 // to the Float payload the hosted engine stores.
-void emitBitsFloatBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
-                          const DataBlob& msgArgc, const DataBlob& msgType) {
+void emitBitsFloatBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                          const DataBlob& msgType) {
   constexpr int Xmm0 = kXmmBase + 0;
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isInt = cg.newLabel();
@@ -21393,10 +21393,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgIntToPtrType, msgOom);
   emitPtrToIntBuiltin(cg, handles.ptrToIntBuiltin, fail, msgPtrToIntArgc,
                       msgPtrToIntType, msgPtrToIntFreed);
-  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, fail, msgDoubleBitsArgc, msgDoubleBitsType);
-  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, fail, msgBitsDoubleArgc, msgBitsDoubleType);
-  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, fail, msgFloatBitsArgc, msgFloatBitsType);
-  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, fail, msgBitsFloatArgc, msgBitsFloatType);
+  emitDoubleBitsBuiltin(cg, handles.doubleBitsBuiltin, msgDoubleBitsArgc, msgDoubleBitsType);
+  emitBitsDoubleBuiltin(cg, handles.bitsDoubleBuiltin, msgBitsDoubleArgc, msgBitsDoubleType);
+  emitFloatBitsBuiltin(cg, handles.floatBitsBuiltin, msgFloatBitsArgc, msgFloatBitsType);
+  emitBitsFloatBuiltin(cg, handles.bitsFloatBuiltin, msgBitsFloatArgc, msgBitsFloatType);
   emitFreeBuiltin(cg, handles.freeBuiltin, fail, msgFreeArgc, msgFreeType, msgFreeFreed);
   // `cErrno()`/`cSetErrno(code)` read and write the C library's error slot, the
   // out-of-band channel `std.clib` exposes. Only a hosted image has a C library
