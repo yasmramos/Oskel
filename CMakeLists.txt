@@ -555,6 +555,11 @@ if(OSKEL_SKIA_FOUND)
   # `extern "C"` alone does not export a symbol from a Windows DLL. The shim
   # has no macro in the generated source, so let CMake write the `.def`.
   set_target_properties(skia_shim PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  if(WIN32)
+    # The facade initializes COM before it asks DirectWrite for the default
+    # typeface; without it the manager is null and `measureText` reads 0.
+    target_link_libraries(skia_shim PRIVATE ole32)
+  endif()
   target_include_directories(skia_shim PRIVATE
     "${OSKEL_SKIA_GENERATED_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia")

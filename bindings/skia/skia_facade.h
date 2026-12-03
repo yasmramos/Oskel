@@ -25,6 +25,13 @@
 #include "include/core/SkSurface.h"
 
 #if defined(_WIN32)
+// The DirectWrite font manager needs COM on the calling thread, and `ole32` is
+// where `CoInitializeEx` lives.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
 #include "include/ports/SkTypeface_win.h"
 #elif defined(__APPLE__)
 #include "include/ports/SkFontMgr_mac_ct.h"
@@ -42,6 +49,12 @@ inline sk_sp<SkTypeface> defaultTypeface() {
   static const sk_sp<SkTypeface> typeface = [] {
     sk_sp<SkFontMgr> manager;
 #if defined(_WIN32)
+    // The shim is loaded into a host that never initializes COM, and
+    // `DWriteCreateFactory` refuses a thread that has not: the manager comes
+    // back null, `SkTypeface::MakeEmpty()` takes over and every measurement
+    // reads 0 while drawing still works. Initializing the apartment here makes
+    // the manager real; an already-initialized thread keeps its own model.
+    ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     manager = SkFontMgr_New_DirectWrite();
 #elif defined(__APPLE__)
     manager = SkFontMgr_New_CoreText(nullptr);
