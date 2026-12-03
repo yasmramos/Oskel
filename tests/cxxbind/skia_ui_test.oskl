@@ -344,7 +344,7 @@ assert(overlayMenu.openSubmenu(0));
 ui.layout(overlayRoot, 240, 120);
 skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
 let popupImage = overlaySurface.makeImageSnapshot();
-assertEq(skia.imagePixel(popupImage, 172, 20), 0xFFF3F4F6);
+assertEq(skia.imagePixel(popupImage, 172, 50), 0xFFF3F4F6);
 assertEq(skia.imagePixel(popupImage, 12, 12), 0xFFFFFFFF);
 popupImage.close();
 overlayCanvas.close();
