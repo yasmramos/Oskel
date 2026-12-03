@@ -4005,6 +4005,13 @@ if(BUILD_TESTING)
     if(name STREQUAL "32_ffi_callback" AND NOT OSKEL_FFI_CALLBACKS)
       continue()
     endif()
+    # A dynamic C variadic needs the same x86-64 descriptor stub, so the
+    # variadic half of `90_dyn_ffi` is its own fixture and is skipped where the
+    # signature is refused (arm64). Everything else in `90_dyn_ffi` runs
+    # everywhere.
+    if(name STREQUAL "91_dyn_ffi_variadic" AND NOT OSKEL_FFI_VARIADIC)
+      continue()
+    endif()
     # Struct-by-value FFI needs the System V AMD64 ABI; see the capability above.
     if((name STREQUAL "31_ffi_struct" OR name STREQUAL "native_build_extern_struct") AND
        NOT OSKEL_FFI_STRUCT_BY_VALUE)
