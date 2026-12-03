@@ -54,10 +54,15 @@ constexpr long kOpenAppend = 1 | 64 | 1024;  // O_WRONLY | O_CREAT | O_APPEND
 void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   constexpr long kSysPoll = 7;
   constexpr std::int32_t kPollIn = 1;
-  constexpr std::int32_t kFrameBytes = 776;  // 64 pollfds (12 bytes each) + alignment
+  constexpr std::int32_t kPollErr = 8;
+  constexpr std::int32_t kPollHup = 16;
+  constexpr std::int32_t kFrameBytes = 520;  // 64 pollfds (8 bytes each) + alignment
   constexpr std::int32_t kBufferOffset = 8;
   CodeGen::Label build = code.newLabel();
   CodeGen::Label call = code.newLabel();
+  CodeGen::Label scan = code.newLabel();
+  CodeGen::Label next = code.newLabel();
+  CodeGen::Label done = code.newLabel();
 
   code.bind(label);
   code.push(X64Reg::Rbx);
@@ -72,10 +77,10 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   code.bind(build);
   code.movFromMem(X64Reg::Rax, X64Reg::Rbx, 0);  // the descriptor
   code.movToMem32(X64Reg::R9, 0, X64Reg::Rax);   // pollfd.fd
-  code.movImmToMem(X64Reg::R9, 4, kPollIn);      // pollfd.events
-  code.movImmToMem(X64Reg::R9, 8, 0);            // pollfd.revents
+  // One 32-bit store covers the two shorts: events = POLLIN, revents = 0.
+  code.movImmToMem32(X64Reg::R9, 4, kPollIn);
   code.addImm32(X64Reg::Rbx, 8);
-  code.addImm32(X64Reg::R9, 12);
+  code.addImm32(X64Reg::R9, 8);
   code.subRegImm32(X64Reg::Rcx, 1);
   code.jcc(Jcc::Ne, build);
   code.bind(call);
@@ -88,6 +93,26 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   } else {
     code.callExternal("poll");
   }
+  // `poll` counts POLLNVAL too, but a bad descriptor is not readable: a read
+  // would block. Count only the events the VM accepts, exactly like
+  // `Platform::wait`.
+  code.testReg(X64Reg::Rax);
+  code.jcc(Jcc::Le, done);
+  code.movReg(X64Reg::Rcx, X64Reg::R12);
+  code.leaMem(X64Reg::R9, X64Reg::Rsp, kBufferOffset);
+  code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+  code.bind(scan);
+  code.movFromMem32(X64Reg::R10, X64Reg::R9, 4);  // events | revents << 16
+  code.shrImm8(X64Reg::R10, 16);
+  code.testImm32(X64Reg::R10, kPollIn | kPollErr | kPollHup);
+  code.jcc(Jcc::Eq, next);
+  code.addImm32(X64Reg::Rdx, 1);
+  code.bind(next);
+  code.addImm32(X64Reg::R9, 8);
+  code.subRegImm32(X64Reg::Rcx, 1);
+  code.jcc(Jcc::Ne, scan);
+  code.movReg(X64Reg::Rax, X64Reg::Rdx);
+  code.bind(done);
   code.addImm32(X64Reg::Rsp, kFrameBytes);
   code.pop(X64Reg::R12);
   code.pop(X64Reg::Rbx);
