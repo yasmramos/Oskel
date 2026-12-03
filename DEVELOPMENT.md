@@ -3096,7 +3096,7 @@ Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer 
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers and 13.3 the 16-bit and low-byte sub-registers, so high-byte registers, labels/branches, indexed memory operands and floating-point parameters are later)
 Phase 14: 🔶 in progress (14.1 done: `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; `Reader`/`Writer` and the float bit-cast accessors are 14.2)
-Phase 15: 🔶 in progress (15.1 done: real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a done: hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b done: hosted AOT `Mutex`; 15.2c done: hosted AOT `Channel`; freestanding/WASM rejection and 15.3 atomics remain)
+Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
@@ -3297,7 +3297,7 @@ new runtime type, opcode or backend path.
 - **14.3 (future, optional)** — a bounds-checked `Span.ptr()`/`Buffer.ptrAt` for
   a zero-copy subrange handed to C, documented as the explicit unsafe boundary.
 
-### PHASE 15 — Real threads (`std.thread`) 🔶 in progress
+### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that
 suspend at `await`. PHASE 15 adds the Java-style layer: OS threads that share
@@ -3350,8 +3350,17 @@ the heap and the global table, with no GIL.
   value once the queue drains, which is the VM's asymmetry. Test:
   `tests/native_build_thread_channel.oskl` (unbounded FIFO, a bounded
   producer/consumer, the close and error paths, VM parity).
-- **15.3 (future) — atomics and condition variables.** `Atomic`, `RwLock` and
-  `Condition` over the same runtime, plus a `thread.scope` that joins on exit.
+- **15.3 (done) — atomics and condition variables.** `Atomic`, `Condition` and
+  `RwLock` are a plain Oskel layer over the mutex and channel surface, so they
+  need no new runtime type or opcode and work on the VM and a hosted image.
+  `Atomic` serializes `load`/`store`/`exchange`/`compareExchange`/`add`/`sub`
+  with a `Mutex`; it is correct but not lock-free. `Condition.wait(lock)`
+  releases the caller's mutex, parks on a channel and reacquires the mutex, and
+  a generation token keeps a stale signal from waking a later waiter. `RwLock`
+  combines a `Mutex` with a `Condition` and a writer-preference count, and
+  `thread.scope(threads)` joins every thread in a `defer`, including when the
+  block exits through a raised error. Tests: `tests/88_std_thread_sync.oskl`
+  (VM) and `tests/native_build_thread_sync.oskl` (hosted AOT parity).
 
 ## 8. File extensions and packaging
 

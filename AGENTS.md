@@ -1472,6 +1472,15 @@ corpus are clean.
   exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
   runtime guarantees atomic ownership transfer and a safe collector, not
   synchronization of arbitrary writes.
+- PHASE 15.3 adds `Atomic`, `Condition`, `RwLock` and `thread.scope` as a plain
+  Oskel layer over the same builtins; no new runtime type or opcode. `Atomic`
+  serializes its read-modify-write operations with a `Mutex` (correct, not
+  lock-free), `Condition.wait(lock)` releases `lock`, parks on a `Channel` and
+  reacquires `lock`, and `RwLock` uses a `Mutex` plus a `Condition` with a
+  writer-preference count. A condition signal posts a generation token and a
+  waiter accepts only a newer token, so a stale token cannot wake a later
+  waiter. `thread.scope(threads)` joins every thread in a `defer`, including
+  when the block exits through a raised error.
 - `ThreadManager` owns the thread records, the mutex registry and the channel
   queues. `threadStart` forks the VM before starting the thread; `join` waits on
   the record and erases it after `std::thread::join`, so a second join returns
@@ -1480,9 +1489,10 @@ corpus are clean.
   AOT backend seeds the base surface (PHASE 15.2a), `Mutex` (15.2b) and
   `Channel` (15.2c), while a freestanding or WASM destination rejects the module
   by name with a dedicated message and exit 65.
-- Tests: `tests/87_std_thread.oskl` (VM),
+- Tests: `tests/87_std_thread.oskl` and `tests/88_std_thread_sync.oskl` (VM),
   `tests/native_build_thread.oskl`, `tests/native_build_thread_mutex.oskl`,
-  `tests/native_build_thread_channel.oskl` and
+  `tests/native_build_thread_channel.oskl`,
+  `tests/native_build_thread_sync.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in

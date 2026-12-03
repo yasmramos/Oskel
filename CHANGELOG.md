@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Thread synchronization primitives (PHASE 15.3).** `std.thread` now exports
+  `Atomic` (`load`/`store`/`exchange`/`compareExchange`/`add`/`sub`/
+  `increment`/`decrement`), `Condition` (`wait`/`signal`/`broadcast`), `RwLock`
+  (`readLock`/`readUnlock`/`writeLock`/`writeUnlock` plus `withRead`/
+  `withWrite`) and `thread.scope`, which joins a thread array when its block
+  exits. They are plain Oskel over the existing mutex and channel surface, so
+  the VM and a hosted native image agree; `Atomic` serializes its
+  read-modify-write operations with a mutex, and `Condition` parks on a channel
+  and reacquires the caller's mutex. Covered by `tests/88_std_thread_sync.oskl`
+  (VM) and `tests/native_build_thread_sync.oskl` (hosted AOT parity).
+
 - **`asm fn` bodies run on Windows.** The prologue now moves the Microsoft x64
   argument registers (`rcx`, `rdx`, `r8`, `r9`) into the System V ones, so a
   body that reads `rdi` or `rsi` sees its arguments there instead of whatever
