@@ -1436,9 +1436,9 @@ let popupMenu = ui.Menu(["File", "Edit", "Help"], onPopup)
   .withSubmenu(0, popupChild)
   .withSeparator(2, true);
 let popupButton = ui.Button("Behind", () => nil);
-let popupRoot = ui.Window("Popup", 300, 200, popupButton)
+let popupRoot = ui.Window("Popup", 400, 200, popupButton)
   .withOverlay(popupMenu, 10, 10);
-ui.layout(popupRoot, 300, 200);
+ui.layout(popupRoot, 400, 200);
 assertEq(popupMenu.isPopup(), true);
 assertEq(popupMenu.openIndex, -1);
 assertEq(popupMenu.popupChild(), nil);
@@ -1460,7 +1460,7 @@ assertEq(popupMenu.openIndex, 0);
 assertEq(popupMenu.popupFocus, true);
 assertEq(popupMenu.popupChild(), popupChild);
 assertEq(popupChild.selected, 0);
-ui.layout(popupRoot, 300, 200);
+ui.layout(popupRoot, 400, 200);
 assertEq(popupChild.x, 170);
 assertEq(popupChild.y, 18);
 assertEq(popupChild.w, 160);
@@ -1508,12 +1508,12 @@ let offsetMenu = ui.Menu(["Divider", "More", "Other"], (index: any) => nil)
   .withPopup(true)
   .withSeparator(0, true)
   .withSubmenu(1, offsetChild);
-let offsetRoot = ui.Window("OffsetPopup", 300, 200, ui.Button("B", () => nil))
+let offsetRoot = ui.Window("OffsetPopup", 400, 200, ui.Button("B", () => nil))
   .withOverlay(offsetMenu, 10, 10);
-ui.layout(offsetRoot, 300, 200);
+ui.layout(offsetRoot, 400, 200);
 assertEq(offsetMenu.openSubmenu(1), true);
 assertEq(offsetMenu.selected, 1);
-ui.layout(offsetRoot, 300, 200);
+ui.layout(offsetRoot, 400, 200);
 assertEq(offsetChild.x, 170);
 assertEq(offsetChild.y, 42);
 assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
@@ -1521,6 +1521,20 @@ assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, true);
 assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, false);
+
+// A popup that would cross the window's right or bottom edge flips left and
+// moves up, so the window clip never cuts it away.
+let edgeChild = ui.Menu(["Left", "Right"], (index: any) => nil);
+let edgeMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, edgeChild);
+let edgeRoot = ui.Window("Edges", 300, 200, ui.Button("Behind", () => nil))
+  .withOverlay(edgeMenu, 200, 150);
+assertEq(edgeMenu.openSubmenu(0), true);
+ui.layout(edgeRoot, 300, 200);
+assertEq(edgeChild.x, 40);
+assertEq(edgeChild.y, 136);
+assertEq(ui.hitTest(edgeRoot, 50, 140), edgeChild);
 
 // Nested inline headers collapse and expand at the level that owns them, and
 // popup submenus can open another popup beside themselves.

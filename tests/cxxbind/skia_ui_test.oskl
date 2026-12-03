@@ -327,11 +327,11 @@ let overlayChild = ui.Menu(["A", "B"], (index: any) => nil)
 let overlayMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
   .withPopup(true)
   .withSubmenu(0, overlayChild);
-let overlayRoot = ui.Window("Overlay", 240, 120,
+let overlayRoot = ui.Window("Overlay", 400, 120,
                              ui.Button("Behind", () => nil))
   .withOverlay(overlayMenu, 10, 10);
-ui.layout(overlayRoot, 240, 120);
-let overlaySurface = skia.Surfaces.raster(240, 120);
+ui.layout(overlayRoot, 400, 120);
+let overlaySurface = skia.Surfaces.raster(400, 120);
 let overlayCanvas = overlaySurface.getCanvas();
 skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
 let overlayImage = overlaySurface.makeImageSnapshot();
@@ -341,7 +341,7 @@ overlayImage.close();
 
 overlayMenu.selected = 0;
 assert(overlayMenu.openSubmenu(0));
-ui.layout(overlayRoot, 240, 120);
+ui.layout(overlayRoot, 400, 120);
 skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
 let popupImage = overlaySurface.makeImageSnapshot();
 assertEq(skia.imagePixel(popupImage, 172, 50), 0xFFF3F4F6);

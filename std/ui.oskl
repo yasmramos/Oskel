@@ -180,6 +180,9 @@ class Window extends Component {
     super.place(x, y, self.width, self.height, measure);
     self.child.place(x, y, self.width, self.height, measure);
     if (self.overlay != nil) {
+      if (type(self.overlay) == "Menu") {
+        self.overlay._setPopupBounds(self.x, self.y, self.w, self.h);
+      }
       let size = self.overlay.measure(self.width, measure);
       self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
                          measure);
@@ -1901,6 +1904,7 @@ class Menu extends List {
   popup: bool = false;
   openIndex: int = -1;
   popupFocus: bool = false;
+  popupBounds: array = [];
   separatorColor: int = 0xFFE5E7EB;
   indentWidth: int = 12;
   checkWidth: int = 24;
@@ -2281,6 +2285,13 @@ class Menu extends List {
     return self;
   }
 
+  // `Window.place` hands the overlay the window rectangle, so a popup that
+  // would cross the right or bottom edge flips left or moves up instead of
+  // being clipped away.
+  fn _setPopupBounds(x: int, y: int, w: int, h: int) {
+    self.popupBounds = [x, y, w, h];
+  }
+
   fn _placePopup(measure: function) {
     if (!self.popup || self.openIndex < 0) {
       return;
@@ -2292,8 +2303,33 @@ class Menu extends List {
     let size = child.measure(self.preferredWidth, measure);
     let row = self._rowForItem(self.openIndex);
     let rowIndex = row >= 0 ? row : self.openIndex;
-    let rowY = self.y + self.padding + rowIndex * self.rowHeight;
-    child.place(self.x + self.w, rowY, size[0], size[1], measure);
+    var childX = self.x + self.w;
+    var childY = self.y + self.padding + rowIndex * self.rowHeight;
+    if (len(self.popupBounds) == 4) {
+      let boundsX = self.popupBounds[0];
+      let boundsY = self.popupBounds[1];
+      let boundsW = self.popupBounds[2];
+      let boundsH = self.popupBounds[3];
+      if (childX + size[0] > boundsX + boundsW) {
+        let flipped = self.x - size[0];
+        if (flipped >= boundsX) {
+          childX = flipped;
+        } else {
+          childX = boundsX + boundsW - size[0];
+        }
+      }
+      if (childX < boundsX) {
+        childX = boundsX;
+      }
+      if (childY + size[1] > boundsY + boundsH) {
+        childY = boundsY + boundsH - size[1];
+      }
+      if (childY < boundsY) {
+        childY = boundsY;
+      }
+      child._setPopupBounds(boundsX, boundsY, boundsW, boundsH);
+    }
+    child.place(childX, childY, size[0], size[1], measure);
   }
 
   fn collect(out: array) {

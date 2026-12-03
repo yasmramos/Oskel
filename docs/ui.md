@@ -360,10 +360,12 @@ build.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
-  `withPopup(true)` plus `Window.withOverlay` and have no automatic edge
-  flipping, so a popup that would cross the window edge is clipped. Rows can be
-  disabled individually with `withDisabledItem`/`withDisabledItems`, and a whole
-  `Menu` with `withDisabled(true)`.
+  `withPopup(true)` plus `Window.withOverlay`: a popup that would cross the
+  window's right edge flips to the header's left, and one that would cross the
+  bottom moves up, so the window clip does not cut it away; a popup wider or
+  taller than the window is still clipped. Rows can be disabled individually
+  with `withDisabledItem`/`withDisabledItems`, and a whole `Menu` with
+  `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
   `layout` keeps the deterministic fixed advance.
 - `std.ui` itself has no event loop; `std.ui.window` owns it. A `Button` stores
@@ -375,8 +377,8 @@ build.
   `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
   `selected` as the active row, but only `activate` calls `onSelect`; it also
   stores `submenus`, `separators`, `checkedItems`, `expanded`, `popup`,
-  `openIndex`, `popupFocus`, `separatorColor`, `indentWidth`, `checkWidth` and
-  `arrowWidth`. A
+  `openIndex`, `popupFocus`, `popupBounds`, `separatorColor`, `indentWidth`,
+  `checkWidth` and `arrowWidth`. A
   `TextField` stores `value`,
   `caret`, `anchor`, `onChange`, `onSubmit`, `hover`, `pressed`, `dragging`,
   `focus` and `disabled`; `anchor` is the fixed end of a selection, so

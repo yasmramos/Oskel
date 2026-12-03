@@ -31,7 +31,9 @@ may change between minor versions.
 - **Menu popups and overlays in `std.ui`.** `Menu` gains `withPopup(true)`,
   `openSubmenu(index)`, `closePopup()`, `dismissPopups()`, `popupChild()` and
   `isPopup()`. A popup submenu renders as a floating panel beside its header,
-  and a child menu can itself be a popup, so nested popups work.
+  and a child menu can itself be a popup, so nested popups work. The window
+  hands the overlay its rectangle, so a popup that would cross the right edge
+  flips to the header's left and one that would cross the bottom moves up.
   `Window.withOverlay(child, x, y)` adds a layer painted above the content,
   hit-tested first and clipped to the window, which is what makes a popup
   escape the content tree. Right/Left open, enter and close the popup; a click
