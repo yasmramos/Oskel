@@ -1131,6 +1131,72 @@ let emptyTableRoot = ui.Window("Empty table", 160, 60, emptyTable);
 ui.layout(emptyTableRoot, 160, 60);
 assertEq(len(ui.commands(emptyTable)), 1);
 
+// `withSelectable` turns the table into a focusable widget: a click, the
+// arrow keys, Home/End and PageUp/PageDown move the row selection.
+var tablePickCount = 0;
+var lastTablePick = -1;
+fn onTableSelect(index: int): void {
+  tablePickCount = tablePickCount + 1;
+  lastTablePick = index;
+}
+let selectableTable = ui.Table(["Name", "Age"],
+  [["Ada", "36"], ["Linus", "54"], ["Grace", "85"]])
+  .withSelectable(onTableSelect);
+let selectableRoot = ui.Window("Selectable table", 160, 120, selectableTable);
+ui.layout(selectableRoot, 160, 120);
+assertEq(selectableTable.selected, -1);
+assertEq(type(ui.focusNext(selectableRoot)), "Table");
+assert(selectableTable.focus);
+assert(findCommand(ui.commands(selectableTable), "focus") != nil);
+assertEq(ui.pointerDown(selectableRoot, 20, 44), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 1);
+assertEq(lastTablePick, 0);
+assertEq(ui.pointerUp(selectableRoot, 20, 44), false);
+let selectedRow = findColor(ui.commands(selectableTable),
+                            selectableTable.selectedBackground);
+assert(selectedRow != nil);
+assertEq(selectedRow.y, 36);
+assertEq(selectedRow.h, 24);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 1);
+assertEq(tablePickCount, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), false);
+assertEq(ui.endFocused(selectableRoot), false);
+assertEq(ui.homeFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 4);
+assertEq(ui.endFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 5);
+assertEq(ui.pageFocused(selectableRoot, -1), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 6);
+assertEq(ui.pageFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 7);
+
+// A disabled row is skipped by clicks and keyboard navigation, and
+// `withSelectable(nil)` returns the table to display-only mode.
+_ = selectableTable.withDisabledItem(1, true);
+assertEq(selectableTable.select(1), false);
+assertEq(selectableTable.select(0), true);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+let picksBeforeDisabledClick = tablePickCount;
+assert(ui.pointerDown(selectableRoot, 20, 68));
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, picksBeforeDisabledClick);
+assertEq(ui.pointerUp(selectableRoot, 20, 68), false);
+let inertTable = ui.Table(["A"], [["x"]]).withSelectable(nil);
+let inertRoot = ui.Window("Inert table", 80, 80, inertTable);
+ui.layout(inertRoot, 80, 80);
+assert(inertTable.hitTest(10, 10) == nil);
+assert(ui.focusNext(inertRoot) == nil);
+assertEq(ui.pointerDown(inertRoot, 10, 10), false);
+
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
 let menuRoot = ui.Window("Menu", 160, 100, menu);
