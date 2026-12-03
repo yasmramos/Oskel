@@ -147,12 +147,52 @@ StmtPtr Parser::parseProgram() {
   // not make `Name { ... }` parse as a literal elsewhere, and the declaration
   // itself reports the missing brace.
   auto declaresType = [&](size_t i, Tok kind) {
-    return tokens_[i].type == kind && i + 2 < tokens_.size() &&
-           tokens_[i + 1].type == Tok::Ident && tokens_[i + 2].type == Tok::LBrace;
+    if (i + 2 >= tokens_.size() || tokens_[i].type != kind || tokens_[i + 1].type != Tok::Ident) {
+      return false;
+    }
+    size_t j = i + 2;
+    if (kind == Tok::Struct && tokens_[j].type == Tok::Lt) {
+      int depth = 0;
+      for (; j < tokens_.size(); ++j) {
+        if (tokens_[j].type == Tok::Lt) {
+          ++depth;
+        } else if (tokens_[j].type == Tok::Gt) {
+          --depth;
+        } else if (tokens_[j].type == Tok::Shr) {
+          depth -= 2;
+        } else if (tokens_[j].type == Tok::Eof) {
+          return false;
+        }
+        if (depth == 0) {
+          ++j;
+          break;
+        }
+      }
+    }
+    return j < tokens_.size() && tokens_[j].type == Tok::LBrace;
   };
   for (size_t i = 0; i + 2 < tokens_.size(); ++i) {
     if (declaresType(i, Tok::Struct)) {
       structNames_.insert(tokens_[i + 1].lexeme);
+      // Remember a generic struct's arity before its declaration is parsed, so
+      // an annotation written earlier can still check the argument count.
+      if (tokens_[i + 2].type == Tok::Lt) {
+        size_t count = 1;
+        int depth = 0;
+        for (size_t j = i + 2; j < tokens_.size(); ++j) {
+          if (tokens_[j].type == Tok::Lt) {
+            ++depth;
+          } else if (tokens_[j].type == Tok::Gt) {
+            --depth;
+          } else if (tokens_[j].type == Tok::Shr) {
+            depth -= 2;
+          } else if (depth == 1 && tokens_[j].type == Tok::Comma) {
+            ++count;
+          }
+          if (depth == 0) break;
+        }
+        genericStructArities_[tokens_[i + 1].lexeme] = count;
+      }
     }
     // A `class` name is visible to the whole module too, so an annotation
     // written before the declaration is still accepted. It is kept apart from
@@ -239,6 +279,25 @@ void Parser::rejectMalformedTypeDeclarations() const {
     // A class may carry `extends Base` and/or `implements A, b.C` before its
     // body, so the brace is not necessarily the token that follows the name.
     size_t next = i + 2;
+    // A generic struct carries `<T, ...>` before its body.
+    if (token.type == Tok::Struct && next < tokens_.size() && tokens_[next].type == Tok::Lt) {
+      int angle = 0;
+      for (; next < tokens_.size(); ++next) {
+        if (tokens_[next].type == Tok::Lt) {
+          ++angle;
+        } else if (tokens_[next].type == Tok::Gt) {
+          --angle;
+        } else if (tokens_[next].type == Tok::Shr) {
+          angle -= 2;
+        } else if (tokens_[next].type == Tok::Eof) {
+          break;
+        }
+        if (angle == 0) {
+          ++next;
+          break;
+        }
+      }
+    }
     if (token.type == Tok::Class && next < tokens_.size() && tokens_[next].type == Tok::Extends) {
       ++next;
       if (next >= tokens_.size() || tokens_[next].type != Tok::Ident) {
@@ -874,6 +933,10 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
       continue;
     }
     TypeRef member = parseTypeAlternative(/*allowVoid=*/false);
+    if (type.isGeneric() || member.isGeneric()) {
+      const Token& where = previous();
+      throw CompileError{"a generic type cannot be a union member yet", where.line, where.col};
+    }
     if (member.name == type.name ||
         std::find(type.alternatives.begin(), type.alternatives.end(), member.name) !=
             type.alternatives.end()) {
@@ -910,13 +973,33 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
     throw CompileError{"'void' is only allowed as a return type", typeName.line,
                        typeName.col};
   }
+  // A generic application (`Box<int>`, PHASE 15). The base must be a generic
+  // struct visible here; the argument count is checked at the declaration.
+  if (check(Tok::Lt)) {
+    auto generic = genericStructArities_.find(type.name);
+    if (generic == genericStructArities_.end()) {
+      throw CompileError{"type '" + type.name + "' is not generic", typeName.line, typeName.col};
+    }
+    type.typeArgs = parseTypeArgumentList("type '" + type.name + "'");
+    if (type.typeArgs.size() != generic->second) {
+      throw CompileError{"type '" + type.name + "' expects " + std::to_string(generic->second) +
+                             " type argument" + (generic->second == 1 ? "" : "s") + ", got " +
+                             std::to_string(type.typeArgs.size()),
+                         typeName.line, typeName.col};
+    }
+  } else if (genericStructArities_.count(type.name) != 0) {
+    throw CompileError{"generic struct '" + type.name + "' requires type arguments", typeName.line,
+                       typeName.col};
+  }
   // A struct name is a valid annotation too (PHASE 6.5): `let p: Point = ...`.
   // A class name is also a valid annotation (it denotes the map an instance is),
   // so the same lookup covers both. An enum name is a compile-time integer type
   // (PHASE 6.9): the value is an `int` at run time, but the name keeps the
-  // annotation readable and lets the compiler reject mixing two enums.
-  if (!isKnownTypeName(type.name) && structNames_.count(type.name) == 0 &&
-      classNames_.count(type.name) == 0 && enumNames_.count(type.name) == 0) {
+  // annotation readable and lets the compiler reject mixing two enums. A type
+  // parameter of the declaration being parsed is a type too (PHASE 15).
+  if (!isKnownTypeName(type.name) && !isTypeParam(type.name) &&
+      structNames_.count(type.name) == 0 && classNames_.count(type.name) == 0 &&
+      enumNames_.count(type.name) == 0) {
     // Spelled out rather than through `error`, which appends ", found ...": the
     // hint belongs after the name it explains.
     throw CompileError{"unknown type name, found '" + type.name + "'" + unknownTypeHint(),
@@ -927,6 +1010,65 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
     throw CompileError{"'void' cannot be nullable", typeName.line, typeName.col};
   }
   return type;
+}
+
+// `<T, U>` after a `fn` or `struct` name. Type parameters have no bounds in
+// this slice: they are names the body may use as annotations, and a call
+// substitutes them. The names join `typeParams_` for the rest of the
+// declaration; the caller saves and restores the previous set.
+std::vector<std::string> Parser::parseTypeParamList(const std::string& what) {
+  std::vector<std::string> params;
+  if (!match(Tok::Lt)) return params;
+  if (check(Tok::Gt)) {
+    error(peek(), "expected a type parameter name");
+  }
+  while (true) {
+    const Token& name = consume(Tok::Ident, "expected a type parameter name");
+    if (isKnownTypeName(name.lexeme) || structNames_.count(name.lexeme) != 0 ||
+        classNames_.count(name.lexeme) != 0 || enumNames_.count(name.lexeme) != 0) {
+      throw CompileError{
+          "type parameter '" + name.lexeme + "' in " + what + " conflicts with an existing type",
+          name.line, name.col};
+    }
+    if (typeParams_.count(name.lexeme) != 0) {
+      throw CompileError{"duplicate type parameter '" + name.lexeme + "' in " + what, name.line,
+                         name.col};
+    }
+    typeParams_.insert(name.lexeme);
+    params.push_back(name.lexeme);
+    if (!match(Tok::Comma)) break;
+    if (check(Tok::Gt)) error(peek(), "expected a type parameter name after ','");
+  }
+  consumeTypeArgumentClose();
+  return params;
+}
+
+std::vector<TypeRef> Parser::parseTypeArgumentList(const std::string& context) {
+  consume(Tok::Lt, "expected '<' to start the type arguments");
+  std::vector<TypeRef> args;
+  if (check(Tok::Gt)) error(peek(), "expected a type argument in " + context);
+  while (true) {
+    args.push_back(parseTypeAlternative(/*allowVoid=*/false));
+    if (!match(Tok::Comma)) break;
+    if (check(Tok::Gt)) error(peek(), "expected a type argument after ','");
+  }
+  consumeTypeArgumentClose();
+  return args;
+}
+
+void Parser::consumeTypeArgumentClose() {
+  if (match(Tok::Gt)) return;
+  // The lexer folds `>>` into one shift token. In a type position it closes
+  // two generic lists (`Box<Box<int>>`), so keep one `>` for the outer list.
+  if (check(Tok::Shr)) {
+    Token rest = peek();
+    rest.type = Tok::Gt;
+    rest.lexeme = ">";
+    rest.col += 1;
+    tokens_[pos_] = rest;
+    return;
+  }
+  error(peek(), "expected '>' to close the type arguments");
 }
 
 // Compile-time constant folding for `const` initializers. Supported:
@@ -1463,6 +1605,8 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   }
   const Token& name = consume(Tok::Ident, "expected a function name");
   rejectEnumNameAsBinding(name);
+  auto savedTypeParams = typeParams_;
+  std::vector<std::string> typeParams = parseTypeParamList("fn '" + name.lexeme + "'");
   auto params = parseParams();
   TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
   if (attributes.test) {
@@ -1500,6 +1644,8 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   decl.isAsync = isAsync;
   decl.isTest = attributes.test;
   decl.annotations = std::move(attributes.annotations);
+  decl.typeParams = std::move(typeParams);
+  typeParams_ = std::move(savedTypeParams);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -1767,10 +1913,13 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
     throw CompileError{"'" + name.lexeme + "' is already declared as an annotation", name.line,
                        name.col};
   }
+  auto savedTypeParams = typeParams_;
+  std::vector<std::string> typeParams = parseTypeParamList("struct '" + name.lexeme + "'");
   consume(Tok::LBrace, "expected '{' to start the struct body");
 
   StructDeclStmt decl;
   decl.name = name.lexeme;
+  decl.typeParams = std::move(typeParams);
   std::unordered_set<std::string> seen;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the struct body");
@@ -1797,6 +1946,14 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   decl.annotations = std::move(annotations);
   structNames_.insert(decl.name);
   declaredStructs_.insert(decl.name);
+  if (!decl.typeParams.empty()) {
+    genericStructArities_[decl.name] = decl.typeParams.size();
+  } else {
+    // A REPL entry may replace a generic struct with a non-generic one; the
+    // arity seeded from the earlier entry must not reject the new annotation.
+    genericStructArities_.erase(decl.name);
+  }
+  typeParams_ = std::move(savedTypeParams);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -3569,6 +3726,31 @@ ExprPtr Parser::parseUnary() {
 ExprPtr Parser::parsePostfix() {
   auto expr = parsePrimary();
   while (true) {
+    // `f<int>(...)` (PHASE 15): explicit type arguments. The `<` must touch the
+    // callee (`f < int` is still a comparison), which keeps the grammar
+    // unambiguous without a `::<...>` escape.
+    if (auto* variable = std::get_if<VariableExpr>(&expr->node)) {
+      if (check(Tok::Lt) && peek().line == expr->line &&
+          peek().col == expr->col + static_cast<int>(variable->name.size())) {
+        std::vector<TypeRef> typeArgs = parseTypeArgumentList("call to '" + variable->name + "'");
+        if (!check(Tok::LParen)) {
+          error(peek(), "expected '(' after the type arguments of '" + variable->name + "'");
+        }
+        const Token& open = advance();
+        std::vector<ExprPtr> args;
+        if (!check(Tok::RParen)) {
+          while (true) {
+            if (check(Tok::RParen)) break;
+            args.push_back(parseExpression());
+            if (!match(Tok::Comma)) break;
+          }
+        }
+        consume(Tok::RParen, "expected ')' after the arguments");
+        expr = makeExpr(CallExpr{std::move(expr), std::move(args), std::move(typeArgs)}, open.line,
+                        open.col);
+        continue;
+      }
+    }
     if (match(Tok::LParen)) {
       const Token& open = previous();
       std::vector<ExprPtr> args;
@@ -3692,7 +3874,25 @@ ExprPtr Parser::parsePrimary() {
     // declared name keeps `for x in name { ... }` unambiguous: `name` is not a
     // struct, so it stays a plain variable and the `{` opens the loop body.
     if (structNames_.count(token.lexeme) != 0 && check(Tok::LBrace)) {
-      return parseStructLiteralBody(token.lexeme, token.line, token.col);
+      return parseStructLiteralBody(token.lexeme, {}, token.line, token.col);
+    }
+    // `Box<int> { ... }` (PHASE 15): a generic struct literal. A generic struct
+    // name followed by `<` is always an instantiation, so a malformed list is a
+    // real error rather than a comparison.
+    if (genericStructArities_.count(token.lexeme) != 0 && check(Tok::Lt)) {
+      auto typeArgs = parseTypeArgumentList("struct literal '" + token.lexeme + "'");
+      auto arity = genericStructArities_.find(token.lexeme);
+      if (typeArgs.size() != arity->second) {
+        throw CompileError{"struct '" + token.lexeme + "' expects " +
+                               std::to_string(arity->second) + " type argument" +
+                               (arity->second == 1 ? "" : "s") + ", got " +
+                               std::to_string(typeArgs.size()),
+                           token.line, token.col};
+      }
+      if (!check(Tok::LBrace)) {
+        error(peek(), "expected '{' after the struct type arguments");
+      }
+      return parseStructLiteralBody(token.lexeme, std::move(typeArgs), token.line, token.col);
     }
     return makeExpr(VariableExpr{token.lexeme}, token.line, token.col);
   }
@@ -3777,7 +3977,8 @@ ExprPtr Parser::parsePrimary() {
 // is already consumed). Field values are full expressions; keys must be
 // identifiers (the field names). Duplicate keys are rejected here so the
 // compiler can rely on them being unique.
-ExprPtr Parser::parseStructLiteralBody(const std::string& typeName, int line, int col) {
+ExprPtr Parser::parseStructLiteralBody(const std::string& typeName, std::vector<TypeRef> typeArgs,
+                                       int line, int col) {
   consume(Tok::LBrace, "expected '{' after the struct name");
   std::vector<StructLitEntry> entries;
   std::unordered_set<std::string> seen;
@@ -3802,7 +4003,9 @@ ExprPtr Parser::parseStructLiteralBody(const std::string& typeName, int line, in
     }
   }
   consume(Tok::RBrace, "expected '}' to close the struct literal");
-  return makeExpr(StructLitExpr{typeName, std::move(entries)}, line, col);
+  StructLitExpr literal{typeName, std::move(entries)};
+  literal.typeArgs = std::move(typeArgs);
+  return makeExpr(std::move(literal), line, col);
 }
 
 ExprPtr Parser::buildString(const Token& token) {

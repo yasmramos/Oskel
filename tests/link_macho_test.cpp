@@ -205,8 +205,10 @@ void testHello() {
 // shape is `lea rax, [rip + disp]` (0x48 0x8D 0x05 disp32), whose field-relative
 // walk is the same one the object emitter leaves zero.
 void testDataImport() {
-  // `lea rax, [rip+0]` then `ret`.
-  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0, 0, 0, 0xC3};
+  // `lea rax, [rip+0]` then `ret`. The displacement is four bytes: the
+  // linker reads it as the relocation addend, so a short field would be
+  // mistaken for one.
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3};
   const std::vector<std::uint8_t> object =
       buildRelocatableObject(Target::macX64(), text, {}, {{3, "stdout", false}}, {{"main", 0}});
   LinkOptions options;
@@ -283,6 +285,45 @@ void testRelocatable() {
       static_cast<std::int32_t>(read32(image, text.offset + 6));
   const std::uint64_t writeTarget = text.addr + 6 + 4 + writeCall;
   check(writeTarget == stubs.addr, "the import call still lands on __stubs");
+}
+
+// The object's writable block becomes `__DATA,__data`, and a `lea` into its
+// middle proves both halves: the bytes reach the image and the offset the code
+// carries is added to the section address, not dropped.
+void testWritableData() {
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0x00,
+                                          0x00, 0x00, 0x00,  // lea rax, [rip + __data+8]
+                                          0xC3};             // ret
+  ExternalRef toData;
+  toData.patchAt = 3;
+  toData.sectionRelative = true;
+  toData.addend = 8;
+  std::vector<std::uint8_t> block(16);
+  for (std::size_t i = 0; i < block.size(); ++i) {
+    block[i] = static_cast<std::uint8_t>(0x50 + i);
+  }
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macX64(), text, {}, {toData}, {{"main", 0}}, {}, block);
+
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"data.o", object}}, options);
+
+  const MachSection data = findSection(image, "__data");
+  check(data.found, "the object's __data becomes a __DATA,__data section");
+  if (!data.found) return;
+  check(data.size == block.size(), "__data is the block, whole");
+  check(std::memcmp(image.data() + data.offset, block.data(), block.size()) == 0,
+        "the writable block reaches the image byte for byte");
+
+  const MachSection textSection = findSection(image, "__text");
+  check(textSection.found, "the image has a __text section");
+  if (!textSection.found) return;
+  const std::int32_t displacement =
+      static_cast<std::int32_t>(read32(image, textSection.offset + 3));
+  const std::uint64_t target = textSection.addr + 3 + 4 + displacement;
+  check(target == data.addr + 8, "the lea displacement lands on __data + 8");
 }
 
 // The image must be internally consistent even on a host that cannot run it, so
@@ -659,6 +700,7 @@ int main() {
   testHello();
   testDataImport();
   testRelocatable();
+  testWritableData();
   testContainerStructure();
   testFunctionStarts();
   testUnwindInfo();
