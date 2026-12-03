@@ -9,6 +9,8 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
 ### Added
 
 - **Generic functions and generic structs (post-1.0).** A `fn` or `struct`
@@ -3376,7 +3378,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0

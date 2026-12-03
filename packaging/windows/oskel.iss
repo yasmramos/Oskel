@@ -1,7 +1,7 @@
 ; Inno Setup script for the Oskel development engine on Windows.
 ;
 ; Build with:
-;   iscc /DAppVersion=0.5.0 /DStageDir=C:\path\to\stage packaging\windows\oskel.iss
+;   iscc /DAppVersion=0.6.0 /DStageDir=C:\path\to\stage packaging\windows\oskel.iss
 ;
 ; `StageDir` is the tree produced by `cmake --install --prefix stage`:
 ;   stage\bin\oskel.exe     the development engine (VM, REPL)
@@ -18,10 +18,10 @@
 ; The release workflow always passes /DAppVersion; this fallback only keeps a
 ; local build from inheriting an old release number.
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.6.0"
 #endif
 ; VersionInfoProductVersion only accepts numbers separated by dots. A release
-; tag such as `v0.5.0-rc1` still gets a valid binary product version.
+; tag such as `v0.6.0-rc1` still gets a valid binary product version.
 #if Pos("-", AppVersion) > 0
   #define AppVersionBase Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
 #else

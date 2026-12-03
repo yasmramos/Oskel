@@ -3409,7 +3409,7 @@ the heap and the global table, with no GIL.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` |
 
-**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.5.0**:
+**`.oskpkg` format** (ZIP) — **planned; not implemented in 0.6.0**:
 
 ```text
 myapp.oskpkg
