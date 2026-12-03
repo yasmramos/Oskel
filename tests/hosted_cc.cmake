@@ -93,7 +93,17 @@ function(oskel_prepare_hosted_cc)
     if(EXISTS "${vcvarsall}")
       file(TO_NATIVE_PATH "${OSKEL_CC}" native_cc)
       file(TO_NATIVE_PATH "${vcvarsall}" native_vcvarsall)
-      file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/oskel-hosted-cc.bat" wrapper)
+      # CTest runs these scripts in parallel, so a shared wrapper name races:
+      # two tests truncate the same file and one gets "Permission denied".
+      # Name it after the test when there is one; the unnamed callers are single
+      # tests, but a random suffix keeps even those apart.
+      if(DEFINED OSKEL_TEST_NAME AND NOT OSKEL_TEST_NAME STREQUAL "")
+        set(wrapper_name "oskel-hosted-cc-${OSKEL_TEST_NAME}")
+      else()
+        string(RANDOM LENGTH 12 ALPHABET "0123456789abcdef" wrapper_suffix)
+        set(wrapper_name "oskel-hosted-cc-${wrapper_suffix}")
+      endif()
+      file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/${wrapper_name}.bat" wrapper)
       file(WRITE "${wrapper}"
         "@echo off\r\n"
         "call \"${native_vcvarsall}\" x64 >nul\r\n"
