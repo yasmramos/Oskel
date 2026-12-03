@@ -18,6 +18,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -27,10 +28,28 @@ VCPKG_REPOSITORY = "https://github.com/microsoft/vcpkg.git"
 VCPKG_COMMIT = "3cb3f66bb768e04b8af95737adaaec3b4a583842"
 
 
-def run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+def run(
+    command: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    attempts: int = 1,
+) -> None:
     printable = " ".join(str(part) for part in command)
     print(f"+ {printable}", flush=True)
-    subprocess.run(command, cwd=str(cwd) if cwd else None, env=env, check=True)
+    for attempt in range(1, attempts + 1):
+        try:
+            subprocess.run(command, cwd=str(cwd) if cwd else None, env=env, check=True)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == attempts:
+                raise
+            delay = 5 * attempt
+            print(
+                f"+ retrying in {delay}s (attempt {attempt + 1}/{attempts})",
+                flush=True,
+            )
+            time.sleep(delay)
 
 
 def platform_triplets() -> tuple[str, str, str]:
@@ -62,17 +81,31 @@ def ensure_vcpkg(root: Path, commit: str) -> Path:
             raise SystemExit(
                 f"prepare_ui_deps: {root} exists but is not a vcpkg checkout"
             )
-        run(["git", "clone", "--filter=blob:none", VCPKG_REPOSITORY, str(root)])
-    run(["git", "-C", str(root), "fetch", "--quiet", "--depth=1", "origin", commit])
+        run(
+            ["git", "clone", "--filter=blob:none", VCPKG_REPOSITORY, str(root)],
+            attempts=4,
+        )
+    run(
+        ["git", "-C", str(root), "fetch", "--quiet", "--depth=1", "origin", commit],
+        attempts=4,
+    )
     run(["git", "-C", str(root), "checkout", "--quiet", commit])
     executable = vcpkg_executable(root)
     if executable.exists():
         return executable
 
     if os.name == "nt":
-        run(["cmd", "/c", str(root / "bootstrap-vcpkg.bat"), "-disableMetrics"], cwd=root)
+        run(
+            ["cmd", "/c", str(root / "bootstrap-vcpkg.bat"), "-disableMetrics"],
+            cwd=root,
+            attempts=3,
+        )
     else:
-        run([str(root / "bootstrap-vcpkg.sh"), "-disableMetrics"], cwd=root)
+        run(
+            [str(root / "bootstrap-vcpkg.sh"), "-disableMetrics"],
+            cwd=root,
+            attempts=3,
+        )
     if not executable.exists():
         raise SystemExit(f"prepare_ui_deps: vcpkg bootstrap did not create {executable}")
     return executable
