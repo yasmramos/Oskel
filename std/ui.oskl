@@ -1951,6 +1951,7 @@ class Menu extends List {
   // rows. Attach it to `Window.withOverlay` so the panel paints above the
   // content tree.
   fn withPopup(enabled: bool) {
+    _ = self.dismissPopups();
     self.popup = enabled;
     self.openIndex = -1;
     self.popupFocus = false;
@@ -2060,7 +2061,8 @@ class Menu extends List {
     _ = child.dismissPopups();
     _ = child.selectFirst();
     self.popupFocus = true;
-    self.selected = index;
+    let row = self._rowForItem(index);
+    self.selected = row >= 0 ? row : index;
     return true;
   }
 
@@ -2077,8 +2079,9 @@ class Menu extends List {
     }
     self.openIndex = -1;
     self.popupFocus = false;
-    if (index >= 0 && index < self._rowCount()) {
-      self.selected = index;
+    let row = self._rowForItem(index);
+    if (row >= 0) {
+      self.selected = row;
     }
     return true;
   }
@@ -2287,7 +2290,9 @@ class Menu extends List {
       return;
     }
     let size = child.measure(self.preferredWidth, measure);
-    let rowY = self.y + self.padding + self.openIndex * self.rowHeight;
+    let row = self._rowForItem(self.openIndex);
+    let rowIndex = row >= 0 ? row : self.openIndex;
+    let rowY = self.y + self.padding + rowIndex * self.rowHeight;
     child.place(self.x + self.w, rowY, size[0], size[1], measure);
   }
 
@@ -2410,8 +2415,9 @@ class Menu extends List {
             self.hoverIndex = -1;
             changed = true;
           }
-          if (self.selected != self.openIndex) {
-            self.selected = self.openIndex;
+          let openRow = self._rowForItem(self.openIndex);
+          if (openRow >= 0 && self.selected != openRow) {
+            self.selected = openRow;
             changed = true;
           }
           self.popupFocus = true;
@@ -2435,6 +2441,19 @@ class Menu extends List {
       changed = true;
     }
     return changed;
+  }
+
+  fn _rowForItem(index: int): int {
+    let rows = self._rows();
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.menu == self && row.index == index && row.kind != "separator") {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
   }
 
   fn _rowAt(x: int, y: int): int {
@@ -2475,7 +2494,8 @@ class Menu extends List {
       }
       if (self.contains(x, y)) {
         let row = self._rowAt(x, y);
-        if (row >= 0 && row != self.openIndex) {
+        let openRow = self._rowForItem(self.openIndex);
+        if (row >= 0 && row != openRow) {
           if (self.dismissPopups()) {
             changed = true;
           }
@@ -2509,6 +2529,17 @@ class Menu extends List {
     return changed;
   }
 
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   // The highlight is the menu's active row; changing it never runs the action.
   fn select(index: int): bool {
     if (self.disabled || self._rowCount() == 0) {
@@ -2532,7 +2563,7 @@ class Menu extends List {
   }
 
   fn selectFirst(): bool {
-    if (self.popup && self.openIndex >= 0) {
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
       let child = self.submenuAt(self.openIndex);
       if (child != nil && child.selectFirst()) {
         self.popupFocus = true;
@@ -2543,7 +2574,7 @@ class Menu extends List {
   }
 
   fn selectLast(): bool {
-    if (self.popup && self.openIndex >= 0) {
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
       let child = self.submenuAt(self.openIndex);
       if (child != nil && child.selectLast()) {
         self.popupFocus = true;
@@ -2557,7 +2588,7 @@ class Menu extends List {
     if (self.disabled || delta == 0) {
       return false;
     }
-    if (self.popup && self.openIndex >= 0) {
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
       let child = self.submenuAt(self.openIndex);
       if (child != nil) {
         if (child._enabledFrom(-1, 1) < 0) {
@@ -2692,6 +2723,10 @@ class Menu extends List {
     return true;
   }
 }
+
+// A single-line text input. The value is edited at `caret`; `onChange` sees the
+// new value after every edit and `onSubmit` runs on Return. A TextField takes
+// focus from Tab or a click, and the window loop feeds it SDL text input.
 class TextField extends Component {
   value: string;
   placeholder: string;
@@ -3399,7 +3434,19 @@ fn _scrollHit(node, x, y) {
     }
     return node;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
+  if (kind == "Window") {
+    if (node.overlay != nil) {
+      let hit = _scrollHit(node.overlay, x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      if (node.overlay.hitTest(x, y) != nil) {
+        return nil;
+      }
+    }
+    return _scrollHit(node.child, x, y);
+  }
+  if (kind == "Padding" || kind == "Panel") {
     return _scrollHit(node.child, x, y);
   }
   if (kind == "Column" || kind == "Row") {
@@ -3430,7 +3477,17 @@ fn _draggingControl(node) {
     }
     return nil;
   }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
+  if (kind == "Window") {
+    let hit = _draggingControl(node.child);
+    if (hit != nil) {
+      return hit;
+    }
+    if (node.overlay != nil) {
+      return _draggingControl(node.overlay);
+    }
+    return nil;
+  }
+  if (kind == "Padding" || kind == "Panel") {
     return _draggingControl(node.child);
   }
   if (kind == "Column" || kind == "Row") {
@@ -3449,7 +3506,16 @@ fn _containsNode(node, target): bool {
     return true;
   }
   let kind = type(node);
-  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
+  if (kind == "Window") {
+    if (_containsNode(node.child, target)) {
+      return true;
+    }
+    if (node.overlay != nil) {
+      return _containsNode(node.overlay, target);
+    }
+    return false;
+  }
+  if (kind == "Padding" || kind == "Scroll") {
     return _containsNode(node.child, target);
   }
   if (kind == "Column" || kind == "Row") {
@@ -3477,7 +3543,17 @@ fn _scrollAncestor(node, target) {
     }
     return nil;
   }
-  if (kind == "Window" || kind == "Padding") {
+  if (kind == "Window") {
+    let inner = _scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (node.overlay != nil) {
+      return _scrollAncestor(node.overlay, target);
+    }
+    return nil;
+  }
+  if (kind == "Padding") {
     return _scrollAncestor(node.child, target);
   }
   if (kind == "Column" || kind == "Row") {

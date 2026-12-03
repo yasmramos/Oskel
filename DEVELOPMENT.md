@@ -2974,8 +2974,8 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `tests/native_build_ui.oskl` proves the tree on the VM and under `oskel build`;
   `tests/cxxbind/skia_window_test.oskl` proves the window path on both engines.
   A horizontal `Slider`, a selectable `List` and a vertical action `Menu` with
-  separators, checked items and collapsible inline submenus are implemented;
-  a general `Input` widget and popup submenus are still pending.
+  separators, checked items, collapsible inline submenus and popup submenus are
+  implemented; a general `Input` widget remains pending.
 
 ### PHASE 12.1/12.2 — Interfaces and traits ✅
 
