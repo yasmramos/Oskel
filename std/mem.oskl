@@ -13,9 +13,11 @@
 //
 // `Buffer` owns a `buffer(n)` handle, `Span` is a non-owning view over a
 // `Buffer` (no copy and no pointer arithmetic) and `CString` wraps a C string.
-// Every access is bounds-checked and every integer accessor names its
-// endianness. The module is pure Oskel over the portable primitive surface, so
-// the VM, `oskel build` and WebAssembly agree by construction.
+// `Reader` and `Writer` are forward cursors over either view, and the float
+// accessors read and write IEEE-754 binary32/binary64 patterns. Every access is
+// bounds-checked and every accessor names its endianness. The module is pure
+// Oskel over the portable primitive surface, so the VM, `oskel build` and
+// WebAssembly agree by construction.
 //
 // A raw pointer returned by C cannot be wrapped: the VM has no way to
 // dereference an opaque token while the AOT backend does, so allowing it would

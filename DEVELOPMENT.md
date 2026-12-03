@@ -3271,7 +3271,8 @@ every platform, including the ones where the x86-64 backend does not execute.
 
 The FFI handle is intentionally opaque: `ptr`/`cstring` cross the C boundary but
 a program never dereferences one. PHASE 14 adds the ergonomic layer without a
-new runtime type, opcode or backend path.
+new runtime type or opcode; 14.2 adds four bit-cast builtins with their VM,
+AOT and WASM lowering.
 
 - **14.1 (done) — `Buffer`, `Span` and `CString`.** `std/mem.oskl` is pure
   Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`
