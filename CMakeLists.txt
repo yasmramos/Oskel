@@ -1245,6 +1245,18 @@ if(BUILD_TESTING)
       "-DEXPECTED_MESSAGE=target aarch64-macos-aapcs64 has no code emitter yet"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+  # `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
+  # build. The wrapper that turns a C call into an Oskel call is not emitted
+  # yet, so `oskel build` reports it and exits 65 instead of exporting a symbol
+  # with the internal convention, which a C compiler would call wrongly.
+  add_test(NAME oskel.build_rejects_export_fn
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_rejects_export_fn"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/export_fn_not_lowered.oskl"
+      "-DEXPECTED_MESSAGE=export fn 'add' has no C entry point yet"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
   # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
   # image still has no host, so a used thread builtin must fail with a dedicated
   # message and exit 65, never emit a half-working image.

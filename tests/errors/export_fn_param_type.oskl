@@ -1,0 +1,8 @@
+// expect-exit: 65
+// expect-message: export fn 'greet': parameter 'name' has type 'string', which a C caller cannot pass
+// A C caller cannot pass a `string` without a convention for its length and
+// ownership, so the export is rejected at compile time rather than exported
+// with a shape C cannot describe.
+export fn greet(name: string): int {
+    return len(name);
+}

@@ -203,6 +203,29 @@ assert(!ui.pointerMove(tableRoot, 100, 44));
 tableCanvas.close();
 tableSurface.close();
 
+// A selectable Table paints the row under the pointer as selected.
+let selectableTable = ui.Table(["Name", "Age"],
+  [["Ada", "36"], ["Linus", "54"]])
+  .withSelectable((index: any) => nil);
+let selectableRoot = ui.Window("Selectable table", 160, 100, selectableTable);
+ui.layout(selectableRoot, 160, 100);
+let selectableSurface = skia.Surfaces.raster(160, 100);
+let selectableCanvas = selectableSurface.getCanvas();
+skia_ui.render(ui.commands(selectableRoot), selectableCanvas);
+let idleTableImage = selectableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(idleTableImage, 100, 44), 0xFFFFFFFF);
+assertEq(skia.imagePixel(idleTableImage, 100, 68), 0xFFFFFFFF);
+idleTableImage.close();
+assert(ui.pointerDown(selectableRoot, 100, 44));
+skia_ui.render(ui.commands(selectableRoot), selectableCanvas);
+let selectedTableImage = selectableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(selectedTableImage, 100, 44), 0xFFDBEAFE);
+assertEq(skia.imagePixel(selectedTableImage, 100, 68), 0xFFFFFFFF);
+selectedTableImage.close();
+_ = ui.pointerUp(selectableRoot, 100, 44);
+selectableCanvas.close();
+selectableSurface.close();
+
 // A Menu moves its single active-row background with the pointer; only the
 // click that activates a row runs the callback.
 var menuPicks = 0;

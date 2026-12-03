@@ -3153,6 +3153,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   requireSupportedTarget(target);
   requireSupportedLinkMode(target, mode);
 
+  // `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
+  // build. The wrapper that turns a C call into an Oskel call -- the module
+  // state block, the argument conversion and the return conversion -- is not
+  // emitted yet, and the internal convention is not a C ABI, so the build stops
+  // here rather than export a symbol a C compiler would call wrongly.
+  if (!proto.exportedFns.empty()) {
+    throw LoweringError("lowering: export fn '" + proto.exportedFns.front().name +
+                        "' has no C entry point yet; a library build is not supported");
+  }
+
   CodeGen cg(target);
 
   // The entry prelude and the runtime share the program's code buffer, so

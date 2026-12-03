@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Row selection in `std.ui.Table`.** `withSelectable(onSelect)` turns a table
+  into a focusable widget: a click, the arrow keys, Home/End and PageUp/PageDown
+  move the selection, `select(index)` sets it directly, and `withSelectable(nil)`
+  returns it to display-only mode. A disabled row is skipped. The default
+  `Table(columns, rows)` stays non-interactive. `tests/native_build_ui.oskl`
+  pins the VM/AOT parity and `tests/cxxbind/skia_ui_test.oskl` checks the
+  selected-row pixels.
+
 - **Vertical `Slider` in `std.ui`.** `withVertical(true)` turns a slider
   vertical: it fills upward from the bottom, maps a click or drag to the
   pointer's y, swaps its preferred dimensions to 24 × 160, and makes Up

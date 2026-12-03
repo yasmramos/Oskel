@@ -116,9 +116,9 @@ a headless test can drive the same state:
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
-| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/menu selection, to the first or last position |
-| `pageFocused(root, delta)` | move the focused list/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
-| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/menu by `delta` rows, or the focused `MenuBar` by `delta` headers |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/menu selection, to the first or last position |
+| `pageFocused(root, delta)` | move the focused list/table/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/menu by `delta` rows, or the focused `MenuBar` by `delta` headers |
 | `expandFocused(root)` / `collapseFocused(root)` | open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
 | `dismissPopups(root)` | close every open popup submenu in the tree; Escape and a click outside the popup call it |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
@@ -148,7 +148,7 @@ they are not part of the public API and are not documented for users.
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
 | `Slider(min, max, value, onChange)` | integer slider, horizontal by default; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withVertical(true)` makes it vertical, fills upward from the bottom and swaps its preferred dimensions (24 × 160 by default); Up increases and Down decreases. `withStep(step)` snaps to a grid and `withStyle(trackColor, fillColor, thumbColor)` sets its colours |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
-| `Table(columns, rows)` | read-only grid: a header row plus one string cell per column. Columns share the available width equally, each cell is clipped to its column, and the widget takes no focus, so a click falls through. Put it inside a `Scroll` when the rows overflow |
+| `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. Put it inside a `Scroll` when the rows overflow |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Input(value, placeholder, onChange)` | multi-line input; explicit newlines split hard rows, `withRows(n)` sets the visible height, the field scrolls vertically to keep the caret visible and the focused row scrolls horizontally. A click places the caret, a drag selects across rows, Home/End move to the row's ends, Up/Down move by row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
@@ -166,15 +166,15 @@ outside the base. `type(node)` reports the concrete class name, so a `Checkbox`
 is a `Checkbox`, not a map with a `kind`. Oskel erases classes to maps with a
 method table, so the VM and `oskel build` run the same code.
 
-`withDisabled(true)` is meaningful on the seven interactive widgets (`Button`,
-`Checkbox`, `Slider`, `List`, `Menu`, `MenuBar` and `TextField`). It clears hover, pressed
+`withDisabled(true)` is meaningful on the eight interactive widgets (`Button`,
+`Checkbox`, `Slider`, `List`, `Table`, `Menu`, `MenuBar` and `TextField`). It clears hover, pressed
 and focus, makes `hitTest` return `nil`, removes the widget from focus traversal,
 and turns every pointer, keyboard, drag and IME handler into a no-op. The
 display list still contains the widget, but it paints `disabledBackground` and
 `disabledColor` and never appends a `focus` command. `withDisabled(false)`
 restores the normal behaviour without moving the widget in the layout.
 
-`List` and `Menu` can also disable individual rows. `withDisabledItem(index,
+`List`, `Table` and `Menu` can also disable individual rows. `withDisabledItem(index,
 disabled)` toggles one row, `withDisabledItems(indexes)` disables a set and
 `isItemDisabled(index)` reports the state. A disabled row paints `disabledColor`,
 receives no hover or selected background, and is skipped by pointer selection,
@@ -182,6 +182,10 @@ the arrow keys, Home/End/PageUp/PageDown and `selectFirst`/`selectLast`. A
 disabled `Menu` row cannot be highlighted and `activate` ignores it; disabling
 the active row clears the highlight. A whole widget disabled with
 `withDisabled(true)` still makes every row inert.
+
+`Table` stays display-only until `withSelectable(onSelect)` installs a callback;
+a selectable table then shares the `List` selection and keyboard behaviour, and
+`withSelectable(nil)` returns it to display-only mode.
 
 `Menu` also supports separators, checked items and submenus.
 `withSeparator(index, true)` (or `withSeparators([...])`) turns a row into a
@@ -232,8 +236,8 @@ flattened rows are the top-level rows because the child rows live in the popup.
 `commands` reads the frames and returns new maps, so drawing never mutates the
 tree. Every `Component` carries `hover`, `pressed`, `focus` and `disabled`, which
 the pointer and keyboard primitives mutate; only `Button`, `Checkbox`,
-`TextField`, `Input`, `Slider`, `List`, `Menu` and `MenuBar` use them for colour and
-focus. A widget that is not interactive overrides `hitTest` to return `nil`,
+`TextField`, `Input`, `Slider`, `List`, `Table`, `Menu` and `MenuBar` use them for
+colour and focus. A widget that is not interactive overrides `hitTest` to return `nil`,
 which also keeps the inherited pointer helpers inert. A button or checkbox
 fill comes from `background`, `hoverBackground` or `pressedBackground` in that
 precedence, and a focused widget emits a `focus` command. A disabled widget uses
@@ -253,9 +257,9 @@ that anchor.
 The window loop maps
 Tab (Shift+Tab goes backwards), Return, Space, Backspace, Delete and the arrow
 keys to these helpers; left and right move a text field's caret or adjust a
-focused slider, while up and down move a focused list's selection, a menu's
-highlight or an `Input` caret by one row. PageUp/PageDown page a focused
-list/menu, move an `Input` caret by one viewport, or page the nearest enclosing
+focused slider, while up and down move a focused list's or table's selection, a
+menu's highlight or an `Input` caret by one row. PageUp/PageDown page a focused
+list/table/menu, move an `Input` caret by one viewport, or page the nearest enclosing
 `Scroll` when the focused widget has no page action left. Home/End move a
 focused `Input` caret to the current row's ends. Shift+Left/Right and
 Shift+Home/End extend a field selection; Ctrl+A selects all and
@@ -372,7 +376,7 @@ build.
   only with `withHorizontal(true)`; both axes can overflow at once, and
   `withScrollbar(false)` hides both bars. PageUp/PageDown page the enclosing
   `Scroll` vertically when a descendant has focus, while a focused `List`,
-  `Menu` or `Input` pages its own selection first.
+  `Table`, `Menu` or `Input` pages its own selection first.
   `Slider` is integer-only; `withVertical(true)` makes it vertical, while
   floating-point values and tick marks are not implemented.
   `List` holds strings, selects one row at a time and does not scroll by itself;
@@ -380,10 +384,11 @@ build.
   A row can be disabled with `withDisabledItem(index, true)` or a set with
   `withDisabledItems(indexes)`; a disabled row is skipped by clicks and
   keyboard navigation.
-  `Table` is read-only: `columns` are header strings, `rows` are arrays of
-  strings, columns share the available width equally, and each cell is clipped
-  to its column. It takes no focus and does not sort, resize or edit; wrap it
-  in a `Scroll` when the rows overflow.
+  `Table` is display-only by default: `columns` are header strings, `rows` are
+  arrays of strings, columns share the available width equally, and each cell
+  is clipped to its column. It takes no focus until `withSelectable(onSelect)`
+  installs a callback, which enables row selection; it does not sort, resize or
+  edit. Wrap it in a `Scroll` when the rows overflow.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
@@ -443,8 +448,8 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout and cell clipping, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
-| `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and menu pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
+| `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
