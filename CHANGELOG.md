@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Disabled UI widgets.** `Component.withDisabled(true)` now disables the six
+  interactive widgets (`Button`, `Checkbox`, `Slider`, `List`, `Menu` and
+  `TextField`). A disabled widget is not hit, takes no focus and turns every
+  pointer, keyboard, drag and IME handler into a no-op; it paints its
+  `disabledBackground`/`disabledColor` instead of the normal state colours and
+  emits no `focus` command. `withDisabled(false)` restores it without changing
+  the layout. `tests/native_build_ui.oskl` covers the visual and behavioural
+  halves on the VM and under `oskel build`.
+
 - **Horizontal `std.ui.Scroll`.** `Scroll(...).withHorizontal(true)` now keeps
   the child's measured width, translates it by `offsetX`, clips it to the
   viewport and draws a bottom scrollbar when the content is wider. The new
