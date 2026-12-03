@@ -46,6 +46,7 @@ enum class Tok {
   Implements,
   Enum,
   Native,
+  Export,
   Extern,
   Asm,
   Try,

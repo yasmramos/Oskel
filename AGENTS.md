@@ -1067,7 +1067,19 @@ corpus are clean.
   The arm64 Mach-O writer rejects a block (it would need an ADRP/PAGEOFF12
   pair) and so does the Mach-O `-r` merge (it would have to rename each
   object's `oskel_data`); neither is reachable today, since nothing lowers a
-  program with writable state yet (BACKLOG section 6 item 28).
+  program with writable state yet (BACKLOG section 6 item 28).- `export fn` (PHASE 10.5) is the library entry point. It is an ordinary
+  function for Oskel code -- the modifier adds an external symbol, not a new
+  kind of callable -- so it adds no opcode and the VM runs it unchanged. The
+  compiler validates the signature (`int`, `double`, `bool`, `cstring`, `ptr`
+  and nothing) and records `Bytecode::exportedFns`, which is serialized in
+  `bytecode_io` because the wrapper is emitted after the body and must not
+  re-derive the types. `export` is a keyword now, so the VS Code grammar
+  carries it. `oskel build` still stops with "export fn 'X' has no C entry
+  point yet" and exit 65: the wrapper is the remaining piece, and exporting the
+  internal convention would produce a symbol a C compiler calls wrongly.
+  `tests/export_fn.oskl` is the VM half and is deliberately absent from
+  `oskel_aot_parity_fixtures`; `oskel.build_rejects_export_fn` pins the
+  refusal. `docs/library.md` describes the state block the wrapper needs.
 
 ## The own Windows PE linker (PHASE 10.3a)
 

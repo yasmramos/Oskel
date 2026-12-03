@@ -461,10 +461,12 @@ class Parser {
   // `@MustUse fn f() ...` (PHASE 6.7.5): `mustUse` is true when an attribute
   // was parsed before the declaration. Attributes are metadata, so they are
   // stored on the node and never reach the bytecode.
-  StmtPtr parseFnDecl(AttributeSet attributes = AttributeSet(), bool isAsync = false);
+  StmtPtr parseFnDecl(AttributeSet attributes = AttributeSet(), bool isAsync = false,
+                      bool isExport = false);
   // `native fn name(params): ret;` (PHASE 6.5): a bodyless declaration that
   // binds a name to a host-registered native function.
   StmtPtr parseNativeDecl(AttributeSet attributes = AttributeSet());
+  StmtPtr parseExportDecl();
   // One or more `@name` attributes before a declaration (PHASE 6.7.5). The
   // caller has already consumed the `@`.
   AttributeSet parseAttributes();

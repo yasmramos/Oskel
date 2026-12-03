@@ -220,6 +220,16 @@ struct TypeDesc {
 // functions are its `children`, instantiated by `CLOSURE` at runtime. Protos
 // are shared pointers so a closure keeps its code alive after the chunk that
 // produced it is gone (REPL entries, `:load`, dynamically returned functions).
+// One `export fn` declaration (PHASE 10.5): a function a C caller can reach in a
+// library build. The name is the symbol the object exports; the types are what
+// the ABI wrapper converts, recorded because the wrapper is emitted after the
+// body and must not re-derive them from the code.
+struct ExportedFunction {
+  std::string name;
+  std::vector<std::string> paramTypes;
+  std::string returnType;  // "void" when the declaration names none
+};
+
 struct Bytecode {
   std::string name = "<main>";
   int numParams = 0;
@@ -252,6 +262,10 @@ struct Bytecode {
   // list names the non-`extern` natives (and any `extern` entry as well, which
   // is harmless because the lowerer unions the two sets).
   std::vector<std::string> nativeFns;
+  // `export fn` declarations in this proto (PHASE 10.5), in declaration order.
+  // Compile-time metadata: the function is ordinary code, and only a library
+  // build turns each entry into an external symbol with a C-ABI wrapper.
+  std::vector<ExportedFunction> exportedFns;
   // Host bindings this proto *uses*: a read of a `native fn`/`extern "C"` name
   // (a direct call, a first-class reference, or a capture by an enclosing
   // function), or a qualified member access to a module's native export

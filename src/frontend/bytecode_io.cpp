@@ -221,6 +221,12 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   for (const ExternSymbol& symbol : chunk.externs) writeExtern(out, symbol);
 
   writeStringList(out, chunk.nativeFns);
+  appendU32(out, static_cast<std::uint32_t>(chunk.exportedFns.size()));
+  for (const ExportedFunction& exported : chunk.exportedFns) {
+    appendString(out, exported.name);
+    appendString(out, exported.returnType);
+    writeStringList(out, exported.paramTypes);
+  }
   writeStringList(out, chunk.nativeUses);
   writeStringList(out, chunk.usedMethods);
 
@@ -616,6 +622,17 @@ Bytecode readChunk(Reader& reader, int depth) {
   for (std::uint32_t i = 0; i < externCount; ++i) chunk.externs.push_back(readExtern(reader));
 
   chunk.nativeFns = readStringList(reader, "native fn name");
+  {
+    const std::uint32_t count = reader.u32("export fn count");
+    chunk.exportedFns.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      ExportedFunction exported;
+      exported.name = reader.str("export fn name");
+      exported.returnType = reader.str("export fn return type");
+      exported.paramTypes = readStringList(reader, "export fn parameter type");
+      chunk.exportedFns.push_back(std::move(exported));
+    }
+  }
   chunk.nativeUses = readStringList(reader, "native use name");
   chunk.usedMethods = readStringList(reader, "used method name");
   chunk.sourcePath = reader.str("source path");

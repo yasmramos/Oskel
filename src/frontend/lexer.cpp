@@ -49,6 +49,7 @@ const Keyword kKeywords[] = {
     {"implements", Tok::Implements},
     {"enum", Tok::Enum},
     {"native", Tok::Native},
+    {"export", Tok::Export},
     {"extern", Tok::Extern},
     {"asm", Tok::Asm},
     {"try", Tok::Try},

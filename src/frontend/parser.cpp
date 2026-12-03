@@ -753,6 +753,7 @@ StmtPtr Parser::parseStatement() {
     return parseFnDecl(AttributeSet(), true);
   }
   if (match(Tok::Fn)) return parseFnDecl();
+  if (match(Tok::Export)) return parseExportDecl();
   if (match(Tok::Native)) return parseNativeDecl();
   if (match(Tok::Extern)) return parseExternDecl();
   if (match(Tok::Asm)) return parseAsmDecl();
@@ -1454,7 +1455,7 @@ void Parser::checkAnnotationValue(const TypeRef& type, const Value& value,
                      line, col};
 }
 
-StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
+StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport) {
   const Token& keyword = previous();
   if (check(Tok::LParen)) {
     error(peek(),
@@ -1498,6 +1499,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync) {
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body),
                   false,       attributes.mustUse};
   decl.isAsync = isAsync;
+  decl.isExport = isExport;
   decl.isTest = attributes.test;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -1532,6 +1534,21 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.mustUse = attributes.mustUse;
   decl.annotations = std::move(attributes.annotations);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
+}
+
+// `export fn name(params): ret { ... }` (PHASE 10.5): a function that is also an
+// entry point of a library build, callable from C. It is an ordinary function in
+// every other respect, so the parse is `parseFnDecl` with a flag; only the
+// module top level is allowed, because an exported name has to be a global the
+// object's symbol table can describe.
+StmtPtr Parser::parseExportDecl() {
+  const Token& keyword = previous();
+  if (nestingDepth_ > 0) {
+    throw CompileError{"'export fn' is only allowed at the top level of a module", keyword.line,
+                       keyword.col};
+  }
+  consume(Tok::Fn, "expected 'fn' after 'export'");
+  return parseFnDecl(AttributeSet(), /*isAsync=*/false, /*isExport=*/true);
 }
 
 // `asm fn name(params): ret { ... }` (PHASE 13): a function whose body is

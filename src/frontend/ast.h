@@ -584,6 +584,13 @@ struct FnDeclStmt {
   // a used one. The body is module-level metadata, like `extern "C"`.
   bool isAsm = false;
   std::vector<AsmInstruction> asmBody{};
+  // `export fn name(params): ret { ... }` (PHASE 10.5): the function is also an
+  // entry point of a library build, callable from C. It stays an ordinary
+  // function for Oskel code -- the modifier adds an external symbol, not a new
+  // kind of callable -- so nothing else about the declaration changes. The
+  // signature is restricted to the C-representable types; the compiler rejects
+  // the rest rather than export a shape the ABI cannot describe.
+  bool isExport = false;
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no

@@ -3513,6 +3513,17 @@ void Compiler::compileNameImport(const ImportedModule& module,
   }
 }
 
+namespace {
+// The types a C caller can pass and receive without an object model: a scalar,
+// a NUL-terminated byte string, or an opaque handle. Everything else -- a
+// `str`, an array, a map, a range, an error, a `Future`, a class or a struct --
+// needs a convention this ABI does not define, so an `export fn` that mentions
+// one is rejected instead of exported with a shape C cannot describe.
+bool isExportTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring" || name == "ptr";
+}
+}  // namespace
+
 void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
@@ -3523,6 +3534,42 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   // internal mode, so a user cannot reach that escape by naming a function.
   const bool synthesized = fn.isClassConstructor || (!fn.name.empty() && fn.name[0] == '$');
   if (!synthesized) requireAnnotations(fn.params, fn.returnType, "fn '" + fn.name + "'", line, col);
+  if (fn.isExport) {
+    // `export fn` (PHASE 10.5): the function stays ordinary code, but its
+    // signature must be one a C caller can spell, and the name must be unique
+    // among the module's exports. Both are compile-time facts, so they are
+    // reported here rather than at link time.
+    for (const Param& param : fn.params) {
+      if (!param.type.isPresent() || isExportTypeName(param.type.name)) continue;
+      throw CompileError{"export fn '" + fn.name + "': parameter '" + param.name + "' has type '" +
+                             param.type.name +
+                             "', which a C caller cannot pass; an export takes int, double, "
+                             "bool, cstring or ptr",
+                         line, col};
+    }
+    if (fn.returnType.isPresent() && fn.returnType.name != "void" &&
+        !isExportTypeName(fn.returnType.name)) {
+      throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name +
+                             "' cannot cross the C boundary; an export returns int, double, "
+                             "bool, cstring, ptr or nothing",
+                         line, col};
+    }
+    if (!fn.params.empty() && fn.params.back().variadic) {
+      throw CompileError{
+          "export fn '" + fn.name + "' cannot be variadic: a C caller needs a fixed signature",
+          line, col};
+    }
+    for (const ExportedFunction& existing : bc_.exportedFns) {
+      if (existing.name == fn.name) {
+        throw CompileError{"export fn '" + fn.name + "' is exported twice", line, col};
+      }
+    }
+    ExportedFunction entry;
+    entry.name = fn.name;
+    entry.returnType = fn.returnType.isPresent() ? fn.returnType.name : std::string("void");
+    for (const Param& param : fn.params) entry.paramTypes.push_back(param.type.name);
+    bc_.exportedFns.push_back(std::move(entry));
+  }
   int reg = allocReg();
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
