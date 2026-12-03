@@ -4919,14 +4919,12 @@ void Compiler::compileWhile(const WhileStmt& s) {
   int exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
-  loops_.push_back(Loop{});
   // `while` has no scope of its own; the body's scope (pushed by
   // `compileScopedBlock`) is one deeper. A `break`/`continue` unwinds down to
   // it, so a `defer` in the body runs even when the loop is left early.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
@@ -4943,13 +4941,11 @@ void Compiler::compileWhile(const WhileStmt& s) {
 void Compiler::compileDoWhile(const DoWhileStmt& s) {
   int loopStart = currentOffset();
 
-  loops_.push_back(Loop{});
   // The body is a block whose scope is one deeper than the loop's; a
   // `break`/`continue` unwinds down to it so a `defer` in the body runs.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   // The condition is tested after every iteration; `continue` re-tests it.
   int conditionStart = currentOffset();
@@ -4976,13 +4972,11 @@ void Compiler::compileFor(const ForStmt& s) {
     freeReg();
   }
 
-  loops_.push_back(Loop{});
   // Unwind down to the body's scope (one deeper than the `for` scope) so a
   // `defer` in the body runs on `break`/`continue`.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   // `continue` jumps to the step, not to the condition.
   int stepStart = currentOffset();
@@ -5052,10 +5046,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
     }
   }
 
-  loops_.push_back(Loop{});
   // `for-in` compiles the body inline in the loop-variable scope, so that
   // scope (the current one) is the depth `break`/`continue` unwind to.
-  loops_.back().deferMinDepth = scopes_.size();
+  LoopScope loopScope(loops_, scopes_.size());
   if (const auto* block = std::get_if<BlockStmt>(&s.body->node)) {
     compileBlockBody(*block);
   } else {
@@ -5063,8 +5056,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
   }
   // End of a normal iteration: the body's deferred blocks run before looping.
   emitDeferredBlocks(scopes_.size());
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
