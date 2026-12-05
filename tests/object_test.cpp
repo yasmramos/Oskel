@@ -216,6 +216,36 @@ static void testMachOCompactUnwind() {
   check(((read32(obj, reloff + 12) >> 25) & 3) == 3, "the relocation field is eight bytes");
 }
 
+// A Mach-O object with writable data keeps one unnamed segment and lists
+// `__data` inside it. A second `__DATA` segment command would start at vmaddr 0
+// like the unnamed one, and ld64 rejects the object as overlapping.
+static void testMachODataSegment() {
+  const Target target = Target::macX64();
+  CodeGen cg(target);
+  cg.leaRipData(X64Reg::Rax, 0);
+  cg.retInsn();
+  cg.exportSymbol("oskel_module_init", 0);
+  cg.finalize();
+  const std::vector<std::uint8_t> data(48, 0);
+  const std::vector<std::uint8_t> obj = buildRelocatableObject(
+      target, cg.code(), {}, cg.externalRefs(), cg.exportedSymbols(), {}, data);
+
+  check(read32(obj, 16) == 3, "Mach-O with data still has three load commands");
+  check(read32(obj, 32) == 0x19, "the only segment command is LC_SEGMENT_64");
+  check(fixedNameEquals(obj, 40, 16, ""), "the object segment is unnamed");
+  check(read32(obj, 96) == 2, "the segment holds __text and __data");
+
+  const std::size_t dataSect = findMachOSection(obj, "__data");
+  check(dataSect != 0, "the Mach-O object carries __data");
+  check(fixedNameEquals(obj, dataSect + 16, 16, "__DATA"), "its output segment is __DATA");
+  const std::uint32_t textOffset = read32(obj, 104 + 48);
+  const std::uint32_t dataOffset = read32(obj, dataSect + 48);
+  check(read64(obj, dataSect + 32) == dataOffset - textOffset,
+        "__data addr is relative to the object segment");
+  check(read64(obj, 64) == dataOffset + data.size() - textOffset,
+        "the object segment covers __data, so there is no overlapping segment");
+}
+
 int main() {
   const Target target = Target::linuxX64();
 
@@ -286,6 +316,7 @@ int main() {
 
   testMachO();
   testMachOCompactUnwind();
+  testMachODataSegment();
   testCoff();
 
   if (g_failures != 0) {
