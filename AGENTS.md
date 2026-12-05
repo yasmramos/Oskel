@@ -1254,6 +1254,25 @@ corpus are clean.
 
 ## The library build (PHASE 10.4/10.5)
 
+- The Mach-O object writer lays its two segments out in **one address space**:
+  `__TEXT` from zero, `__DATA` after it, and the text segment's `vmsize` stops
+  where the data starts. Both segments carried `vmaddr` 0 with the text one
+  covering the whole file, so `ld` refused every object with a `__data` block
+  ("vm range of segment '' overlaps segment '__DATA'") while every data-less
+  object stayed fine -- which is why the hosted backend worked for months and
+  the library build broke on macOS the day it was added. `link_macho_test`
+  parses the *object* for this: the executable the project's own linker builds
+  from it hides the defect, because that linker reads the section's file offset,
+  not the segment's address.
+- A registration placed inside a platform gate that excludes the platform is
+  invisible, not skipped: `oskel.build_library_macos` sat inside the
+  `Linux OR WIN32` x86-64 block and never ran on macOS. Derive the registered
+  list with `ctest -N` when adding a test, and check the *platform's* job log
+  names it. A rejection fixture also has to live where the mode exists: macOS
+  has no freestanding image and defaults to hosted, so a freestanding rejection
+  there links the fixture instead of rejecting it and fails on the message. Pass
+  the mode explicitly (`-DOSKEL_BUILD_MODE=freestanding`) so the assertion is
+  about the mode it names.
 - A module-level `export fn` is an ordinary Oskel function plus a C entry point.
   `oskel build --mode hosted --emit-object` emits the object; the VM runs the
   same file unchanged. The object defines **no `main`** and exports one symbol
