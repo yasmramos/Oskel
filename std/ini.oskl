@@ -1,0 +1,926 @@
+// Standard library: INI configuration files.
+//
+// Imported as `import std.ini;` (qualified: `std.ini.parse`),
+// `import std.ini.*;` (unqualified: `parse`), `import std.ini as ini;` or
+// `import { parse, render } from std.ini;`.
+//
+// A document is the language's own types: a `map` of section name to a `map` of
+// key to `string`, with the keys written before the first `[section]` header
+// living in `GLOBAL_SECTION`. The format carries no types, so every value is
+// read back as the text it was written as; `getInt`, `getBool` and `getDouble`
+// convert on demand, `getOr`/`getIntOr`/`getBoolOr`/`getDoubleOr` fall back
+// instead of raising, and `render` writes a scalar with `str`.
+//
+// Supported: `[section]` headers (a repeated header merges into the section),
+// `key = value` and `key: value`, `;` and `#` comments (a whole line, or a
+// trailing one after whitespace), unquoted values (a Windows path needs no
+// escaping), and quoted values with either `"` or `'` where a doubled quote is
+// the quote itself. A quoted value is literal: a backslash is not an escape, so
+// `path = "C:\new\table"` keeps both separators.
+//
+// Not supported: multi-line values, interpolation, nested sections and
+// includes. An INI file has none of them, and the desktop read functions
+// (`GetPrivateProfileString`, `configparser`) do not either.
+//
+// A malformed document is a runtime error whose message is
+// `std.ini: line:column: reason`; `tryParse` reports the same text without
+// aborting. A leading UTF-8 BOM is skipped, because the Windows editors that
+// write these files add one.
+//
+// `setValue` and `removeKey` edit the *text*, never a re-rendered document, so
+// comments, blank lines and the file's line endings survive an edit. An edited
+// line is rewritten with `=`, whichever separator the author first used.
+//
+// The module is plain Oskel over arrays, maps, strings and integer arithmetic,
+// so it behaves identically on the development VM, under `oskel build` and on
+// WebAssembly.
+
+// The section that holds the keys written before the first header.
+const GLOBAL_SECTION = "";
+
+// --- character classes ------------------------------------------------------
+
+@MustUse
+fn _isDigit(c: string): bool {
+  return c >= "0" && c <= "9";
+}
+
+@MustUse
+fn _isHorizontal(c: string): bool {
+  return c == " " || c == "\t" || c == "\r";
+}
+
+@MustUse
+fn _isBlank(c: string): bool {
+  return _isHorizontal(c) || c == "\n";
+}
+
+@MustUse
+fn _isComment(c: string): bool {
+  return c == ";" || c == "#";
+}
+
+// --- scanner ----------------------------------------------------------------
+
+@MustUse
+fn _atEnd(s: map): bool {
+  return s.pos >= len(s.src);
+}
+
+@MustUse
+fn _peek(s: map): string {
+  if (_atEnd(s)) {
+    return "";
+  }
+  return s.src[s.pos];
+}
+
+fn _advance(s: map): string {
+  let c = s.src[s.pos];
+  s.pos = s.pos + 1;
+  if (c == "\n") {
+    s.line = s.line + 1;
+    s.col = 1;
+  } else {
+    s.col = s.col + 1;
+  }
+  return c;
+}
+
+// Records the first error only: a caller that fails deep in a value must not
+// overwrite the position that actually explains the failure.
+fn _fail(s: map, message: string): bool {
+  if (len(s.error) == 0) {
+    s.error = str(s.line) + ":" + str(s.col) + ": " + message;
+  }
+  return false;
+}
+
+fn _skipHorizontal(s: map): void {
+  while (!_atEnd(s) && _isHorizontal(_peek(s))) {
+    _advance(s);
+  }
+}
+
+fn _skipToLineEnd(s: map): void {
+  while (!_atEnd(s) && _peek(s) != "\n") {
+    _advance(s);
+  }
+}
+
+// Called at a line start: consumes blank lines and whole-line comments.
+fn _skipBlankAndComments(s: map): void {
+  while (!_atEnd(s)) {
+    let c = _peek(s);
+    if (_isBlank(c)) {
+      _advance(s);
+    } else if (_isComment(c)) {
+      _skipToLineEnd(s);
+    } else {
+      return;
+    }
+  }
+}
+
+// Everything after a value or a header: horizontal space, an optional comment
+// and the line's newline.
+fn _finishLine(s: map, where: string): bool {
+  _skipHorizontal(s);
+  if (!_atEnd(s) && _isComment(_peek(s))) {
+    _skipToLineEnd(s);
+  }
+  if (_atEnd(s)) {
+    return true;
+  }
+  if (_peek(s) != "\n") {
+    return _fail(s, "unexpected text after the " + where);
+  }
+  _advance(s);
+  return true;
+}
+
+// --- keys, values and sections ----------------------------------------------
+
+@MustUse
+fn _parseKey(s: map): string {
+  var key = "";
+  while (!_atEnd(s)) {
+    let c = _peek(s);
+    if (c == "=" || c == ":" || c == "\n") {
+      break;
+    }
+    key = key + _advance(s);
+  }
+  return key.trim();
+}
+
+// A quoted value is literal. A doubled quote is the quote itself, which is the
+// one escape an INI value needs; a backslash stays a backslash so a Windows
+// path survives unchanged.
+fn _parseQuotedValue(s: map): map {
+  let quote = _advance(s);
+  var out = "";
+  while (!_atEnd(s)) {
+    let c = _advance(s);
+    if (c == "\n") {
+      _fail(s, "unterminated quoted value");
+      return {ok: false, value: nil, error: s.error};
+    }
+    if (c == quote) {
+      if (!_atEnd(s) && _peek(s) == quote) {
+        _advance(s);
+        out = out + quote;
+        continue;
+      }
+      return {ok: true, value: out, error: ""};
+    }
+    out = out + c;
+  }
+  _fail(s, "unterminated quoted value");
+  return {ok: false, value: nil, error: s.error};
+}
+
+// An unquoted value runs to the newline. A comment marker at the start of the
+// value, or one preceded by horizontal space, ends it; a marker inside the
+// text is part of it, so `url = http://x/y#frag` keeps its fragment.
+@MustUse
+fn _parseRawValue(s: map): string {
+  var out = "";
+  while (!_atEnd(s) && _peek(s) != "\n") {
+    let c = _peek(s);
+    if (_isComment(c) && (len(out) == 0 || _isHorizontal(out[len(out) - 1]))) {
+      break;
+    }
+    out = out + _advance(s);
+  }
+  return out.trimEnd();
+}
+
+fn _parseValue(s: map): map {
+  if (_atEnd(s)) {
+    return {ok: true, value: "", error: ""};
+  }
+  let c = _peek(s);
+  if (c == "\"" || c == "'") {
+    return _parseQuotedValue(s);
+  }
+  return {ok: true, value: _parseRawValue(s), error: ""};
+}
+
+fn _parseKeyValue(s: map, table: map): bool {
+  let key = _parseKey(s);
+  if (len(key) == 0) {
+    return _fail(s, "expected a key");
+  }
+  if (_atEnd(s) || (_peek(s) != "=" && _peek(s) != ":")) {
+    return _fail(s, "expected '=' after the key");
+  }
+  _advance(s);
+  _skipHorizontal(s);
+  let parsed = _parseValue(s);
+  if (!parsed.ok) {
+    return false;
+  }
+  if (table.has(key)) {
+    return _fail(s, "duplicate key '" + key + "'");
+  }
+  table[key] = parsed.value;
+  return _finishLine(s, "value");
+}
+
+fn _parseSection(s: map, root: map): bool {
+  _advance(s);  // '['
+  var name = "";
+  while (!_atEnd(s) && _peek(s) != "]" && _peek(s) != "\n") {
+    name = name + _advance(s);
+  }
+  if (_atEnd(s) || _peek(s) != "]") {
+    return _fail(s, "expected ']' after the section name");
+  }
+  _advance(s);
+  name = name.trim();
+  if (len(name) == 0) {
+    return _fail(s, "empty section name");
+  }
+  // A repeated header merges into the section, the way `configparser` and the
+  // Windows profile API read one.
+  if (!root.has(name)) {
+    root[name] = {};
+  }
+  s.current = root[name];
+  return _finishLine(s, "section header");
+}
+
+fn _parseDocument(s: map, root: map): bool {
+  while (true) {
+    _skipBlankAndComments(s);
+    if (_atEnd(s)) {
+      return true;
+    }
+    if (_peek(s) == "[") {
+      if (!_parseSection(s, root)) {
+        return false;
+      }
+      continue;
+    }
+    if (s.current == nil) {
+      if (!root.has(GLOBAL_SECTION)) {
+        root[GLOBAL_SECTION] = {};
+      }
+      s.current = root[GLOBAL_SECTION];
+    }
+    if (!_parseKeyValue(s, s.current)) {
+      return false;
+    }
+  }
+}
+
+// --- public parser ----------------------------------------------------------
+
+// Parses `text` without aborting: the result is `{ok, value, error}`, where
+// `error` is `std.ini: line:column: reason` when `ok` is false.
+@MustUse
+fn tryParse(text: string): map {
+  var state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
+  // A UTF-8 BOM is what a Windows editor writes; it is not part of the first
+  // key's name.
+  if (len(text) > 0 && text[0] == "\uFEFF") {
+    state.pos = 1;
+  }
+  var root = {};
+  if (!_parseDocument(state, root)) {
+    return {ok: false, value: nil, error: "std.ini: " + state.error};
+  }
+  return {ok: true, value: root, error: ""};
+}
+
+// Parses `text`, raising a runtime error when it is malformed.
+@MustUse
+fn parse(text: string): map {
+  let result = tryParse(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// --- reading ----------------------------------------------------------------
+
+@MustUse
+fn _section(document: any, name: string): any {
+  if (type(document) != "map" || !document.has(name)) {
+    return nil;
+  }
+  let table = document[name];
+  if (type(table) != "map") {
+    return nil;
+  }
+  return table;
+}
+
+// The value of `key` in `section`, or `nil` when either is missing.
+@MustUse
+fn get(document: any, section: string, key: string): any {
+  let table = _section(document, section);
+  if (table == nil || !table.has(key)) {
+    return nil;
+  }
+  return table[key];
+}
+
+// The value of `key`, or `fallback` when it is missing or not a string.
+@MustUse
+fn getOr(document: any, section: string, key: string, fallback: string): string {
+  let value = get(document, section, key);
+  return type(value) == "string" ? value : fallback;
+}
+
+@MustUse
+fn _label(section: string, key: string): string {
+  if (section == GLOBAL_SECTION) {
+    return "key '" + key + "' in the global section";
+  }
+  return "key '" + key + "' in section '[" + section + "]'";
+}
+
+// The value of a key that must exist. A hand-built document may hold a scalar
+// instead of the text a parse produced, so it is written with `str`.
+@MustUse
+fn _require(document: any, section: string, key: string): string {
+  let value = get(document, section, key);
+  if (value == nil) {
+    panic("std.ini: no " + _label(section, key));
+    return "";
+  }
+  return str(value);
+}
+
+@MustUse
+fn _isIntText(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var i = 0;
+  if (text[0] == "+" || text[0] == "-") {
+    i = 1;
+  }
+  if (i >= len(text)) {
+    return false;
+  }
+  while (i < len(text)) {
+    if (!_isDigit(text[i])) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+@MustUse
+fn _intText(text: string): int {
+  if (text[0] == "+") {
+    return int(text[1:len(text)]);
+  }
+  return int(text);
+}
+
+@MustUse
+fn _isDoubleText(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var i = 0;
+  if (text[0] == "+" || text[0] == "-") {
+    i = 1;
+  }
+  if (i >= len(text)) {
+    return false;
+  }
+  var digits = 0;
+  var dots = 0;
+  var exponents = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (_isDigit(c)) {
+      digits = digits + 1;
+    } else if (c == ".") {
+      dots = dots + 1;
+      if (dots > 1) {
+        return false;
+      }
+    } else if (c == "e" || c == "E") {
+      exponents = exponents + 1;
+      if (exponents > 1) {
+        return false;
+      }
+      if (i + 1 < len(text) && (text[i + 1] == "+" || text[i + 1] == "-")) {
+        i = i + 1;
+      }
+    } else {
+      return false;
+    }
+    i = i + 1;
+  }
+  if (digits == 0) {
+    return false;
+  }
+  if (exponents > 0) {
+    let last = text[len(text) - 1];
+    if (last == "e" || last == "E" || last == "+" || last == "-") {
+      return false;
+    }
+  }
+  return true;
+}
+
+@MustUse
+fn _doubleText(text: string): double {
+  if (text[0] == "+") {
+    return double(text[1:len(text)]);
+  }
+  return double(text);
+}
+
+// The spellings `configparser` accepts, plus the two the Windows profile API
+// reads from a `bool` request.
+@MustUse
+fn _tryBool(text: string): map {
+  let lowered = text.lower();
+  if (lowered == "true" || lowered == "yes" || lowered == "on" || lowered == "1") {
+    return {ok: true, value: true};
+  }
+  if (lowered == "false" || lowered == "no" || lowered == "off" || lowered == "0") {
+    return {ok: true, value: false};
+  }
+  return {ok: false, value: nil};
+}
+
+// The value of `key` as an `int`. A missing key and a value that is not an
+// integer are runtime errors that name the section and the key.
+@MustUse
+fn getInt(document: any, section: string, key: string): int {
+  let text = _require(document, section, key);
+  if (_isIntText(text)) {
+    return _intText(text);
+  }
+  panic("std.ini: " + _label(section, key) + " is not an integer: '" + text + "'");
+  return 0;
+}
+
+@MustUse
+fn getIntOr(document: any, section: string, key: string, fallback: int): int {
+  let value = get(document, section, key);
+  if (type(value) == "string" && _isIntText(value)) {
+    return _intText(value);
+  }
+  return fallback;
+}
+
+@MustUse
+fn getDouble(document: any, section: string, key: string): double {
+  let text = _require(document, section, key);
+  if (_isDoubleText(text)) {
+    return _doubleText(text);
+  }
+  panic("std.ini: " + _label(section, key) + " is not a number: '" + text + "'");
+  return 0.0;
+}
+
+@MustUse
+fn getDoubleOr(document: any, section: string, key: string, fallback: double): double {
+  let value = get(document, section, key);
+  if (type(value) == "string" && _isDoubleText(value)) {
+    return _doubleText(value);
+  }
+  return fallback;
+}
+
+@MustUse
+fn getBool(document: any, section: string, key: string): bool {
+  let text = _require(document, section, key);
+  let parsed = _tryBool(text);
+  if (parsed.ok) {
+    return parsed.value;
+  }
+  panic("std.ini: " + _label(section, key) + " is not a boolean: '" + text + "'");
+  return false;
+}
+
+@MustUse
+fn getBoolOr(document: any, section: string, key: string, fallback: bool): bool {
+  let value = get(document, section, key);
+  if (type(value) == "string") {
+    let parsed = _tryBool(value);
+    if (parsed.ok) {
+      return parsed.value;
+    }
+  }
+  return fallback;
+}
+
+// --- rendering --------------------------------------------------------------
+
+@MustUse
+fn _sortedKeys(table: map): array {
+  var keys = [];
+  for key in table {
+    keys.push(key);
+  }
+  return keys.sorted();
+}
+
+// A key is written as text, so the characters the parser reserves cannot be
+// part of one. Leading and trailing space would be trimmed and a quote would
+// start a quoted value, so both are refused rather than written lossily.
+@MustUse
+fn _isValidKey(key: string): bool {
+  if (len(key) == 0 || key.trim() != key) {
+    return false;
+  }
+  if (_isComment(key[0])) {
+    return false;
+  }
+  for c in key {
+    if (c == "=" || c == ":" || c == "[" || c == "]" || c == "\"" || c == "'" ||
+        c == "\n" || c == "\r") {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _checkKey(key: string): void {
+  if (!_isValidKey(key)) {
+    panic("std.ini: invalid key '" + key + "'");
+  }
+}
+
+@MustUse
+fn _isValidSection(name: string): bool {
+  if (len(name) == 0 || name.trim() != name) {
+    return false;
+  }
+  for c in name {
+    if (c == "]" || c == "\n" || c == "\r") {
+      return false;
+    }
+  }
+  return true;
+}
+
+@MustUse
+fn _valueText(value: any): string {
+  let kind = type(value);
+  if (kind == "string") {
+    return value;
+  }
+  if (kind == "int" || kind == "double" || kind == "bool") {
+    return str(value);
+  }
+  panic("std.ini: a value must be a scalar, got '" + kind + "'");
+  return "";
+}
+
+// A value may be written bare only when the parser reads it back unchanged:
+// empty text, padding, a leading quote or comment marker, or a marker after
+// whitespace all need the quoted form.
+@MustUse
+fn _needsQuote(text: string): bool {
+  if (len(text) == 0 || text.trim() != text) {
+    return true;
+  }
+  let first = text[0];
+  if (_isComment(first) || first == "\"" || first == "'") {
+    return true;
+  }
+  var i = 1;
+  while (i < len(text)) {
+    if (_isComment(text[i]) && _isHorizontal(text[i - 1])) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+@MustUse
+fn _quoteValue(value: any): string {
+  let text = _valueText(value);
+  if (text.contains("\n") || text.contains("\r")) {
+    panic("std.ini: a value cannot contain a line break");
+  }
+  if (!_needsQuote(text)) {
+    return text;
+  }
+  var out = "\"";
+  for c in text {
+    if (c == "\"") {
+      out = out + "\"\"";
+    } else {
+      out = out + c;
+    }
+  }
+  return out + "\"";
+}
+
+@MustUse
+fn _renderKeys(table: map): string {
+  var out = "";
+  for key in _sortedKeys(table) {
+    _checkKey(key);
+    out = out + key + " = " + _quoteValue(table[key]) + "\n";
+  }
+  return out;
+}
+
+// Writes `document` as INI text: the global section first, then the named
+// sections and their keys sorted, with one blank line between blocks. Two runs
+// produce the same text, and `parse(render(d))` is `d` when every value is
+// already a string.
+@MustUse
+fn render(document: map): string {
+  var out = "";
+  if (document.has(GLOBAL_SECTION)) {
+    let global = document[GLOBAL_SECTION];
+    if (type(global) != "map") {
+      panic("std.ini: the global section must be a map");
+    }
+    out = _renderKeys(global);
+  }
+  var names = [];
+  for name in document {
+    if (name != GLOBAL_SECTION) {
+      names.push(name);
+    }
+  }
+  names = names.sorted();
+  for name in names {
+    if (!_isValidSection(name)) {
+      panic("std.ini: invalid section name '" + name + "'");
+    }
+    let table = document[name];
+    if (type(table) != "map") {
+      panic("std.ini: section '" + name + "' must be a map");
+    }
+    if (len(out) > 0) {
+      out = out + "\n";
+    }
+    out = out + "[" + name + "]\n" + _renderKeys(table);
+  }
+  return out;
+}
+
+// --- text-preserving edits --------------------------------------------------
+
+// Lines keep their terminator, so `_splitLines(text).join("")` is `text` and an
+// edit cannot change the file's line endings.
+@MustUse
+fn _splitLines(text: string): array {
+  var lines = [];
+  var current = "";
+  for c in text {
+    current = current + c;
+    if (c == "\n") {
+      lines.push(current);
+      current = "";
+    }
+  }
+  if (len(current) > 0) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+@MustUse
+fn _lineTerminator(line: string): string {
+  if (line.endsWith("\r\n")) {
+    return "\r\n";
+  }
+  if (line.endsWith("\n")) {
+    return "\n";
+  }
+  return "";
+}
+
+@MustUse
+fn _lineBody(line: string): string {
+  let terminator = _lineTerminator(line);
+  return line[0:len(line) - len(terminator)];
+}
+
+@MustUse
+fn _leadingWhitespace(line: string): string {
+  var out = "";
+  for c in line {
+    if (c != " " && c != "\t") {
+      return out;
+    }
+    out = out + c;
+  }
+  return out;
+}
+
+// The section a header line declares, or `nil` when the line is not a header.
+@MustUse
+fn _sectionOfLine(line: string): any {
+  let body = _lineBody(line).trim();
+  if (!body.startsWith("[")) {
+    return nil;
+  }
+  let close = body.indexOf("]");
+  if (close < 0) {
+    return nil;
+  }
+  let name = body[1:close].trim();
+  if (len(name) == 0) {
+    return nil;
+  }
+  return name;
+}
+
+// The key a value line declares, or `nil` for a blank line, a comment or a
+// header.
+@MustUse
+fn _keyOfLine(line: string): any {
+  let body = _lineBody(line).trim();
+  if (len(body) == 0 || body.startsWith("[") || _isComment(body[0])) {
+    return nil;
+  }
+  var i = 0;
+  while (i < len(body)) {
+    let c = body[i];
+    if (c == "=" || c == ":") {
+      break;
+    }
+    i = i + 1;
+  }
+  if (i >= len(body)) {
+    return nil;
+  }
+  return body[0:i].trim();
+}
+
+// The line declaring `key` in `section`, or -1. Every header that repeats a
+// name is visited, so a key in the second occurrence is still found.
+@MustUse
+fn _findKeyLine(lines: array, section: string, key: string): int {
+  var current = GLOBAL_SECTION;
+  var i = 0;
+  while (i < len(lines)) {
+    let header = _sectionOfLine(lines[i]);
+    if (header != nil) {
+      current = header;
+    } else if (current == section) {
+      let name = _keyOfLine(lines[i]);
+      if (name != nil && name == key) {
+        return i;
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Where the section starts and ends (`end` is the index of the next header).
+// The global section always exists: it is the lines before the first header.
+@MustUse
+fn _sectionRange(lines: array, section: string): map {
+  if (section == GLOBAL_SECTION) {
+    var end = 0;
+    while (end < len(lines) && _sectionOfLine(lines[end]) == nil) {
+      end = end + 1;
+    }
+    return {found: true, header: -1, end: end};
+  }
+  var i = 0;
+  while (i < len(lines)) {
+    if (_sectionOfLine(lines[i]) == section) {
+      var end = i + 1;
+      while (end < len(lines) && _sectionOfLine(lines[end]) == nil) {
+        end = end + 1;
+      }
+      return {found: true, header: i, end: end};
+    }
+    i = i + 1;
+  }
+  return {found: false, header: -1, end: -1};
+}
+
+// Splits a value line into the part before a trailing comment and the comment
+// itself, so an edit keeps the author's note. A marker inside a quoted value or
+// one without preceding whitespace is part of the value.
+@MustUse
+fn _splitTrailingComment(body: string): map {
+  var quote = "";
+  var i = 0;
+  while (i < len(body)) {
+    let c = body[i];
+    if (len(quote) > 0) {
+      if (c == quote) {
+        if (i + 1 < len(body) && body[i + 1] == quote) {
+          i = i + 2;
+          continue;
+        }
+        quote = "";
+      }
+    } else if (c == "\"" || c == "'") {
+      quote = c;
+    } else if (_isComment(c) && (i == 0 || _isHorizontal(body[i - 1]))) {
+      return {value: body[0:i], comment: body[i:len(body)]};
+    }
+    i = i + 1;
+  }
+  return {value: body, comment: ""};
+}
+
+// Inserts at `index`, giving the previous line a terminator when the text did
+// not end with one.
+fn _insertLine(lines: array, index: int, line: string, eol: string): void {
+  if (index == len(lines) && len(lines) > 0 && !lines[index - 1].endsWith("\n")) {
+    lines[index - 1] = lines[index - 1] + eol;
+  }
+  lines.insert(index, line);
+}
+
+@MustUse
+fn _setValueText(text: string, section: string, key: string, value: any): string {
+  _checkKey(key);
+  if (section != GLOBAL_SECTION && !_isValidSection(section)) {
+    panic("std.ini: invalid section name '" + section + "'");
+  }
+  let eol = text.contains("\r\n") ? "\r\n" : "\n";
+  let rendered = key + " = " + _quoteValue(value);
+  var lines = _splitLines(text);
+  let range = _sectionRange(lines, section);
+
+  if (!range.found) {
+    if (len(lines) > 0 && _lineBody(lines[len(lines) - 1]).trim() != "") {
+      if (!lines[len(lines) - 1].endsWith("\n")) {
+        lines[len(lines) - 1] = lines[len(lines) - 1] + eol;
+      } else {
+        lines.push(eol);
+      }
+    }
+    lines.push("[" + section + "]" + eol);
+    lines.push(rendered + eol);
+    return lines.join("");
+  }
+
+  let index = _findKeyLine(lines, section, key);
+  if (index >= 0) {
+    let body = _lineBody(lines[index]);
+    let split = _splitTrailingComment(body);
+    let trimmed = split.value.trimEnd();
+    var gap = split.value[len(trimmed):len(split.value)];
+    if (len(split.comment) > 0 && len(gap) == 0) {
+      gap = " ";
+    }
+    lines[index] = _leadingWhitespace(body) + rendered + gap + split.comment +
+      _lineTerminator(lines[index]);
+    return lines.join("");
+  }
+
+  var insert = range.header + 1;
+  var i = range.header + 1;
+  while (i < range.end) {
+    if (_lineBody(lines[i]).trim() != "") {
+      insert = i + 1;
+    }
+    i = i + 1;
+  }
+  _insertLine(lines, insert, rendered + eol, eol);
+  return lines.join("");
+}
+
+// Writes `value` at `section`/`key`, editing the text in place: an existing
+// line keeps its indentation and its trailing comment, a new key goes after the
+// last non-blank line of its section, and a missing section is appended. A
+// leading BOM survives.
+@MustUse
+fn setValue(text: string, section: string, key: string, value: any): string {
+  let bom = len(text) > 0 && text[0] == "\uFEFF";
+  let body = bom ? text[1:len(text)] : text;
+  let edited = _setValueText(body, section, key, value);
+  return bom ? "\uFEFF" + edited : edited;
+}
+
+// Removes the line declaring `section`/`key`. The caller gets the reason when
+// the section or the key is not there.
+@MustUse
+fn removeKey(text: string, section: string, key: string): map {
+  let bom = len(text) > 0 && text[0] == "\uFEFF";
+  let body = bom ? text[1:len(text)] : text;
+  var lines = _splitLines(body);
+  if (section != GLOBAL_SECTION && !_sectionRange(lines, section).found) {
+    return {ok: false, text: text,
+      error: "std.ini: no [" + section + "] section"};
+  }
+  let index = _findKeyLine(lines, section, key);
+  if (index < 0) {
+    return {ok: false, text: text,
+      error: "std.ini: key '" + key + "' is not declared"};
+  }
+  lines.removeAt(index);
+  let edited = lines.join("");
+  return {ok: true, text: bom ? "\uFEFF" + edited : edited, error: ""};
+}
