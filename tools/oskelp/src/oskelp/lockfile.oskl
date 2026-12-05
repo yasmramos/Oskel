@@ -21,7 +21,7 @@ fn packagesOf(resolution: map): map {
   var packages = {};
   for name in resolution.order {
     let package = resolution.packages[name];
-    if (package.source == "") {
+    if (package.source == "" || package.member) {
       continue;
     }
     packages[name] = {version: package.version, source: package.source};

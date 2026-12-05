@@ -142,21 +142,35 @@ fn _package(package: map, resolution: map, noDeps: bool): string {
   return out + "    }";
 }
 
-// The whole document. `packages` is the list of package records to print
-// (`{name, version, path, source, dir, deps}`), already sorted by name.
-fn document(project: map, packages: array, resolution: map, formatVersion: int, noDeps: bool): string {
+// The whole document. `workspace` carries the root directory and the member
+// names, `packages` is a name -> package record map (`{name, version, path,
+// source, dir, entry, deps}`), `included` the names `--package` narrows to, and
+// `root` the name `resolve.root` reports (empty for a virtual workspace root).
+fn document(workspace: map, packages: map, included: map, root: string, resolution: map, formatVersion: int, noDeps: bool): string {
   var out = "{\n";
   out = out + "  \"version\": " + str(formatVersion) + ",\n";
-  out = out + "  \"workspace_root\": " + text(slashes(project.dir)) + ",\n";
-  out = out + "  \"target_directory\": " + text(slashes(path.join(project.dir, "target"))) + ",\n";
-  out = out + "  \"workspace_members\": [" + text(project.name) + "],\n";
+  out = out + "  \"workspace_root\": " + text(slashes(workspace.rootDir)) + ",\n";
+  out = out + "  \"target_directory\": " + text(slashes(path.join(workspace.rootDir, "target"))) + ",\n";
+  out = out + "  \"workspace_members\": [";
+  var memberIndex = 0;
+  for member in workspace.members {
+    if (memberIndex != 0) {
+      out = out + ", ";
+    }
+    out = out + text(member.name);
+    memberIndex = memberIndex + 1;
+  }
+  out = out + "],\n";
   out = out + "  \"packages\": [";
   var index = 0;
-  for package in packages {
+  for name in packages.keys().sorted() {
+    if (!included.has(name)) {
+      continue;
+    }
     if (index != 0) {
       out = out + ",";
     }
-    out = out + "\n" + _package(package, resolution, noDeps);
+    out = out + "\n" + _package(packages[name], resolution, noDeps);
     index = index + 1;
   }
   if (index != 0) {
@@ -167,23 +181,30 @@ fn document(project: map, packages: array, resolution: map, formatVersion: int, 
     out = out + "  \"resolve\": null\n";
   } else {
     out = out + "  \"resolve\": {\n";
-    out = out + "    \"root\": " + nullable(project.name) + ",\n";
+    out = out + "    \"root\": " + nullable(root) + ",\n";
     out = out + "    \"nodes\": [";
     var node = 0;
-    for package in packages {
+    for name in packages.keys().sorted() {
+      if (!included.has(name)) {
+        continue;
+      }
       if (node != 0) {
         out = out + ",";
       }
+      let package = packages[name];
       out = out + "\n      {\n"
         + "        \"name\": " + text(package.name) + ",\n"
         + "        \"version\": " + text(package.version) + ",\n"
         + "        \"dependencies\": [";
       var dependency = 0;
-      for name in manifest.dependencyNames(package) {
+      for dependencyName in manifest.dependencyNames(package) {
+        if (!included.has(dependencyName)) {
+          continue;
+        }
         if (dependency != 0) {
           out = out + ", ";
         }
-        out = out + text(name);
+        out = out + text(dependencyName);
         dependency = dependency + 1;
       }
       out = out + "]\n      }";

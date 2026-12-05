@@ -73,6 +73,11 @@ macro(step label directory)
   string(REPLACE "\\" "/" error "${error}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  # A benchmark reports a wall-clock time, and the two binaries cannot agree on
+  # the number: the record keeps only the shape of it. Two decimals are part of
+  # the shape, so a formatting change still fails the comparison.
+  string(REGEX REPLACE "[(][0-9]+[.][0-9][0-9] ms" "(<time> ms" output "${output}")
+  string(REGEX REPLACE "[(][0-9]+[.][0-9][0-9] ms" "(<time> ms" error "${error}")
   string(APPEND record "== ${label}\n${output}${error}rc=${status}\n")
 endmacro()
 
@@ -102,6 +107,18 @@ function(replay root out)
   step("new app" "${root}" ${command} new app --name app --vcs none)
   step("new util" "${root}" ${command} new util --name util --vcs none)
   step("add" "${root}/app" ${command} add util --path ../util)
+  step("add again" "${root}/app" ${command} add util --path ../util)
+  # The entry guards and the path validations, all of which leave the manifest
+  # untouched.
+  step("add no name" "${root}/app" ${command} add)
+  step("add two names" "${root}/app" ${command} add one two)
+  step("remove no name" "${root}/app" ${command} remove)
+  step("remove unknown" "${root}/app" ${command} remove nothere)
+  step("add self" "${root}/app" ${command} add --path .)
+  step("add wrong name" "${root}/app" ${command} add other --path ../util)
+  step("add wrong version" "${root}/app" ${command} add util --path ../util --version 9.9.9)
+  step("add bad name" "${root}/app" ${command} add 9bad --version ^0.1)
+  step("add bad requirement" "${root}/app" ${command} add util --version bogus)
   file(WRITE "${root}/app/src/app/main.oskl"
        "import { message } from util.greeting;\n\nprint(message(\"dep\"));\n")
   step("tree" "${root}/app" ${command} tree)
@@ -109,10 +126,29 @@ function(replay root out)
   step("run" "${root}/app" ${command} run)
   step("check" "${root}/app" ${command} check)
   step("test" "${root}/app" ${command} test)
+
+  # A benchmark is a whole program and the timed line is the only
+  # non-deterministic part, so the fixtures print nothing of their own.
+  file(MAKE_DIRECTORY "${root}/app/benches/sub")
+  file(WRITE "${root}/app/benches/arrays.oskl"
+       "var total = 0;\nvar index = 0;\nwhile (index < 200) {\n  total = total + index;\n  index = index + 1;\n}\n")
+  file(WRITE "${root}/app/benches/sub/loop.oskl"
+       "var index = 0;\nwhile (index < 20) {\n  index = index + 1;\n}\n")
+  step("bench" "${root}/app" ${command} bench)
+  step("bench filter" "${root}/app" ${command} bench arrays)
+  step("bench iterations" "${root}/app" ${command} bench --iterations 2)
+  if(AOT_RUNNABLE)
+    # `--native` compiles each benchmark with `oskelc` and times the binary.
+    step("bench native" "${root}/app" ${command} bench --native arrays)
+  endif()
+  step("bench missing" "${root}/app" ${command} bench nothere)
+  step("bench bad iterations" "${root}/app" ${command} bench --iterations 0)
+
   step("remove" "${root}/app" ${command} remove util)
   step("tree after remove" "${root}/app" ${command} tree)
   step("clean" "${root}/app" ${command} clean)
   step("version" "${root}" ${command} -v)
+  step("help" "${root}" ${command} --help)
 
   # A registry dependency: publish, resolve, pin, and the lockfile commands.
   step("new app2" "${root}" ${command} new app2 --name app2 --vcs none)
@@ -148,6 +184,55 @@ function(replay root out)
   step("locked stale" "${root}/app2" ${command} build --locked)
   step("refresh" "${root}/app2" ${command} build)
   step("locked again" "${root}/app2" ${command} build --locked)
+
+  # A workspace: one `oskel.lock`, one `target/` and one `.oskel/deps` at the
+  # root, shared by the members. `--package` selects one, a command run inside
+  # a member selects it, and a virtual root carries no package of its own.
+  file(MAKE_DIRECTORY "${root}/ws")
+  step("ws new app" "${root}/ws" ${command} new wsapp --name wsapp --vcs none)
+  step("ws new util" "${root}/ws" ${command} new wsutil --name wsutil --vcs none)
+  file(WRITE "${root}/ws/oskel.toml"
+       "[workspace]\nmembers = [\"wsapp\", \"wsutil\"]\n")
+  file(WRITE "${root}/ws/wsapp/oskel.toml"
+       "[package]\nname = \"wsapp\"\nversion = \"0.1.0\"\nentry = \"src/wsapp/main.oskl\"\n\n[dependencies]\nwsutil = { path = \"../wsutil\" }\n")
+  file(WRITE "${root}/ws/wsapp/src/wsapp/main.oskl"
+       "import { message } from wsutil.greeting;\n\nprint(message(\"workspace\"));\n")
+  file(MAKE_DIRECTORY "${root}/ws/wsapp/benches")
+  file(WRITE "${root}/ws/wsapp/benches/loop.oskl"
+       "var index = 0;\nwhile (index < 20) {\n  index = index + 1;\n}\n")
+  step("ws tree" "${root}/ws" ${command} tree)
+  step("ws tree member" "${root}/ws" ${command} tree --package wsapp)
+  step("ws tree short" "${root}/ws" ${command} tree -p wsapp)
+  step("ws build" "${root}/ws" ${command} build)
+  step("ws build member" "${root}/ws" ${command} build --package wsapp)
+  step("ws run member" "${root}/ws" ${command} run --package wsapp)
+  step("ws run ambiguous" "${root}/ws" ${command} run)
+  step("ws run unknown" "${root}/ws" ${command} run --package nope)
+  step("ws check" "${root}/ws" ${command} check)
+  step("ws test" "${root}/ws" ${command} test)
+  step("ws bench" "${root}/ws" ${command} bench)
+  step("ws metadata" "${root}/ws" ${command} metadata)
+  step("ws metadata member" "${root}/ws" ${command} metadata --package wsapp)
+  step("ws metadata no deps" "${root}/ws" ${command} metadata --no-deps)
+  step("ws invoked tree" "${root}/ws/wsapp" ${command} tree)
+  step("ws invoked test" "${root}/ws/wsapp" ${command} test)
+  step("ws invoked build" "${root}/ws/wsapp" ${command} build)
+  step("ws add member path" "${root}/ws" ${command} add wsutil --package wsapp --path wsutil)
+  step("ws add member registry" "${root}/ws" ${command} add wsutil --package wsapp --version "^0.1")
+  step("ws remove member" "${root}/ws" ${command} remove wsutil --package wsapp)
+  step("ws locked" "${root}/ws" ${command} build --locked)
+  step("ws clean" "${root}/ws" ${command} clean)
+
+  # The workspace error paths: a malformed root, a missing member, a member
+  # that is itself a workspace, a duplicated name and the reserved root name.
+  file(MAKE_DIRECTORY "${root}/ws-bad")
+  file(WRITE "${root}/ws-bad/oskel.toml"
+       "[workspace]\nmembers = [\"gone\"]\n")
+  step("ws missing member" "${root}/ws-bad" ${command} build)
+  file(WRITE "${root}/ws-bad/oskel.toml" "[workspace]\nmembers = []\n")
+  step("ws empty members" "${root}/ws-bad" ${command} build)
+  file(WRITE "${root}/ws-bad/oskel.toml" "[workspace]\nmembers = [\"gone\"]\nextra = 1\n")
+  step("ws unknown key" "${root}/ws-bad" ${command} build)
 
   # The project's own suite, run by the binary under test: `oskelp` testing
   # `oskelp`.

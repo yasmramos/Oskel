@@ -33,16 +33,19 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 |--------|----------|
 | `main.oskl` | The entry point: the dispatch and the usage text. |
 | `arguments.oskl` | The option parser (`--name value`, `--name=value`, flags, positionals, `--`). |
-| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `tree`, `clean`. |
+| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `bench`, `publish`, `yank`, `update`, `outdated`, `metadata`, `tree`, `clean`. |
 | `manifest.oskl` | `oskel.toml` loading and validation, including the upward search. |
+| `workspace.oskl` | `[workspace]` loading: the synthetic root, the member table and `--package` selection. |
 | `lockfile.oskl` | `oskel.lock` rendering and the pins read back from it. |
 | `registry.oskl` | `$OSKEL_REGISTRY`: version listing, yanked markers, publishing and yanking. |
 | `resolve.oskl` | The dependency graph: path and registry dependencies, cycle and conflict detection. |
-| `project.oskl` | Resolving, writing or verifying the lockfile, materialising `.oskel/deps`, and running the compiler. |
+| `project.oskl` | Resolving at the workspace root, writing or verifying the lockfile, materialising `.oskel/deps`, and running the compiler. |
 | `metadata.oskl` | The `metadata` JSON document. |
 | `files.oskl` | Recursive remove, `mkdir -p`, recursive copy and the `.oskl` file listing. |
 
 ## What is not here yet
 
-`bench`, and `[workspace]` with its `--package` member selection, are still
-C++-only; `docs/BACKLOG.md` §20 tracks the port.
+Every command is ported, `[workspace]` included. The remaining differences from
+the C++ reference are the ones `docs/BACKLOG.md` §20 lists: an unknown option is
+ignored instead of rejected, and the manifest warnings (`unknown key`, `authors`)
+are not printed.

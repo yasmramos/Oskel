@@ -3,7 +3,6 @@
 
 import std.fs;
 import std.fs.dir as dirs;
-import std.os.process as process;
 import std.path as path;
 import std.semver as semver;
 import std.toml;
@@ -15,6 +14,7 @@ import oskelp.metadata as metadata;
 import oskelp.registry as registry;
 import oskelp.resolve as resolve;
 import oskelp.project as project;
+import oskelp.workspace as workspace;
 
 const kFailure = 1;
 const kUsage = 64;
@@ -23,6 +23,10 @@ const kTestsFailed = 101;
 
 fn report(message: string): void {
   eprint("oskelp: error: ${message}");
+}
+
+fn warn(message: string): void {
+  eprint("oskelp: warning: ${message}");
 }
 
 fn _manifestTemplate(name: string): string {
@@ -97,90 +101,276 @@ fn commandInit(target: string, name: string, vcs: string): int {
   return 0;
 }
 
-fn _latestVersion(name: string): string {
-  let registry = process.env("OSKEL_REGISTRY");
-  if (registry == "") {
-    return "";
+// `add` and `remove` resolve the edited manifest before they write it, so a
+// dependency that would break the graph leaves the file untouched.
+fn _commitEdit(manifestPath: string, package: map, edited: string): map {
+  var deps = package.deps.clone();
+  var overrides = {};
+  overrides[package.name] = {
+    name: package.name,
+    version: package.version,
+    entry: package.entry,
+    dir: package.dir,
+    path: package.path,
+    deps: deps
+  };
+  let resolved = project.resolveEdited(manifestPath, overrides);
+  if (!resolved.ok) {
+    return resolved;
   }
-  let directory = path.join(manifest.absolute(registry), name);
-  var best = "";
-  if (dirs.isDir(directory)) {
-    for entry in dirs.listDir(directory) {
-      if (semver.isValid(entry) && !entry.contains("-") && (best == "" || semver.compare(entry, best) > 0)) {
-        best = entry;
-      }
-    }
+  fs.writeText(package.path, edited);
+  let committed = project.commit(resolved.workspace, resolved.resolution);
+  if (!committed.ok) {
+    return {ok: false, error: committed.error, exit: kIoError};
   }
-  return best;
+  return {ok: true, error: "", exit: 0};
 }
 
-fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string): int {
-  let loaded = manifest.load(manifestPath);
+// A requirement token list, the way the reference splits one: commas and
+// whitespace separate tokens, and a lone operator binds to the token after it.
+fn _requirementTokens(requirement: string): array {
+  let parts = requirement.replace(",", " ").split(" ");
+  var tokens = [];
+  var index = 0;
+  while (index < len(parts)) {
+    var token = parts[index].trim();
+    index = index + 1;
+    if (token == "") {
+      continue;
+    }
+    if (token == ">=" || token == "<=" || token == ">" || token == "<" || token == "=" || token == "^" || token == "~") {
+      while (index < len(parts) && parts[index].trim() == "") {
+        index = index + 1;
+      }
+      if (index >= len(parts)) {
+        return [];
+      }
+      token = token + parts[index].trim();
+      index = index + 1;
+    }
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+// True when every token is a supported form: a version, `^`, `~`, a comparator
+// or a wildcard. `||` unions are not supported.
+fn _validRequirement(requirement: string): bool {
+  if (requirement.contains("||")) {
+    return false;
+  }
+  let tokens = _requirementTokens(requirement);
+  if (len(tokens) == 0) {
+    return false;
+  }
+  for token in tokens {
+    var text = token;
+    var op = "";
+    for candidate in [">=", "<=", ">", "<", "=", "^", "~"] {
+      if (op == "" && text.startsWith(candidate)) {
+        op = candidate;
+        text = text[len(candidate):len(text)].trim();
+      }
+    }
+    if (text == "") {
+      return false;
+    }
+    if (op == "" && (text.startsWith(">") || text.startsWith("<") || text.startsWith("=") || text.startsWith("^") || text.startsWith("~"))) {
+      return false;
+    }
+    if (!semver.isValidPartial(text)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string, packageName: string): int {
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  let package = loaded.value;
-  let existed = package.deps.has(name);
-  var value = nil;
-  var shown = "";
-  if (pathOption != "") {
-    value = {path: pathOption};
-    shown = "path " + pathOption;
-  } else {
-    let requirement = version == "" ? "^" + _latestVersion(name) : version;
-    if (requirement == "^") {
-      report("no published version of '${name}' found; set $OSKEL_REGISTRY or pass --version");
+  let ws = loaded.value;
+  let selected = workspace.selectOneMember(ws, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let package = selected.value;
+
+  if (pathOption == "") {
+    if (name == "") {
+      report("a registry dependency needs a name: oskelp add <name> --version <requirement>");
+      return kUsage;
+    }
+    if (!registry.isIdentifier(name)) {
+      report("'${name}' is not a valid dependency name");
+      return kUsage;
+    }
+    if (name != package.name && ws.memberNames.contains(name)) {
+      report("package '${name}' is a workspace member; add it with --path <dir>");
       return kFailure;
     }
-    value = requirement;
-    shown = requirement;
+    if (registry.root() == "") {
+      report("a registry dependency needs OSKEL_REGISTRY to name the registry directory");
+      return kFailure;
+    }
+    var requirement = version;
+    if (requirement == "") {
+      let latest = registry.latest(name, false);
+      if (!latest.ok) {
+        report(latest.error);
+        return kFailure;
+      }
+      requirement = "^" + latest.value;
+    }
+    if (!_validRequirement(requirement)) {
+      report("version requirement '${requirement}' is not supported; use a version, ^, ~, a comparator or a wildcard");
+      return kUsage;
+    }
+    if (name == package.name) {
+      report("a package cannot depend on itself");
+      return kFailure;
+    }
+    var updating = false;
+    if (package.deps.has(name)) {
+      if (package.deps[name].kind != "registry") {
+        report("dependency '${name}' is already declared as a path dependency; remove it first");
+        return kFailure;
+      }
+      if (package.deps[name].req == requirement) {
+        print("dependency '${name}' is already present");
+        return 0;
+      }
+      updating = true;
+    }
+    package.deps[name] = {kind: "registry", req: requirement, path: "", raw: requirement};
+    let edited = toml.setValue(fs.readText(package.path), ["dependencies", name], requirement);
+    let committed = _commitEdit(manifestPath, package, edited);
+    if (!committed.ok) {
+      report(committed.error);
+      return committed.exit;
+    }
+    print("${updating ? "updated" : "added"} '${name}' (${requirement})");
+    return 0;
   }
-  fs.writeText(package.path, toml.setValue(fs.readText(package.path), ["dependencies", name], value));
-  let prepared = project.prepare(package.path, false);
-  if (!prepared.ok) {
-    report(prepared.error);
-    return prepared.exit;
+
+  if (name != "" && !registry.isIdentifier(name)) {
+    report("'${name}' is not a valid dependency name");
+    return kUsage;
   }
-  print("${existed ? "updated" : "added"} '${name}' (${shown})");
+  if (version != "" && !semver.isValid(version)) {
+    report("version '${version}' is not 'major.minor.patch'");
+    return kUsage;
+  }
+  let dependencyDir = path.isAbsolute(pathOption)
+    ? path.normalize(pathOption)
+    : path.normalize(path.join(dirs.currentDir(), pathOption));
+  if (workspace.samePath(package.dir, dependencyDir)) {
+    report("a package cannot depend on itself");
+    return kFailure;
+  }
+  if (!fs.exists(path.join(dependencyDir, "oskel.toml"))) {
+    report("'${pathOption}' has no oskel.toml");
+    return kFailure;
+  }
+  let dependencyManifest = manifest.load(path.join(dependencyDir, "oskel.toml"));
+  if (!dependencyManifest.ok) {
+    report("dependency: ${dependencyManifest.error}");
+    return kFailure;
+  }
+  let dependencyName = name == "" ? dependencyManifest.value.name : name;
+  if (dependencyManifest.value.name != dependencyName) {
+    report("the package at '${pathOption}' is named '${dependencyManifest.value.name}', not '${dependencyName}'");
+    return kFailure;
+  }
+  if (version != "" && dependencyManifest.value.version != version) {
+    report("dependency '${dependencyName}' is version '${dependencyManifest.value.version}', not '${version}'");
+    return kFailure;
+  }
+  let relative = path.relative(package.dir, dependencyDir);
+  var stored = relative;
+  if (relative == "" || path.isAbsolute(relative)) {
+    warn("dependency '${dependencyName}' is outside the project tree; storing its absolute path");
+    stored = dependencyDir;
+  }
+  var updating = false;
+  if (package.deps.has(dependencyName)) {
+    let existing = package.deps[dependencyName];
+    if (existing.kind == "registry") {
+      report("dependency '${dependencyName}' is already declared as a registry dependency; remove it first");
+      return kFailure;
+    }
+    if (!workspace.samePath(path.join(package.dir, existing.path), dependencyDir)) {
+      report("dependency '${dependencyName}' is already declared at '${existing.path}'; remove it first");
+      return kFailure;
+    }
+    if (existing.req == version) {
+      print("dependency '${dependencyName}' is already present");
+      return 0;
+    }
+    updating = true;
+  }
+  package.deps[dependencyName] = {kind: "path", req: version, path: stored, raw: stored};
+  var value = {path: stored};
+  if (version != "") {
+    value = {path: stored, version: version};
+  }
+  let edited = toml.setValue(fs.readText(package.path), ["dependencies", dependencyName], value);
+  let committed = _commitEdit(manifestPath, package, edited);
+  if (!committed.ok) {
+    report(committed.error);
+    return committed.exit;
+  }
+  print("${updating ? "updated" : "added"} '${dependencyName}' (path ${stored})");
   return 0;
 }
 
-fn commandRemove(name: string, manifestPath: string): int {
-  let loaded = manifest.load(manifestPath);
+fn commandRemove(name: string, manifestPath: string, packageName: string): int {
+  if (!registry.isIdentifier(name)) {
+    report("'${name}' is not a valid dependency name");
+    return kUsage;
+  }
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  let package = loaded.value;
+  let selected = workspace.selectOneMember(loaded.value, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let package = selected.value;
+  if (!package.deps.has(name)) {
+    report("dependency '${name}' is not declared");
+    return kFailure;
+  }
   let edited = toml.removeKey(fs.readText(package.path), ["dependencies", name]);
   if (!edited.ok) {
     report(edited.error);
     return kFailure;
   }
-  fs.writeText(package.path, edited.text);
-  let prepared = project.prepare(package.path, false);
-  if (!prepared.ok) {
-    report(prepared.error);
-    return prepared.exit;
+  package.deps.delete(name);
+  let committed = _commitEdit(manifestPath, package, edited.text);
+  if (!committed.ok) {
+    report(committed.error);
+    return committed.exit;
   }
   print("removed '${name}'");
   return 0;
 }
 
-fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool): int {
-  let prepared = project.prepare(manifestPath, locked);
-  if (!prepared.ok) {
-    report(prepared.error);
-    return prepared.exit;
-  }
-  let package = prepared.project;
+// Builds one member into the workspace's `target/`, or the package's own
+// `target/` when it stands alone.
+fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: string): int {
   let tool = project.compiler();
   if (!tool.ok) {
     report(tool.error);
     return kFailure;
   }
-  let binary = project.targetBinary(package.dir, package.name, target);
+  let binary = project.targetBinary(ws.rootDir, package.name, target);
   files.makeDirs(path.dirname(binary));
   var arguments = tool.prefix.slice();
   arguments.push(package.entry);
@@ -194,29 +384,54 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
     arguments.push("--mode");
     arguments.push(mode);
   }
-  let code = project.run(tool.program, arguments, project.environment(package, prepared.depsDir), package.dir);
+  let code = project.run(tool.program, arguments, project.environment(package, depsDir), package.dir);
   if (code != 0) {
     report("the compiler exited with status ${code}");
     return code;
   }
-  print("built target/${path.basename(binary)}");
+  print("built ${path.relative(ws.rootDir, binary)}");
   return 0;
 }
 
-fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array): int {
+fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
   }
-  let package = prepared.project;
+  let selected = workspace.selectMembers(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  for package in selected.value {
+    let code = _buildMember(prepared.workspace, package, target, mode, prepared.depsDir);
+    if (code != 0) {
+      return code;
+    }
+  }
+  return 0;
+}
+
+fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let selected = workspace.selectOneMember(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let package = selected.value;
   let environment = project.environment(package, prepared.depsDir);
   if (nativeMode) {
-    let built = commandBuild(manifestPath, target, mode, locked);
+    let built = _buildMember(prepared.workspace, package, target, mode, prepared.depsDir);
     if (built != 0) {
       return built;
     }
-    let binary = project.targetBinary(package.dir, package.name, target);
+    let binary = project.targetBinary(prepared.workspace.rootDir, package.name, target);
     return project.run(binary, extra, environment, package.dir);
   }
   let engine = project.findTool("oskel");
@@ -231,28 +446,44 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
   return project.run(engine, arguments, environment, package.dir);
 }
 
-fn commandCheck(manifestPath: string, locked: bool): int {
+fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
   }
-  let package = prepared.project;
+  let selected = workspace.selectMembers(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
   let engine = project.findTool("oskel");
   if (engine == "") {
     report("cannot find 'oskel'; set $OSKEL");
     return kFailure;
   }
-  let code = project.run(engine, ["-c", package.entry], project.environment(package, prepared.depsDir), package.dir);
-  if (code != 0) {
-    return code;
+  for package in selected.value {
+    let code = project.run(engine, ["-c", package.entry], project.environment(package, prepared.depsDir), package.dir);
+    if (code != 0) {
+      return code;
+    }
+    if (prepared.workspace.isWorkspace) {
+      print("checked ${package.name}: ${package.entry}");
+    } else {
+      print("checked ${package.entry}");
+    }
   }
-  print("checked ${package.entry}");
   return 0;
 }
 
-fn _binaryName(file: string): string {
-  return path.basename(file).replace(".", "_");
+// The reference derives a binary name from the file's path under the source
+// directory, so `sub/arrays.oskl` and `arrays.oskl` cannot collide.
+fn _binaryName(directory: string, file: string): string {
+  var out = "";
+  for c in path.relative(directory, file) {
+    out = out + ((c == "/" || c == "\\" || c == ".") ? "_" : c);
+  }
+  return out;
 }
 
 fn _readNames(listing: string): array {
@@ -268,18 +499,33 @@ fn _readNames(listing: string): array {
   return names;
 }
 
-fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool): int {
+// The member's `target/` subdirectory: one directory per member in a
+// workspace, the package's own otherwise.
+fn _targetDir(ws: map, package: map, kind: string): string {
+  if (ws.isWorkspace) {
+    return path.join(ws.rootDir, "target/" + kind + "/" + package.name);
+  }
+  return path.join(package.dir, "target/" + kind);
+}
+
+// The name a test or bench is reported under: its path under `tests/` or
+// `benches/`, prefixed with the member in a workspace.
+fn _display(ws: map, package: map, file: string): string {
+  let relative = path.relative(package.dir, file);
+  return ws.isWorkspace ? package.name + "/" + relative : relative;
+}
+
+fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
   }
-  let package = prepared.project;
-  let environment = project.environment(package, prepared.depsDir);
-  let sources = files.sourceFiles(path.join(package.dir, "tests"));
-  if (len(sources) == 0) {
-    print("no tests found under tests");
-    return 0;
+  let ws = prepared.workspace;
+  let selected = workspace.selectMembers(ws, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
   }
   let engine = project.findTool("oskel");
   var lister = project.findTool("oskelc");
@@ -290,14 +536,28 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
     report("cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL");
     return kFailure;
   }
-  let binaryDir = path.join(package.dir, "target/tests");
-  files.makeDirs(binaryDir);
   var passed = 0;
   var failed = 0;
   var filtered = 0;
+  var anyTests = false;
+  for package in selected.value {
+  let environment = project.environment(package, prepared.depsDir);
+  let testsDir = path.join(package.dir, "tests");
+  let sources = files.sourceFiles(testsDir);
+  if (len(sources) == 0) {
+    if (!ws.isWorkspace) {
+      print("no tests found under ${path.relative(package.dir, testsDir)}");
+      return 0;
+    }
+    print("no tests found under ${package.name}/tests");
+    continue;
+  }
+  anyTests = true;
+  let binaryDir = _targetDir(ws, package, "tests");
+  files.makeDirs(binaryDir);
   for file in sources {
-    let display = path.relative(package.dir, file);
-    let base = _binaryName(file);
+    let display = _display(ws, package, file);
+    let base = _binaryName(testsDir, file);
     let listing = path.join(binaryDir, base + ".tests");
     let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
     if (discovery != 0) {
@@ -346,6 +606,10 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
       }
     }
   }
+  }
+  if (!anyTests) {
+    return 0;
+  }
   print("");
   let verdict = failed == 0 ? "ok" : "FAILED";
   var summary = "test result: ${verdict}. ${passed} passed; ${failed} failed";
@@ -356,10 +620,10 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
   return failed == 0 ? 0 : kTestsFailed;
 }
 
-fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
-  if (!nativeMode) {
-    return project.run(engine, [source], environment, cwd);
-  }
+// Compiles `source` to `binary` with the project's compiler and answers its
+// exit code. `bench` needs the two halves apart, because it runs one image
+// several times.
+fn _compile(source: string, binary: string, target: string, mode: string, environment: map, cwd: string): int {
   let tool = project.compiler();
   if (!tool.ok) {
     report(tool.error);
@@ -377,11 +641,134 @@ fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mod
     arguments.push("--mode");
     arguments.push(mode);
   }
-  let code = project.run(tool.program, arguments, environment, cwd);
+  return project.run(tool.program, arguments, environment, cwd);
+}
+
+fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
+  if (!nativeMode) {
+    return project.run(engine, [source], environment, cwd);
+  }
+  let code = _compile(source, binary, target, mode, environment, cwd);
   if (code != 0) {
     return code;
   }
   return project.run(binary, [], environment, cwd);
+}
+
+// A millisecond count with two decimals, the shape the reference prints with
+// `std::fixed << std::setprecision(2)`.
+fn _millis(value: double): string {
+  let scaled = int(value * 100.0 + 0.5);
+  let whole = scaled / 100;
+  let fraction = scaled % 100;
+  var digits = str(fraction);
+  if (fraction < 10) {
+    digits = "0" + digits;
+  }
+  return "${whole}.${digits}";
+}
+
+// `oskelp bench`: runs every `.oskl` file under `benches/` and reports the best
+// wall-clock time of `iterations` runs. A benchmark is a whole program, so the
+// time includes interpreter or binary startup, exactly as in the reference.
+fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let ws = prepared.workspace;
+  let selected = workspace.selectMembers(ws, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let engine = project.findTool("oskel");
+  if (!nativeMode && engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  let runs = iterations < 1 ? 1 : iterations;
+  var passed = 0;
+  var failed = 0;
+  var filtered = 0;
+  var anyBench = false;
+  for package in selected.value {
+    let environment = project.environment(package, prepared.depsDir);
+    let benchDir = path.join(package.dir, "benches");
+    let sources = files.sourceFiles(benchDir);
+    if (len(sources) == 0) {
+      if (!ws.isWorkspace) {
+        print("no benchmarks found under ${path.relative(package.dir, benchDir)}");
+        return 0;
+      }
+      print("no benchmarks found under ${package.name}/benches");
+      continue;
+    }
+    anyBench = true;
+    let binaryDir = _targetDir(ws, package, "benches");
+    files.makeDirs(binaryDir);
+    for file in sources {
+      let display = _display(ws, package, file);
+      if (filter != "" && !display.contains(filter)) {
+        filtered = filtered + 1;
+        continue;
+      }
+      let binary = path.join(binaryDir, _binaryName(benchDir, file) + project.executableSuffix());
+      if (nativeMode) {
+        let compile = _compile(file, binary, target, mode, environment, package.dir);
+        if (compile != 0) {
+          print("bench ${display} ... FAILED (compile exit ${compile})");
+          failed = failed + 1;
+          continue;
+        }
+      }
+      var code = 0;
+      var best = 0.0;
+      var first = true;
+      var index = 0;
+      while (index < runs) {
+        let start = clock();
+        if (nativeMode) {
+          code = project.run(binary, [], environment, package.dir);
+        } else {
+          code = project.run(engine, [file], environment, package.dir);
+        }
+        let elapsed = (clock() - start) * 1000.0;
+        if (code != 0) {
+          break;
+        }
+        if (first || elapsed < best) {
+          best = elapsed;
+          first = false;
+        }
+        index = index + 1;
+      }
+      if (code != 0) {
+        print("bench ${display} ... FAILED (exit ${code})");
+        failed = failed + 1;
+        continue;
+      }
+      var line = "bench ${display} ... ok (${_millis(best)} ms";
+      if (runs > 1) {
+        line = line + ", best of ${runs}";
+      }
+      print(line + ")");
+      passed = passed + 1;
+    }
+  }
+  if (!anyBench) {
+    return 0;
+  }
+  print("");
+  let verdict = failed == 0 ? "ok" : "FAILED";
+  let noun = passed == 1 ? "benchmark" : "benchmarks";
+  var summary = "bench result: ${verdict}. ${passed} ${noun}; ${failed} failed";
+  if (filtered > 0) {
+    summary = summary + "; ${filtered} filtered out";
+  }
+  print(summary);
+  return failed == 0 ? 0 : kTestsFailed;
 }
 
 fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: bool, visiting: array): void {
@@ -416,45 +803,57 @@ fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: b
   }
 }
 
-fn commandTree(manifestPath: string): int {
-  let prepared = project.prepare(manifestPath, false);
+fn commandTree(manifestPath: string, packageName: string): int {
+  let prepared = project.resolveOnly(manifestPath);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
   }
-  var visiting = [prepared.project.name];
-  _printNode(prepared.project, prepared.resolution, "", true, true, visiting);
+  let selected = workspace.selectMembers(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  if (len(selected.value) > 1) {
+    print("workspace ${prepared.workspace.rootDir}");
+  }
+  for package in selected.value {
+    var visiting = [package.name];
+    _printNode(package, prepared.resolution, "", true, true, visiting);
+  }
   return 0;
 }
 
 fn commandClean(manifestPath: string): int {
-  let loaded = manifest.load(manifestPath);
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  files.removeTree(path.join(loaded.value.dir, "target"));
-  files.removeTree(path.join(loaded.value.dir, ".oskel"));
+  files.removeTree(path.join(loaded.value.rootDir, "target"));
+  files.removeTree(path.join(loaded.value.rootDir, ".oskel"));
   print("removed target/ and .oskel/");
   return 0;
 }
 
 fn commandPublish(manifestPath: string, packageName: string, registryPath: string): int {
-  let loaded = manifest.load(manifestPath);
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  if (packageName != "" && packageName != loaded.value.name) {
-    report("the workspace has no member named '${packageName}'");
+  let selected = workspace.selectOneMember(loaded.value, packageName);
+  if (!selected.ok) {
+    report(selected.error);
     return kFailure;
   }
-  let published = registry.publish(loaded.value, registryPath);
+  let package = selected.value;
+  let published = registry.publish(package, registryPath);
   if (!published.ok) {
     report(published.error);
     return published.exit;
   }
-  print("published ${loaded.value.name} ${loaded.value.version} to ${published.target}");
+  print("published ${package.name} ${package.version} to ${published.target}");
   return 0;
 }
 
@@ -468,6 +867,8 @@ fn commandYank(name: string, version: string, registryPath: string, undo: bool):
   return 0;
 }
 
+// `update` covers the whole workspace: a name is declared when any member
+// declares it, and a path requirement in any member rules out `--precise`.
 fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   if (name != "" && !registry.isIdentifier(name)) {
     report("'${name}' is not a valid dependency name");
@@ -481,13 +882,13 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
     report("version '${precise}' is not a semantic version");
     return kUsage;
   }
-  let loaded = manifest.load(manifestPath);
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  let package = loaded.value;
-  let previous = lockfile.read(path.join(package.dir, "oskel.lock"));
+  let ws = loaded.value;
+  let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
     return kIoError;
@@ -495,9 +896,14 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   var pins = previous.value.clone();
   var declared = false;
   var pathDependency = false;
-  if (package.deps.has(name)) {
+  for member in ws.members {
+    if (!member.deps.has(name)) {
+      continue;
+    }
     declared = true;
-    pathDependency = package.deps[name].kind != "registry";
+    if (member.deps[name].kind != "registry") {
+      pathDependency = true;
+    }
   }
   var forced = {};
   if (name != "") {
@@ -521,7 +927,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   } else {
     pins = {};
   }
-  let resolution = resolve.resolveGraph(package, pins, forced);
+  let resolution = resolve.resolveGraph(ws.root, pins, forced, ws.memberNames, {});
   if (!resolution.ok) {
     report(resolution.error);
     return kFailure;
@@ -533,8 +939,8 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
       return kFailure;
     }
   }
-  fs.writeText(path.join(package.dir, "oskel.lock"), lockfile.render(resolution.value));
-  let materialized = project.materialize(package, resolution.value);
+  fs.writeText(path.join(ws.rootDir, "oskel.lock"), lockfile.render(resolution.value));
+  let materialized = project.materialize(ws, resolution.value);
   if (!materialized.ok) {
     report(materialized.error);
     return kIoError;
@@ -565,22 +971,50 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   return 0;
 }
 
+// The requirements several members place on one package, deduplicated and
+// joined with ", ", which is what `outdated` prints for a direct dependency.
+fn _joinRequirements(requirements: array): string {
+  var seen = [];
+  var out = "";
+  for requirement in requirements {
+    if (seen.contains(requirement)) {
+      continue;
+    }
+    seen.push(requirement);
+    out = out == "" ? requirement : out + ", " + requirement;
+  }
+  return out;
+}
+
 fn commandOutdated(manifestPath: string): int {
-  let loaded = manifest.load(manifestPath);
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
     return kIoError;
   }
-  let package = loaded.value;
-  let previous = lockfile.read(path.join(package.dir, "oskel.lock"));
+  let ws = loaded.value;
+  let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
     return kIoError;
   }
-  let resolution = resolve.resolveGraph(package, previous.value, {});
+  let resolution = resolve.resolveGraph(ws.root, previous.value, {}, ws.memberNames, {});
   if (!resolution.ok) {
     report(resolution.error);
     return kFailure;
+  }
+  var directRequirements = {};
+  for member in ws.members {
+    for dependency in manifest.dependencyNames(member) {
+      let record = member.deps[dependency];
+      if (record.kind != "registry") {
+        continue;
+      }
+      if (!directRequirements.has(dependency)) {
+        directRequirements[dependency] = [];
+      }
+      directRequirements[dependency].push(record.req);
+    }
   }
   var any = false;
   for name in resolution.value.order {
@@ -594,8 +1028,8 @@ fn commandOutdated(manifestPath: string): int {
       report(latest.error);
       return kFailure;
     }
-    let direct = package.deps.has(name) && package.deps[name].kind == "registry";
-    let requirement = direct ? package.deps[name].req : "";
+    let direct = directRequirements.has(name);
+    let requirement = direct ? _joinRequirements(directRequirements[name]) : "";
     if (currentYanked) {
       any = true;
       var line = "${name} ${resolved.version} (yanked";
@@ -646,42 +1080,67 @@ fn commandOutdated(manifestPath: string): int {
   return 0;
 }
 
+// The closure `--package` prints: the member and everything it reaches.
+fn _include(name: string, packages: map, included: map): void {
+  if (included.has(name)) {
+    return;
+  }
+  included[name] = true;
+  if (!packages.has(name)) {
+    return;
+  }
+  for dependency in manifest.dependencyNames(packages[name]) {
+    _include(dependency, packages, included);
+  }
+}
+
 fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDeps: bool, formatVersion: int): int {
-  var root = nil;
+  var ws = nil;
   var graph = {packages: {}, order: []};
   if (noDeps) {
-    let loaded = manifest.load(manifestPath);
+    let loaded = workspace.load(manifestPath);
     if (!loaded.ok) {
       report(loaded.error);
       return kIoError;
     }
-    root = loaded.value;
+    ws = loaded.value;
   } else {
     let prepared = project.prepare(manifestPath, locked);
     if (!prepared.ok) {
       report(prepared.error);
       return prepared.exit;
     }
-    root = prepared.project;
+    ws = prepared.workspace;
     graph = prepared.resolution;
   }
-  if (packageName != "" && packageName != root.name) {
-    report("the workspace has no member named '${packageName}'");
-    return kFailure;
+  var selectedNames = [];
+  if (packageName != "") {
+    if (len(workspace.findMember(ws, packageName)) == 0) {
+      report("the workspace has no member named '${packageName}'");
+      return kFailure;
+    }
+    selectedNames.push(packageName);
+  } else {
+    for member in ws.members {
+      selectedNames.push(member.name);
+    }
   }
-  var packages = [{
-    name: root.name,
-    version: root.version,
-    path: root.path,
-    source: "",
-    dir: root.dir,
-    entry: root.entry,
-    deps: root.deps
-  }];
+  var packages = {};
+  for member in ws.members {
+    packages[member.name] = {
+      name: member.name,
+      version: member.version,
+      path: member.path,
+      source: "",
+      dir: member.dir,
+      entry: member.entry,
+      deps: member.deps
+    };
+  }
   if (!noDeps) {
     for name in graph.order {
       let resolved = graph.packages[name];
-      if (resolved.source == "") {
+      if (resolved.source == "" || packages.has(name)) {
         continue;
       }
       let loaded = manifest.load(resolved.path);
@@ -689,7 +1148,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
         report(loaded.error);
         return kIoError;
       }
-      packages.push({
+      packages[name] = {
         name: loaded.value.name,
         version: loaded.value.version,
         path: loaded.value.path,
@@ -697,10 +1156,29 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
         dir: loaded.value.dir,
         entry: loaded.value.entry,
         deps: loaded.value.deps
-      });
+      };
     }
   }
-  packages = packages.sorted((a: any, b: any) => a.name < b.name);
-  write(metadata.document(root, packages, graph, formatVersion, noDeps));
+  var included = {};
+  if (noDeps) {
+    for name in selectedNames {
+      included[name] = true;
+    }
+  } else {
+    for name in selectedNames {
+      _include(name, packages, included);
+    }
+  }
+  var root = "";
+  if (packageName != "") {
+    root = packageName;
+  } else {
+    for member in ws.members {
+      if (workspace.samePath(member.path, ws.manifestPath)) {
+        root = member.name;
+      }
+    }
+  }
+  write(metadata.document(ws, packages, included, root, graph, formatVersion, noDeps));
   return 0;
 }

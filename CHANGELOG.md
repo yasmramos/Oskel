@@ -11,6 +11,70 @@ may change between minor versions.
 
 ### Added
 
+- **`std.stats`.** Descriptive statistics over arrays of numbers, in pure Oskel
+  over the portable primitive surface (so the VM, `oskel build` and WebAssembly
+  produce identical numbers). Centre: `mean`, `median`, `mode`/`modes` (the
+  latter two compare structurally and keep first-seen order). Spread:
+  population `variance`/`stddev` and sample `varianceSample`/`stddevSample`,
+  `span` (the range, renamed because `range` is a language builtin) and `iqr`.
+  Position: `quantile`/`percentile` with linear interpolation between the
+  closest ranks (NumPy's default, Excel's `PERCENTILE.INC`), plus `quartiles`.
+  Distribution: `frequency` and `histogram`. Two samples: `covariance` and
+  Pearson `correlation`. Every numeric entry point validates its input and
+  raises a runtime error naming the function rather than failing inside an
+  operator, and the sorting entry points never reorder the caller's array.
+  `tests/95_std_stats.oskl` is the VM fixture (including the error messages
+  through `pcall`); `tests/native_build_stats.oskl` pins the native build and
+  the WebAssembly module.
+
+- **`oskelp bench` in the Oskel implementation.** The Oskel `oskelp`
+  (`tools/oskelp`) now runs the programs under `benches/`, reporting the best
+  wall-clock time of `--iterations` runs (default `1`), with the same filter,
+  `--native` and `--iterations` surface as the C++ reference. A benchmark is a
+  whole file, so the reported time includes interpreter or binary startup; a
+  benchmark that exits non-zero is `FAILED (exit <code>)` and the command exits
+  `101`; a missing `benches/` prints `no benchmarks found under benches` and
+  succeeds. The time comes from `clock()`, which is monotonic in both engines,
+  so the tool times the child identically under the VM and as a native binary.
+  `oskelp.oskl_parity` gains five `bench` steps and normalises the timing line,
+  which is the only non-deterministic part of the record.
+
+- **`[workspace]` in the Oskel `oskelp`.** The Oskel implementation
+  (`tools/oskelp`) now loads a root `oskel.toml` that declares
+  `[workspace] members = [...]`, so the whole CLI is ported and the two binaries
+  are interchangeable for every command (BACKLOG §20 #17). The root owns one
+  `oskel.lock`, one `.oskel/deps` and one `target/`; a member keeps its own
+  manifest and `src/<member>/`. `build`, `check`, `test` and `bench` cover every
+  member at a virtual root, the member the command was invoked from, or the one
+  `--package`/`-p` names; `run`, `add`, `remove` and `publish` need exactly one
+  member and refuse an ambiguous root instead of picking one; `update` and
+  `outdated` always work on the whole graph; `metadata` lists every member and
+  narrows to the dependency closure under `--package`; `tree` prints a
+  `workspace <dir>` header; `clean` removes the root `target/` and `.oskel/`.
+  A member cannot itself be a workspace, a registry requirement that names a
+  member is rejected, and the members stay out of `oskel.lock` while still being
+  materialised for the compiler. `add`/`remove` now resolve the edited manifest
+  before writing it (so a rejected edit leaves the file untouched) and validate
+  `--path` and the requirement the way the reference does, and `-p` is accepted
+  as the short form of `--package`; the usage text is byte-identical.
+  `tools/oskelp/tests/workspace.oskl` pins the loader and the selection, and
+  `oskelp.oskl_parity` replays a two-member workspace, its error paths, `-p` and
+  `--help`.
+
+- **`std.rand`: randomness and sampling.** A pure-Oskel layer over the
+  `random()`/`seed()` generator: `uniform(low, high)` (half-open `[low, high)`)
+  and `chance(p)` for single draws; `pick`/`pickOr`, `shuffle` (a Fisher-Yates
+  **copy**, never mutating the input), `sample` without replacement and
+  `sampleWithReplacement` for arrays; `weighted` for proportional choice; and
+  the `normal` (Box-Muller) and `exponential` distributions. The module is named
+  `rand`, not `random`, so a qualified import does not shadow the `random()`
+  builtin. Everything draws from the same stream, so a `seed(n)` call makes a
+  program reproducible across the VM, `oskel build` and WebAssembly; only
+  `normal` and `exponential` depend on `libm` (`sqrt`/`log`/`cos`). Each entry
+  point that can refuse names itself in the message (`rand.pick: the array is
+  empty`). `tests/96_std_rand.oskl` is the VM fixture and
+  `tests/native_build_rand.oskl` pins the three engines.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and
