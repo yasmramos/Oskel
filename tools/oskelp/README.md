@@ -33,7 +33,7 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 |--------|----------|
 | `main.oskl` | The entry point: the dispatch and the usage text. |
 | `arguments.oskl` | The option parser (`--name value`, `--name=value`, flags, positionals, `--`). |
-| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `tree`, `clean`. |
+| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `bench`, `publish`, `yank`, `update`, `outdated`, `metadata`, `tree`, `clean`. |
 | `manifest.oskl` | `oskel.toml` loading and validation, including the upward search. |
 | `lockfile.oskl` | `oskel.lock` rendering and the pins read back from it. |
 | `registry.oskl` | `$OSKEL_REGISTRY`: version listing, yanked markers, publishing and yanking. |
@@ -44,5 +44,5 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 
 ## What is not here yet
 
-`bench`, and `[workspace]` with its `--package` member selection, are still
-C++-only; `docs/BACKLOG.md` §20 tracks the port.
+`[workspace]` with its `--package` member selection is still C++-only;
+`docs/BACKLOG.md` §20 tracks the port.

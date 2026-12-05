@@ -3,9 +3,7 @@
 // `tools/oskelp.cpp` is the reference implementation; this program drives the
 // same files (`oskel.toml`, `oskel.lock`, `.oskel/deps`, `target/`) and prints
 // the same lines, so the two binaries are interchangeable for the commands
-// below. `publish`, `yank`, `update`, `outdated`, `bench`, `metadata`,
-// `--locked`, `--package` and `[workspace]` are still C++-only
-// (docs/BACKLOG.md §6).
+// below. `--package` and `[workspace]` are still C++-only (docs/BACKLOG.md §6).
 
 import oskelp.arguments as cli;
 import oskelp.commands as commands;
@@ -31,6 +29,8 @@ fn usage(): void {
   print("  oskelp check [--locked] [--manifest-path <file>]");
   print("  oskelp test [<filter>] [--native] [--target <name>] [--mode <name>]");
   print("              [--locked] [--manifest-path <file>]");
+  print("  oskelp bench [<filter>] [--native] [--target <name>] [--mode <name>]");
+  print("               [--iterations <n>] [--locked] [--manifest-path <file>]");
   print("  oskelp publish [--registry <dir>] [--package <name>]");
   print("                 [--manifest-path <file>]");
   print("  oskelp yank <name> --version <version> [--undo] [--registry <dir>]");
@@ -51,6 +51,27 @@ fn usage(): void {
   print("OSKEL_REGISTRY; without either it uses the latest published release and");
   print("writes a caret requirement. `oskelp build` compiles the entry point to a");
   print("native binary; `oskelp run` runs it on the VM unless --native is given.");
+  print("`oskelp bench` runs the programs under benches/ and reports their best");
+  print("wall-clock time; --iterations repeats each one before the best is kept.");
+}
+
+// `--iterations` takes a positive decimal integer, the shape the reference's
+// `parsePositiveInt` accepts.
+fn _positiveInt(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var value = 0;
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+    value = value * 10 + (ord(c) - 48);
+    if (value > 2147483647) {
+      return false;
+    }
+  }
+  return value >= 1;
 }
 
 fn _manifestPath(parsed: map): string {
@@ -121,6 +142,21 @@ if (command == "new") {
   code = commands.commandTest(_manifestPath(parsed), cli.positional(parsed, 0),
                               parsed.flags.has("native"), cli.value(parsed, "target"),
                               cli.value(parsed, "mode"), parsed.flags.has("locked"));
+} else if (command == "bench") {
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package", "iterations"]);
+  var iterations = 1;
+  let given = cli.value(parsed, "iterations");
+  if (given != "") {
+    if (!_positiveInt(given)) {
+      eprint("oskelp bench: --iterations expects a positive integer");
+      exit(64);
+    }
+    iterations = int(given);
+  }
+  code = commands.commandBench(_manifestPath(parsed), cli.positional(parsed, 0),
+                               parsed.flags.has("native"), cli.value(parsed, "target"),
+                               cli.value(parsed, "mode"), parsed.flags.has("locked"),
+                               iterations);
 } else if (command == "publish") {
   let parsed = cli.parse(arguments, ["registry", "package", "manifest-path"]);
   code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),

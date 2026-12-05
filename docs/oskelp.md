@@ -682,9 +682,8 @@ Two details are visible in the source and worth knowing:
 - A native binary cannot read its own `argv[0]`, so the tool does not probe
   for a sibling `oskel`/`oskelc`: `$OSKEL`/`$OSKELC` win, then `PATH`.
 
-The commands the Oskel implementation does not cover yet (`bench`, and
-`[workspace]` with its `--package` member selection) are listed in
-`docs/BACKLOG.md` §20.
+The one area the Oskel implementation does not cover yet is `[workspace]` with
+its `--package` member selection; `docs/BACKLOG.md` §20 tracks the port.
 
 ## Environment variables
 

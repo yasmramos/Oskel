@@ -251,8 +251,14 @@ fn commandCheck(manifestPath: string, locked: bool): int {
   return 0;
 }
 
-fn _binaryName(file: string): string {
-  return path.basename(file).replace(".", "_");
+// The reference derives a binary name from the file's path under the source
+// directory, so `sub/arrays.oskl` and `arrays.oskl` cannot collide.
+fn _binaryName(directory: string, file: string): string {
+  var out = "";
+  for c in path.relative(directory, file) {
+    out = out + ((c == "/" || c == "\\" || c == ".") ? "_" : c);
+  }
+  return out;
 }
 
 fn _readNames(listing: string): array {
@@ -297,7 +303,7 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
   var filtered = 0;
   for file in sources {
     let display = path.relative(package.dir, file);
-    let base = _binaryName(file);
+    let base = _binaryName(path.join(package.dir, "tests"), file);
     let listing = path.join(binaryDir, base + ".tests");
     let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
     if (discovery != 0) {
@@ -356,10 +362,10 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
   return failed == 0 ? 0 : kTestsFailed;
 }
 
-fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
-  if (!nativeMode) {
-    return project.run(engine, [source], environment, cwd);
-  }
+// Compiles `source` to `binary` with the project's compiler and answers its
+// exit code. `bench` needs the two halves apart, because it runs one image
+// several times.
+fn _compile(source: string, binary: string, target: string, mode: string, environment: map, cwd: string): int {
   let tool = project.compiler();
   if (!tool.ok) {
     report(tool.error);
@@ -377,11 +383,118 @@ fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mod
     arguments.push("--mode");
     arguments.push(mode);
   }
-  let code = project.run(tool.program, arguments, environment, cwd);
+  return project.run(tool.program, arguments, environment, cwd);
+}
+
+fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
+  if (!nativeMode) {
+    return project.run(engine, [source], environment, cwd);
+  }
+  let code = _compile(source, binary, target, mode, environment, cwd);
   if (code != 0) {
     return code;
   }
   return project.run(binary, [], environment, cwd);
+}
+
+// A millisecond count with two decimals, the shape the reference prints with
+// `std::fixed << std::setprecision(2)`.
+fn _millis(value: double): string {
+  let scaled = int(value * 100.0 + 0.5);
+  let whole = scaled / 100;
+  let fraction = scaled % 100;
+  var digits = str(fraction);
+  if (fraction < 10) {
+    digits = "0" + digits;
+  }
+  return "${whole}.${digits}";
+}
+
+// `oskelp bench`: runs every `.oskl` file under `benches/` and reports the best
+// wall-clock time of `iterations` runs. A benchmark is a whole program, so the
+// time includes interpreter or binary startup, exactly as in the reference.
+fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let environment = project.environment(package, prepared.depsDir);
+  let benchDir = path.join(package.dir, "benches");
+  let sources = files.sourceFiles(benchDir);
+  if (len(sources) == 0) {
+    print("no benchmarks found under ${path.relative(package.dir, benchDir)}");
+    return 0;
+  }
+  let engine = project.findTool("oskel");
+  if (!nativeMode && engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  let binaryDir = path.join(package.dir, "target/benches");
+  files.makeDirs(binaryDir);
+  let runs = iterations < 1 ? 1 : iterations;
+  var passed = 0;
+  var failed = 0;
+  var filtered = 0;
+  for file in sources {
+    let display = path.relative(package.dir, file);
+    if (filter != "" && !display.contains(filter)) {
+      filtered = filtered + 1;
+      continue;
+    }
+    let binary = path.join(binaryDir, _binaryName(benchDir, file) + project.executableSuffix());
+    if (nativeMode) {
+      let compile = _compile(file, binary, target, mode, environment, package.dir);
+      if (compile != 0) {
+        print("bench ${display} ... FAILED (compile exit ${compile})");
+        failed = failed + 1;
+        continue;
+      }
+    }
+    var code = 0;
+    var best = 0.0;
+    var first = true;
+    var index = 0;
+    while (index < runs) {
+      let start = clock();
+      if (nativeMode) {
+        code = project.run(binary, [], environment, package.dir);
+      } else {
+        code = project.run(engine, [file], environment, package.dir);
+      }
+      let elapsed = (clock() - start) * 1000.0;
+      if (code != 0) {
+        break;
+      }
+      if (first || elapsed < best) {
+        best = elapsed;
+        first = false;
+      }
+      index = index + 1;
+    }
+    if (code != 0) {
+      print("bench ${display} ... FAILED (exit ${code})");
+      failed = failed + 1;
+      continue;
+    }
+    var line = "bench ${display} ... ok (${_millis(best)} ms";
+    if (runs > 1) {
+      line = line + ", best of ${runs}";
+    }
+    print(line + ")");
+    passed = passed + 1;
+  }
+  print("");
+  let verdict = failed == 0 ? "ok" : "FAILED";
+  let noun = passed == 1 ? "benchmark" : "benchmarks";
+  var summary = "bench result: ${verdict}. ${passed} ${noun}; ${failed} failed";
+  if (filtered > 0) {
+    summary = summary + "; ${filtered} filtered out";
+  }
+  print(summary);
+  return failed == 0 ? 0 : kTestsFailed;
 }
 
 fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: bool, visiting: array): void {

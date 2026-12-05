@@ -73,6 +73,11 @@ macro(step label directory)
   string(REPLACE "\\" "/" error "${error}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  # A benchmark reports a wall-clock time, and the two binaries cannot agree on
+  # the number: the record keeps only the shape of it. Two decimals are part of
+  # the shape, so a formatting change still fails the comparison.
+  string(REGEX REPLACE "[(][0-9]+[.][0-9][0-9] ms" "(<time> ms" output "${output}")
+  string(REGEX REPLACE "[(][0-9]+[.][0-9][0-9] ms" "(<time> ms" error "${error}")
   string(APPEND record "== ${label}\n${output}${error}rc=${status}\n")
 endmacro()
 
@@ -109,6 +114,24 @@ function(replay root out)
   step("run" "${root}/app" ${command} run)
   step("check" "${root}/app" ${command} check)
   step("test" "${root}/app" ${command} test)
+
+  # A benchmark is a whole program and the timed line is the only
+  # non-deterministic part, so the fixtures print nothing of their own.
+  file(MAKE_DIRECTORY "${root}/app/benches/sub")
+  file(WRITE "${root}/app/benches/arrays.oskl"
+       "var total = 0;\nvar index = 0;\nwhile (index < 200) {\n  total = total + index;\n  index = index + 1;\n}\n")
+  file(WRITE "${root}/app/benches/sub/loop.oskl"
+       "var index = 0;\nwhile (index < 20) {\n  index = index + 1;\n}\n")
+  step("bench" "${root}/app" ${command} bench)
+  step("bench filter" "${root}/app" ${command} bench arrays)
+  step("bench iterations" "${root}/app" ${command} bench --iterations 2)
+  if(AOT_RUNNABLE)
+    # `--native` compiles each benchmark with `oskelc` and times the binary.
+    step("bench native" "${root}/app" ${command} bench --native arrays)
+  endif()
+  step("bench missing" "${root}/app" ${command} bench nothere)
+  step("bench bad iterations" "${root}/app" ${command} bench --iterations 0)
+
   step("remove" "${root}/app" ${command} remove util)
   step("tree after remove" "${root}/app" ${command} tree)
   step("clean" "${root}/app" ${command} clean)

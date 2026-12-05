@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelp bench` in the Oskel implementation.** The Oskel `oskelp`
+  (`tools/oskelp`) now runs the programs under `benches/`, reporting the best
+  wall-clock time of `--iterations` runs (default `1`), with the same filter,
+  `--native` and `--iterations` surface as the C++ reference. A benchmark is a
+  whole file, so the reported time includes interpreter or binary startup; a
+  benchmark that exits non-zero is `FAILED (exit <code>)` and the command exits
+  `101`; a missing `benches/` prints `no benchmarks found under benches` and
+  succeeds. The time comes from `clock()`, which is monotonic in both engines,
+  so the tool times the child identically under the VM and as a native binary.
+  `oskelp.oskl_parity` gains five `bench` steps and normalises the timing line,
+  which is the only non-deterministic part of the record. `[workspace]` with
+  `--package` is now the only command family still C++-only (BACKLOG §20 #17).
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and
