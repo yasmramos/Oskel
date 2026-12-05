@@ -1,0 +1,311 @@
+// The `[workspace]` loader and member selection.
+//
+// A root `oskel.toml` that declares `[workspace] members = [...]` shares one
+// `oskel.lock`, one `.oskel/deps` and one `target/` across its members. The
+// root may carry a `[package]` table itself (then it is a member too) or be
+// virtual, with none.
+//
+// A loaded workspace is a map with `isWorkspace`, `rootDir`, `manifestPath`,
+// `members` (the loaded manifests, in declaration order), `memberNames`, the
+// `invokedMember` (the member the command was run from, if any) and `root`, the
+// synthetic manifest the resolver walks: its dependencies are the members, as
+// path dependencies.
+//
+// Paths are compared lexically (normalised), not canonically: the tool has no
+// `realpath` on the portable surface, and every path it builds is absolute and
+// normalised already.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+
+import oskelp.manifest as manifest;
+
+const kRootName = "__oskelp_workspace__";
+
+// Two paths name the same file when their normalised spellings agree. The
+// tool has no `realpath` on the portable surface, and every path it builds is
+// absolute and normalised already, so this is enough.
+fn samePath(left: string, right: string): bool {
+  return path.normalize(left) == path.normalize(right);
+}
+
+fn _samePath(left: string, right: string): bool {
+  return samePath(left, right);
+}
+
+fn _memberPaths(section: map): map {
+  let members = section["members"];
+  if (type(members) != "array" || len(members) == 0) {
+    return {ok: false, error: "[workspace] needs a non-empty 'members' array"};
+  }
+  var paths = [];
+  for member in members {
+    if (type(member) != "string" || len(member) == 0) {
+      return {ok: false, error: "[workspace] 'members' must be an array of non-empty strings"};
+    }
+    paths.push(member);
+  }
+  return {ok: true, error: "", value: paths};
+}
+
+fn _includes(document: map, rootDir: string, memberDir: string): bool {
+  let section = document["workspace"];
+  if (type(section) != "map") {
+    return false;
+  }
+  let members = section["members"];
+  if (type(members) != "array") {
+    return false;
+  }
+  for member in members {
+    if (type(member) != "string" || len(member) == 0) {
+      continue;
+    }
+    if (_samePath(path.join(rootDir, member), memberDir)) {
+      return true;
+    }
+  }
+  return document.has("package") && _samePath(rootDir, memberDir);
+}
+
+// Walks up from a member directory looking for an `oskel.toml` that declares a
+// `[workspace]` containing it. A malformed parent is skipped here; loading the
+// workspace itself reports the real error.
+fn _findEnclosing(memberDir: string): string {
+  var current = memberDir;
+  while (true) {
+    let parent = path.dirname(current);
+    if (parent == current || parent == "") {
+      return "";
+    }
+    current = parent;
+    let candidate = path.join(current, "oskel.toml");
+    if (!fs.exists(candidate)) {
+      continue;
+    }
+    let parsed = manifest.read(candidate);
+    if (!parsed.ok) {
+      continue;
+    }
+    if (_includes(parsed.value, current, memberDir)) {
+      return candidate;
+    }
+  }
+}
+
+fn _addMember(workspace: map, member: map): map {
+  if (member.name == kRootName) {
+    return {ok: false, error: "'${member.name}' is reserved for the workspace root"};
+  }
+  for existing in workspace.members {
+    if (_samePath(existing.dir, member.dir)) {
+      return {ok: true, error: ""};
+    }
+  }
+  if (workspace.memberNames.contains(member.name)) {
+    return {ok: false, error: "workspace member name '${member.name}' is duplicated"};
+  }
+  workspace.memberNames.push(member.name);
+  workspace.members.push(member);
+  return {ok: true, error: ""};
+}
+
+fn _single(member: map): map {
+  var names = [];
+  names.push(member.name);
+  var members = [];
+  members.push(member);
+  return {
+    ok: true,
+    error: "",
+    value: {
+      isWorkspace: false,
+      rootDir: member.dir,
+      manifestPath: member.path,
+      members: members,
+      memberNames: names,
+      invokedMember: "",
+      root: member
+    }
+  };
+}
+
+// Loads the workspace `manifestPath` belongs to. A member loads the workspace
+// that declares it, with `invokedMember` set, so a command run inside a member
+// covers that member alone.
+fn load(manifestPath: string): map {
+  var absolute = manifest.absolute(manifestPath);
+  if (dirs.isDir(absolute)) {
+    let directory = absolute;
+    absolute = manifest.findUpward(directory);
+    if (absolute == "") {
+      return {ok: false, error: "could not find 'oskel.toml' in '${directory}/' or any parent directory"};
+    }
+  }
+  let parsed = manifest.read(absolute);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  let document = parsed.value;
+
+  if (!document.has("workspace")) {
+    let loaded = manifest.load(absolute);
+    if (!loaded.ok) {
+      return loaded;
+    }
+    let member = loaded.value;
+    let enclosing = _findEnclosing(member.dir);
+    if (enclosing == "") {
+      return _single(member);
+    }
+    let parent = load(enclosing);
+    if (!parent.ok) {
+      return parent;
+    }
+    let workspace = parent.value;
+    workspace.invokedMember = member.name;
+    return {ok: true, error: "", value: workspace};
+  }
+
+  let section = document["workspace"];
+  if (type(section) != "map") {
+    return {ok: false, error: "[workspace] must be a table"};
+  }
+  for key in section.keys().sorted() {
+    if (key != "members") {
+      return {ok: false, error: "[workspace] unknown key '${key}'"};
+    }
+  }
+  let memberPaths = _memberPaths(section);
+  if (!memberPaths.ok) {
+    return memberPaths;
+  }
+
+  let rootDir = path.dirname(absolute);
+  var workspace = {
+    isWorkspace: true,
+    rootDir: rootDir,
+    manifestPath: absolute,
+    members: [],
+    memberNames: [],
+    invokedMember: "",
+    root: {}
+  };
+  if (document.has("package")) {
+    let rootMember = manifest.fromDocument(document, absolute);
+    if (!rootMember.ok) {
+      return rootMember;
+    }
+    let added = _addMember(workspace, rootMember.value);
+    if (!added.ok) {
+      return added;
+    }
+  }
+  for memberPath in memberPaths.value {
+    let directory = path.normalize(path.join(rootDir, memberPath));
+    let memberManifest = path.join(directory, "oskel.toml");
+    if (!fs.exists(memberManifest)) {
+      return {ok: false, error: "workspace member '${memberPath}' has no oskel.toml"};
+    }
+    let memberDocument = manifest.read(memberManifest);
+    if (!memberDocument.ok) {
+      return {ok: false, error: "workspace member '${memberPath}': cannot parse oskel.toml"};
+    }
+    if (memberDocument.value.has("workspace")) {
+      return {ok: false, error: "workspace member '${memberPath}' cannot itself be a workspace"};
+    }
+    let member = manifest.load(memberManifest);
+    if (!member.ok) {
+      return member;
+    }
+    let added = _addMember(workspace, member.value);
+    if (!added.ok) {
+      return added;
+    }
+  }
+  if (len(workspace.members) == 0) {
+    return {ok: false, error: "[workspace] needs at least one member"};
+  }
+
+  var deps = {};
+  for member in workspace.members {
+    let relative = path.relative(rootDir, member.dir);
+    deps[member.name] = {kind: "path", req: "", path: relative, raw: relative};
+  }
+  workspace.root = {
+    name: kRootName,
+    version: "0.0.0",
+    entry: "",
+    dir: rootDir,
+    path: absolute,
+    deps: deps
+  };
+  for member in workspace.members {
+    if (_samePath(member.path, absolute)) {
+      workspace.invokedMember = member.name;
+    }
+  }
+  return {ok: true, error: "", value: workspace};
+}
+
+fn findMember(workspace: map, name: string): map {
+  for member in workspace.members {
+    if (member.name == name) {
+      return member;
+    }
+  }
+  return {};
+}
+
+// `build`/`check`/`test`/`bench`: a named member wins, otherwise the member the
+// command was invoked from, otherwise every member.
+fn selectMembers(workspace: map, requested: string): map {
+  var selected = [];
+  if (requested != "") {
+    let member = findMember(workspace, requested);
+    if (len(member) == 0) {
+      return {ok: false, error: "the workspace has no member named '${requested}'", value: selected};
+    }
+    selected.push(member);
+    return {ok: true, error: "", value: selected};
+  }
+  if (workspace.invokedMember != "") {
+    let member = findMember(workspace, workspace.invokedMember);
+    if (len(member) > 0) {
+      selected.push(member);
+      return {ok: true, error: "", value: selected};
+    }
+  }
+  for member in workspace.members {
+    selected.push(member);
+  }
+  return {ok: true, error: "", value: selected};
+}
+
+// `run`/`add`/`remove`/`publish`/`update`: one member. An explicit `--package`
+// wins, then the invoked member, then the only member; an ambiguous workspace is
+// an error instead of an arbitrary pick.
+fn selectOneMember(workspace: map, requested: string): map {
+  if (requested != "") {
+    let member = findMember(workspace, requested);
+    if (len(member) == 0) {
+      return {ok: false, error: "the workspace has no member named '${requested}'", value: {}};
+    }
+    return {ok: true, error: "", value: member};
+  }
+  if (workspace.invokedMember != "") {
+    let member = findMember(workspace, workspace.invokedMember);
+    if (len(member) > 0) {
+      return {ok: true, error: "", value: member};
+    }
+  }
+  if (len(workspace.members) == 1) {
+    return {ok: true, error: "", value: workspace.members[0]};
+  }
+  return {
+    ok: false,
+    error: "this workspace has several members; pass `--package <name>` to choose one",
+    value: {}
+  };
+}

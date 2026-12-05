@@ -1,0 +1,167 @@
+// `[workspace]`: the loader, the synthetic root and member selection.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+import oskelp.files;
+import oskelp.workspace;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+fn _write(target: string, text: string): void {
+  files.makeDirs(path.dirname(target));
+  fs.writeText(target, text);
+}
+
+fn _package(name: string): string {
+  return "[package]\nname = \"${name}\"\nversion = \"0.1.0\"\nentry = \"src/${name}/main.oskl\"\n";
+}
+
+// A two-member workspace under `target/tests/<name>`, answering its root.
+fn _workspace(name: string): string {
+  let root = "target/tests/${name}";
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"app\", \"util\"]\n");
+  _write(path.join(root, "app/oskel.toml"), _package("app"));
+  _write(path.join(root, "util/oskel.toml"), _package("util"));
+  return root;
+}
+
+@Test
+fn loadsAVirtualRoot(): void {
+  let root = _workspace("ws-virtual");
+  let loaded = workspace.load(path.join(root, "oskel.toml"));
+  expect(loaded.ok, "expected the workspace to load: ${loaded.error}");
+  let ws = loaded.value;
+  expect(ws.isWorkspace, "expected a workspace");
+  expect(ws.rootDir == path.normalize(path.join(dirs.currentDir(), root)), "expected the root directory");
+  expect(ws.memberNames == ["app", "util"], "expected both members in declaration order");
+  expect(ws.invokedMember == "", "a virtual root is not a member");
+  expect(ws.root.name == "__oskelp_workspace__", "expected the synthetic root name");
+  expect(ws.root.entry == "", "the synthetic root has no entry point");
+  expect(ws.root.deps["app"].path == "app", "the member dependency is the relative directory");
+  expect(ws.root.deps["util"].kind == "path", "members are path dependencies");
+}
+
+@Test
+fn aMemberLoadsItsEnclosingWorkspace(): void {
+  let root = _workspace("ws-member");
+  let loaded = workspace.load(path.join(root, "util/oskel.toml"));
+  expect(loaded.ok, "expected the workspace to load: ${loaded.error}");
+  let ws = loaded.value;
+  expect(ws.isWorkspace, "expected the enclosing workspace");
+  expect(ws.invokedMember == "util", "expected the member that was asked for");
+  let selected = workspace.selectMembers(ws, "");
+  expect(selected.ok, "expected a selection");
+  expect(len(selected.value) == 1, "an invoked member narrows the selection");
+  expect(selected.value[0].name == "util", "expected the invoked member");
+}
+
+@Test
+fn aRootPackageIsAMember(): void {
+  let root = "target/tests/ws-root-package";
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"),
+         "[package]\nname = \"root\"\nversion = \"0.2.0\"\nentry = \"src/root/main.oskl\"\n\n[workspace]\nmembers = [\"leaf\"]\n");
+  _write(path.join(root, "leaf/oskel.toml"), _package("leaf"));
+  let loaded = workspace.load(path.join(root, "oskel.toml"));
+  expect(loaded.ok, "expected the workspace to load: ${loaded.error}");
+  expect(loaded.value.memberNames == ["root", "leaf"], "the root package is a member too");
+  expect(loaded.value.invokedMember == "root", "the root manifest names its own member");
+  expect(loaded.value.root.deps["root"].path == ".", "the root member is its own directory");
+}
+
+@Test
+fn aStandalonePackageIsAOneMemberWorkspace(): void {
+  let root = "target/tests/ws-alone";
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"), _package("alone"));
+  let loaded = workspace.load(path.join(root, "oskel.toml"));
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(!loaded.value.isWorkspace, "a lone package is not a workspace");
+  expect(loaded.value.rootDir == path.normalize(path.join(dirs.currentDir(), root)), "expected its own directory");
+  expect(len(loaded.value.members) == 1, "one member");
+  expect(loaded.value.root.name == "alone", "the package is its own root");
+}
+
+@Test
+fn aMemberOfNoWorkspaceStaysStandalone(): void {
+  let root = "target/tests/ws-outside";
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"), _package("outside"));
+  let loaded = workspace.load(path.join(root, "oskel.toml"));
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.invokedMember == "", "no workspace declares it");
+}
+
+@Test
+fn selectsOneMember(): void {
+  let root = _workspace("ws-select");
+  let ws = workspace.load(path.join(root, "oskel.toml")).value;
+  let named = workspace.selectOneMember(ws, "util");
+  expect(named.ok, "an explicit name wins: ${named.error}");
+  expect(named.value.name == "util", "expected the named member");
+  let ambiguous = workspace.selectOneMember(ws, "");
+  expect(!ambiguous.ok, "a workspace of several members needs --package");
+  expect(ambiguous.error.contains("--package"), "expected the hint: ${ambiguous.error}");
+  let unknown = workspace.selectOneMember(ws, "nope");
+  expect(!unknown.ok, "an unknown name fails");
+  expect(unknown.error == "the workspace has no member named 'nope'", "expected the message: ${unknown.error}");
+}
+
+@Test
+fn selectsEveryMember(): void {
+  let root = _workspace("ws-select-all");
+  let ws = workspace.load(path.join(root, "oskel.toml")).value;
+  let all = workspace.selectMembers(ws, "");
+  expect(all.ok, "expected a selection");
+  expect(len(all.value) == 2, "every member by default");
+  let one = workspace.selectMembers(ws, "app");
+  expect(len(one.value) == 1, "a named member is one");
+  let unknown = workspace.selectMembers(ws, "nope");
+  expect(!unknown.ok, "an unknown name fails");
+}
+
+@Test
+fn reportsAMalformedWorkspace(): void {
+  let root = "target/tests/ws-broken";
+  files.removeTree(root);
+  files.makeDirs(root);
+
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = []\n");
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "[workspace] needs a non-empty 'members' array",
+         "expected the empty-members message");
+
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"gone\"]\nextra = 1\n");
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "[workspace] unknown key 'extra'",
+         "expected the unknown-key message");
+
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"gone\"]\n");
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member 'gone' has no oskel.toml",
+         "expected the missing-member message");
+
+  _write(path.join(root, "gone/oskel.toml"), "[workspace]\nmembers = [\"gone\"]\n");
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member 'gone' cannot itself be a workspace",
+         "expected the nested-workspace message");
+}
+
+@Test
+fn reportsADuplicatedOrReservedMemberName(): void {
+  let root = "target/tests/ws-names";
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"one\", \"two\"]\n");
+  _write(path.join(root, "one/oskel.toml"), _package("same"));
+  _write(path.join(root, "two/oskel.toml"), _package("same"));
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member name 'same' is duplicated",
+         "expected the duplicate message");
+
+  files.removeTree(root);
+  _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"one\"]\n");
+  _write(path.join(root, "one/oskel.toml"), _package("__oskelp_workspace__"));
+  expect(workspace.load(path.join(root, "oskel.toml")).error == "'__oskelp_workspace__' is reserved for the workspace root",
+         "expected the reserved-name message");
+}

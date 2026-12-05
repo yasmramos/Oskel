@@ -1,0 +1,75 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.rand` under the AOT backend and the WASM one.
+//
+// Everything draws from the `random()`/`seed()` stream, and the module is pure
+// Oskel over the portable primitive surface, so the three engines must print
+// exactly the same bytes. Every stream is reseeded first: the VM seeds from
+// `std::random_device` and a native binary from the standard's default seed, so
+// only a seeded sequence is reproducible.
+//
+// `uniform` is pure IEEE arithmetic (`low + random() * (high - low)`), so its
+// value is printed. `normal` and `exponential` call `sqrt`/`log`/`cos`, whose
+// last bit follows the platform's libm, so only their properties are printed;
+// the exact values belong to the VM fixture.
+
+import std.rand;
+import std.rand.*;
+
+seed(2024);
+
+// --- uniform ----------------------------------------------------------------
+
+print("uniform unit =", uniform(0.0, 1.0));
+print("uniform wide =", uniform(10.0, 20.0));
+print("uniform negative =", uniform(-5.0, 5.0));
+
+// --- chance -----------------------------------------------------------------
+
+print("chance ends =", chance(0.0), chance(1.0), chance(-1.0), chance(2.0));
+seed(99);
+print("chance halves =", chance(0.5), chance(0.5), chance(0.5), chance(0.5));
+
+// --- pick and pickOr --------------------------------------------------------
+
+seed(1);
+print("pick =", pick([10, 20, 30, 40]));
+print("pickOr =", pickOr([], "fallback"), pickOr(["only"], "fallback"));
+
+// --- shuffle ----------------------------------------------------------------
+
+seed(2);
+print("shuffle =", shuffle([1, 2, 3, 4, 5]));
+print("shuffle empty =", shuffle([]));
+print("shuffle one =", shuffle([7]));
+
+// --- sample -----------------------------------------------------------------
+
+seed(3);
+print("sample =", sample([1, 2, 3, 4, 5, 6, 7, 8], 3));
+print("sample all =", sample([1, 2, 3], 3));
+print("sample zero =", sample([1, 2], 0));
+
+// --- sampleWithReplacement --------------------------------------------------
+
+seed(4);
+print("replacement =", sampleWithReplacement([1, 2, 3], 4));
+print("replacement zero =", sampleWithReplacement([1], 0));
+print("replacement one =", sampleWithReplacement(["x"], 3));
+
+// --- weighted ---------------------------------------------------------------
+
+// A zero weight never wins and a whole weight always does, whatever the stream
+// produced, so these lines are exact without depending on a draw.
+print("weighted =", weighted([10, 20], [0.0, 1.0]), weighted([10, 20], [1.0, 0.0]));
+print("weighted int =", weighted(["a", "b", "c"], [0, 1, 0]));
+
+// --- distributions ----------------------------------------------------------
+
+print("normal zero =", normal(5.0, 0.0), normal(-2.5, 0.0));
+seed(11);
+let bell = normal(0.0, 1.0);
+print("normal shape =", type(bell), bell > -10.0 && bell < 10.0);
+
+seed(12);
+let wait = exponential(2.0);
+print("exponential shape =", type(wait), wait >= 0.0);

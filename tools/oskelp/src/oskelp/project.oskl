@@ -11,6 +11,7 @@ import oskelp.files as files;
 import oskelp.lockfile as lockfile;
 import oskelp.manifest as manifest;
 import oskelp.resolve as resolve;
+import oskelp.workspace as workspace;
 
 fn isWindows(): bool {
   return platform() == "windows";
@@ -47,27 +48,29 @@ fn run(program: string, arguments: array, environment: map, cwd: string): int {
 }
 
 fn _commandLine(program: string, arguments: array, environment: map): string {
-  var parts = [];
-  if (isWindows()) {
-    for key in _sortedKeys(environment) {
-      parts.push("set \"${key}=${environment[key]}\"");
-    }
-  } else {
+  var command = [];
+  command.push(process.shellQuote(program));
+  for argument in arguments {
+    command.push(process.shellQuote(str(argument)));
+  }
+  if (!isWindows()) {
     var prefix = "";
     for key in _sortedKeys(environment) {
       prefix = prefix + key + "=" + process.shellQuote(environment[key]) + " ";
     }
-    parts.push(prefix + process.shellQuote(program));
-    for argument in arguments {
-      parts.push(process.shellQuote(str(argument)));
-    }
-    return parts.join(" ");
+    return prefix + command.join(" ");
   }
-  parts.push(process.shellQuote(program));
-  for argument in arguments {
-    parts.push(process.shellQuote(str(argument)));
+  // cmd.exe needs the variables set by a preceding command, so only the `set`
+  // statements are chained with `&&`; the program and its arguments are one
+  // command, or every argument would run as a command of its own.
+  var setup = [];
+  for key in _sortedKeys(environment) {
+    setup.push("set \"${key}=${environment[key]}\"");
   }
-  return parts.join(" && ");
+  if (len(setup) == 0) {
+    return command.join(" ");
+  }
+  return setup.join(" && ") + " && " + command.join(" ");
 }
 
 fn _pathEntries(): array {
@@ -132,9 +135,10 @@ fn _materialize(depsDir: string, resolution: map): map {
   return {ok: true, error: ""};
 }
 
-// Refreshes `.oskel/deps` from a resolution the caller already computed.
+// Refreshes `.oskel/deps` from a resolution the caller already computed. A
+// workspace keeps one directory for every member.
 fn materialize(project: map, resolution: map): map {
-  return _materialize(path.join(project.dir, ".oskel/deps"), resolution);
+  return _materialize(path.join(project.rootDir, ".oskel/deps"), resolution);
 }
 
 fn _samePath(left: string, right: string): bool {
@@ -142,7 +146,8 @@ fn _samePath(left: string, right: string): bool {
 }
 
 // `--locked`: the lockfile must describe exactly what the manifest resolves to.
-fn verifyLock(project: map, resolution: map, pins: map): map {
+// Path sources are relative to the workspace root, where `oskel.lock` lives.
+fn verifyLock(rootDir: string, resolution: map, pins: map): map {
   let expected = lockfile.packagesOf(resolution);
   for name in expected.keys().sorted() {
     if (!pins.has(name)) {
@@ -159,7 +164,7 @@ fn verifyLock(project: map, resolution: map, pins: map): map {
     if (pinned.source.startsWith("path+")) {
       let sourcePath = pinned.source[5:len(pinned.source)];
       let resolved = resolution.packages[name];
-      if (!_samePath(path.join(project.dir, sourcePath), resolved.dir)) {
+      if (!_samePath(path.join(rootDir, sourcePath), resolved.dir)) {
         return {
           ok: false,
           error: "the lockfile points '${name}' at '${sourcePath}', but the manifest resolves it to '${resolved.dir}'"
@@ -184,21 +189,21 @@ fn verifyLock(project: map, resolution: map, pins: map): map {
   return {ok: true, error: ""};
 }
 
-// Loads the manifest, resolves the graph, writes `oskel.lock` (or verifies it
-// under `--locked`) and materialises the dependencies.
-// `{ok, error, exit, project, resolution, depsDir}`.
+// Loads the workspace, resolves the graph, writes `oskel.lock` (or verifies it
+// under `--locked`) and materialises the dependencies, all at the workspace
+// root. `{ok, error, exit, workspace, resolution, depsDir}`.
 fn prepare(manifestPath: string, locked: bool): map {
-  let loaded = manifest.load(manifestPath);
+  let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     return {ok: false, error: loaded.error, exit: 66};
   }
-  let project = loaded.value;
-  let lockPath = path.join(project.dir, "oskel.lock");
+  let ws = loaded.value;
+  let lockPath = path.join(ws.rootDir, "oskel.lock");
   let pins = lockfile.read(lockPath);
   if (!pins.ok) {
     return {ok: false, error: pins.error, exit: 66};
   }
-  let resolution = resolve.resolveGraph(project, pins.value, {});
+  let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
   if (!resolution.ok) {
     return {ok: false, error: resolution.error, exit: 1};
   }
@@ -210,14 +215,14 @@ fn prepare(manifestPath: string, locked: bool): map {
         exit: 1
       };
     }
-    let verified = verifyLock(project, resolution.value, pins.value);
+    let verified = verifyLock(ws.rootDir, resolution.value, pins.value);
     if (!verified.ok) {
       return {ok: false, error: verified.error, exit: 1};
     }
   } else {
     fs.writeText(lockPath, lockfile.render(resolution.value));
   }
-  let depsDir = path.join(project.dir, ".oskel/deps");
+  let depsDir = path.join(ws.rootDir, ".oskel/deps");
   let materialized = _materialize(depsDir, resolution.value);
   if (!materialized.ok) {
     return {ok: false, error: materialized.error, exit: 66};
@@ -226,8 +231,64 @@ fn prepare(manifestPath: string, locked: bool): map {
     ok: true,
     error: "",
     exit: 0,
-    project: project,
+    workspace: ws,
     resolution: resolution.value,
     depsDir: depsDir
   };
+}
+
+// Loads the workspace and resolves the graph without writing `oskel.lock` or
+// materialising anything: `tree` only reads. `{ok, error, exit, workspace,
+// resolution}`.
+fn resolveOnly(manifestPath: string): map {
+  let loaded = workspace.load(manifestPath);
+  if (!loaded.ok) {
+    return {ok: false, error: loaded.error, exit: 66};
+  }
+  let ws = loaded.value;
+  let pins = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
+  if (!pins.ok) {
+    return {ok: false, error: pins.error, exit: 66};
+  }
+  let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
+  if (!resolution.ok) {
+    return {ok: false, error: resolution.error, exit: 1};
+  }
+  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
+}
+
+// Re-resolves with `overrides` in place, for `add`/`remove`: the edited
+// manifest is resolved before it is written, so a failed edit leaves the file
+// untouched. `{ok, error, exit, resolution}`.
+fn resolveEdited(manifestPath: string, overrides: map): map {
+  let loaded = workspace.load(manifestPath);
+  if (!loaded.ok) {
+    return {ok: false, error: loaded.error, exit: 66};
+  }
+  let ws = loaded.value;
+  let lockPath = path.join(ws.rootDir, "oskel.lock");
+  let pins = lockfile.read(lockPath);
+  if (!pins.ok) {
+    return {ok: false, error: pins.error, exit: 66};
+  }
+  // A single package is its own root, so the edit replaces the root as well;
+  // in a workspace the synthetic root names the members, which the override
+  // reaches through their path dependencies.
+  var root = ws.root;
+  if (!ws.isWorkspace && len(ws.members) == 1 && overrides.has(ws.members[0].name)) {
+    root = overrides[ws.members[0].name];
+  }
+  let resolution = resolve.resolveGraph(root, pins.value, {}, ws.memberNames, overrides);
+  if (!resolution.ok) {
+    return {ok: false, error: resolution.error, exit: 1};
+  }
+  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
+}
+
+// Writes `oskel.lock` and refreshes `.oskel/deps` from a resolution the caller
+// already computed, at the workspace root.
+fn commit(ws: map, resolution: map): map {
+  let lockPath = path.join(ws.rootDir, "oskel.lock");
+  fs.writeText(lockPath, lockfile.render(resolution));
+  return _materialize(path.join(ws.rootDir, ".oskel/deps"), resolution);
 }

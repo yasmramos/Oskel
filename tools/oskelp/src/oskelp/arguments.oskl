@@ -46,6 +46,11 @@ fn parse(arguments: array, valued: array): map {
         flags["help"] = true;
       } else if (name == "v") {
         flags["version"] = true;
+      } else if (name == "p") {
+        // The one short option every project command shares: `-p` is
+        // `--package`, the workspace member a command covers.
+        index = index + 1;
+        values["package"] = index < len(arguments) ? arguments[index] : "";
       } else if (valued.contains(name)) {
         index = index + 1;
         values[name] = index < len(arguments) ? arguments[index] : "";

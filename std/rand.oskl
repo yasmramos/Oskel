@@ -1,0 +1,215 @@
+// Standard library: randomness, sampling and distributions.
+//
+// Imported as `import std.rand;` (qualified: `std.rand.pick`),
+// `import std.rand.*;` (unqualified: `pick`), `import std.rand as rnd;` or
+// `import { shuffle, sample } from std.rand;`.
+//
+// The module is named `rand`, not `random`, because a qualified import also
+// binds the last path segment as a short alias, and a module named `random`
+// would shadow the `random()` builtin for every program that imports it. The
+// `random()`/`seed()` builtins stay the source of the stream: everything here
+// draws from the same `mt19937_64` generator, so a seeded program reproduces
+// its sequence identically on the development VM, `oskel build` and
+// WebAssembly.
+//
+// Two conventions are worth stating up front:
+//
+//   - Every function that reorders or selects allocates a new array. The
+//     caller's array is never modified, matching `std.collections.sort` and
+//     `reverse`.
+//   - `uniform` is half-open, `[low, high)`, like `random()`. `chance(p)` is
+//     the boolean form: `p <= 0` never draws and `p >= 1` always answers true,
+//     so a probability outside the unit interval clamps instead of raising.
+//
+// `normal` and `exponential` are the only entry points that depend on `libm`
+// (`sqrt`, `log`, `cos`). Their exact bits follow the platform's `libm`, as
+// the transcendental builtins do, so a program that needs a bit-for-bit
+// repeatable value draws a `uniform` instead. The other entry points use only
+// integer arithmetic and the generator, so they agree by construction.
+//
+// Every entry point that can refuse validates its input and raises a runtime
+// error naming the function (`rand.pick: the array is empty`).
+
+// `cos` takes radians, and `2 * PI` is not a builtin constant.
+const _TWO_PI = 6.283185307179586;
+
+// --- validation helpers ------------------------------------------------------
+
+// The numeric value of `value`, raising `who + ": expected a number, got
+// '<type>'"` for anything else.
+fn _requireNumber(value: any, who: string): double {
+  let kind = type(value);
+  if (kind != "int" && kind != "double" && kind != "float") {
+    panic(who + ": expected a number, got '" + kind + "'");
+  }
+  return double(value);
+}
+
+// Raises `who + ": the count must not be negative"` for a negative count.
+fn _requireCount(count: int, who: string): void {
+  if (count < 0) {
+    panic(who + ": the count must not be negative");
+  }
+}
+
+// Sums the weights, raising for a non-number and for a negative one. The
+// caller has already checked that a value exists for every weight.
+fn _weightTotal(weights: array, who: string): double {
+  var total = 0.0;
+  for weight in weights {
+    let value = _requireNumber(weight, who);
+    if (value < 0.0) {
+      panic(who + ": weights must not be negative");
+    }
+    total = total + value;
+  }
+  return total;
+}
+
+// --- uniform draws -----------------------------------------------------------
+
+// A `double` in `[low, high)`. Raises when the interval is empty.
+fn uniform(low: double, high: double): double {
+  if (high <= low) {
+    panic("rand.uniform: the upper bound must be greater than the lower bound");
+  }
+  return low + random() * (high - low);
+}
+
+// True with probability `p`. The ends clamp: `p <= 0` never draws, `p >= 1`
+// always answers true.
+fn chance(p: double): bool {
+  if (p <= 0.0) {
+    return false;
+  }
+  if (p >= 1.0) {
+    return true;
+  }
+  return random() < p;
+}
+
+// --- drawing from an array ---------------------------------------------------
+
+// One element, uniformly. Raises when the array is empty.
+fn pick(xs: array): any {
+  if (len(xs) == 0) {
+    panic("rand.pick: the array is empty");
+  }
+  return xs[random(len(xs))];
+}
+
+// One element, or `fallback` when the array is empty.
+fn pickOr(xs: array, fallback: any): any {
+  if (len(xs) == 0) {
+    return fallback;
+  }
+  return xs[random(len(xs))];
+}
+
+// A shuffled copy (Fisher-Yates, descending). The input keeps its order.
+fn shuffle(xs: array): array {
+  let out = xs[0:len(xs)];
+  var i = len(out) - 1;
+  while (i > 0) {
+    let j = random(i + 1);
+    let keep = out[i];
+    out[i] = out[j];
+    out[j] = keep;
+    i = i - 1;
+  }
+  return out;
+}
+
+// `count` distinct elements, without replacement, in random order. Raises when
+// `count` is negative or larger than the array.
+fn sample(xs: array, count: int): array {
+  _requireCount(count, "rand.sample");
+  let n = len(xs);
+  if (count > n) {
+    panic("rand.sample: cannot take " + str(count) + " values from " + str(n));
+  }
+  let pool = xs[0:n];
+  var i = 0;
+  while (i < count) {
+    // `n - i >= 1` because `i < count <= n`, so the bound is always positive.
+    let j = i + random(n - i);
+    let keep = pool[i];
+    pool[i] = pool[j];
+    pool[j] = keep;
+    i = i + 1;
+  }
+  return pool[0:count];
+}
+
+// `count` elements drawn with replacement. Raises when `count` is negative or
+// when a positive count asks an empty array.
+fn sampleWithReplacement(xs: array, count: int): array {
+  _requireCount(count, "rand.sampleWithReplacement");
+  let n = len(xs);
+  if (count > 0 && n == 0) {
+    panic("rand.sampleWithReplacement: cannot draw from an empty array");
+  }
+  var out = [];
+  var i = 0;
+  while (i < count) {
+    out.push(xs[random(n)]);
+    i = i + 1;
+  }
+  return out;
+}
+
+// One element, chosen in proportion to `weights`: non-negative numbers, one per
+// value, with at least one above zero.
+fn weighted(xs: array, weights: array): any {
+  if (len(xs) != len(weights)) {
+    panic("rand.weighted: expected one weight per value, got " + str(len(xs)) +
+          " and " + str(len(weights)));
+  }
+  if (len(xs) == 0) {
+    panic("rand.weighted: the array is empty");
+  }
+  let total = _weightTotal(weights, "rand.weighted");
+  if (total <= 0.0) {
+    panic("rand.weighted: the weights must not all be zero");
+  }
+  let r = random() * total;
+  var acc = 0.0;
+  var i = 0;
+  while (i < len(xs)) {
+    acc = acc + double(weights[i]);
+    if (r < acc) {
+      return xs[i];
+    }
+    i = i + 1;
+  }
+  // Rounding can leave `acc` a hair below `r` on the last bucket; the last
+  // value owns whatever is left.
+  return xs[len(xs) - 1];
+}
+
+// --- distributions -----------------------------------------------------------
+
+// A normal draw (Box-Muller). `stddev` must not be negative; zero answers the
+// mean exactly.
+fn normal(mean: double, stddev: double): double {
+  if (stddev < 0.0) {
+    panic("rand.normal: standard deviation must not be negative");
+  }
+  if (stddev == 0.0) {
+    return mean;
+  }
+  // `random()` is in [0, 1), so `1 - random()` is in (0, 1] and `log` never
+  // sees zero.
+  let u1 = 1.0 - random();
+  let u2 = random();
+  return mean + stddev * sqrt(-2.0 * log(u1)) * cos(_TWO_PI * u2);
+}
+
+// An exponential draw with the given `rate` (mean `1 / rate`). The rate must be
+// positive.
+fn exponential(rate: double): double {
+  if (rate <= 0.0) {
+    panic("rand.exponential: rate must be positive");
+  }
+  return -log(1.0 - random()) / rate;
+}
