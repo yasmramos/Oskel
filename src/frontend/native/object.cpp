@@ -635,7 +635,13 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
       (compactRelocOffset + compactRelocs.size() + 7u) / 8u * 8u;
   const std::uint64_t strtabOffset = symtabOffset + symtab.size();
 
-  const std::uint64_t sectionBytes = sectionEnd - textOffset;
+  // An object file's two segments live in one address space: `__TEXT` from
+  // zero (a section's `addr` is its file offset minus `textOffset`) and
+  // `__DATA` after it. `ld` rejects an object whose segments overlap, so the
+  // text segment stops where the data segment starts instead of covering the
+  // whole file -- the shape a data-less object never exercises.
+  const std::uint64_t textSegmentBytes = (hasData ? dataOffset : sectionEnd) - textOffset;
+  const std::uint64_t dataVmaddr = hasData ? dataOffset - textOffset : 0;
 
   std::vector<std::uint8_t> out;
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.data.size()));
@@ -656,9 +662,9 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
   write32(out, segmentCommandSize);
   appendFixedName(out, "", 16);
   write64(out, 0);  // vmaddr
-  write64(out, sectionBytes);
+  write64(out, textSegmentBytes);
   write64(out, textOffset);
-  write64(out, sectionBytes);
+  write64(out, textSegmentBytes);
   write32(out, 7);  // maxprot: read/write/execute
   write32(out, 7);  // initprot
   write32(out, sectionCount);
@@ -711,7 +717,7 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
     write32(out, kLcSegment64);
     write32(out, dataSegmentCommandSize);
     appendFixedName(out, "__DATA", 16);
-    write64(out, 0);  // vmaddr
+    write64(out, dataVmaddr);
     write64(out, data.size());
     write64(out, dataOffset);
     write64(out, data.size());
@@ -722,7 +728,7 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
 
     appendFixedName(out, "__data", 16);
     appendFixedName(out, "__DATA", 16);
-    write64(out, 0);  // addr, relative to the segment
+    write64(out, dataVmaddr);  // addr, in the object's own address space
     write64(out, data.size());
     write32(out, static_cast<std::uint32_t>(dataOffset));
     write32(out, 3);  // align: 2^3

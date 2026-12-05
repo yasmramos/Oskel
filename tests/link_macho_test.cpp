@@ -47,6 +47,45 @@ bool contains(const std::vector<std::uint8_t>& bytes, std::size_t offset,
   return false;
 }
 
+struct MachSegment {
+  std::string name;
+  std::uint64_t vmaddr = 0;
+  std::uint64_t vmsize = 0;
+  std::uint64_t fileoff = 0;
+  std::uint64_t filesize = 0;
+  std::uint32_t nsects = 0;
+};
+
+// The segments an object file declares, in load-command order. `ld` checks that
+// they do not overlap in virtual address space, so an object the backend emits
+// must lay `__TEXT` and `__DATA` out one after the other -- a property of the
+// object, not of the executable the project's own linker builds from it.
+std::vector<MachSegment> segmentsOf(const std::vector<std::uint8_t>& image) {
+  std::vector<MachSegment> segments;
+  const std::uint32_t count = read32(image, 16);
+  std::size_t command = 0x20;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (command + 8 > image.size()) break;
+    const std::uint32_t cmd = read32(image, command);
+    const std::uint32_t size = read32(image, command + 4);
+    if (size < 8) break;
+    if (cmd == 0x19) {
+      MachSegment segment;
+      for (std::size_t b = 0; b < 16 && image[command + 8 + b] != 0; ++b) {
+        segment.name.push_back(static_cast<char>(image[command + 8 + b]));
+      }
+      segment.vmaddr = read64(image, command + 24);
+      segment.vmsize = read64(image, command + 32);
+      segment.fileoff = read64(image, command + 40);
+      segment.filesize = read64(image, command + 48);
+      segment.nsects = read32(image, command + 64);
+      segments.push_back(std::move(segment));
+    }
+    command += size;
+  }
+  return segments;
+}
+
 struct MachSection {
   bool found = false;
   std::uint64_t addr = 0;
@@ -285,6 +324,47 @@ void testRelocatable() {
       static_cast<std::int32_t>(read32(image, text.offset + 6));
   const std::uint64_t writeTarget = text.addr + 6 + 4 + writeCall;
   check(writeTarget == stubs.addr, "the import call still lands on __stubs");
+}
+
+// The object the backend emits must be one `ld` accepts: `__TEXT` from address
+// zero and `__DATA` after it. Emitting both segments at zero made the data
+// segment overlap the text one, and `ld` refused the object with "vm range of
+// segment '' overlaps segment '__DATA'" -- so the library build was broken on
+// macOS while every data-less object kept working.
+void testObjectSegmentLayout() {
+  const std::vector<std::uint8_t> text = {0xC3};
+  std::vector<std::uint8_t> block(16);
+  for (std::size_t i = 0; i < block.size(); ++i) {
+    block[i] = static_cast<std::uint8_t>(0x50 + i);
+  }
+  const std::vector<std::uint8_t> withData =
+      buildRelocatableObject(Target::macX64(), text, {}, {}, {{"main", 0}}, {}, block);
+
+  const std::vector<MachSegment> segments = segmentsOf(withData);
+  check(segments.size() == 2, "an object with data declares two segments");
+  if (segments.size() != 2) return;
+  check(segments[0].vmaddr == 0, "the text segment starts at zero");
+  check(segments[1].vmaddr >= segments[0].vmaddr + segments[0].vmsize,
+        "the data segment starts after the text segment, so they cannot overlap");
+  check(segments[1].vmsize == block.size(), "the data segment covers the block");
+  check(segments[1].fileoff + segments[1].filesize <= withData.size(),
+        "the data segment lies inside the file");
+
+  const MachSection data = findSection(withData, "__data");
+  check(data.found && data.addr == segments[1].vmaddr, "__data is addressed at its segment's base");
+  check(data.size == block.size(), "__data is the block, whole");
+  check(std::memcmp(withData.data() + data.offset, block.data(), block.size()) == 0,
+        "the block's bytes sit at __data's file offset");
+
+  // A data-less object keeps one segment that covers its sections, which is the
+  // shape every existing fixture emits.
+  const std::vector<std::uint8_t> plain =
+      buildRelocatableObject(Target::macX64(), text, {}, {}, {{"main", 0}});
+  const std::vector<MachSegment> plainSegments = segmentsOf(plain);
+  check(plainSegments.size() == 1, "an object without data declares one segment");
+  if (plainSegments.size() == 1) {
+    check(plainSegments[0].vmsize >= text.size(), "that segment covers __text");
+  }
 }
 
 // The object's writable block becomes `__DATA,__data`, and a `lea` into its
@@ -701,6 +781,7 @@ int main() {
   testDataImport();
   testRelocatable();
   testWritableData();
+  testObjectSegmentLayout();
   testContainerStructure();
   testFunctionStarts();
   testUnwindInfo();
