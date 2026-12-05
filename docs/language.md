@@ -5129,6 +5129,64 @@ becomes a table array.
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
+### 12.33 Statistics
+
+`import std.stats;` is descriptive statistics over arrays of numbers. It adds
+no runtime type, opcode or builtin: every entry point is plain Oskel over
+indexing, `len`, `type`, `floor`, `sqrt`, `sorted` and `panic`, so the VM,
+`oskel build` and WebAssembly agree by construction.
+
+```oskl
+import std.stats.*;
+
+let xs = [2, 4, 4, 4, 5, 5, 7, 9];
+
+print(mean(xs));        // 5
+print(median([4, 1, 3, 2]));                    // 2.5
+print(mode(["a", "b", "a"]));                   // a
+print(stddev(xs));      // 2
+print(percentile(xs, 75));                      // 5.5
+print(histogram([0, 0, 1, 1], 2)[1].count);     // 2
+print(correlation([1, 2, 3], [3, 5, 7]));       // 1
+```
+
+| Function | Description |
+| --- | --- |
+| `mean(xs)` | Arithmetic mean. |
+| `median(xs)` | The middle value, or the average of the two middle values. |
+| `mode(xs)` / `modes(xs)` | The most frequent value / every value tied for it, in first-seen order. |
+| `variance(xs)` / `stddev(xs)` | **Population** variance and its square root (divide by `n`). |
+| `varianceSample(xs)` / `stddevSample(xs)` | **Sample** variance and its square root (divide by `n - 1`); needs two values. |
+| `span(xs)` | Largest minus smallest. The name is `span`, not `range`, because `range` is a language builtin. |
+| `quantile(xs, q)` / `percentile(xs, p)` | The value at `q` in `0..1` / `p` in `0..100`, with linear interpolation between the closest ranks (NumPy's default, Excel's `PERCENTILE.INC`). |
+| `quartiles(xs)` | `[q1, q2, q3]`; `q2` is the median. |
+| `iqr(xs)` | Interquartile range: `q3 - q1`. |
+| `frequency(xs)` | `[{value, count}]` distinct values and how often each occurs, in first-seen order. |
+| `histogram(xs, bins)` | `bins` equal-width `{from, to, count}` buckets over `[min, max]`. |
+| `covariance(xs, ys)` | Population covariance of two equal-length samples. |
+| `correlation(xs, ys)` | Pearson coefficient in `-1..1`. |
+
+Every numeric entry point validates its input and raises a runtime error naming
+the function, so an empty sample (`stats.mean: the array is empty`) or a
+non-number (`stats.mean: expected a number, got 'string'`) fails where the call
+is, not later inside an operator. `frequency` is the one entry point that
+accepts an empty array, because its answer is simply `[]`; `histogram` and
+`varianceSample` still need values to be meaningful. `mode`, `modes` and
+`frequency` compare structurally, so they work for any element type, not only
+numbers.
+
+Arithmetic is `double`, like Java's statistics libraries: a sample of `int`
+values is accumulated as `double`, so an `int` above 2^53 loses precision.
+Sorting entry points (`median`, `quantile`, `percentile`, `quartiles`) sort a
+copy and never reorder the caller's array, and they are `O(n log n)`; a
+`frequency` scan is the simple `O(n^2)` lookup, which is the right trade for the
+sample sizes a pure-Oskel helper sees.
+
+Each quantile call sorts its own copy, because a caller's array must never be
+reordered. `quartiles` is the one that sorts once and answers three positions,
+so a caller that needs more than one cut point should prefer it over three
+`quantile` calls.
+
 ### 13.1 Recovering from an error: `pcall`
 
 `pcall(fn, args...)` calls `fn` with the remaining arguments and turns a
@@ -5706,7 +5764,8 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15) and `std.test` (§12.29). `std.ffi` (§12.8.4) is the
+`std.fs` (§12.15), `std.stats` (§12.33) and `std.test` (§12.29). `std.ffi`
+(§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules
 (`std.io.StringReader`, `std.io.StringWriter`) and namespace modules

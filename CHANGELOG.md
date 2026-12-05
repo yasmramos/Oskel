@@ -11,6 +11,22 @@ may change between minor versions.
 
 ### Added
 
+- **`std.stats`.** Descriptive statistics over arrays of numbers, in pure Oskel
+  over the portable primitive surface (so the VM, `oskel build` and WebAssembly
+  produce identical numbers). Centre: `mean`, `median`, `mode`/`modes` (the
+  latter two compare structurally and keep first-seen order). Spread:
+  population `variance`/`stddev` and sample `varianceSample`/`stddevSample`,
+  `span` (the range, renamed because `range` is a language builtin) and `iqr`.
+  Position: `quantile`/`percentile` with linear interpolation between the
+  closest ranks (NumPy's default, Excel's `PERCENTILE.INC`), plus `quartiles`.
+  Distribution: `frequency` and `histogram`. Two samples: `covariance` and
+  Pearson `correlation`. Every numeric entry point validates its input and
+  raises a runtime error naming the function rather than failing inside an
+  operator, and the sorting entry points never reorder the caller's array.
+  `tests/95_std_stats.oskl` is the VM fixture (including the error messages
+  through `pcall`); `tests/native_build_stats.oskl` pins the native build and
+  the WebAssembly module.
+
 - **`oskelp bench` in the Oskel implementation.** The Oskel `oskelp`
   (`tools/oskelp`) now runs the programs under `benches/`, reporting the best
   wall-clock time of `--iterations` runs (default `1`), with the same filter,
