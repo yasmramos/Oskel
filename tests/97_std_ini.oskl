@@ -1,0 +1,261 @@
+// std.ini: INI documents, typed reads, rendering and text-preserving edits.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_ini.oskl`).
+
+import std.ini;
+import std.ini as ini;
+import { parse, tryParse, render, get, getOr, getInt, getIntOr, getDouble,
+  getDoubleOr, getBool, getBoolOr, setValue, removeKey } from std.ini;
+
+let config = [
+  "; a desktop config",
+  "# another comment style",
+  "startup = fast",
+  "home: C:\\Users\\me",
+  "",
+  "[database]",
+  "host = localhost",
+  "port = 5432",
+  "ratio = 0.75",
+  "enabled = yes",
+  "path = \"C:\\new\\table\"",
+  "",
+  "[ui]",
+  "theme = dark   ; keep this note",
+  "title = 'A \"quoted\" title'",
+  "title2 = \"a 'single' quote\"",
+  "url = http://example.com/a#frag",
+].join("\n") + "\n";
+
+// --- sections, separators and comments --------------------------------------
+
+let doc = parse(config);
+assertEq(doc[""].startup, "fast");
+assertEq(doc[""].home, "C:\\Users\\me");
+assertEq(doc.database.host, "localhost");
+assertEq(doc.database.port, "5432");
+assertEq(doc.ui.theme, "dark");
+assertEq(doc.ui.url, "http://example.com/a#frag");
+
+// `key: value` is accepted beside `key = value`.
+assertEq(parse("a: 1\nb = 2\n")[""].a, "1");
+assertEq(parse("a = 1\n")[""].a, "1");
+
+// A repeated header merges into the section instead of replacing it.
+let merged = parse("[a]\nx = 1\n[b]\ny = 2\n[a]\nz = 3\n");
+assertEq(merged.a.x, "1");
+assertEq(merged.a.z, "3");
+assertEq(merged.b.y, "2");
+
+// Comments and blank lines carry no values, and a key may be followed by a
+// whole-line comment.
+let sparse = parse("# top\n\n; mid\n[s]\n\nk = v\n# end\n");
+assertEq(sparse.s.k, "v");
+assertEq(len(sparse), 1);
+
+// Only a whole-line comment and a trailing marker after whitespace start a
+// comment: a `#` inside a value stays part of it.
+assertEq(parse("a = x#y\n")[""].a, "x#y");
+assertEq(parse("a = x #y\n")[""].a, "x");
+assertEq(parse("a = x ; y\n")[""].a, "x");
+assertEq(parse("a = x;\n")[""].a, "x;");
+// A trailing comment survives its surrounding whitespace.
+assertEq(parse("a = value   # note\n")[""].a, "value");
+
+// A quoted value is literal: a backslash is not an escape, which is what a
+// Windows path needs.
+assertEq(parse("a = \"C:\\new\\table\"\n")[""].a, "C:\\new\\table");
+assertEq(parse("a = 'C:\\path'\n")[""].a, "C:\\path");
+// A doubled quote inside a quoted value is the quote itself.
+assertEq(parse("a = \"say \"\"hi\"\"\"\n")[""].a, "say \"hi\"");
+assertEq(parse("a = 'it''s'\n")[""].a, "it's");
+// A quoted value keeps an empty one and one that would otherwise be a comment.
+assertEq(parse("a = \"\"\n")[""].a, "");
+assertEq(parse("a = \"; not a comment\"\n")[""].a, "; not a comment");
+
+// A leading UTF-8 BOM is skipped, because a Windows editor writes one.
+let bom = parse("\uFEFF" + "a = 1\n");
+assertEq(bom[""].a, "1");
+
+// --- typed reads ------------------------------------------------------------
+
+assertEq(get(doc, "database", "host"), "localhost");
+assertEq(get(doc, "", "startup"), "fast");
+assertEq(get(doc, "database", "missing"), nil);
+assertEq(get(doc, "missing", "host"), nil);
+// A hand-built document may hold a scalar where a parse holds text.
+assertEq(get({s: {n: 7}}, "s", "n"), 7);
+
+assertEq(getOr(doc, "database", "host", "x"), "localhost");
+assertEq(getOr(doc, "database", "missing", "x"), "x");
+assertEq(getOr({s: {n: 7}}, "s", "n", "fallback"), "fallback");
+assertEq(getOr(doc, "missing", "host", "fallback"), "fallback");
+
+assertEq(getInt(doc, "database", "port"), 5432);
+assertEq(getIntOr(doc, "database", "port", 1), 5432);
+assertEq(getIntOr(doc, "database", "missing", 1), 1);
+assertEq(getIntOr(doc, "database", "host", 1), 1);
+let signed = parse("a = +42\nb = -7\n");
+assertEq(getInt(signed, "", "a"), 42);
+assertEq(getInt(signed, "", "b"), -7);
+
+assertEq(getDouble(doc, "database", "ratio"), 0.75);
+assertEq(getDoubleOr(doc, "database", "ratio", 1.0), 0.75);
+assertEq(getDoubleOr(doc, "database", "port", 1.0), 5432.0);
+assertEq(getDoubleOr(doc, "database", "missing", 1.5), 1.5);
+assertEq(getDouble(parse("a = 1e3\n"), "", "a"), 1000.0);
+
+assertEq(getBool(doc, "database", "enabled"), true);
+assertEq(getBoolOr(doc, "database", "enabled", false), true);
+assertEq(getBoolOr(doc, "database", "missing", true), true);
+assertEq(getBoolOr(doc, "database", "host", false), false);
+assertEq(getBool(parse("a = TRUE\n"), "", "a"), true);
+assertEq(getBool(parse("a = Off\n"), "", "a"), false);
+assertEq(getBool(parse("a = 1\n"), "", "a"), true);
+assertEq(getBool(parse("a = 0\n"), "", "a"), false);
+
+// --- errors -----------------------------------------------------------------
+
+assertEq(tryParse("k\n").error, "std.ini: 1:1: expected '=' after the key");
+assertEq(tryParse("k = a\nk = b\n").error, "std.ini: 2:5: duplicate key 'k'");
+assertEq(tryParse("k = \"abc\n").ok, false);
+assertEq(tryParse("[]\n").ok, false);
+assertEq(tryParse("[a\n").ok, false);
+assertEq(tryParse("k = v extra\n").ok, false);
+
+// `parse` raises the same text `tryParse` reports.
+let raised = pcall(() => parse("k\n"));
+assertEq(raised.ok, false);
+assertEq(str(raised.error), "std.ini: 1:1: expected '=' after the key");
+
+// A typed read names the section and the key, and a missing key is distinct
+// from a value that cannot be converted.
+let missingInt = pcall(() => getInt(doc, "database", "missing"));
+assertEq(str(missingInt.error), "std.ini: no key 'missing' in section '[database]'");
+let badInt = pcall(() => getInt(doc, "database", "host"));
+assertEq(str(badInt.error), "std.ini: key 'host' in section '[database]' is not an integer: 'localhost'");
+let badDouble = pcall(() => getDouble(doc, "database", "host"));
+assertEq(str(badDouble.error), "std.ini: key 'host' in section '[database]' is not a number: 'localhost'");
+let badBool = pcall(() => getBool(doc, "database", "host"));
+assertEq(str(badBool.error), "std.ini: key 'host' in section '[database]' is not a boolean: 'localhost'");
+let missingGlobal = pcall(() => getInt(doc, "", "nope"));
+assertEq(str(missingGlobal.error), "std.ini: no key 'nope' in the global section");
+
+// --- rendering --------------------------------------------------------------
+
+// The global section goes first, then the named sections and their keys
+// sorted, with one blank line between blocks.
+assertEq(render(parse("b = 2\na = 1\n")), "a = 1\nb = 2\n");
+assertEq(render(parse("b = 2\na = 1\n[s]\nz = 3\ny = 4\n")),
+  "a = 1\nb = 2\n\n[s]\ny = 4\nz = 3\n");
+assertEq(render(parse("[a]\n")), "[a]\n");
+assertEq(render({}), "");
+// Values that would not read back unchanged are quoted; a plain one is bare.
+assertEq(render(parse("a = \"x y\"\n")), "a = x y\n");
+assertEq(render(parse("a = \"\"\n")), "a = \"\"\n");
+assertEq(render(parse("a = \" pad \"\n")), "a = \" pad \"\n");
+assertEq(render(parse("a = \";x\"\n")), "a = \";x\"\n");
+assertEq(render(parse("a = \"x # y\"\n")), "a = \"x # y\"\n");
+assertEq(render(parse("a = \"say \\\"hi\\\"\"\n")), "a = \"say \"\"hi\"\"\"\n");
+assertEq(render(parse("a = \"C:\\path\"\n")), "a = C:\\path\n");
+// A scalar is written with `str`; it reads back as the text it was written as.
+assertEq(render({s: {n: 7, flag: true, ratio: 0.5}}),
+  "[s]\nflag = true\nn = 7\nratio = 0.5\n");
+
+// Round trip: text keeps its meaning, and the rendering is stable.
+assertEq(parse(render(doc)), doc);
+assertEq(render(parse(render(doc))), render(doc));
+
+// A document that cannot be written is refused rather than rendered lossily.
+let badKey = pcall(() => render({s: {"a = b": "x"}}));
+assertEq(str(badKey.error), "std.ini: invalid key 'a = b'");
+let badSection = pcall(() => render({"]": {a: "x"}}));
+assertEq(str(badSection.error), "std.ini: invalid section name ']'");
+let badValue = pcall(() => render({s: {a: ["x"]}}));
+assertEq(str(badValue.error), "std.ini: a value must be a scalar, got 'array'");
+let newlineValue = pcall(() => render({s: {a: "x\ny"}}));
+assertEq(str(newlineValue.error), "std.ini: a value cannot contain a line break");
+
+// --- text-preserving edits --------------------------------------------------
+
+// Replacing a value keeps the comment, the separator gap and the rest of the
+// file.
+let replaced = setValue(config, "ui", "theme", "light");
+assert(replaced.contains("theme = light   ; keep this note"));
+assert(replaced.contains("; a desktop config"));
+assertEq(parse(replaced).ui.theme, "light");
+assertEq(parse(replaced).database.host, "localhost");
+
+// A value that needs quoting is written quoted, with the inner quotes doubled.
+let quotedEdit = setValue("[s]\n", "s", "text", "a \"b\" # c");
+assertEq(quotedEdit, "[s]\ntext = \"a \"\"b\"\" # c\"\n");
+assertEq(parse(quotedEdit).s.text, "a \"b\" # c");
+
+// A new key goes inside its section, after the last non-blank line.
+let inserted = setValue(config, "database", "user", "admin");
+assertEq(parse(inserted).database.user, "admin");
+assertEq(parse(inserted).database.host, "localhost");
+assert(inserted.indexOf("user = admin") < inserted.indexOf("[ui]"));
+
+// A key in the global section goes before the first header.
+let globalInserted = setValue(config, "", "log", "/tmp/app.log");
+assertEq(parse(globalInserted)[""].log, "/tmp/app.log");
+assert(globalInserted.indexOf("log = /tmp/app.log") < globalInserted.indexOf("[database]"));
+
+// A missing section is appended with its key.
+let appended = setValue(config, "dev", "runner", true);
+assertEq(parse(appended).dev.runner, "true");
+assertEq(parse(appended).database.host, "localhost");
+
+// The file's line endings and its BOM survive an edit.
+let crlf = "[a]\r\nx = 1\r\n";
+let crlfEdited = setValue(crlf, "a", "y", 2);
+assert(crlfEdited.contains("\r\n"));
+assertEq(crlfEdited.replace("\r\n", "").contains("\r"), false);
+assertEq(parse(crlfEdited).a.y, "2");
+let bomEdited = setValue("\uFEFF" + "a = 1\n", "", "b", 2);
+assert(bomEdited.startsWith("\uFEFF"));
+assertEq(parse(bomEdited).b, "2");
+
+// An edit that would write an unrepresentable key or value is refused.
+let badKeyEdit = pcall(() => setValue("[s]\n", "s", "a b", "x"));
+assertEq(str(badKeyEdit.error), "std.ini: invalid key 'a b'");
+let newlineEdit = pcall(() => setValue("[s]\n", "s", "k", "a\nb"));
+assertEq(str(newlineEdit.error), "std.ini: a value cannot contain a line break");
+
+// --- removeKey --------------------------------------------------------------
+
+let removed = removeKey(config, "ui", "theme");
+assertEq(removed.ok, true);
+assertEq(removed.error, "");
+assertEq(parse(removed.text).ui.theme, nil);
+assertEq(parse(removed.text).ui.title, "A \"quoted\" title");
+assert(removed.text.contains("; a desktop config"));
+
+let missingKey = removeKey(config, "ui", "nope");
+assertEq(missingKey.ok, false);
+assertEq(missingKey.error, "std.ini: key 'nope' is not declared");
+assertEq(missingKey.text, config);
+
+let missingSection = removeKey(config, "nope", "k");
+assertEq(missingSection.ok, false);
+assertEq(missingSection.error, "std.ini: no [nope] section");
+
+// The global section is always present, so removing its key is the only test.
+let removedGlobal = removeKey("a = 1\nb = 2\n", "", "a");
+assertEq(removedGlobal.ok, true);
+assertEq(removedGlobal.text, "b = 2\n");
+
+// A BOM survives a removal.
+let bomRemoved = removeKey("\uFEFF" + "a = 1\nb = 2\n", "", "a");
+assertEq(bomRemoved.text, "\uFEFF" + "b = 2\n");
+
+// --- the alias and the qualified form ---------------------------------------
+
+assertEq(ini.get(doc, "database", "port"), "5432");
+assertEq(std.ini.getInt(doc, "database", "port"), 5432);
+assertEq(tryParse("a = 1\n").ok, true);
+
+print("std.ini ok");
