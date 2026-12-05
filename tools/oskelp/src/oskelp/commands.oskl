@@ -1,0 +1,448 @@
+// The commands. Each one answers an exit code and prints what the C++
+// implementation prints, so the two `oskelp` binaries are interchangeable.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+import std.semver as semver;
+import std.toml;
+
+import oskelp.manifest as manifest;
+import oskelp.project as project;
+
+const kFailure = 1;
+const kUsage = 64;
+const kIoError = 66;
+const kTestsFailed = 101;
+
+fn report(message: string): void {
+  eprint("oskelp: error: ${message}");
+}
+
+fn _manifestTemplate(name: string): string {
+  return "[package]\nname = \"${name}\"\nversion = \"0.1.0\"\nentry = \"src/${name}/main.oskl\"\n\n[dependencies]\n";
+}
+
+fn _mainTemplate(name: string): string {
+  return "// Entry point for the `${name}` package.\n"
+    + "// Run it with `oskelp run`; build a native binary with `oskelp build`.\n\n"
+    + "import { message } from ${name}.greeting;\n\n"
+    + "print(message(\"world\"));\n";
+}
+
+fn _greetingTemplate(): string {
+  return "// A module of the package. It is imported as `<package>.greeting`.\n\n"
+    + "fn message(name: string): string {\n"
+    + "  return \"Hello, \${name}!\";\n"
+    + "}\n";
+}
+
+fn _testTemplate(name: string): string {
+  return "// Run with `oskelp test`. Every `@Test` function is one test.\n\n"
+    + "import { message } from ${name}.greeting;\n\n"
+    + "@Test\n"
+    + "fn greets(): void {\n"
+    + "  let text = message(\"test\");\n"
+    + "  if (text != \"Hello, test!\") {\n"
+    + "    panic(\"expected 'Hello, test!', got '\${text}'\");\n"
+    + "  }\n"
+    + "}\n";
+}
+
+fn _writeIfMissing(target: string, text: string): void {
+  if (!fs.exists(target)) {
+    fs.writeText(target, text);
+  }
+}
+
+fn _writeSkeleton(directory: string, name: string): void {
+  project.makeDirs(path.join(directory, "src/${name}"));
+  project.makeDirs(path.join(directory, "tests"));
+  _writeIfMissing(path.join(directory, "oskel.toml"), _manifestTemplate(name));
+  _writeIfMissing(path.join(directory, ".gitignore"), "/target\n/.oskel\n");
+  _writeIfMissing(path.join(directory, "src/${name}/main.oskl"), _mainTemplate(name));
+  _writeIfMissing(path.join(directory, "src/${name}/greeting.oskl"), _greetingTemplate());
+  _writeIfMissing(path.join(directory, "tests/smoke.oskl"), _testTemplate(name));
+}
+
+fn commandNew(target: string, name: string, vcs: string): int {
+  let directory = manifest.absolute(target);
+  if (dirs.exists(directory) && len(dirs.listDir(directory)) > 0) {
+    report("'${target}' already exists and is not empty");
+    return kFailure;
+  }
+  let packageName = name == "" ? path.basename(directory) : name;
+  _writeSkeleton(directory, packageName);
+  if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
+    eprint("oskelp: warning: git init failed; the project was created without a repository");
+  }
+  print("created ${target} (package ${packageName})");
+  return 0;
+}
+
+fn commandInit(target: string, name: string, vcs: string): int {
+  let directory = manifest.absolute(target == "" ? "." : target);
+  let packageName = name == "" ? path.basename(directory) : name;
+  _writeSkeleton(directory, packageName);
+  if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
+    eprint("oskelp: warning: git init failed; the project was created without a repository");
+  }
+  print("initialized ${directory} (package ${packageName})");
+  return 0;
+}
+
+fn _latestVersion(name: string): string {
+  let registry = process.env("OSKEL_REGISTRY");
+  if (registry == "") {
+    return "";
+  }
+  let directory = path.join(manifest.absolute(registry), name);
+  var best = "";
+  if (dirs.isDir(directory)) {
+    for entry in dirs.listDir(directory) {
+      if (semver.isValid(entry) && !entry.contains("-") && (best == "" || semver.compare(entry, best) > 0)) {
+        best = entry;
+      }
+    }
+  }
+  return best;
+}
+
+fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  var value = nil;
+  var shown = "";
+  if (pathOption != "") {
+    value = {path: pathOption};
+    shown = "path ${pathOption}";
+  } else {
+    let requirement = version == "" ? "^" + _latestVersion(name) : version;
+    if (requirement == "^") {
+      report("no published version of '${name}' found; set $OSKEL_REGISTRY or pass --version");
+      return kFailure;
+    }
+    value = requirement;
+    shown = "version ${requirement}";
+  }
+  fs.writeText(package.path, toml.setValue(fs.readText(package.path), ["dependencies", name], value));
+  let prepared = project.prepare(package.path);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  print("added '${name}' (${shown})");
+  return 0;
+}
+
+fn commandRemove(name: string, manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  let edited = toml.removeKey(fs.readText(package.path), ["dependencies", name]);
+  if (!edited.ok) {
+    report(edited.error);
+    return kFailure;
+  }
+  fs.writeText(package.path, edited.text);
+  let prepared = project.prepare(package.path);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  print("removed '${name}'");
+  return 0;
+}
+
+fn commandBuild(manifestPath: string, target: string, mode: string): int {
+  let prepared = project.prepare(manifestPath);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let tool = project.compiler();
+  if (!tool.ok) {
+    report(tool.error);
+    return kFailure;
+  }
+  let binary = project.targetBinary(package.dir, package.name, target);
+  project.makeDirs(path.dirname(binary));
+  var arguments = tool.prefix.slice();
+  arguments.push(package.entry);
+  arguments.push("-o");
+  arguments.push(binary);
+  if (target != "") {
+    arguments.push("--target");
+    arguments.push(target);
+  }
+  if (mode != "") {
+    arguments.push("--mode");
+    arguments.push(mode);
+  }
+  let code = project.run(tool.program, arguments, project.environment(package, prepared.depsDir), package.dir);
+  if (code != 0) {
+    report("the compiler exited with status ${code}");
+    return code;
+  }
+  print("built target/${path.basename(binary)}");
+  return 0;
+}
+
+fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, extra: array): int {
+  let prepared = project.prepare(manifestPath);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let environment = project.environment(package, prepared.depsDir);
+  if (nativeMode) {
+    let built = commandBuild(manifestPath, target, mode);
+    if (built != 0) {
+      return built;
+    }
+    let binary = project.targetBinary(package.dir, package.name, target);
+    return project.run(binary, extra, environment, package.dir);
+  }
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  var arguments = [package.entry];
+  for argument in extra {
+    arguments.push(argument);
+  }
+  return project.run(engine, arguments, environment, package.dir);
+}
+
+fn commandCheck(manifestPath: string): int {
+  let prepared = project.prepare(manifestPath);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  let code = project.run(engine, ["-c", package.entry], project.environment(package, prepared.depsDir), package.dir);
+  if (code != 0) {
+    return code;
+  }
+  print("checked ${package.entry}");
+  return 0;
+}
+
+fn _testFiles(testsDir: string): array {
+  var files = [];
+  if (!dirs.isDir(testsDir)) {
+    return files;
+  }
+  for entry in dirs.walk(testsDir) {
+    if (!dirs.isDir(entry) && path.extension(entry) == ".oskl") {
+      files.push(entry);
+    }
+  }
+  files.sort();
+  return files;
+}
+
+fn _binaryName(file: string): string {
+  return path.basename(file).replace(".", "_");
+}
+
+fn _readNames(listing: string): array {
+  var names = [];
+  if (!fs.exists(listing)) {
+    return names;
+  }
+  for line in fs.readText(listing).split("\n") {
+    if (len(line) > 0) {
+      names.push(line.trim());
+    }
+  }
+  return names;
+}
+
+fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string): int {
+  let prepared = project.prepare(manifestPath);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let environment = project.environment(package, prepared.depsDir);
+  let files = _testFiles(path.join(package.dir, "tests"));
+  if (len(files) == 0) {
+    print("no tests found under tests");
+    return 0;
+  }
+  let engine = project.findTool("oskel");
+  var lister = project.findTool("oskelc");
+  if (lister == "") {
+    lister = engine;
+  }
+  if (lister == "") {
+    report("cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL");
+    return kFailure;
+  }
+  let binaryDir = path.join(package.dir, "target/tests");
+  project.makeDirs(binaryDir);
+  var passed = 0;
+  var failed = 0;
+  var filtered = 0;
+  for file in files {
+    let display = path.relative(package.dir, file);
+    let base = _binaryName(file);
+    let listing = path.join(binaryDir, base + ".tests");
+    let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
+    if (discovery != 0) {
+      print("test ${display} ... FAILED (discovery exit ${discovery})");
+      failed = failed + 1;
+      continue;
+    }
+    let names = _readNames(listing);
+    let fileMatches = filter == "" || display.contains(filter);
+    if (len(names) == 0) {
+      if (!fileMatches) {
+        filtered = filtered + 1;
+        continue;
+      }
+      write("test ${display} ... ");
+      let code = _runOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+      if (code == 0) {
+        print("ok");
+        passed = passed + 1;
+      } else {
+        print("FAILED (exit ${code})");
+        failed = failed + 1;
+      }
+      continue;
+    }
+    for name in names {
+      if (!fileMatches && !name.contains(filter)) {
+        filtered = filtered + 1;
+        continue;
+      }
+      write("test ${display}::${name} ... ");
+      let runner = path.join(binaryDir, base + "." + name + ".oskl");
+      var source = fs.readText(file);
+      if (len(source) > 0 && source[len(source) - 1] != "\n") {
+        source = source + "\n";
+      }
+      fs.writeText(runner, source + name + "();\n");
+      let code = _runOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+      dirs.remove(runner);
+      if (code == 0) {
+        print("ok");
+        passed = passed + 1;
+      } else {
+        print("FAILED (exit ${code})");
+        failed = failed + 1;
+      }
+    }
+  }
+  print("");
+  let verdict = failed == 0 ? "ok" : "FAILED";
+  var summary = "test result: ${verdict}. ${passed} passed; ${failed} failed";
+  if (filtered > 0) {
+    summary = summary + "; ${filtered} filtered out";
+  }
+  print(summary);
+  return failed == 0 ? 0 : kTestsFailed;
+}
+
+fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
+  if (!nativeMode) {
+    return project.run(engine, [source], environment, cwd);
+  }
+  let tool = project.compiler();
+  if (!tool.ok) {
+    report(tool.error);
+    return kFailure;
+  }
+  var arguments = tool.prefix.slice();
+  arguments.push(source);
+  arguments.push("-o");
+  arguments.push(binary);
+  if (target != "") {
+    arguments.push("--target");
+    arguments.push(target);
+  }
+  if (mode != "") {
+    arguments.push("--mode");
+    arguments.push(mode);
+  }
+  let code = project.run(tool.program, arguments, environment, cwd);
+  if (code != 0) {
+    return code;
+  }
+  return project.run(binary, [], environment, cwd);
+}
+
+fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: bool, visiting: array): void {
+  if (root) {
+    print("${package.name} v${package.version}");
+  } else {
+    print(prefix + (last ? "`-- " : "|-- ") + "${package.name} v${package.version}");
+  }
+  let childPrefix = root ? "" : prefix + (last ? "    " : "|   ");
+  let names = manifest.dependencyNames(package);
+  var index = 0;
+  for name in names {
+    index = index + 1;
+    let isLast = index == len(names);
+    if (visiting.contains(name)) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (cycle)");
+      continue;
+    }
+    if (!resolution.packages.has(name)) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (missing)");
+      continue;
+    }
+    let child = resolution.packages[name];
+    let loaded = manifest.load(child.path);
+    if (!loaded.ok) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (missing)");
+      continue;
+    }
+    visiting.push(name);
+    _printNode(loaded.value, resolution, childPrefix, isLast, false, visiting);
+    visiting.removeAt(len(visiting) - 1);
+  }
+}
+
+fn commandTree(manifestPath: string): int {
+  let prepared = project.prepare(manifestPath);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  var visiting = [prepared.project.name];
+  _printNode(prepared.project, prepared.resolution, "", true, true, visiting);
+  return 0;
+}
+
+fn commandClean(manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  project.removeTree(path.join(loaded.value.dir, "target"));
+  project.removeTree(path.join(loaded.value.dir, ".oskel"));
+  print("removed target/ and .oskel/");
+  return 0;
+}

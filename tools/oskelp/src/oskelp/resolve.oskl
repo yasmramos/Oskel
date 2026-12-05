@@ -1,0 +1,123 @@
+// The dependency graph. A path dependency is loaded where it lives; a registry
+// dependency is picked from `$OSKEL_REGISTRY/<name>/<version>/`, preferring the
+// version `oskel.lock` pinned while it still satisfies the manifest.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+import std.semver as semver;
+
+import oskelp.manifest as manifest;
+
+fn registryRoot(): string {
+  let root = process.env("OSKEL_REGISTRY");
+  if (root == "") {
+    return "";
+  }
+  return manifest.absolute(root);
+}
+
+fn _pick(directory: string, name: string, requirement: string, pin: string): map {
+  var best = "";
+  if (dirs.isDir(directory)) {
+    for entry in dirs.listDir(directory) {
+      if (!semver.isValid(entry) || !semver.satisfies(entry, requirement)) {
+        continue;
+      }
+      if (best == "" || semver.compare(entry, best) > 0) {
+        best = entry;
+      }
+    }
+  }
+  if (pin != "" && semver.isValid(pin) && semver.satisfies(pin, requirement)
+      && dirs.isDir(path.join(directory, pin))) {
+    return {ok: true, error: "", value: pin};
+  }
+  if (best == "") {
+    return {ok: false, error: "no published version of '${name}' satisfies '${requirement}'"};
+  }
+  return {ok: true, error: "", value: best};
+}
+
+fn _child(parentDir: string, name: string, record: map, state: map): map {
+  if (record.kind == "path") {
+    let loaded = manifest.load(path.join(parentDir, record.path));
+    if (!loaded.ok) {
+      return loaded;
+    }
+    return {ok: true, error: "", value: {package: loaded.value, source: "path+" + record.raw}};
+  }
+  if (state.registry == "") {
+    return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
+  }
+  let directory = path.join(state.registry, name);
+  let pin = state.pins.has(name) ? state.pins[name].version : "";
+  let picked = _pick(directory, name, record.req, pin);
+  if (!picked.ok) {
+    return picked;
+  }
+  let loaded = manifest.load(path.join(directory, picked.value));
+  if (!loaded.ok) {
+    return loaded;
+  }
+  return {
+    ok: true,
+    error: "",
+    value: {package: loaded.value, source: "registry+${name}@${picked.value}"}
+  };
+}
+
+fn _visit(package: map, source: string, state: map): map {
+  let name = package.name;
+  if (state.packages.has(name)) {
+    let known = state.packages[name];
+    if (known.version != package.version) {
+      return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
+    }
+    return {ok: true, error: ""};
+  }
+  if (state.visiting.contains(name)) {
+    return {ok: false, error: "dependency cycle through '${name}'"};
+  }
+  state.visiting.push(name);
+  state.packages[name] = {
+    name: name,
+    version: package.version,
+    dir: package.dir,
+    path: package.path,
+    source: source,
+    deps: package.deps
+  };
+  state.order.push(name);
+  for dependency in manifest.dependencyNames(package) {
+    let child = _child(package.dir, dependency, package.deps[dependency], state);
+    if (!child.ok) {
+      return child;
+    }
+    let visited = _visit(child.value.package, child.value.source, state);
+    if (!visited.ok) {
+      return visited;
+    }
+  }
+  state.visiting.removeAt(len(state.visiting) - 1);
+  return {ok: true, error: ""};
+}
+
+// Resolves `root` and everything it reaches. The answer carries `packages`
+// (name -> {name, version, dir, path, source, deps}) and `order`, the names
+// sorted, which is the order the lockfile and `tree` print.
+fn resolveGraph(root: map, pins: map): map {
+  var state = {
+    packages: {},
+    order: [],
+    visiting: [],
+    pins: pins,
+    registry: registryRoot()
+  };
+  let visited = _visit(root, "", state);
+  if (!visited.ok) {
+    return visited;
+  }
+  return {ok: true, error: "", value: {packages: state.packages, order: state.order.sorted()}};
+}

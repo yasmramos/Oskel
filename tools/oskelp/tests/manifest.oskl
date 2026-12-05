@@ -1,0 +1,60 @@
+// `oskel.toml` loading: the validated `[package]` table, the dependency records
+// and the errors a broken manifest reports.
+
+import std.fs;
+import std.fs.dir as dirs;
+import oskelp.manifest;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+fn fixture(name: string, text: string): string {
+  dirs.makeDir("target");
+  dirs.makeDir("target/tests");
+  let path = "target/tests/${name}.toml";
+  fs.writeText(path, text);
+  return path;
+}
+
+@Test
+fn loadsThePackageTable(): void {
+  let path = fixture("basic", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.name == "demo", "expected name 'demo'");
+  expect(loaded.value.version == "0.1.0", "expected version '0.1.0'");
+  expect(loaded.value.entry == "src/demo/main.oskl", "expected the entry point");
+  expect(len(manifest.dependencyNames(loaded.value)) == 0, "expected no dependencies");
+}
+
+@Test
+fn readsPathAndRegistryDependencies(): void {
+  let path = fixture("deps", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\" }\njson = \"^2.0\"\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  let names = manifest.dependencyNames(loaded.value);
+  expect(names == ["json", "util"], "expected the names sorted");
+  expect(loaded.value.deps["util"].kind == "path", "util is a path dependency");
+  expect(loaded.value.deps["util"].path == "../util", "the path is kept as written");
+  expect(loaded.value.deps["json"].kind == "registry", "json is a registry dependency");
+  expect(loaded.value.deps["json"].req == "^2.0", "the requirement is kept as written");
+}
+
+@Test
+fn reportsAMissingName(): void {
+  let path = fixture("noname", "[package]\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a manifest without a name must not load");
+  expect(loaded.error == "[package] needs a non-empty string 'name'", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn reportsAnInvalidVersion(): void {
+  let path = fixture("badversion", "[package]\nname = \"demo\"\nversion = \"one\"\nentry = \"src/demo/main.oskl\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a non-semver version must not load");
+  expect(loaded.error.contains("not a semantic version"), "unexpected error: ${loaded.error}");
+}

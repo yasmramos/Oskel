@@ -972,6 +972,14 @@ a section is a closed item.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
+17. **[P1]** `oskelp` has an Oskel implementation at `tools/oskelp`
+    (`new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `tree`,
+    `clean`), built with `oskel build --mode hosted` and pinned against the C++
+    binary by `oskelp.oskl_parity`. Still C++-only: `publish`, `yank`,
+    `update`, `outdated`, `bench`, `metadata`, `--locked`, `--package` and
+    `[workspace]`. Each needs its own port; until then the two binaries are
+    interchangeable for the ten commands above, not for the whole CLI.
+
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.
