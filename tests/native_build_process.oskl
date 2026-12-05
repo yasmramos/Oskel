@@ -1,0 +1,29 @@
+// Fixture for a hosted `oskel build` (tests/build_hosted_extern.cmake):
+// `std.os.process` under the AOT backend.
+//
+// The module is the `extern "C"` surface of the host C library, so it has no
+// freestanding form; `tests/aot/process_needs_host.oskl` pins that rejection.
+// Here the hosted binary must reproduce the development VM's output, which is
+// what the runner compares -- both reach the same `getenv` and `system`.
+//
+// Nothing printed may depend on the machine: the environment's *content* is
+// only tested for presence, and every exit code comes from the command itself.
+
+import std.os.process;
+import std.os.process.*;
+
+let unset = "OSKEL_TEST_VAR_THAT_IS_NOT_SET_7d1f";
+
+print("platform =", platform());
+print("has PATH =", hasEnv("PATH"), len(env("PATH")) > 0);
+print("unset =", hasEnv(unset), env(unset) == "", envOr(unset, "fallback"));
+print("qualified =", std.os.process.envOr(unset, "x"));
+print("quoted =", shellQuote("a b"), shellQuote("plain"));
+print("exit 0 =", exec("exit 0"));
+print("exit 3 =", exec("exit 3"));
+if (platform() == "windows") {
+  print("argv =", execArgs("cmd", ["/c", "exit 7"]));
+} else {
+  print("argv =", execArgs("sh", ["-c", "exit 7"]));
+  print("missing =", exec("oskel-surely-missing-command-9f3c"));
+}

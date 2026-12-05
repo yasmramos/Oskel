@@ -1,0 +1,128 @@
+// Standard library: child processes and the environment.
+//
+// Imported as `import std.os.process;` (qualified: `std.os.process.exec`),
+// `import std.os.process.*;` (unqualified: `exec`), `import std.os.process as
+// proc;` or `import { exec, env } from std.os.process;`.
+//
+// This module is the `extern "C"` surface of the C library, so it needs a host.
+// The development VM and a hosted `oskel build` have one; a freestanding image,
+// a bare-metal image and a WASM module do not, and `oskel build` refuses a
+// program that imports it by name -- `std.os.process requires a hosted binary;
+// add '--mode hosted'`, or `std.os.process is unavailable on WebAssembly; it
+// runs the host shell` -- with exit 65, never a mis-compiled image. The
+// requirement is recorded on the module itself, so the import decides, not
+// whichever symbol the lowerer happens to reach first. That is also why `std.os`
+// stays freestanding-safe and does not re-export this module.
+//
+// `exec` runs the host shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
+// Windows -- so its argument is a *shell command line*, not a program plus an
+// argument vector. Quote every value with `shellQuote` before joining it, or a
+// path with a space silently becomes two arguments; `execArgs` does exactly
+// that and is what a tool should call.
+//
+// The environment is read-only: `env` answers `""` for a variable that is not
+// set, `hasEnv` tells that apart from a variable set to the empty string, and
+// `envOr` takes the fallback.
+
+extern "C" {
+  // The raw bindings, in C's own terms: `getenv` answers the value as a
+  // `cstring` (NULL when the variable is not set) and `system` the undecoded
+  // status. `env`/`exec` are the surface to use; these stay public because a
+  // program that needs C's exact behaviour should not have to redeclare them.
+  fn getenv(name: cstring): cstring;
+  fn system(command: cstring): int32;
+}
+
+// Captured when the module loads, like `std.clib` does: builtins and globals
+// share one namespace, so a program-level `cstr` would otherwise shadow the
+// builtin inside the module.
+let _cstr = cstr;
+
+@MustUse
+fn _isWindows(): bool {
+  return platform() == "windows";
+}
+
+// True when `name` is set, even to the empty string.
+@MustUse
+fn hasEnv(name: string): bool {
+  return getenv(name) != nil;
+}
+
+// The value of `name`, or `""` when it is not set.
+@MustUse
+fn env(name: string): string {
+  let value = getenv(name);
+  if (value == nil) {
+    return "";
+  }
+  return _cstr(value);
+}
+
+// The value of `name`, or `fallback` when it is not set.
+@MustUse
+fn envOr(name: string, fallback: string): string {
+  let value = getenv(name);
+  if (value == nil) {
+    return fallback;
+  }
+  return _cstr(value);
+}
+
+// `text` as one shell word. POSIX puts it in single quotes and closes and
+// reopens them around an embedded quote; `cmd.exe` puts it in double quotes and
+// doubles an embedded one, which is what the C runtime's argument parser undoes.
+@MustUse
+fn shellQuote(text: string): string {
+  if (_isWindows()) {
+    var out = "\"";
+    for c in text {
+      if (c == "\"") {
+        out = out + "\"\"";
+      } else {
+        out = out + c;
+      }
+    }
+    return out + "\"";
+  }
+  var out = "'";
+  for c in text {
+    if (c == "'") {
+      out = out + "'\\''";
+    } else {
+      out = out + c;
+    }
+  }
+  return out + "'";
+}
+
+// Runs `command` through the host shell and answers its exit code. On POSIX the
+// C `system` status packs a signal death and an exit code, and `exec` decodes
+// both, so a killed child reads as `128 + signal` the way a shell reports it.
+// `-1` means the shell itself could not be started.
+fn exec(command: string): int {
+  let status = system(command);
+  // The ABI may hand `-1` back sign-extended or zero-extended.
+  if (status == -1 || status == 4294967295) {
+    return -1;
+  }
+  if (_isWindows()) {
+    return status;
+  }
+  let signal = status & 127;
+  if (signal != 0) {
+    return 128 + signal;
+  }
+  return (status >> 8) & 255;
+}
+
+// Runs `program` with `args`, each argument quoted so the shell passes it
+// through unchanged, and answers its exit code.
+fn execArgs(program: string, args: array): int {
+  var parts = [];
+  parts.push(shellQuote(program));
+  for arg in args {
+    parts.push(shellQuote(str(arg)));
+  }
+  return exec(parts.join(" "));
+}

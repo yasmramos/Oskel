@@ -323,6 +323,27 @@ what is not true rather than reporting it as a caveat:
   `StringWriter` are classes (maps with closures), and `splitLines`/`joinLines`
   are free functions. `tests/62_std_io.oskl` is the VM test and
   `tests/native_build_io.oskl` the VM/AOT/WASM parity fixture.
+- `std.os.process` is the one standard-library module that is **hosted-only by
+  import**. It declares the C library's `getenv` and `system`, so the compiler
+  records the requirement on the module (`HostRequirements::process`, the
+  `kOskcNeedsProcess` header bit) and `runBuildCommand` refuses it by name --
+  `std.os.process requires a hosted binary; add '--mode hosted'`, or
+  `std.os.process is unavailable on WebAssembly; it runs the host shell` -- with
+  exit 65, rather than letting the lowerer report whichever symbol it reaches
+  first. It is deliberately **not** re-exported from `std.os`, which must keep
+  building freestanding: a re-export is a `GETGLOBAL` of a host binding, and it
+  would drag every `cwd`/`chdir` program into the same refusal. `env`, `hasEnv`
+  and `envOr` wrap `getenv` because the raw binding answers a `cstring` (NULL
+  when the variable is unset); `exec` decodes the POSIX wait status (exit code in
+  the high byte, a signal death as `128 + signal`) and answers the code directly
+  on Windows, and both `-1` and `0xFFFFFFFF` mean "the shell did not start"
+  because the ABI may hand the value back either way. `exec` runs the *shell*,
+  so `shellQuote` is part of the contract: POSIX single quotes with `'\''` for
+  an embedded quote, `cmd.exe` double quotes with a doubled embedded one.
+  Fixtures: `tests/94_std_process.oskl` (VM, all three platforms),
+  `tests/native_build_process.oskl` (`oskel.build_process_hosted`, VM parity)
+  and `tests/aot/process_needs_host.oskl` (`oskel.build_process_requires_host`
+  and `oskel.build_process_rejects_wasm`).
 - `std.fs` is the disk module, split three ways: the facade (`std.fs`), the
   class module `std.fs.File` and the namespace `std.fs.dir`. The streaming half
   (`fsOpen`/`fsRead`/`fsWrite`/`fsSeek`/`fsClose`, plus `readFile`,
