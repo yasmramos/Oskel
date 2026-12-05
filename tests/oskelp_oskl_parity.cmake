@@ -66,10 +66,13 @@ macro(step label directory)
     RESULT_VARIABLE status
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)
-  string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
-  string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  # Fold the separators first: a Windows program that prints a native path
+  # (`std::filesystem::path::string()`) would otherwise keep the root in
+  # backslash form and miss the substitution below.
   string(REPLACE "\\" "/" output "${output}")
   string(REPLACE "\\" "/" error "${error}")
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
   string(APPEND record "== ${label}\n${output}${error}rc=${status}\n")
 endmacro()
 
