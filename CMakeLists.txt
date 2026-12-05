@@ -1254,11 +1254,14 @@ if(BUILD_TESTING)
   # instead of exporting a symbol with the internal calling convention, which a C
   # compiler would call wrongly. The hosted library build is
   # `oskel.build_library`.
+  # Pin a freestanding target: macOS has no freestanding host target and
+  # defaults `oskel build` to hosted, where an `export fn` is a valid library.
   add_test(NAME oskel.build_rejects_freestanding_export_fn
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_TEST_NAME=oskel.build_rejects_freestanding_export_fn"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/export_fn_not_lowered.oskl"
+      "-DOSKEL_TARGET=x86_64-linux-sysv"
       "-DEXPECTED_MESSAGE=export fn 'add' needs a hosted library build"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
