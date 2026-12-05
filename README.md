@@ -43,6 +43,11 @@ for language in languages {
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
+- **Randomness and sampling (`std.rand`)**: `uniform`, `chance`, `pick`/`pickOr`,
+  `shuffle`, `sample` (without replacement), `sampleWithReplacement`, weighted
+  choice and the `normal`/`exponential` distributions, all drawn from the
+  `random()`/`seed()` generator so a seeded program is reproducible on the VM,
+  under `oskel build` and on WebAssembly.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links

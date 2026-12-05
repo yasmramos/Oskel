@@ -1,0 +1,193 @@
+// `std.rand`: uniform draws, sampling, shuffling and the two continuous
+// distributions.
+//
+// The module is pure Oskel over the portable primitive surface (`random`,
+// `seed`, `sqrt`, `log`, `cos`, `panic`), so this fixture also runs as a native
+// binary and a WebAssembly module (see `tests/native_build_rand.oskl`). The
+// last block drives the raising entry points through `pcall`, which is how a VM
+// test reads the message a panic carries.
+import std.rand;
+import std.rand.*;              // unqualified: pick, shuffle, ...
+import std.rand as rnd;         // aliased: rnd.pick, ...
+import { sample, sampleWithReplacement } from std.rand;
+import { sort } from std.collections;
+
+// --- determinism -------------------------------------------------------------
+
+// Everything draws from the `random()`/`seed()` stream, so reseeding replays
+// the same sequence exactly.
+seed(424242);
+let firstPick = pick([10, 20, 30, 40, 50]);
+let firstShuffle = shuffle([1, 2, 3, 4, 5]);
+let firstSample = sample([1, 2, 3, 4, 5, 6, 7, 8], 3);
+
+seed(424242);
+assertEq(pick([10, 20, 30, 40, 50]), firstPick);
+assertEq(shuffle([1, 2, 3, 4, 5]), firstShuffle);
+assertEq(sample([1, 2, 3, 4, 5, 6, 7, 8], 3), firstSample);
+
+// `uniform` is the plain stream scaled into the interval, so `[0, 1)` is
+// exactly `random()`.
+seed(31337);
+let unit = uniform(0.0, 1.0);
+seed(31337);
+assertEq(unit, random());
+
+// --- uniform draws -----------------------------------------------------------
+
+assert(chance(0.0) == false);
+assert(chance(-3.0) == false);
+assert(chance(1.0) == true);
+assert(chance(9.0) == true);
+
+seed(7);
+var i = 0;
+while (i < 50) {
+  let value = uniform(2.0, 6.0);
+  assert(value >= 2.0 && value < 6.0);
+  i = i + 1;
+}
+assertEq(type(uniform(0.0, 1.0)), "double");
+assertEq(std.rand.uniform(0.0, 1.0) >= 0.0, true);
+assertEq(rnd.uniform(0.0, 1.0) < 1.0, true);
+
+// --- pick and pickOr ---------------------------------------------------------
+
+assertEq(pick([42]), 42);
+assertEq(pick(["a"]), "a");
+assertEq(pickOr([7], 0), 7);
+assertEq(pickOr([], "none"), "none");
+assertEq(pickOr([], nil), nil);
+assertEq(std.rand.pick([9]), 9);
+assertEq(rnd.pickOr([], 5), 5);
+
+// --- shuffle -----------------------------------------------------------------
+
+// A shuffled copy is a permutation with the same length, and the input keeps
+// its order.
+let ordered = [1, 2, 3, 4, 5];
+let mixed = shuffle(ordered);
+assertEq(len(mixed), len(ordered));
+assertEq(sort(mixed), ordered);
+assertEq(ordered, [1, 2, 3, 4, 5]);
+
+assertEq(shuffle([]), []);
+assertEq(shuffle([8]), [8]);
+
+// --- sample ------------------------------------------------------------------
+
+// Without replacement: `count` distinct members, in random order.
+let drawn = sample([1, 2, 3, 4, 5], 3);
+let drawnSorted = sort(drawn);
+assertEq(len(drawnSorted), 3);
+assert(drawnSorted[0] >= 1 && drawnSorted[2] <= 5);
+assert(drawnSorted[0] != drawnSorted[1]);
+assert(drawnSorted[1] != drawnSorted[2]);
+assert(drawnSorted[0] != drawnSorted[2]);
+assertEq(sample([1, 2, 3], 0), []);
+assertEq(sort(sample([1, 2, 3], 3)), [1, 2, 3]);
+assertEq(len(sample([1, 2, 3, 4], 2)), 2);
+
+// A sample never reorders its source.
+let pool = [1, 2, 3, 4, 5];
+let picked = sample(pool, 2);
+assertEq(pool, [1, 2, 3, 4, 5]);
+assertEq(len(picked), 2);
+
+// With replacement: repeats are allowed, and a one-value array repeats it.
+assertEq(sampleWithReplacement(["x"], 3), ["x", "x", "x"]);
+assertEq(sampleWithReplacement([1, 2], 0), []);
+assertEq(len(sampleWithReplacement([1, 2], 5)), 5);
+
+// --- weighted ----------------------------------------------------------------
+
+assertEq(weighted([10, 20], [0.0, 1.0]), 20);
+assertEq(weighted([10, 20], [1.0, 0.0]), 10);
+assertEq(weighted(["a", "b", "c"], [0, 1, 0]), "b");
+assertEq(rnd.weighted([1, 2], [1.0, 0.0]), 1);
+
+// --- distributions -----------------------------------------------------------
+
+// A zero spread answers the mean exactly and draws nothing.
+assertEq(normal(5.0, 0.0), 5.0);
+assertEq(normal(-2.5, 0.0), -2.5);
+
+seed(11);
+let bell = normal(0.0, 1.0);
+assertEq(type(bell), "double");
+assert(bell > -10.0 && bell < 10.0);
+
+let wait = exponential(2.0);
+assertEq(type(wait), "double");
+assert(wait >= 0.0);
+assert(exponential(0.000001) >= 0.0);
+
+// --- errors ------------------------------------------------------------------
+
+// A raised runtime error is not a value, so `pcall` is the only way to read
+// the message. Every entry point that can refuse is named here, word for word.
+let emptyPick = pcall(() => pick([]));
+assertEq(emptyPick.ok, false);
+assertEq(emptyPick.error.message, "rand.pick: the array is empty");
+
+let negativeSample = pcall(() => sample([1, 2], -1));
+assertEq(negativeSample.ok, false);
+assertEq(negativeSample.error.message, "rand.sample: the count must not be negative");
+
+let tooMany = pcall(() => sample([1, 2], 3));
+assertEq(tooMany.ok, false);
+assertEq(tooMany.error.message, "rand.sample: cannot take 3 values from 2");
+
+let negativeDraw = pcall(() => sampleWithReplacement([1], -2));
+assertEq(negativeDraw.ok, false);
+assertEq(negativeDraw.error.message,
+         "rand.sampleWithReplacement: the count must not be negative");
+
+let emptyDraw = pcall(() => sampleWithReplacement([], 1));
+assertEq(emptyDraw.ok, false);
+assertEq(emptyDraw.error.message,
+         "rand.sampleWithReplacement: cannot draw from an empty array");
+
+let mismatched = pcall(() => weighted([1, 2], [1.0]));
+assertEq(mismatched.ok, false);
+assertEq(mismatched.error.message,
+         "rand.weighted: expected one weight per value, got 2 and 1");
+
+let emptyWeighted = pcall(() => weighted([], []));
+assertEq(emptyWeighted.ok, false);
+assertEq(emptyWeighted.error.message, "rand.weighted: the array is empty");
+
+let zeroWeights = pcall(() => weighted([1, 2], [0.0, 0.0]));
+assertEq(zeroWeights.ok, false);
+assertEq(zeroWeights.error.message, "rand.weighted: the weights must not all be zero");
+
+let negativeWeight = pcall(() => weighted([1, 2], [1.0, -1.0]));
+assertEq(negativeWeight.ok, false);
+assertEq(negativeWeight.error.message, "rand.weighted: weights must not be negative");
+
+let badWeight = pcall(() => weighted([1, 2], [1.0, "x"]));
+assertEq(badWeight.ok, false);
+assertEq(badWeight.error.message, "rand.weighted: expected a number, got 'string'");
+
+let equalBounds = pcall(() => uniform(5.0, 5.0));
+assertEq(equalBounds.ok, false);
+assertEq(equalBounds.error.message,
+         "rand.uniform: the upper bound must be greater than the lower bound");
+
+let reversedBounds = pcall(() => uniform(10.0, 0.0));
+assertEq(reversedBounds.ok, false);
+assertEq(reversedBounds.error.message,
+         "rand.uniform: the upper bound must be greater than the lower bound");
+
+let negativeSpread = pcall(() => normal(0.0, -1.0));
+assertEq(negativeSpread.ok, false);
+assertEq(negativeSpread.error.message,
+         "rand.normal: standard deviation must not be negative");
+
+let zeroRate = pcall(() => exponential(0.0));
+assertEq(zeroRate.ok, false);
+assertEq(zeroRate.error.message, "rand.exponential: rate must be positive");
+
+let negativeRate = pcall(() => exponential(-2.0));
+assertEq(negativeRate.ok, false);
+assertEq(negativeRate.error.message, "rand.exponential: rate must be positive");
