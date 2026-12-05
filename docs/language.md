@@ -4964,6 +4964,51 @@ Process exit codes:
 
 `oskel -c file.oskl` compiles the script without running it: the lexer, the parser, the compiler and import resolution all run, so syntax errors, type errors and a missing module are reported, but the VM never starts and no output is produced. Use it to validate a file in CI.
 
+### 12.32 TOML
+
+`import std.toml;` reads and writes TOML, the format `oskel.toml` and
+`oskel.lock` use. A document is the language's own model: a table is a `map`, a
+table array is an array of maps and a scalar is a `string`, `int`, `double` or
+`bool`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document, or a runtime error `std.toml: line:column: reason`. |
+| `tryParse(text)` | `{ok, value, error}` instead of raising. |
+| `render(document)` | The canonical text, with sorted keys. |
+| `get(document, path)` | The value at a path such as `["dependencies", "utils", "path"]`, or `nil`. |
+| `setValue(text, path, value)` | The text with that key written, edited in place. |
+| `removeKey(text, path)` | `{ok, text, error}`, the text without that key. |
+
+Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
+dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`
+escapes, literal strings, decimal/hex/octal/binary integers with `_`
+separators, floats including `inf` and `nan`, booleans, arrays (multiline,
+trailing comma, nested), inline tables, comments and CRLF. Multi-line strings
+(`"""` and `'''`) are not supported, and a date or time is kept as the text it
+was written as.
+
+```oskl
+import std.toml;
+
+let manifest = "[package]\nname = \"demo\"\n\n[dependencies]\nutils = \"^1.2\"\n";
+let doc = std.toml.parse(manifest);
+print(doc.package.name);                                // demo
+print(std.toml.get(doc, ["dependencies", "utils"]));     // ^1.2
+print(std.toml.setValue(manifest, ["dependencies", "utils"], "^2.0"));
+```
+
+`setValue` and `removeKey` edit the **text**, never a re-rendered document, so
+comments, blank lines, the indentation and the file's line endings survive an
+edit. `render` is the other direction: it sorts keys, writes scalars before
+sub-tables and separates blocks with a blank line, so `parse(render(doc))` is
+`doc` and two runs produce the same text. An inline table and a sub-section are
+the same table, so `render` writes the section form, and a table inside an array
+becomes a table array.
+
+The module is plain Oskel over the portable primitive surface, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
 ### 13.1 Recovering from an error: `pcall`
 
 `pcall(fn, args...)` calls `fn` with the remaining arguments and turns a

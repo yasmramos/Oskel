@@ -1,0 +1,69 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and for the WASM backend
+// (tests/wasm_case.cmake): `std.toml` under both.
+//
+// `std.toml` is written in plain Oskel over the portable primitive surface
+// (indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
+// `for ... in`, the operators and the bound string/array methods), so it must
+// build to a native binary and agree with the development VM byte for byte.
+// This guards the module against a future edit that leaves the portable surface
+// for a host-only builtin, which would otherwise break a native build.
+
+import std.toml;
+import std.toml.*;
+
+let source = [
+  "# a manifest",
+  "[package]",
+  "name = \"demo\"",
+  "version = \"0.1.0\"",
+  "tags = [\"a\", \"b\"]",
+  "",
+  "[dependencies]",
+  "utils = { path = \"../utils\" }",
+  "json = \"^1.2\"",
+  "",
+  "[numbers]",
+  "hex = 0xff",
+  "big = 1_000_000",
+  "pi = 3.5",
+  "exp = 1e3",
+  "",
+  "[flags]",
+  "on = true",
+  "",
+  "[[servers]]",
+  "host = \"a\"",
+  "[[servers]]",
+  "host = \"b\"",
+].join("\n") + "\n";
+
+let doc = parse(source);
+print("name =", doc.package.name, doc.package.version);
+print("tags =", doc.package.tags.join(","), len(doc.package.tags));
+print("deps =", doc.dependencies.utils.path, doc.dependencies.json);
+print("numbers =", doc.numbers.hex, doc.numbers.big, doc.numbers.pi, doc.numbers.exp);
+print("flags =", doc.flags.on);
+print("servers =", len(doc.servers), doc.servers[0].host, doc.servers[1].host);
+print("get =", get(doc, ["dependencies", "utils", "path"]), get(doc, ["missing"]));
+
+let strings = parse("escaped = \"x\\ty\"\nunicode = \"\\u03B1\"\nliteral = 'C:\\path'\n");
+print("strings =", strings.escaped, strings.unicode, ord(strings.unicode), strings.literal);
+
+let broken = tryParse("[a]\nk = 1\nk = 2\n");
+print("error =", broken.ok, broken.error);
+
+print("render:");
+print(render(parse("b = 2\na = \"x\"\n[t]\nc = true\n[[s]]\nh = \"a\"\n")));
+print("round trip =", parse(render(doc)) == doc, render(parse(render(doc))) == render(doc));
+
+let edited = setValue(source, ["dependencies", "json"], "^2.0");
+print("edited =", parse(edited).dependencies.json, edited.contains("# a manifest"));
+let inserted = setValue(source, ["dependencies", "yaml"], "~3.1");
+print("inserted =", parse(inserted).dependencies.yaml, parse(inserted).dependencies.json);
+let appended = setValue(source, ["dev", "runner"], true);
+print("appended =", parse(appended).dev.runner);
+
+let removed = removeKey(source, ["dependencies", "json"]);
+print("removed =", removed.ok, parse(removed.text).dependencies.json);
+print("missing =", removeKey(source, ["dependencies", "nope"]).ok);
+print("multiline =", removeKey("[d]\nbig = {\n  p = \"x\"\n}\n", ["d", "big"]).ok);

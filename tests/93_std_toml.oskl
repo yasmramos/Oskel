@@ -1,0 +1,255 @@
+// std.toml: TOML documents, rendering and text-preserving edits.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_toml.oskl`).
+
+import std.toml;
+import std.toml as toml;
+import { parse, tryParse, render, get, setValue, removeKey } from std.toml;
+
+let manifest = [
+  "# demo manifest",
+  "[package]",
+  "name = \"demo\"",
+  "version = \"0.1.0\"",
+  "meta.a = 1",
+  "tags = [\"a\", \"b\", \"c\"]",
+  "",
+  "[dependencies]",
+  "# a note",
+  "utils = { path = \"../utils\" }",
+  "json = \"^1.2\"",
+  "",
+  "[numbers]",
+  "dec = 1234",
+  "hex = 0xff",
+  "oct = 0o77",
+  "bin = 0b101",
+  "neg = -7",
+  "plus = +42",
+  "big = 1_000_000",
+  "pi = 3.5",
+  "exp = 1e3",
+  "",
+  "[flags]",
+  "enabled = true",
+  "disabled = false",
+  "",
+  "[[servers]]",
+  "host = \"a\"",
+  "[[servers]]",
+  "host = \"b\"",
+].join("\n") + "\n";
+
+// --- tables, scalars and the qualified form ---------------------------------
+
+let doc = parse(manifest);
+assertEq(doc.package.name, "demo");
+assertEq(doc.package.version, "0.1.0");
+assertEq(doc.package.meta.a, 1);
+assertEq(doc.package.tags, ["a", "b", "c"]);
+assertEq(doc.dependencies.utils.path, "../utils");
+assertEq(doc.dependencies.json, "^1.2");
+assertEq(doc.flags.enabled, true);
+assertEq(doc.flags.disabled, false);
+assertEq(len(doc.servers), 2);
+assertEq(doc.servers[0].host, "a");
+assertEq(doc.servers[1].host, "b");
+
+// The same document through the alias and the selective import.
+assertEq(toml.get(doc, ["package", "name"]), "demo");
+assertEq(tryParse("a = 1\n").ok, true);
+
+// --- numbers ----------------------------------------------------------------
+
+assertEq(doc.numbers.dec, 1234);
+assertEq(doc.numbers.hex, 255);
+assertEq(doc.numbers.oct, 63);
+assertEq(doc.numbers.bin, 5);
+assertEq(doc.numbers.neg, -7);
+assertEq(doc.numbers.plus, 42);
+assertEq(doc.numbers.big, 1000000);
+assertEq(type(doc.numbers.dec), "int");
+assertEq(doc.numbers.pi, 3.5);
+assertEq(doc.numbers.exp, 1000.0);
+assertEq(type(doc.numbers.exp), "double");
+
+// A key after a header belongs to that header, not to the root.
+let shadowed = parse("[a]\nk = 1\n[b]\nk = 2\n");
+assertEq(shadowed.a.k, 1);
+assertEq(shadowed.b.k, 2);
+
+// --- strings ----------------------------------------------------------------
+
+let strings = parse([
+  "escaped = \"x\\ty\"",
+  "quoted = \"q\\\"r\"",
+  "backslash = \"a\\\\b\"",
+  "literal = 'C:\\path'",
+  "unicode = \"\\u03B1\"",
+  "astral = \"\\U0001F600\"",
+].join("\n") + "\n");
+assertEq(strings.escaped, "x\ty");
+assertEq(strings.quoted, "q\"r");
+assertEq(strings.backslash, "a\\b");
+assertEq(strings.literal, "C:\\path");
+assertEq(strings.unicode, "α");
+assertEq(ord(strings.astral), 128512);
+
+// --- arrays and inline tables -----------------------------------------------
+
+let collections = parse([
+  "empty = []",
+  "nested = [[1, 2], [3]]",
+  "multiline = [",
+  "  1,",
+  "  2,",
+  "]",
+  "mixed = [1, \"two\", true]",
+  "table = { a = 1, b = \"x\" }",
+  "emptyTable = {}",
+].join("\n") + "\n");
+assertEq(collections.empty, []);
+assertEq(collections.nested[0][1], 2);
+assertEq(collections.nested[1][0], 3);
+assertEq(collections.multiline, [1, 2]);
+assertEq(collections.mixed[1], "two");
+assertEq(collections.mixed[2], true);
+assertEq(collections.table.a, 1);
+assertEq(collections.table.b, "x");
+assertEq(collections.emptyTable, {});
+
+// --- comments, blank lines and CRLF -----------------------------------------
+
+let commented = parse([
+  "# leading comment",
+  "",
+  "a = 1   # trailing comment",
+  "# a comment between keys",
+  "b = 2",
+  "",
+].join("\n"));
+assertEq(commented.a, 1);
+assertEq(commented.b, 2);
+assertEq(len(commented), 2);
+
+let crlf = parse("a = 1\r\n[b]\r\nc = 2\r\n");
+assertEq(crlf.a, 1);
+assertEq(crlf.b.c, 2);
+
+// --- get --------------------------------------------------------------------
+
+assertEq(get(doc, ["dependencies", "utils", "path"]), "../utils");
+assertEq(get(doc, ["package"]).name, "demo");
+assertEq(get(doc, ["missing"]), nil);
+assertEq(get(doc, ["dependencies", "missing"]), nil);
+// A path that walks through a scalar stops there instead of raising.
+assertEq(get(doc, ["package", "name", "deeper"]), nil);
+
+// --- errors -----------------------------------------------------------------
+
+assertEq(tryParse("k = nope\n").error, "std.toml: 1:9: unsupported value 'nope'");
+assertEq(tryParse("k = 007\n").ok, false);
+assertEq(tryParse("[a]\nk = 1\nk = 2\n").error, "std.toml: 3:6: duplicate key 'k'");
+assertEq(tryParse("[a\n").ok, false);
+assertEq(tryParse("k = \"abc\n").ok, false);
+assertEq(tryParse("k = \"a\\qb\"\n").ok, false);
+assertEq(tryParse("key\n").ok, false);
+// A table cannot be redefined as a scalar, and a scalar cannot become a table.
+assertEq(tryParse("[a]\nb = 1\n[a.b]\nc = 2\n").ok, false);
+// `parse` raises the same text `tryParse` reports.
+let raised = pcall(() => parse("k = nope\n"));
+assertEq(raised.ok, false);
+assertEq(str(raised.error), "std.toml: 1:9: unsupported value 'nope'");
+
+// --- rendering --------------------------------------------------------------
+
+// Scalars come before sub-tables, keys are sorted and blocks are separated by a
+// blank line, so the same document always renders to the same text.
+assertEq(render(parse("b = 2\na = \"x\"\n[t]\nc = true\n")),
+  "a = \"x\"\nb = 2\n\n[t]\nc = true\n");
+assertEq(render(parse("[[s]]\nh = \"a\"\n[[s]]\nh = \"b\"\n")),
+  "[[s]]\nh = \"a\"\n\n[[s]]\nh = \"b\"\n");
+assertEq(render(parse("\"a b\" = 1\n")), "\"a b\" = 1\n");
+// A double keeps a fractional part, or it would read back as an integer.
+assertEq(render(parse("x = 1.0\n")), "x = 1.0\n");
+assertEq(render(parse("x = -0.0\n")), "x = -0.0\n");
+assertEq(render(parse("x = []\n")), "x = []\n");
+// An inline table and a sub-section are the same table; `render` writes the
+// section form, and a table inside an array becomes a table array.
+assertEq(render(parse("x = { a = 1 }\n")), "[x]\na = 1\n");
+assertEq(render(parse("x = [{ a = 1 }]\n")), "[[x]]\na = 1\n");
+assertEq(render(parse("[a]\n")), "[a]\n");
+assertEq(render(parse("a = \"line\\nbreak\"\n")), "a = \"line\\nbreak\"\n");
+assertEq(render({}), "");
+
+// Round trip: the document survives its own rendering, and the text is stable.
+assertEq(parse(render(doc)), doc);
+assertEq(render(parse(render(doc))), render(doc));
+
+// --- text-preserving edits --------------------------------------------------
+
+// Replacing a value keeps the comment, the indentation and the gap before the
+// comment.
+let replaced = setValue(manifest, ["dependencies", "json"], "^2.0");
+assert(replaced.contains("json = \"^2.0\""));
+assert(replaced.contains("# demo manifest"));
+assert(replaced.contains("# a note"));
+assertEq(parse(replaced).dependencies.json, "^2.0");
+assertEq(parse(replaced).package.name, "demo");
+
+let commentedEdit = setValue("a = 1   # keep me\n", ["a"], 2);
+assert(commentedEdit.contains("# keep me"));
+
+// A new key goes inside its section, after the last non-blank line.
+let inserted = setValue(manifest, ["dependencies", "yaml"], "~3.1");
+assertEq(parse(inserted).dependencies.yaml, "~3.1");
+assertEq(parse(inserted).dependencies.json, "^1.2");
+assert(inserted.indexOf("yaml = \"~3.1\"") < inserted.indexOf("[numbers]"));
+
+// A missing section is appended with its key.
+let appended = setValue(manifest, ["dev", "runner"], true);
+assertEq(parse(appended).dev.runner, true);
+assertEq(parse(appended).package.name, "demo");
+
+// The file's line endings survive the edit.
+let crlfEdited = setValue("a = 1\r\n[b]\r\nc = 2\r\n", ["b", "d"], 3);
+assert(crlfEdited.contains("\r\n"));
+assertEq(crlfEdited.replace("\r\n", "").contains("\r"), false);
+assertEq(parse(crlfEdited).b.d, 3);
+
+// A rendered value is quoted and escaped like the parser expects it back.
+let quotedEdit = setValue("[s]\n", ["s", "text"], "a \"quoted\"\nline");
+assertEq(parse(quotedEdit).s.text, "a \"quoted\"\nline");
+
+// --- removeKey --------------------------------------------------------------
+
+let removed = removeKey(manifest, ["dependencies", "json"]);
+assertEq(removed.ok, true);
+assertEq(removed.error, "");
+assertEq(parse(removed.text).dependencies.json, nil);
+assertEq(parse(removed.text).dependencies.utils.path, "../utils");
+assert(removed.text.contains("# a note"));
+
+let missingKey = removeKey(manifest, ["dependencies", "nope"]);
+assertEq(missingKey.ok, false);
+assertEq(missingKey.error, "std.toml: key 'nope' is not declared");
+assertEq(missingKey.text, manifest);
+
+let missingSection = removeKey(manifest, ["nope", "k"]);
+assertEq(missingSection.ok, false);
+assertEq(missingSection.error, "std.toml: no [nope] section");
+
+// A value that spans several lines is refused rather than half-deleted.
+let multiline = removeKey("[dependencies]\nbig = {\n  path = \"x\"\n}\n",
+  ["dependencies", "big"]);
+assertEq(multiline.ok, false);
+assertEq(multiline.error,
+  "std.toml: key 'big' spans multiple lines; remove it by hand");
+
+let emptyPath = removeKey(manifest, []);
+assertEq(emptyPath.ok, false);
+assertEq(setValue(manifest, [], 1), manifest);
+
+print("std.toml ok");
