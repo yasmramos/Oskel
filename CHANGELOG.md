@@ -61,6 +61,20 @@ may change between minor versions.
   `oskelp.oskl_parity` replays a two-member workspace, its error paths, `-p` and
   `--help`.
 
+- **`std.rand`: randomness and sampling.** A pure-Oskel layer over the
+  `random()`/`seed()` generator: `uniform(low, high)` (half-open `[low, high)`)
+  and `chance(p)` for single draws; `pick`/`pickOr`, `shuffle` (a Fisher-Yates
+  **copy**, never mutating the input), `sample` without replacement and
+  `sampleWithReplacement` for arrays; `weighted` for proportional choice; and
+  the `normal` (Box-Muller) and `exponential` distributions. The module is named
+  `rand`, not `random`, so a qualified import does not shadow the `random()`
+  builtin. Everything draws from the same stream, so a `seed(n)` call makes a
+  program reproducible across the VM, `oskel build` and WebAssembly; only
+  `normal` and `exponential` depend on `libm` (`sqrt`/`log`/`cos`). Each entry
+  point that can refuse names itself in the message (`rand.pick: the array is
+  empty`). `tests/96_std_rand.oskl` is the VM fixture and
+  `tests/native_build_rand.oskl` pins the three engines.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and

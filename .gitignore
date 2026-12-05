@@ -18,6 +18,8 @@ build-gc-stress/
 *.obj
 *.exe
 *.pdb
+# `oskelc -c file.oskl` writes the image beside the source; never commit one.
+*.oskc
 
 # CMake artifacts
 CMakeCache.txt
