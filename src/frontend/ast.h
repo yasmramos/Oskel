@@ -447,6 +447,10 @@ struct LetStmt {
   TypeRef type;               // optional annotation, e.g. `let x: int = 5`
   ExprPtr init;               // may be null only when kind == Tok::Var
   Tok kind = Tok::Var;        // Var | Let | Const
+  // Frame slot reserved by `Compiler::hoistBlockFunctions` when this
+  // declaration is a direct child of a block with hoisted functions. -1 when
+  // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
+  mutable int predeclaredSlot = -1;
 };
 
 // A `class` method's declared signature (PHASE 6.8.1). A method is stored in
@@ -616,6 +620,10 @@ struct FnDeclStmt {
   // signature is restricted to the C-representable types; the compiler rejects
   // the rest rather than export a shape the ABI cannot describe.
   bool isExport = false;
+  // Frame slot reserved by `Compiler::hoistBlockFunctions` when this
+  // declaration is a direct child of a block with hoisted functions. -1 when
+  // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
+  mutable int predeclaredSlot = -1;
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no

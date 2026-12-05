@@ -603,12 +603,14 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
     write32(relocs, word);
   }
 
+  // A relocatable Mach-O object has one unnamed segment holding every section,
+  // even when the sections belong to different output segments (`__TEXT` and
+  // `__DATA`). Separate load commands would both start at vmaddr 0 and ld64
+  // rejects them as overlapping.
   const std::uint32_t sectionCount =
-      1u + (hasConst ? 1u : 0u) + (hasCompact ? 1u : 0u);
+      1u + (hasConst ? 1u : 0u) + (hasCompact ? 1u : 0u) + (hasData ? 1u : 0u);
   const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
-  // `__data` lives in its own `__DATA` segment, the way a compiler emits it.
-  const std::uint32_t dataSegmentCommandSize = hasData ? 72u + 80u : 0u;
-  const std::uint32_t sizeofcmds = segmentCommandSize + dataSegmentCommandSize + 24u + 24u;
+  const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
 
   std::uint64_t textOffset = 32u + sizeofcmds;
   textOffset = (textOffset + 15u) / 16u * 16u;
@@ -635,13 +637,7 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
       (compactRelocOffset + compactRelocs.size() + 7u) / 8u * 8u;
   const std::uint64_t strtabOffset = symtabOffset + symtab.size();
 
-  // An object file's two segments live in one address space: `__TEXT` from
-  // zero (a section's `addr` is its file offset minus `textOffset`) and
-  // `__DATA` after it. `ld` rejects an object whose segments overlap, so the
-  // text segment stops where the data segment starts instead of covering the
-  // whole file -- the shape a data-less object never exercises.
-  const std::uint64_t textSegmentBytes = (hasData ? dataOffset : sectionEnd) - textOffset;
-  const std::uint64_t dataVmaddr = hasData ? dataOffset - textOffset : 0;
+  const std::uint64_t sectionBytes = sectionEnd - textOffset;
 
   std::vector<std::uint8_t> out;
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.data.size()));
@@ -650,21 +646,21 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
   write32(out, arm64 ? kCpuTypeArm64 : kCpuTypeX86_64);
   write32(out, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   write32(out, kMachHeaderObject);
-  write32(out, hasData ? 4 : 3);  // ncmds: segments, build version, symtab
+  write32(out, 3);  // ncmds: segment, build version, symtab
   write32(out, sizeofcmds);
   write32(out, kMachSubsectionsViaSymbols);
   write32(out, 0);  // reserved
 
-  // LC_SEGMENT_64 with one or two sections. In an object file the segment's
+  // LC_SEGMENT_64 with every section. In an object file the segment's
   // `fileoff` is where the section bytes start and every section `addr` is
   // relative to the segment's `vmaddr` (zero here).
   write32(out, kLcSegment64);
   write32(out, segmentCommandSize);
   appendFixedName(out, "", 16);
   write64(out, 0);  // vmaddr
-  write64(out, textSegmentBytes);
+  write64(out, sectionBytes);
   write64(out, textOffset);
-  write64(out, textSegmentBytes);
+  write64(out, sectionBytes);
   write32(out, 7);  // maxprot: read/write/execute
   write32(out, 7);  // initprot
   write32(out, sectionCount);
@@ -714,21 +710,9 @@ static std::vector<std::uint8_t> buildMachOObject(const Target& target,
   }
 
   if (hasData) {
-    write32(out, kLcSegment64);
-    write32(out, dataSegmentCommandSize);
-    appendFixedName(out, "__DATA", 16);
-    write64(out, dataVmaddr);
-    write64(out, data.size());
-    write64(out, dataOffset);
-    write64(out, data.size());
-    write32(out, 3);  // maxprot: read/write
-    write32(out, 3);  // initprot: read/write
-    write32(out, 1);  // nsects
-    write32(out, 0);  // flags
-
     appendFixedName(out, "__data", 16);
     appendFixedName(out, "__DATA", 16);
-    write64(out, dataVmaddr);  // addr, in the object's own address space
+    write64(out, dataOffset - textOffset);  // addr relative to the segment
     write64(out, data.size());
     write32(out, static_cast<std::uint32_t>(dataOffset));
     write32(out, 3);  // align: 2^3

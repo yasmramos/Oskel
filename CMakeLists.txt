@@ -1246,25 +1246,24 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
   # `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
-  # build. A freestanding image is a closed binary with no host and no linker, so
-  # an `export fn` has nowhere to put a C caller: the build reports it and exits
-  # 65 instead of exporting a symbol with the internal calling convention, which
-  # a C compiler would call wrongly. The hosted library build is
-  # `oskel.build_library`. Only the hosts that *have* a freestanding mode are
-  # registered: macOS has none and defaults to hosted, so the case does not exist
-  # there, and asking for `--mode freestanding` gets the unsupported-mode message
-  # instead.
-  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
-     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    add_test(NAME oskel.build_rejects_freestanding_export_fn
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskel.build_rejects_freestanding_export_fn"
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/export_fn_not_lowered.oskl"
-        "-DOSKEL_BUILD_MODE=freestanding"
-        "-DEXPECTED_MESSAGE=export fn 'add' needs a hosted library build"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-  endif()
+  # build. The wrapper that turns a C call into an Oskel call is not emitted
+  # yet, so `oskel build` reports it and exits 65 instead of exporting a symbol
+  # with the internal convention, which a C compiler would call wrongly.
+  # A freestanding image is a closed binary with no host and no linker, so an
+  # `export fn` has nowhere to put a C caller: the build reports it and exits 65
+  # instead of exporting a symbol with the internal calling convention, which a C
+  # compiler would call wrongly. The hosted library build is
+  # `oskel.build_library`.
+  # Pin a freestanding target: macOS has no freestanding host target and
+  # defaults `oskel build` to hosted, where an `export fn` is a valid library.
+  add_test(NAME oskel.build_rejects_freestanding_export_fn
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_rejects_freestanding_export_fn"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/export_fn_not_lowered.oskl"
+      "-DOSKEL_TARGET=x86_64-linux-sysv"
+      "-DEXPECTED_MESSAGE=export fn 'add' needs a hosted library build"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
   # `std.thread` has a hosted thread entry (PHASE 15.2a). The freestanding
   # image still has no host, so a used thread builtin must fail with a dedicated
@@ -3318,10 +3317,11 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
 # A library object (PHASE 10.5) is a Mach-O `MH_OBJECT` with the state block in
-# `__DATA,__data`; the C caller links it through libSystem. macOS is not part of
-# the gate above, so its registration lives here. The Linux fixture pins the run
-# and every value; an arm64 host stops after the link, because running the x86-64
-# image needs Rosetta.
+# `__DATA,__data`; the C caller links it through libSystem. macOS is outside the
+# x86-64 gate above, so its registration lives here instead of beside the Linux
+# and Windows ones, where it was written but never reached. The Linux fixture
+# pins the run and every value; an arm64 host stops after the link, because
+# running the x86-64 image needs Rosetta.
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     set(oskel_library_skip_run 1)

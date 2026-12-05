@@ -2287,8 +2287,6 @@ void Compiler::resetChunk(const std::string& name) {
   currentReturnType_ = TypeRef{};
   currentOwnerClass_.clear();
   lastWasConditionalReturn_ = false;
-  predeclaredLetSlots_.clear();
-  predeclaredFnSlots_.clear();
   inFunction_ = false;
   currentIsAsync_ = false;
   currentAsyncBody_ = false;
@@ -2701,11 +2699,11 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
         blockImmutable[let->name] = let->kind != Tok::Var;
         auto found = blockSlots.find(let->name);
         if (let->kind == Tok::Var && found != blockSlots.end()) {
-          predeclaredLetSlots_[let] = found->second;
+          let->predeclaredSlot = found->second;
         } else {
           int slot = allocLocalSlot();
           blockSlots[let->name] = slot;
-          predeclaredLetSlots_[let] = slot;
+          let->predeclaredSlot = slot;
           // Create the cell before any closure is built: a hoisted function
           // captures the slot while it is still nil, so the cell must already
           // exist and be the one the later declaration fills in. A suspending
@@ -2739,7 +2737,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
             emit(OpCode::DECLLOCAL, nilReg, slot);
           }
         }
-        predeclaredFnSlots_[fn] = slot;
+        fn->predeclaredSlot = slot;
       }
     }
     if (nilReg >= 0) freeReg();
@@ -2770,7 +2768,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
     for (const auto& child : block.stmts) {
       if (!child) continue;
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
-        int slot = predeclaredFnSlots_[fn];
+        int slot = fn->predeclaredSlot;
         LocalVar var{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
         var.boxed = boxLocals_;
         scopes_.back().vars[fn->name] = var;
@@ -2905,9 +2903,8 @@ void Compiler::compileLet(const LetStmt& s) {
     // `compileBlockBody` reserved a slot (and created its cell) for every
     // direct declaration of the block. Fill that cell instead of allocating a
     // second one, so hoisted closures keep sharing it.
-    auto predeclared = predeclaredLetSlots_.find(&s);
-    if (predeclared != predeclaredLetSlots_.end()) {
-      int slot = predeclared->second;
+    if (s.predeclaredSlot >= 0) {
+      int slot = s.predeclaredSlot;
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
@@ -2979,8 +2976,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   const int savedCol = currentCol_;
   const bool savedInFunction = inFunction_;
   const bool savedModuleBody = moduleBody_;
-  auto savedLetSlots = std::move(predeclaredLetSlots_);
-  auto savedFnSlots = std::move(predeclaredFnSlots_);
   auto savedGlobalConsts = std::move(globalConsts_);
   auto savedUserGlobals = std::move(userGlobals_);
   auto savedGlobalTypes = std::move(globalTypes_);
@@ -3027,8 +3022,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   moduleBody_ = true;
   modulePath_ = path;
   moduleImportNames_.clear();
-  predeclaredLetSlots_.clear();
-  predeclaredFnSlots_.clear();
   globalConsts_.clear();
   userGlobals_.clear();
   globalTypes_.clear();
@@ -3116,8 +3109,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   currentCol_ = savedCol;
   inFunction_ = savedInFunction;
   moduleBody_ = savedModuleBody;
-  predeclaredLetSlots_ = std::move(savedLetSlots);
-  predeclaredFnSlots_ = std::move(savedFnSlots);
   globalConsts_ = std::move(savedGlobalConsts);
   userGlobals_ = std::move(savedUserGlobals);
   globalTypes_ = std::move(savedGlobalTypes);
@@ -3915,9 +3906,8 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     // Local declaration: a frame slot holding the closure value (PHASE 6b).
     // `compileBlockBody` reserves the slot so mutual recursion resolves and a
     // later declaration can reuse the same cell; fill it in place.
-    auto predeclared = predeclaredFnSlots_.find(&fn);
-    if (predeclared != predeclaredFnSlots_.end()) {
-      int slot = predeclared->second;
+    if (fn.predeclaredSlot >= 0) {
+      int slot = fn.predeclaredSlot;
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
