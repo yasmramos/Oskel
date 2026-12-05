@@ -2385,7 +2385,7 @@ if(BUILD_TESTING)
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must
     # build to a native binary and agree with the VM byte for byte.
-    foreach(std_module hash uuid url net http cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal regex)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2993,8 +2993,8 @@ if(BUILD_TESTING)
       73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem 92_generics native_build_cli native_build_hash native_build_http native_build_log
-      native_build_net native_build_semver native_build_string_iteration native_build_terminal native_build_url native_build_uuid
+      85_std_http 85_std_mem 92_generics 93_std_regex native_build_cli native_build_hash native_build_http native_build_log
+      native_build_net native_build_regex native_build_semver native_build_string_iteration native_build_terminal native_build_url native_build_uuid
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -3982,7 +3982,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module hash uuid url net http cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal regex)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -4136,6 +4136,7 @@ endif()
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
       oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
+      oskel.build_wasm_regex
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
       oskel.build_wasm_errors oskel.build_wasm_errors_wasi
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal

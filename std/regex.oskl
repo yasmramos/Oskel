@@ -1,0 +1,1197 @@
+// Standard library: regular expressions.
+//
+// Imported as `import std.regex;` (qualified: `std.regex.find`),
+// `import std.regex.*;` (unqualified: `find`), `import std.regex as re;` or
+// `import { compile, findAll } from std.regex;`.
+//
+// A pattern is compiled to an ordinary map, so the engine needs no runtime
+// type, opcode or builtin. `compile`/`compileWith` build it once and the
+// operations accept either a compiled regex or a pattern string. `tryCompile`
+// and `isValid` report a malformed pattern as a value instead of aborting.
+//
+// The syntax is the portable core of the common regular-expression dialects:
+//
+//   literal       a  é  \.  \\  \n  \t  \r  \f  \v  \xHH  \uHHHH
+//   any           .
+//   class         [abc]  [^abc]  [a-z]  [\d_]  []-]
+//   escapes       \d \D \w \W \s \S
+//   anchors       ^  $  \A  \z  \Z
+//   boundaries    \b  \B
+//   groups        (abc)  (?:abc)  (?<name>abc)  (?P<name>abc)
+//   backreference \1  \k<name>
+//   alternation   a|b
+//   quantifiers   *  +  ?  {n}  {n,}  {n,m}  and a trailing ? for lazy
+//
+// `.` matches one code point except `\n` and `\r`; the `s` flag makes it
+// match those too. `^`/`$` match the whole text, or a line boundary with the
+// `m` flag. `\w` is ASCII `[A-Za-z0-9_]`, `\s` is the ASCII whitespace set
+// and `\d` is `[0-9]`, like the rest of the string helpers. The `i` flag
+// compares literals and class ranges with the Unicode simple case mapping.
+//
+// Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
+// groups (`(?i)`) are not part of the syntax; pass the flags to `compileWith`.
+//
+// A match is a map `{text, start, end, groups, named}`. `groups` holds one
+// entry per capturing group in opening-parenthesis order and `named` maps a
+// named group to its entry; an unmatched group is `nil`. A replacement
+// expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`.
+//
+// The module is plain Oskel over strings, arrays, maps, closures and integer
+// arithmetic, so the development VM, `oskel build` and WebAssembly agree.
+
+// --- character predicates ---------------------------------------------------
+
+fn _isDigit(c: string): bool {
+  return c >= "0" && c <= "9";
+}
+
+fn _isAlpha(c: string): bool {
+  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
+}
+
+fn _isAlphaNum(c: string): bool {
+  return _isAlpha(c) || _isDigit(c);
+}
+
+fn _isWordChar(c: string): bool {
+  return _isAlphaNum(c) || c == "_";
+}
+
+fn _isSpace(c: string): bool {
+  return c == " " || c == "\t" || c == "\n" || c == "\r"
+    || c == "\u000B" || c == "\u000C";
+}
+
+fn _isNameStart(c: string): bool {
+  return _isAlpha(c) || c == "_";
+}
+
+fn _isNameChar(c: string): bool {
+  return _isAlphaNum(c) || c == "_";
+}
+
+fn _isName(text: string): bool {
+  if (len(text) == 0 || !_isNameStart(text[0])) {
+    return false;
+  }
+  var i = 1;
+  while (i < len(text)) {
+    if (!_isNameChar(text[i])) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn _isAllDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (!_isDigit(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _hexValue(c: string): int {
+  if (c >= "0" && c <= "9") {
+    return ord(c) - 48;
+  }
+  if (c >= "a" && c <= "f") {
+    return ord(c) - 87;
+  }
+  if (c >= "A" && c <= "F") {
+    return ord(c) - 55;
+  }
+  return -1;
+}
+
+// --- pattern parser ---------------------------------------------------------
+
+fn _fail(message: string): void {
+  panic(message);
+}
+
+fn _expectMore(state: map): string {
+  if (state.pos >= len(state.pattern)) {
+    _fail("std.regex: unexpected end of pattern");
+  }
+  let c = state.pattern[state.pos];
+  state.pos = state.pos + 1;
+  return c;
+}
+
+fn _expectClose(state: map): void {
+  if (state.pos >= len(state.pattern) || state.pattern[state.pos] != ")") {
+    _fail("std.regex: missing ')'");
+  }
+  state.pos = state.pos + 1;
+}
+
+fn _readHex(state: map, digits: int): int {
+  var value = 0;
+  var i = 0;
+  while (i < digits) {
+    if (state.pos >= len(state.pattern)) {
+      _fail("std.regex: incomplete hexadecimal escape");
+    }
+    let digit = _hexValue(state.pattern[state.pos]);
+    if (digit < 0) {
+      _fail("std.regex: invalid hexadecimal escape");
+    }
+    value = value * 16 + digit;
+    state.pos = state.pos + 1;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _parseFlags(flags: string): map {
+  var options = {i: false, m: false, s: false};
+  for c in flags {
+    if (c == "i") {
+      options.i = true;
+    } else if (c == "m") {
+      options.m = true;
+    } else if (c == "s") {
+      options.s = true;
+    } else {
+      panic("std.regex: unknown flag '" + c + "'");
+    }
+  }
+  return options;
+}
+
+fn _classNode(negate: bool, item: map): map {
+  return {kind: "class", negate: negate, items: [item]};
+}
+
+fn _parseEscapeAtom(state: map): map {
+  let c = _expectMore(state);
+  if (c == "d") {
+    return _classNode(false, {kind: "digit", negate: false});
+  }
+  if (c == "D") {
+    return _classNode(false, {kind: "digit", negate: true});
+  }
+  if (c == "w") {
+    return _classNode(false, {kind: "word", negate: false});
+  }
+  if (c == "W") {
+    return _classNode(false, {kind: "word", negate: true});
+  }
+  if (c == "s") {
+    return _classNode(false, {kind: "space", negate: false});
+  }
+  if (c == "S") {
+    return _classNode(false, {kind: "space", negate: true});
+  }
+  if (c == "b") {
+    return {kind: "word"};
+  }
+  if (c == "B") {
+    return {kind: "notword"};
+  }
+  if (c == "A") {
+    return {kind: "start"};
+  }
+  if (c == "z" || c == "Z") {
+    return {kind: "end"};
+  }
+  if (c == "n") {
+    return {kind: "char", ch: "\n"};
+  }
+  if (c == "r") {
+    return {kind: "char", ch: "\r"};
+  }
+  if (c == "t") {
+    return {kind: "char", ch: "\t"};
+  }
+  if (c == "f") {
+    return {kind: "char", ch: "\u000C"};
+  }
+  if (c == "v") {
+    return {kind: "char", ch: "\u000B"};
+  }
+  if (c == "0") {
+    return {kind: "char", ch: chr(0)};
+  }
+  if (c == "x") {
+    return {kind: "char", ch: chr(_readHex(state, 2))};
+  }
+  if (c == "u") {
+    return {kind: "char", ch: chr(_readHex(state, 4))};
+  }
+  if (c == "k") {
+    if (state.pos >= len(state.pattern) || state.pattern[state.pos] != "<") {
+      _fail("std.regex: expected '<' after '\\k'");
+    }
+    state.pos = state.pos + 1;
+    let start = state.pos;
+    while (state.pos < len(state.pattern) && state.pattern[state.pos] != ">") {
+      state.pos = state.pos + 1;
+    }
+    if (state.pos >= len(state.pattern)) {
+      _fail("std.regex: unterminated named backreference");
+    }
+    let name = state.pattern[start:state.pos];
+    state.pos = state.pos + 1;
+    if (state.names[name] == nil) {
+      _fail("std.regex: unknown group '" + name + "'");
+    }
+    return {kind: "backref", index: state.names[name]};
+  }
+  if (c >= "1" && c <= "9") {
+    var digits = c;
+    while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+      digits = digits + state.pattern[state.pos];
+      state.pos = state.pos + 1;
+    }
+    let index = int(digits);
+    state.refs[len(state.refs)] = index;
+    return {kind: "backref", index: index};
+  }
+  if (_isAlphaNum(c)) {
+    _fail("std.regex: unknown escape '\\" + c + "'");
+  }
+  return {kind: "char", ch: c};
+}
+
+fn _parseClassEscape(state: map): map {
+  let c = _expectMore(state);
+  if (c == "d") {
+    return {kind: "digit", negate: false};
+  }
+  if (c == "D") {
+    return {kind: "digit", negate: true};
+  }
+  if (c == "w") {
+    return {kind: "word", negate: false};
+  }
+  if (c == "W") {
+    return {kind: "word", negate: true};
+  }
+  if (c == "s") {
+    return {kind: "space", negate: false};
+  }
+  if (c == "S") {
+    return {kind: "space", negate: true};
+  }
+  if (c == "b") {
+    return {kind: "char", ch: chr(8)};
+  }
+  if (c == "n") {
+    return {kind: "char", ch: "\n"};
+  }
+  if (c == "r") {
+    return {kind: "char", ch: "\r"};
+  }
+  if (c == "t") {
+    return {kind: "char", ch: "\t"};
+  }
+  if (c == "f") {
+    return {kind: "char", ch: "\u000C"};
+  }
+  if (c == "v") {
+    return {kind: "char", ch: "\u000B"};
+  }
+  if (c == "0") {
+    return {kind: "char", ch: chr(0)};
+  }
+  if (c == "x") {
+    return {kind: "char", ch: chr(_readHex(state, 2))};
+  }
+  if (c == "u") {
+    return {kind: "char", ch: chr(_readHex(state, 4))};
+  }
+  if (_isAlphaNum(c)) {
+    _fail("std.regex: unknown escape '\\" + c + "'");
+  }
+  return {kind: "char", ch: c};
+}
+
+fn _parseClassItem(state: map): map {
+  if (state.pattern[state.pos] == "\\") {
+    state.pos = state.pos + 1;
+    return _parseClassEscape(state);
+  }
+  let c = state.pattern[state.pos];
+  state.pos = state.pos + 1;
+  return {kind: "char", ch: c};
+}
+
+fn _parseClass(state: map): map {
+  state.pos = state.pos + 1;  // skip '['
+  var negate = false;
+  if (state.pos < len(state.pattern) && state.pattern[state.pos] == "^") {
+    negate = true;
+    state.pos = state.pos + 1;
+  }
+  var items = [];
+  var first = true;
+  var closed = false;
+  while (state.pos < len(state.pattern)) {
+    if (state.pattern[state.pos] == "]" && !first) {
+      state.pos = state.pos + 1;
+      closed = true;
+      break;
+    }
+    first = false;
+    let item = _parseClassItem(state);
+    if (item.kind == "char"
+        && state.pos + 1 < len(state.pattern)
+        && state.pattern[state.pos] == "-"
+        && state.pattern[state.pos + 1] != "]") {
+      state.pos = state.pos + 1;
+      let high = _parseClassItem(state);
+      if (high.kind != "char") {
+        _fail("std.regex: a character class range needs literal endpoints");
+      }
+      if (ord(item.ch) > ord(high.ch)) {
+        _fail("std.regex: character class range is out of order");
+      }
+      items[len(items)] = {kind: "range", lo: item.ch, hi: high.ch};
+    } else {
+      items[len(items)] = item;
+    }
+  }
+  if (!closed) {
+    _fail("std.regex: unterminated character class");
+  }
+  return {kind: "class", negate: negate, items: items};
+}
+
+fn _parseGroup(state: map): map {
+  state.pos = state.pos + 1;  // skip '('
+  var name = "";
+  var index = 0;
+  if (state.pos < len(state.pattern) && state.pattern[state.pos] == "?") {
+    state.pos = state.pos + 1;
+    if (state.pos < len(state.pattern) && state.pattern[state.pos] == ":") {
+      state.pos = state.pos + 1;
+      let inner = _parseAlternation(state);
+      _expectClose(state);
+      return inner;
+    }
+    if (state.pos < len(state.pattern) && state.pattern[state.pos] == "<") {
+      state.pos = state.pos + 1;
+    } else if (state.pos + 1 < len(state.pattern)
+        && state.pattern[state.pos] == "P"
+        && state.pattern[state.pos + 1] == "<") {
+      state.pos = state.pos + 2;
+    } else {
+      _fail("std.regex: unsupported group syntax");
+    }
+    let start = state.pos;
+    while (state.pos < len(state.pattern) && state.pattern[state.pos] != ">") {
+      state.pos = state.pos + 1;
+    }
+    if (state.pos >= len(state.pattern)) {
+      _fail("std.regex: unterminated group name");
+    }
+    name = state.pattern[start:state.pos];
+    state.pos = state.pos + 1;
+    if (!_isName(name)) {
+      _fail("std.regex: invalid group name '" + name + "'");
+    }
+    if (state.names[name] != nil) {
+      _fail("std.regex: duplicate group name '" + name + "'");
+    }
+  }
+  state.groups = state.groups + 1;
+  index = state.groups;
+  if (name != "") {
+    state.names[name] = index;
+  }
+  let inner = _parseAlternation(state);
+  _expectClose(state);
+  if (name == "") {
+    return {kind: "group", index: index, name: "", node: inner};
+  }
+  return {kind: "group", index: index, name: name, node: inner};
+}
+
+fn _isQuantifierStart(state: map): bool {
+  if (state.pos >= len(state.pattern)) {
+    return false;
+  }
+  let c = state.pattern[state.pos];
+  if (c == "*" || c == "+" || c == "?") {
+    return true;
+  }
+  return c == "{" && state.pos + 1 < len(state.pattern)
+    && _isDigit(state.pattern[state.pos + 1]);
+}
+
+fn _parseQuantifier(state: map, atom: map): map {
+  let c = state.pattern[state.pos];
+  var minimum = 0;
+  var maximum = -1;
+  if (c == "*") {
+    state.pos = state.pos + 1;
+  } else if (c == "+") {
+    minimum = 1;
+    state.pos = state.pos + 1;
+  } else if (c == "?") {
+    maximum = 1;
+    state.pos = state.pos + 1;
+  } else {
+    state.pos = state.pos + 1;  // skip '{'
+    let start = state.pos;
+    while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+      state.pos = state.pos + 1;
+    }
+    if (state.pos == start) {
+      _fail("std.regex: expected a repetition count");
+    }
+    minimum = int(state.pattern[start:state.pos]);
+    if (state.pos < len(state.pattern) && state.pattern[state.pos] == ",") {
+      state.pos = state.pos + 1;
+      let maxStart = state.pos;
+      while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+        state.pos = state.pos + 1;
+      }
+      if (state.pos > maxStart) {
+        maximum = int(state.pattern[maxStart:state.pos]);
+      }
+    } else {
+      maximum = minimum;
+    }
+    if (state.pos >= len(state.pattern) || state.pattern[state.pos] != "}") {
+      _fail("std.regex: missing '}' in repetition");
+    }
+    state.pos = state.pos + 1;
+    if (maximum >= 0 && maximum < minimum) {
+      _fail("std.regex: repetition maximum is smaller than the minimum");
+    }
+  }
+  var lazy = false;
+  if (state.pos < len(state.pattern) && state.pattern[state.pos] == "?") {
+    lazy = true;
+    state.pos = state.pos + 1;
+  }
+  return {kind: "repeat", node: atom, min: minimum, max: maximum, lazy: lazy};
+}
+
+fn _parseAtom(state: map): map {
+  let c = state.pattern[state.pos];
+  if (c == "(") {
+    return _parseGroup(state);
+  }
+  if (c == "[") {
+    return _parseClass(state);
+  }
+  if (c == ".") {
+    state.pos = state.pos + 1;
+    return {kind: "any"};
+  }
+  if (c == "^") {
+    state.pos = state.pos + 1;
+    return {kind: "start"};
+  }
+  if (c == "\$") {
+    state.pos = state.pos + 1;
+    return {kind: "end"};
+  }
+  if (c == "\\") {
+    state.pos = state.pos + 1;
+    return _parseEscapeAtom(state);
+  }
+  if (c == "*" || c == "+" || c == "?") {
+    _fail("std.regex: nothing to repeat");
+  }
+  if (c == "{" && state.pos + 1 < len(state.pattern)
+      && _isDigit(state.pattern[state.pos + 1])) {
+    _fail("std.regex: nothing to repeat");
+  }
+  state.pos = state.pos + 1;
+  return {kind: "char", ch: c};
+}
+
+fn _parseTerm(state: map): map {
+  let atom = _parseAtom(state);
+  if (_isQuantifierStart(state)) {
+    return _parseQuantifier(state, atom);
+  }
+  return atom;
+}
+
+fn _parseSequence(state: map): map {
+  var nodes = [];
+  while (state.pos < len(state.pattern)) {
+    let c = state.pattern[state.pos];
+    if (c == "|" || c == ")") {
+      break;
+    }
+    nodes[len(nodes)] = _parseTerm(state);
+  }
+  return {kind: "seq", nodes: nodes};
+}
+
+fn _parseAlternation(state: map): map {
+  let first = _parseSequence(state);
+  if (state.pos >= len(state.pattern) || state.pattern[state.pos] != "|") {
+    return first;
+  }
+  var branches = [first];
+  while (state.pos < len(state.pattern) && state.pattern[state.pos] == "|") {
+    state.pos = state.pos + 1;
+    branches[len(branches)] = _parseSequence(state);
+  }
+  return {kind: "alt", branches: branches};
+}
+
+// --- compilation ------------------------------------------------------------
+
+@MustUse
+fn compileWith(pattern: any, flags: any): map {
+  if (type(pattern) != "string") {
+    panic("std.regex: expected a pattern string");
+  }
+  if (type(flags) != "string") {
+    panic("std.regex: expected a flags string");
+  }
+  let options = _parseFlags(flags);
+  var state = {
+    pattern: pattern,
+    pos: 0,
+    groups: 0,
+    names: {},
+    refs: [],
+    options: options,
+  };
+  let ast = _parseAlternation(state);
+  if (state.pos < len(state.pattern)) {
+    if (state.pattern[state.pos] == ")") {
+      _fail("std.regex: unmatched ')'");
+    }
+    _fail("std.regex: unexpected character '"
+      + state.pattern[state.pos] + "'");
+  }
+  for ref in state.refs {
+    if (ref > state.groups) {
+      _fail("std.regex: backreference to unknown group " + str(ref));
+    }
+  }
+  return {
+    pattern: pattern,
+    flags: flags,
+    ast: ast,
+    groupCount: state.groups,
+    names: state.names,
+    options: state.options,
+  };
+}
+
+@MustUse
+fn compile(pattern: any): map {
+  return compileWith(pattern, "");
+}
+
+@MustUse
+fn tryCompileWith(pattern: any, flags: any): map {
+  let attempt = pcall(() => compileWith(pattern, flags));
+  if (attempt.ok) {
+    return {ok: true, value: attempt.value, error: nil};
+  }
+  return {ok: false, value: nil, error: attempt.error.message};
+}
+
+@MustUse
+fn tryCompile(pattern: any): map {
+  return tryCompileWith(pattern, "");
+}
+
+@MustUse
+fn isValidWith(pattern: any, flags: any): bool {
+  return tryCompileWith(pattern, flags).ok;
+}
+
+@MustUse
+fn isValid(pattern: any): bool {
+  return tryCompile(pattern).ok;
+}
+
+fn _regex(value: any): map {
+  if (type(value) == "map" && value.ast != nil) {
+    return value;
+  }
+  if (type(value) == "string") {
+    return compile(value);
+  }
+  panic("std.regex: expected a pattern string or a compiled regex");
+}
+
+fn _text(value: any): string {
+  if (type(value) != "string") {
+    panic("std.regex: expected a string, got '" + type(value) + "'");
+  }
+  return value;
+}
+
+fn _replacement(value: any): string {
+  if (type(value) != "string") {
+    panic("std.regex: the replacement must be a string");
+  }
+  return value;
+}
+
+// --- matching ---------------------------------------------------------------
+
+fn _emptyCaps(groupCount: int): array {
+  var caps = [];
+  var i = 0;
+  while (i < 2 * (groupCount + 1)) {
+    caps[len(caps)] = -1;
+    i = i + 1;
+  }
+  return caps;
+}
+
+fn _charEquals(left: string, right: string, options: map): bool {
+  if (options.i) {
+    return left.lower() == right.lower();
+  }
+  return left == right;
+}
+
+fn _rangeMatches(c: string, lo: string, hi: string, options: map): bool {
+  if (!options.i) {
+    return c >= lo && c <= hi;
+  }
+  let lower = c.lower();
+  if (lower >= lo.lower() && lower <= hi.lower()) {
+    return true;
+  }
+  let upper = c.upper();
+  return upper >= lo.upper() && upper <= hi.upper();
+}
+
+fn _classItemMatches(item: map, c: string, options: map): bool {
+  if (item.kind == "char") {
+    return _charEquals(item.ch, c, options);
+  }
+  if (item.kind == "range") {
+    return _rangeMatches(c, item.lo, item.hi, options);
+  }
+  if (item.kind == "digit") {
+    return _isDigit(c) != item.negate;
+  }
+  if (item.kind == "word") {
+    return _isWordChar(c) != item.negate;
+  }
+  if (item.kind == "space") {
+    return _isSpace(c) != item.negate;
+  }
+  return false;
+}
+
+fn _classMatches(node: map, c: string, options: map): bool {
+  var hit = false;
+  for item in node.items {
+    if (_classItemMatches(item, c, options)) {
+      hit = true;
+      break;
+    }
+  }
+  return hit != node.negate;
+}
+
+fn _atStart(text: string, pos: int, options: map): bool {
+  if (pos == 0) {
+    return true;
+  }
+  return options.m && text[pos - 1] == "\n";
+}
+
+fn _atEnd(text: string, pos: int, options: map): bool {
+  if (pos == len(text)) {
+    return true;
+  }
+  if (!options.m) {
+    return false;
+  }
+  if (text[pos] == "\n") {
+    return true;
+  }
+  return text[pos] == "\r" && pos + 1 < len(text) && text[pos + 1] == "\n";
+}
+
+fn _isWordBoundary(text: string, pos: int): bool {
+  let before = pos > 0 && _isWordChar(text[pos - 1]);
+  let after = pos < len(text) && _isWordChar(text[pos]);
+  return before != after;
+}
+
+fn _substringEquals(left: string, right: string, options: map): bool {
+  if (!options.i) {
+    return left == right;
+  }
+  return left.lower() == right.lower();
+}
+
+fn _matchNode(node: map, text: string, pos: int, caps: array,
+              options: map, k: any): any {
+  let kind = node.kind;
+  if (kind == "empty") {
+    return k(pos, caps);
+  }
+  if (kind == "char") {
+    if (pos < len(text) && _charEquals(node.ch, text[pos], options)) {
+      return k(pos + 1, caps);
+    }
+    return nil;
+  }
+  if (kind == "any") {
+    if (pos >= len(text)) {
+      return nil;
+    }
+    if (!options.s && (text[pos] == "\n" || text[pos] == "\r")) {
+      return nil;
+    }
+    return k(pos + 1, caps);
+  }
+  if (kind == "class") {
+    if (pos < len(text) && _classMatches(node, text[pos], options)) {
+      return k(pos + 1, caps);
+    }
+    return nil;
+  }
+  if (kind == "start") {
+    if (_atStart(text, pos, options)) {
+      return k(pos, caps);
+    }
+    return nil;
+  }
+  if (kind == "end") {
+    if (_atEnd(text, pos, options)) {
+      return k(pos, caps);
+    }
+    return nil;
+  }
+  if (kind == "word") {
+    if (_isWordBoundary(text, pos)) {
+      return k(pos, caps);
+    }
+    return nil;
+  }
+  if (kind == "notword") {
+    if (!_isWordBoundary(text, pos)) {
+      return k(pos, caps);
+    }
+    return nil;
+  }
+  if (kind == "seq") {
+    return _matchSeq(node.nodes, 0, text, pos, caps, options, k);
+  }
+  if (kind == "alt") {
+    for branch in node.branches {
+      let result = _matchNode(branch, text, pos, caps.clone(), options, k);
+      if (result != nil) {
+        return result;
+      }
+    }
+    return nil;
+  }
+  if (kind == "group") {
+    let index = node.index;
+    let next = (p: int, c: array) => {
+      let copied = c.clone();
+      copied[2 * index] = pos;
+      copied[2 * index + 1] = p;
+      return k(p, copied);
+    };
+    return _matchNode(node.node, text, pos, caps, options, next);
+  }
+  if (kind == "backref") {
+    let start = caps[2 * node.index];
+    let end = caps[2 * node.index + 1];
+    if (start < 0 || end < start) {
+      return nil;
+    }
+    let length = end - start;
+    if (pos + length > len(text)) {
+      return nil;
+    }
+    if (_substringEquals(text[pos:pos + length], text[start:end], options)) {
+      return k(pos + length, caps);
+    }
+    return nil;
+  }
+  if (kind == "repeat") {
+    return _matchRepeat(node, text, pos, caps, 0, options, k);
+  }
+  panic("std.regex: internal error: unknown node '" + kind + "'");
+}
+
+fn _matchSeq(nodes: array, index: int, text: string, pos: int, caps: array,
+             options: map, k: any): any {
+  if (index >= len(nodes)) {
+    return k(pos, caps);
+  }
+  let next = (p: int, c: array) => {
+    return _matchSeq(nodes, index + 1, text, p, c, options, k);
+  };
+  return _matchNode(nodes[index], text, pos, caps, options, next);
+}
+
+fn _matchRepeat(node: map, text: string, pos: int, caps: array, count: int,
+                options: map, k: any): any {
+  if (count < node.min) {
+    let next = (p: int, c: array) => {
+      return _matchRepeat(node, text, p, c, count + 1, options, k);
+    };
+    return _matchNode(node.node, text, pos, caps.clone(), options, next);
+  }
+  let canMore = node.max < 0 || count < node.max;
+  if (node.lazy) {
+    let stopped = k(pos, caps);
+    if (stopped != nil) {
+      return stopped;
+    }
+    if (!canMore) {
+      return nil;
+    }
+    let next = (p: int, c: array) => {
+      if (p == pos) {
+        return nil;
+      }
+      return _matchRepeat(node, text, p, c, count + 1, options, k);
+    };
+    return _matchNode(node.node, text, pos, caps.clone(), options, next);
+  }
+  if (canMore) {
+    let next = (p: int, c: array) => {
+      if (p == pos) {
+        return nil;
+      }
+      return _matchRepeat(node, text, p, c, count + 1, options, k);
+    };
+    let longer = _matchNode(node.node, text, pos, caps.clone(), options, next);
+    if (longer != nil) {
+      return longer;
+    }
+  }
+  return k(pos, caps);
+}
+
+fn _matchAt(regex: map, text: string, start: int): any {
+  let caps = _emptyCaps(regex.groupCount);
+  let done = (p: int, c: array) => {
+    let copied = c.clone();
+    copied[0] = start;
+    copied[1] = p;
+    return {pos: p, caps: copied};
+  };
+  let result = _matchNode(regex.ast, text, start, caps, regex.options, done);
+  if (result == nil) {
+    return nil;
+  }
+  return _matchMap(regex, text, result);
+}
+
+fn _matchMap(regex: map, text: string, result: map): map {
+  let caps = result.caps;
+  var groups = [];
+  var index = 1;
+  while (index <= regex.groupCount) {
+    let start = caps[2 * index];
+    let end = caps[2 * index + 1];
+    if (start >= 0 && end >= start) {
+      groups[len(groups)] = {text: text[start:end], start: start, end: end};
+    } else {
+      groups[len(groups)] = nil;
+    }
+    index = index + 1;
+  }
+  var named = {};
+  for name, groupIndex in regex.names {
+    let start = caps[2 * groupIndex];
+    let end = caps[2 * groupIndex + 1];
+    if (start >= 0 && end >= start) {
+      named[name] = {text: text[start:end], start: start, end: end};
+    } else {
+      named[name] = nil;
+    }
+  }
+  return {
+    text: text[caps[0]:caps[1]],
+    start: caps[0],
+    end: caps[1],
+    groups: groups,
+    named: named,
+  };
+}
+
+fn _searchFrom(regex: map, text: string, start: int): any {
+  var pos = start;
+  while (pos <= len(text)) {
+    let match = _matchAt(regex, text, pos);
+    if (match != nil) {
+      return match;
+    }
+    pos = pos + 1;
+  }
+  return nil;
+}
+
+// --- public matching --------------------------------------------------------
+
+// True when the pattern occurs anywhere in `text`.
+@MustUse
+fn test(pattern: any, text: any): bool {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  return _searchFrom(regex, subject, 0) != nil;
+}
+
+// The first match anywhere in `text`, or `nil`.
+@MustUse
+fn search(pattern: any, text: any): any {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  return _searchFrom(regex, subject, 0);
+}
+
+// The first match anywhere in `text`, or `nil`. `search` is the descriptive
+// name and `find` is the short one; both are the same operation.
+@MustUse
+fn find(pattern: any, text: any): any {
+  return search(pattern, text);
+}
+
+// The first match at the start of `text`, or `nil`. The match need not cover
+// the whole text; `fullMatch` is the stricter operation.
+@MustUse
+fn match(pattern: any, text: any): any {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  return _matchAt(regex, subject, 0);
+}
+
+// The match that covers all of `text`, or `nil`.
+@MustUse
+fn fullMatch(pattern: any, text: any): any {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  let caps = _emptyCaps(regex.groupCount);
+  let done = (p: int, c: array) => {
+    if (p != len(subject)) {
+      return nil;
+    }
+    let copied = c.clone();
+    copied[0] = 0;
+    copied[1] = p;
+    return {pos: p, caps: copied};
+  };
+  let result = _matchNode(regex.ast, subject, 0, caps, regex.options, done);
+  if (result == nil) {
+    return nil;
+  }
+  return _matchMap(regex, subject, result);
+}
+
+// Every non-overlapping match, in order. A zero-length match advances by one
+// code point so the walk always terminates.
+@MustUse
+fn findAll(pattern: any, text: any): array {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  var out = [];
+  var pos = 0;
+  while (pos <= len(subject)) {
+    let match = _searchFrom(regex, subject, pos);
+    if (match == nil) {
+      break;
+    }
+    out[len(out)] = match;
+    if (match.end == match.start) {
+      if (match.end >= len(subject)) {
+        break;
+      }
+      pos = match.end + 1;
+    } else {
+      pos = match.end;
+    }
+  }
+  return out;
+}
+
+// --- replacement and splitting ---------------------------------------------
+
+fn _hasKey(value: map, key: string): bool {
+  for name, ignored in value {
+    if (name == key) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn _groupText(match: map, index: int): string {
+  if (index == 0) {
+    return match.text;
+  }
+  if (index < 1 || index > len(match.groups)) {
+    panic("std.regex: replacement names unknown group " + str(index));
+  }
+  let group = match.groups[index - 1];
+  if (group == nil) {
+    return "";
+  }
+  return group.text;
+}
+
+fn _namedText(match: map, name: string): string {
+  if (!_hasKey(match.named, name)) {
+    panic("std.regex: replacement names unknown group '" + name + "'");
+  }
+  let group = match.named[name];
+  if (group == nil) {
+    return "";
+  }
+  return group.text;
+}
+
+fn _expand(match: map, replacement: string): string {
+  var out = "";
+  var i = 0;
+  while (i < len(replacement)) {
+    let c = replacement[i];
+    if (c != "\$") {
+      out = out + c;
+      i = i + 1;
+      continue;
+    }
+    if (i + 1 >= len(replacement)) {
+      out = out + "\$";
+      break;
+    }
+    let next = replacement[i + 1];
+    if (next == "\$") {
+      out = out + "\$";
+      i = i + 2;
+      continue;
+    }
+    if (next == "{") {
+      var close = i + 2;
+      while (close < len(replacement) && replacement[close] != "}") {
+        close = close + 1;
+      }
+      if (close >= len(replacement)) {
+        panic("std.regex: unterminated '\${' in replacement");
+      }
+      let name = replacement[i + 2:close];
+      if (_isAllDigits(name)) {
+        out = out + _groupText(match, int(name));
+      } else {
+        out = out + _namedText(match, name);
+      }
+      i = close + 1;
+      continue;
+    }
+    if (next >= "0" && next <= "9") {
+      out = out + _groupText(match, int(next));
+      i = i + 2;
+      continue;
+    }
+    out = out + "\$";
+    i = i + 1;
+  }
+  return out;
+}
+
+// Replaces the first match anywhere in `text`.
+@MustUse
+fn replace(pattern: any, text: any, replacement: any): string {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  let template = _replacement(replacement);
+  let match = _searchFrom(regex, subject, 0);
+  if (match == nil) {
+    return subject;
+  }
+  return subject[0:match.start] + _expand(match, template) + subject[match.end:len(subject)];
+}
+
+// Replaces every non-overlapping match. A zero-length match still inserts the
+// replacement and advances by one code point.
+@MustUse
+fn replaceAll(pattern: any, text: any, replacement: any): string {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  let template = _replacement(replacement);
+  var out = "";
+  var last = 0;
+  var pos = 0;
+  while (pos <= len(subject)) {
+    let match = _searchFrom(regex, subject, pos);
+    if (match == nil) {
+      break;
+    }
+    out = out + subject[last:match.start] + _expand(match, template);
+    last = match.end;
+    if (match.end == match.start) {
+      if (match.end >= len(subject)) {
+        break;
+      }
+      out = out + subject[match.end:match.end + 1];
+      last = match.end + 1;
+      pos = match.end + 1;
+    } else {
+      pos = match.end;
+    }
+  }
+  return out + subject[last:len(subject)];
+}
+
+// Splits `text` at every match. The empty string before the first match and
+// after the last one are kept, so an empty pattern yields an empty segment at
+// both ends and one segment per code point.
+@MustUse
+fn split(pattern: any, text: any): array {
+  let regex = _regex(pattern);
+  let subject = _text(text);
+  var out = [];
+  var last = 0;
+  var pos = 0;
+  while (pos <= len(subject)) {
+    let match = _searchFrom(regex, subject, pos);
+    if (match == nil) {
+      break;
+    }
+    out[len(out)] = subject[last:match.start];
+    last = match.end;
+    if (match.end == match.start) {
+      if (match.end >= len(subject)) {
+        break;
+      }
+      pos = match.end + 1;
+    } else {
+      pos = match.end;
+    }
+  }
+  out[len(out)] = subject[last:len(subject)];
+  return out;
+}
+
+// Escapes the characters that have a special meaning outside a class, so the
+// result matches `text` literally.
+@MustUse
+fn escape(text: any): string {
+  let subject = _text(text);
+  var out = "";
+  for c in subject {
+    if (c == "\\" || c == "^" || c == "\$" || c == "." || c == "*"
+        || c == "+" || c == "?" || c == "(" || c == ")" || c == "["
+        || c == "]" || c == "{" || c == "}" || c == "|") {
+      out = out + "\\" + c;
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}

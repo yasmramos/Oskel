@@ -616,11 +616,11 @@ slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
-`std/toml`, `std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
-byte (`std/thread` is VM-only under WASM), and `double` printing is the
-same shortest round-trip form. A builtin with no WASM body is seeded as a
-closure that raises a clear runtime error when called. The remaining gaps are
-listed in
+`std/toml`, `std/terminal`, `std/mem`, `std/math` and `std/regex` build and
+agree with the VM byte for byte (`std/thread` is VM-only under WASM), and
+`double` printing is the same shortest round-trip form. A builtin with no
+WASM body is seeded as a closure that raises a clear runtime error when
+called. The remaining gaps are listed in
 [DEVELOPMENT.md](DEVELOPMENT.md) PHASE 9 and `docs/BACKLOG.md` §6.
 
 ## Tests

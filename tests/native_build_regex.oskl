@@ -1,0 +1,58 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.regex` on a compiled target.
+//
+// The module is pure Oskel over strings, arrays, maps and closures, so the
+// parser and the backtracking matcher must agree with the development VM byte
+// for byte. Every line prints a deterministic value (the harness compares
+// stdout), so the fixture never relies on an assertion alone.
+
+import std.regex;
+import std.regex.*;
+import std.regex as re;
+import { compile, findAll } from std.regex;
+
+print("test =", test("a+", "baaac"), re.test("^a", "abc"), test("z", "abc"));
+print("empty =", test("", "abc"));
+
+let found = find("(a+)(b)?", "xxaaabyy");
+print("find =", found.text, found.start, found.end);
+print("groups =", found.groups[0].text, found.groups[1].text);
+print("unmatched =", find("(a)?b", "b").groups[0]);
+print("named =", find("(?<word>\\w+)-(\\d+)", "id-42").named.word.text);
+
+print("anchors =", test("^abc", "abcdef"), test("def$", "abcdef"));
+print("boundary =", test("\\bcat\\b", "a cat!"), test("\\Bcat", "scat"));
+print("classes =", test("[a-c\\d]+", "xxb2y"), test("[^a-z]+", "abc123"));
+print("escapes =", test("\\x41\\u00e9", "Aé"), test("a\\.b", "a.b"));
+
+print("quant =", find("a{2,3}", "aaaaa").text, find("a{2,3}?", "aaaaa").text);
+print("alt =", fullMatch("a|ab", "ab").text, find("a.*?b", "axxbxxb").text);
+print("backref =", test("(ab)\\1", "abab"), test("(?<x>ab)\\k<x>", "abab"));
+
+print("flags =", test(compileWith("abc", "i"), "xxAbCxx"),
+      test(compileWith("^b$", "m"), "a\nb\nc"),
+      test(compileWith("a.b", "s"), "a\nb"));
+
+let numbers = findAll("\\d+", "a1b22c333");
+print("findAll =", len(numbers), numbers[0].text, numbers[1].text, numbers[2].text);
+print("zero =", len(findAll("", "ab")), len(findAll("a*", "ba")));
+
+print("replace =", replace("a+", "baaac", "[$0]"));
+print("replaceAll =", replaceAll("a+", "baaacaa", "[$0]"));
+print("replaceGroups =", replaceAll("(a)(b)", "ab", "$2$1"));
+print("replaceNamed =", replaceAll("(?<w>\\w+)", "a b", "<\${w}>"));
+print("replaceZero =", replaceAll("x*", "ab", "-"));
+
+print("split =", split(",+", "a,,b,"));
+print("splitEmpty =", split("", "ab"));
+print("escape =", escape("a.b*c"), test(escape("a.b*c"), "a.b*c"));
+
+print("unicode =", find(".", "é").text, fullMatch("[é-ê]+", "éê").text);
+
+print("valid =", isValid("[a-z]+"), isValid("[a-"), isValid("(abc"));
+print("bad =", tryCompile("*a").ok, tryCompile("(?=a)").ok);
+
+let compiled = compile("(?<n>\\d+)");
+print("compiled =", test(compiled, "x42"), findAll(compiled, "1 22")[1].text);
+
+print("native regex ok");
