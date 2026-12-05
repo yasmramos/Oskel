@@ -1,0 +1,43 @@
+// The option parser: `--name value`, `--name=value`, `-n value`, flags,
+// positionals and `--`.
+
+import { parse, value, positional } from oskelp.arguments;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+@Test
+fn readsLongOptions(): void {
+  let parsed = parse(["--name", "demo", "--vcs=none"], ["name", "vcs"]);
+  expect(value(parsed, "name") == "demo", "expected name 'demo'");
+  expect(value(parsed, "vcs") == "none", "expected vcs 'none'");
+  expect(len(parsed.positionals) == 0, "expected no positionals");
+}
+
+@Test
+fn keepsFlagsAndPositionals(): void {
+  let parsed = parse(["proj", "--native", "extra"], []);
+  expect(parsed.flags.has("native"), "expected the native flag");
+  expect(positional(parsed, 0) == "proj", "expected 'proj' first");
+  expect(positional(parsed, 1) == "extra", "expected 'extra' second");
+  expect(positional(parsed, 2) == "", "a missing positional is empty");
+}
+
+@Test
+fn stopsAtDoubleDash(): void {
+  let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"], ["target"]);
+  expect(value(parsed, "target") == "wasm", "expected the target");
+  expect(len(parsed.rest) == 2, "expected two forwarded arguments");
+  expect(parsed.rest[0] == "--not-an-option", "the rest keeps its dashes");
+  expect(len(parsed.positionals) == 0, "the rest is not positional");
+}
+
+@Test
+fn readsShortOptions(): void {
+  let parsed = parse(["-v", "-h"], []);
+  expect(parsed.flags.has("version"), "expected -v");
+  expect(parsed.flags.has("help"), "expected -h");
+}

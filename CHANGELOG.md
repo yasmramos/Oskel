@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
+  classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
+  named groups, backreferences, alternation, greedy and lazy quantifiers, and
+  the `i`/`m`/`s` flags. `compile`/`compileWith` build a reusable map;
+  `tryCompile` and `isValid` report a malformed pattern as a value. The module
+  exposes `test`, `find`/`search`, `match`, `fullMatch`, `findAll`, `replace`,
+  `replaceAll`, `split` and `escape`, with `$0`/`$1`/`${name}` replacement
+  templates. It adds no runtime type, opcode or builtin, so the VM, the
+  native build and WebAssembly agree; `tests/93_std_regex.oskl` and
+  `tests/native_build_regex.oskl` pin the three engines.
+
 - **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
   `export fn` marks a function a C caller reaches, and
   `oskel build --mode hosted --emit-object` turns the module into a library
@@ -54,6 +65,17 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Fixed
+
+- **`std.path` treats a Windows drive path as absolute.** `isAbsolute("C:/a")`
+  was false everywhere because only a leading separator counted, so a Windows
+  program that re-resolved an already absolute path joined it onto the current
+  directory and produced `C:/x/C:/x/y`. `isAbsolute`, `dirname` (`dirname("C:/a")`
+  is `C:/`, and `C:/` is its own parent), `normalize` (which keeps the drive
+  prefix) and `basename` now share one notion of a root, and `relative` reports
+  no relative path between two drives. The rule is Windows-only: elsewhere `C:`
+  stays an ordinary relative name, so the same source keeps the same results on
+  every platform. `tests/57_std_path.oskl` and `tests/native_build_path.oskl`
+  cover both sides of the branch.
 
 - **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner

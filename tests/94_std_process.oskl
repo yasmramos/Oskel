@@ -1,0 +1,67 @@
+// std.os.process: the environment and child processes.
+//
+// The module is the `extern "C"` surface of the host C library, so this test
+// runs on the development VM only; `tests/native_build_process.oskl` is the
+// same surface under a hosted `oskel build`, and
+// `tests/aot/process_needs_host.oskl` pins the freestanding rejection.
+
+import std.os.process;
+import std.os.process as proc;
+import { exec, execArgs, env, envOr, hasEnv, shellQuote } from std.os.process;
+
+let unset = "OSKEL_TEST_VAR_THAT_IS_NOT_SET_7d1f";
+
+// --- environment ------------------------------------------------------------
+
+assert(hasEnv("PATH"), "PATH is set in every runner");
+assert(len(env("PATH")) > 0);
+assertEq(hasEnv(unset), false);
+assertEq(env(unset), "");
+assertEq(envOr(unset, "fallback"), "fallback");
+assert(envOr("PATH", "fallback") != "fallback");
+// The qualified and the aliased form reach the same functions.
+assertEq(proc.env(unset), "");
+assertEq(std.os.process.envOr(unset, "x"), "x");
+
+// --- quoting ----------------------------------------------------------------
+
+if (platform() == "windows") {
+  assertEq(shellQuote("plain"), "\"plain\"");
+  assertEq(shellQuote("a b"), "\"a b\"");
+  assertEq(shellQuote("a \"b\""), "\"a \"\"b\"\"\"");
+} else {
+  assertEq(shellQuote("plain"), "'plain'");
+  assertEq(shellQuote("a b"), "'a b'");
+  assertEq(shellQuote("it's"), "'it'\\''s'");
+  assertEq(shellQuote(""), "''");
+}
+
+// --- exit codes -------------------------------------------------------------
+
+assertEq(exec("exit 0"), 0);
+assertEq(exec("exit 3"), 3);
+assertEq(exec("exit 42"), 42);
+if (platform() != "windows") {
+  // The shell reports a missing command as 127, and the decoding must keep it.
+  assertEq(exec("oskel-surely-missing-command-9f3c"), 127);
+}
+
+// A child's standard output is inherited, not swallowed: redirecting it keeps
+// the command silent and successful.
+if (platform() == "windows") {
+  assertEq(exec("echo inherited > NUL"), 0);
+} else {
+  assertEq(exec("echo inherited > /dev/null"), 0);
+}
+
+// --- argument vectors -------------------------------------------------------
+
+// `exit 7` has to reach the shell as *one* argument: unquoted it would be two
+// words and the shell would exit 0.
+if (platform() == "windows") {
+  assertEq(execArgs("cmd", ["/c", "exit 7"]), 7);
+} else {
+  assertEq(execArgs("sh", ["-c", "exit 7"]), 7);
+}
+
+print("std.os.process ok");

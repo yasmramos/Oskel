@@ -4020,11 +4020,12 @@ idempotent; use `defer` so a `panic` still closes it.
 
 ### 12.16 Process and system
 
-Two namespace modules split the host surface:
+Three namespace modules split the host surface:
 
 | Import | Binds |
 | --- | --- |
 | `import std.os;` | `std.os.platform`, `std.os.arch`, `std.os.exit`, `std.os.cwd`, `std.os.chdir`, ... |
+| `import std.os.process;` | `std.os.process.env`, `std.os.process.exec`, `std.os.process.execArgs`, ... |
 | `import std.sys;` | `std.sys.platform`, `std.sys.arch`, `std.sys.time`, `std.sys.clock`, `std.sys.exit`, ... |
 
 `std.sys` is the portable half and uses only builtins every AOT target seeds,
@@ -4066,6 +4067,49 @@ fn main() {
 used `std.os` operation by name; `std.sys` remains available there. Both
 modules are ordinary Oskel namespaces, so `import std.os.*;` binds the members
 directly and `import std.os as os;` renames the table.
+
+#### Child processes and the environment
+
+`std.os.process` is the `extern "C"` surface of the C library's `getenv` and
+`system`, so it needs a host and is kept out of `std.os` (which must stay
+freestanding-safe):
+
+| Function | Description |
+| --- | --- |
+| `env(name)` | The variable's value, or `""` when it is not set. |
+| `hasEnv(name)` | True when it is set, even to the empty string. |
+| `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
+| `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
+| `shellQuote(text)` | `text` as one shell word. |
+
+`exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
+Windows -- so its argument is a shell command line: a path with a space is two
+arguments unless it is quoted. `execArgs` quotes for you and is what a tool
+should call. The exit code is decoded from the C status, so a child killed by
+signal 9 reads as `137`, as a shell reports it; `-1` means the shell itself
+could not be started.
+
+```oskl
+import std.os.process;
+
+fn main() {
+  let cc = std.os.process.envOr("CC", "cc");
+  print("compiler:", cc);
+  let code = std.os.process.execArgs(cc, ["--version"]);
+  if (code != 0) {
+    print("failed:", code);
+  }
+}
+```
+
+The module declares the two C symbols and records its host requirement, so
+`oskel build` refuses a program that imports it on a target without a host:
+`std.os.process requires a hosted binary; add '--mode hosted'` for a
+freestanding or bare-metal image, and `std.os.process is unavailable on
+WebAssembly; it runs the host shell` for a `.wasm` module. Both exit 65 and
+never write an image. The VM and `oskel build --mode hosted` run it on Linux,
+Windows and macOS.
 
 ### 12.17 Bytes and binary codecs
 
@@ -4904,6 +4948,81 @@ side, which is what `tests/72_http_client.oskl` does. The composed path is
 covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
 
+### 12.32 Regular expressions
+
+`import std.regex;` is a pure-Oskel backtracking engine. A compiled pattern is
+an ordinary map, so the module adds no runtime type, opcode or builtin and the
+VM, `oskel build` and WebAssembly agree.
+
+```oskl
+import std.regex.*;
+
+print(test("^\\w+$", "oskel"));            // true
+let m = find("(?<word>\\w+)-(\\d+)", "id-42");
+print(m.text, m.named.word.text, m.groups[1].text); // id-42 id 42
+print(replaceAll("\\s+", "a  b\tc", " ")); // a b c
+print(split(",+", "a,,b,"));               // ["a", "b", ""]
+```
+
+The syntax is the portable core of the common dialects:
+
+| Form | Meaning |
+| --- | --- |
+| `a` `é` `\.` `\\` `\n` `\t` `\xHH` `\uHHHH` | A literal code point, including the usual escapes. |
+| `.` | Any code point except `\n` and `\r`; the `s` flag includes them. |
+| `[abc]` `[^abc]` `[a-z]` `[\d_]` | A character class; `]` is literal first and `-` is literal at an edge. |
+| `\d` `\D` `\w` `\W` `\s` `\S` | ASCII digit, word and whitespace categories, or their complements. |
+| `^` `$` `\A` `\z` `\Z` | Text anchors; `^` and `$` become line anchors with the `m` flag. |
+| `\b` `\B` | A word boundary, or its complement, over the ASCII word set. |
+| `(abc)` `(?:abc)` `(?<name>abc)` `(?P<name>abc)` | Capturing, non-capturing and named groups. |
+| `\1` `\k<name>` | A backreference to an earlier capturing group. |
+| Alternation | A vertical bar separates alternative branches. |
+| `*` `+` `?` `{n}` `{n,}` `{n,m}` | Quantifiers, greedy by default; a trailing `?` makes one lazy. |
+
+Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
+groups (`(?i)`) are not implemented. Flags are the second argument of
+`compileWith`/`tryCompileWith`: `i` folds case with the Unicode simple mapping,
+`m` makes `^`/`$` line anchors, and `s` lets `.` match a newline.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` / `compileWith(pattern, flags)` | Compile once, or panic on a malformed pattern. |
+| `tryCompile(pattern)` / `tryCompileWith(pattern, flags)` | The same as `{ok, value, error}`; `error` is the message string. |
+| `isValid(pattern)` / `isValidWith(pattern, flags)` | Whether the pattern compiles. |
+| `test(pattern, text)` | Whether the pattern occurs anywhere. |
+| `find(pattern, text)` / `search(pattern, text)` | The first match anywhere, or `nil`. |
+| `match(pattern, text)` | The first match at the start; it need not cover the text. |
+| `fullMatch(pattern, text)` | The match that covers all of the text, or `nil`. |
+| `findAll(pattern, text)` | Every non-overlapping match, in order. |
+| `replace(pattern, text, replacement)` | Replace the first match. |
+| `replaceAll(pattern, text, replacement)` | Replace every non-overlapping match. |
+| `split(pattern, text)` | Split at every match, keeping the empty edge segments. |
+| `escape(text)` | Quote the metacharacters so the result matches `text` literally. |
+
+Every operation accepts either a compiled regex or a pattern string, so a
+compiled value can be reused. A match is a map:
+
+```oskl
+{
+  text: "aaab", start: 2, end: 6,
+  groups: [{text: "aaa", start: 2, end: 5}, {text: "b", start: 5, end: 6}],
+  named: {},
+}
+```
+
+`groups` has one entry per capturing group in opening-parenthesis order and
+`named` maps a name to its entry; an unmatched group is `nil`. Group 0 is the
+whole match and lives in `text`/`start`/`end`, not in `groups`.
+
+A replacement expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`
+for a literal dollar. Oskel itself interpolates `${...}` in string literals, so
+write `"\${name}"` when the replacement text must reach `std.regex` intact.
+
+`std.regex` walks the text by code point: `.` consumes one code point, indices
+count code points, and `\d`/`\w`/`\s` stay ASCII for consistency with the rest
+of the string helpers. A zero-length match makes `findAll`, `replaceAll` and
+`split` advance by one code point, so they always terminate.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -4963,6 +5082,51 @@ Process exit codes:
 | other | Code given to `exit(n)`. |
 
 `oskel -c file.oskl` compiles the script without running it: the lexer, the parser, the compiler and import resolution all run, so syntax errors, type errors and a missing module are reported, but the VM never starts and no output is produced. Use it to validate a file in CI.
+
+### 12.32 TOML
+
+`import std.toml;` reads and writes TOML, the format `oskel.toml` and
+`oskel.lock` use. A document is the language's own model: a table is a `map`, a
+table array is an array of maps and a scalar is a `string`, `int`, `double` or
+`bool`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document, or a runtime error `std.toml: line:column: reason`. |
+| `tryParse(text)` | `{ok, value, error}` instead of raising. |
+| `render(document)` | The canonical text, with sorted keys. |
+| `get(document, path)` | The value at a path such as `["dependencies", "utils", "path"]`, or `nil`. |
+| `setValue(text, path, value)` | The text with that key written, edited in place. |
+| `removeKey(text, path)` | `{ok, text, error}`, the text without that key. |
+
+Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
+dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`
+escapes, literal strings, decimal/hex/octal/binary integers with `_`
+separators, floats including `inf` and `nan`, booleans, arrays (multiline,
+trailing comma, nested), inline tables, comments and CRLF. Multi-line strings
+(`"""` and `'''`) are not supported, and a date or time is kept as the text it
+was written as.
+
+```oskl
+import std.toml;
+
+let manifest = "[package]\nname = \"demo\"\n\n[dependencies]\nutils = \"^1.2\"\n";
+let doc = std.toml.parse(manifest);
+print(doc.package.name);                                // demo
+print(std.toml.get(doc, ["dependencies", "utils"]));     // ^1.2
+print(std.toml.setValue(manifest, ["dependencies", "utils"], "^2.0"));
+```
+
+`setValue` and `removeKey` edit the **text**, never a re-rendered document, so
+comments, blank lines, the indentation and the file's line endings survive an
+edit. `render` is the other direction: it sorts keys, writes scalars before
+sub-tables and separates blocks with a blank line, so `parse(render(doc))` is
+`doc` and two runs produce the same text. An inline table and a sub-section are
+the same table, so `render` writes the section form, and a table inside an array
+becomes a table array.
+
+The module is plain Oskel over the portable primitive surface, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
 
 ### 13.1 Recovering from an error: `pcall`
 

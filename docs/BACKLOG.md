@@ -186,9 +186,10 @@ a section is a closed item.
     arrays, maps, slicing, variadic functions, the array/map/string/range
     methods, `random`/`seed`, `std/json`, `std/datetime`, `std/collections`,
     `std/path`, `std/csv`, `std/hash`, `std/uuid`, `std/url`, `std/cli`,
-    `std/log`, `std/semver`, `std/terminal` and the bound half of `std.math`,
-    and its `double` printing is the same shortest round-trip form as
-    `std::to_chars`. What is still open:
+    `std/log`, `std/semver`, `std/toml`, `std/terminal`, `std/mem`,
+    `std/regex` and the bound half of `std.math`, and its `double` printing
+    is the same shortest round-trip form as `std::to_chars`. What is still
+    open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
       complement of `supportedBuiltins()`; the file builtins are in that set
@@ -971,6 +972,16 @@ a section is a closed item.
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
+
+17. **[P1]** `oskelp` has an Oskel implementation at `tools/oskelp` that
+    covers the whole CLI except two areas: `bench`, and `[workspace]` with the
+    `--package` member selection it needs (`--package` is accepted and validated
+    against the single root member today). It is built with
+    `oskel build --mode hosted` and pinned against the C++ binary by
+    `oskelp.oskl_parity`. Porting `bench` needs the iteration timing
+    (`clock()`), and `[workspace]` needs a member table in the loader, a shared
+    resolution rooted at the workspace directory, and `--package` on every
+    command.
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a

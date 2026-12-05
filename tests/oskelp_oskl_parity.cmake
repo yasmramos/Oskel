@@ -1,0 +1,193 @@
+# The Oskel `oskelp` (tools/oskelp) against the C++ reference
+# (tools/oskelp.cpp): the same workflow must print the same lines and leave the
+# same files behind, so the two binaries are interchangeable for the commands
+# the Oskel implementation covers.
+#
+# The Oskel program is built with the AOT backend (`oskel build --mode hosted`),
+# which is also what proves it is a real native program; on a host where that
+# image cannot run the VM runs the same source instead.
+#
+# Two normalisations are deliberate: the workspace root is folded to <ROOT> so
+# the two sides can run in different directories, and `\` is folded to `/`
+# because the C++ tool prints native separators while the Oskel one always
+# prints `/`.
+#
+# Inputs: OSKEL_EXE, OSKELC_EXE, OSKELP_EXE (the reference), PROJECT_DIR
+# (tools/oskelp), AOT_RUNNABLE, WORK_DIR.
+
+if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKELP_EXE OR NOT DEFINED PROJECT_DIR)
+  message(FATAL_ERROR "oskelp_oskl_parity.cmake needs OSKEL_EXE, OSKELP_EXE and PROJECT_DIR")
+endif()
+
+set(SOURCE "${PROJECT_DIR}/src/oskelp/main.oskl")
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+
+set(SUFFIX "")
+if(CMAKE_HOST_WIN32)
+  set(SUFFIX ".exe")
+endif()
+
+# The Oskel side: the native image when the host can run it, the VM otherwise.
+set(OSKELP_OSKL ${WORK_DIR}/oskelp-oskl${SUFFIX})
+if(AOT_RUNNABLE)
+  # The hosted link drives a C compiler at run time, and on Windows CTest does
+  # not inherit the MSVC environment from the build step: reach `cl` through the
+  # vcvarsall wrapper the other hosted tests use, or the link fails with
+  # "'cl' is not recognized".
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
+    oskel_prepare_hosted_cc()
+  endif()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env "OSKEL_MODULE_ROOT=${PROJECT_DIR}/src"
+            "${OSKEL_EXE}" build --mode hosted "${SOURCE}" -o "${OSKELP_OSKL}"
+    RESULT_VARIABLE build_status
+    OUTPUT_VARIABLE build_output
+    ERROR_VARIABLE build_error)
+  if(NOT build_status EQUAL 0)
+    message(FATAL_ERROR "oskel build --mode hosted failed for tools/oskelp (${build_status})\n${build_output}${build_error}")
+  endif()
+  set(OSKELP_OSKL_COMMAND "${OSKELP_OSKL}")
+else()
+  # `--no-jit` keeps this record host-independent: without it an x86-64 host
+  # runs the tool under the JIT and an arm64 one prints "the JIT is unavailable
+  # on this host" on every step, which the reference (a C++ binary) never does.
+  set(OSKELP_OSKL_COMMAND "${CMAKE_COMMAND}" -E env
+      "OSKEL_MODULE_ROOT=${PROJECT_DIR}/src" "${OSKEL_EXE}" --no-jit "${SOURCE}")
+endif()
+
+# One step: the command's combined output and its exit code, appended to the
+# `record` of the caller. A macro, not a function, because `record` is appended.
+macro(step label directory)
+  execute_process(
+    COMMAND ${ENVIRONMENT} ${ARGN}
+    WORKING_DIRECTORY "${directory}"
+    RESULT_VARIABLE status
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error)
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  string(REPLACE "\\" "/" output "${output}")
+  string(REPLACE "\\" "/" error "${error}")
+  string(APPEND record "== ${label}\n${output}${error}rc=${status}\n")
+endmacro()
+
+# The manifest version is the first `version = "..."` in the file.
+function(bump_version manifest version)
+  file(READ "${manifest}" text)
+  string(REGEX REPLACE "version = \"[^\"]*\"" "version = \"${version}\"" text "${text}")
+  file(WRITE "${manifest}" "${text}")
+endfunction()
+
+function(set_requirement manifest requirement)
+  file(READ "${manifest}" text)
+  string(REPLACE "util = \"^0.1\"" "util = \"${requirement}\"" text "${text}")
+  file(WRITE "${manifest}" "${text}")
+endfunction()
+
+function(replay root out)
+  set(command ${ARGN})
+  set(record "")
+  set(RECORD_ROOT "${root}")
+  set(ENVIRONMENT "${CMAKE_COMMAND}" -E env
+      "OSKEL=${OSKEL_EXE}" "OSKELC=${OSKELC_EXE}"
+      "OSKEL_REGISTRY=${root}/registry")
+  file(MAKE_DIRECTORY "${root}")
+
+  # A path dependency: the dependency is loaded where it lives.
+  step("new app" "${root}" ${command} new app --name app --vcs none)
+  step("new util" "${root}" ${command} new util --name util --vcs none)
+  step("add" "${root}/app" ${command} add util --path ../util)
+  file(WRITE "${root}/app/src/app/main.oskl"
+       "import { message } from util.greeting;\n\nprint(message(\"dep\"));\n")
+  step("tree" "${root}/app" ${command} tree)
+  step("build" "${root}/app" ${command} build)
+  step("run" "${root}/app" ${command} run)
+  step("check" "${root}/app" ${command} check)
+  step("test" "${root}/app" ${command} test)
+  step("remove" "${root}/app" ${command} remove util)
+  step("tree after remove" "${root}/app" ${command} tree)
+  step("clean" "${root}/app" ${command} clean)
+  step("version" "${root}" ${command} -v)
+
+  # A registry dependency: publish, resolve, pin, and the lockfile commands.
+  step("new app2" "${root}" ${command} new app2 --name app2 --vcs none)
+  step("metadata no deps" "${root}/app2" ${command} metadata --no-deps)
+  step("publish 0.1.0" "${root}/util" ${command} publish)
+  step("publish again" "${root}/util" ${command} publish)
+  step("add version" "${root}/app2" ${command} add util --version "^0.1")
+  step("tree registry" "${root}/app2" ${command} tree)
+  step("metadata" "${root}/app2" ${command} metadata)
+  step("build registry" "${root}/app2" ${command} build)
+  step("locked" "${root}/app2" ${command} build --locked)
+  step("check locked" "${root}/app2" ${command} check --locked)
+
+  bump_version("${root}/util/oskel.toml" 0.1.1)
+  step("publish 0.1.1" "${root}/util" ${command} publish)
+  step("outdated" "${root}/app2" ${command} outdated)
+  step("update" "${root}/app2" ${command} update)
+  step("outdated after update" "${root}/app2" ${command} outdated)
+
+  bump_version("${root}/util/oskel.toml" 0.2.0)
+  step("publish 0.2.0" "${root}/util" ${command} publish)
+  step("outdated newer" "${root}/app2" ${command} outdated)
+  step("update pinned" "${root}/app2" ${command} update)
+  step("yank" "${root}" ${command} yank util --version 0.1.1)
+  step("outdated yanked" "${root}/app2" ${command} outdated)
+  step("update precise" "${root}/app2" ${command} update util --precise 0.2.0)
+  step("yank undo" "${root}" ${command} yank util --version 0.1.1 --undo)
+  step("yank undo again" "${root}" ${command} yank util --version 0.1.1 --undo)
+  step("yank missing" "${root}" ${command} yank util --version 9.9.9)
+
+  # A requirement the lockfile no longer satisfies: `--locked` must refuse.
+  set_requirement("${root}/app2/oskel.toml" "^0.2")
+  step("locked stale" "${root}/app2" ${command} build --locked)
+  step("refresh" "${root}/app2" ${command} build)
+  step("locked again" "${root}/app2" ${command} build --locked)
+
+  # The project's own suite, run by the binary under test: `oskelp` testing
+  # `oskelp`.
+  file(COPY "${PROJECT_DIR}/" DESTINATION "${root}/oskelp-project"
+       PATTERN "target" EXCLUDE PATTERN ".oskel" EXCLUDE)
+  step("self test" "${root}/oskelp-project" ${command} test)
+  set(${out} "${record}" PARENT_SCOPE)
+endfunction()
+
+replay("${WORK_DIR}/reference" reference_log ${OSKELP_EXE})
+replay("${WORK_DIR}/oskel" oskel_log ${OSKELP_OSKL_COMMAND})
+
+if(NOT reference_log STREQUAL oskel_log)
+  string(REPLACE ";" " " shown_command "${OSKELP_OSKL_COMMAND}")
+  message(FATAL_ERROR
+    "the two oskelp binaries disagree (Oskel side: ${shown_command})\n"
+    "--- reference ---\n${reference_log}\n--- oskel ---\n${oskel_log}")
+endif()
+
+# The files each side wrote must match too: the manifest edits, the lockfile,
+# the materialised dependencies, the published registry and the skeleton.
+function(collect_files root out)
+  file(GLOB_RECURSE entries RELATIVE "${root}" "${root}/*")
+  set(lines "")
+  foreach(entry IN LISTS entries)
+    if(entry MATCHES "(^|/)target/" OR
+       entry MATCHES "(^|/)\\.oskel/deps/.*\\.(o|obj|exe)$")
+      continue()
+    endif()
+    if(IS_DIRECTORY "${root}/${entry}")
+      string(APPEND lines "d ${entry}\n")
+    else()
+      file(READ "${root}/${entry}" content)
+      string(APPEND lines "f ${entry}\n${content}\n")
+    endif()
+  endforeach()
+  set(${out} "${lines}" PARENT_SCOPE)
+endfunction()
+
+collect_files("${WORK_DIR}/reference" reference_files)
+collect_files("${WORK_DIR}/oskel" oskel_files)
+if(NOT reference_files STREQUAL oskel_files)
+  message(FATAL_ERROR "the two oskelp binaries left different files in ${WORK_DIR}")
+endif()
+
+message(STATUS "oskelp parity: the Oskel implementation matches the reference")

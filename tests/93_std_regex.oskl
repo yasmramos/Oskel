@@ -1,0 +1,175 @@
+// `std.regex`: parsing, matching, captures, classes, quantifiers, flags,
+// replacement and splitting. The module is pure Oskel, so this fixture also
+// runs as a native binary and a WebAssembly module.
+import std.regex;
+import std.regex.*;
+import std.regex as re;
+import { compile, findAll } from std.regex;
+
+// --- imports and basic matching ---------------------------------------------
+
+assertEq(std.regex.test("a+", "baaac"), true);
+assertEq(re.test("a+", "baaac"), true);
+assertEq(test("a+", "bbb"), false);
+assertEq(test("", "abc"), true);
+
+assertEq(find("a+", "xxaaabyy").text, "aaa");
+assertEq(find("a+", "xxaaabyy").start, 2);
+assertEq(find("a+", "xxaaabyy").end, 5);
+assertEq(find("z", "abc"), nil);
+
+assertEq(match("a+", "aaab").text, "aaa");
+assertEq(match("a+", "baaa"), nil);
+assertEq(fullMatch("a+", "aaa").text, "aaa");
+assertEq(fullMatch("a+", "aaab"), nil);
+assertEq(fullMatch("a|ab", "ab").text, "ab");
+assertEq(fullMatch("(a|ab)c", "abc").groups[0].text, "ab");
+
+// --- groups and named groups ------------------------------------------------
+
+let pair = find("(a+)(b)?", "xxaaabyy");
+assertEq(pair.groups[0].text, "aaa");
+assertEq(pair.groups[1].text, "b");
+assertEq(find("(a)?b", "b").groups[0], nil);
+assertEq(find("((a)(b))", "ab").groups[0].text, "ab");
+assertEq(find("((a)(b))", "ab").groups[1].text, "a");
+assertEq(find("((a)(b))", "ab").groups[2].text, "b");
+
+let named = find("(?<word>\\w+)-(\\d+)", "id-42");
+assertEq(named.named.word.text, "id");
+assertEq(named.groups[1].text, "42");
+assertEq(find("(?P<x>a)?b", "b").named.x, nil);
+assertEq(find("(?<x>a)?b", "b").named.x, nil);
+
+// --- anchors and boundaries -------------------------------------------------
+
+assertEq(test("^abc", "abcdef"), true);
+assertEq(test("^abc", "xabc"), false);
+assertEq(test("def$", "abcdef"), true);
+assertEq(test("def$", "defx"), false);
+assertEq(test("\\Aabc", "abc"), true);
+assertEq(test("abc\\z", "abc"), true);
+assertEq(test("\\bcat\\b", "a cat!"), true);
+assertEq(test("\\bcat\\b", "scatter"), false);
+assertEq(test("\\Bcat", "scat"), true);
+
+// --- character classes ------------------------------------------------------
+
+assertEq(test("[abc]+", "xxbacyy"), true);
+assertEq(test("[a-c]+", "xxbacyy"), true);
+assertEq(test("[^a-z]+", "abc123"), true);
+assertEq(test("[^a-z]+", "abc"), false);
+assertEq(test("[]-]+", "]-]"), true);
+assertEq(test("[^]]+", "abc"), true);
+assertEq(test("[\\d_]+", "12_3"), true);
+assertEq(test("[\\w-]+", "a-b_c"), true);
+assertEq(test("[\\s]+", " \t\n"), true);
+
+// --- escapes ----------------------------------------------------------------
+
+assertEq(test("\\d+", "a123b"), true);
+assertEq(test("\\D+", "abc"), true);
+assertEq(test("\\w+", "a_1"), true);
+assertEq(test("\\W+", "!@#"), true);
+assertEq(test("\\s+", " \t"), true);
+assertEq(test("\\S+", "abc"), true);
+assertEq(test("\\x41\\u00e9", "Aé"), true);
+assertEq(test("a\\.b", "a.b"), true);
+assertEq(test("a\\.b", "axb"), false);
+assertEq(test("\\n", "a\nb"), true);
+assertEq(test("\\t", "a\tb"), true);
+
+// --- quantifiers ------------------------------------------------------------
+
+assertEq(find("a*", "aaab").text, "aaa");
+assertEq(find("a+", "baa").text, "aa");
+assertEq(find("a?", "b").text, "");
+assertEq(find("a{2}", "aaaa").text, "aa");
+assertEq(find("a{2,3}", "aaaaa").text, "aaa");
+assertEq(find("a{2,}", "aaaaa").text, "aaaaa");
+assertEq(find("a{2,3}?", "aaaaa").text, "aa");
+assertEq(find("a+?", "aaaa").text, "a");
+assertEq(fullMatch("(ab)+", "ababab").groups[0].text, "ab");
+assertEq(fullMatch("(a|ab)*c", "ababc").text, "ababc");
+
+// --- alternation and backtracking ------------------------------------------
+
+assertEq(find("cat|dog", "a dog").text, "dog");
+assertEq(fullMatch("a.*b", "axxbxxb").text, "axxbxxb");
+assertEq(find("a.*?b", "axxbxxb").text, "axxb");
+
+// --- backreferences ---------------------------------------------------------
+
+assertEq(test("(ab)\\1", "abab"), true);
+assertEq(test("(ab)\\1", "abac"), false);
+assertEq(test("(?<x>ab)\\k<x>", "abab"), true);
+assertEq(tryCompile("(a)\\2").ok, false);
+
+// --- flags ------------------------------------------------------------------
+
+assertEq(test(compileWith("abc", "i"), "xxAbCxx"), true);
+assertEq(test(compileWith("[a-z]+", "i"), "ABC"), true);
+assertEq(test(compileWith("^b$", "m"), "a\nb\nc"), true);
+assertEq(test(compileWith("^b$", "m"), "a\nbc\nc"), false);
+assertEq(test(compileWith("a$", "m"), "a\r\nb"), true);
+assertEq(test(compileWith("a.b", "s"), "a\nb"), true);
+assertEq(test("a.b", "a\nb"), false);
+
+// --- findAll ----------------------------------------------------------------
+
+let numbers = findAll("\\d+", "a1b22c333");
+assertEq(len(numbers), 3);
+assertEq(numbers[0].text, "1");
+assertEq(numbers[1].text, "22");
+assertEq(numbers[2].text, "333");
+assertEq(len(findAll("", "ab")), 3);
+assertEq(len(findAll("a*", "ba")), 3);
+
+// --- replacement ------------------------------------------------------------
+
+assertEq(replace("a+", "baaac", "[$0]"), "b[aaa]c");
+assertEq(replaceAll("a+", "baaacaa", "[$0]"), "b[aaa]c[aa]");
+assertEq(replaceAll("(a)(b)", "ab", "$2$1"), "ba");
+assertEq(replaceAll("(?<w>\\w+)", "a b", "<\${w}>"), "<a> <b>");
+assertEq(replaceAll("a", "a", "$$"), "$");
+assertEq(replaceAll("x*", "ab", "-"), "-a-b-");
+
+// --- split and escape -------------------------------------------------------
+
+assertEq(split(",+", "a,,b,"), ["a", "b", ""]);
+assertEq(split("", "ab"), ["", "a", "b", ""]);
+assertEq(split("x*", "ab"), ["", "a", "b", ""]);
+assertEq(split("(,)", "a,b"), ["a", "b"]);
+assertEq(escape("a.b*c"), "a\\.b\\*c");
+assertEq(test(escape("a.b*c"), "a.b*c"), true);
+assertEq(test(escape("a.b*c"), "axbxc"), false);
+
+// --- Unicode code points ----------------------------------------------------
+
+assertEq(find(".", "é").text, "é");
+assertEq(len(find(".", "é").text), 1);
+assertEq(test("é+", "café"), true);
+assertEq(fullMatch("[é-ê]+", "éê").text, "éê");
+
+// --- compilation errors -----------------------------------------------------
+
+assertEq(isValid("[a-z]+"), true);
+assertEq(isValid("[a-"), false);
+assertEq(isValid("(abc"), false);
+assertEq(isValid("a{3,2}"), false);
+assertEq(isValid("*a"), false);
+assertEq(isValid("\\q"), false);
+assertEq(tryCompile("[a-").error, "std.regex: unterminated character class");
+assertEq(tryCompile("(abc").error, "std.regex: missing ')'");
+assertEq(tryCompile("*a").error, "std.regex: nothing to repeat");
+assertEq(tryCompile("(?=a)").ok, false);
+assertEq(tryCompileWith("abc", "q").ok, false);
+assertEq(tryCompile(42).ok, false);
+
+// A compiled regex is reusable and the operations accept it directly.
+let compiled = compile("(?<n>\\d+)");
+assertEq(test(compiled, "x42"), true);
+assertEq(findAll(compiled, "1 22")[1].text, "22");
+assertEq(replace(compiled, "x42", "<$0>"), "x<42>");
+
+print("std.regex ok");

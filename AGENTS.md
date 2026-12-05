@@ -323,6 +323,27 @@ what is not true rather than reporting it as a caveat:
   `StringWriter` are classes (maps with closures), and `splitLines`/`joinLines`
   are free functions. `tests/62_std_io.oskl` is the VM test and
   `tests/native_build_io.oskl` the VM/AOT/WASM parity fixture.
+- `std.os.process` is the one standard-library module that is **hosted-only by
+  import**. It declares the C library's `getenv` and `system`, so the compiler
+  records the requirement on the module (`HostRequirements::process`, the
+  `kOskcNeedsProcess` header bit) and `runBuildCommand` refuses it by name --
+  `std.os.process requires a hosted binary; add '--mode hosted'`, or
+  `std.os.process is unavailable on WebAssembly; it runs the host shell` -- with
+  exit 65, rather than letting the lowerer report whichever symbol it reaches
+  first. It is deliberately **not** re-exported from `std.os`, which must keep
+  building freestanding: a re-export is a `GETGLOBAL` of a host binding, and it
+  would drag every `cwd`/`chdir` program into the same refusal. `env`, `hasEnv`
+  and `envOr` wrap `getenv` because the raw binding answers a `cstring` (NULL
+  when the variable is unset); `exec` decodes the POSIX wait status (exit code in
+  the high byte, a signal death as `128 + signal`) and answers the code directly
+  on Windows, and both `-1` and `0xFFFFFFFF` mean "the shell did not start"
+  because the ABI may hand the value back either way. `exec` runs the *shell*,
+  so `shellQuote` is part of the contract: POSIX single quotes with `'\''` for
+  an embedded quote, `cmd.exe` double quotes with a doubled embedded one.
+  Fixtures: `tests/94_std_process.oskl` (VM, all three platforms),
+  `tests/native_build_process.oskl` (`oskel.build_process_hosted`, VM parity)
+  and `tests/aot/process_needs_host.oskl` (`oskel.build_process_requires_host`
+  and `oskel.build_process_rejects_wasm`).
 - `std.fs` is the disk module, split three ways: the facade (`std.fs`), the
   class module `std.fs.File` and the namespace `std.fs.dir`. The streaming half
   (`fsOpen`/`fsRead`/`fsWrite`/`fsSeek`/`fsClose`, plus `readFile`,
@@ -358,6 +379,19 @@ what is not true rather than reporting it as a caveat:
   and exit 1 where a runtime error must exit 70. The `$wait` descriptor path is
   the one frame that allocates and then fails; the Windows wait binding now
   makes it succeed, so no fixture reaches that refusal there any more.
+- `std.toml` is the format `oskel.toml` and `oskel.lock` are written in, and
+  the first half of moving `oskelp` out of C++ into the language itself. A document is the
+  language's own model -- a table is a `map`, a table array an array of maps --
+  so the module needs no new type. `parse`/`tryParse` report
+  `std.toml: line:column: reason`, `render` sorts keys and writes scalars before
+  sub-tables, and `setValue`/`removeKey` edit the **text** so comments, blank
+  lines and the file's CRLF survive an edit, which is what `oskelp add` and
+  `oskelp remove` need. Multi-line strings and the date/time types are out of
+  scope on purpose: a manifest uses neither, and a date is kept as the text it
+  was written as. Fixtures: `tests/93_std_toml.oskl` (VM),
+  `tests/native_build_toml.oskl` (the same file built by
+  `oskel.build_binary_toml` and `oskel.build_wasm_toml`, so the module stays on
+  the portable primitive surface).
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`

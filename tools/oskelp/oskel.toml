@@ -1,0 +1,6 @@
+[package]
+name = "oskelp"
+version = "0.1.0"
+entry = "src/oskelp/main.oskl"
+
+[dependencies]

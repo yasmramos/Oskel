@@ -1,0 +1,7 @@
+// Input for tests/build_error.cmake: `std.os.process` declares the C library's
+// `getenv` and `system` and runs the host shell, so the freestanding AOT image
+// (and WebAssembly) has nothing to bind. The build must say so by module name
+// and exit 65, never emit an image whose `system` is unresolved.
+import std.os.process;
+
+print(std.os.process.exec("exit 0"));

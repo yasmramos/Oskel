@@ -1,0 +1,233 @@
+// Project preparation: resolve the graph, write or verify `oskel.lock`,
+// materialise the dependencies under `.oskel/deps`, and run the compiler with
+// the two hooks it reads from the environment.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+
+import oskelp.files as files;
+import oskelp.lockfile as lockfile;
+import oskelp.manifest as manifest;
+import oskelp.resolve as resolve;
+
+fn isWindows(): bool {
+  return platform() == "windows";
+}
+
+fn executableSuffix(): string {
+  return isWindows() ? ".exe" : "";
+}
+
+// The two variables the compiler reads: `<project>/src` is the module root and
+// `.oskel/deps` holds the dependencies, one directory per package.
+fn environment(project: map, depsDir: string): map {
+  return {"OSKEL_MODULE_ROOT": path.join(project.dir, "src"), "OSKEL_PACKAGES": depsDir};
+}
+
+fn _sortedKeys(table: map): array {
+  return table.keys().sorted();
+}
+
+// Runs `program` with `environment` set for it and `cwd` as its directory.
+// Oskel has no `setenv`, so the variables travel on the shell command line --
+// `VAR=value cmd` under POSIX and `set "VAR=value" && cmd` under cmd.exe.
+fn run(program: string, arguments: array, environment: map, cwd: string): int {
+  let previous = dirs.currentDir();
+  if (cwd != "" && cwd != previous) {
+    dirs.changeDir(cwd);
+  }
+  let line = _commandLine(program, arguments, environment);
+  let code = process.exec(line);
+  if (cwd != "" && cwd != previous) {
+    dirs.changeDir(previous);
+  }
+  return code;
+}
+
+fn _commandLine(program: string, arguments: array, environment: map): string {
+  var parts = [];
+  if (isWindows()) {
+    for key in _sortedKeys(environment) {
+      parts.push("set \"${key}=${environment[key]}\"");
+    }
+  } else {
+    var prefix = "";
+    for key in _sortedKeys(environment) {
+      prefix = prefix + key + "=" + process.shellQuote(environment[key]) + " ";
+    }
+    parts.push(prefix + process.shellQuote(program));
+    for argument in arguments {
+      parts.push(process.shellQuote(str(argument)));
+    }
+    return parts.join(" ");
+  }
+  parts.push(process.shellQuote(program));
+  for argument in arguments {
+    parts.push(process.shellQuote(str(argument)));
+  }
+  return parts.join(" && ");
+}
+
+fn _pathEntries(): array {
+  let separator = isWindows() ? ";" : ":";
+  return process.envOr("PATH", "").split(separator);
+}
+
+// `$OSKEL`/`$OSKELC` win, then `PATH`. A program built with the AOT backend
+// cannot read its own argv[0], so there is no "beside me" probe.
+fn findTool(name: string): string {
+  let override = name == "oskelc" ? process.env("OSKELC") : process.env("OSKEL");
+  if (override != "") {
+    return override;
+  }
+  for directory in _pathEntries() {
+    if (directory == "") {
+      continue;
+    }
+    let candidate = path.join(directory, name + executableSuffix());
+    if (fs.exists(candidate)) {
+      return candidate;
+    }
+  }
+  return "";
+}
+
+// The compiler and the subcommand that builds: `oskelc` takes the file
+// directly, while the development engine spells it `oskel build`.
+fn compiler(): map {
+  let host = findTool("oskelc");
+  if (host != "") {
+    return {ok: true, error: "", program: host, prefix: []};
+  }
+  let engine = findTool("oskel");
+  if (engine != "") {
+    return {ok: true, error: "", program: engine, prefix: ["build"]};
+  }
+  return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
+}
+
+fn targetBinary(root: string, name: string, target: string): string {
+  let suffix = isWindows() || target.contains("windows") ? ".exe" : "";
+  return path.join(path.join(root, "target"), name + suffix);
+}
+
+// A package's modules live in `src/<package>/`, and that directory is what the
+// compiler sees as the module root of the dependency.
+fn _materialize(depsDir: string, resolution: map): map {
+  files.removeTree(depsDir);
+  files.makeDirs(depsDir);
+  for name in resolution.order {
+    let package = resolution.packages[name];
+    if (package.source == "") {
+      continue;
+    }
+    let source = path.join(path.join(package.dir, "src"), name);
+    if (!dirs.isDir(source)) {
+      return {ok: false, error: "package '${name}' has no '${source}'; a package's modules must live in src/<package>/"};
+    }
+    files.copyTree(source, path.join(depsDir, name));
+  }
+  return {ok: true, error: ""};
+}
+
+// Refreshes `.oskel/deps` from a resolution the caller already computed.
+fn materialize(project: map, resolution: map): map {
+  return _materialize(path.join(project.dir, ".oskel/deps"), resolution);
+}
+
+fn _samePath(left: string, right: string): bool {
+  return path.normalize(left) == path.normalize(right);
+}
+
+// `--locked`: the lockfile must describe exactly what the manifest resolves to.
+fn verifyLock(project: map, resolution: map, pins: map): map {
+  let expected = lockfile.packagesOf(resolution);
+  for name in expected.keys().sorted() {
+    if (!pins.has(name)) {
+      return {ok: false, error: "the lockfile is missing '${name}'"};
+    }
+    let pinned = pins[name];
+    let wanted = expected[name];
+    if (pinned.version != wanted.version) {
+      return {
+        ok: false,
+        error: "the lockfile pins '${name}' at ${pinned.version} but the manifest resolves to ${wanted.version}"
+      };
+    }
+    if (pinned.source.startsWith("path+")) {
+      let sourcePath = pinned.source[5:len(pinned.source)];
+      let resolved = resolution.packages[name];
+      if (!_samePath(path.join(project.dir, sourcePath), resolved.dir)) {
+        return {
+          ok: false,
+          error: "the lockfile points '${name}' at '${sourcePath}', but the manifest resolves it to '${resolved.dir}'"
+        };
+      }
+    } else if (pinned.source.startsWith("registry+")) {
+      if (pinned.source != wanted.source) {
+        return {
+          ok: false,
+          error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
+        };
+      }
+    } else {
+      return {ok: false, error: "the lockfile source for '${name}' is neither a path nor a registry source"};
+    }
+  }
+  for name in pins.keys().sorted() {
+    if (!expected.has(name)) {
+      return {ok: false, error: "the lockfile contains '${name}', which the manifest no longer depends on"};
+    }
+  }
+  return {ok: true, error: ""};
+}
+
+// Loads the manifest, resolves the graph, writes `oskel.lock` (or verifies it
+// under `--locked`) and materialises the dependencies.
+// `{ok, error, exit, project, resolution, depsDir}`.
+fn prepare(manifestPath: string, locked: bool): map {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    return {ok: false, error: loaded.error, exit: 66};
+  }
+  let project = loaded.value;
+  let lockPath = path.join(project.dir, "oskel.lock");
+  let pins = lockfile.read(lockPath);
+  if (!pins.ok) {
+    return {ok: false, error: pins.error, exit: 66};
+  }
+  let resolution = resolve.resolveGraph(project, pins.value, {});
+  if (!resolution.ok) {
+    return {ok: false, error: resolution.error, exit: 1};
+  }
+  if (locked) {
+    if (!fs.exists(lockPath)) {
+      return {
+        ok: false,
+        error: "--locked requires oskel.lock; run `oskelp build` once without it",
+        exit: 1
+      };
+    }
+    let verified = verifyLock(project, resolution.value, pins.value);
+    if (!verified.ok) {
+      return {ok: false, error: verified.error, exit: 1};
+    }
+  } else {
+    fs.writeText(lockPath, lockfile.render(resolution.value));
+  }
+  let depsDir = path.join(project.dir, ".oskel/deps");
+  let materialized = _materialize(depsDir, resolution.value);
+  if (!materialized.ok) {
+    return {ok: false, error: materialized.error, exit: 66};
+  }
+  return {
+    ok: true,
+    error: "",
+    exit: 0,
+    project: project,
+    resolution: resolution.value,
+    depsDir: depsDir
+  };
+}

@@ -653,6 +653,7 @@ struct HostRequirements {
   bool skia = false;
   bool sockets = false;
   bool clib = false;
+  bool process = false;
 
   bool anyUi() const { return sdl || skia; }
 
@@ -664,6 +665,7 @@ struct HostRequirements {
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
     if (clib) value |= kOskcNeedsClib;
+    if (process) value |= kOskcNeedsProcess;
     return value;
   }
 
@@ -673,6 +675,7 @@ struct HostRequirements {
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
     needs.clib = (value & kOskcNeedsClib) != 0;
+    needs.process = (value & kOskcNeedsProcess) != 0;
     return needs;
   }
 };
@@ -698,6 +701,7 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
     };
     if (isModule("std.internal.net")) needs.sockets = true;
     if (isModule("std.clib")) needs.clib = true;
+    if (isModule("std.os.process")) needs.process = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
     if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
       needs.skia = true;
@@ -756,6 +760,21 @@ std::string clibSupportError(const Target& target, LinkMode mode) {
   }
   if (mode != LinkMode::Hosted) {
     return "std.clib requires a hosted binary; add '--mode hosted'";
+  }
+  return {};
+}
+
+// Empty when `target`/`mode` can host `std.os.process`, otherwise the
+// diagnostic. The module declares the C library's `getenv` and `system` and
+// runs the host shell, so a hosted image of any of the three platforms carries
+// it; WebAssembly has no shell to run and a freestanding or bare-metal image has
+// no C library to ask.
+std::string processSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.os.process is unavailable on WebAssembly; it runs the host shell";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.os.process requires a hosted binary; add '--mode hosted'";
   }
   return {};
 }
@@ -948,6 +967,10 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     }
     if (host.clib) {
       const std::string reason = clibSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
+    if (host.process) {
+      const std::string reason = processSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
     if (usesUi) {

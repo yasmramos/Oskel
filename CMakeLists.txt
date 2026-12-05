@@ -987,6 +987,22 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
+  # The Oskel implementation of `oskelp` (tools/oskelp) must be interchangeable
+  # with the C++ one: the same workflow, the same lines and the same files. It
+  # is built with the AOT backend, so this is also the guard that the project
+  # manager is VM/AOT-consistent -- and it runs its own suite through the binary
+  # it built.
+  add_test(NAME oskelp.oskl_parity
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskelp.oskl_parity"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp"
+      "-DAOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-parity"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelp_oskl_parity.cmake")
+
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
   # native trial balance with the VM's when the AOT backend can run here.
@@ -1278,6 +1294,29 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=std[.]thread requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
+
+  # `std.os.process` declares `getenv`/`system` and runs the host shell, so a
+  # freestanding or WebAssembly image has nothing to bind. Both must be refused
+  # by module name -- never by whichever symbol the lowerer reaches first, which
+  # reads like a typo -- and exit 65 without writing an image.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_process_requires_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_process_requires_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/process_needs_host.oskl"
+        "-DEXPECTED_MESSAGE=std[.]os[.]process requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+  add_test(NAME oskel.build_process_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_process_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/process_needs_host.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=std[.]os[.]process is unavailable on WebAssembly"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
   # The hosted base surface: start/startWith/join/isAlive/currentId/pause/yield
   # must match the VM byte for byte, including a worker that starts a worker.
@@ -1837,6 +1876,15 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_fs.oskl"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
+      # `std.os.process` reaches the host through `getenv` and `system`; the
+      # hosted image must reproduce the VM's exit codes and quoting.
+      add_test(NAME oskel.build_process_hosted
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_process_hosted"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_process.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+
       # `Buffer.ptrAt`/`Span.ptr` are the explicit unsafe boundary: C writes
       # through the borrowed address and the buffer sees the bytes. The runner
       # skips the VM reference because the host registry is not uniform.
@@ -2329,6 +2377,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_json.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.toml` is the manifest and lockfile format `oskelp` reads and writes.
+    # It is plain Oskel over the portable primitive surface, so the native
+    # binary must agree with the VM; the fixture is the guard that keeps it
+    # there.
+    add_test(NAME oskel.build_binary_toml
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_toml"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_toml.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.2: the loop register promotion. The fixture covers a promoted
     # counter, a mixed int/double body (only the counter is promoted), a
     # counter captured by a closure, break/continue and a nested loop, and
@@ -2374,7 +2433,7 @@ if(BUILD_TESTING)
     # addresses, CLI parsing, logging, semantic versions and terminal styling --
     # are plain Oskel over the portable primitive surface, so each fixture must
     # build to a native binary and agree with the VM byte for byte.
-    foreach(std_module hash uuid url net http cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal regex)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2982,8 +3041,8 @@ if(BUILD_TESTING)
       73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem 92_generics native_build_cli native_build_hash native_build_http native_build_log
-      native_build_net native_build_semver native_build_string_iteration native_build_terminal native_build_url native_build_uuid
+      85_std_http 85_std_mem 92_generics 93_std_regex native_build_cli native_build_hash native_build_http native_build_log
+      native_build_net native_build_regex native_build_semver native_build_string_iteration native_build_terminal native_build_url native_build_uuid
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -3971,7 +4030,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module hash uuid url net http cli log semver terminal)
+    foreach(std_module hash uuid url net http cli log semver terminal regex)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -4072,6 +4131,18 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # `std.toml` is pure Oskel too, so the WASM module reproduces it without a
+    # special case.
+    add_test(NAME oskel.build_wasm_toml
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_toml"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_toml.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # `std.math` exercises the shared shortest round-trip formatter through
     # `PI`, `E` and `sqrt`, including the scientific and subnormal forms.
     add_test(NAME oskel.build_wasm_math
@@ -4113,6 +4184,7 @@ endif()
       oskel.build_wasm_hash oskel.build_wasm_uuid oskel.build_wasm_url
       oskel.build_wasm_net
       oskel.build_wasm_cli oskel.build_wasm_log oskel.build_wasm_semver
+      oskel.build_wasm_regex
       oskel.build_wasm_terminal oskel.build_wasm_math_builtins
       oskel.build_wasm_errors oskel.build_wasm_errors_wasi
       oskel.build_wasm_pcall oskel.build_wasm_pcall_fatal
