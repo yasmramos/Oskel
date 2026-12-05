@@ -186,9 +186,10 @@ a section is a closed item.
     arrays, maps, slicing, variadic functions, the array/map/string/range
     methods, `random`/`seed`, `std/json`, `std/datetime`, `std/collections`,
     `std/path`, `std/csv`, `std/hash`, `std/uuid`, `std/url`, `std/cli`,
-    `std/log`, `std/semver`, `std/terminal` and the bound half of `std.math`,
-    and its `double` printing is the same shortest round-trip form as
-    `std::to_chars`. What is still open:
+    `std/log`, `std/semver`, `std/toml`, `std/terminal`, `std/mem`,
+    `std/regex` and the bound half of `std.math`, and its `double` printing
+    is the same shortest round-trip form as `std::to_chars`. What is still
+    open:
     - A builtin with no WASM body is seeded as a trapping closure: declaring it
       is harmless, calling it reports the gap. The unbound names are the
       complement of `supportedBuiltins()`; the file builtins are in that set

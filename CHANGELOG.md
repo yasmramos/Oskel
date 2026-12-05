@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
+  classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
+  named groups, backreferences, alternation, greedy and lazy quantifiers, and
+  the `i`/`m`/`s` flags. `compile`/`compileWith` build a reusable map;
+  `tryCompile` and `isValid` report a malformed pattern as a value. The module
+  exposes `test`, `find`/`search`, `match`, `fullMatch`, `findAll`, `replace`,
+  `replaceAll`, `split` and `escape`, with `$0`/`$1`/`${name}` replacement
+  templates. It adds no runtime type, opcode or builtin, so the VM, the
+  native build and WebAssembly agree; `tests/93_std_regex.oskl` and
+  `tests/native_build_regex.oskl` pin the three engines.
+
 - **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
   `export fn` marks a function a C caller reaches, and
   `oskel build --mode hosted --emit-object` turns the module into a library

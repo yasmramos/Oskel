@@ -4948,6 +4948,81 @@ side, which is what `tests/72_http_client.oskl` does. The composed path is
 covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
 
+### 12.32 Regular expressions
+
+`import std.regex;` is a pure-Oskel backtracking engine. A compiled pattern is
+an ordinary map, so the module adds no runtime type, opcode or builtin and the
+VM, `oskel build` and WebAssembly agree.
+
+```oskl
+import std.regex.*;
+
+print(test("^\\w+$", "oskel"));            // true
+let m = find("(?<word>\\w+)-(\\d+)", "id-42");
+print(m.text, m.named.word.text, m.groups[1].text); // id-42 id 42
+print(replaceAll("\\s+", "a  b\tc", " ")); // a b c
+print(split(",+", "a,,b,"));               // ["a", "b", ""]
+```
+
+The syntax is the portable core of the common dialects:
+
+| Form | Meaning |
+| --- | --- |
+| `a` `é` `\.` `\\` `\n` `\t` `\xHH` `\uHHHH` | A literal code point, including the usual escapes. |
+| `.` | Any code point except `\n` and `\r`; the `s` flag includes them. |
+| `[abc]` `[^abc]` `[a-z]` `[\d_]` | A character class; `]` is literal first and `-` is literal at an edge. |
+| `\d` `\D` `\w` `\W` `\s` `\S` | ASCII digit, word and whitespace categories, or their complements. |
+| `^` `$` `\A` `\z` `\Z` | Text anchors; `^` and `$` become line anchors with the `m` flag. |
+| `\b` `\B` | A word boundary, or its complement, over the ASCII word set. |
+| `(abc)` `(?:abc)` `(?<name>abc)` `(?P<name>abc)` | Capturing, non-capturing and named groups. |
+| `\1` `\k<name>` | A backreference to an earlier capturing group. |
+| Alternation | A vertical bar separates alternative branches. |
+| `*` `+` `?` `{n}` `{n,}` `{n,m}` | Quantifiers, greedy by default; a trailing `?` makes one lazy. |
+
+Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
+groups (`(?i)`) are not implemented. Flags are the second argument of
+`compileWith`/`tryCompileWith`: `i` folds case with the Unicode simple mapping,
+`m` makes `^`/`$` line anchors, and `s` lets `.` match a newline.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` / `compileWith(pattern, flags)` | Compile once, or panic on a malformed pattern. |
+| `tryCompile(pattern)` / `tryCompileWith(pattern, flags)` | The same as `{ok, value, error}`; `error` is the message string. |
+| `isValid(pattern)` / `isValidWith(pattern, flags)` | Whether the pattern compiles. |
+| `test(pattern, text)` | Whether the pattern occurs anywhere. |
+| `find(pattern, text)` / `search(pattern, text)` | The first match anywhere, or `nil`. |
+| `match(pattern, text)` | The first match at the start; it need not cover the text. |
+| `fullMatch(pattern, text)` | The match that covers all of the text, or `nil`. |
+| `findAll(pattern, text)` | Every non-overlapping match, in order. |
+| `replace(pattern, text, replacement)` | Replace the first match. |
+| `replaceAll(pattern, text, replacement)` | Replace every non-overlapping match. |
+| `split(pattern, text)` | Split at every match, keeping the empty edge segments. |
+| `escape(text)` | Quote the metacharacters so the result matches `text` literally. |
+
+Every operation accepts either a compiled regex or a pattern string, so a
+compiled value can be reused. A match is a map:
+
+```oskl
+{
+  text: "aaab", start: 2, end: 6,
+  groups: [{text: "aaa", start: 2, end: 5}, {text: "b", start: 5, end: 6}],
+  named: {},
+}
+```
+
+`groups` has one entry per capturing group in opening-parenthesis order and
+`named` maps a name to its entry; an unmatched group is `nil`. Group 0 is the
+whole match and lives in `text`/`start`/`end`, not in `groups`.
+
+A replacement expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`
+for a literal dollar. Oskel itself interpolates `${...}` in string literals, so
+write `"\${name}"` when the replacement text must reach `std.regex` intact.
+
+`std.regex` walks the text by code point: `.` consumes one code point, indices
+count code points, and `\d`/`\w`/`\s` stay ASCII for consistency with the rest
+of the string helpers. A zero-length match makes `findAll`, `replaceAll` and
+`split` advance by one code point, so they always terminate.
+
 ---
 
 ## 13. Errors and diagnostics

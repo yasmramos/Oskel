@@ -590,7 +590,7 @@ previous one.
   type, opcode or builtin is added, so the VM, `oskel build` and WebAssembly
   agree exactly. See `docs/language.md` §12.18, `tests/68_std_decimal.oskl`
   and the AOT/WASM fixture `tests/native_build_decimal.oskl`.
-- **Standard library: application modules** — **done**: seven pure-Oskel
+- **Standard library: application modules** — **done**: eight pure-Oskel
   modules over the portable primitive surface. `std.hash` (SHA-256, SHA-1,
   HMAC-SHA256, CRC-32 and `constantTimeEqual`), `std.uuid` (v4 and v5, the
   accepted input forms and the namespace constants), `std.url` (RFC 3986
@@ -599,9 +599,12 @@ previous one.
   (levels, fields, child loggers and a pluggable sink), `std.semver` (SemVer
   2.0.0 precedence and npm-style ranges) and `std.terminal` (SGR/OSC 8
   styling, stripping and visible length). No new runtime type, opcode or
-  builtin is added; each module has a VM test and an AOT/WASM fixture. See
-  `docs/language.md` §12.20-§12.26, `tests/73_std_hash.oskl` through
-  `tests/79_std_terminal.oskl` and the matching
+  builtin is added; each module has a VM test and an AOT/WASM fixture.
+  `std.regex` is the eighth: a backtracking engine with classes, groups,
+  named captures, backreferences, lazy quantifiers, `i`/`m`/`s` flags,
+  replacement templates and splitting. See `docs/language.md`
+  §12.20-§12.26 and §12.32, `tests/73_std_hash.oskl` through
+  `tests/79_std_terminal.oskl`, `tests/93_std_regex.oskl` and the matching
   `tests/native_build_<module>.oskl` fixture.
 - **Standard library: `std.io`** — **done**: in-memory text streams built on
   classes. `StringReader` walks a string by code point (`readLine`, `read`,
@@ -2462,9 +2465,10 @@ covers the happy paths; the error paths are pinned by
 standard-library modules stay on the portable
 primitive surface: `std/json`,
 `std/datetime`, `std/collections`, `std/path`, `std/csv`, `std/hash`,
-`std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`, `std/terminal`
-and the bound half of `std.math` build and agree with the VM byte for byte;
-the host clock is what lets `std/datetime` read `time()`/`clock()`.
+`std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`, `std/toml`,
+`std/terminal`, `std/mem`, `std/math` and `std/regex` build and agree with
+the VM byte for byte; the host clock is what lets `std/datetime` read
+`time()`/`clock()`.
 
 Still open, and each reported rather than mis-compiled:
 
@@ -3067,7 +3071,7 @@ rejections. See `docs/language.md` §4.8.1.
 - **Cosmopolitan (APE)** for CLI multi-platform (optional).
 - **Dynamic FFI** (`dlopen`, `dlsym`, runtime stubs with the project's own JIT).
 - **Hot reload** (1.1+).
-- **Extended stdlib**: regex and networking.
+- **Extended stdlib**: networking (DNS and TLS).
 - **Package manager** (`oskelp`, the Cargo-style project layer): the MVP landed
   with `oskel.toml`, `oskel.lock`, path dependencies and
   `new`/`init`/`build`/`run`/`check`/`test`/`bench`/`metadata`/`clean`/`tree`.
