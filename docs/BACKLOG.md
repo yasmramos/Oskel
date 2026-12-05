@@ -65,10 +65,6 @@ a section is a closed item.
 
 ## 3. Compiler (`src/frontend/compiler.cpp`)
 
-3. **[P1]** `predeclaredLetSlots_`/`predeclaredFnSlots_` key on the AST node
-   pointer, an implicit "the AST never moves" coupling. Put the slot on the
-   node.
-
 9. **[P2]** `inferExprType` for a `CatchExpr` with one unknown side returns
    untyped, losing check opportunities. Infer the known side when possible.
 
@@ -1005,6 +1001,7 @@ git history. Item numbers are stable and never reused.
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 - #2 — `compileBlockBody` split into `registerBlockMetadata`, `hoistBlockFunctions` and `compileBlockStatements`. (closed).
+- #3 — the predeclared local slot now lives on `LetStmt`/`FnDeclStmt` (`predeclaredSlot`) instead of two `unordered_map`s keyed by node address. (closed).
 - #4 — `compileWhile`/`compileDoWhile`/`compileFor`/`compileForIn` now use one `LoopScope` guard for `loops_.push_back`, `deferMinDepth`, body compilation and `pop`. (closed).
 - #1 — `checkAssignable` and `assignError` duplicate logic; a change in one can be missed in the other. (closed).
 - #5 — `compileImport` does not reject an alias that collides with a declared struct (an alias `Point` and a `struct Point` coexist; the winner is... (closed).

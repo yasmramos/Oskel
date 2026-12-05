@@ -1254,6 +1254,24 @@ corpus are clean.
 
 ## The library build (PHASE 10.4/10.5)
 
+- A relocatable Mach-O object carries **one unnamed `LC_SEGMENT_64`** holding
+  every section, `__data` included; its `addr` is the section's offset inside
+  that segment (`dataOffset - textOffset`), not a segment of its own. A second
+  `__DATA` segment command starts at `vmaddr` 0 like the unnamed one, and ld64
+  refuses the object ("vm range of segment '' overlaps segment '__DATA'") -- a
+  data-less object never shows it, which is why the hosted backend worked for
+  months and the library build broke on macOS the day it was added.
+  `tests/object_test.cpp` (`testMachODataSegment`) parses the *object* for this:
+  the executable the project's own linker builds from it hides the defect,
+  because that linker reads the section's file offset, not the segment's address.
+- A registration placed inside a platform gate that excludes the platform is
+  invisible, not skipped: `oskel.build_library_macos` sat inside the
+  `Linux OR WIN32` x86-64 block and never ran on macOS, the platform it exists
+  for. Derive the registered list with `ctest -N` when adding a test, and check
+  the *platform's* job log names it. A rejection fixture has to name the target
+  it is about, because the default mode is the host's: macOS has no freestanding
+  image and defaults to hosted, where an `export fn` is a valid library, so
+  `oskel.build_rejects_freestanding_export_fn` passes `-DOSKEL_TARGET=x86_64-linux-sysv`.
 - A module-level `export fn` is an ordinary Oskel function plus a C entry point.
   `oskel build --mode hosted --emit-object` emits the object; the VM runs the
   same file unchanged. The object defines **no `main`** and exports one symbol
