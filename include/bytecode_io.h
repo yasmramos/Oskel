@@ -123,6 +123,13 @@ constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
 // also declare). A freestanding or WebAssembly image is refused by name rather
 // than by whichever symbol the lowerer reaches first.
 constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
+// A program that imports `std.os.process`. It declares `getenv` and `system`
+// and runs the host shell, so the image can only be a hosted one; the module
+// name cannot be recovered later (both symbols are plain libc names a user
+// binding may also declare), so it is recorded here. A freestanding,
+// bare-metal or WebAssembly image is refused by name rather than by whichever
+// symbol the lowerer reaches first.
+constexpr std::uint32_t kOskcNeedsProcess = 1u << 4;
 
 // The ABI capability bits, so the file states what it needs without depending
 // on how the writing engine was built or which host wrote it.

@@ -4020,11 +4020,12 @@ idempotent; use `defer` so a `panic` still closes it.
 
 ### 12.16 Process and system
 
-Two namespace modules split the host surface:
+Three namespace modules split the host surface:
 
 | Import | Binds |
 | --- | --- |
 | `import std.os;` | `std.os.platform`, `std.os.arch`, `std.os.exit`, `std.os.cwd`, `std.os.chdir`, ... |
+| `import std.os.process;` | `std.os.process.env`, `std.os.process.exec`, `std.os.process.execArgs`, ... |
 | `import std.sys;` | `std.sys.platform`, `std.sys.arch`, `std.sys.time`, `std.sys.clock`, `std.sys.exit`, ... |
 
 `std.sys` is the portable half and uses only builtins every AOT target seeds,
@@ -4066,6 +4067,49 @@ fn main() {
 used `std.os` operation by name; `std.sys` remains available there. Both
 modules are ordinary Oskel namespaces, so `import std.os.*;` binds the members
 directly and `import std.os as os;` renames the table.
+
+#### Child processes and the environment
+
+`std.os.process` is the `extern "C"` surface of the C library's `getenv` and
+`system`, so it needs a host and is kept out of `std.os` (which must stay
+freestanding-safe):
+
+| Function | Description |
+| --- | --- |
+| `env(name)` | The variable's value, or `""` when it is not set. |
+| `hasEnv(name)` | True when it is set, even to the empty string. |
+| `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
+| `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
+| `shellQuote(text)` | `text` as one shell word. |
+
+`exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
+Windows -- so its argument is a shell command line: a path with a space is two
+arguments unless it is quoted. `execArgs` quotes for you and is what a tool
+should call. The exit code is decoded from the C status, so a child killed by
+signal 9 reads as `137`, as a shell reports it; `-1` means the shell itself
+could not be started.
+
+```oskl
+import std.os.process;
+
+fn main() {
+  let cc = std.os.process.envOr("CC", "cc");
+  print("compiler:", cc);
+  let code = std.os.process.execArgs(cc, ["--version"]);
+  if (code != 0) {
+    print("failed:", code);
+  }
+}
+```
+
+The module declares the two C symbols and records its host requirement, so
+`oskel build` refuses a program that imports it on a target without a host:
+`std.os.process requires a hosted binary; add '--mode hosted'` for a
+freestanding or bare-metal image, and `std.os.process is unavailable on
+WebAssembly; it runs the host shell` for a `.wasm` module. Both exit 65 and
+never write an image. The VM and `oskel build --mode hosted` run it on Linux,
+Windows and macOS.
 
 ### 12.17 Bytes and binary codecs
 

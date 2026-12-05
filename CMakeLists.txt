@@ -1279,6 +1279,29 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
+  # `std.os.process` declares `getenv`/`system` and runs the host shell, so a
+  # freestanding or WebAssembly image has nothing to bind. Both must be refused
+  # by module name -- never by whichever symbol the lowerer reaches first, which
+  # reads like a typo -- and exit 65 without writing an image.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_process_requires_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_process_requires_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/process_needs_host.oskl"
+        "-DEXPECTED_MESSAGE=std[.]os[.]process requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+  add_test(NAME oskel.build_process_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_process_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/process_needs_host.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=std[.]os[.]process is unavailable on WebAssembly"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
   # The hosted base surface: start/startWith/join/isAlive/currentId/pause/yield
   # must match the VM byte for byte, including a worker that starts a worker.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR WIN32) AND
@@ -1835,6 +1858,15 @@ if(BUILD_TESTING)
           "-DOSKEL_TEST_NAME=oskel.build_fs_hosted"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_fs.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+
+      # `std.os.process` reaches the host through `getenv` and `system`; the
+      # hosted image must reproduce the VM's exit codes and quoting.
+      add_test(NAME oskel.build_process_hosted
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_process_hosted"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_process.oskl"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
       # `Buffer.ptrAt`/`Span.ptr` are the explicit unsafe boundary: C writes
