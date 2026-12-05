@@ -31,6 +31,14 @@ endif()
 # The Oskel side: the native image when the host can run it, the VM otherwise.
 set(OSKELP_OSKL ${WORK_DIR}/oskelp-oskl${SUFFIX})
 if(AOT_RUNNABLE)
+  # The hosted link drives a C compiler at run time, and on Windows CTest does
+  # not inherit the MSVC environment from the build step: reach `cl` through the
+  # vcvarsall wrapper the other hosted tests use, or the link fails with
+  # "'cl' is not recognized".
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
+    oskel_prepare_hosted_cc()
+  endif()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E env "OSKEL_MODULE_ROOT=${PROJECT_DIR}/src"
             "${OSKEL_EXE}" build --mode hosted "${SOURCE}" -o "${OSKELP_OSKL}"
@@ -42,8 +50,11 @@ if(AOT_RUNNABLE)
   endif()
   set(OSKELP_OSKL_COMMAND "${OSKELP_OSKL}")
 else()
+  # `--no-jit` keeps this record host-independent: without it an x86-64 host
+  # runs the tool under the JIT and an arm64 one prints "the JIT is unavailable
+  # on this host" on every step, which the reference (a C++ binary) never does.
   set(OSKELP_OSKL_COMMAND "${CMAKE_COMMAND}" -E env
-      "OSKEL_MODULE_ROOT=${PROJECT_DIR}/src" "${OSKEL_EXE}" "${SOURCE}")
+      "OSKEL_MODULE_ROOT=${PROJECT_DIR}/src" "${OSKEL_EXE}" --no-jit "${SOURCE}")
 endif()
 
 # One step: the command's combined output and its exit code, appended to the
@@ -159,8 +170,8 @@ function(collect_files root out)
   file(GLOB_RECURSE entries RELATIVE "${root}" "${root}/*")
   set(lines "")
   foreach(entry IN LISTS entries)
-    if(entry MATCHES "/target/" OR
-       entry MATCHES "^\\.oskel/deps/.*\\.(o|exe)$")
+    if(entry MATCHES "(^|/)target/" OR
+       entry MATCHES "(^|/)\\.oskel/deps/.*\\.(o|obj|exe)$")
       continue()
     endif()
     if(IS_DIRECTORY "${root}/${entry}")

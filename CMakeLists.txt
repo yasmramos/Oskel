@@ -994,6 +994,7 @@ if(BUILD_TESTING)
   # it built.
   add_test(NAME oskelp.oskl_parity
     COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskelp.oskl_parity"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
