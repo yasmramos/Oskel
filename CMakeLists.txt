@@ -2194,20 +2194,6 @@ if(BUILD_TESTING)
           "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
           "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}")
       endif()
-      # A library object (PHASE 10.5) is a Mach-O `MH_OBJECT` with the state
-      # block in `__DATA,__data`; the C caller links it through libSystem. The
-      # Linux registration pins the run and the values, so an arm64 host stops
-      # after the link.
-      add_test(NAME oskel.build_library_macos
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_library_macos"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
-          "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
-          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
-          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
     endif()
 
     # Windows x86-64 has the same hosted link, but the Microsoft x64 ABI:
@@ -3329,6 +3315,30 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_label_as_data.oskl"
         "-DEXPECTED_MESSAGE=a label is only the target of a jump"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+# A library object (PHASE 10.5) is a Mach-O `MH_OBJECT` with the state block in
+# `__DATA,__data`; the C caller links it through libSystem. macOS is outside the
+# x86-64 gate above, so its registration lives here instead of beside the Linux
+# and Windows ones, where it was written but never reached. The Linux fixture
+# pins the run and every value; an arm64 host stops after the link, because
+# running the x86-64 image needs Rosetta.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+    set(oskel_library_skip_run 1)
+  else()
+    set(oskel_library_skip_run 0)
+  endif()
+  add_test(NAME oskel.build_library_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+endif()
 
 # A builtin is a global, so a declaration with a builtin's name replaces it
     # (language.md §4.2). `collectGlobals` pre-assigns the builtin slots first,
