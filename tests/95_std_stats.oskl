@@ -1,0 +1,180 @@
+// `std.stats`: centre, spread, quantiles, distribution and two-sample
+// measures.
+//
+// The module is pure Oskel over the portable primitive surface, so this fixture
+// also runs as a native binary and a WebAssembly module (see
+// `tests/native_build_stats.oskl`). The last block drives the raising entry
+// points through `pcall`, which is how a VM test reads the message a panic
+// carries.
+import std.stats;
+import std.stats.*;              // unqualified: mean, median, ...
+import std.stats as st;          // aliased: st.mean, ...
+import { variance, correlation } from std.stats;
+
+// --- centre -----------------------------------------------------------------
+
+assertEq(mean([1, 2, 3, 4]), 2.5);
+assertEq(mean([2, 4, 4, 4, 5, 5, 7, 9]), 5.0);
+assertEq(mean([7]), 7.0);
+assertEq(mean([1.5, 2.5]), 2.0);
+assertEq(std.stats.mean([1, 2, 3]), 2.0);
+assertEq(st.mean([10, 20]), 15.0);
+
+assertEq(median([3, 1, 2]), 2.0);
+assertEq(median([4, 1, 3, 2]), 2.5);
+assertEq(median([5]), 5.0);
+assertEq(median([9, 1, 5, 3, 7]), 5.0);
+
+// `mode` compares structurally and keeps the first-seen order on a tie, so the
+// same input answers the same element on every run.
+assertEq(mode([1, 2, 2, 3]), 2);
+assertEq(mode(["a", "b", "a"]), "a");
+assertEq(mode([4, 4, 9, 9]), 4);
+assertEq(modes([1, 2, 2, 3, 3]), [2, 3]);
+assertEq(modes([1, 1, 2, 2, 3]), [1, 2]);
+assertEq(modes([7, 7, 7]), [7]);
+
+// --- spread -----------------------------------------------------------------
+
+assertEq(variance([1, 2, 3, 4, 5]), 2.0);
+assertEq(variance([5]), 0.0);
+assertEq(varianceSample([1, 2, 3, 4, 5]), 2.5);
+assertEq(stddev([2, 4, 4, 4, 5, 5, 7, 9]), 2.0);
+assertEq(stddev([5]), 0.0);
+assertEq(round(stddevSample([1, 2, 3, 4, 5]) * 1e12) / 1e12, 1.581138830084);
+
+assertEq(span([3, 1, 4, 1, 5]), 4.0);
+assertEq(span([2, 2]), 0.0);
+assertEq(span([-3, 7]), 10.0);
+
+// --- quantiles --------------------------------------------------------------
+
+assertEq(quantile([1, 2, 3, 4], 0), 1.0);
+assertEq(quantile([1, 2, 3, 4], 0.25), 1.75);
+assertEq(quantile([1, 2, 3, 4], 0.5), 2.5);
+assertEq(quantile([1, 2, 3, 4], 1), 4.0);
+assertEq(quantile([10, 20], 0.5), 15.0);
+assertEq(percentile([1, 2, 3, 4], 0), 1.0);
+assertEq(percentile([1, 2, 3, 4], 50), 2.5);
+assertEq(percentile([1, 2, 3, 4], 75), 3.25);
+assertEq(percentile([1, 2, 3, 4], 100), 4.0);
+assertEq(quartiles([1, 2, 3, 4, 5]), [2.0, 3.0, 4.0]);
+assertEq(quartiles([1, 2, 3, 4]), [1.75, 2.5, 3.25]);
+assertEq(iqr([1, 2, 3, 4, 5]), 2.0);
+assertEq(iqr([1, 2, 3, 4]), 1.5);
+
+// The input is not modified: every function sorts a copy.
+let original = [3, 1, 2];
+assertEq(median(original), 2.0);
+assertEq(original, [3, 1, 2]);
+
+// --- distribution -----------------------------------------------------------
+
+assertEq(frequency([1, 2, 1]), [{value: 1, count: 2}, {value: 2, count: 1}]);
+assertEq(frequency([1, 2, 3]), [
+  {value: 1, count: 1},
+  {value: 2, count: 1},
+  {value: 3, count: 1},
+]);
+assertEq(frequency([]), []);
+assertEq(frequency(["x", "y", "x", "x"]), [
+  {value: "x", count: 3},
+  {value: "y", count: 1},
+]);
+
+let buckets = histogram([0, 0, 1, 1], 2);
+assertEq(len(buckets), 2);
+assertEq(buckets[0].from, 0.0);
+assertEq(buckets[0].to, 0.5);
+assertEq(buckets[0].count, 2);
+assertEq(buckets[1].from, 0.5);
+assertEq(buckets[1].to, 1.0);
+assertEq(buckets[1].count, 2);
+
+// The last bucket ends exactly at the maximum, and a value on an interior
+// boundary falls in the higher bucket.
+let wide = histogram([0, 1, 2, 3, 4, 5], 3);
+assertEq(len(wide), 3);
+assertEq(wide[0].count, 2);
+assertEq(wide[1].count, 2);
+assertEq(wide[2].count, 2);
+assertEq(wide[2].to, 5.0);
+
+// Every value equal: the range is widened so the counts still add up.
+let flat = histogram([5, 5, 5], 2);
+assertEq(len(flat), 2);
+assertEq(flat[0].count + flat[1].count, 3);
+assertEq(flat[0].from, 4.5);
+assertEq(flat[1].to, 5.5);
+
+// --- two samples ------------------------------------------------------------
+
+assertEq(covariance([1, 2, 3], [3, 5, 7]), 4.0 / 3.0);
+assertEq(covariance([1, 2], [2, 4]), 0.5);
+assertEq(covariance([1, 2, 3], [7, 7, 7]), 0.0);
+assertEq(correlation([1, 2, 3, 4], [1, 2, 3, 4]), 1.0);
+assertEq(correlation([1, 2, 3, 4], [4, 3, 2, 1]), -1.0);
+assertEq(correlation([1, 2, 3], [3, 5, 7]), 1.0);
+
+// --- errors -----------------------------------------------------------------
+
+// A raised runtime error is not a value, so `pcall` is the only way to read
+// the message. Every entry point that can refuse is named here, word for word.
+let empty = pcall(() => mean([]));
+assertEq(empty.ok, false);
+assertEq(empty.error.message, "stats.mean: the array is empty");
+
+let notNumber = pcall(() => mean([1, "a"]));
+assertEq(notNumber.ok, false);
+assertEq(notNumber.error.message, "stats.mean: expected a number, got 'string'");
+
+let boolElement = pcall(() => variance([true, false]));
+assertEq(boolElement.ok, false);
+assertEq(boolElement.error.message, "stats.variance: expected a number, got 'bool'");
+
+let one = pcall(() => varianceSample([1]));
+assertEq(one.ok, false);
+assertEq(one.error.message, "stats.varianceSample: needs at least two values");
+
+let stddevOne = pcall(() => stddevSample([1]));
+assertEq(stddevOne.ok, false);
+assertEq(stddevOne.error.message, "stats.varianceSample: needs at least two values");
+
+let qLow = pcall(() => quantile([1, 2], -0.1));
+assertEq(qLow.ok, false);
+assertEq(qLow.error.message, "stats.quantile: q must be in 0..1, got -0.1");
+
+let qHigh = pcall(() => quantile([1, 2], 1.5));
+assertEq(qHigh.ok, false);
+assertEq(qHigh.error.message, "stats.quantile: q must be in 0..1, got 1.5");
+
+let pHigh = pcall(() => percentile([1, 2], 101));
+assertEq(pHigh.ok, false);
+assertEq(pHigh.error.message, "stats.percentile: p must be in 0..100, got 101");
+
+let spanEmpty = pcall(() => span([]));
+assertEq(spanEmpty.ok, false);
+assertEq(spanEmpty.error.message, "stats.span: the array is empty");
+
+let binsZero = pcall(() => histogram([1, 2], 0));
+assertEq(binsZero.ok, false);
+assertEq(binsZero.error.message, "stats.histogram: bins must be at least 1, got 0");
+
+let pairedEmpty = pcall(() => covariance([], []));
+assertEq(pairedEmpty.ok, false);
+assertEq(pairedEmpty.error.message, "stats.covariance: the arrays are empty");
+
+let pairedLength = pcall(() => covariance([1, 2], [1]));
+assertEq(pairedLength.ok, false);
+assertEq(pairedLength.error.message,
+  "stats.covariance: the arrays have different lengths (2 and 1)");
+
+let constant = pcall(() => correlation([1, 1, 1], [2, 3, 4]));
+assertEq(constant.ok, false);
+assertEq(constant.error.message, "stats.correlation: a constant array has no correlation");
+
+let bothConstant = pcall(() => correlation([1, 1], [2, 2]));
+assertEq(bothConstant.ok, false);
+assertEq(bothConstant.error.message, "stats.correlation: a constant array has no correlation");
+
+print("std.stats ok");
