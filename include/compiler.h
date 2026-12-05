@@ -406,14 +406,6 @@ class Compiler {
   // "already returns" shortcut in `compileReturn` must not apply.
   bool lastWasConditionalReturn_ = false;
 
-  // Slots reserved for the direct declarations of the block currently being
-  // compiled, keyed by the statement node. The pre-pass in `compileBlockBody`
-  // allocates them in source order and creates their cells before hoisted
-  // functions are compiled, so a function declared after a block-local `let`
-  // can capture it. `compileLet`/`compileFnDecl` reuse the reserved slot
-  // instead of allocating another one.
-  std::unordered_map<const LetStmt*, int> predeclaredLetSlots_;
-  std::unordered_map<const FnDeclStmt*, int> predeclaredFnSlots_;
   // Proto stack: every enclosing function except the one being compiled.
   // A deque keeps FuncState addresses stable, so `enclosing` pointers stay
   // valid while more frames are pushed.
