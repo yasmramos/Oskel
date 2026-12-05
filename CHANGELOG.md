@@ -27,6 +27,40 @@ may change between minor versions.
   through `pcall`); `tests/native_build_stats.oskl` pins the native build and
   the WebAssembly module.
 
+- **`oskelp bench` in the Oskel implementation.** The Oskel `oskelp`
+  (`tools/oskelp`) now runs the programs under `benches/`, reporting the best
+  wall-clock time of `--iterations` runs (default `1`), with the same filter,
+  `--native` and `--iterations` surface as the C++ reference. A benchmark is a
+  whole file, so the reported time includes interpreter or binary startup; a
+  benchmark that exits non-zero is `FAILED (exit <code>)` and the command exits
+  `101`; a missing `benches/` prints `no benchmarks found under benches` and
+  succeeds. The time comes from `clock()`, which is monotonic in both engines,
+  so the tool times the child identically under the VM and as a native binary.
+  `oskelp.oskl_parity` gains five `bench` steps and normalises the timing line,
+  which is the only non-deterministic part of the record.
+
+- **`[workspace]` in the Oskel `oskelp`.** The Oskel implementation
+  (`tools/oskelp`) now loads a root `oskel.toml` that declares
+  `[workspace] members = [...]`, so the whole CLI is ported and the two binaries
+  are interchangeable for every command (BACKLOG §20 #17). The root owns one
+  `oskel.lock`, one `.oskel/deps` and one `target/`; a member keeps its own
+  manifest and `src/<member>/`. `build`, `check`, `test` and `bench` cover every
+  member at a virtual root, the member the command was invoked from, or the one
+  `--package`/`-p` names; `run`, `add`, `remove` and `publish` need exactly one
+  member and refuse an ambiguous root instead of picking one; `update` and
+  `outdated` always work on the whole graph; `metadata` lists every member and
+  narrows to the dependency closure under `--package`; `tree` prints a
+  `workspace <dir>` header; `clean` removes the root `target/` and `.oskel/`.
+  A member cannot itself be a workspace, a registry requirement that names a
+  member is rejected, and the members stay out of `oskel.lock` while still being
+  materialised for the compiler. `add`/`remove` now resolve the edited manifest
+  before writing it (so a rejected edit leaves the file untouched) and validate
+  `--path` and the requirement the way the reference does, and `-p` is accepted
+  as the short form of `--package`; the usage text is byte-identical.
+  `tools/oskelp/tests/workspace.oskl` pins the loader and the selection, and
+  `oskelp.oskl_parity` replays a two-member workspace, its error paths, `-p` and
+  `--help`.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and

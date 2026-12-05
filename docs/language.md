@@ -4490,6 +4490,7 @@ a package manifest needs. A version is a map
 | Function | Description |
 | --- | --- |
 | `parse(text)` / `tryParse(text)` / `isValid(text)` | A full version, with an optional `v` prefix. |
+| `isValidPartial(text)` | A version or a partial one: `1`, `1.2`, `1.x`, `*`. |
 | `format(version)` | The canonical `major.minor.patch[-pre][+build]` text. |
 | `compare(left, right)` | SemVer precedence: `-1`, `0` or `1` (build metadata is ignored). |
 | `satisfies(version, requirement)` | Range membership. |

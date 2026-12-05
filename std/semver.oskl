@@ -200,6 +200,13 @@ fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
+// True when `text` is a version or a partial one: `1`, `1.2`, `1.2.3`,
+// `1.x`, `*`, with an optional prerelease and build metadata.
+@MustUse
+fn isValidPartial(text: any): bool {
+  return _tryPartial(text, false).ok;
+}
+
 // The map form of a version (a parsed map or a string).
 @MustUse
 fn _version(value: any): map {
