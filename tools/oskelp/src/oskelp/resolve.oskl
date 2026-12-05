@@ -21,11 +21,25 @@ fn registryRoot(): string {
 
 fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (record.kind == "path") {
-    let loaded = manifest.load(path.join(parentDir, record.path));
+    let directory = path.normalize(path.join(parentDir, record.path));
+    let loaded = manifest.load(directory);
     if (!loaded.ok) {
       return loaded;
     }
-    return {ok: true, error: "", value: {package: loaded.value, source: "path+" + record.raw}};
+    // `oskelp add` and `oskelp remove` resolve the edited manifest before they
+    // write it, so a member's in-memory copy wins over the one on disk.
+    let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+    return {
+      ok: true,
+      error: "",
+      value: {package: package, source: "path+" + path.relative(state.rootDir, directory)}
+    };
+  }
+  if (state.memberNames.contains(name)) {
+    return {
+      ok: false,
+      error: "package '${name}' is a workspace member; depend on it with a path dependency, not a registry requirement"
+    };
   }
   if (state.registry == "") {
     return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
@@ -66,7 +80,8 @@ fn _visit(package: map, source: string, state: map): map {
     dir: package.dir,
     path: package.path,
     source: source,
-    deps: package.deps
+    deps: package.deps,
+    member: state.memberNames.contains(name)
   };
   state.order.push(name);
   for dependency in manifest.dependencyNames(package) {
@@ -84,15 +99,24 @@ fn _visit(package: map, source: string, state: map): map {
 }
 
 // Resolves `root` and everything it reaches. The answer carries `packages`
-// (name -> {name, version, dir, path, source, deps}) and `order`, the names
-// sorted, which is the order the lockfile and `tree` print.
-fn resolveGraph(root: map, pins: map, forced: map): map {
+// (name -> {name, version, dir, path, source, deps, member}) and `order`, the
+// names sorted, which is the order the lockfile and `tree` print.
+//
+// `memberNames` are the workspace's members: a registry requirement that names
+// one is an error (a member is a path dependency, never a published package),
+// and a resolved member is flagged so it stays out of `oskel.lock` and
+// `.oskel/deps`. `overrides` replaces a member's manifest while `add`/`remove`
+// resolve an edit that is not on disk yet.
+fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
   var state = {
     packages: {},
     order: [],
     visiting: [],
     pins: pins,
     forced: forced,
+    memberNames: memberNames,
+    overrides: overrides,
+    rootDir: root.dir,
     registry: registryRoot()
   };
   let visited = _visit(root, "", state);

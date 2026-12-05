@@ -653,8 +653,9 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
 ```
 
 It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
-`tree`, `clean`, `publish`, `yank`, `update`, `outdated` and `metadata`,
-including `--locked` and `--precise`, and it reads and writes exactly the files
+`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated` and
+`metadata`, including `--locked`, `--precise` and the `[workspace]` member
+selection, and it reads and writes exactly the files
 the C++ binary does: `oskel.toml` through `std.toml` (edited as text, so comments and ordering
 survive), `oskel.lock` (version 1, `[packages.<name>]` with `version` and
 `source`, where the source is `path+<as written>` or
@@ -666,7 +667,8 @@ and a registry dependency comes from `$OSKEL_REGISTRY`.
 `oskelp.oskl_parity` builds this program with the AOT backend, replays the same
 workflow through it and through the C++ binary -- a path dependency, a
 published registry dependency, `--locked`, `update`, `update --precise`,
-`yank`, `outdated` and `metadata` -- and fails when a printed line, an exit code
+`yank`, `outdated`, `metadata`, `bench`, a two-member workspace with its error
+paths, `-p` and `--help` -- and fails when a printed line, an exit code
 or a written file differs. It then runs the package's own suite
 through the binary it built, so the tool is also a VM/AOT parity fixture for the
 engine: `std.toml`, `std.semver`, `std.fs`, `std.fs.dir`, `std.os.process`,
@@ -682,8 +684,12 @@ Two details are visible in the source and worth knowing:
 - A native binary cannot read its own `argv[0]`, so the tool does not probe
   for a sibling `oskel`/`oskelc`: `$OSKEL`/`$OSKELC` win, then `PATH`.
 
-The one area the Oskel implementation does not cover yet is `[workspace]` with
-its `--package` member selection; `docs/BACKLOG.md` §20 tracks the port.
+`[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
+root manifest and the member table, and every command resolves at the workspace
+directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
+The differences left are the ones `docs/BACKLOG.md` §20 #18 lists (an unknown
+option is ignored instead of rejected, and the manifest warnings are not
+printed).
 
 ## Environment variables
 
