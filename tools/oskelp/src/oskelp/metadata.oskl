@@ -1,0 +1,199 @@
+// `oskelp metadata`: the workspace as JSON, in the shape the C++ tool prints.
+//
+// The layout is fixed and indented by hand, because editors and tools parse it
+// and the two implementations must agree byte for byte.
+
+import std.path as path;
+
+import oskelp.files as files;
+import oskelp.manifest as manifest;
+
+fn _hex4(code: int): string {
+  let digits = "0123456789abcdef";
+  var out = "";
+  var shift = 12;
+  while (shift >= 0) {
+    out = out + digits[(code >> shift) & 15];
+    shift = shift - 4;
+  }
+  return out;
+}
+
+fn escape(text: string): string {
+  var out = "";
+  var index = 0;
+  while (index < len(text)) {
+    let character = text[index];
+    let code = ord(character);
+    if (character == "\"") {
+      out = out + "\\\"";
+    } else if (character == "\\") {
+      out = out + "\\\\";
+    } else if (code == 8) {
+      out = out + "\\b";
+    } else if (code == 12) {
+      out = out + "\\f";
+    } else if (code == 10) {
+      out = out + "\\n";
+    } else if (code == 13) {
+      out = out + "\\r";
+    } else if (code == 9) {
+      out = out + "\\t";
+    } else if (code < 32) {
+      out = out + "\\u" + _hex4(code);
+    } else {
+      out = out + character;
+    }
+    index = index + 1;
+  }
+  return out;
+}
+
+fn text(value: string): string {
+  return "\"" + escape(value) + "\"";
+}
+
+fn nullable(value: string): string {
+  return value == "" ? "null" : text(value);
+}
+
+fn slashes(value: string): string {
+  return value.replace("\\", "/");
+}
+
+fn _targetName(base: string, file: string): string {
+  var name = slashes(path.relative(base, file));
+  if (name.endsWith(".oskl")) {
+    name = name[0:len(name) - 5];
+  }
+  return name;
+}
+
+fn _targets(package: map): string {
+  var entries = [];
+  if (package.entry != "") {
+    let entry = manifest.absolute(path.join(package.dir, package.entry));
+    entries.push({kind: "bin", name: package.name, path: entry});
+  }
+  for kind in ["test", "bench"] {
+    let directory = path.join(package.dir, kind == "test" ? "tests" : "benches");
+    for file in files.sourceFiles(directory) {
+      entries.push({kind: kind, name: _targetName(directory, file), path: manifest.absolute(file)});
+    }
+  }
+  var out = "      \"targets\": [";
+  var index = 0;
+  for entry in entries {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n        {\n"
+      + "          \"kind\": " + text(entry.kind) + ",\n"
+      + "          \"name\": " + text(entry.name) + ",\n"
+      + "          \"src_path\": " + text(slashes(entry.path)) + "\n"
+      + "        }";
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n      ";
+  }
+  return out + "]";
+}
+
+fn _dependency(package: map, name: string, resolution: map, noDeps: bool): string {
+  let record = package.deps[name];
+  let resolved = noDeps ? nil : resolution.packages[name];
+  let version = resolved != nil ? resolved.version : record.req;
+  let source = resolved != nil ? resolved.source : "";
+  var location = "";
+  if (record.kind != "registry") {
+    location = slashes(manifest.absolute(path.join(package.dir, record.path)));
+  }
+  return "        {\n"
+    + "          \"name\": " + text(name) + ",\n"
+    + "          \"version\": " + nullable(version) + ",\n"
+    + "          \"path\": " + nullable(location) + ",\n"
+    + "          \"requirement\": " + nullable(record.req) + ",\n"
+    + "          \"source\": " + nullable(source) + "\n"
+    + "        }";
+}
+
+fn _package(package: map, resolution: map, noDeps: bool): string {
+  var out = "    {\n"
+    + "      \"name\": " + text(package.name) + ",\n"
+    + "      \"version\": " + text(package.version) + ",\n"
+    + "      \"manifest_path\": " + text(slashes(package.path)) + ",\n"
+    + "      \"source\": " + nullable(package.source) + ",\n"
+    + "      \"dependencies\": [";
+  let names = manifest.dependencyNames(package);
+  var index = 0;
+  for name in names {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n" + _dependency(package, name, resolution, noDeps);
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n      ";
+  }
+  out = out + "],\n";
+  out = out + _targets(package) + "\n";
+  return out + "    }";
+}
+
+// The whole document. `packages` is the list of package records to print
+// (`{name, version, path, source, dir, deps}`), already sorted by name.
+fn document(project: map, packages: array, resolution: map, formatVersion: int, noDeps: bool): string {
+  var out = "{\n";
+  out = out + "  \"version\": " + str(formatVersion) + ",\n";
+  out = out + "  \"workspace_root\": " + text(slashes(project.dir)) + ",\n";
+  out = out + "  \"target_directory\": " + text(slashes(path.join(project.dir, "target"))) + ",\n";
+  out = out + "  \"workspace_members\": [" + text(project.name) + "],\n";
+  out = out + "  \"packages\": [";
+  var index = 0;
+  for package in packages {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n" + _package(package, resolution, noDeps);
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n  ";
+  }
+  out = out + "],\n";
+  if (noDeps) {
+    out = out + "  \"resolve\": null\n";
+  } else {
+    out = out + "  \"resolve\": {\n";
+    out = out + "    \"root\": " + nullable(project.name) + ",\n";
+    out = out + "    \"nodes\": [";
+    var node = 0;
+    for package in packages {
+      if (node != 0) {
+        out = out + ",";
+      }
+      out = out + "\n      {\n"
+        + "        \"name\": " + text(package.name) + ",\n"
+        + "        \"version\": " + text(package.version) + ",\n"
+        + "        \"dependencies\": [";
+      var dependency = 0;
+      for name in manifest.dependencyNames(package) {
+        if (dependency != 0) {
+          out = out + ", ";
+        }
+        out = out + text(name);
+        dependency = dependency + 1;
+      }
+      out = out + "]\n      }";
+      node = node + 1;
+    }
+    if (node != 0) {
+      out = out + "\n    ";
+    }
+    out = out + "]\n";
+    out = out + "  }\n";
+  }
+  return out + "}\n";
+}

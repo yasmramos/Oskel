@@ -1,0 +1,256 @@
+// The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
+// manifest and its `src/`, and an optional `.yanked` marker beside them.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+import std.semver as semver;
+
+import oskelp.files as files;
+import oskelp.manifest as manifest;
+
+fn root(): string {
+  let value = process.env("OSKEL_REGISTRY");
+  if (value == "") {
+    return "";
+  }
+  return manifest.absolute(value);
+}
+
+fn isIdentifier(name: string): bool {
+  if (len(name) == 0) {
+    return false;
+  }
+  let first = name[0];
+  if (!_isAlpha(first) && first != "_") {
+    return false;
+  }
+  var index = 0;
+  while (index < len(name)) {
+    let character = name[index];
+    if (!_isAlpha(character) && !_isDigit(character) && character != "_") {
+      return false;
+    }
+    index = index + 1;
+  }
+  return true;
+}
+
+fn _isAlpha(character: string): bool {
+  return (character >= "a" && character <= "z") || (character >= "A" && character <= "Z");
+}
+
+fn _isDigit(character: string): bool {
+  return character >= "0" && character <= "9";
+}
+
+fn isYanked(name: string, version: string, registry: string): bool {
+  if (registry == "") {
+    return false;
+  }
+  return fs.exists(path.join(path.join(path.join(registry, name), version), ".yanked"));
+}
+
+// The published versions of `name`, oldest first.
+fn versions(name: string, registry: string): map {
+  let directory = path.join(registry, name);
+  if (!dirs.isDir(directory)) {
+    return {ok: false, error: "the registry at '${registry}' has no package '${name}'"};
+  }
+  var found = [];
+  for entry in dirs.listDir(directory) {
+    if (semver.isValid(entry) && dirs.isDir(path.join(directory, entry))) {
+      found.push(entry);
+    }
+  }
+  found = found.sorted((a: any, b: any) => semver.compare(a, b) < 0);
+  return {ok: true, error: "", value: found};
+}
+
+// The highest published version, skipping yanked releases. A prerelease is
+// only considered when the caller asked for one.
+fn latest(name: string, includePrerelease: bool): map {
+  let base = root();
+  if (base == "") {
+    return {ok: false, error: "OSKEL_REGISTRY is not set; set it to the registry directory"};
+  }
+  let listed = versions(name, base);
+  if (!listed.ok) {
+    return listed;
+  }
+  var sawUsable = false;
+  for version in listed.value.reversed() {
+    if (isYanked(name, version, base)) {
+      continue;
+    }
+    sawUsable = true;
+    if (!includePrerelease && version.contains("-")) {
+      continue;
+    }
+    return {ok: true, error: "", value: version};
+  }
+  if (len(listed.value) == 0) {
+    return {ok: false, error: "the registry at '${base}' has no versions of '${name}'"};
+  }
+  if (!sawUsable) {
+    return {ok: false, error: "the registry at '${base}' has only yanked versions of '${name}'"};
+  }
+  return {ok: false, error: "the registry at '${base}' has only prerelease versions of '${name}'; pass an explicit version"};
+}
+
+// The version a registry dependency resolves to: the forced one when the
+// caller pinned it, the lockfile's pin while it still satisfies the
+// requirement, otherwise the highest published version that satisfies it.
+// A pin is honoured even when yanked, so withdrawing a release cannot break a
+// project that already locked it.
+fn select(name: string, requirement: string, pin: string, forced: string): map {
+  let base = root();
+  if (base == "") {
+    return {
+      ok: false,
+      error: "dependency '${name}' is a registry dependency; set OSKEL_REGISTRY to the registry directory"
+    };
+  }
+  let listed = versions(name, base);
+  if (!listed.ok) {
+    return listed;
+  }
+  let directory = path.join(base, name);
+  if (forced != "") {
+    if (!semver.isValid(forced)) {
+      return {ok: false, error: "version '${forced}' for '${name}' is not a semantic version"};
+    }
+    if (!dirs.isDir(path.join(directory, forced))) {
+      return {ok: false, error: "the registry at '${base}' has no '${name}' version '${forced}'"};
+    }
+    if (isYanked(name, forced, base)) {
+      return {ok: false, error: "version '${forced}' of '${name}' is yanked; run `oskelp yank --undo` to restore it"};
+    }
+    if (!semver.satisfies(forced, requirement)) {
+      return {ok: false, error: "package '${name}' version '${forced}' does not satisfy '${requirement}'"};
+    }
+    return {ok: true, error: "", value: forced};
+  }
+
+  var best = "";
+  var published = "";
+  for version in listed.value {
+    let yanked = isYanked(name, version, base);
+    if (published != "") {
+      published = published + ", ";
+    }
+    published = published + version + (yanked ? " (yanked)" : "");
+    if (!yanked && semver.satisfies(version, requirement)) {
+      best = version;
+    }
+  }
+  if (best == "") {
+    var message = "no version of '${name}' satisfies '${requirement}' in '${base}'";
+    if (published != "") {
+      message = message + " (published: ${published})";
+    }
+    return {ok: false, error: message};
+  }
+  if (pin != "" && semver.isValid(pin) && semver.satisfies(pin, requirement)
+      && dirs.isDir(path.join(directory, pin))) {
+    return {ok: true, error: "", value: pin};
+  }
+  return {ok: true, error: "", value: best};
+}
+
+// Copies the manifest and `src/` into `<registry>/<name>/<version>/`.
+fn publish(package: map, registry: string): map {
+  let base = registry == "" ? root() : manifest.absolute(registry);
+  if (base == "") {
+    return {
+      ok: false,
+      error: "publish needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
+      exit: 1
+    };
+  }
+  for name in manifest.dependencyNames(package) {
+    if (name == package.name) {
+      return {ok: false, error: "cannot publish a package that depends on itself", exit: 1};
+    }
+    if (package.deps[name].kind != "registry") {
+      return {
+        ok: false,
+        error: "cannot publish '${package.name}' with path dependency '${name}'; publish it and depend on a version",
+        exit: 1
+      };
+    }
+  }
+  if (!package.entry.startsWith("src/")) {
+    return {ok: false, error: "publish supports only an entry under 'src/'; got '${package.entry}'", exit: 1};
+  }
+  if (!fs.exists(path.join(package.dir, package.entry))) {
+    return {ok: false, error: "entry '${package.entry}' does not exist", exit: 1};
+  }
+  if (!dirs.isDir(path.join(path.join(package.dir, "src"), package.name))) {
+    return {ok: false, error: "the package has no 'src/${package.name}' directory", exit: 1};
+  }
+  let target = path.join(path.join(base, package.name), package.version);
+  if (dirs.exists(target)) {
+    return {
+      ok: false,
+      error: "'${package.name}' ${package.version} is already published at '${target}'",
+      exit: 1
+    };
+  }
+  files.makeDirs(target);
+  fs.copyFile(package.path, path.join(target, "oskel.toml"));
+  files.copyTree(path.join(package.dir, "src"), path.join(target, "src"));
+  return {ok: true, error: "", exit: 0, target: target};
+}
+
+// Writes or removes the `.yanked` marker of a published version.
+fn yank(name: string, version: string, registry: string, undo: bool): map {
+  if (!isIdentifier(name)) {
+    return {ok: false, error: "'${name}' is not a valid package name", exit: 64};
+  }
+  if (!semver.isValid(version)) {
+    return {ok: false, error: "version '${version}' is not a semantic version", exit: 64};
+  }
+  let base = registry == "" ? root() : manifest.absolute(registry);
+  if (base == "") {
+    return {
+      ok: false,
+      error: "yank needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
+      exit: 1
+    };
+  }
+  let directory = path.join(path.join(base, name), version);
+  if (!dirs.isDir(directory)) {
+    return {
+      ok: false,
+      error: "the registry at '${base}' has no '${name}' version '${version}'",
+      exit: 1
+    };
+  }
+  let loaded = manifest.load(path.join(directory, "oskel.toml"));
+  if (!loaded.ok) {
+    return {ok: false, error: "registry entry '${name}/${version}': ${loaded.error}", exit: 1};
+  }
+  if (loaded.value.name != name || loaded.value.version != version) {
+    return {
+      ok: false,
+      error: "registry entry '${name}/${version}' declares '${loaded.value.name} ${loaded.value.version}'",
+      exit: 1
+    };
+  }
+  let marker = path.join(directory, ".yanked");
+  let yanked = fs.exists(marker);
+  if (undo) {
+    if (!yanked) {
+      return {ok: true, error: "", exit: 0, message: "${name} ${version} is not yanked"};
+    }
+    dirs.remove(marker);
+    return {ok: true, error: "", exit: 0, message: "unyanked ${name} ${version}"};
+  }
+  if (yanked) {
+    return {ok: true, error: "", exit: 0, message: "${name} ${version} is already yanked"};
+  }
+  fs.writeText(marker, "");
+  return {ok: true, error: "", exit: 0, message: "yanked ${name} ${version}"};
+}

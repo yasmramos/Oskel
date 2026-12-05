@@ -9,6 +9,7 @@ import std.path as path;
 import std.semver as semver;
 
 import oskelp.manifest as manifest;
+import oskelp.registry as registry;
 
 fn registryRoot(): string {
   let root = process.env("OSKEL_REGISTRY");
@@ -16,28 +17,6 @@ fn registryRoot(): string {
     return "";
   }
   return manifest.absolute(root);
-}
-
-fn _pick(directory: string, name: string, requirement: string, pin: string): map {
-  var best = "";
-  if (dirs.isDir(directory)) {
-    for entry in dirs.listDir(directory) {
-      if (!semver.isValid(entry) || !semver.satisfies(entry, requirement)) {
-        continue;
-      }
-      if (best == "" || semver.compare(entry, best) > 0) {
-        best = entry;
-      }
-    }
-  }
-  if (pin != "" && semver.isValid(pin) && semver.satisfies(pin, requirement)
-      && dirs.isDir(path.join(directory, pin))) {
-    return {ok: true, error: "", value: pin};
-  }
-  if (best == "") {
-    return {ok: false, error: "no published version of '${name}' satisfies '${requirement}'"};
-  }
-  return {ok: true, error: "", value: best};
 }
 
 fn _child(parentDir: string, name: string, record: map, state: map): map {
@@ -51,13 +30,13 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (state.registry == "") {
     return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
   }
-  let directory = path.join(state.registry, name);
   let pin = state.pins.has(name) ? state.pins[name].version : "";
-  let picked = _pick(directory, name, record.req, pin);
+  let forced = state.forced.has(name) ? state.forced[name] : "";
+  let picked = registry.select(name, record.req, pin, forced);
   if (!picked.ok) {
     return picked;
   }
-  let loaded = manifest.load(path.join(directory, picked.value));
+  let loaded = manifest.load(path.join(path.join(state.registry, name), picked.value));
   if (!loaded.ok) {
     return loaded;
   }
@@ -107,12 +86,13 @@ fn _visit(package: map, source: string, state: map): map {
 // Resolves `root` and everything it reaches. The answer carries `packages`
 // (name -> {name, version, dir, path, source, deps}) and `order`, the names
 // sorted, which is the order the lockfile and `tree` print.
-fn resolveGraph(root: map, pins: map): map {
+fn resolveGraph(root: map, pins: map, forced: map): map {
   var state = {
     packages: {},
     order: [],
     visiting: [],
     pins: pins,
+    forced: forced,
     registry: registryRoot()
   };
   let visited = _visit(root, "", state);

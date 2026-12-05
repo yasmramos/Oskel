@@ -36,11 +36,13 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 | `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `tree`, `clean`. |
 | `manifest.oskl` | `oskel.toml` loading and validation, including the upward search. |
 | `lockfile.oskl` | `oskel.lock` rendering and the pins read back from it. |
+| `registry.oskl` | `$OSKEL_REGISTRY`: version listing, yanked markers, publishing and yanking. |
 | `resolve.oskl` | The dependency graph: path and registry dependencies, cycle and conflict detection. |
-| `project.oskl` | Resolving, writing the lockfile, materialising `.oskel/deps`, and running the compiler. |
+| `project.oskl` | Resolving, writing or verifying the lockfile, materialising `.oskel/deps`, and running the compiler. |
+| `metadata.oskl` | The `metadata` JSON document. |
+| `files.oskl` | Recursive remove, `mkdir -p`, recursive copy and the `.oskl` file listing. |
 
 ## What is not here yet
 
-`publish`, `yank`, `update`, `outdated`, `bench`, `metadata`, `--locked`,
-`--package` and `[workspace]` are still C++-only; `docs/BACKLOG.md` §20 tracks
-the port.
+`bench`, and `[workspace]` with its `--package` member selection, are still
+C++-only; `docs/BACKLOG.md` §20 tracks the port.

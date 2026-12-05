@@ -7,6 +7,11 @@
 # which is also what proves it is a real native program; on a host where that
 # image cannot run the VM runs the same source instead.
 #
+# Two normalisations are deliberate: the workspace root is folded to <ROOT> so
+# the two sides can run in different directories, and `\` is folded to `/`
+# because the C++ tool prints native separators while the Oskel one always
+# prints `/`.
+#
 # Inputs: OSKEL_EXE, OSKELC_EXE, OSKELP_EXE (the reference), PROJECT_DIR
 # (tools/oskelp), AOT_RUNNABLE, WORK_DIR.
 
@@ -22,9 +27,6 @@ set(SUFFIX "")
 if(CMAKE_HOST_WIN32)
   set(SUFFIX ".exe")
 endif()
-
-set(ENVIRONMENT "${CMAKE_COMMAND}" -E env
-    "OSKEL=${OSKEL_EXE}" "OSKELC=${OSKELC_EXE}")
 
 # The Oskel side: the native image when the host can run it, the VM otherwise.
 set(OSKELP_OSKL ${WORK_DIR}/oskelp-oskl${SUFFIX})
@@ -53,13 +55,36 @@ macro(step label directory)
     RESULT_VARIABLE status
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
+  string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  string(REPLACE "\\" "/" output "${output}")
+  string(REPLACE "\\" "/" error "${error}")
   string(APPEND record "== ${label}\n${output}${error}rc=${status}\n")
 endmacro()
+
+# The manifest version is the first `version = "..."` in the file.
+function(bump_version manifest version)
+  file(READ "${manifest}" text)
+  string(REGEX REPLACE "version = \"[^\"]*\"" "version = \"${version}\"" text "${text}")
+  file(WRITE "${manifest}" "${text}")
+endfunction()
+
+function(set_requirement manifest requirement)
+  file(READ "${manifest}" text)
+  string(REPLACE "util = \"^0.1\"" "util = \"${requirement}\"" text "${text}")
+  file(WRITE "${manifest}" "${text}")
+endfunction()
 
 function(replay root out)
   set(command ${ARGN})
   set(record "")
+  set(RECORD_ROOT "${root}")
+  set(ENVIRONMENT "${CMAKE_COMMAND}" -E env
+      "OSKEL=${OSKEL_EXE}" "OSKELC=${OSKELC_EXE}"
+      "OSKEL_REGISTRY=${root}/registry")
   file(MAKE_DIRECTORY "${root}")
+
+  # A path dependency: the dependency is loaded where it lives.
   step("new app" "${root}" ${command} new app --name app --vcs none)
   step("new util" "${root}" ${command} new util --name util --vcs none)
   step("add" "${root}/app" ${command} add util --path ../util)
@@ -74,6 +99,42 @@ function(replay root out)
   step("tree after remove" "${root}/app" ${command} tree)
   step("clean" "${root}/app" ${command} clean)
   step("version" "${root}" ${command} -v)
+
+  # A registry dependency: publish, resolve, pin, and the lockfile commands.
+  step("new app2" "${root}" ${command} new app2 --name app2 --vcs none)
+  step("metadata no deps" "${root}/app2" ${command} metadata --no-deps)
+  step("publish 0.1.0" "${root}/util" ${command} publish)
+  step("publish again" "${root}/util" ${command} publish)
+  step("add version" "${root}/app2" ${command} add util --version "^0.1")
+  step("tree registry" "${root}/app2" ${command} tree)
+  step("metadata" "${root}/app2" ${command} metadata)
+  step("build registry" "${root}/app2" ${command} build)
+  step("locked" "${root}/app2" ${command} build --locked)
+  step("check locked" "${root}/app2" ${command} check --locked)
+
+  bump_version("${root}/util/oskel.toml" 0.1.1)
+  step("publish 0.1.1" "${root}/util" ${command} publish)
+  step("outdated" "${root}/app2" ${command} outdated)
+  step("update" "${root}/app2" ${command} update)
+  step("outdated after update" "${root}/app2" ${command} outdated)
+
+  bump_version("${root}/util/oskel.toml" 0.2.0)
+  step("publish 0.2.0" "${root}/util" ${command} publish)
+  step("outdated newer" "${root}/app2" ${command} outdated)
+  step("update pinned" "${root}/app2" ${command} update)
+  step("yank" "${root}" ${command} yank util --version 0.1.1)
+  step("outdated yanked" "${root}/app2" ${command} outdated)
+  step("update precise" "${root}/app2" ${command} update util --precise 0.2.0)
+  step("yank undo" "${root}" ${command} yank util --version 0.1.1 --undo)
+  step("yank undo again" "${root}" ${command} yank util --version 0.1.1 --undo)
+  step("yank missing" "${root}" ${command} yank util --version 9.9.9)
+
+  # A requirement the lockfile no longer satisfies: `--locked` must refuse.
+  set_requirement("${root}/app2/oskel.toml" "^0.2")
+  step("locked stale" "${root}/app2" ${command} build --locked)
+  step("refresh" "${root}/app2" ${command} build)
+  step("locked again" "${root}/app2" ${command} build --locked)
+
   # The project's own suite, run by the binary under test: `oskelp` testing
   # `oskelp`.
   file(COPY "${PROJECT_DIR}/" DESTINATION "${root}/oskelp-project"
@@ -93,13 +154,12 @@ if(NOT reference_log STREQUAL oskel_log)
 endif()
 
 # The files each side wrote must match too: the manifest edits, the lockfile,
-# the materialised dependencies and the project skeleton.
+# the materialised dependencies, the published registry and the skeleton.
 function(collect_files root out)
   file(GLOB_RECURSE entries RELATIVE "${root}" "${root}/*")
   set(lines "")
   foreach(entry IN LISTS entries)
-    if(entry MATCHES "^(reference|oskel)/(app|util)/target/" OR
-       entry MATCHES "/target/" OR
+    if(entry MATCHES "/target/" OR
        entry MATCHES "^\\.oskel/deps/.*\\.(o|exe)$")
       continue()
     endif()

@@ -24,12 +24,20 @@ fn usage(): void {
   print("  oskelp add <name> [--version <requirement>] [--manifest-path <file>]");
   print("  oskelp add <name> --path <path> [--manifest-path <file>]");
   print("  oskelp remove <name> [--manifest-path <file>]");
-  print("  oskelp build [--target <name>] [--mode <name>] [--manifest-path <file>]");
-  print("  oskelp run [--native] [--target <name>] [--mode <name>]");
-  print("              [--manifest-path <file>] [-- <args>...]");
-  print("  oskelp check [--manifest-path <file>]");
+  print("  oskelp build [--target <name>] [--mode <name>] [--locked]");
+  print("               [--manifest-path <file>]");
+  print("  oskelp run [--native] [--target <name>] [--mode <name>] [--locked]");
+  print("             [--manifest-path <file>] [-- <args>...]");
+  print("  oskelp check [--locked] [--manifest-path <file>]");
   print("  oskelp test [<filter>] [--native] [--target <name>] [--mode <name>]");
-  print("              [--manifest-path <file>]");
+  print("              [--locked] [--manifest-path <file>]");
+  print("  oskelp publish [--registry <dir>] [--package <name>]");
+  print("                 [--manifest-path <file>]");
+  print("  oskelp yank <name> --version <version> [--undo] [--registry <dir>]");
+  print("  oskelp update [<name>] [--precise <version>] [--manifest-path <file>]");
+  print("  oskelp outdated [--manifest-path <file>]");
+  print("  oskelp metadata [--no-deps] [--format-version <n>] [--locked]");
+  print("                  [--package <name>] [--manifest-path <file>]");
   print("  oskelp clean [--manifest-path <file>]");
   print("  oskelp tree [--manifest-path <file>]");
   print("");
@@ -98,19 +106,49 @@ if (command == "new") {
   code = commands.commandRemove(cli.positional(parsed, 0), _manifestPath(parsed));
 } else if (command == "build") {
   let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
-  code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"), cli.value(parsed, "mode"));
+  code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"),
+                               cli.value(parsed, "mode"), parsed.flags.has("locked"));
 } else if (command == "run") {
   let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
   code = commands.commandRun(_manifestPath(parsed), parsed.flags.has("native"),
-                             cli.value(parsed, "target"), cli.value(parsed, "mode"), parsed.rest);
+                             cli.value(parsed, "target"), cli.value(parsed, "mode"),
+                             parsed.flags.has("locked"), parsed.rest);
 } else if (command == "check") {
   let parsed = cli.parse(arguments, ["manifest-path", "package"]);
-  code = commands.commandCheck(_manifestPath(parsed));
+  code = commands.commandCheck(_manifestPath(parsed), parsed.flags.has("locked"));
 } else if (command == "test") {
   let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
   code = commands.commandTest(_manifestPath(parsed), cli.positional(parsed, 0),
                               parsed.flags.has("native"), cli.value(parsed, "target"),
-                              cli.value(parsed, "mode"));
+                              cli.value(parsed, "mode"), parsed.flags.has("locked"));
+} else if (command == "publish") {
+  let parsed = cli.parse(arguments, ["registry", "package", "manifest-path"]);
+  code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),
+                                 cli.value(parsed, "registry"));
+} else if (command == "yank") {
+  let parsed = cli.parse(arguments, ["version", "registry", "manifest-path", "package"]);
+  if (cli.value(parsed, "version") == "") {
+    eprint("oskelp: error: yank needs --version <version>");
+    exit(64);
+  }
+  code = commands.commandYank(cli.positional(parsed, 0), cli.value(parsed, "version"),
+                              cli.value(parsed, "registry"), parsed.flags.has("undo"));
+} else if (command == "update") {
+  let parsed = cli.parse(arguments, ["precise", "manifest-path", "package"]);
+  code = commands.commandUpdate(_manifestPath(parsed), cli.positional(parsed, 0),
+                                cli.value(parsed, "precise"));
+} else if (command == "outdated") {
+  let parsed = cli.parse(arguments, ["manifest-path", "package"]);
+  code = commands.commandOutdated(_manifestPath(parsed));
+} else if (command == "metadata") {
+  let parsed = cli.parse(arguments, ["format-version", "manifest-path", "package"]);
+  let format = cli.value(parsed, "format-version");
+  if (format != "" && format != "1") {
+    eprint("oskelp metadata: unsupported --format-version '${format}'");
+    exit(64);
+  }
+  code = commands.commandMetadata(_manifestPath(parsed), parsed.flags.has("locked"),
+                                  cli.value(parsed, "package"), parsed.flags.has("no-deps"), 1);
 } else if (command == "tree") {
   let parsed = cli.parse(arguments, ["manifest-path", "package"]);
   code = commands.commandTree(_manifestPath(parsed));

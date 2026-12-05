@@ -653,8 +653,9 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
 ```
 
 It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
-`tree` and `clean`, and it reads and writes exactly the files the C++ binary
-does: `oskel.toml` through `std.toml` (edited as text, so comments and ordering
+`tree`, `clean`, `publish`, `yank`, `update`, `outdated` and `metadata`,
+including `--locked` and `--precise`, and it reads and writes exactly the files
+the C++ binary does: `oskel.toml` through `std.toml` (edited as text, so comments and ordering
 survive), `oskel.lock` (version 1, `[packages.<name>]` with `version` and
 `source`, where the source is `path+<as written>` or
 `registry+<name>@<version>`), and `.oskel/deps/<name>` holding the contents of
@@ -663,8 +664,10 @@ it still satisfies the manifest, a path dependency is loaded where it lives,
 and a registry dependency comes from `$OSKEL_REGISTRY`.
 
 `oskelp.oskl_parity` builds this program with the AOT backend, replays the same
-workflow through it and through the C++ binary, and fails when a printed line,
-an exit code or a written file differs. It then runs the package's own suite
+workflow through it and through the C++ binary -- a path dependency, a
+published registry dependency, `--locked`, `update`, `update --precise`,
+`yank`, `outdated` and `metadata` -- and fails when a printed line, an exit code
+or a written file differs. It then runs the package's own suite
 through the binary it built, so the tool is also a VM/AOT parity fixture for the
 engine: `std.toml`, `std.semver`, `std.fs`, `std.fs.dir`, `std.os.process`,
 `std.path` and the process helpers all have to behave identically for the test
@@ -679,9 +682,9 @@ Two details are visible in the source and worth knowing:
 - A native binary cannot read its own `argv[0]`, so the tool does not probe
   for a sibling `oskel`/`oskelc`: `$OSKEL`/`$OSKELC` win, then `PATH`.
 
-The commands the Oskel implementation does not cover yet (`publish`, `yank`,
-`update`, `outdated`, `bench`, `metadata`, `--locked`, `--package`,
-`[workspace]`) are listed in `docs/BACKLOG.md` §20.
+The commands the Oskel implementation does not cover yet (`bench`, and
+`[workspace]` with its `--package` member selection) are listed in
+`docs/BACKLOG.md` §20.
 
 ## Environment variables
 

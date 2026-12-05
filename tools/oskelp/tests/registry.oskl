@@ -1,0 +1,43 @@
+// The registry helpers that do not need a registry on disk, and the JSON
+// escaping `oskelp metadata` prints.
+
+import oskelp.metadata as metadata;
+import oskelp.registry as registry;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+@Test
+fn identifiersAreTheManifestShape(): void {
+  expect(registry.isIdentifier("util"), "expected 'util' to be an identifier");
+  expect(registry.isIdentifier("_private"), "expected '_private' to be an identifier");
+  expect(registry.isIdentifier("a1_b2"), "expected 'a1_b2' to be an identifier");
+  expect(!registry.isIdentifier(""), "expected '' to be rejected");
+  expect(!registry.isIdentifier("1util"), "expected a leading digit to be rejected");
+  expect(!registry.isIdentifier("my-pkg"), "expected '-' to be rejected");
+  expect(!registry.isIdentifier("my.pkg"), "expected '.' to be rejected");
+  expect(!registry.isIdentifier("my pkg"), "expected a space to be rejected");
+}
+
+@Test
+fn jsonEscapesTheSpecialCharacters(): void {
+  expect(metadata.escape("plain") == "plain", "expected plain text unchanged");
+  expect(metadata.escape("a\"b") == "a\\\"b", "expected an escaped quote");
+  expect(metadata.escape("a\\b") == "a\\\\b", "expected an escaped backslash");
+  expect(metadata.escape("a\nb") == "a\\nb", "expected an escaped newline");
+  expect(metadata.escape("a\tb") == "a\\tb", "expected an escaped tab");
+  expect(metadata.escape("a\rb") == "a\\rb", "expected an escaped carriage return");
+  expect(metadata.escape(chr(1)) == "\\u0001", "expected a control character as \\uXXXX");
+  expect(metadata.escape(chr(31)) == "\\u001f", "expected the last control character as \\uXXXX");
+  expect(metadata.escape("é") == "é", "expected non-ASCII to pass through");
+}
+
+@Test
+fn jsonStringsAndNulls(): void {
+  expect(metadata.text("a") == "\"a\"", "expected a quoted string");
+  expect(metadata.nullable("a") == "\"a\"", "expected a quoted string");
+  expect(metadata.nullable("") == "null", "expected an empty string to become null");
+}
