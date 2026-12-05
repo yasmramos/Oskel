@@ -65,17 +65,9 @@ fn findUpward(directory: string): string {
   }
 }
 
-// Loads `manifestPath`. A directory is accepted: `oskel.toml` is searched for
-// there and in every parent, so a command works from a subdirectory.
-fn load(manifestPath: string): map {
-  var file = absolute(manifestPath);
-  if (dirs.isDir(file)) {
-    let directory = file;
-    file = findUpward(directory);
-    if (file == "") {
-      return {ok: false, error: "could not find 'oskel.toml' in '${directory}/' or any parent directory"};
-    }
-  }
+// Parses `file` and answers the document, without requiring a `[package]`
+// table: a virtual workspace root has none.
+fn read(file: string): map {
   if (!fs.exists(file)) {
     return {ok: false, error: "could not find '${path.basename(file)}' at '${file}'"};
   }
@@ -83,7 +75,11 @@ fn load(manifestPath: string): map {
   if (!parsed.ok) {
     return {ok: false, error: "${file}: ${parsed.error}"};
   }
-  let document = parsed.value;
+  return {ok: true, error: "", value: parsed.value};
+}
+
+// Validates the `[package]` table of `document` and answers the manifest.
+fn fromDocument(document: map, file: string): map {
   let table = document["package"];
   if (type(table) != "map") {
     return {ok: false, error: "${file} needs a [package] table"};
@@ -128,6 +124,24 @@ fn load(manifestPath: string): map {
       deps: deps
     }
   };
+}
+
+// Loads `manifestPath`. A directory is accepted: `oskel.toml` is searched for
+// there and in every parent, so a command works from a subdirectory.
+fn load(manifestPath: string): map {
+  var file = absolute(manifestPath);
+  if (dirs.isDir(file)) {
+    let directory = file;
+    file = findUpward(directory);
+    if (file == "") {
+      return {ok: false, error: "could not find 'oskel.toml' in '${directory}/' or any parent directory"};
+    }
+  }
+  let parsed = read(file);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return fromDocument(parsed.value, file);
 }
 
 // The dependency names in sorted order, which is the order `tree`, the

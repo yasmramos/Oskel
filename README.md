@@ -43,6 +43,11 @@ for language in languages {
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
+- **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
+  population and sample `variance`/`stddev`, quantiles, percentiles and
+  quartiles, `span`, `frequency`/`histogram`, and `covariance`/`correlation`.
+  It is pure Oskel over the portable primitive surface, so the VM,
+  `oskel build` and WebAssembly produce the same numbers.
 - **Randomness and sampling (`std.rand`)**: `uniform`, `chance`, `pick`/`pickOr`,
   `shuffle`, `sample` (without replacement), `sampleWithReplacement`, weighted
   choice and the `normal`/`exponential` distributions, all drawn from the

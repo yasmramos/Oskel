@@ -1,0 +1,67 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.stats` on a compiled target.
+//
+// The module is pure Oskel over the portable primitive surface (arrays,
+// indexing, `len`, `type`, `floor`, `sqrt`, `sorted`, `panic`), so the numbers
+// here must agree with the development VM byte for byte. Every line prints a
+// deterministic value, because the harness compares stdout.
+import std.stats;
+import std.stats.*;
+import std.stats as st;
+import { variance, covariance } from std.stats;
+
+// --- centre -----------------------------------------------------------------
+
+print("mean =", mean([1, 2, 3, 4]), mean([2, 4, 4, 4, 5, 5, 7, 9]), mean([7]));
+print("mean-double =", mean([1.5, 2.5]), st.mean([10, 20]));
+print("median =", median([3, 1, 2]), median([4, 1, 3, 2]), median([9, 1, 5, 3, 7]));
+print("mode =", mode([1, 2, 2, 3]), mode(["a", "b", "a"]));
+print("modes =", modes([1, 2, 2, 3, 3]), modes([1, 1, 2, 2, 3]), modes([7]));
+
+// --- spread -----------------------------------------------------------------
+
+print("variance =", variance([1, 2, 3, 4, 5]), variance([5]));
+print("variance-sample =", varianceSample([1, 2, 3, 4, 5]));
+print("stddev =", stddev([2, 4, 4, 4, 5, 5, 7, 9]), stddev([5]));
+print("stddev-sample =", stddevSample([1, 2, 3, 4, 5]));
+print("span =", span([3, 1, 4, 1, 5]), span([-3, 7]), span([2, 2]));
+
+// --- quantiles --------------------------------------------------------------
+
+print("quantile =", quantile([1, 2, 3, 4], 0), quantile([1, 2, 3, 4], 0.25),
+      quantile([1, 2, 3, 4], 0.5), quantile([1, 2, 3, 4], 1));
+print("percentile =", percentile([1, 2, 3, 4], 0), percentile([1, 2, 3, 4], 50),
+      percentile([1, 2, 3, 4], 75), percentile([1, 2, 3, 4], 100));
+print("quartiles =", quartiles([1, 2, 3, 4, 5]), quartiles([1, 2, 3, 4]));
+print("iqr =", iqr([1, 2, 3, 4, 5]), iqr([1, 2, 3, 4]));
+
+// --- distribution -----------------------------------------------------------
+
+let counts = frequency([1, 2, 1, 3, 2, 1]);
+print("frequency =", len(counts), counts[0].value, counts[0].count,
+      counts[1].value, counts[1].count, counts[2].value, counts[2].count);
+print("frequency-empty =", len(frequency([])));
+
+let buckets = histogram([0, 0, 1, 1], 2);
+print("histogram =", len(buckets), buckets[0].from, buckets[0].to, buckets[0].count,
+      buckets[1].from, buckets[1].to, buckets[1].count);
+
+let wide = histogram([0, 1, 2, 3, 4, 5], 3);
+print("histogram-wide =", len(wide), wide[0].count, wide[1].count, wide[2].count,
+      wide[2].to);
+
+let flat = histogram([5, 5, 5], 2);
+print("histogram-flat =", len(flat), flat[0].from, flat[1].to,
+      flat[0].count + flat[1].count);
+
+// --- two samples ------------------------------------------------------------
+
+print("covariance =", covariance([1, 2, 3], [3, 5, 7]), covariance([1, 2], [2, 4]),
+      covariance([1, 2, 3], [7, 7, 7]));
+print("correlation =", correlation([1, 2, 3, 4], [1, 2, 3, 4]),
+      correlation([1, 2, 3, 4], [4, 3, 2, 1]), correlation([1, 2, 3], [3, 5, 7]));
+
+// The input array is not reordered by the sorting entry points.
+let original = [3, 1, 2];
+let m = median(original);
+print("immutable =", m, original);
