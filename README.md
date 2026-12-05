@@ -48,6 +48,11 @@ for language in languages {
   quartiles, `span`, `frequency`/`histogram`, and `covariance`/`correlation`.
   It is pure Oskel over the portable primitive surface, so the VM,
   `oskel build` and WebAssembly produce the same numbers.
+- **Randomness and sampling (`std.rand`)**: `uniform`, `chance`, `pick`/`pickOr`,
+  `shuffle`, `sample` (without replacement), `sampleWithReplacement`, weighted
+  choice and the `normal`/`exponential` distributions, all drawn from the
+  `random()`/`seed()` generator so a seeded program is reproducible on the VM,
+  under `oskel build` and on WebAssembly.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
