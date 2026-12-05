@@ -31,6 +31,9 @@
 //   - `join("a", "/b")` is `"a/b"`, not `"/b"`: a separator between parts
 //     collapses instead of discarding the parts before it. Building a path
 //     from pieces never silently drops one.
+//   - On Windows a drive path (`C:/a`) is absolute and `C:` is its root, so
+//     `isAbsolute`, `dirname` and `normalize` agree with the file builtins
+//     there. A bare `C:` is drive-relative and has no root.
 // `normalize` and `relative` match `posixpath.normpath`/`relpath` exactly.
 
 const _SEP = "/";
@@ -65,11 +68,42 @@ fn _collapseSlashes(p: string): string {
   return out;
 }
 
+// Windows is the one target where a drive letter makes a path absolute.
+// `platform()` is the host in the VM and the build target under AOT, which is
+// the same machine for a native image built for the host.
+fn _isWindows(): bool {
+  return platform() == "windows";
+}
+
+// The absolute prefix of `p`: `/` for a POSIX path and `C:/` for a Windows
+// drive path. A bare `C:` names the current directory of that drive, so it has
+// no root. The argument is usually already in slash form; folding it again is
+// idempotent.
+fn _root(p: string): string {
+  let text = _toSlashes(p);
+  if (len(text) == 0) {
+    return "";
+  }
+  if (text[0] == _SEP) {
+    return _SEP;
+  }
+  if (!_isWindows() || len(text) < 3 || text[1] != ":" || text[2] != _SEP) {
+    return "";
+  }
+  let drive = text[0];
+  if ((drive >= "a" && drive <= "z") || (drive >= "A" && drive <= "Z")) {
+    return text[0:3];
+  }
+  return "";
+}
+
 // The number of trailing separators to keep: every one is dropped except the
-// single separator that names the root. `end` is the exclusive index into `p`.
+// one that names the root. `end` is the exclusive index into `p`.
 fn _trimmedEnd(p: string): int {
+  let root = _root(p);
+  let floor = len(root) > 1 ? len(root) : 1;
   var end = len(p);
-  while (end > 1 && p[end - 1] == _SEP) {
+  while (end > floor && p[end - 1] == _SEP) {
     end = end - 1;
   }
   return end;
@@ -118,8 +152,8 @@ fn basename(p: string): string {
     return "";
   }
   let s = text[0:_trimmedEnd(text)];
-  if (s == _SEP) {
-    return _SEP;
+  if (s == _root(s)) {
+    return s;
   }
   var i = len(s) - 1;
   while (i >= 0 && s[i] != _SEP) {
@@ -142,6 +176,10 @@ fn dirname(p: string): string {
     return ".";
   }
   let s = text[0:_trimmedEnd(text)];
+  let root = _root(s);
+  if (s == root) {
+    return root;
+  }
   var i = len(s) - 1;
   while (i >= 0 && s[i] != _SEP) {
     i = i - 1;
@@ -157,6 +195,10 @@ fn dirname(p: string): string {
   let head = s[0:end];
   if (head == "") {
     return _SEP;
+  }
+  // `dirname("C:/a")` is `C:/`, not `C:`: the drive root keeps its separator.
+  if (len(head) == 2 && head[1] == ":" && _root(head + _SEP) != "") {
+    return head + _SEP;
   }
   return head;
 }
@@ -275,15 +317,16 @@ fn split(p: string): array {
 
 // --- predicates ------------------------------------------------------------
 
-// True when the path starts with a separator.
+// True when the path starts with a separator, or with a drive letter and a
+// separator on Windows.
 //
 //   isAbsolute("/a") -> true
+//   isAbsolute("C:/a") -> true on Windows, false elsewhere
 //   isAbsolute("a")  -> false
 //   isAbsolute("")   -> false
 @MustUse
 fn isAbsolute(p: string): bool {
-  let text = _toSlashes(p);
-  return len(text) > 0 && text[0] == _SEP;
+  return _root(p) != "";
 }
 
 // True when the path does not start with a separator.
@@ -305,7 +348,8 @@ fn isRelative(p: string): bool {
 //   normalize("/..")         -> "/"
 @MustUse
 fn normalize(p: string): string {
-  let absolute = isAbsolute(p);
+  let root = _root(p);
+  let absolute = root != "";
   let parts = split(p);
   var stack = [];
   var i = absolute ? 1 : 0;
@@ -326,9 +370,9 @@ fn normalize(p: string): string {
   let body = _joinComponents(stack);
   if (absolute) {
     if (body == "") {
-      return _SEP;
+      return root;
     }
-    return _SEP + body;
+    return root + body;
   }
   if (body == "") {
     return ".";
@@ -369,6 +413,9 @@ fn relative(from: string, to: string): string {
   }
   let startAbsolute = isAbsolute(start);
   if (startAbsolute != isAbsolute(target)) {
+    return target;
+  }
+  if (startAbsolute && _root(start) != _root(target)) {
     return target;
   }
   let fromParts = split(start);

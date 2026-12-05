@@ -1,0 +1,706 @@
+// The commands. Each one answers an exit code and prints what the C++
+// implementation prints, so the two `oskelp` binaries are interchangeable.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+import std.semver as semver;
+import std.toml;
+
+import oskelp.files as files;
+import oskelp.lockfile as lockfile;
+import oskelp.manifest as manifest;
+import oskelp.metadata as metadata;
+import oskelp.registry as registry;
+import oskelp.resolve as resolve;
+import oskelp.project as project;
+
+const kFailure = 1;
+const kUsage = 64;
+const kIoError = 66;
+const kTestsFailed = 101;
+
+fn report(message: string): void {
+  eprint("oskelp: error: ${message}");
+}
+
+fn _manifestTemplate(name: string): string {
+  return "[package]\nname = \"${name}\"\nversion = \"0.1.0\"\nentry = \"src/${name}/main.oskl\"\n\n[dependencies]\n";
+}
+
+fn _mainTemplate(name: string): string {
+  return "// Entry point for the `${name}` package.\n"
+    + "// Run it with `oskelp run`; build a native binary with `oskelp build`.\n\n"
+    + "import { message } from ${name}.greeting;\n\n"
+    + "print(message(\"world\"));\n";
+}
+
+fn _greetingTemplate(): string {
+  return "// A module of the package. It is imported as `<package>.greeting`.\n\n"
+    + "fn message(name: string): string {\n"
+    + "  return \"Hello, \${name}!\";\n"
+    + "}\n";
+}
+
+fn _testTemplate(name: string): string {
+  return "// Run with `oskelp test`. Every `@Test` function is one test.\n\n"
+    + "import { message } from ${name}.greeting;\n\n"
+    + "@Test\n"
+    + "fn greets(): void {\n"
+    + "  let text = message(\"test\");\n"
+    + "  if (text != \"Hello, test!\") {\n"
+    + "    panic(\"expected 'Hello, test!', got '\${text}'\");\n"
+    + "  }\n"
+    + "}\n";
+}
+
+fn _writeIfMissing(target: string, text: string): void {
+  if (!fs.exists(target)) {
+    fs.writeText(target, text);
+  }
+}
+
+fn _writeSkeleton(directory: string, name: string): void {
+  files.makeDirs(path.join(directory, "src/${name}"));
+  files.makeDirs(path.join(directory, "tests"));
+  _writeIfMissing(path.join(directory, "oskel.toml"), _manifestTemplate(name));
+  _writeIfMissing(path.join(directory, ".gitignore"), "/target\n/.oskel\n");
+  _writeIfMissing(path.join(directory, "src/${name}/main.oskl"), _mainTemplate(name));
+  _writeIfMissing(path.join(directory, "src/${name}/greeting.oskl"), _greetingTemplate());
+  _writeIfMissing(path.join(directory, "tests/smoke.oskl"), _testTemplate(name));
+}
+
+fn commandNew(target: string, name: string, vcs: string): int {
+  let directory = manifest.absolute(target);
+  if (dirs.exists(directory) && len(dirs.listDir(directory)) > 0) {
+    report("'${target}' already exists and is not empty");
+    return kFailure;
+  }
+  let packageName = name == "" ? path.basename(directory) : name;
+  _writeSkeleton(directory, packageName);
+  if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
+    eprint("oskelp: warning: git init failed; the project was created without a repository");
+  }
+  print("created ${target} (package ${packageName})");
+  return 0;
+}
+
+fn commandInit(target: string, name: string, vcs: string): int {
+  let directory = manifest.absolute(target == "" ? "." : target);
+  let packageName = name == "" ? path.basename(directory) : name;
+  _writeSkeleton(directory, packageName);
+  if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
+    eprint("oskelp: warning: git init failed; the project was created without a repository");
+  }
+  print("initialized ${directory} (package ${packageName})");
+  return 0;
+}
+
+fn _latestVersion(name: string): string {
+  let registry = process.env("OSKEL_REGISTRY");
+  if (registry == "") {
+    return "";
+  }
+  let directory = path.join(manifest.absolute(registry), name);
+  var best = "";
+  if (dirs.isDir(directory)) {
+    for entry in dirs.listDir(directory) {
+      if (semver.isValid(entry) && !entry.contains("-") && (best == "" || semver.compare(entry, best) > 0)) {
+        best = entry;
+      }
+    }
+  }
+  return best;
+}
+
+fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  let existed = package.deps.has(name);
+  var value = nil;
+  var shown = "";
+  if (pathOption != "") {
+    value = {path: pathOption};
+    shown = "path " + pathOption;
+  } else {
+    let requirement = version == "" ? "^" + _latestVersion(name) : version;
+    if (requirement == "^") {
+      report("no published version of '${name}' found; set $OSKEL_REGISTRY or pass --version");
+      return kFailure;
+    }
+    value = requirement;
+    shown = requirement;
+  }
+  fs.writeText(package.path, toml.setValue(fs.readText(package.path), ["dependencies", name], value));
+  let prepared = project.prepare(package.path, false);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  print("${existed ? "updated" : "added"} '${name}' (${shown})");
+  return 0;
+}
+
+fn commandRemove(name: string, manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  let edited = toml.removeKey(fs.readText(package.path), ["dependencies", name]);
+  if (!edited.ok) {
+    report(edited.error);
+    return kFailure;
+  }
+  fs.writeText(package.path, edited.text);
+  let prepared = project.prepare(package.path, false);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  print("removed '${name}'");
+  return 0;
+}
+
+fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let tool = project.compiler();
+  if (!tool.ok) {
+    report(tool.error);
+    return kFailure;
+  }
+  let binary = project.targetBinary(package.dir, package.name, target);
+  files.makeDirs(path.dirname(binary));
+  var arguments = tool.prefix.slice();
+  arguments.push(package.entry);
+  arguments.push("-o");
+  arguments.push(binary);
+  if (target != "") {
+    arguments.push("--target");
+    arguments.push(target);
+  }
+  if (mode != "") {
+    arguments.push("--mode");
+    arguments.push(mode);
+  }
+  let code = project.run(tool.program, arguments, project.environment(package, prepared.depsDir), package.dir);
+  if (code != 0) {
+    report("the compiler exited with status ${code}");
+    return code;
+  }
+  print("built target/${path.basename(binary)}");
+  return 0;
+}
+
+fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let environment = project.environment(package, prepared.depsDir);
+  if (nativeMode) {
+    let built = commandBuild(manifestPath, target, mode, locked);
+    if (built != 0) {
+      return built;
+    }
+    let binary = project.targetBinary(package.dir, package.name, target);
+    return project.run(binary, extra, environment, package.dir);
+  }
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  var arguments = [package.entry];
+  for argument in extra {
+    arguments.push(argument);
+  }
+  return project.run(engine, arguments, environment, package.dir);
+}
+
+fn commandCheck(manifestPath: string, locked: bool): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    report("cannot find 'oskel'; set $OSKEL");
+    return kFailure;
+  }
+  let code = project.run(engine, ["-c", package.entry], project.environment(package, prepared.depsDir), package.dir);
+  if (code != 0) {
+    return code;
+  }
+  print("checked ${package.entry}");
+  return 0;
+}
+
+fn _binaryName(file: string): string {
+  return path.basename(file).replace(".", "_");
+}
+
+fn _readNames(listing: string): array {
+  var names = [];
+  if (!fs.exists(listing)) {
+    return names;
+  }
+  for line in fs.readText(listing).split("\n") {
+    if (len(line) > 0) {
+      names.push(line.trim());
+    }
+  }
+  return names;
+}
+
+fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool): int {
+  let prepared = project.prepare(manifestPath, locked);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let package = prepared.project;
+  let environment = project.environment(package, prepared.depsDir);
+  let sources = files.sourceFiles(path.join(package.dir, "tests"));
+  if (len(sources) == 0) {
+    print("no tests found under tests");
+    return 0;
+  }
+  let engine = project.findTool("oskel");
+  var lister = project.findTool("oskelc");
+  if (lister == "") {
+    lister = engine;
+  }
+  if (lister == "") {
+    report("cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL");
+    return kFailure;
+  }
+  let binaryDir = path.join(package.dir, "target/tests");
+  files.makeDirs(binaryDir);
+  var passed = 0;
+  var failed = 0;
+  var filtered = 0;
+  for file in sources {
+    let display = path.relative(package.dir, file);
+    let base = _binaryName(file);
+    let listing = path.join(binaryDir, base + ".tests");
+    let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
+    if (discovery != 0) {
+      print("test ${display} ... FAILED (discovery exit ${discovery})");
+      failed = failed + 1;
+      continue;
+    }
+    let names = _readNames(listing);
+    let fileMatches = filter == "" || display.contains(filter);
+    if (len(names) == 0) {
+      if (!fileMatches) {
+        filtered = filtered + 1;
+        continue;
+      }
+      write("test ${display} ... ");
+      let code = _runOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+      if (code == 0) {
+        print("ok");
+        passed = passed + 1;
+      } else {
+        print("FAILED (exit ${code})");
+        failed = failed + 1;
+      }
+      continue;
+    }
+    for name in names {
+      if (!fileMatches && !name.contains(filter)) {
+        filtered = filtered + 1;
+        continue;
+      }
+      write("test ${display}::${name} ... ");
+      let runner = path.join(binaryDir, base + "." + name + ".oskl");
+      var source = fs.readText(file);
+      if (len(source) > 0 && source[len(source) - 1] != "\n") {
+        source = source + "\n";
+      }
+      fs.writeText(runner, source + name + "();\n");
+      let code = _runOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+      dirs.remove(runner);
+      if (code == 0) {
+        print("ok");
+        passed = passed + 1;
+      } else {
+        print("FAILED (exit ${code})");
+        failed = failed + 1;
+      }
+    }
+  }
+  print("");
+  let verdict = failed == 0 ? "ok" : "FAILED";
+  var summary = "test result: ${verdict}. ${passed} passed; ${failed} failed";
+  if (filtered > 0) {
+    summary = summary + "; ${filtered} filtered out";
+  }
+  print(summary);
+  return failed == 0 ? 0 : kTestsFailed;
+}
+
+fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
+  if (!nativeMode) {
+    return project.run(engine, [source], environment, cwd);
+  }
+  let tool = project.compiler();
+  if (!tool.ok) {
+    report(tool.error);
+    return kFailure;
+  }
+  var arguments = tool.prefix.slice();
+  arguments.push(source);
+  arguments.push("-o");
+  arguments.push(binary);
+  if (target != "") {
+    arguments.push("--target");
+    arguments.push(target);
+  }
+  if (mode != "") {
+    arguments.push("--mode");
+    arguments.push(mode);
+  }
+  let code = project.run(tool.program, arguments, environment, cwd);
+  if (code != 0) {
+    return code;
+  }
+  return project.run(binary, [], environment, cwd);
+}
+
+fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: bool, visiting: array): void {
+  if (root) {
+    print("${package.name} v${package.version}");
+  } else {
+    print(prefix + (last ? "`-- " : "|-- ") + "${package.name} v${package.version}");
+  }
+  let childPrefix = root ? "" : prefix + (last ? "    " : "|   ");
+  let names = manifest.dependencyNames(package);
+  var index = 0;
+  for name in names {
+    index = index + 1;
+    let isLast = index == len(names);
+    if (visiting.contains(name)) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (cycle)");
+      continue;
+    }
+    if (!resolution.packages.has(name)) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (missing)");
+      continue;
+    }
+    let child = resolution.packages[name];
+    let loaded = manifest.load(child.path);
+    if (!loaded.ok) {
+      print(childPrefix + (isLast ? "`-- " : "|-- ") + "${name} (missing)");
+      continue;
+    }
+    visiting.push(name);
+    _printNode(loaded.value, resolution, childPrefix, isLast, false, visiting);
+    visiting.removeAt(len(visiting) - 1);
+  }
+}
+
+fn commandTree(manifestPath: string): int {
+  let prepared = project.prepare(manifestPath, false);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  var visiting = [prepared.project.name];
+  _printNode(prepared.project, prepared.resolution, "", true, true, visiting);
+  return 0;
+}
+
+fn commandClean(manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  files.removeTree(path.join(loaded.value.dir, "target"));
+  files.removeTree(path.join(loaded.value.dir, ".oskel"));
+  print("removed target/ and .oskel/");
+  return 0;
+}
+
+fn commandPublish(manifestPath: string, packageName: string, registryPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  if (packageName != "" && packageName != loaded.value.name) {
+    report("the workspace has no member named '${packageName}'");
+    return kFailure;
+  }
+  let published = registry.publish(loaded.value, registryPath);
+  if (!published.ok) {
+    report(published.error);
+    return published.exit;
+  }
+  print("published ${loaded.value.name} ${loaded.value.version} to ${published.target}");
+  return 0;
+}
+
+fn commandYank(name: string, version: string, registryPath: string, undo: bool): int {
+  let result = registry.yank(name, version, registryPath, undo);
+  if (!result.ok) {
+    report(result.error);
+    return result.exit;
+  }
+  print(result.message);
+  return 0;
+}
+
+fn commandUpdate(manifestPath: string, name: string, precise: string): int {
+  if (name != "" && !registry.isIdentifier(name)) {
+    report("'${name}' is not a valid dependency name");
+    return kUsage;
+  }
+  if (name == "" && precise != "") {
+    report("--precise needs a package name");
+    return kUsage;
+  }
+  if (precise != "" && !semver.isValid(precise)) {
+    report("version '${precise}' is not a semantic version");
+    return kUsage;
+  }
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  let previous = lockfile.read(path.join(package.dir, "oskel.lock"));
+  if (!previous.ok) {
+    report(previous.error);
+    return kIoError;
+  }
+  var pins = previous.value.clone();
+  var declared = false;
+  var pathDependency = false;
+  if (package.deps.has(name)) {
+    declared = true;
+    pathDependency = package.deps[name].kind != "registry";
+  }
+  var forced = {};
+  if (name != "") {
+    if (!declared && !pins.has(name)) {
+      report("package '${name}' is not in the dependency graph");
+      return kFailure;
+    }
+    if (precise != "") {
+      var registryDependency = declared ? !pathDependency : false;
+      if (!declared) {
+        registryDependency = pins.has(name) && pins[name].source.startsWith("registry+");
+      }
+      if (!registryDependency) {
+        report("package '${name}' is a path dependency; --precise only applies to a registry dependency");
+        return kFailure;
+      }
+      forced[name] = precise;
+    } else {
+      pins.delete(name);
+    }
+  } else {
+    pins = {};
+  }
+  let resolution = resolve.resolveGraph(package, pins, forced);
+  if (!resolution.ok) {
+    report(resolution.error);
+    return kFailure;
+  }
+  if (precise != "") {
+    let selected = resolution.value.packages.has(name) ? resolution.value.packages[name] : nil;
+    if (selected == nil || selected.version != precise || !selected.source.startsWith("registry+")) {
+      report("package '${name}' did not resolve to registry version '${precise}'");
+      return kFailure;
+    }
+  }
+  fs.writeText(path.join(package.dir, "oskel.lock"), lockfile.render(resolution.value));
+  let materialized = project.materialize(package, resolution.value);
+  if (!materialized.ok) {
+    report(materialized.error);
+    return kIoError;
+  }
+
+  let before = previous.value;
+  let after = lockfile.packagesOf(resolution.value);
+  var changed = false;
+  for packageName in after.keys().sorted() {
+    if (!before.has(packageName)) {
+      print("added ${packageName} ${after[packageName].version}");
+      changed = true;
+    } else if (before[packageName].version != after[packageName].version
+               || before[packageName].source != after[packageName].source) {
+      print("updated ${packageName} ${before[packageName].version} -> ${after[packageName].version}");
+      changed = true;
+    }
+  }
+  for packageName in before.keys().sorted() {
+    if (!after.has(packageName)) {
+      print("removed ${packageName}");
+      changed = true;
+    }
+  }
+  if (!changed) {
+    print("everything is up to date");
+  }
+  return 0;
+}
+
+fn commandOutdated(manifestPath: string): int {
+  let loaded = manifest.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  let package = loaded.value;
+  let previous = lockfile.read(path.join(package.dir, "oskel.lock"));
+  if (!previous.ok) {
+    report(previous.error);
+    return kIoError;
+  }
+  let resolution = resolve.resolveGraph(package, previous.value, {});
+  if (!resolution.ok) {
+    report(resolution.error);
+    return kFailure;
+  }
+  var any = false;
+  for name in resolution.value.order {
+    let resolved = resolution.value.packages[name];
+    if (!resolved.source.startsWith("registry+")) {
+      continue;
+    }
+    let currentYanked = registry.isYanked(name, resolved.version, registry.root());
+    let latest = registry.latest(name, resolved.version.contains("-"));
+    if (!latest.ok && !currentYanked) {
+      report(latest.error);
+      return kFailure;
+    }
+    let direct = package.deps.has(name) && package.deps[name].kind == "registry";
+    let requirement = direct ? package.deps[name].req : "";
+    if (currentYanked) {
+      any = true;
+      var line = "${name} ${resolved.version} (yanked";
+      if (latest.ok && semver.compare(latest.value, resolved.version) > 0) {
+        line = line + "; latest ${latest.value}";
+        if (direct) {
+          line = line + " needs a new requirement";
+        }
+      }
+      print(line + ")");
+      continue;
+    }
+    if (semver.compare(latest.value, resolved.version) <= 0) {
+      continue;
+    }
+    var target = latest.value;
+    var note = "";
+    if (direct) {
+      let compatible = registry.select(name, requirement, "", "");
+      if (!compatible.ok) {
+        report(compatible.error);
+        return kFailure;
+      }
+      target = compatible.value;
+      if (semver.compare(target, latest.value) < 0) {
+        note = "; latest ${latest.value} needs a new requirement";
+      }
+    }
+    if (semver.compare(target, resolved.version) > 0) {
+      any = true;
+      var line = "${name} ${resolved.version} -> ${target}";
+      if (direct) {
+        line = line + " (${requirement})";
+      }
+      print(line + note);
+    } else {
+      any = true;
+      var line = "${name} ${resolved.version} (latest ${latest.value}";
+      if (direct) {
+        line = line + " needs a new requirement, current ${requirement}";
+      }
+      print(line + ")");
+    }
+  }
+  if (!any) {
+    print("All registry dependencies are up to date.");
+  }
+  return 0;
+}
+
+fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDeps: bool, formatVersion: int): int {
+  var root = nil;
+  var graph = {packages: {}, order: []};
+  if (noDeps) {
+    let loaded = manifest.load(manifestPath);
+    if (!loaded.ok) {
+      report(loaded.error);
+      return kIoError;
+    }
+    root = loaded.value;
+  } else {
+    let prepared = project.prepare(manifestPath, locked);
+    if (!prepared.ok) {
+      report(prepared.error);
+      return prepared.exit;
+    }
+    root = prepared.project;
+    graph = prepared.resolution;
+  }
+  if (packageName != "" && packageName != root.name) {
+    report("the workspace has no member named '${packageName}'");
+    return kFailure;
+  }
+  var packages = [{
+    name: root.name,
+    version: root.version,
+    path: root.path,
+    source: "",
+    dir: root.dir,
+    entry: root.entry,
+    deps: root.deps
+  }];
+  if (!noDeps) {
+    for name in graph.order {
+      let resolved = graph.packages[name];
+      if (resolved.source == "") {
+        continue;
+      }
+      let loaded = manifest.load(resolved.path);
+      if (!loaded.ok) {
+        report(loaded.error);
+        return kIoError;
+      }
+      packages.push({
+        name: loaded.value.name,
+        version: loaded.value.version,
+        path: loaded.value.path,
+        source: resolved.source,
+        dir: loaded.value.dir,
+        entry: loaded.value.entry,
+        deps: loaded.value.deps
+      });
+    }
+  }
+  packages = packages.sorted((a: any, b: any) => a.name < b.name);
+  write(metadata.document(root, packages, graph, formatVersion, noDeps));
+  return 0;
+}

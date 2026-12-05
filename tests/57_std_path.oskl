@@ -134,6 +134,31 @@ assert(isRelative("./a"));
 assert(!isAbsolute("a/b") && isRelative("a/b"));
 assert(isAbsolute("/a/b") && !isRelative("/a/b"));
 
+// A drive path is absolute only where a drive letter means something: on
+// Windows `C:/a` is absolute and `C:` is its root; elsewhere `C:` is an
+// ordinary relative name that happens to contain a colon.
+if (platform() == "windows") {
+  assert(isAbsolute("C:/a"));
+  assert(isAbsolute("C:\\a"));
+  assert(!isAbsolute("C:"));
+  assert(!isAbsolute("C:a"));
+  assertEq(basename("C:/"), "C:/");
+  assertEq(basename("C:/a/"), "a");
+  assertEq(dirname("C:/a"), "C:/");
+  assertEq(dirname("C:/"), "C:/");
+  assertEq(dirname("C:/a/b"), "C:/a");
+  assertEq(normalize("C:/a/../.."), "C:/");
+  assertEq(normalize("C:/./a//b/"), "C:/a/b");
+  assertEq(relative("C:/a", "C:/a/b"), "b");
+  assertEq(relative("C:/a", "D:/b"), "D:/b");
+} else {
+  assert(!isAbsolute("C:/a"));
+  assert(!isAbsolute("C:"));
+  assertEq(dirname("C:/a"), "C:");
+  assertEq(dirname("C:/"), ".");
+  assertEq(normalize("C:/a/../.."), ".");
+}
+
 // --- normalize --------------------------------------------------------------
 
 assertEq(normalize("/a/./b/../c"), "/a/c");

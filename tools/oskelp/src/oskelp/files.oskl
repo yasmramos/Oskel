@@ -1,0 +1,58 @@
+// File-system helpers the tool needs and `std.fs` does not provide: recursive
+// removal, `mkdir -p` and a recursive copy.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+
+// Removes a file or a directory tree. A missing target is not an error.
+fn removeTree(target: string): void {
+  if (!dirs.exists(target)) {
+    return;
+  }
+  for entry in dirs.walk(target).reversed() {
+    if (dirs.isDir(entry)) {
+      dirs.removeDir(entry);
+    } else {
+      dirs.remove(entry);
+    }
+  }
+  dirs.removeDir(target);
+}
+
+// Creates `target` and every missing parent.
+fn makeDirs(target: string): void {
+  if (target == "" || dirs.exists(target)) {
+    return;
+  }
+  makeDirs(path.dirname(target));
+  dirs.makeDir(target);
+}
+
+// Copies `from` into `to`, creating `to` when needed.
+fn copyTree(from: string, to: string): void {
+  makeDirs(to);
+  for entry in dirs.walk(from) {
+    let target = path.join(to, path.relative(from, entry));
+    if (dirs.isDir(entry)) {
+      makeDirs(target);
+    } else {
+      fs.copyFile(entry, target);
+    }
+  }
+}
+
+// Every `.oskl` file below `directory`, sorted. A missing directory is empty.
+fn sourceFiles(directory: string): array {
+  var files = [];
+  if (!dirs.isDir(directory)) {
+    return files;
+  }
+  for entry in dirs.walk(directory) {
+    if (!dirs.isDir(entry) && path.extension(entry) == ".oskl") {
+      files.push(entry);
+    }
+  }
+  files.sort();
+  return files;
+}

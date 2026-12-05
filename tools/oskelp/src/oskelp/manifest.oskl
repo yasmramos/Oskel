@@ -1,0 +1,137 @@
+// The `oskel.toml` manifest: loading, validation and the dependency table.
+//
+// A loaded manifest is a map with `name`, `version` and `entry` (the validated
+// `[package]` table), `dir` and `path` (absolute) and `deps`, a name ->
+// dependency record map. `load` answers `{ok, error, value}` rather than
+// raising, so the caller owns the exit code and the `oskelp: error:` line.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+import std.semver as semver;
+import std.toml;
+
+// A dependency record: `kind` is "path" or "registry"; `path` is the path as
+// written in the manifest, `req` the version requirement as written, and `raw`
+// is whichever of the two the lockfile spells in its `source` field.
+fn absolute(target: string): string {
+  if (path.isAbsolute(target)) {
+    return path.normalize(target);
+  }
+  return path.normalize(path.join(dirs.currentDir(), target));
+}
+
+fn _field(table: map, key: string, where: string): map {
+  let value = table[key];
+  if (type(value) != "string" || len(value) == 0) {
+    return {ok: false, error: "${where} needs a non-empty string '${key}'"};
+  }
+  return {ok: true, error: "", value: value};
+}
+
+fn _dependency(name: string, value: any): map {
+  if (type(value) == "string") {
+    if (len(value) == 0) {
+      return {ok: false, error: "dependency '${name}' has an empty version requirement"};
+    }
+    return {ok: true, error: "", value: {kind: "registry", req: value, path: "", raw: value}};
+  }
+  if (type(value) == "map") {
+    let target = value["path"];
+    if (type(target) == "string" && len(target) > 0) {
+      return {ok: true, error: "", value: {kind: "path", req: "", path: target, raw: target}};
+    }
+    let requirement = value["version"];
+    if (type(requirement) == "string" && len(requirement) > 0) {
+      return {ok: true, error: "", value: {kind: "registry", req: requirement, path: "", raw: requirement}};
+    }
+  }
+  return {ok: false, error: "dependency '${name}' needs a 'path' or a 'version' requirement"};
+}
+
+// Walks up from `directory` to the file system root looking for `oskel.toml`.
+fn findUpward(directory: string): string {
+  var current = directory;
+  while (true) {
+    let candidate = path.join(current, "oskel.toml");
+    if (fs.exists(candidate)) {
+      return candidate;
+    }
+    let parent = path.dirname(current);
+    if (parent == current || parent == "") {
+      return "";
+    }
+    current = parent;
+  }
+}
+
+// Loads `manifestPath`. A directory is accepted: `oskel.toml` is searched for
+// there and in every parent, so a command works from a subdirectory.
+fn load(manifestPath: string): map {
+  var file = absolute(manifestPath);
+  if (dirs.isDir(file)) {
+    let directory = file;
+    file = findUpward(directory);
+    if (file == "") {
+      return {ok: false, error: "could not find 'oskel.toml' in '${directory}/' or any parent directory"};
+    }
+  }
+  if (!fs.exists(file)) {
+    return {ok: false, error: "could not find '${path.basename(file)}' at '${file}'"};
+  }
+  let parsed = toml.tryParse(fs.readText(file));
+  if (!parsed.ok) {
+    return {ok: false, error: "${file}: ${parsed.error}"};
+  }
+  let document = parsed.value;
+  let table = document["package"];
+  if (type(table) != "map") {
+    return {ok: false, error: "${file} needs a [package] table"};
+  }
+  let name = _field(table, "name", "[package]");
+  if (!name.ok) {
+    return name;
+  }
+  let version = _field(table, "version", "[package]");
+  if (!version.ok) {
+    return version;
+  }
+  let entry = _field(table, "entry", "[package]");
+  if (!entry.ok) {
+    return entry;
+  }
+  if (!semver.isValid(version.value)) {
+    return {ok: false, error: "[package] 'version' is not a semantic version: '${version.value}'"};
+  }
+
+  var deps = {};
+  let declared = document["dependencies"];
+  if (type(declared) == "map") {
+    for dependency in declared.keys() {
+      let parsedDependency = _dependency(dependency, declared[dependency]);
+      if (!parsedDependency.ok) {
+        return parsedDependency;
+      }
+      deps[dependency] = parsedDependency.value;
+    }
+  }
+
+  return {
+    ok: true,
+    error: "",
+    value: {
+      name: name.value,
+      version: version.value,
+      entry: entry.value,
+      dir: path.dirname(file),
+      path: file,
+      deps: deps
+    }
+  };
+}
+
+// The dependency names in sorted order, which is the order `tree`, the
+// lockfile and `metadata` print.
+fn dependencyNames(manifest: map): array {
+  return manifest.deps.keys().sorted();
+}

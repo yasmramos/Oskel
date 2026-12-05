@@ -973,6 +973,16 @@ a section is a closed item.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
+17. **[P1]** `oskelp` has an Oskel implementation at `tools/oskelp` that
+    covers the whole CLI except two areas: `bench`, and `[workspace]` with the
+    `--package` member selection it needs (`--package` is accepted and validated
+    against the single root member today). It is built with
+    `oskel build --mode hosted` and pinned against the C++ binary by
+    `oskelp.oskl_parity`. Porting `bench` needs the iteration timing
+    (`clock()`), and `[workspace]` needs a member table in the loader, a shared
+    resolution rooted at the workspace directory, and `--package` on every
+    command.
+
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
     config file. The `builtin-shadow` rule and the tool itself landed.

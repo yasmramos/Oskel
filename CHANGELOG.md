@@ -66,6 +66,17 @@ may change between minor versions.
 
 ### Fixed
 
+- **`std.path` treats a Windows drive path as absolute.** `isAbsolute("C:/a")`
+  was false everywhere because only a leading separator counted, so a Windows
+  program that re-resolved an already absolute path joined it onto the current
+  directory and produced `C:/x/C:/x/y`. `isAbsolute`, `dirname` (`dirname("C:/a")`
+  is `C:/`, and `C:/` is its own parent), `normalize` (which keeps the drive
+  prefix) and `basename` now share one notion of a root, and `relative` reports
+  no relative path between two drives. The rule is Windows-only: elsewhere `C:`
+  stays an ordinary relative name, so the same source keeps the same results on
+  every platform. `tests/57_std_path.oskl` and `tests/native_build_path.oskl`
+  cover both sides of the branch.
+
 - **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
   that cannot resolve `github.com` for a moment does not fail the release job.

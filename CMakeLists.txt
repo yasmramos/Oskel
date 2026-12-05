@@ -987,6 +987,22 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
+  # The Oskel implementation of `oskelp` (tools/oskelp) must be interchangeable
+  # with the C++ one: the same workflow, the same lines and the same files. It
+  # is built with the AOT backend, so this is also the guard that the project
+  # manager is VM/AOT-consistent -- and it runs its own suite through the binary
+  # it built.
+  add_test(NAME oskelp.oskl_parity
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskelp.oskl_parity"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp"
+      "-DAOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-parity"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelp_oskl_parity.cmake")
+
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
   # native trial balance with the VM's when the AOT backend can run here.
