@@ -118,17 +118,18 @@ assertEq(getBool(parse("a = 0\n"), "", "a"), false);
 
 // --- errors -----------------------------------------------------------------
 
-assertEq(tryParse("k\n").error, "std.ini: 1:1: expected '=' after the key");
-assertEq(tryParse("k = a\nk = b\n").error, "std.ini: 2:5: duplicate key 'k'");
+assertEq(tryParse("k\n").error, "std.ini: 1:2: expected '=' after the key");
+assertEq(tryParse("k = a\nk = b\n").error, "std.ini: 2:6: duplicate key 'k'");
 assertEq(tryParse("k = \"abc\n").ok, false);
 assertEq(tryParse("[]\n").ok, false);
 assertEq(tryParse("[a\n").ok, false);
-assertEq(tryParse("k = v extra\n").ok, false);
+// An unquoted value runs to the end of the line, spaces included.
+assertEq(getOr(tryParse("k = v extra\n").value, "", "k", ""), "v extra");
 
 // `parse` raises the same text `tryParse` reports.
 let raised = pcall(() => parse("k\n"));
 assertEq(raised.ok, false);
-assertEq(str(raised.error), "std.ini: 1:1: expected '=' after the key");
+assertEq(str(raised.error), "std.ini: 1:2: expected '=' after the key");
 
 // A typed read names the section and the key, and a missing key is distinct
 // from a value that cannot be converted.
@@ -158,7 +159,10 @@ assertEq(render(parse("a = \"\"\n")), "a = \"\"\n");
 assertEq(render(parse("a = \" pad \"\n")), "a = \" pad \"\n");
 assertEq(render(parse("a = \";x\"\n")), "a = \";x\"\n");
 assertEq(render(parse("a = \"x # y\"\n")), "a = \"x # y\"\n");
-assertEq(render(parse("a = \"say \\\"hi\\\"\"\n")), "a = \"say \"\"hi\"\"\"\n");
+// A quote inside a value is literal, so it stays bare; a value that *leads*
+// with one is quoted, and the quotes it writes are doubled.
+assertEq(render(parse("a = \"say \"\"hi\"\"\"\n")), "a = say \"hi\"\n");
+assertEq(render({s: {q: "\"hi\""}}), "[s]\nq = \"\"\"hi\"\"\"\n");
 assertEq(render(parse("a = \"C:\\path\"\n")), "a = C:\\path\n");
 // A scalar is written with `str`; it reads back as the text it was written as.
 assertEq(render({s: {n: 7, flag: true, ratio: 0.5}}),
@@ -217,11 +221,12 @@ assertEq(crlfEdited.replace("\r\n", "").contains("\r"), false);
 assertEq(parse(crlfEdited).a.y, "2");
 let bomEdited = setValue("\uFEFF" + "a = 1\n", "", "b", 2);
 assert(bomEdited.startsWith("\uFEFF"));
-assertEq(parse(bomEdited).b, "2");
+assertEq(parse(bomEdited)[""].b, "2");
 
 // An edit that would write an unrepresentable key or value is refused.
-let badKeyEdit = pcall(() => setValue("[s]\n", "s", "a b", "x"));
-assertEq(str(badKeyEdit.error), "std.ini: invalid key 'a b'");
+// A space is legal in a key; a separator is not, because it would not read back.
+let badKeyEdit = pcall(() => setValue("[s]\n", "s", "a=b", "x"));
+assertEq(str(badKeyEdit.error), "std.ini: invalid key 'a=b'");
 let newlineEdit = pcall(() => setValue("[s]\n", "s", "k", "a\nb"));
 assertEq(str(newlineEdit.error), "std.ini: a value cannot contain a line break");
 
