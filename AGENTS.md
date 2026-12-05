@@ -379,6 +379,19 @@ what is not true rather than reporting it as a caveat:
   and exit 1 where a runtime error must exit 70. The `$wait` descriptor path is
   the one frame that allocates and then fails; the Windows wait binding now
   makes it succeed, so no fixture reaches that refusal there any more.
+- `std.toml` is the format `oskel.toml` and `oskel.lock` are written in, and
+  the first half of moving `oskelp` out of C++ into the language itself. A document is the
+  language's own model -- a table is a `map`, a table array an array of maps --
+  so the module needs no new type. `parse`/`tryParse` report
+  `std.toml: line:column: reason`, `render` sorts keys and writes scalars before
+  sub-tables, and `setValue`/`removeKey` edit the **text** so comments, blank
+  lines and the file's CRLF survive an edit, which is what `oskelp add` and
+  `oskelp remove` need. Multi-line strings and the date/time types are out of
+  scope on purpose: a manifest uses neither, and a date is kept as the text it
+  was written as. Fixtures: `tests/93_std_toml.oskl` (VM),
+  `tests/native_build_toml.oskl` (the same file built by
+  `oskel.build_binary_toml` and `oskel.build_wasm_toml`, so the module stays on
+  the portable primitive surface).
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`

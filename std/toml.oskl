@@ -1,0 +1,1103 @@
+// Standard library: TOML, the format `oskel.toml` and `oskel.lock` are written
+// in.
+//
+// Imported as `import std.toml;` (qualified: `std.toml.parse`),
+// `import std.toml.*;` (unqualified: `parse`), `import std.toml as toml;` or
+// `import { parse, render } from std.toml;`.
+//
+// A document is the language's own model: a table is a `map`, an array is an
+// `array`, a table array is an array of maps, and a scalar is a `string`,
+// `int`, `double` or `bool`. `render` sorts keys so the output is stable, and
+// `parse(render(d))` gives back the same document.
+//
+// Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
+// dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`
+// escapes, literal strings, decimal/hex/octal/binary integers with `_`
+// separators, floats including `inf` and `nan`, booleans, arrays (multiline,
+// trailing comma, nested), inline tables, comments and CRLF.
+//
+// Not supported: multi-line strings (`"""` and `'''`) and the date/time types,
+// which are kept as the text they were written as. A manifest does not use
+// them, and guessing a type for `1979-05-27` would lose the only thing the
+// program can do with it.
+//
+// A malformed document is a runtime error whose message is
+// `std.toml: line:column: reason`; `tryParse` reports the same text without
+// aborting.
+//
+// `setValue` and `removeKey` edit the *text*, never a re-rendered document, so
+// comments, blank lines and the file's line endings survive an edit. That is
+// what `oskelp add` and `oskelp remove` need: rewriting the manifest would drop
+// every comment the author wrote.
+//
+// The module is plain Oskel over arrays, maps, strings and integer arithmetic,
+// so it behaves identically on the development VM, under `oskel build` and on
+// WebAssembly.
+
+// --- character classes ------------------------------------------------------
+
+@MustUse
+fn _isDigit(c: string): bool {
+  return c >= "0" && c <= "9";
+}
+
+@MustUse
+fn _isHexDigit(c: string): bool {
+  return _isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
+}
+
+@MustUse
+fn _isAlpha(c: string): bool {
+  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
+}
+
+@MustUse
+fn _isBareKeyChar(c: string): bool {
+  return _isAlpha(c) || _isDigit(c) || c == "_" || c == "-";
+}
+
+@MustUse
+fn _isHorizontal(c: string): bool {
+  return c == " " || c == "\t" || c == "\r";
+}
+
+@MustUse
+fn _isValueEnd(c: string): bool {
+  return _isHorizontal(c) || c == "\n" || c == "," || c == "]" || c == "}" || c == "#";
+}
+
+@MustUse
+fn _digitValue(c: string): int {
+  if (_isDigit(c)) {
+    return ord(c) - ord("0");
+  }
+  if (c >= "a" && c <= "f") {
+    return ord(c) - ord("a") + 10;
+  }
+  if (c >= "A" && c <= "F") {
+    return ord(c) - ord("A") + 10;
+  }
+  return -1;
+}
+
+// --- scanner ----------------------------------------------------------------
+
+@MustUse
+fn _atEnd(s: map): bool {
+  return s.pos >= len(s.src);
+}
+
+@MustUse
+fn _peek(s: map): string {
+  if (_atEnd(s)) {
+    return "";
+  }
+  return s.src[s.pos];
+}
+
+fn _advance(s: map): string {
+  let c = s.src[s.pos];
+  s.pos = s.pos + 1;
+  if (c == "\n") {
+    s.line = s.line + 1;
+    s.col = 1;
+  } else {
+    s.col = s.col + 1;
+  }
+  return c;
+}
+
+// Records the first error only: a caller that fails deep in a value must not
+// overwrite the position that actually explains the failure.
+fn _fail(s: map, message: string): bool {
+  if (len(s.error) == 0) {
+    s.error = str(s.line) + ":" + str(s.col) + ": " + message;
+  }
+  return false;
+}
+
+fn _skipHorizontal(s: map): void {
+  while (!_atEnd(s) && _isHorizontal(_peek(s))) {
+    _advance(s);
+  }
+}
+
+fn _skipWhitespaceAndComments(s: map): void {
+  while (!_atEnd(s)) {
+    let c = _peek(s);
+    if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+      _advance(s);
+    } else if (c == "#") {
+      while (!_atEnd(s) && _peek(s) != "\n") {
+        _advance(s);
+      }
+    } else {
+      return;
+    }
+  }
+}
+
+// --- values -----------------------------------------------------------------
+
+fn _parseBasicString(s: map): map {
+  _advance(s);  // opening quote
+  var out = "";
+  while (!_atEnd(s)) {
+    let c = _advance(s);
+    if (c == "\"") {
+      return {ok: true, value: out, error: ""};
+    }
+    if (c == "\n") {
+      _fail(s, "unterminated string");
+      return {ok: false, value: nil, error: s.error};
+    }
+    if (c != "\\") {
+      out = out + c;
+      continue;
+    }
+    if (_atEnd(s)) {
+      _fail(s, "unterminated escape");
+      return {ok: false, value: nil, error: s.error};
+    }
+    let escaped = _advance(s);
+    if (escaped == "\"") {
+      out = out + "\"";
+    } else if (escaped == "\\") {
+      out = out + "\\";
+    } else if (escaped == "b") {
+      out = out + chr(8);
+    } else if (escaped == "t") {
+      out = out + "\t";
+    } else if (escaped == "n") {
+      out = out + "\n";
+    } else if (escaped == "f") {
+      out = out + chr(12);
+    } else if (escaped == "r") {
+      out = out + "\r";
+    } else if (escaped == "u" || escaped == "U") {
+      let count = escaped == "u" ? 4 : 8;
+      var code = 0;
+      var seen = 0;
+      while (seen < count) {
+        if (!_isHexDigit(_peek(s))) {
+          _fail(s, "invalid unicode escape");
+          return {ok: false, value: nil, error: s.error};
+        }
+        code = code * 16 + _digitValue(_advance(s));
+        seen = seen + 1;
+      }
+      out = out + chr(code);
+    } else {
+      _fail(s, "unknown escape '\\" + escaped + "'");
+      return {ok: false, value: nil, error: s.error};
+    }
+  }
+  _fail(s, "unterminated string");
+  return {ok: false, value: nil, error: s.error};
+}
+
+fn _parseLiteralString(s: map): map {
+  _advance(s);  // opening quote
+  var out = "";
+  while (!_atEnd(s)) {
+    let c = _advance(s);
+    if (c == "'") {
+      return {ok: true, value: out, error: ""};
+    }
+    if (c == "\n") {
+      break;
+    }
+    out = out + c;
+  }
+  _fail(s, "unterminated string");
+  return {ok: false, value: nil, error: s.error};
+}
+
+// An integer in any of TOML's four bases. A leading zero is only legal for
+// zero itself, so `007` is rejected rather than read as 7.
+fn _tryInteger(text: string): map {
+  if (len(text) == 0) {
+    return {ok: false, value: nil, error: ""};
+  }
+  var i = 0;
+  var negative = false;
+  if (text[0] == "+" || text[0] == "-") {
+    negative = text[0] == "-";
+    i = 1;
+  }
+  if (i >= len(text)) {
+    return {ok: false, value: nil, error: ""};
+  }
+  var base = 10;
+  if (text[i] == "0" && i + 1 < len(text)) {
+    let marker = text[i + 1];
+    if (marker == "x" || marker == "X") {
+      base = 16;
+      i = i + 2;
+    } else if (marker == "o" || marker == "O") {
+      base = 8;
+      i = i + 2;
+    } else if (marker == "b" || marker == "B") {
+      base = 2;
+      i = i + 2;
+    }
+  }
+  var value = 0;
+  var digits = 0;
+  var leadingZero = false;
+  while (i < len(text)) {
+    let c = text[i];
+    i = i + 1;
+    if (c == "_") {
+      continue;
+    }
+    let digit = _digitValue(c);
+    if (digit < 0 || digit >= base) {
+      return {ok: false, value: nil, error: ""};
+    }
+    if (digits == 0 && digit == 0 && base == 10) {
+      leadingZero = true;
+    }
+    value = value * base + digit;
+    digits = digits + 1;
+  }
+  if (digits == 0 || (leadingZero && digits > 1)) {
+    return {ok: false, value: nil, error: ""};
+  }
+  return {ok: true, value: negative ? -value : value, error: ""};
+}
+
+fn _tryFloat(text: string): map {
+  if (len(text) == 0) {
+    return {ok: false, value: nil, error: ""};
+  }
+  var i = 0;
+  var digits = 0;
+  var dots = 0;
+  var exponents = 0;
+  if (text[0] == "+" || text[0] == "-") {
+    i = 1;
+  }
+  while (i < len(text)) {
+    let c = text[i];
+    i = i + 1;
+    if (_isDigit(c)) {
+      digits = digits + 1;
+    } else if (c == "_") {
+      continue;
+    } else if (c == ".") {
+      dots = dots + 1;
+    } else if (c == "e" || c == "E") {
+      exponents = exponents + 1;
+      if (i < len(text) && (text[i] == "+" || text[i] == "-")) {
+        i = i + 1;
+      }
+    } else {
+      return {ok: false, value: nil, error: ""};
+    }
+  }
+  if (digits == 0 || dots > 1 || exponents > 1 || (dots == 0 && exponents == 0)) {
+    return {ok: false, value: nil, error: ""};
+  }
+  var cleaned = "";
+  for c in text {
+    if (c != "_") {
+      cleaned = cleaned + c;
+    }
+  }
+  return {ok: true, value: double(cleaned), error: ""};
+}
+
+@MustUse
+fn _looksLikeDateTime(text: string): bool {
+  if (len(text) < 8 || !_isDigit(text[0])) {
+    return false;
+  }
+  return text.contains("-") || text.contains(":");
+}
+
+fn _parseBareValue(s: map): map {
+  var text = "";
+  while (!_atEnd(s) && !_isValueEnd(_peek(s))) {
+    text = text + _advance(s);
+  }
+  if (len(text) == 0) {
+    _fail(s, "expected a value");
+    return {ok: false, value: nil, error: s.error};
+  }
+  if (text == "true") {
+    return {ok: true, value: true, error: ""};
+  }
+  if (text == "false") {
+    return {ok: true, value: false, error: ""};
+  }
+  let integer = _tryInteger(text);
+  if (integer.ok) {
+    return integer;
+  }
+  let floating = _tryFloat(text);
+  if (floating.ok) {
+    return floating;
+  }
+  if (_looksLikeDateTime(text)) {
+    return {ok: true, value: text, error: ""};
+  }
+  _fail(s, "unsupported value '" + text + "'");
+  return {ok: false, value: nil, error: s.error};
+}
+
+fn _parseArray(s: map): map {
+  _advance(s);  // '['
+  var out = [];
+  _skipWhitespaceAndComments(s);
+  if (!_atEnd(s) && _peek(s) == "]") {
+    _advance(s);
+    return {ok: true, value: out, error: ""};
+  }
+  while (true) {
+    _skipWhitespaceAndComments(s);
+    let element = _parseValue(s);
+    if (!element.ok) {
+      return element;
+    }
+    out.push(element.value);
+    _skipWhitespaceAndComments(s);
+    if (!_atEnd(s) && _peek(s) == ",") {
+      _advance(s);
+      _skipWhitespaceAndComments(s);
+      if (!_atEnd(s) && _peek(s) == "]") {
+        _advance(s);
+        return {ok: true, value: out, error: ""};
+      }
+      continue;
+    }
+    if (!_atEnd(s) && _peek(s) == "]") {
+      _advance(s);
+      return {ok: true, value: out, error: ""};
+    }
+    _fail(s, "expected ',' or ']' in array");
+    return {ok: false, value: nil, error: s.error};
+  }
+}
+
+fn _parseInlineTable(s: map): map {
+  _advance(s);  // '{'
+  var out = {};
+  _skipWhitespaceAndComments(s);
+  if (!_atEnd(s) && _peek(s) == "}") {
+    _advance(s);
+    return {ok: true, value: out, error: ""};
+  }
+  while (true) {
+    _skipWhitespaceAndComments(s);
+    let key = _parseKey(s);
+    if (len(key) == 0) {
+      return {ok: false, value: nil, error: s.error};
+    }
+    _skipHorizontal(s);
+    if (_atEnd(s) || _peek(s) != "=") {
+      _fail(s, "expected '=' in inline table");
+      return {ok: false, value: nil, error: s.error};
+    }
+    _advance(s);
+    _skipHorizontal(s);
+    let element = _parseValue(s);
+    if (!element.ok) {
+      return element;
+    }
+    if (out.has(key)) {
+      _fail(s, "duplicate key '" + key + "'");
+      return {ok: false, value: nil, error: s.error};
+    }
+    out[key] = element.value;
+    _skipWhitespaceAndComments(s);
+    if (!_atEnd(s) && _peek(s) == ",") {
+      _advance(s);
+      _skipWhitespaceAndComments(s);
+      if (!_atEnd(s) && _peek(s) == "}") {
+        _advance(s);
+        return {ok: true, value: out, error: ""};
+      }
+      continue;
+    }
+    if (!_atEnd(s) && _peek(s) == "}") {
+      _advance(s);
+      return {ok: true, value: out, error: ""};
+    }
+    _fail(s, "expected ',' or '}' in inline table");
+    return {ok: false, value: nil, error: s.error};
+  }
+}
+
+fn _parseValue(s: map): map {
+  if (_atEnd(s)) {
+    _fail(s, "expected a value");
+    return {ok: false, value: nil, error: s.error};
+  }
+  let c = _peek(s);
+  if (c == "\"") {
+    return _parseBasicString(s);
+  }
+  if (c == "'") {
+    return _parseLiteralString(s);
+  }
+  if (c == "[") {
+    return _parseArray(s);
+  }
+  if (c == "{") {
+    return _parseInlineTable(s);
+  }
+  return _parseBareValue(s);
+}
+
+// --- keys and tables --------------------------------------------------------
+
+fn _parseKey(s: map): string {
+  if (_atEnd(s)) {
+    _fail(s, "expected a key");
+    return "";
+  }
+  if (_peek(s) == "\"") {
+    let parsed = _parseBasicString(s);
+    if (!parsed.ok) {
+      return "";
+    }
+    return parsed.value;
+  }
+  if (_peek(s) == "'") {
+    let parsed = _parseLiteralString(s);
+    if (!parsed.ok) {
+      return "";
+    }
+    return parsed.value;
+  }
+  var key = "";
+  while (!_atEnd(s) && _isBareKeyChar(_peek(s))) {
+    key = key + _advance(s);
+  }
+  if (len(key) == 0) {
+    _fail(s, "expected a key");
+  }
+  return key;
+}
+
+fn _parseSection(s: map, root: map): bool {
+  _advance(s);  // '['
+  var isArray = false;
+  if (!_atEnd(s) && _peek(s) == "[") {
+    _advance(s);
+    isArray = true;
+  }
+  _skipHorizontal(s);
+  var parts = [];
+  while (true) {
+    let key = _parseKey(s);
+    if (len(key) == 0) {
+      return false;
+    }
+    parts.push(key);
+    _skipHorizontal(s);
+    if (!_atEnd(s) && _peek(s) == ".") {
+      _advance(s);
+      _skipHorizontal(s);
+      continue;
+    }
+    break;
+  }
+  if (_atEnd(s) || _peek(s) != "]") {
+    return _fail(s, "expected ']' after the section name");
+  }
+  _advance(s);
+  if (isArray) {
+    if (_atEnd(s) || _peek(s) != "]") {
+      return _fail(s, "expected ']]' after the table array name");
+    }
+    _advance(s);
+  }
+
+  var table = root;
+  var i = 0;
+  while (i < len(parts) - 1) {
+    let part = parts[i];
+    if (!table.has(part)) {
+      table[part] = {};
+    } else if (type(table[part]) != "map") {
+      return _fail(s, "'" + part + "' is already defined as a value");
+    }
+    table = table[part];
+    i = i + 1;
+  }
+  let last = parts[len(parts) - 1];
+  if (isArray) {
+    if (!table.has(last)) {
+      table[last] = [];
+    } else if (type(table[last]) != "array") {
+      return _fail(s, "'" + last + "' is already defined as a value");
+    }
+    var entry = {};
+    table[last].push(entry);
+    s.current = entry;
+    return true;
+  }
+  if (!table.has(last)) {
+    table[last] = {};
+  } else if (type(table[last]) != "map") {
+    return _fail(s, "'" + last + "' is already defined as a value");
+  }
+  s.current = table[last];
+  return true;
+}
+
+fn _parseKeyValue(s: map, table: map): bool {
+  let first = _parseKey(s);
+  if (len(first) == 0) {
+    return false;
+  }
+  var parts = [];
+  parts.push(first);
+  _skipHorizontal(s);
+  while (!_atEnd(s) && _peek(s) == ".") {
+    _advance(s);
+    _skipHorizontal(s);
+    let key = _parseKey(s);
+    if (len(key) == 0) {
+      return false;
+    }
+    parts.push(key);
+    _skipHorizontal(s);
+  }
+  if (_atEnd(s) || _peek(s) != "=") {
+    return _fail(s, "expected '=' after the key");
+  }
+  _advance(s);
+  _skipHorizontal(s);
+  let parsed = _parseValue(s);
+  if (!parsed.ok) {
+    return false;
+  }
+
+  var target = table;
+  var i = 0;
+  while (i < len(parts) - 1) {
+    let part = parts[i];
+    if (!target.has(part)) {
+      target[part] = {};
+    } else if (type(target[part]) != "map") {
+      return _fail(s, "'" + part + "' is already defined as a value");
+    }
+    target = target[part];
+    i = i + 1;
+  }
+  let last = parts[len(parts) - 1];
+  if (target.has(last)) {
+    return _fail(s, "duplicate key '" + last + "'");
+  }
+  target[last] = parsed.value;
+  return true;
+}
+
+fn _parseDocument(s: map, root: map): bool {
+  while (true) {
+    _skipWhitespaceAndComments(s);
+    if (_atEnd(s)) {
+      return true;
+    }
+    if (_peek(s) == "[") {
+      if (!_parseSection(s, root)) {
+        return false;
+      }
+    } else if (!_parseKeyValue(s, s.current)) {
+      return false;
+    }
+    _skipHorizontal(s);
+    if (!_atEnd(s) && _peek(s) == "#") {
+      while (!_atEnd(s) && _peek(s) != "\n") {
+        _advance(s);
+      }
+    }
+    if (!_atEnd(s) && _peek(s) != "\n") {
+      return _fail(s, "expected a newline after the value");
+    }
+  }
+}
+
+// --- public parser ----------------------------------------------------------
+
+// Parses `text` without aborting: the result is `{ok, value, error}`, where
+// `error` is `std.toml: line:column: reason` when `ok` is false.
+@MustUse
+fn tryParse(text: string): map {
+  var state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
+  var root = {};
+  state.current = root;
+  if (!_parseDocument(state, root)) {
+    return {ok: false, value: nil, error: "std.toml: " + state.error};
+  }
+  return {ok: true, value: root, error: ""};
+}
+
+// Parses `text`, raising a runtime error when it is malformed.
+@MustUse
+fn parse(text: string): map {
+  let result = tryParse(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// The value at `path` (`["dependencies", "utils", "path"]`), or `nil` when any
+// segment is missing.
+@MustUse
+fn get(document: any, path: array): any {
+  var current = document;
+  for segment in path {
+    if (type(current) != "map" || !current.has(segment)) {
+      return nil;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+// --- rendering --------------------------------------------------------------
+
+@MustUse
+fn _hex4(value: int): string {
+  let digits = "0123456789ABCDEF";
+  return digits[(value >> 12) & 15] + digits[(value >> 8) & 15] +
+    digits[(value >> 4) & 15] + digits[value & 15];
+}
+
+@MustUse
+fn _quote(text: string): string {
+  var out = "\"";
+  for c in text {
+    if (c == "\"") {
+      out = out + "\\\"";
+    } else if (c == "\\") {
+      out = out + "\\\\";
+    } else if (c == chr(8)) {
+      out = out + "\\b";
+    } else if (c == "\t") {
+      out = out + "\\t";
+    } else if (c == "\n") {
+      out = out + "\\n";
+    } else if (c == chr(12)) {
+      out = out + "\\f";
+    } else if (c == "\r") {
+      out = out + "\\r";
+    } else if (ord(c) < 32) {
+      out = out + "\\u" + _hex4(ord(c));
+    } else {
+      out = out + c;
+    }
+  }
+  return out + "\"";
+}
+
+@MustUse
+fn _isBareKey(key: string): bool {
+  if (len(key) == 0) {
+    return false;
+  }
+  for c in key {
+    if (!_isBareKeyChar(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+@MustUse
+fn _renderKey(key: string): string {
+  return _isBareKey(key) ? key : _quote(key);
+}
+
+// A double keeps a fractional part: `str(1.0)` is "1", which would read back as
+// an integer.
+@MustUse
+fn _renderDouble(value: double): string {
+  let text = str(value);
+  if (text == "inf" || text == "+inf") {
+    return "inf";
+  }
+  if (text == "-inf") {
+    return "-inf";
+  }
+  if (text.contains("nan") || text.contains("NaN")) {
+    return "nan";
+  }
+  if (text.contains(".") || text.contains("e") || text.contains("E")) {
+    return text;
+  }
+  return text + ".0";
+}
+
+@MustUse
+fn _renderInlineTable(table: map): string {
+  let keys = _sortedKeys(table);
+  if (len(keys) == 0) {
+    return "{}";
+  }
+  var parts = [];
+  for key in keys {
+    parts.push(_renderKey(key) + " = " + _renderValue(table[key]));
+  }
+  return "{ " + parts.join(", ") + " }";
+}
+
+@MustUse
+fn _renderValue(value: any): string {
+  let kind = type(value);
+  if (kind == "string") {
+    return _quote(value);
+  }
+  if (kind == "bool") {
+    return value ? "true" : "false";
+  }
+  if (kind == "int") {
+    return str(value);
+  }
+  if (kind == "double") {
+    return _renderDouble(value);
+  }
+  if (kind == "array") {
+    var parts = [];
+    for item in value {
+      parts.push(_renderValue(item));
+    }
+    return "[" + parts.join(", ") + "]";
+  }
+  if (kind == "map") {
+    return _renderInlineTable(value);
+  }
+  return _quote(str(value));
+}
+
+@MustUse
+fn _sortedKeys(table: map): array {
+  var keys = [];
+  for key in table {
+    keys.push(key);
+  }
+  return keys.sorted();
+}
+
+@MustUse
+fn _isTableArray(value: array): bool {
+  return len(value) > 0 && type(value[0]) == "map";
+}
+
+@MustUse
+fn _renderPath(path: array): string {
+  var parts = [];
+  for segment in path {
+    parts.push(_renderKey(segment));
+  }
+  return parts.join(".");
+}
+
+@MustUse
+fn _appendPath(path: array, segment: string): array {
+  var out = [];
+  for part in path {
+    out.push(part);
+  }
+  out.push(segment);
+  return out;
+}
+
+// Scalars first, then sub-tables, then table arrays: TOML reads a key after a
+// header as belonging to that table, so the order is not cosmetic.
+@MustUse
+fn _renderTable(table: map, path: array, root: bool): string {
+  let keys = _sortedKeys(table);
+  var scalars = [];
+  var tables = [];
+  var tableArrays = [];
+  for key in keys {
+    let value = table[key];
+    let kind = type(value);
+    if (kind == "map") {
+      tables.push(key);
+    } else if (kind == "array" && _isTableArray(value)) {
+      tableArrays.push(key);
+    } else {
+      scalars.push(key);
+    }
+  }
+
+  var out = "";
+  if (!root && (len(scalars) > 0 || (len(tables) == 0 && len(tableArrays) == 0))) {
+    out = out + "[" + _renderPath(path) + "]\n";
+  }
+  for key in scalars {
+    out = out + _renderKey(key) + " = " + _renderValue(table[key]) + "\n";
+  }
+  for key in tables {
+    let block = _renderTable(table[key], _appendPath(path, key), false);
+    if (len(block) > 0) {
+      if (len(out) > 0) {
+        out = out + "\n";
+      }
+      out = out + block;
+    }
+  }
+  for key in tableArrays {
+    let entryPath = _appendPath(path, key);
+    for entry in table[key] {
+      if (len(out) > 0) {
+        out = out + "\n";
+      }
+      out = out + "[[" + _renderPath(entryPath) + "]]\n";
+      out = out + _renderTable(entry, entryPath, true);
+    }
+  }
+  return out;
+}
+
+// Writes `document` as TOML. Keys are sorted, so two runs produce the same
+// text. An inline table and a sub-section parse to the same table, so the
+// rendering is the section form; a table inside an array becomes a table array
+// (`[[name]]`), which is the same document.
+@MustUse
+fn render(document: map): string {
+  return _renderTable(document, [], true);
+}
+
+// --- text-preserving edits --------------------------------------------------
+
+// Lines keep their terminator, so `_splitLines(text).join("")` is `text` and an
+// edit cannot change the file's line endings.
+@MustUse
+fn _splitLines(text: string): array {
+  var lines = [];
+  var current = "";
+  for c in text {
+    current = current + c;
+    if (c == "\n") {
+      lines.push(current);
+      current = "";
+    }
+  }
+  if (len(current) > 0) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+@MustUse
+fn _lineTerminator(line: string): string {
+  if (line.endsWith("\r\n")) {
+    return "\r\n";
+  }
+  if (line.endsWith("\n")) {
+    return "\n";
+  }
+  return "";
+}
+
+@MustUse
+fn _lineBody(line: string): string {
+  let terminator = _lineTerminator(line);
+  return line[0:len(line) - len(terminator)];
+}
+
+@MustUse
+fn _leadingWhitespace(line: string): string {
+  var out = "";
+  for c in line {
+    if (c != " " && c != "\t") {
+      return out;
+    }
+    out = out + c;
+  }
+  return out;
+}
+
+@MustUse
+fn _isHeaderLine(line: string): bool {
+  return _lineBody(line).trim().startsWith("[");
+}
+
+@MustUse
+fn _headerName(line: string): string {
+  var body = _lineBody(line).trim();
+  if (body.startsWith("[[") && body.endsWith("]]")) {
+    return body[2:len(body) - 2].trim();
+  }
+  if (body.startsWith("[") && body.endsWith("]")) {
+    return body[1:len(body) - 1].trim();
+  }
+  return "";
+}
+
+// The section header at `path` and the line that ends it, or `header` -1. The
+// root table always exists: it spans from the first line to the first header,
+// and `header` -1 with an empty path means "the lines before it".
+@MustUse
+fn _findSection(lines: array, path: array): map {
+  if (len(path) == 0) {
+    var rootEnd = 0;
+    while (rootEnd < len(lines) && !_isHeaderLine(lines[rootEnd])) {
+      rootEnd = rootEnd + 1;
+    }
+    return {header: -1, end: rootEnd};
+  }
+  let name = _renderPath(path);
+  var i = 0;
+  while (i < len(lines)) {
+    if (_isHeaderLine(lines[i]) && _headerName(lines[i]) == name) {
+      var end = i + 1;
+      while (end < len(lines) && !_isHeaderLine(lines[end])) {
+        end = end + 1;
+      }
+      return {header: i, end: end};
+    }
+    i = i + 1;
+  }
+  return {header: -1, end: -1};
+}
+
+// The line declaring `key` between `from` and `to`, or -1.
+@MustUse
+fn _findKey(lines: array, from: int, to: int, key: string): int {
+  var i = from;
+  while (i < to) {
+    let body = _lineBody(lines[i]).trim();
+    if (len(body) > 0 && body[0] != "#") {
+      let equals = body.indexOf("=");
+      if (equals > 0) {
+        var name = body[0:equals].trim();
+        if (name.startsWith("\"") && name.endsWith("\"") && len(name) >= 2) {
+          name = name[1:len(name) - 1];
+        }
+        if (name == key) {
+          return i;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Splits a value line into the part before a trailing comment and the comment
+// itself, so an edit keeps the author's note. A `#` inside a string is not a
+// comment.
+@MustUse
+fn _splitTrailingComment(body: string): map {
+  var quote = "";
+  var i = 0;
+  while (i < len(body)) {
+    let c = body[i];
+    if (len(quote) > 0) {
+      if (c == "\\" && quote == "\"") {
+        i = i + 2;
+        continue;
+      }
+      if (c == quote) {
+        quote = "";
+      }
+    } else if (c == "\"" || c == "'") {
+      quote = c;
+    } else if (c == "#") {
+      return {value: body[0:i], comment: body[i:len(body)]};
+    }
+    i = i + 1;
+  }
+  return {value: body, comment: ""};
+}
+
+// Writes `value` at `path`, editing the text in place: an existing line keeps
+// its indentation and its trailing comment, a new key goes after the last
+// non-blank line of its section, and a missing section is appended.
+@MustUse
+fn setValue(text: string, path: array, value: any): string {
+  if (len(path) == 0) {
+    return text;
+  }
+  let eol = text.contains("\r\n") ? "\r\n" : "\n";
+  var lines = _splitLines(text);
+  let section = path[0:len(path) - 1];
+  let key = path[len(path) - 1];
+  let rendered = _renderKey(key) + " = " + _renderValue(value);
+
+  let located = _findSection(lines, section);
+  if (located.header < 0 && len(section) > 0) {
+    if (len(lines) > 0 && _lineBody(lines[len(lines) - 1]).trim() != "") {
+      if (!lines[len(lines) - 1].endsWith("\n")) {
+        lines[len(lines) - 1] = lines[len(lines) - 1] + eol;
+      } else {
+        lines.push(eol);
+      }
+    }
+    if (len(section) > 0) {
+      lines.push("[" + _renderPath(section) + "]" + eol);
+    }
+    lines.push(rendered + eol);
+    return lines.join("");
+  }
+
+  let index = _findKey(lines, located.header + 1, located.end, key);
+  if (index >= 0) {
+    let body = _lineBody(lines[index]);
+    let split = _splitTrailingComment(body);
+    let trimmed = split.value.trimEnd();
+    var gap = split.value[len(trimmed):len(split.value)];
+    if (len(split.comment) > 0 && len(gap) == 0) {
+      gap = " ";
+    }
+    lines[index] = _leadingWhitespace(body) + rendered + gap + split.comment +
+      _lineTerminator(lines[index]);
+    return lines.join("");
+  }
+
+  var insert = located.header + 1;
+  var i = located.header + 1;
+  while (i < located.end) {
+    if (_lineBody(lines[i]).trim() != "") {
+      insert = i + 1;
+    }
+    i = i + 1;
+  }
+  if (insert == len(lines) && len(lines) > 0 && !lines[insert - 1].endsWith("\n")) {
+    lines[insert - 1] = lines[insert - 1] + eol;
+  }
+  lines.insert(insert, rendered + eol);
+  return lines.join("");
+}
+
+// Removes the line declaring `path`. A value that spans several lines is
+// refused rather than half-deleted, and the caller gets the reason.
+@MustUse
+fn removeKey(text: string, path: array): map {
+  if (len(path) == 0) {
+    return {ok: false, text: text, error: "std.toml: an empty path names no key"};
+  }
+  var lines = _splitLines(text);
+  let section = path[0:len(path) - 1];
+  let key = path[len(path) - 1];
+  let located = _findSection(lines, section);
+  if (located.header < 0 && len(section) > 0) {
+    return {ok: false, text: text,
+      error: "std.toml: no [" + _renderPath(section) + "] section"};
+  }
+  let index = _findKey(lines, located.header + 1, located.end, key);
+  if (index < 0) {
+    return {ok: false, text: text, error: "std.toml: key '" + key + "' is not declared"};
+  }
+  let body = _lineBody(lines[index]).trim();
+  let equals = body.indexOf("=");
+  let valueText = equals >= 0 ? body[equals + 1:len(body)].trim() : "";
+  if (len(valueText) > 0 && (valueText[0] == "{" || valueText[0] == "[")) {
+    let close = valueText[0] == "{" ? "}" : "]";
+    if (!valueText.contains(close)) {
+      return {ok: false, text: text,
+        error: "std.toml: key '" + key + "' spans multiple lines; remove it by hand"};
+    }
+  }
+  lines.removeAt(index);
+  return {ok: true, text: lines.join(""), error: ""};
+}
