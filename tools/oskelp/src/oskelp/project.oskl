@@ -47,27 +47,29 @@ fn run(program: string, arguments: array, environment: map, cwd: string): int {
 }
 
 fn _commandLine(program: string, arguments: array, environment: map): string {
-  var parts = [];
-  if (isWindows()) {
-    for key in _sortedKeys(environment) {
-      parts.push("set \"${key}=${environment[key]}\"");
-    }
-  } else {
+  var command = [];
+  command.push(process.shellQuote(program));
+  for argument in arguments {
+    command.push(process.shellQuote(str(argument)));
+  }
+  if (!isWindows()) {
     var prefix = "";
     for key in _sortedKeys(environment) {
       prefix = prefix + key + "=" + process.shellQuote(environment[key]) + " ";
     }
-    parts.push(prefix + process.shellQuote(program));
-    for argument in arguments {
-      parts.push(process.shellQuote(str(argument)));
-    }
-    return parts.join(" ");
+    return prefix + command.join(" ");
   }
-  parts.push(process.shellQuote(program));
-  for argument in arguments {
-    parts.push(process.shellQuote(str(argument)));
+  // cmd.exe needs the variables set by a preceding command, so only the `set`
+  // statements are chained with `&&`; the program and its arguments are one
+  // command, or every argument would run as a command of its own.
+  var setup = [];
+  for key in _sortedKeys(environment) {
+    setup.push("set \"${key}=${environment[key]}\"");
   }
-  return parts.join(" && ");
+  if (len(setup) == 0) {
+    return command.join(" ");
+  }
+  return setup.join(" && ") + " && " + command.join(" ");
 }
 
 fn _pathEntries(): array {
