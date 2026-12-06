@@ -167,6 +167,16 @@ may change between minor versions.
   muted. `tests/native_build_ui.oskl` pins the VM/AOT parity and
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
+### Changed
+
+- **AST teardown has one source of truth.** `collectNodeChildren` now names the
+  children of every expression and statement node, and both destructors and the
+  iterative worklist reach it through `collectChildren`. A new `ExprNode` or
+  `StmtNode` alternative without a branch now fails the build instead of
+  silently leaking its subtree; `YieldExpr` became an explicit leaf while doing
+  so. `testDeepAstDestructionDoesNotRecurse` drops a 100k-node chain to pin the
+  iterative path.
+
 ### Fixed
 
 - **`std.path` treats a Windows drive path as absolute.** `isAbsolute("C:/a")`

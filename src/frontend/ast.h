@@ -819,133 +819,130 @@ inline void pushChild(std::vector<StmtPtr>& stmts, StmtPtr& child) {
   if (child) stmts.push_back(std::move(child));
 }
 
-inline void collectExprChildren(Expr& expr, std::vector<ExprPtr>& exprs,
+// Every AST node names its children here, in one place. `collectChildren`
+// visits the variant, so a new alternative without a branch fails the
+// `static_assert` below instead of silently leaking its subtree.
+template <class>
+inline constexpr bool astDependentFalse = false;
+
+template <class Node>
+inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
                                 std::vector<StmtPtr>& stmts) {
-  std::visit(
-      [&](auto& node) {
-        using T = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<T, InterpExpr>) {
-          for (InterpPart& part : node.parts) {
-            if (auto* inner = std::get_if<ExprPtr>(&part.content)) pushChild(exprs, *inner);
-          }
-        } else if constexpr (std::is_same_v<T, ArrayExpr>) {
-          for (ExprPtr& element : node.elements) pushChild(exprs, element);
-        } else if constexpr (std::is_same_v<T, MapExpr>) {
-          for (MapEntry& entry : node.entries) {
-            pushChild(exprs, entry.keyExpr);
-            pushChild(exprs, entry.value);
-          }
-        } else if constexpr (std::is_same_v<T, StructLitExpr>) {
-          for (StructLitEntry& entry : node.entries) pushChild(exprs, entry.value);
-        } else if constexpr (std::is_same_v<T, UnaryExpr>) {
-          pushChild(exprs, node.operand);
-        } else if constexpr (std::is_same_v<T, BinaryExpr>) {
-          pushChild(exprs, node.lhs);
-          pushChild(exprs, node.rhs);
-        } else if constexpr (std::is_same_v<T, AssignExpr>) {
-          pushChild(exprs, node.target);
-          pushChild(exprs, node.value);
-        } else if constexpr (std::is_same_v<T, TernaryExpr>) {
-          pushChild(exprs, node.condition);
-          pushChild(exprs, node.thenExpr);
-          pushChild(exprs, node.elseExpr);
-        } else if constexpr (std::is_same_v<T, CallExpr>) {
-          pushChild(exprs, node.callee);
-          for (ExprPtr& arg : node.args) pushChild(exprs, arg);
-        } else if constexpr (std::is_same_v<T, IndexExpr>) {
-          pushChild(exprs, node.object);
-          pushChild(exprs, node.index);
-        } else if constexpr (std::is_same_v<T, SliceExpr>) {
-          pushChild(exprs, node.object);
-          pushChild(exprs, node.start);
-          pushChild(exprs, node.end);
-          pushChild(exprs, node.step);
-        } else if constexpr (std::is_same_v<T, MemberExpr>) {
-          pushChild(exprs, node.object);
-        } else if constexpr (std::is_same_v<T, NonNullExpr>) {
-          pushChild(exprs, node.operand);
-        } else if constexpr (std::is_same_v<T, AwaitExpr>) {
-          pushChild(exprs, node.operand);
-        } else if constexpr (std::is_same_v<T, SpawnExpr>) {
-          pushChild(exprs, node.operand);
-        } else if constexpr (std::is_same_v<T, RangeExpr>) {
-          pushChild(exprs, node.start);
-          pushChild(exprs, node.end);
-        } else if constexpr (std::is_same_v<T, TryExpr>) {
-          pushChild(exprs, node.operand);
-        } else if constexpr (std::is_same_v<T, CatchExpr>) {
-          pushChild(exprs, node.operand);
-          pushChild(exprs, node.fallback);
-        } else if constexpr (std::is_same_v<T, LambdaExpr>) {
-          pushChild(stmts, node.body);
-        }
-        // LiteralExpr and VariableExpr are leaves: nothing to collect.
-      },
-      expr.node);
+  using T = std::decay_t<Node>;
+  if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr> ||
+                std::is_same_v<T, YieldExpr> || std::is_same_v<T, BreakStmt> ||
+                std::is_same_v<T, ContinueStmt> || std::is_same_v<T, ImportStmt>) {
+    // Leaves.
+  } else if constexpr (std::is_same_v<T, InterpExpr>) {
+    for (InterpPart& part : node.parts) {
+      if (auto* inner = std::get_if<ExprPtr>(&part.content)) pushChild(exprs, *inner);
+    }
+  } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+    for (ExprPtr& element : node.elements) pushChild(exprs, element);
+  } else if constexpr (std::is_same_v<T, MapExpr>) {
+    for (MapEntry& entry : node.entries) {
+      pushChild(exprs, entry.keyExpr);
+      pushChild(exprs, entry.value);
+    }
+  } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+    for (StructLitEntry& entry : node.entries) pushChild(exprs, entry.value);
+  } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+    pushChild(exprs, node.lhs);
+    pushChild(exprs, node.rhs);
+  } else if constexpr (std::is_same_v<T, AssignExpr>) {
+    pushChild(exprs, node.target);
+    pushChild(exprs, node.value);
+  } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+    pushChild(exprs, node.condition);
+    pushChild(exprs, node.thenExpr);
+    pushChild(exprs, node.elseExpr);
+  } else if constexpr (std::is_same_v<T, CallExpr>) {
+    pushChild(exprs, node.callee);
+    for (ExprPtr& arg : node.args) pushChild(exprs, arg);
+  } else if constexpr (std::is_same_v<T, IndexExpr>) {
+    pushChild(exprs, node.object);
+    pushChild(exprs, node.index);
+  } else if constexpr (std::is_same_v<T, SliceExpr>) {
+    pushChild(exprs, node.object);
+    pushChild(exprs, node.start);
+    pushChild(exprs, node.end);
+    pushChild(exprs, node.step);
+  } else if constexpr (std::is_same_v<T, MemberExpr>) {
+    pushChild(exprs, node.object);
+  } else if constexpr (std::is_same_v<T, NonNullExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, AwaitExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, SpawnExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, RangeExpr>) {
+    pushChild(exprs, node.start);
+    pushChild(exprs, node.end);
+  } else if constexpr (std::is_same_v<T, TryExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, CatchExpr>) {
+    pushChild(exprs, node.operand);
+    pushChild(exprs, node.fallback);
+  } else if constexpr (std::is_same_v<T, LambdaExpr>) {
+    pushChild(stmts, node.body);
+  } else if constexpr (std::is_same_v<T, ExprStmt>) {
+    pushChild(exprs, node.expr);
+  } else if constexpr (std::is_same_v<T, LetStmt>) {
+    pushChild(exprs, node.init);
+  } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
+    pushChild(stmts, node.body);
+    for (AnnotationUse& use : node.annotations) {
+      for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+    }
+  } else if constexpr (std::is_same_v<T, StructDeclStmt> || std::is_same_v<T, EnumDeclStmt>) {
+    for (AnnotationUse& use : node.annotations) {
+      for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
+    }
+  } else if constexpr (std::is_same_v<T, AnnotationDeclStmt>) {
+    for (StructField& field : node.fields) pushChild(exprs, field.initializer);
+  } else if constexpr (std::is_same_v<T, BlockStmt>) {
+    for (StmtPtr& inner : node.stmts) pushChild(stmts, inner);
+  } else if constexpr (std::is_same_v<T, IfStmt>) {
+    pushChild(exprs, node.condition);
+    pushChild(stmts, node.thenBranch);
+    pushChild(stmts, node.elseBranch);
+  } else if constexpr (std::is_same_v<T, WhileStmt>) {
+    pushChild(exprs, node.condition);
+    pushChild(stmts, node.body);
+  } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
+    pushChild(stmts, node.body);
+    pushChild(exprs, node.condition);
+  } else if constexpr (std::is_same_v<T, ForStmt>) {
+    pushChild(stmts, node.init);
+    pushChild(exprs, node.condition);
+    pushChild(exprs, node.step);
+    pushChild(stmts, node.body);
+  } else if constexpr (std::is_same_v<T, ForInStmt>) {
+    pushChild(exprs, node.iterable);
+    pushChild(stmts, node.body);
+  } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+    pushChild(exprs, node.value);
+  } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+    pushChild(exprs, node.subject);
+    for (SwitchCase& entry : node.cases) {
+      for (ExprPtr& value : entry.values) pushChild(exprs, value);
+      pushChild(stmts, entry.body);
+    }
+    pushChild(stmts, node.defaultBody);
+  } else if constexpr (std::is_same_v<T, DeferStmt>) {
+    pushChild(stmts, node.body);
+  } else if constexpr (std::is_same_v<T, ExternBlockStmt>) {
+    for (FnDeclStmt& decl : node.decls) pushChild(stmts, decl.body);
+  } else {
+    static_assert(astDependentFalse<T>, "collectNodeChildren: add the new AST node here");
+  }
 }
 
-inline void collectStmtChildren(Stmt& stmt, std::vector<ExprPtr>& exprs,
-                                std::vector<StmtPtr>& stmts) {
-  std::visit(
-      [&](auto& node) {
-        using T = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<T, ExprStmt>) {
-          pushChild(exprs, node.expr);
-        } else if constexpr (std::is_same_v<T, LetStmt>) {
-          pushChild(exprs, node.init);
-        } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
-          pushChild(stmts, node.body);
-          for (AnnotationUse& use : node.annotations) {
-            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
-          }
-        } else if constexpr (std::is_same_v<T, StructDeclStmt>) {
-          for (AnnotationUse& use : node.annotations) {
-            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
-          }
-        } else if constexpr (std::is_same_v<T, EnumDeclStmt>) {
-          for (AnnotationUse& use : node.annotations) {
-            for (AnnotationArgument& arg : use.arguments) pushChild(exprs, arg.value);
-          }
-        } else if constexpr (std::is_same_v<T, AnnotationDeclStmt>) {
-          for (StructField& field : node.fields) pushChild(exprs, field.initializer);
-        } else if constexpr (std::is_same_v<T, BlockStmt>) {
-          for (StmtPtr& inner : node.stmts) pushChild(stmts, inner);
-        } else if constexpr (std::is_same_v<T, IfStmt>) {
-          pushChild(exprs, node.condition);
-          pushChild(stmts, node.thenBranch);
-          pushChild(stmts, node.elseBranch);
-        } else if constexpr (std::is_same_v<T, WhileStmt>) {
-          pushChild(exprs, node.condition);
-          pushChild(stmts, node.body);
-        } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
-          pushChild(stmts, node.body);
-          pushChild(exprs, node.condition);
-        } else if constexpr (std::is_same_v<T, ForStmt>) {
-          pushChild(stmts, node.init);
-          pushChild(exprs, node.condition);
-          pushChild(exprs, node.step);
-          pushChild(stmts, node.body);
-        } else if constexpr (std::is_same_v<T, ForInStmt>) {
-          pushChild(exprs, node.iterable);
-          pushChild(stmts, node.body);
-        } else if constexpr (std::is_same_v<T, ReturnStmt>) {
-          pushChild(exprs, node.value);
-        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
-          pushChild(exprs, node.subject);
-          for (SwitchCase& entry : node.cases) {
-            for (ExprPtr& value : entry.values) pushChild(exprs, value);
-            pushChild(stmts, entry.body);
-          }
-          pushChild(stmts, node.defaultBody);
-        } else if constexpr (std::is_same_v<T, DeferStmt>) {
-          pushChild(stmts, node.body);
-        } else if constexpr (std::is_same_v<T, ExternBlockStmt>) {
-          for (FnDeclStmt& decl : node.decls) pushChild(stmts, decl.body);
-        }
-        // StructDeclStmt, BreakStmt, ContinueStmt and ImportStmt hold no child
-        // nodes.
-      },
-      stmt.node);
+template <class Ast>
+inline void collectChildren(Ast& ast, std::vector<ExprPtr>& exprs, std::vector<StmtPtr>& stmts) {
+  std::visit([&](auto& node) { collectNodeChildren(node, exprs, stmts); }, ast.node);
 }
 
 inline void teardownAst(std::vector<ExprPtr> exprs, std::vector<StmtPtr> stmts) {
@@ -957,11 +954,11 @@ inline void teardownAst(std::vector<ExprPtr> exprs, std::vector<StmtPtr> stmts) 
       // tree never has) is left to its other owners. Moving the children out
       // before the node's last reference drops keeps the destructor from
       // recursing: when it runs, it finds nothing left to free.
-      if (node && node.use_count() == 1) collectExprChildren(*node, exprs, stmts);
+      if (node && node.use_count() == 1) collectChildren(*node, exprs, stmts);
     } else {
       StmtPtr node = std::move(stmts.back());
       stmts.pop_back();
-      if (node && node.use_count() == 1) collectStmtChildren(*node, exprs, stmts);
+      if (node && node.use_count() == 1) collectChildren(*node, exprs, stmts);
     }
   }
 }
@@ -969,14 +966,14 @@ inline void teardownAst(std::vector<ExprPtr> exprs, std::vector<StmtPtr> stmts) 
 inline Expr::~Expr() {
   std::vector<ExprPtr> exprs;
   std::vector<StmtPtr> stmts;
-  collectExprChildren(*this, exprs, stmts);
+  collectChildren(*this, exprs, stmts);
   teardownAst(std::move(exprs), std::move(stmts));
 }
 
 inline Stmt::~Stmt() {
   std::vector<ExprPtr> exprs;
   std::vector<StmtPtr> stmts;
-  collectStmtChildren(*this, exprs, stmts);
+  collectChildren(*this, exprs, stmts);
   teardownAst(std::move(exprs), std::move(stmts));
 }
 
