@@ -1026,13 +1026,12 @@ a section is a closed item.
     `--fix` rewrites a never-reassigned `var` as `let` and deletes an unused
     declaration whose initializer has no observable effect (a literal, an
     aggregate of those, a lambda, or none), when it occupies its line alone.
-    What is left is the separate cleanup of the ~300 `var`s the rule finds in
-    `std`, `examples` and `tools/oskelp/src`.
+    The ~300 `var`s the rule found in `std`, `examples` and `tools/oskelp/src`
+    are now `let`, and `oskelint.clean_tree` fails the suite on a new
+    `var-never-reassigned` or `unused-declaration` anywhere in those trees, so
+    the debt cannot come back.
     `@MustUse` stays a compiler warning, not a lint rule: `oskel` already
-    reports a discarded call, and a second copy could disagree with it. The
-    standard library and the examples declare about 300 `var` bindings that are
-    never reassigned; `oskelint --fix` converts them in a separate cleanup, not
-    as part of the rule's own change.
+    reports a discarded call, and a second copy could disagree with it.
 
 ---
 
