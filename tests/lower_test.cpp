@@ -208,15 +208,14 @@ static void testBackingTargetGates() {
           "a directory builtin on bare metal names the missing file system");
   }
 
-  // `input()` reads the keyboard through `entry.read`, which only the bare-metal
-  // prelude binds: on a hosted target it names the limitation instead of the
-  // generic unassigned-global error.
+  // `input()` reads through `entry.read`, which every prelude binds now: the
+  // keyboard on bare metal and a line reader over standard input elsewhere.
   auto inputProto = makeProto({instr(OpCode::GETGLOBAL, 0, 0), instr(OpCode::HALT)},
                               {Value(std::string("input"))}, 1);
-  check(loweringThrowsOn(Target::linuxX64(), inputProto, "input() needs a keyboard"),
-        "input() on Linux names the missing keyboard");
-  check(loweringThrowsOn(Target::winX64(), inputProto, "input() needs a keyboard"),
-        "input() on Windows names the missing keyboard");
+  check(!lowerToX64(Target::linuxX64(), inputProto, CodeGen{}).code.empty(),
+        "input() lowers on the Linux target");
+  check(!lowerToX64(Target::winX64(), inputProto, CodeGen{}).code.empty(),
+        "input() lowers on the Windows target");
   check(!lowerToX64(Target::bareMetalX64(), inputProto, CodeGen{}).code.empty(),
         "input() lowers on the bare-metal target");
 
