@@ -25,7 +25,9 @@ native fn round(x: double): double;
 
 const PI = 3.141592653589793;
 const E = 2.718281828459045;
-
+const TAU: double = 2.0 * PI;
+const DEGREES_TO_RADIANS: double = 0.017453292519943295;
+const RADIANS_TO_DEGREES: double = 57.29577951308232;
 fn abs(x: any): any {
   return x < 0 ? -x : x;
 }
@@ -54,6 +56,11 @@ fn clamp(x: any, lo: any, hi: any): any {
   return min(max(x, lo), hi);
 }
 
-fn _helper(): string {
-  return "private";
+fn toRadians(angdeg: double): double {
+  return angdeg * DEGREES_TO_RADIANS;
 }
+
+fn toDegrees(angrad: double) : double{
+    return angrad * RADIANS_TO_DEGREES;
+}
+
