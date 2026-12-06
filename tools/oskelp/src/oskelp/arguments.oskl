@@ -1,5 +1,10 @@
 // Command-line parsing: `--name value`, `--name=value`, `-n value`, flags,
 // positionals, and `--` for the arguments `oskelp run` forwards.
+//
+// `valued` and `flags` are the options the command accepts; `-h`/`--help` is
+// accepted everywhere. An option outside those sets is rejected with its
+// spelling, so a typo fails instead of being silently ignored. `ok` is false
+// and `error` carries the offending argument.
 
 fn drop(text: string, count: int): string {
   var out = "";
@@ -11,10 +16,15 @@ fn drop(text: string, count: int): string {
   return out;
 }
 
-// `{flags, values, positionals, rest}`. `valued` names the options that take
-// the next argument; `--` starts `rest`.
-fn parse(arguments: array, valued: array): map {
-  var flags = {};
+fn _failed(argument: string): map {
+  return {ok: false, error: argument, flags: {}, values: {}, positionals: [], rest: []};
+}
+
+// `{ok, error, flags, values, positionals, rest}`. `valued` names the options
+// that take the next argument; `flags` names the boolean ones; `--` starts
+// `rest`.
+fn parse(arguments: array, valued: array, flags: array): map {
+  var parsedFlags = {};
   var values = {};
   var positionals = [];
   var rest = [];
@@ -33,20 +43,24 @@ fn parse(arguments: array, valued: array): map {
       let body = drop(argument, 2);
       let equals = body.indexOf("=");
       if (equals >= 0) {
-        values[body[0:equals]] = drop(body, equals + 1);
+        let name = body[0:equals];
+        if (!valued.contains(name)) {
+          return _failed(argument);
+        }
+        values[name] = drop(body, equals + 1);
       } else if (valued.contains(body)) {
         index = index + 1;
         values[body] = index < len(arguments) ? arguments[index] : "";
+      } else if (body == "help" || flags.contains(body)) {
+        parsedFlags[body] = true;
       } else {
-        flags[body] = true;
+        return _failed(argument);
       }
     } else if (len(argument) == 2 && argument[0] == "-") {
       let name = argument[1];
       if (name == "h") {
-        flags["help"] = true;
-      } else if (name == "v") {
-        flags["version"] = true;
-      } else if (name == "p") {
+        parsedFlags["help"] = true;
+      } else if (name == "p" && valued.contains("package")) {
         // The one short option every project command shares: `-p` is
         // `--package`, the workspace member a command covers.
         index = index + 1;
@@ -54,15 +68,24 @@ fn parse(arguments: array, valued: array): map {
       } else if (valued.contains(name)) {
         index = index + 1;
         values[name] = index < len(arguments) ? arguments[index] : "";
+      } else if (flags.contains(name)) {
+        parsedFlags[name] = true;
       } else {
-        flags[name] = true;
+        return _failed(argument);
       }
     } else {
       positionals.push(argument);
     }
     index = index + 1;
   }
-  return {flags: flags, values: values, positionals: positionals, rest: rest};
+  return {
+    ok: true,
+    error: "",
+    flags: parsedFlags,
+    values: values,
+    positionals: positionals,
+    rest: rest,
+  };
 }
 
 fn value(parsed: map, key: string): string {

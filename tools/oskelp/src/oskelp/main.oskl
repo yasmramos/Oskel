@@ -96,6 +96,15 @@ fn _manifestPath(parsed: map): string {
   return given == "" ? "." : given;
 }
 
+// Every command rejects an option it does not declare, with the reference's
+// message and exit code.
+fn _rejectUnknown(parsed: map, command: string): void {
+  if (!parsed.ok) {
+    eprint("oskelp ${command}: unknown option '${parsed.error}'");
+    exit(64);
+  }
+}
+
 let argv = args();
 if (len(argv) == 0) {
   usage();
@@ -116,7 +125,8 @@ let arguments = argv.slice(1);
 var code = 64;
 
 if (command == "new") {
-  let parsed = cli.parse(arguments, ["name", "vcs"]);
+  let parsed = cli.parse(arguments, ["name", "vcs"], []);
+  _rejectUnknown(parsed, command);
   if (parsed.flags.has("help") || len(parsed.positionals) == 0) {
     usage();
     exit(64);
@@ -124,11 +134,13 @@ if (command == "new") {
   let vcs = cli.value(parsed, "vcs") == "" ? "git" : cli.value(parsed, "vcs");
   code = commands.commandNew(cli.positional(parsed, 0), cli.value(parsed, "name"), vcs);
 } else if (command == "init") {
-  let parsed = cli.parse(arguments, ["name", "vcs"]);
+  let parsed = cli.parse(arguments, ["name", "vcs"], []);
+  _rejectUnknown(parsed, command);
   let vcs = cli.value(parsed, "vcs") == "" ? "git" : cli.value(parsed, "vcs");
   code = commands.commandInit(cli.positional(parsed, 0), cli.value(parsed, "name"), vcs);
 } else if (command == "add") {
-  let parsed = cli.parse(arguments, ["path", "version", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["path", "version", "manifest-path", "package"], []);
+  _rejectUnknown(parsed, command);
   if (len(parsed.positionals) == 0 && cli.value(parsed, "path") == "") {
     eprint("oskelp add: a dependency name or --path is required");
     exit(64);
@@ -141,7 +153,8 @@ if (command == "new") {
                              cli.value(parsed, "version"), _manifestPath(parsed),
                              cli.value(parsed, "package"));
 } else if (command == "remove") {
-  let parsed = cli.parse(arguments, ["manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["manifest-path", "package"], []);
+  _rejectUnknown(parsed, command);
   if (len(parsed.positionals) == 0) {
     eprint("oskelp remove: a dependency name is required");
     exit(64);
@@ -153,28 +166,33 @@ if (command == "new") {
   code = commands.commandRemove(cli.positional(parsed, 0), _manifestPath(parsed),
                                 cli.value(parsed, "package"));
 } else if (command == "build") {
-  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"),
                                cli.value(parsed, "mode"), parsed.flags.has("locked"),
                                cli.value(parsed, "package"));
 } else if (command == "run") {
-  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked", "native"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandRun(_manifestPath(parsed), parsed.flags.has("native"),
                              cli.value(parsed, "target"), cli.value(parsed, "mode"),
                              parsed.flags.has("locked"), parsed.rest,
                              cli.value(parsed, "package"));
 } else if (command == "check") {
-  let parsed = cli.parse(arguments, ["manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandCheck(_manifestPath(parsed), parsed.flags.has("locked"),
                                cli.value(parsed, "package"));
 } else if (command == "test") {
-  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked", "native"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandTest(_manifestPath(parsed), cli.positional(parsed, 0),
                               parsed.flags.has("native"), cli.value(parsed, "target"),
                               cli.value(parsed, "mode"), parsed.flags.has("locked"),
                               cli.value(parsed, "package"));
 } else if (command == "bench") {
-  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package", "iterations"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package", "iterations"], ["locked", "native"]);
+  _rejectUnknown(parsed, command);
   var iterations = 1;
   let given = cli.value(parsed, "iterations");
   if (given != "") {
@@ -189,11 +207,13 @@ if (command == "new") {
                                cli.value(parsed, "mode"), parsed.flags.has("locked"),
                                iterations, cli.value(parsed, "package"));
 } else if (command == "publish") {
-  let parsed = cli.parse(arguments, ["registry", "package", "manifest-path"]);
+  let parsed = cli.parse(arguments, ["registry", "package", "manifest-path"], []);
+  _rejectUnknown(parsed, command);
   code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),
                                  cli.value(parsed, "registry"));
 } else if (command == "yank") {
-  let parsed = cli.parse(arguments, ["version", "registry", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["version", "registry"], ["undo"]);
+  _rejectUnknown(parsed, command);
   if (cli.value(parsed, "version") == "") {
     eprint("oskelp: error: yank needs --version <version>");
     exit(64);
@@ -201,14 +221,26 @@ if (command == "new") {
   code = commands.commandYank(cli.positional(parsed, 0), cli.value(parsed, "version"),
                               cli.value(parsed, "registry"), parsed.flags.has("undo"));
 } else if (command == "update") {
-  let parsed = cli.parse(arguments, ["precise", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["precise", "manifest-path"], []);
+  _rejectUnknown(parsed, command);
   code = commands.commandUpdate(_manifestPath(parsed), cli.positional(parsed, 0),
                                 cli.value(parsed, "precise"));
 } else if (command == "outdated") {
-  let parsed = cli.parse(arguments, ["manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["manifest-path"], []);
+  // The reference has no unknown-option branch here: every argument the
+  // command does not accept is reported as an unexpected argument.
+  if (!parsed.ok) {
+    eprint("oskelp outdated: unexpected argument '${parsed.error}'");
+    exit(64);
+  }
+  if (len(parsed.positionals) > 0) {
+    eprint("oskelp outdated: unexpected argument '${cli.positional(parsed, 0)}'");
+    exit(64);
+  }
   code = commands.commandOutdated(_manifestPath(parsed));
 } else if (command == "metadata") {
-  let parsed = cli.parse(arguments, ["format-version", "manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["format-version", "target", "mode", "manifest-path", "package"], ["locked", "no-deps"]);
+  _rejectUnknown(parsed, command);
   let format = cli.value(parsed, "format-version");
   if (format != "" && format != "1") {
     eprint("oskelp metadata: unsupported --format-version '${format}'");
@@ -217,10 +249,12 @@ if (command == "new") {
   code = commands.commandMetadata(_manifestPath(parsed), parsed.flags.has("locked"),
                                   cli.value(parsed, "package"), parsed.flags.has("no-deps"), 1);
 } else if (command == "tree") {
-  let parsed = cli.parse(arguments, ["manifest-path", "package"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandTree(_manifestPath(parsed), cli.value(parsed, "package"));
 } else if (command == "clean") {
-  let parsed = cli.parse(arguments, ["manifest-path"]);
+  let parsed = cli.parse(arguments, ["target", "mode", "manifest-path", "package"], ["locked"]);
+  _rejectUnknown(parsed, command);
   code = commands.commandClean(_manifestPath(parsed));
 } else {
   eprint("oskelp: unknown command '${command}'");

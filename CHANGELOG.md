@@ -240,6 +240,21 @@ may change between minor versions.
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
   that cannot resolve `github.com` for a moment does not fail the release job.
 
+### Fixed
+
+- **`oskelp` rejects an unknown option.** The Oskel implementation of the
+  package manager treated every `--name` it did not know as a boolean flag, so
+  a typo (`oskelp build --native`, `oskelp add --bogus`) ran the command with
+  the option silently ignored. `arguments.parse` now takes the valued options
+  and the flags a command declares, and answers `ok`/`error`; every command
+  reports the reference's `oskelp <command>: unknown option '<arg>'` and exit
+  64 (`outdated`, whose reference has no unknown-option branch, keeps its
+  "unexpected argument" wording). The accepted sets match the C++ parser,
+  including the shared `--locked`, `--target`, `--mode` and `-p/--package` for
+  the project commands, so an option that belongs to another command is
+  rejected too. `tools/oskelp/tests/arguments.oskl` covers the parser and
+  `oskelp.oskl_parity` replays one rejection per command.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
