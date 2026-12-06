@@ -1845,7 +1845,8 @@ corpus are clean.
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
 - The supported surface is GPR-only: `mov` (register, immediate,
-  `[base+disp]` or `[base+index*scale+disp]`), `add`/`sub`/`and`/`or`/`xor`/
+  `[base+disp]` or `[base+index*scale+disp]`, and
+  `byte`/`word`/`dword`/`qword [mem], imm`), `add`/`sub`/`and`/`or`/`xor`/
   `cmp` (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
   `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
   `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
@@ -1854,6 +1855,13 @@ corpus are clean.
   1/2/4/8; `rsp`/`r12` cannot be an index. A 32-bit index, an unsupported
   scale, a 32-bit sub-register or an SSE register is a clear build error
   (exit 65) with the instruction's line and column.
+- A memory operand may carry `byte`/`word`/`dword`/`qword` before the bracket.
+  `mov [mem], imm` needs it because the immediate alone has no width; on a
+  register form the width must match the register. The parser stores it in
+  `AsmOperand::width`, `memoryOperand` maps it to `RegWidth`, and
+  `CodeGen::movImmToMemSized`/`movImmToMemIndexedSized` emit the matching
+  opcode. `byte` is `C6 /0 ib`, `word` adds `0x66` and `C7 /0 iw`, `dword` is
+  `C7 /0 id`, and `qword` is the sign-extended `C7 /0 id`.
 - Labels and branches (PHASE 16.1) are part of that surface: `@name:` defines
   a target, `jmp`/`jcc` take one as their only operand, and every label is
   bound to a `CodeGen::Label` before the first instruction is emitted, so a
@@ -1888,11 +1896,12 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 8: version 8 added the asm scaled index register and
-  scale, version 7 the asm label definitions and the label operand kind,
-  version 6 the channel/thread runtime tables, version 5 the resolved callback
-  parameter shapes, version 4 the proto parameter/return types, version 3 the
-  bodies and version 2 `sourcePath`. `oskelc -c` writes them and
+- `.oskc` is version 9: version 9 added the asm explicit memory width, version
+  8 the asm scaled index register and scale, version 7 the asm label
+  definitions and the label operand kind, version 6 the channel/thread runtime
+  tables, version 5 the resolved callback parameter shapes, version 4 the proto
+  parameter/return types, version 3 the bodies and version 2 `sourcePath`.
+  `oskelc -c` writes them and
   `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
@@ -1901,11 +1910,12 @@ corpus are clean.
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
   `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
-  `asm_frame*`, `asm_high_byte`, `asm_mem_base32`, `asm_mem_index*` and the
-  three `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay
-  in it because they only declare asm functions. `native_build_asm_branches` is
-  the only body that runs on Windows (the macOS runners are arm64 and cannot
-  execute an x86-64 image), and it runs through `asm_case.cmake` and through
+  `asm_frame*`, `asm_high_byte*`, `asm_mem_width*`, `asm_mem_base32`,
+  `asm_mem_index*` and the three `asm_label_*` fixtures; `asm_parse.oskl` and
+  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `native_build_asm_branches` is the only body that runs on Windows (the macOS
+  runners are arm64 and cannot execute an x86-64 image), and it runs through
+  `asm_case.cmake` and through
   `asm_oskc_roundtrip.cmake` so a label survives the image.
   `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
   `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
@@ -1985,17 +1995,20 @@ corpus are clean.
 ## Inline assembly (`asm fn`, PHASE 13)
 
 - The x86-64 assembler accepts the 64-bit GPRs, the 32-bit sub-registers
-  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the low-byte
-  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`). A 32-bit
-  write zero-extends into its 64-bit register; a 16/8-bit write leaves the
-  upper bits alone, which is the ISA rule. The two register operands of one
-  instruction must have the same width. `push`/`pop` accept 64-bit and 16-bit
-  registers; long mode has no 32-bit or byte form.
-- The high-byte registers (`ah`, `ch`, `dh`, `bh`) are rejected by name: a REX
-  prefix turns register numbers 4-7 into `spl`/`bpl`/`sil`/`dil`, so encoding
-  them through the byte path would silently select a different register. The
-  byte forms always force a REX prefix for exactly that reason, and the 16-bit
-  forms put `0x66` before the REX prefix.
+  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the byte
+  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`, plus the
+  high-byte `ah`/`ch`/`dh`/`bh`). A 32-bit write zero-extends into its 64-bit
+  register; a 16/8-bit write leaves the upper bits alone, which is the ISA rule.
+  The two register operands of one instruction must have the same width.
+  `push`/`pop` accept 64-bit and 16-bit registers; long mode has no 32-bit or
+  byte form.
+- The high-byte registers use ModRM codes 4-7 and must be encoded without REX:
+  a REX prefix would turn those codes into `spl`/`bpl`/`sil`/`dil`. They
+  therefore cannot share an instruction with an extended register, with
+  `spl`/`bpl`/`sil`/`dil`, or with a memory base/index that needs REX; the
+  assembler rejects that combination with the instruction's position. The
+  low-byte forms always force a REX prefix for exactly that reason, and the
+  16-bit forms put `0x66` before the REX prefix.
 - `mov r/m8, r8` is `88 /r`, `mov r8, r/m8` is `8A /r`; the ALU byte opcodes
   are `00`/`28`/`20`/`08`/`30`/`38` and the immediate form is `80 /digit ib`.
   The 16-bit forms use the same opcodes as 32/64-bit with the `0x66` prefix.
@@ -2010,7 +2023,9 @@ corpus are clean.
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
   builds the same 32/16/8-bit forms on every host without calling them.
-  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
+  `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
+  `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl`,
+  `tests/asm_high_byte_index.oskl`, `tests/asm_mem_base32.oskl`,
   `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
   `tests/asm_mem_index_scale.oskl` and `tests/asm_frame32.oskl` pin the
   rejection paths.

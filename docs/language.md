@@ -2708,26 +2708,38 @@ and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
 sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
 sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
-target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
-Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
-prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+literal, or a memory operand `[base+disp]` / `[base-disp]` /
+`[base+index*scale+disp]`. A memory operand may carry an explicit width before
+the bracket (`byte`, `word`, `dword` or `qword`), which a memory-immediate
+`mov` needs because the immediate alone does not name a width; only `mov`
+accepts the width, and on a register form it must match the register. The body
+sees the target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`,
+`r8`, `r9`; Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler
+emits the prologue and the epilogue, so a body must not `ret` or `leave` (nor
+write `rbp`/`rsp`).
 
 The first slices are general-purpose-register only. They support `mov`
-(register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
-(register or immediate), `shl`/`shr` (imm8 or `cl`), `lea` (64/32/16-bit
-destination), `push`/`pop` (64-bit or 16-bit register), `syscall`, `nop`, `hlt`,
-`cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`, `out dx, al`, `cpuid`,
-`rdtsc` and `test` (`test al, imm8`, `test r64, imm`, `test r64, r64`) — the
-flag-only bit probe a poll loop needs, since `and al, 0x20` would destroy the
-byte it examines. A 32-bit write zero-extends into the 64-bit register; a 16-bit or
-8-bit write leaves the upper bits alone. The operands of one instruction must
-have the same width. The high-byte registers (`ah`, `ch`, `dh`, `bh`) and an
-indexed memory operand (`[rax+rbx*8]`) are a compile error with the
-instruction's source position, not a mis-encoded instruction. A floating-point,
-struct or callback parameter/return and a C variadic are rejected at compile
-time, because the body's ABI is the scalar integer path; a `ptr` or `cstring`
-parameter travels as the raw address.
+(register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and a
+memory-immediate form with an explicit `byte`/`word`/`dword`/`qword` width),
+`add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
+(imm8 or `cl`), `lea` (64/32/16-bit destination), `push`/`pop` (64-bit or
+16-bit register), `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`,
+`int imm8`, `in al, dx`, `out dx, al`, `cpuid`, `rdtsc` and `test`
+(`test al, imm8`, `test ah, imm8`, `test ah, al`, `test r64, imm`,
+`test r64, r64`) — the flag-only bit probe a poll loop needs, since
+`and al, 0x20` would destroy the byte it examines. A 32-bit write zero-extends
+into the 64-bit register; a 16-bit or 8-bit write leaves the upper bits alone.
+The operands of one instruction must have the same width. The byte registers
+include `al`..`r15b`, `spl`/`bpl`/`sil`/`dil` and the high-byte
+`ah`/`ch`/`dh`/`bh`; high-byte forms carry no REX prefix, so mixing one with an
+extended register or a REX-requiring memory base/index is a compile error with
+the instruction's source position, not a mis-encoded instruction. A memory
+operand may carry an explicit `byte`/`word`/`dword`/`qword` width; a
+memory-immediate `mov` needs it, and a register form must match it. An indexed
+memory operand uses a 64-bit index and scale 1/2/4/8; `rsp`/`r12` cannot be the
+index. A floating-point, struct or callback parameter/return and a C variadic
+are rejected at compile time, because the body's ABI is the scalar integer
+path; a `ptr` or `cstring` parameter travels as the raw address.
 
 A body may define branch targets and jump to them (PHASE 16.1). `@name:`
 defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
@@ -6169,7 +6181,7 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 9) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |

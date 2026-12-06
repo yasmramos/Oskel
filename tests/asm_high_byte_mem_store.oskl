@@ -1,0 +1,6 @@
+// A high-byte store cannot use an extended base: r8 needs REX.B.
+asm fn bad_high_byte_mem_store(a: int64): int64 {
+    mov [r8], ah;
+}
+
+print("unreachable");

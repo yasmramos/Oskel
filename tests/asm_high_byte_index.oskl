@@ -1,0 +1,6 @@
+// A high-byte load cannot use an extended index: r8 needs REX.X.
+asm fn bad_high_byte_index(a: int64): int64 {
+    mov ah, [rdi+r8*8];
+}
+
+print("unreachable");

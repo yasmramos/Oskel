@@ -40,56 +40,88 @@ OperandSize operandSize(RegWidth width) {
 struct AsmRegister {
   X64Reg reg;
   RegWidth width;
+  bool highByte = false;
 };
 
 AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
                           const std::string& name) {
   static const std::unordered_map<std::string, AsmRegister> kRegisters = {
-      {"rax", {X64Reg::Rax, RegWidth::Qword}},  {"rcx", {X64Reg::Rcx, RegWidth::Qword}},
-      {"rdx", {X64Reg::Rdx, RegWidth::Qword}},  {"rbx", {X64Reg::Rbx, RegWidth::Qword}},
-      {"rsp", {X64Reg::Rsp, RegWidth::Qword}},  {"rbp", {X64Reg::Rbp, RegWidth::Qword}},
-      {"rsi", {X64Reg::Rsi, RegWidth::Qword}},  {"rdi", {X64Reg::Rdi, RegWidth::Qword}},
-      {"r8", {X64Reg::R8, RegWidth::Qword}},    {"r9", {X64Reg::R9, RegWidth::Qword}},
-      {"r10", {X64Reg::R10, RegWidth::Qword}},  {"r11", {X64Reg::R11, RegWidth::Qword}},
-      {"r12", {X64Reg::R12, RegWidth::Qword}},  {"r13", {X64Reg::R13, RegWidth::Qword}},
-      {"r14", {X64Reg::R14, RegWidth::Qword}},  {"r15", {X64Reg::R15, RegWidth::Qword}},
-      {"eax", {X64Reg::Rax, RegWidth::Dword}},  {"ecx", {X64Reg::Rcx, RegWidth::Dword}},
-      {"edx", {X64Reg::Rdx, RegWidth::Dword}},  {"ebx", {X64Reg::Rbx, RegWidth::Dword}},
-      {"esp", {X64Reg::Rsp, RegWidth::Dword}},  {"ebp", {X64Reg::Rbp, RegWidth::Dword}},
-      {"esi", {X64Reg::Rsi, RegWidth::Dword}},  {"edi", {X64Reg::Rdi, RegWidth::Dword}},
-      {"r8d", {X64Reg::R8, RegWidth::Dword}},   {"r9d", {X64Reg::R9, RegWidth::Dword}},
-      {"r10d", {X64Reg::R10, RegWidth::Dword}}, {"r11d", {X64Reg::R11, RegWidth::Dword}},
-      {"r12d", {X64Reg::R12, RegWidth::Dword}}, {"r13d", {X64Reg::R13, RegWidth::Dword}},
-      {"r14d", {X64Reg::R14, RegWidth::Dword}}, {"r15d", {X64Reg::R15, RegWidth::Dword}},
-      {"ax", {X64Reg::Rax, RegWidth::Word}},    {"cx", {X64Reg::Rcx, RegWidth::Word}},
-      {"dx", {X64Reg::Rdx, RegWidth::Word}},    {"bx", {X64Reg::Rbx, RegWidth::Word}},
-      {"sp", {X64Reg::Rsp, RegWidth::Word}},    {"bp", {X64Reg::Rbp, RegWidth::Word}},
-      {"si", {X64Reg::Rsi, RegWidth::Word}},    {"di", {X64Reg::Rdi, RegWidth::Word}},
-      {"r8w", {X64Reg::R8, RegWidth::Word}},    {"r9w", {X64Reg::R9, RegWidth::Word}},
-      {"r10w", {X64Reg::R10, RegWidth::Word}},  {"r11w", {X64Reg::R11, RegWidth::Word}},
-      {"r12w", {X64Reg::R12, RegWidth::Word}},  {"r13w", {X64Reg::R13, RegWidth::Word}},
-      {"r14w", {X64Reg::R14, RegWidth::Word}},  {"r15w", {X64Reg::R15, RegWidth::Word}},
-      {"al", {X64Reg::Rax, RegWidth::Byte}},    {"cl", {X64Reg::Rcx, RegWidth::Byte}},
-      {"dl", {X64Reg::Rdx, RegWidth::Byte}},    {"bl", {X64Reg::Rbx, RegWidth::Byte}},
-      {"spl", {X64Reg::Rsp, RegWidth::Byte}},   {"bpl", {X64Reg::Rbp, RegWidth::Byte}},
-      {"sil", {X64Reg::Rsi, RegWidth::Byte}},   {"dil", {X64Reg::Rdi, RegWidth::Byte}},
-      {"r8b", {X64Reg::R8, RegWidth::Byte}},    {"r9b", {X64Reg::R9, RegWidth::Byte}},
-      {"r10b", {X64Reg::R10, RegWidth::Byte}},  {"r11b", {X64Reg::R11, RegWidth::Byte}},
-      {"r12b", {X64Reg::R12, RegWidth::Byte}},  {"r13b", {X64Reg::R13, RegWidth::Byte}},
-      {"r14b", {X64Reg::R14, RegWidth::Byte}},  {"r15b", {X64Reg::R15, RegWidth::Byte}},
+      {"rax", {X64Reg::Rax, RegWidth::Qword}},     {"rcx", {X64Reg::Rcx, RegWidth::Qword}},
+      {"rdx", {X64Reg::Rdx, RegWidth::Qword}},     {"rbx", {X64Reg::Rbx, RegWidth::Qword}},
+      {"rsp", {X64Reg::Rsp, RegWidth::Qword}},     {"rbp", {X64Reg::Rbp, RegWidth::Qword}},
+      {"rsi", {X64Reg::Rsi, RegWidth::Qword}},     {"rdi", {X64Reg::Rdi, RegWidth::Qword}},
+      {"r8", {X64Reg::R8, RegWidth::Qword}},       {"r9", {X64Reg::R9, RegWidth::Qword}},
+      {"r10", {X64Reg::R10, RegWidth::Qword}},     {"r11", {X64Reg::R11, RegWidth::Qword}},
+      {"r12", {X64Reg::R12, RegWidth::Qword}},     {"r13", {X64Reg::R13, RegWidth::Qword}},
+      {"r14", {X64Reg::R14, RegWidth::Qword}},     {"r15", {X64Reg::R15, RegWidth::Qword}},
+      {"eax", {X64Reg::Rax, RegWidth::Dword}},     {"ecx", {X64Reg::Rcx, RegWidth::Dword}},
+      {"edx", {X64Reg::Rdx, RegWidth::Dword}},     {"ebx", {X64Reg::Rbx, RegWidth::Dword}},
+      {"esp", {X64Reg::Rsp, RegWidth::Dword}},     {"ebp", {X64Reg::Rbp, RegWidth::Dword}},
+      {"esi", {X64Reg::Rsi, RegWidth::Dword}},     {"edi", {X64Reg::Rdi, RegWidth::Dword}},
+      {"r8d", {X64Reg::R8, RegWidth::Dword}},      {"r9d", {X64Reg::R9, RegWidth::Dword}},
+      {"r10d", {X64Reg::R10, RegWidth::Dword}},    {"r11d", {X64Reg::R11, RegWidth::Dword}},
+      {"r12d", {X64Reg::R12, RegWidth::Dword}},    {"r13d", {X64Reg::R13, RegWidth::Dword}},
+      {"r14d", {X64Reg::R14, RegWidth::Dword}},    {"r15d", {X64Reg::R15, RegWidth::Dword}},
+      {"ax", {X64Reg::Rax, RegWidth::Word}},       {"cx", {X64Reg::Rcx, RegWidth::Word}},
+      {"dx", {X64Reg::Rdx, RegWidth::Word}},       {"bx", {X64Reg::Rbx, RegWidth::Word}},
+      {"sp", {X64Reg::Rsp, RegWidth::Word}},       {"bp", {X64Reg::Rbp, RegWidth::Word}},
+      {"si", {X64Reg::Rsi, RegWidth::Word}},       {"di", {X64Reg::Rdi, RegWidth::Word}},
+      {"r8w", {X64Reg::R8, RegWidth::Word}},       {"r9w", {X64Reg::R9, RegWidth::Word}},
+      {"r10w", {X64Reg::R10, RegWidth::Word}},     {"r11w", {X64Reg::R11, RegWidth::Word}},
+      {"r12w", {X64Reg::R12, RegWidth::Word}},     {"r13w", {X64Reg::R13, RegWidth::Word}},
+      {"r14w", {X64Reg::R14, RegWidth::Word}},     {"r15w", {X64Reg::R15, RegWidth::Word}},
+      {"al", {X64Reg::Rax, RegWidth::Byte}},       {"cl", {X64Reg::Rcx, RegWidth::Byte}},
+      {"dl", {X64Reg::Rdx, RegWidth::Byte}},       {"bl", {X64Reg::Rbx, RegWidth::Byte}},
+      {"spl", {X64Reg::Rsp, RegWidth::Byte}},      {"bpl", {X64Reg::Rbp, RegWidth::Byte}},
+      {"sil", {X64Reg::Rsi, RegWidth::Byte}},      {"dil", {X64Reg::Rdi, RegWidth::Byte}},
+      {"r8b", {X64Reg::R8, RegWidth::Byte}},       {"r9b", {X64Reg::R9, RegWidth::Byte}},
+      {"r10b", {X64Reg::R10, RegWidth::Byte}},     {"r11b", {X64Reg::R11, RegWidth::Byte}},
+      {"r12b", {X64Reg::R12, RegWidth::Byte}},     {"r13b", {X64Reg::R13, RegWidth::Byte}},
+      {"r14b", {X64Reg::R14, RegWidth::Byte}},     {"r15b", {X64Reg::R15, RegWidth::Byte}},
+      {"ah", {X64Reg::Rax, RegWidth::Byte, true}}, {"ch", {X64Reg::Rcx, RegWidth::Byte, true}},
+      {"dh", {X64Reg::Rdx, RegWidth::Byte, true}}, {"bh", {X64Reg::Rbx, RegWidth::Byte, true}},
   };
   auto found = kRegisters.find(name);
   if (found == kRegisters.end()) {
-    if (name == "ah" || name == "ch" || name == "dh" || name == "bh") {
-      reject(fn, instruction,
-             "high-byte register '" + name +
-                 "' is not supported; use al/cl/dl/bl or the REX forms spl/bpl/sil/dil");
-    }
     reject(fn, instruction,
            "unknown register '" + name +
-               "' (the assembler accepts rax..r15, eax..r15d, ax..r15w and al..r15b)");
+               "' (the assembler accepts rax..r15, eax..r15d, ax..r15w, al..r15b and "
+               "ah/ch/dh/bh)");
   }
   return found->second;
+}
+
+std::uint8_t registerCode(AsmRegister reg) {
+  const auto code = static_cast<std::uint8_t>(reg.reg);
+  return reg.highByte ? static_cast<std::uint8_t>(code + 4) : code;
+}
+
+std::string highByteName(AsmRegister reg) {
+  switch (reg.reg) {
+    case X64Reg::Rax:
+      return "ah";
+    case X64Reg::Rcx:
+      return "ch";
+    case X64Reg::Rdx:
+      return "dh";
+    case X64Reg::Rbx:
+      return "bh";
+    default:
+      return "high-byte";
+  }
+}
+
+// A high-byte register shares ModRM codes 4-7 with spl/bpl/sil/dil: only the
+// absence of REX decides which name the CPU sees. Every other byte register
+// outside al/cl/dl/bl needs REX, so it cannot appear in the same instruction.
+void requireHighByteCompatible(const AsmFunction& fn, const AsmInstruction& instruction,
+                               AsmRegister high, AsmRegister other, const std::string& otherName) {
+  if (other.highByte) return;
+  if (static_cast<std::uint8_t>(other.reg) >= 4) {
+    reject(fn, instruction,
+           "high-byte register '" + highByteName(high) + "' cannot be used with '" + otherName +
+               "' because it needs a REX prefix");
+  }
 }
 
 void requireOperands(const AsmFunction& fn, const AsmInstruction& instruction, std::size_t count) {
@@ -178,7 +210,35 @@ struct AsmMemory {
   std::optional<X64Reg> index;
   int scale = 1;
   std::int64_t disp = 0;
+  std::optional<RegWidth> width;
 };
+
+void requireHighByteMemory(const AsmFunction& fn, const AsmInstruction& instruction,
+                           AsmRegister high, const AsmMemory& memory) {
+  if (static_cast<std::uint8_t>(memory.base) >= 8 ||
+      (memory.index && static_cast<std::uint8_t>(*memory.index) >= 8)) {
+    reject(fn, instruction,
+           "high-byte register '" + highByteName(high) +
+               "' cannot be used with a memory operand whose base or index needs "
+               "a REX prefix");
+  }
+}
+
+std::optional<RegWidth> memoryWidth(const AsmOperand& operand) {
+  switch (operand.width) {
+    case AsmOperand::Width::None:
+      return std::nullopt;
+    case AsmOperand::Width::Byte:
+      return RegWidth::Byte;
+    case AsmOperand::Width::Word:
+      return RegWidth::Word;
+    case AsmOperand::Width::Dword:
+      return RegWidth::Dword;
+    case AsmOperand::Width::Qword:
+      return RegWidth::Qword;
+  }
+  return std::nullopt;
+}
 
 AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction,
                         std::size_t index) {
@@ -195,6 +255,10 @@ AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction
   AsmMemory memory;
   memory.base = baseReg.reg;
   memory.disp = operand.disp;
+  memory.width = memoryWidth(operand);
+  if (memory.width && instruction.mnemonic != "mov") {
+    reject(fn, instruction, "an explicit memory width is only supported on a 'mov' memory operand");
+  }
   if (!operand.index.empty()) {
     const AsmRegister indexReg = parseRegister(fn, instruction, operand.index);
     if (indexReg.width != RegWidth::Qword) {
@@ -236,10 +300,23 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     if (target.width != source.width) {
       reject(fn, instruction, "'mov' operands must have the same width");
     }
+    if (target.highByte || source.highByte) {
+      if (target.highByte) {
+        requireHighByteCompatible(fn, instruction, target, source, src.name);
+      } else {
+        requireHighByteCompatible(fn, instruction, source, target, dst.name);
+      }
+      cg.movHighByteReg(registerCode(target), registerCode(source));
+      return;
+    }
     cg.movRegSized(target.reg, source.reg, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Immediate) {
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
+    if (target.highByte) {
+      cg.movHighByteImm(registerCode(target), immediate8Bits(fn, instruction, 1));
+      return;
+    }
     std::int64_t value = src.imm;
     if (target.width == RegWidth::Dword) {
       value = immediate32Bits(fn, instruction, 1);
@@ -253,6 +330,19 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     const AsmMemory memory = memoryOperand(fn, instruction, 1);
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
+    if (memory.width && *memory.width != target.width) {
+      reject(fn, instruction, "explicit memory width does not match '" + dst.name + "'");
+    }
+    if (target.highByte) {
+      requireHighByteMemory(fn, instruction, target, memory);
+      if (memory.index) {
+        cg.movHighByteFromMemIndexed(registerCode(target), memory.base, *memory.index, memory.scale,
+                                     memory.disp);
+      } else {
+        cg.movHighByteFromMem(registerCode(target), memory.base, memory.disp);
+      }
+      return;
+    }
     if (memory.index) {
       cg.movFromMemIndexedSized(target.reg, memory.base, *memory.index, memory.scale, memory.disp,
                                 operandSize(target.width));
@@ -262,6 +352,19 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
     const AsmMemory memory = memoryOperand(fn, instruction, 0);
     const AsmRegister source = parseRegister(fn, instruction, src.name);
+    if (memory.width && *memory.width != source.width) {
+      reject(fn, instruction, "explicit memory width does not match '" + src.name + "'");
+    }
+    if (source.highByte) {
+      requireHighByteMemory(fn, instruction, source, memory);
+      if (memory.index) {
+        cg.movHighByteToMemIndexed(registerCode(source), memory.base, *memory.index, memory.scale,
+                                   memory.disp);
+      } else {
+        cg.movHighByteToMem(registerCode(source), memory.base, memory.disp);
+      }
+      return;
+    }
     if (memory.index) {
       cg.movToMemIndexedSized(memory.base, *memory.index, memory.scale, memory.disp, source.reg,
                               operandSize(source.width));
@@ -270,10 +373,27 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     }
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Immediate) {
     const AsmMemory memory = memoryOperand(fn, instruction, 0);
+    const RegWidth width = memory.width.value_or(RegWidth::Qword);
+    std::int64_t value = 0;
+    switch (width) {
+      case RegWidth::Qword:
+        value = immediate32(fn, instruction, 1);
+        break;
+      case RegWidth::Dword:
+        value = immediate32Bits(fn, instruction, 1);
+        break;
+      case RegWidth::Word:
+        value = immediate16Bits(fn, instruction, 1);
+        break;
+      case RegWidth::Byte:
+        value = immediate8Bits(fn, instruction, 1);
+        break;
+    }
     if (memory.index) {
-      cg.movImmToMemIndexed(memory.base, *memory.index, memory.scale, memory.disp, src.imm);
+      cg.movImmToMemIndexedSized(memory.base, *memory.index, memory.scale, memory.disp, value,
+                                 operandSize(width));
     } else {
-      cg.movImmToMem(memory.base, memory.disp, src.imm);
+      cg.movImmToMemSized(memory.base, memory.disp, value, operandSize(width));
     }
   } else {
     reject(fn, instruction, "unsupported 'mov' operand combination");
@@ -300,8 +420,21 @@ void emitAlu(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     if (dst.width != rhs.width) {
       reject(fn, instruction, "'" + op + "' operands must have the same width");
     }
+    if (dst.highByte || rhs.highByte) {
+      if (dst.highByte) {
+        requireHighByteCompatible(fn, instruction, dst, rhs, src.name);
+      } else {
+        requireHighByteCompatible(fn, instruction, rhs, dst, instruction.operands[0].name);
+      }
+      cg.aluHighByteReg(aluOp(op), registerCode(dst), registerCode(rhs));
+      return;
+    }
     cg.aluRegSized(aluOp(op), dst.reg, rhs.reg, operandSize(dst.width));
   } else if (src.kind == AsmOperand::Kind::Immediate) {
+    if (dst.highByte) {
+      cg.aluHighByteImm(aluOp(op), registerCode(dst), immediate8Bits(fn, instruction, 1));
+      return;
+    }
     std::int64_t value = 0;
     if (dst.width == RegWidth::Qword) {
       value = immediate32(fn, instruction, 1);
@@ -329,7 +462,11 @@ void emitShift(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruc
     if (src.name != "cl") {
       reject(fn, instruction, "a variable shift must use 'cl' as the count");
     }
-    cg.shiftSized(dst.reg, left, true, 0, operandSize(dst.width));
+    if (dst.highByte) {
+      cg.shiftHighByte(registerCode(dst), left, true, 0);
+    } else {
+      cg.shiftSized(dst.reg, left, true, 0, operandSize(dst.width));
+    }
     return;
   }
   if (src.kind != AsmOperand::Kind::Immediate) {
@@ -338,7 +475,11 @@ void emitShift(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruc
   if (src.imm < 0 || src.imm > 255) {
     reject(fn, instruction, "the shift count must fit in an unsigned byte");
   }
-  cg.shiftSized(dst.reg, left, false, static_cast<std::uint8_t>(src.imm), operandSize(dst.width));
+  if (dst.highByte) {
+    cg.shiftHighByte(registerCode(dst), left, false, static_cast<std::uint8_t>(src.imm));
+  } else {
+    cg.shiftSized(dst.reg, left, false, static_cast<std::uint8_t>(src.imm), operandSize(dst.width));
+  }
 }
 
 // `test` sets the flags from a bitwise AND without writing a destination, which
@@ -356,16 +497,43 @@ void emitTest(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruct
     return;
   }
   const AsmRegister target = parseRegister(fn, instruction, dst.name);
+  if (target.highByte) {
+    if (src.kind == AsmOperand::Kind::Immediate) {
+      cg.testHighByteImm(registerCode(target), immediate8Bits(fn, instruction, 1));
+      return;
+    }
+    if (src.kind == AsmOperand::Kind::Register) {
+      const AsmRegister source = parseRegister(fn, instruction, src.name);
+      if (source.width != RegWidth::Byte) {
+        reject(fn, instruction, "'test' operands must have the same width");
+      }
+      requireHighByteCompatible(fn, instruction, target, source, src.name);
+      cg.testHighByteReg(registerCode(target), registerCode(source));
+      return;
+    }
+    reject(fn, instruction, "unsupported 'test' operand combination");
+  }
+  std::optional<AsmRegister> sourceReg;
+  if (src.kind == AsmOperand::Kind::Register) {
+    sourceReg = parseRegister(fn, instruction, src.name);
+    if (sourceReg->highByte) {
+      if (target.width != RegWidth::Byte) {
+        reject(fn, instruction, "'test' operands must have the same width");
+      }
+      requireHighByteCompatible(fn, instruction, *sourceReg, target, dst.name);
+      cg.testHighByteReg(registerCode(target), registerCode(*sourceReg));
+      return;
+    }
+  }
   if (target.width != RegWidth::Qword && target.width != RegWidth::Dword) {
     reject(fn, instruction,
            "the supported forms are 'test al, imm8', 'test r64, imm' and 'test r64, r64'");
   }
-  if (src.kind == AsmOperand::Kind::Register) {
-    const AsmRegister source = parseRegister(fn, instruction, src.name);
-    if (source.width != RegWidth::Qword) {
+  if (sourceReg) {
+    if (sourceReg->width != RegWidth::Qword) {
       reject(fn, instruction, "'test' with two registers takes 64-bit registers");
     }
-    cg.testRegReg(target.reg, source.reg);
+    cg.testRegReg(target.reg, sourceReg->reg);
     return;
   }
   if (src.kind == AsmOperand::Kind::Immediate) {

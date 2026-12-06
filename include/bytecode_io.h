@@ -96,10 +96,12 @@
 // field's scalar name. Version 7 adds the `asm fn` label definitions and the
 // label operand kind (PHASE 16.1), so a branch target survives the round trip.
 // Version 8 adds the `asm fn` scaled index register and its scale to a memory
-// operand, so `[base+index*scale+disp]` survives the round trip.
+// operand, so `[base+index*scale+disp]` survives the round trip. Version 9 adds
+// the optional explicit memory width (`byte`/`word`/`dword`/`qword`) to an
+// operand, so `mov dword [rax], 1` survives the round trip.
 // A reader rejects any other version, so an older image does not silently
 // decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 8;
+constexpr std::uint32_t kOskcVersion = 9;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

@@ -396,6 +396,29 @@ void CodeGen::movImmToMem32(X64Reg base, std::int64_t disp, std::int64_t value) 
   emit32(static_cast<std::int32_t>(value));
 }
 
+void CodeGen::movImmToMemSized(X64Reg base, std::int64_t disp, std::int64_t value,
+                               OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMem(base, disp, value);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movImmToMem32(base, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmDisp(0, b, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else {
+    emit16(static_cast<std::uint16_t>(value));
+  }
+}
+
 // mov r/m8, imm8: opcode C6 /0. `storeToMem` covers 64-bit stores only; the
 // integer-to-text routine writes individual characters, so it needs the
 // byte form. No REX.W, but a REX prefix still selects spl/bpl/sil/dil.
@@ -419,6 +442,69 @@ void CodeGen::movByteToMem(X64Reg base, std::int64_t disp, X64Reg src) {
   emitByte(byte);
   emitByte(0x88);
   modRmDisp(s, b, disp);
+}
+
+// High-byte forms. A REX prefix is never emitted: with one, ModRM codes 4-7
+// name spl/bpl/sil/dil instead of ah/ch/dh/bh. The caller has already rejected
+// every operand that would require REX (r8-r15, or spl/bpl/sil/dil).
+void CodeGen::movHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x88);  // mov r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::movHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(static_cast<std::uint8_t>(0xB0 + (dst & 7)));  // mov r8, imm8
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::movHighByteToMem(std::uint8_t src, X64Reg base, std::int64_t disp) {
+  emitByte(0x88);
+  modRmDisp(src, enc(base), disp);
+}
+
+void CodeGen::movHighByteToMemIndexed(std::uint8_t src, X64Reg base, X64Reg index, int scale,
+                                      std::int64_t disp) {
+  emitByte(0x88);
+  modRmSib(src, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::movHighByteFromMem(std::uint8_t dst, X64Reg base, std::int64_t disp) {
+  emitByte(0x8A);
+  modRmDisp(dst, enc(base), disp);
+}
+
+void CodeGen::movHighByteFromMemIndexed(std::uint8_t dst, X64Reg base, X64Reg index, int scale,
+                                        std::int64_t disp) {
+  emitByte(0x8A);
+  modRmSib(dst, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::aluHighByteReg(AluOp op, std::uint8_t dst, std::uint8_t src) {
+  emitByte(aluOpcode(op, true));
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::aluHighByteImm(AluOp op, std::uint8_t dst, std::int64_t value) {
+  emitByte(0x80);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (aluDigit(op) << 3) | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::shiftHighByte(std::uint8_t dst, bool left, bool byCl, std::uint8_t count) {
+  emitByte(byCl ? 0xD2 : 0xC0);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (dst & 7)));
+  if (!byCl) emitByte(count);
+}
+
+void CodeGen::testHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(0xF6);  // test r/m8, imm8 (/0)
+  emitByte(static_cast<std::uint8_t>(0xC0 | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::testHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x84);  // test r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
 }
 
 void CodeGen::leaRip(X64Reg dst, std::int32_t ripDelta) {
@@ -814,6 +900,28 @@ void CodeGen::movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int6
   emitByte(0xC7);
   modRmSib(0, b, i, scale, disp);
   emit32(static_cast<std::int32_t>(value));
+}
+
+void CodeGen::movImmToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                      std::int64_t value, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMemIndexed(base, index, scale, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(false, 0, true, i, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmSib(0, b, i, scale, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else if (size == OperandSize::Word) {
+    emit16(static_cast<std::uint16_t>(value));
+  } else {
+    emit32(static_cast<std::int32_t>(value));
+  }
 }
 
 void CodeGen::aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size) {

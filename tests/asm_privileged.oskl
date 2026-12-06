@@ -101,4 +101,35 @@ asm fn wordByteSubregisters(a: int64, b: int64): void {
     cmp al, dil;
 }
 
+// High-byte registers share ModRM codes 4-7 with spl/bpl/sil/dil, so these
+// forms must be encoded without any REX prefix. The function is never called.
+asm fn highByteRegisters(a: int64, b: int64): void {
+    mov ax, di;
+    mov ah, al;
+    mov al, ah;
+    mov ch, cl;
+    mov dh, dl;
+    mov bh, bl;
+    mov ah, 0x12;
+    add ah, al;
+    add al, ah;
+    sub ah, 1;
+    and ah, 0x0f;
+    or ah, 1;
+    xor ah, 2;
+    cmp ah, al;
+    shl ah, 1;
+    shr bh, cl;
+    test ah, 0x10;
+    test ah, al;
+    test al, ah;
+    mov [rsp-8], ah;
+    mov ah, [rsp-8];
+    mov [rsp], ah;
+    mov ah, [rsp];
+    mov ah, [rbp-8];
+    mov ah, [rdi+rsi*8];
+    mov [rdi+rsi*8], ah;
+}
+
 print("ok");
