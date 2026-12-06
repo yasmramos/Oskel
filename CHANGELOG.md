@@ -265,6 +265,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **`oskelp` reports a missing path the same way on Windows.** The reference
+  printed `std::error_code::message()` ("The system cannot find the path
+  specified."), which is localized and differs from the Oskel implementation's
+  `No such file or directory`, so `oskelp.oskl_parity` failed on
+  `windows-latest`. `fileErrorMessage` maps a missing file or path to the
+  POSIX sentence and keeps `ec.message()` for every other error.
+
 - **`std.path` treats a Windows drive path as absolute.** `isAbsolute("C:/a")`
   was false everywhere because only a leading separator counted, so a Windows
   program that re-resolved an already absolute path joined it onto the current
