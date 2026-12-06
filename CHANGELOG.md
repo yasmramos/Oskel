@@ -1435,7 +1435,7 @@ may change between minor versions.
   in an async function now correctly rejects `await` (the async context no
   longer leaks into a nested body). `tests/72_async_top_level.oskl`,
   `tests/native_build_async_top_level.oskl` (VM/AOT/WASM) and
-  `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.10.
+  `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.9.
 - **Deadlock and unhandled-rejection diagnostics (PHASE 11.2.4b).** The
   generated scheduler now tracks live tasks and rejected futures. When the
   ready queue empties, `__oskel_async_finish` scans the task registry: a task
@@ -3125,7 +3125,7 @@ may change between minor versions.
   fusion is a peephole rewrite of the emission, not a superinstruction.
 
 - **FFI is documented as hosted-only under `oskel build`.** The decision (PHASE
-  7f) is recorded in `docs/language.md` §4.6 and §16 and BACKLOG §7.20: a program
+  7f) is recorded in `docs/language.md` §4.5 and §16 and BACKLOG §7.20: a program
   using `extern "C"` builds with `--mode hosted`; the freestanding default, which
   is self-contained by construction, reports the unresolved symbol instead of
   emitting a broken binary. This is the design, not a temporary gap.
@@ -3147,7 +3147,7 @@ may change between minor versions.
   is not part of 0.1.0), and described the AOT backend as lowering pointers and
   callbacks to stubs when PHASE 7f only resolves a scalar `extern "C"` call in
   the hosted link mode. A new "Implementation status" table opens the document
-  and §16 and §4.6/§15 are corrected to match the tree. Documentation only.
+  and §16 and §4.5/§15 are corrected to match the tree. Documentation only.
 
 - **Bare-metal boot tests now run in CI instead of skipping, on all three
   platforms.** The `bare_metal_test` end-to-end cases boot the kernel under

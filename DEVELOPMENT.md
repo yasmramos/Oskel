@@ -418,7 +418,7 @@ previous one.
   parameters and return types, checked at compile time and then **erased**
   (identical bytecode with or without the annotation, so the VM and the AOT
   backend never see a type). Accepted names are the `type()` primitives plus
-  `any`; `int` widens to `float`. See `docs/language.md` §4.6 and
+  `any`; `int` widens to `float`. See `docs/language.md` §4.5 and
   `tests/16_types.oskl`.
 - Local type inference: `let x = 5` (x: int) — **done**: the type is inferred
   from literal initializers and from other typed bindings, and later
@@ -429,7 +429,7 @@ previous one.
   short-circuiting), `a?.b` (safe access, read-only) and `a!!` (non-null
   assertion). Only `nil` triggers them (not truthiness), and none adds an
   opcode: `??`/`?.` lower to `EQ`/`JMP_IF_*`/`GETTABLE`/`MOVE`, `!!` to a call
-  to the hidden `$nonNull` helper. See `docs/language.md` §4.6 and §5.8.1 and
+  to the hidden `$nonNull` helper. See `docs/language.md` §4.5 and §5.8.1 and
   `tests/17_nullability.oskl`.
 - `defer { ... }` — **done**: the deferred block is inlined at every exit from
   its scope (fall-through, `return`, `break`/`continue`), LIFO order, no new
@@ -468,7 +468,7 @@ previous one.
   shorthand `Point { x, y }` (sugar for `Point { x: x, y: y }`, from the
   variables in scope), a parser-only desugaring. A struct name is a valid
   annotation and is visible to the whole file (like a hoisted `fn`). See
-  `docs/language.md` §4.7 and `tests/18_structs.oskl`.
+  `docs/language.md` §4.6 and `tests/18_structs.oskl`.
 - `switch` simple (literals and ranges) — **done**: no fallthrough, labels are
   literals, integer ranges or `const` names (a top-level `const`, or a local
   `const`/`let` in the same frame; the compiler rejects any other name, so a
@@ -489,7 +489,7 @@ previous one.
   function still returns `nil` at run time, so no opcode and no runtime type is
   added. `return expr;` is rejected in a `void` function (use a bare
   `return;`), and a `void` expression cannot be used as a value. See
-  `docs/language.md` §4.6 and `tests/27_void.oskl`.
+  `docs/language.md` §4.5 and `tests/27_void.oskl`.
 - **Variadic parameters** — **done**: a trailing `rest...` parameter
   (`fn sum(first, rest...)`) binds an array holding every extra argument; the
   `...` follows the optional element type (`rest...` or `parts: int...`) and
@@ -651,7 +651,7 @@ previous one.
 - Support for ints, floats, strings, structs, callbacks.
 - **Out-of-scope C shapes.** `long double`, `__int128`, an array by value (it
   decays to a pointer at the ABI, so `ptr` spells it), a union and a bitfield
-  have no Oskel spelling; `docs/language.md` §4.6 records the reasons. A nested
+  have no Oskel spelling; `docs/language.md` §4.5 records the reasons. A nested
   callback is out of scope; a struct parameter inside a callback is supported
   since PHASE 7f.13.
 - **FFI type vocabulary (done)** — the type names needed to *spell* a C
@@ -662,7 +662,7 @@ previous one.
   primitive name. `checkAssignable` knows `nil` is NULL for a pointer (even
   without a `?`), `cstring` upcasts to `ptr`, and the integer family is
   mutually assignable and widens to `float`/`double`. See
-  `docs/language.md` §4.6 and `tests/28_ffi_types.oskl`.
+  `docs/language.md` §4.5 and `tests/28_ffi_types.oskl`.
 - **Pointer runtime representation (done)** — `ptr`/`cstring` is the one FFI
   type with a runtime value of its own: `VType::Ptr` backed by a
   reference-counted `PtrObj` (`PtrKind::Void`/`CString`/`Buffer`). It is an
@@ -677,7 +677,7 @@ previous one.
   `loadByte`, `storeByte`, `intToPtr`/`ptrToInt` and `free` (a released handle
   is a clean runtime error, not a use-after-free). No new opcode: these are
   ordinary host natives. The AOT backend (PHASE 7) lowers the same handles to
-  real C pointers. See `docs/language.md` §4.6, `tests/30_ffi_ptr.oskl` and
+  real C pointers. See `docs/language.md` §4.5, `tests/30_ffi_ptr.oskl` and
   `tests/value_test.cpp`.
 - **`extern` declarations and marshalling (done)** — a C function is declared
   with an `extern "C" { fn ...; }` block or the single-line `extern fn ...;`
@@ -700,9 +700,9 @@ previous one.
   declared width. A parameter may be spelled `string` as well as `cstring`: a
   Oskel string is NUL-terminated and alive for the whole call, so it is a valid
   `const char *`; a `string` is not a valid *return* type (C returns a
-  `cstring`). See `docs/language.md` §4.6 and `tests/29_extern_c.oskl` /
+  `cstring`). See `docs/language.md` §4.5 and `tests/29_extern_c.oskl` /
   `tests/33_extern_single.oskl`.
-- **Structs by value (done)** — a `struct` (see `docs/language.md` §4.7) crosses
+- **Structs by value (done)** — a `struct` (see `docs/language.md` §4.6) crosses
   the C boundary as a parameter and as a return value. The compiler resolves the struct's fields
   from its declaration into a `ffi::TypeSpec` on the proto's `ExternSymbol`, and
   `ffi_types.h` computes the C layout (natural alignment, field offsets) and the
@@ -722,7 +722,7 @@ previous one.
   CMake gates the script test). A non-x86-64 host rejects the declaration, so it
   fails cleanly at compile time instead of crashing at the call. Scalars stay
   portable because the call is a typed function pointer. See
-  `docs/language.md` §4.6 and `tests/31_ffi_struct.oskl`.
+  `docs/language.md` §4.5 and `tests/31_ffi_struct.oskl`.
 - **Class-MEMORY structs by value (done, PHASE 7f.7)** — a struct larger than
   two eightbytes (more than 16 bytes) is class MEMORY: it travels in the
   outgoing stack-argument area and is returned through a hidden `sret` buffer the
@@ -780,7 +780,7 @@ previous one.
   lowers callbacks to its own generated stubs and neither links a host FFI
   library. The boundary check (`tests/check_compiler_boundary.cmake`) forbids
   the compiler and the native backend from including `ffi_marshal.h` or a host
-  FFI library, so the split cannot regress. See `docs/language.md` §4.6, `tests/32_ffi_callback.oskl` and
+  FFI library, so the split cannot regress. See `docs/language.md` §4.5, `tests/32_ffi_callback.oskl` and
   `tests/vm_test.cpp`.
 - **C variadics (done)** — a trailing bare `...` declares a C variadic
   (`extern "C" { fn printf(fmt: cstring, ...): int; }`): the named parameters
@@ -797,7 +797,7 @@ previous one.
   x64); off that the declaration is rejected at compile time
   (`OSKEL_FFI_VARIADIC` skips the script test). `oskel build` does not consult
   that flag: the AOT backend lowers the variadic itself on System V and Win64
-  (7f.10). See `docs/language.md` §4.6 and
+  (7f.10). See `docs/language.md` §4.5 and
   `tests/53_ffi_variadic.oskl`.
 
 ### PHASE 6.7 — Error handling ✅
@@ -851,7 +851,7 @@ Slices, each independently shippable:
   `testUnionTypes` in `compiler_test.cpp`.
 - **6.7.5 `@MustUse` (done)** — a warning (never a hard error) when a
   `@MustUse` return is discarded, matching Rust `#[must_use]` and Kotlin
-  `@CheckReturnValue`. A hard error would violate the `docs/language.md` §4.6
+  `@CheckReturnValue`. A hard error would violate the `docs/language.md` §4.5
   principle that inference never rejects a program that would have run. `_ = expr`
   acknowledges a discard. `@` is a new lexer token (`Tok::At`), the only
   grammar change: `@MustUse` precedes a `fn` or `native fn` and sets a
@@ -3038,7 +3038,7 @@ Fixtures: `tests/69_interfaces.oskl`,
 `tests/native_build_interfaces.oskl` (AOT and WASM, including a class that
 implements an imported interface), `tests/errors/interface_missing_method.oskl`
 and `tests/errors/interface_arity.oskl` (rejections). See `docs/language.md`
-§4.8.2.
+§4.7.2.
 
 ### PHASE 12.3 — Class inheritance (`extends`/`super`) ✅
 
@@ -3074,7 +3074,7 @@ an earlier REPL entry), and the `tests/errors/class_extends_unknown.oskl`,
 `class_inheritance_cycle.oskl`, `class_override_arity.oskl`,
 `class_override_async.oskl`, `class_missing_super_args.oskl`,
 `class_field_shadow_parent.oskl` and `class_interface_inherited_missing.oskl`
-rejections. See `docs/language.md` §4.8.1.
+rejections. See `docs/language.md` §4.7.1.
 
 ### Post-1.0 — Other features
 
