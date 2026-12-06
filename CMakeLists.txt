@@ -1016,6 +1016,19 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example-ledger"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example_ledger.cmake")
 
+  # End-to-end: the complete `examples/baremetal-hello` project. It checks and
+  # tests the project through `oskelp`, builds the multiboot image and, when
+  # QEMU is available, boots it and checks the serial report.
+  add_test(NAME oskelp.example_baremetal
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DEXAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/baremetal-hello"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example-baremetal"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example_baremetal.cmake")
+  set_tests_properties(oskelp.example_baremetal PROPERTIES TIMEOUT 180)
+
   # --- REPL scripted test (clear) ---
   add_test(NAME repl.clear
     COMMAND ${CMAKE_COMMAND}

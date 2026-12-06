@@ -1,0 +1,28 @@
+// The kernel's formatting layer is pure, so the development VM can test it
+// without QEMU or any hardware.
+
+import { bcdToInt, hex, mib, twoDigits, vendorString } from baremetal_hello.report;
+
+assertEq(hex(0x1A2B, 4), "1A2B");
+assertEq(hex(0x0F, 2), "0F");
+assertEq(hex(0x1234, 2), "34");
+assertEq(hex(0, 2), "00");
+
+assertEq(twoDigits(7), "07");
+assertEq(twoDigits(42), "42");
+assertEq(twoDigits(0), "00");
+
+assertEq(bcdToInt(0x00), 0);
+assertEq(bcdToInt(0x12), 12);
+assertEq(bcdToInt(0x59), 59);
+
+// "Genu" + "ineI" + "ntel", packed the way CPUID returns them.
+let low = 0x49656E69756E6547;
+let high = 0x6C65746E;
+assertEq(vendorString(low, high), "GenuineIntel");
+
+assertEq(mib(0), "unknown");
+assertEq(mib(128 * 1024 * 1024), "128 MiB");
+assertEq(mib(3 * 1024 * 1024 + 512 * 1024), "3 MiB");
+
+print("report_test: ok");
