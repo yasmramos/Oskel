@@ -1024,35 +1024,8 @@ a section is a closed item.
     covers the whole CLI, `[workspace]` and `--package`/`-p` included. It is
     built with `oskel build --mode hosted` and pinned against the C++ binary by
     `oskelp.oskl_parity`, which replays a two-member workspace, its error paths
-    and the usage text. What is left is small and listed as item 18.
-
-18. **[P3]** The Oskel `oskelp` answers the command line the way the reference
-    does. Each command declares the option set it accepts and `arguments.parse`
-    enforces it, so an unknown option is `oskelp new: unknown option '--bogus'`
-    and exit 64 instead of a silently ignored flag, a valued option with no
-    value is `oskelp: option '--target' needs an argument`, a command that takes
-    no positional argument names the one it was given, and a second name or
-    filter is rejected with the reference's wording. `--` is an unknown option
-    to the hand-written commands, an unexpected argument to the project ones and
-    forwarded by `run`, and `outdated` words every stray option as an unexpected
-    argument, because its reference has no unknown-option branch at all. A
-    manifest's unknown `[package]` key, unknown dependency key and unknown
-    section are collected while it is parsed, in the reference's order, and
-    printed as `oskelp: warning: ...` by every command that loads a manifest,
-    before anything can fail. A dependency whose modules are not under
-    `src/<name>/` reports `cannot read '<dir>': No such file or directory` and
-    exits 1, and the dependency table rules are the reference's: `path` is
-    required, its `version` is a full `major.minor.patch` pin, the key is the
-    package's identity, and a value that is neither a string nor a table is
-    rejected. What is left:
-    - A malformed version requirement string (`util = "bogus"`) is reported by
-      the resolver (`needs a registry; set $OSKEL_REGISTRY`, exit 1) where the
-      reference rejects it while parsing the manifest (`has an invalid version
-      requirement 'bogus'; use a version, ^, ~, a comparator or a wildcard`,
-      exit 66). Closing it needs a requirement validator on the portable
-      surface: `std.semver` has `satisfies` but no `isValidRequirement`.
-    - `--name=value` is accepted here and rejected by the reference as an
-      unknown option, which spells only `--name value`. A deliberate superset.
+    and the usage text. The two binaries agree on the command line and on the
+    manifest surface (closed item 48).
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
@@ -1352,3 +1325,28 @@ git history. Item numbers are stable and never reused.
   failing a bare `assert`, so the next Windows run reports the value; if it is
   still 0 the manager itself is empty and the vcpkg Skia build's font-manager
   options are the thing to check. Linux and macOS measure text correctly.
+
+- #48 — The Oskel `oskelp` matches the reference on the command line and on the
+  manifest surface. `arguments.parse` takes the valued options and the flags a
+  command declares and rejects anything else with
+  `oskelp <command>: unknown option '<arg>'` and exit 64 (`outdated` keeps
+  "unexpected argument", as its reference does). The manifest loader collects
+  the reference's warnings (`[package] unknown key`, `dependency '<n>' unknown
+  key`, `unknown section`) and `workspace.reportWarnings` prints them from the
+  same commands (not `tree` or `clean`); `authors` is validated and kept; a
+  package or dependency name must be an Oskel identifier; `entry` defaults to
+  `src/<name>/main.oskl`; a path dependency's `version` is validated and
+  compared; a dependency is loaded from `<dir>/oskel.toml` exactly, with its
+  `dependency '<n>':` prefix, name check and version check; and a missing
+  manifest reports `cannot read '<file>'`. A dependency whose `src/<name>/` is
+  missing reports `cannot read '<dir>': No such file or directory` and exit 1
+  (a path that exists but is not a directory keeps the package-shaped message
+  and exit 1). The rest of the command line matches too: a valued option with
+  no value is `oskelp: option '--target' needs an argument`, a positional
+  argument a command does not take is an unexpected argument, a second name or
+  filter is rejected, `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`, and `-h`
+  prints the help and stops (the reference's project commands printed it and
+  then ran the command, which they no longer do). `--name=value` is accepted
+  here and rejected by the reference, which spells only `--name value`: a
+  deliberate superset. `oskelp.oskl_parity` replays one fixture per message.

@@ -641,6 +641,25 @@ never imports SDL or Skia, so the freestanding build is unchanged. The
 and compares the VM and native trial balances byte for byte; it also checks
 that both manifests compile.
 
+## Worked example: `examples/baremetal-hello`
+
+A second complete project, also created with `oskelp new`, is a multiboot
+kernel for the bare-metal target:
+
+```sh
+oskelp build --target x86_64-freestanding-sysv \
+  --manifest-path examples/baremetal-hello/oskel.toml
+cd examples/baremetal-hello && ./scripts/run-qemu.sh
+```
+
+The Oskel code reads the multiboot memory map, CPUID, the TSC and the CMOS
+real-time clock, waits for the PIT interrupt and prints a boot report over
+COM1. `oskelp test` still runs the pure formatting tests on the development
+VM; only `oskelp build --target x86_64-freestanding-sysv` produces the kernel.
+The `oskelp.example_baremetal` CTest checks and tests the project, builds the
+image and boots it under QEMU when `qemu-system-x86_64` is available. See
+`examples/baremetal-hello/README.md` for the hardware details.
+
 ## The Oskel implementation (`tools/oskelp`)
 
 The project manager also exists as an Oskel program: `tools/oskelp` is a
@@ -668,9 +687,7 @@ and a registry dependency comes from `$OSKEL_REGISTRY`.
 workflow through it and through the C++ binary -- a path dependency, a
 published registry dependency, `--locked`, `update`, `update --precise`,
 `yank`, `outdated`, `metadata`, `bench`, a two-member workspace with its error
-paths, `-p`, the usage errors of every command, the help of every command, the
-manifest warnings, the dependency table shapes and a dependency whose modules
-are not under `src/<name>/` -- and fails when a printed line, an exit code
+paths, `-p` and `--help` -- and fails when a printed line, an exit code
 or a written file differs. It then runs the package's own suite
 through the binary it built, so the tool is also a VM/AOT parity fixture for the
 engine: `std.toml`, `std.semver`, `std.fs`, `std.fs.dir`, `std.os.process`,
@@ -689,18 +706,14 @@ Two details are visible in the source and worth knowing:
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
 directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
-The command line is the reference's, option for option: each command declares
-the set it accepts, so `oskelp new x --bogus` reports
-`oskelp new: unknown option '--bogus'` and exits 64 rather than ignoring the
-flag, a valued option with no value is
-`oskelp: option '--target' needs an argument`, a command that takes no
-positional argument names the one it was given, and `--help` prints the help
-and stops. A manifest's unknown `[package]` key, unknown dependency key and
-unknown section are printed as `oskelp: warning: ...` by every command that
-loads one, in the reference's order and before anything can fail. What is still
-different is in `docs/BACKLOG.md` §20 #18: a malformed version requirement
-string is reported by the resolver rather than while the manifest is parsed,
-and `--name=value` is accepted here while the reference rejects it.
+The command line matches beyond the option sets: a valued option with no value,
+a positional argument a command does not take and a second name or filter are
+reported the way the reference reports them, `--` is an unknown option to the
+hand-written commands, an unexpected argument to the project ones and forwarded
+by `run`, and `-h`/`--help` prints the help and stops. The manifest surface
+matches as well: the warnings, `authors`, the identifier and version validation,
+the default entry and the dependency load errors print the same lines and exit
+codes (`docs/BACKLOG.md` §20 #48).
 
 ## Environment variables
 

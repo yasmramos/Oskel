@@ -1,0 +1,141 @@
+// The hardware half of the kernel: port I/O, CPUID, the TSC, the CMOS RTC and
+// the PIT tick that `clock()` exposes. These functions only run on the
+// bare-metal image; the VM cannot execute an `asm fn` body.
+
+import { bcdToInt, vendorString } from baremetal_hello.report;
+
+const CMOS_INDEX = 0x70;
+const CMOS_DATA = 0x71;
+
+struct RtcTime {
+  year: int;
+  month: int;
+  day: int;
+  hour: int;
+  minute: int;
+  second: int;
+}
+
+asm fn outb(port: int64, value: int64): void {
+  mov dx, di;
+  mov al, sil;
+  out dx, al;
+}
+
+asm fn inb(port: int64): int64 {
+  mov rax, 0;
+  mov dx, di;
+  in al, dx;
+}
+
+asm fn readTsc(): int64 {
+  rdtsc;
+  shl rdx, 32;
+  or rax, rdx;
+}
+
+asm fn cpuidVendorLow(): int64 {
+  mov rax, 0;
+  cpuid;
+  mov eax, ebx;
+  mov r8d, edx;
+  shl r8, 32;
+  or rax, r8;
+}
+
+asm fn cpuidVendorHigh(): int64 {
+  mov rax, 0;
+  cpuid;
+  mov eax, ecx;
+}
+
+fn cmosRead(reg: int): int {
+  outb(CMOS_INDEX, reg);
+  return inb(CMOS_DATA);
+}
+
+fn cmosBusy(): bool {
+  return (cmosRead(0x0A) & 0x80) != 0;
+}
+
+fn waitForCmos(): bool {
+  var guard = 0;
+  while (cmosBusy()) {
+    guard += 1;
+    if (guard > 1_000_000) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn readRtcOnce(): RtcTime {
+  let statusB = cmosRead(0x0B);
+  let binary = (statusB & 0x04) != 0;
+  let is24Hour = (statusB & 0x02) != 0;
+
+  let rawSecond = cmosRead(0x00);
+  let rawMinute = cmosRead(0x02);
+  let rawHour = cmosRead(0x04);
+  let rawDay = cmosRead(0x07);
+  let rawMonth = cmosRead(0x08);
+  let rawYear = cmosRead(0x09);
+
+  let second = binary ? rawSecond : bcdToInt(rawSecond);
+  let minute = binary ? rawMinute : bcdToInt(rawMinute);
+  let day = binary ? rawDay : bcdToInt(rawDay);
+  let month = binary ? rawMonth : bcdToInt(rawMonth);
+  let year = 2000 + (binary ? rawYear : bcdToInt(rawYear));
+
+  // Bit 7 is the PM flag in 12-hour mode and is not part of the hour.
+  let pm = (rawHour & 0x80) != 0;
+  var hour = binary ? (rawHour & 0x7F) : bcdToInt(rawHour & 0x7F);
+  if (!is24Hour) {
+    if (pm && hour < 12) {
+      hour += 12;
+    } else if (!pm && hour == 12) {
+      hour = 0;
+    }
+  }
+
+  return RtcTime {
+    year: year,
+    month: month,
+    day: day,
+    hour: hour,
+    minute: minute,
+    second: second,
+  };
+}
+
+// Read a coherent snapshot: wait out the update cycle, read the fields, then
+// retry if a new update started while they were being read.
+fn readRtc(): RtcTime {
+  var guard = 0;
+  while (guard < 100) {
+    waitForCmos();
+    let snapshot = readRtcOnce();
+    if (!cmosBusy()) {
+      return snapshot;
+    }
+    guard += 1;
+  }
+  return readRtcOnce();
+}
+
+fn cpuVendor(): string {
+  return vendorString(cpuidVendorLow(), cpuidVendorHigh());
+}
+
+// The PIT runs at 100 Hz, so `clock()` advances once per second. A bounded TSC
+// loop keeps the kernel from hanging if a loader leaves the timer masked.
+fn waitForTimerTick(): bool {
+  let startClock = clock();
+  let startTsc = readTsc();
+  while (clock() == startClock) {
+    if (readTsc() - startTsc > 4_000_000_000) {
+      return false;
+    }
+  }
+  return true;
+}

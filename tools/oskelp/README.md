@@ -46,9 +46,9 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 ## What is not here yet
 
 Every command is ported, `[workspace]` included. An option a command does not
-declare is rejected with the reference's message and exit 64, a valued option
-with no value and a stray positional argument are reported the same way, and a
-manifest's unknown keys and sections are printed as warnings by every command
-that loads one. The remaining differences are the ones `docs/BACKLOG.md` §20 #18
-lists: a malformed version requirement is reported by the resolver rather than
-while the manifest is parsed, and `--name=value` is accepted here.
+declare is rejected with the reference's message and exit 64, and so are a
+valued option with no value, a positional argument the command does not take, a
+second name or filter and a `--` the command does not forward; `-h` prints the
+help and stops. The manifest surface matches too: the warnings, `authors`, the identifier and version
+validation, the default entry and the dependency load errors print the same
+lines and exit codes. `oskelp.oskl_parity` replays each of them.

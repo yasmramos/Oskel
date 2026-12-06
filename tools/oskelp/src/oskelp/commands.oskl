@@ -29,15 +29,6 @@ fn warn(message: string): void {
   eprint("oskelp: warning: ${message}");
 }
 
-// The reference prints every member's manifest warnings right after it loads
-// the workspace, before it resolves anything, so a command shows them even
-// when the resolution then fails.
-fn _warnAll(warnings: array): void {
-  for warning in warnings {
-    warn(warning);
-  }
-}
-
 fn _manifestTemplate(name: string): string {
   return "[package]\nname = \"${name}\"\nversion = \"0.1.0\"\nentry = \"src/${name}/main.oskl\"\n\n[dependencies]\n";
 }
@@ -130,7 +121,7 @@ fn _commitEdit(manifestPath: string, package: map, edited: string): map {
   fs.writeText(package.path, edited);
   let committed = project.commit(resolved.workspace, resolved.resolution);
   if (!committed.ok) {
-    return {ok: false, error: committed.error, exit: committed.exit};
+    return {ok: false, error: committed.error, exit: kIoError};
   }
   return {ok: true, error: "", exit: 0};
 }
@@ -201,7 +192,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     return kIoError;
   }
   let ws = loaded.value;
-  _warnAll(workspace.warnings(ws));
+  workspace.reportWarnings(ws);
   let selected = workspace.selectOneMember(ws, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -255,7 +246,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
       }
       updating = true;
     }
-    package.deps[name] = {kind: "registry", req: requirement, path: "", raw: requirement};
+    package.deps[name] = {kind: "registry", req: requirement, path: "", raw: requirement, version: ""};
     let edited = toml.setValue(fs.readText(package.path), ["dependencies", name], requirement);
     let committed = _commitEdit(manifestPath, package, edited);
     if (!committed.ok) {
@@ -322,7 +313,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     }
     updating = true;
   }
-  package.deps[dependencyName] = {kind: "path", req: version, path: stored, raw: stored};
+  package.deps[dependencyName] = {kind: "path", req: version, path: stored, raw: stored, version: version};
   var value = {path: stored};
   if (version != "") {
     value = {path: stored, version: version};
@@ -347,7 +338,7 @@ fn commandRemove(name: string, manifestPath: string, packageName: string): int {
     report(loaded.error);
     return kIoError;
   }
-  _warnAll(workspace.warnings(loaded.value));
+  workspace.reportWarnings(loaded.value);
   let selected = workspace.selectOneMember(loaded.value, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -406,7 +397,6 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
 
 fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
-  _warnAll(prepared.warnings);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -427,7 +417,6 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
 
 fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
-  _warnAll(prepared.warnings);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -461,7 +450,6 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
 
 fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
-  _warnAll(prepared.warnings);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -531,7 +519,6 @@ fn _display(ws: map, package: map, file: string): string {
 
 fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
-  _warnAll(prepared.warnings);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -688,7 +675,6 @@ fn _millis(value: double): string {
 // time includes interpreter or binary startup, exactly as in the reference.
 fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked);
-  _warnAll(prepared.warnings);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -858,7 +844,7 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
     report(loaded.error);
     return kIoError;
   }
-  _warnAll(workspace.warnings(loaded.value));
+  workspace.reportWarnings(loaded.value);
   let selected = workspace.selectOneMember(loaded.value, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -905,7 +891,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
     return kIoError;
   }
   let ws = loaded.value;
-  _warnAll(workspace.warnings(ws));
+  workspace.reportWarnings(ws);
   let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
@@ -1011,7 +997,7 @@ fn commandOutdated(manifestPath: string): int {
     return kIoError;
   }
   let ws = loaded.value;
-  _warnAll(workspace.warnings(ws));
+  workspace.reportWarnings(ws);
   let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
@@ -1123,10 +1109,9 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
       return kIoError;
     }
     ws = loaded.value;
-    _warnAll(workspace.warnings(ws));
+    workspace.reportWarnings(ws);
   } else {
     let prepared = project.prepare(manifestPath, locked);
-    _warnAll(prepared.warnings);
     if (!prepared.ok) {
       report(prepared.error);
       return prepared.exit;

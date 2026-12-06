@@ -21,14 +21,6 @@ fn executableSuffix(): string {
   return isWindows() ? ".exe" : "";
 }
 
-// `std::error_code::message()` for ENOENT, which is what the reference's
-// `is_directory(source, ec)` leaves behind when `src/<package>/` is missing.
-// The parity fixture compares the two binaries' text and each platform words
-// this its own way, so the string is spelled per platform rather than derived.
-fn _noSuchFile(): string {
-  return isWindows() ? "The system cannot find the file specified." : "No such file or directory";
-}
-
 // The two variables the compiler reads: `<project>/src` is the module root and
 // `.oskel/deps` holds the dependencies, one directory per package.
 fn environment(project: map, depsDir: string): map {
@@ -136,11 +128,10 @@ fn _materialize(depsDir: string, resolution: map): map {
     }
     let source = path.join(path.join(package.dir, "src"), name);
     if (!dirs.isDir(source)) {
-      // A missing directory is the reference's `ec` branch (`cannot read
-      // '<dir>': <strerror>`); the layout hint is for a path that exists and
-      // is not a directory. Both fail with 1, not 66.
+      // The reference reports the OS error when the directory is missing and
+      // the package-shaped message when it exists but is not a directory.
       if (!fs.exists(source)) {
-        return {ok: false, error: "cannot read '${source}': ${_noSuchFile()}", exit: 1};
+        return {ok: false, error: "cannot read '${source}': No such file or directory", exit: 1};
       }
       return {
         ok: false,
@@ -213,31 +204,30 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
 fn prepare(manifestPath: string, locked: bool): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66, warnings: []};
+    return {ok: false, error: loaded.error, exit: 66};
   }
   let ws = loaded.value;
-  let warnings = workspace.warnings(ws);
+  workspace.reportWarnings(ws);
   let lockPath = path.join(ws.rootDir, "oskel.lock");
   let pins = lockfile.read(lockPath);
   if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66, warnings: warnings};
+    return {ok: false, error: pins.error, exit: 66};
   }
   let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
   if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1, warnings: warnings};
+    return {ok: false, error: resolution.error, exit: 1};
   }
   if (locked) {
     if (!fs.exists(lockPath)) {
       return {
         ok: false,
         error: "--locked requires oskel.lock; run `oskelp build` once without it",
-        exit: 1,
-        warnings: warnings
+        exit: 1
       };
     }
     let verified = verifyLock(ws.rootDir, resolution.value, pins.value);
     if (!verified.ok) {
-      return {ok: false, error: verified.error, exit: 1, warnings: warnings};
+      return {ok: false, error: verified.error, exit: 1};
     }
   } else {
     fs.writeText(lockPath, lockfile.render(resolution.value));
@@ -245,7 +235,7 @@ fn prepare(manifestPath: string, locked: bool): map {
   let depsDir = path.join(ws.rootDir, ".oskel/deps");
   let materialized = _materialize(depsDir, resolution.value);
   if (!materialized.ok) {
-    return {ok: false, error: materialized.error, exit: materialized.exit, warnings: warnings};
+    return {ok: false, error: materialized.error, exit: materialized.exit};
   }
   return {
     ok: true,
@@ -253,8 +243,7 @@ fn prepare(manifestPath: string, locked: bool): map {
     exit: 0,
     workspace: ws,
     resolution: resolution.value,
-    depsDir: depsDir,
-    warnings: warnings
+    depsDir: depsDir
   };
 }
 
@@ -264,19 +253,18 @@ fn prepare(manifestPath: string, locked: bool): map {
 fn resolveOnly(manifestPath: string): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66, warnings: []};
+    return {ok: false, error: loaded.error, exit: 66};
   }
   let ws = loaded.value;
-  let warnings = workspace.warnings(ws);
   let pins = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66, warnings: warnings};
+    return {ok: false, error: pins.error, exit: 66};
   }
   let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
   if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1, warnings: warnings};
+    return {ok: false, error: resolution.error, exit: 1};
   }
-  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value, warnings: warnings};
+  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
 }
 
 // Re-resolves with `overrides` in place, for `add`/`remove`: the edited
@@ -285,14 +273,13 @@ fn resolveOnly(manifestPath: string): map {
 fn resolveEdited(manifestPath: string, overrides: map): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66, warnings: []};
+    return {ok: false, error: loaded.error, exit: 66};
   }
   let ws = loaded.value;
-  let warnings = workspace.warnings(ws);
   let lockPath = path.join(ws.rootDir, "oskel.lock");
   let pins = lockfile.read(lockPath);
   if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66, warnings: warnings};
+    return {ok: false, error: pins.error, exit: 66};
   }
   // A single package is its own root, so the edit replaces the root as well;
   // in a workspace the synthetic root names the members, which the override
@@ -303,9 +290,9 @@ fn resolveEdited(manifestPath: string, overrides: map): map {
   }
   let resolution = resolve.resolveGraph(root, pins.value, {}, ws.memberNames, overrides);
   if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1, warnings: warnings};
+    return {ok: false, error: resolution.error, exit: 1};
   }
-  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value, warnings: warnings};
+  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
 }
 
 // Writes `oskel.lock` and refreshes `.oskel/deps` from a resolution the caller

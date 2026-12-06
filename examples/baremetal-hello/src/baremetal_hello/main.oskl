@@ -1,0 +1,48 @@
+// A multiboot kernel that boots with no operating system underneath and talks
+// to the machine directly: COM1 for output, the CMOS RTC for the wall clock,
+// CPUID for the vendor, RDTSC for cycles and the PIT interrupt for `clock()`.
+
+import baremetal_hello.hardware as hw;
+import baremetal_hello.report as fmt;
+
+fn sumTo(limit: int): int {
+  var total = 0;
+  for (var i = 1; i <= limit; i += 1) {
+    total += i;
+  }
+  return total;
+}
+
+fn boot(): void {
+  print("Oskel bare metal");
+  print("================");
+  print("");
+  print("platform : ${platform()} / ${arch()}");
+  print("RAM      : ${fmt.mib(memSize())}");
+  print("CPU      : ${hw.cpuVendor()}");
+  print("TSC      : ${hw.readTsc()}");
+
+  let rtc = hw.readRtc();
+  let date = "${rtc.year}-${fmt.twoDigits(rtc.month)}-${fmt.twoDigits(rtc.day)}";
+  let time = "${fmt.twoDigits(rtc.hour)}:${fmt.twoDigits(rtc.minute)}:${fmt.twoDigits(rtc.second)}";
+  print("RTC      : ${date} ${time}");
+  print("uptime   : ${clock()} s");
+  print("");
+
+  if (hw.waitForTimerTick()) {
+    print("PIT IRQ0 : clock() advanced");
+  } else {
+    print("PIT IRQ0 : no tick observed");
+  }
+
+  let before = hw.readTsc();
+  let checksum = sumTo(1_000_000);
+  let after = hw.readTsc();
+  print("sum      : ${checksum}");
+  print("cycles   : ${after - before}");
+  print("");
+  print("halt");
+  exit(0);
+}
+
+boot();

@@ -43,6 +43,28 @@ and the modules it exercises. The `oskelp.example_ledger` CTest runs the demo,
 the project's tests and the file-backed commands, and compares the native
 trial balance with the VM's.
 
+### `baremetal-hello/` — a real multiboot kernel
+
+A complete `oskelp` project that boots with no operating system underneath.
+It is a multiboot 1 kernel for `x86_64-freestanding-sysv`: the prelude builds
+the page tables, enters long mode and installs its own IDT/GDT, then the Oskel
+program reads the multiboot memory map, CPUID, the TSC and the CMOS real-time
+clock through port I/O, waits for the PIT timer interrupt and prints a boot
+report over COM1.
+
+```sh
+oskelp build --target x86_64-freestanding-sysv \
+  --manifest-path examples/baremetal-hello/oskel.toml
+cd examples/baremetal-hello && ./scripts/run-qemu.sh
+```
+
+It needs `qemu-system-x86_64` to run; the image is not a Linux executable.
+`oskelp test` runs the pure formatting tests on the development VM, and the
+`oskelp.example_baremetal` CTest builds the image and boots it under QEMU when
+the emulator is on `PATH`. See
+[`baremetal-hello/README.md`](baremetal-hello/README.md) for the hardware
+details and the raw QEMU command.
+
 ## Programs
 
 ### `calc.oskl` — an arithmetic expression evaluator

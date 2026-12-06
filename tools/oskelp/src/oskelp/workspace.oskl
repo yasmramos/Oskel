@@ -231,7 +231,7 @@ fn load(manifestPath: string): map {
   var deps = {};
   for member in workspace.members {
     let relative = path.relative(rootDir, member.dir);
-    deps[member.name] = {kind: "path", req: "", path: relative, raw: relative};
+    deps[member.name] = {kind: "path", req: "", path: relative, raw: relative, version: ""};
   }
   workspace.root = {
     name: kRootName,
@@ -249,17 +249,15 @@ fn load(manifestPath: string): map {
   return {ok: true, error: "", value: workspace};
 }
 
-// The manifest warnings of every member, in member order. The reference
-// prints them right after it loads the workspace and before it resolves
-// anything, so a command shows them even when the resolution then fails.
-fn warnings(workspace: map): array {
-  var out = [];
+// The manifest warnings, in the order the reference prints them: `prepareProject`
+// and the commands that read the workspace directly call this once after the
+// load; `tree` and `clean` stay silent.
+fn reportWarnings(workspace: map): void {
   for member in workspace.members {
     for warning in member.warnings {
-      out.push(warning);
+      eprint("oskelp: warning: ${warning}");
     }
   }
-  return out;
 }
 
 fn findMember(workspace: map, name: string): map {

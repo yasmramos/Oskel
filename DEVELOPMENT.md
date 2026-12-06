@@ -2215,7 +2215,12 @@ binary prints byte for byte what the VM prints).
     the boot tests skip, and the structural checks still run. The
     `CodeGen` gained six single-opcode primitives (`cli`, `sti`, `hlt`,
     `iretq`, `out dx, al`, `in al, dx`) plus `test al, imm8`, each byte-checked
-    in `tests/codegen_test.cpp`.
+    in `tests/codegen_test.cpp`. A complete `oskelp` project,
+    `examples/baremetal-hello`, exercises the target end to end: it reads the
+    multiboot memory map, CPUID, the TSC and the CMOS RTC, waits for the PIT
+    interrupt and prints a boot report over COM1; the
+    `oskelp.example_baremetal` CTest builds it and boots it under QEMU when the
+    emulator is available.
   - **7g.1** (done) — the `memSize()` builtin. It returns the machine's total
     physical memory in bytes as an `int`, the RAM analogue of `time()`. On the
     development VM it comes from the platform (`Platform::physicalMemory`:
