@@ -1,0 +1,6 @@
+// The explicit memory width must agree with the register operand.
+asm fn bad_width_mismatch(a: ptr): int64 {
+    mov dword [rax], al;
+}
+
+print("unreachable");

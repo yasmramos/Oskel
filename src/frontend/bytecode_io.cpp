@@ -248,6 +248,7 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
       appendU32(out, static_cast<std::uint32_t>(instruction.operands.size()));
       for (const AsmOperand& operand : instruction.operands) {
         appendU8(out, static_cast<std::uint8_t>(operand.kind));
+        appendU8(out, static_cast<std::uint8_t>(operand.width));
         appendString(out, operand.name);
         appendU64(out, static_cast<std::uint64_t>(operand.imm));
         appendString(out, operand.base);
@@ -660,6 +661,9 @@ Bytecode readChunk(Reader& reader, int depth) {
         const std::uint8_t kind = reader.u8("asm operand kind");
         if (kind > 3) throw BytecodeIoError("invalid asm operand kind " + std::to_string(kind));
         operand.kind = static_cast<AsmOperand::Kind>(kind);
+        const std::uint8_t width = reader.u8("asm memory width");
+        if (width > 4) throw BytecodeIoError("invalid asm memory width " + std::to_string(width));
+        operand.width = static_cast<AsmOperand::Width>(width);
         operand.name = reader.str("asm operand name");
         operand.imm = static_cast<std::int64_t>(reader.u64("asm immediate"));
         operand.base = reader.str("asm memory base");

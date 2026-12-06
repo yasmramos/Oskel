@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Explicit memory widths in `asm fn`.** A memory operand may now carry
+  `byte`, `word`, `dword` or `qword` before the bracket, so
+  `mov byte [mem], 0x12` states the store size that the immediate alone
+  cannot. The x86-64 backend emits `C6 /0 ib`, `66 C7 /0 iw`, `C7 /0 id`
+  and the sign-extended `C7 /0 id` form; a width on a register form must
+  match the register, and a width on `lea` is rejected. The `.oskc` image
+  carries the width (format version 9; an older image is rejected rather
+  than decoded without the field). `tests/native_build_asm.oskl` pins
+  byte/word/dword/qword immediate stores and an indexed sized store through
+  the source and image paths; three rejection fixtures pin the diagnostics.
+
 - **Indexed memory operands in `asm fn`.** A body may now spell
   `[base+index*scale+disp]` (and `[base+index]`, `[base+index*scale-disp]`)
   in `mov` and `lea`, with scale 1, 2, 4 or 8. The parser keeps the operand
@@ -1437,7 +1448,7 @@ may change between minor versions.
   in an async function now correctly rejects `await` (the async context no
   longer leaks into a nested body). `tests/72_async_top_level.oskl`,
   `tests/native_build_async_top_level.oskl` (VM/AOT/WASM) and
-  `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.10.
+  `tests/errors/async_await_nested_fn.oskl` pin it. See `docs/language.md` §4.9.
 - **Deadlock and unhandled-rejection diagnostics (PHASE 11.2.4b).** The
   generated scheduler now tracks live tasks and rejected futures. When the
   ready queue empties, `__oskel_async_finish` scans the task registry: a task
@@ -3127,7 +3138,7 @@ may change between minor versions.
   fusion is a peephole rewrite of the emission, not a superinstruction.
 
 - **FFI is documented as hosted-only under `oskel build`.** The decision (PHASE
-  7f) is recorded in `docs/language.md` §4.6 and §16 and BACKLOG §7.20: a program
+  7f) is recorded in `docs/language.md` §4.5 and §16 and BACKLOG §7.20: a program
   using `extern "C"` builds with `--mode hosted`; the freestanding default, which
   is self-contained by construction, reports the unresolved symbol instead of
   emitting a broken binary. This is the design, not a temporary gap.
@@ -3149,7 +3160,7 @@ may change between minor versions.
   is not part of 0.1.0), and described the AOT backend as lowering pointers and
   callbacks to stubs when PHASE 7f only resolves a scalar `extern "C"` call in
   the hosted link mode. A new "Implementation status" table opens the document
-  and §16 and §4.6/§15 are corrected to match the tree. Documentation only.
+  and §16 and §4.5/§15 are corrected to match the tree. Documentation only.
 
 - **Bare-metal boot tests now run in CI instead of skipping, on all three
   platforms.** The `bare_metal_test` end-to-end cases boot the kernel under
