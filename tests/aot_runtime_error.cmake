@@ -102,12 +102,16 @@ endif()
 # it before comparing. The caller still passes the expected names so a missing
 # marker is reported clearly.
 function(oskel_snippet_block text out)
-  string(FIND "${text}" "\n" first)
-  if(first EQUAL -1)
+  # The message before the snippet can wrap on a narrow console, so start at the
+  # guide line -- a line of spaces ending in `|` -- rather than after the first
+  # newline. Without the anchor a wrapped VM message would leak into the block.
+  string(REGEX MATCH "\n[ ]+\\|\n" guide "${text}")
+  if(guide STREQUAL "")
     set(${out} "" PARENT_SCOPE)
     return()
   endif()
-  math(EXPR start "${first} + 1")
+  string(FIND "${text}" "${guide}" start)
+  math(EXPR start "${start} + 1")
   string(SUBSTRING "${text}" ${start} -1 block)
   string(FIND "${block}" "stack trace:" stop)
   if(NOT stop EQUAL -1)
