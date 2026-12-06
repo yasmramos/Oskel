@@ -402,6 +402,22 @@ std::string relativeDisplay(const fs::path& base, const fs::path& path) {
   return relative.generic_string();
 }
 
+// A missing path reads the same on every platform. `std::error_code::message`
+// returns the OS text, which is localized on Windows ("The system cannot find
+// the path specified.") while POSIX says "No such file or directory"; the Oskel
+// implementation prints one sentence, and the parity test compares the two.
+std::string fileErrorMessage(const std::error_code& ec) {
+  if (ec == std::errc::no_such_file_or_directory) return "No such file or directory";
+#ifdef _WIN32
+  // Keep the raw Win32 codes too: the message must not depend on the STL's
+  // mapping of `ERROR_PATH_NOT_FOUND` onto `std::errc`.
+  if (ec.value() == ERROR_FILE_NOT_FOUND || ec.value() == ERROR_PATH_NOT_FOUND) {
+    return "No such file or directory";
+  }
+#endif
+  return ec.message();
+}
+
 // A directory name is turned into a valid Oskel package name: `my-app` becomes
 // `my_app`, and anything that is not an identifier character is dropped.
 std::string derivePackageName(const std::string& directory) {
@@ -1561,7 +1577,7 @@ bool registryVersions(const std::string& name, const std::string& root,
     versions.emplace_back(parsed, candidate);
   }
   if (ec) {
-    error = "cannot read '" + packageDir.string() + "': " + ec.message();
+    error = "cannot read '" + packageDir.string() + "': " + fileErrorMessage(ec);
     return false;
   }
   std::sort(versions.begin(), versions.end(), [](const auto& a, const auto& b) {
@@ -2263,7 +2279,7 @@ bool materializeDependencies(const Manifest& root, const Resolution& resolution,
     fs::path source = fs::path(package.dir) / "src" / package.name;
     if (!fs::is_directory(source, ec)) {
       if (ec) {
-        error = "cannot read '" + source.string() + "': " + ec.message();
+        error = "cannot read '" + source.string() + "': " + fileErrorMessage(ec);
       } else {
         error = "package '" + package.name + "' has no '" + source.string() +
                 "'; a package's modules must live in src/<package>/";
