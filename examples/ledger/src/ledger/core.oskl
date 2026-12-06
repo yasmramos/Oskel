@@ -72,7 +72,7 @@ fn balance(book: map, code: string): any {
 
 // The non-zero accounts with their signed net, in chart order.
 fn balances(book: map): array {
-  var rows = [];
+  let rows = [];
   for value in book.chart {
     let amount = net(book, value.code);
     if (!money.isZero(amount)) {
@@ -91,7 +91,7 @@ fn balances(book: map): array {
 // The classic trial balance: every non-zero account on its normal side, and
 // the two totals, which must agree.
 fn trialBalance(book: map): map {
-  var rows = [];
+  let rows = [];
   var debitTotal = money.zero();
   var creditTotal = money.zero();
   for value in book.chart {
@@ -127,8 +127,8 @@ fn trialBalance(book: map): map {
 }
 
 fn incomeStatement(book: map): map {
-  var revenue = [];
-  var expenses = [];
+  let revenue = [];
+  let expenses = [];
   var totalRevenue = money.zero();
   var totalExpenses = money.zero();
   for value in book.chart {
@@ -159,9 +159,9 @@ fn incomeStatement(book: map): map {
 // is presented as retained earnings, so the equation holds without a closing
 // entry: assets = liabilities + equity + net income.
 fn balanceSheet(book: map): map {
-  var assets = [];
-  var liabilities = [];
-  var equity = [];
+  let assets = [];
+  let liabilities = [];
+  let equity = [];
   var totalAssets = money.zero();
   var totalLiabilities = money.zero();
   var totalEquity = money.zero();
@@ -204,7 +204,7 @@ fn balanceSheet(book: map): map {
 // The entries that touch an account, oldest first.
 fn entriesFor(book: map, code: string): array {
   accountOf(book, code);
-  var found = [];
+  let found = [];
   for entry in book.entries {
     for line in entry.lines {
       if (line.account == code) {

@@ -78,7 +78,7 @@ fn _isIdentifier(text: string): bool {
 // in a prerelease may not have a leading zero; a build identifier may.
 @MustUse
 fn _tryIdentifiers(text: string, numericRule: bool): map {
-  var out = [];
+  let out = [];
   if (len(text) == 0) {
     return {ok: true, value: out, error: nil};
   }
@@ -492,7 +492,7 @@ fn _parseGroup(text: string): array {
   if (hyphen >= 0) {
     let lower = _parsePartial(group[0:hyphen].trim());
     let upper = _parsePartial(group[hyphen + 3:len(group)].trim());
-    var out = [{op: ">=", version: _partialVersion(lower)}];
+    let out = [{op: ">=", version: _partialVersion(lower)}];
     if (upper.specified == 3 && !upper.wildcard) {
       out[len(out)] = {op: "<=", version: _partialVersion(upper)};
     } else {
@@ -503,7 +503,7 @@ fn _parseGroup(text: string): array {
     }
     return out;
   }
-  var out = [];
+  let out = [];
   for token in group.replace("\t", " ").split(" ") {
     if (len(token) == 0) {
       continue;
@@ -522,7 +522,7 @@ fn parseRequirement(text: any): map {
   if (type(text) != "string") {
     panic("std.semver: the requirement must be a string");
   }
-  var groups = [];
+  let groups = [];
   for part in text.split("||") {
     groups[len(groups)] = _parseGroup(part);
   }

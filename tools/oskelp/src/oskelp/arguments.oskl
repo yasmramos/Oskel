@@ -58,10 +58,10 @@ fn _separator(command: string, separator: string): map {
 }
 
 fn parse(arguments: array, command: string, valued: array, accepted: array, separator: string): map {
-  var flags = {};
-  var values = {};
-  var positionals = [];
-  var rest = [];
+  let flags = {};
+  let values = {};
+  let positionals = [];
+  let rest = [];
   var index = 0;
   while (index < len(arguments)) {
     let argument = arguments[index];

@@ -1,5 +1,5 @@
 fn tally(words: array): map {
-  var counts = {};
+  let counts = {};
   for w in words {
     if (w in counts) {
       counts[w] = counts[w] + 1;
@@ -14,7 +14,7 @@ fn report(counts: map, total: int): void {
   print("word frequency report");
   print("total words:", total);
   for k, v in counts {
-    var pct = (v * 100) / total;
+    let pct = (v * 100) / total;
     print(" ", k, v, pct);
   }
 }

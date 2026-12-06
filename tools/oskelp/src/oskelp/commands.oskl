@@ -104,8 +104,8 @@ fn commandInit(target: string, name: string, vcs: string): int {
 // `add` and `remove` resolve the edited manifest before they write it, so a
 // dependency that would break the graph leaves the file untouched.
 fn _commitEdit(manifestPath: string, package: map, edited: string): map {
-  var deps = package.deps.clone();
-  var overrides = {};
+  let deps = package.deps.clone();
+  let overrides = {};
   overrides[package.name] = {
     name: package.name,
     version: package.version,
@@ -130,7 +130,7 @@ fn _commitEdit(manifestPath: string, package: map, edited: string): map {
 // whitespace separate tokens, and a lone operator binds to the token after it.
 fn _requirementTokens(requirement: string): array {
   let parts = requirement.replace(",", " ").split(" ");
-  var tokens = [];
+  let tokens = [];
   var index = 0;
   while (index < len(parts)) {
     var token = parts[index].trim();
@@ -374,7 +374,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   }
   let binary = project.targetBinary(ws.rootDir, package.name, target);
   files.makeDirs(path.dirname(binary));
-  var arguments = tool.prefix.slice();
+  let arguments = tool.prefix.slice();
   arguments.push(package.entry);
   arguments.push("-o");
   arguments.push(binary);
@@ -441,7 +441,7 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
     report("cannot find 'oskel'; set $OSKEL");
     return kFailure;
   }
-  var arguments = [package.entry];
+  let arguments = [package.entry];
   for argument in extra {
     arguments.push(argument);
   }
@@ -489,7 +489,7 @@ fn _binaryName(directory: string, file: string): string {
 }
 
 fn _readNames(listing: string): array {
-  var names = [];
+  let names = [];
   if (!fs.exists(listing)) {
     return names;
   }
@@ -631,7 +631,7 @@ fn _compile(source: string, binary: string, target: string, mode: string, enviro
     report(tool.error);
     return kFailure;
   }
-  var arguments = tool.prefix.slice();
+  let arguments = tool.prefix.slice();
   arguments.push(source);
   arguments.push("-o");
   arguments.push(binary);
@@ -820,7 +820,7 @@ fn commandTree(manifestPath: string, packageName: string): int {
     print("workspace ${prepared.workspace.rootDir}");
   }
   for package in selected.value {
-    var visiting = [package.name];
+    let visiting = [package.name];
     _printNode(package, prepared.resolution, "", true, true, visiting);
   }
   return 0;
@@ -909,7 +909,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
       pathDependency = true;
     }
   }
-  var forced = {};
+  let forced = {};
   if (name != "") {
     if (!declared && !pins.has(name)) {
       report("package '${name}' is not in the dependency graph");
@@ -978,7 +978,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
 // The requirements several members place on one package, deduplicated and
 // joined with ", ", which is what `outdated` prints for a direct dependency.
 fn _joinRequirements(requirements: array): string {
-  var seen = [];
+  let seen = [];
   var out = "";
   for requirement in requirements {
     if (seen.contains(requirement)) {
@@ -1008,7 +1008,7 @@ fn commandOutdated(manifestPath: string): int {
     report(resolution.error);
     return kFailure;
   }
-  var directRequirements = {};
+  let directRequirements = {};
   for member in ws.members {
     for dependency in manifest.dependencyNames(member) {
       let record = member.deps[dependency];
@@ -1119,7 +1119,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
     ws = prepared.workspace;
     graph = prepared.resolution;
   }
-  var selectedNames = [];
+  let selectedNames = [];
   if (packageName != "") {
     if (len(workspace.findMember(ws, packageName)) == 0) {
       report("the workspace has no member named '${packageName}'");
@@ -1131,7 +1131,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
       selectedNames.push(member.name);
     }
   }
-  var packages = {};
+  let packages = {};
   for member in ws.members {
     packages[member.name] = {
       name: member.name,
@@ -1165,7 +1165,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
       };
     }
   }
-  var included = {};
+  let included = {};
   if (noDeps) {
     for name in selectedNames {
       included[name] = true;

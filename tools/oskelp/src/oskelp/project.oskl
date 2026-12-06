@@ -48,7 +48,7 @@ fn run(program: string, arguments: array, environment: map, cwd: string): int {
 }
 
 fn _commandLine(program: string, arguments: array, environment: map): string {
-  var command = [];
+  let command = [];
   command.push(process.shellQuote(program));
   for argument in arguments {
     command.push(process.shellQuote(str(argument)));
@@ -63,7 +63,7 @@ fn _commandLine(program: string, arguments: array, environment: map): string {
   // cmd.exe needs the variables set by a preceding command, so only the `set`
   // statements are chained with `&&`; the program and its arguments are one
   // command, or every argument would run as a command of its own.
-  var setup = [];
+  let setup = [];
   for key in _sortedKeys(environment) {
     setup.push("set \"${key}=${environment[key]}\"");
   }

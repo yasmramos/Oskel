@@ -18,7 +18,7 @@ import std.toml;
 // The non-root packages as name -> {version, source}: what the lockfile
 // records, and what `--locked` compares the resolution against.
 fn packagesOf(resolution: map): map {
-  var packages = {};
+  let packages = {};
   for name in resolution.order {
     let package = resolution.packages[name];
     if (package.source == "" || package.member) {
@@ -41,7 +41,7 @@ fn render(resolution: map): string {
 // The pins in `path` as name -> {version, source}. A missing file is not an
 // error: the first build of a project has no lockfile yet.
 fn read(path: string): map {
-  var pins = {};
+  let pins = {};
   if (!fs.exists(path)) {
     return {ok: true, error: "", value: pins};
   }

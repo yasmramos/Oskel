@@ -30,7 +30,7 @@
 //   map([1, 2, 3], x => x * x) -> [1, 4, 9]
 @MustUse
 fn map(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     out[len(out)] = f(x);
   }
@@ -43,7 +43,7 @@ fn map(xs: array, f: function): array {
 //   flatMap([1, 2, 3], x => [x, x * 10]) -> [1, 10, 2, 20, 3, 30]
 @MustUse
 fn flatMap(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     for y in f(x) {
       out[len(out)] = y;
@@ -57,7 +57,7 @@ fn flatMap(xs: array, f: function): array {
 //   filter([1, 2, 3, 4], x => x % 2 == 0) -> [2, 4]
 @MustUse
 fn filter(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (f(x)) {
       out[len(out)] = x;
@@ -102,7 +102,7 @@ fn fold(xs: array, f: function, init: any): any {
 //   scan([1, 2, 3], (acc, x) => acc + x, 0) -> [0, 1, 3, 6]
 @MustUse
 fn scan(xs: array, f: function, init: any): array {
-  var out = [init];
+  let out = [init];
   var acc = init;
   for x in xs {
     acc = f(acc, x);
@@ -320,7 +320,7 @@ fn drop(xs: array, n: int): array {
 //   takeWhile([1, 2, 3, 1], x => x < 3) -> [1, 2]
 @MustUse
 fn takeWhile(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (!f(x)) {
       break;
@@ -348,8 +348,8 @@ fn dropWhile(xs: array, f: function): array {
 //   partition([1, 2, 3, 4], x => x > 2) -> [[3, 4], [1, 2]]
 @MustUse
 fn partition(xs: array, f: function): array {
-  var yes = [];
-  var no = [];
+  let yes = [];
+  let no = [];
   for x in xs {
     if (f(x)) {
       yes[len(yes)] = x;
@@ -369,7 +369,7 @@ fn chunk(xs: array, size: int): array {
   if (size < 1) {
     panic("chunk size must be at least 1");
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
     let end = i + size < len(xs) ? i + size : len(xs);
@@ -389,7 +389,7 @@ fn sliding(xs: array, size: int): array {
   if (size < 1) {
     panic("sliding size must be at least 1");
   }
-  var out = [];
+  let out = [];
   if (size > len(xs)) {
     return out;
   }
@@ -406,7 +406,7 @@ fn sliding(xs: array, size: int): array {
 //   zip([1, 2, 3], ["a", "b"]) -> [[1, "a"], [2, "b"]]
 @MustUse
 fn zip(a: array, b: array): array {
-  var out = [];
+  let out = [];
   let n = len(a) < len(b) ? len(a) : len(b);
   var i = 0;
   while (i < n) {
@@ -421,7 +421,7 @@ fn zip(a: array, b: array): array {
 //   zipWith([1, 2, 3], [10, 20], (a, b) => a + b) -> [11, 22]
 @MustUse
 fn zipWith(a: array, b: array, f: function): array {
-  var out = [];
+  let out = [];
   let n = len(a) < len(b) ? len(a) : len(b);
   var i = 0;
   while (i < n) {
@@ -436,7 +436,7 @@ fn zipWith(a: array, b: array, f: function): array {
 //   flatten([[1, 2], [3], []]) -> [1, 2, 3]
 @MustUse
 fn flatten(xs: array): array {
-  var out = [];
+  let out = [];
   for group in xs {
     for x in group {
       out[len(out)] = x;
@@ -450,7 +450,7 @@ fn flatten(xs: array): array {
 //   intersperse([1, 2, 3], 0) -> [1, 0, 2, 0, 3]
 @MustUse
 fn intersperse(xs: array, separator: any): array {
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
     if (i > 0) {
@@ -465,7 +465,7 @@ fn intersperse(xs: array, separator: any): array {
 // A new array with the elements in reverse order.
 @MustUse
 fn reverse(xs: array): array {
-  var out = [];
+  let out = [];
   var i = len(xs) - 1;
   while (i >= 0) {
     out[len(out)] = xs[i];
@@ -479,7 +479,7 @@ fn reverse(xs: array): array {
 //   unique([1, 1, 2, 3, 1]) -> [1, 2, 3]
 @MustUse
 fn unique(xs: array): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (!_contains(out, x)) {
       out[len(out)] = x;
@@ -491,8 +491,8 @@ fn unique(xs: array): array {
 // Like `unique`, but the elements are told apart by `key(element)`.
 @MustUse
 fn uniqueBy(xs: array, key: function): array {
-  var out = [];
-  var seen = [];
+  let out = [];
+  let seen = [];
   for x in xs {
     let k = str(key(x));
     if (!_contains(seen, k)) {
@@ -511,7 +511,7 @@ fn uniqueBy(xs: array, key: function): array {
 //   groupBy([1, 2, 3, 4], x => x % 2) -> {"1": [1, 3], "0": [2, 4]}
 @MustUse
 fn groupBy(xs: array, key: function): map {
-  var out = {};
+  let out = {};
   for x in xs {
     let k = str(key(x));
     if (out[k] == nil) {
@@ -528,7 +528,7 @@ fn groupBy(xs: array, key: function): map {
 //   countBy([1, 2, 3, 4], x => x % 2) -> {"1": 2, "0": 2}
 @MustUse
 fn countBy(xs: array, key: function): map {
-  var out = {};
+  let out = {};
   for x in xs {
     let k = str(key(x));
     let n = out[k];

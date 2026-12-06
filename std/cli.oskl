@@ -60,8 +60,8 @@ fn _checkSpec(spec: any): void {
   if (spec.positionals != nil && type(spec.positionals) != "array") {
     panic("std.cli: spec.positionals must be an array");
   }
-  var names = {};
-  var shorts = {};
+  let names = {};
+  let shorts = {};
   if (spec.options != nil) {
     for option in spec.options {
       if (type(option) != "map" || type(option.name) != "string") {
@@ -235,10 +235,10 @@ fn parse(arguments: any, spec: any): map {
   }
   let options = spec.options != nil ? spec.options : [];
   let positionals = spec.positionals != nil ? spec.positionals : [];
-  var long = {};
-  var short = {};
-  var values = {};
-  var seen = {};
+  let long = {};
+  let short = {};
+  let values = {};
+  let seen = {};
   for option in options {
     long[option.name] = option;
     if (option.short != nil) {
@@ -246,8 +246,8 @@ fn parse(arguments: any, spec: any): map {
     }
     values[option.name] = _defaultOf(option);
   }
-  var errors = [];
-  var rest = [];
+  let errors = [];
+  let rest = [];
   var help = false;
   var ended = false;
   var i = 0;
@@ -338,7 +338,7 @@ fn parse(arguments: any, spec: any): map {
     rest[len(rest)] = argument;
     i = i + 1;
   }
-  var positionalValues = [];
+  let positionalValues = [];
   if (!help) {
     var p = 0;
     for positional in positionals {
@@ -420,7 +420,7 @@ fn usage(spec: any): string {
   if (spec.description != nil) {
     out = out + "\n\n" + str(spec.description);
   }
-  var rows = [];
+  let rows = [];
   var width = 0;
   for option in options {
     let label = _optionLabel(option);

@@ -51,7 +51,7 @@ const _MAX_ALTERNATIVES = 256;
 @MustUse
 fn _splitAlternatives(text: string): array {
   let chars = text.chars();
-  var parts: array = [];
+  let parts: array = [];
   var current: array = [];
   var depth = 0;
   var inClass = false;
@@ -138,7 +138,7 @@ fn _closingBrace(chars: array, open: int): int {
 // The text between two code-point indices of `chars`.
 @MustUse
 fn _charsText(chars: array, start: int, stop: int): string {
-  var out: array = [];
+  let out: array = [];
   for i in range(start, stop) {
     out.push(chars[i]);
   }
@@ -177,7 +177,7 @@ fn _expandBraces(text: string): array {
       }
       let prefix = _charsText(chars, 0, i);
       let suffix = _charsText(chars, close + 1, len(chars));
-      var out: array = [];
+      let out: array = [];
       for part in parts {
         for expanded in _expandBraces(prefix + part + suffix) {
           if (len(out) >= _MAX_ALTERNATIVES) {
@@ -206,7 +206,7 @@ fn _parseClass(chars: array, open: int): map {
     negated = true;
     i = i + 1;
   }
-  var ranges: array = [];
+  let ranges: array = [];
   var first = true;
   var closed = false;
   while (i < len(chars)) {
@@ -256,7 +256,7 @@ fn _parseClass(chars: array, open: int): map {
 @MustUse
 fn _parseSegment(text: string): array {
   let chars = text.chars();
-  var tokens: array = [];
+  let tokens: array = [];
   var literal = "";
   var i = 0;
   while (i < len(chars)) {
@@ -306,7 +306,7 @@ fn _parseSegment(text: string): array {
 // which crosses separators; every other segment holds its token list.
 @MustUse
 fn _parsePattern(text: string): array {
-  var segments: array = [];
+  let segments: array = [];
   for part in text.split(_SEPARATOR) {
     if (part == "**") {
       segments.push({globstar: true, tokens: []});
@@ -439,7 +439,7 @@ fn compile(pattern: any): map {
   if (type(pattern) != "string") {
     panic("std.glob: expected a pattern string");
   }
-  var alternatives: array = [];
+  let alternatives: array = [];
   for expanded in _expandBraces(pattern) {
     alternatives.push(_parsePattern(expanded));
   }
@@ -492,7 +492,7 @@ fn filter(pattern: any, paths: any): array {
     panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
   }
   let compiled = _glob(pattern);
-  var out: array = [];
+  let out: array = [];
   for path in paths {
     if (type(path) != "string") {
       panic("std.glob: expected a string, got '" + type(path) + "'");
@@ -552,7 +552,7 @@ fn escape(text: any): string {
   if (type(text) != "string") {
     panic("std.glob: expected a string, got '" + type(text) + "'");
   }
-  var out: array = [];
+  let out: array = [];
   for c in text.chars() {
     if (c == "\\" || c == "*" || c == "?" || c == "[" || c == "]"
       || c == "{" || c == "}") {

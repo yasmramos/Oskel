@@ -44,7 +44,7 @@ fn copyTree(from: string, to: string): void {
 
 // Every `.oskl` file below `directory`, sorted. A missing directory is empty.
 fn sourceFiles(directory: string): array {
-  var files = [];
+  let files = [];
   if (!dirs.isDir(directory)) {
     return files;
   }

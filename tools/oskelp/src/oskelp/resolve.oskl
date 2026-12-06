@@ -134,7 +134,7 @@ fn _visit(package: map, source: string, state: map): map {
 // `.oskel/deps`. `overrides` replaces a member's manifest while `add`/`remove`
 // resolve an edit that is not on disk yet.
 fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
-  var state = {
+  let state = {
     packages: {},
     order: [],
     visiting: [],

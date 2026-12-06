@@ -24,7 +24,7 @@ fn rampChar(iteration: int, maxIter: int): string {
   if (iteration >= maxIter) {
     return " ";
   }
-  var ramp = " .:-=+*#%@";
+  let ramp = " .:-=+*#%@";
   return ramp[iteration % ramp.length];
 }
 
@@ -36,13 +36,13 @@ fn mandelbrot(cx: double, cy: double, maxIter: int): int {
   var y = 0.0;
   var i = 0;
   while (i < maxIter) {
-    var x2 = x * x;
-    var y2 = y * y;
+    let x2 = x * x;
+    let y2 = y * y;
     if (x2 + y2 > 4.0) {
       return i;
     }
     // (x + yi)^2 + c, with the imaginary part computed from the old x and y.
-    var nextX = x2 - y2 + cx;
+    let nextX = x2 - y2 + cx;
     y = 2.0 * x * y + cy;
     x = nextX;
     i = i + 1;
@@ -57,8 +57,8 @@ fn renderRow(row: int, rows: int, cols: int, maxIter: int): string {
   var x = 0;
   while (x < cols) {
     // The window is Re in [-2, 1] and Im in [-1.2, 1.2].
-    var cx = -2.0 + 3.0 * x / cols;
-    var cy = -1.2 + 2.4 * row / rows;
+    let cx = -2.0 + 3.0 * x / cols;
+    let cy = -1.2 + 2.4 * row / rows;
     line = line + rampChar(mandelbrot(cx, cy, maxIter), maxIter);
     x = x + 1;
   }

@@ -76,7 +76,7 @@ fn _indexOfChar(text: string, ch: string): int {
 // so `_splitOn("a:", ":")` is `["a", ""]` -- the caller decides whether an
 // empty part is valid.
 fn _splitOn(text: string, sep: string): array {
-  var parts = [];
+  let parts = [];
   var start = 0;
   var i = 0;
   while (i < len(text)) {
@@ -191,7 +191,7 @@ fn _parseIPv6Side(text: string, allowIpv4Tail: bool): any {
     return [];
   }
   let parts = _splitOn(text, ":");
-  var groups = [];
+  let groups = [];
   var index = 0;
   while (index < len(parts)) {
     let part = parts[index];
@@ -249,7 +249,7 @@ fn _tryParseIPv6(text: any): any {
   if (zeros < 1) {
     return nil;  // `::` must stand for at least one zero group
   }
-  var groups = [];
+  let groups = [];
   for group in left {
     groups[len(groups)] = group;
   }

@@ -78,7 +78,7 @@ fn get(headers: array, name: string): string? {
 
 // Every value named `name`, in wire order; an empty array when there is none.
 fn getAll(headers: array, name: string): array {
-  var out = [];
+  let out = [];
   for h in headers {
     if (_lower(h.name) == _lower(name)) {
       out.push(h.value);
@@ -94,7 +94,7 @@ fn has(headers: array, name: string): bool {
 
 // The entry names in wire order, duplicates included.
 fn names(headers: array): array {
-  var out = [];
+  let out = [];
   for h in headers {
     out.push(h.name);
   }
@@ -152,7 +152,7 @@ fn _trimOws(text: string): string {
 // in the error text. A line with no colon, an invalid field name and an
 // obsolete line fold (`obs-fold`) are each reported.
 fn tryParseLines(lines: array, who: string): map {
-  var out = [];
+  let out = [];
   for line in lines {
     if (line == "") {
       continue;

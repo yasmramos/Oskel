@@ -320,7 +320,7 @@ trait ByteView {
   // A copy of the bytes in this view, composable with `std.bytes`.
   fn bytes(): array {
     self._checkRange(0, 0);
-    var out = [];
+    let out = [];
     var i = 0;
     while (i < self.length()) {
       out[len(out)] = self.at(i);
@@ -554,7 +554,7 @@ class Reader {
 
   fn readBytes(count: int): array {
     let start = self._take(count);
-    var out = [];
+    let out = [];
     var i = 0;
     while (i < count) {
       out[len(out)] = self._view.at(start + i);
@@ -874,7 +874,7 @@ class CString {
   // A copy of the bytes before the terminator.
   fn bytes(): array {
     self._checkOpen();
-    var out = [];
+    let out = [];
     var i = 0;
     while (i < self._size) {
       out[len(out)] = self.at(i);

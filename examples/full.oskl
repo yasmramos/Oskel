@@ -297,7 +297,7 @@ fn makeCycle(i: int): int {
   // then closes the `a -> b -> a` cycle. Declaring `a` first would leave `b` an
   // unassigned global read, which the AOT backend rejects at build time.
   var b = nil;
-  var a = () => b();
+  let a = () => b();
   b = () => a();
   return i;
 }

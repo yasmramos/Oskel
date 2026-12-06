@@ -332,7 +332,7 @@ fn _fromLittle(sign: int, digits: array): map {
   if (end == 0) {
     return _zero();
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < end) {
     out[len(out)] = digits[i];
@@ -342,7 +342,7 @@ fn _fromLittle(sign: int, digits: array): map {
 }
 
 fn _fromMsd(sign: int, digits: array): map {
-  var little = [];
+  let little = [];
   var i = len(digits) - 1;
   while (i >= 0) {
     little[len(little)] = digits[i];
@@ -366,7 +366,7 @@ fn _fromText(text: string): map {
   if (i >= len(text)) {
     panic("BigDecimal: expected digits");
   }
-  var digits = [];
+  let digits = [];
   while (i < len(text)) {
     let c = text[i];
     if (c < "0" || c > "9") {
@@ -439,7 +439,7 @@ fn _compare(a: map, b: map): int {
 }
 
 fn _addAbs(a: array, b: array): array {
-  var out = [];
+  let out = [];
   var carry = 0;
   var i = 0;
   let n = len(a) > len(b) ? len(a) : len(b);
@@ -459,7 +459,7 @@ fn _addAbs(a: array, b: array): array {
 
 // Requires the magnitude of `a` to be at least the magnitude of `b`.
 fn _subAbs(a: array, b: array): array {
-  var out = [];
+  let out = [];
   var borrow = 0;
   var i = 0;
   while (i < len(a)) {
@@ -505,7 +505,7 @@ fn _mulSmall(big: map, factor: int): map {
   if (big.sign == 0 || factor == 0) {
     return _zero();
   }
-  var out = [];
+  let out = [];
   var carry = 0;
   var i = 0;
   while (i < len(big.digits)) {
@@ -529,7 +529,7 @@ fn _mul(a: map, b: map): map {
   if (a.sign == 0 || b.sign == 0) {
     return _zero();
   }
-  var out = [];
+  let out = [];
   let total = len(a.digits) + len(b.digits);
   var i = 0;
   while (i < total) {
@@ -563,7 +563,7 @@ fn _shiftUp(big: map, places: int): map {
   if (big.sign == 0 || places == 0) {
     return big;
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < places) {
     out[len(out)] = 0;
@@ -586,7 +586,7 @@ fn _shiftDown(big: map, places: int): map {
 }
 
 fn _pow10(exponent: int): map {
-  var digits = [];
+  let digits = [];
   var i = 0;
   while (i < exponent) {
     digits[len(digits)] = 0;
@@ -606,7 +606,7 @@ fn _divModAbs(a: map, b: map): map {
     return { q: _zero(), r: _fromLittle(1, a.digits) };
   }
   var remainder = _zero();
-  var quotient = [];
+  let quotient = [];
   var i = len(a.digits) - 1;
   while (i >= 0) {
     remainder = _addSmall(_mulSmall(remainder, 10), a.digits[i]);
@@ -624,7 +624,7 @@ fn _divModAbs(a: map, b: map): map {
     quotient[len(quotient)] = digit;
     i = i - 1;
   }
-  var little = [];
+  let little = [];
   i = len(quotient) - 1;
   while (i >= 0) {
     little[len(little)] = quotient[i];
@@ -663,7 +663,7 @@ fn _parseDecimal(text: string): map {
     }
     i = 1;
   }
-  var msd = [];
+  let msd = [];
   var fraction = 0;
   var seen = false;
   while (i < len(text) && text[i] != "." && text[i] != "e" && text[i] != "E") {
@@ -786,7 +786,7 @@ fn _gcd(a: map, b: map): map {
 // Divides a non-negative magnitude by 2 or 5. The quotient is a magnitude and
 // the remainder is a single digit.
 fn _divModSmall(big: map, divisor: int): map {
-  var msd = [];
+  let msd = [];
   var remainder = 0;
   var i = len(big.digits) - 1;
   while (i >= 0) {
@@ -795,7 +795,7 @@ fn _divModSmall(big: map, divisor: int): map {
     remainder = current % divisor;
     i = i - 1;
   }
-  var little = [];
+  let little = [];
   i = len(msd) - 1;
   while (i >= 0) {
     little[len(little)] = msd[i];

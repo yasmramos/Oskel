@@ -291,7 +291,7 @@ fn _replaceName(p: string, name: string): string {
 @MustUse
 fn split(p: string): array {
   let text = _toSlashes(p);
-  var parts = [];
+  let parts = [];
   if (text == "") {
     return parts;
   }
@@ -426,7 +426,7 @@ fn relative(from: string, to: string): string {
     i = i + 1;
     j = j + 1;
   }
-  var steps = [];
+  let steps = [];
   var up = i;
   while (up < len(fromParts)) {
     steps[len(steps)] = "..";
