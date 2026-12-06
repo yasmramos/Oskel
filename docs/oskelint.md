@@ -7,9 +7,11 @@ clear of the builtin names (`tests/check_compiler_boundary.cmake` forbids the
 front end from reaching `runtime/builtins.h`). A tool can hold both facts.
 
 ```sh
-oskelint <file.oskl>...        # report the diagnostics on stdout
-oskelint --fix <file.oskl>...  # rewrite the safe fixes, then report the rest
-oskelint --list-rules          # print the rule names, one per line
+oskelint <file.oskl>...                          # report the diagnostics
+oskelint --fix <file.oskl>...                    # rewrite the safe fixes, report the rest
+oskelint --disable <rule> <file.oskl>...         # turn a rule off for this run
+oskelint --enable <rule> <file.oskl>...          # override the project config
+oskelint --list-rules                            # print the rule names
 ```
 
 A file with diagnostics exits 0. A lint warning is not an error: the compiler's
@@ -100,6 +102,30 @@ silent when the variable is reassigned (`x = 2`, `x += 1`, `x++`), when it has
 no initializer and is assigned later, and when it is never read at all —
 `unused-declaration` is the useful diagnostic then. Module globals are left
 alone, for the same reason as above.
+
+## Configuration
+
+A project turns rules off in the `[lint]` table of its `oskel.toml`:
+
+```toml
+[lint]
+disabled = ["var-never-reassigned"]
+```
+
+The linter uses the **nearest** `oskel.toml` at or above each file's directory,
+so a nested package can differ from its parent. A file outside a project has no
+manifest and every rule stays on. The table is read with the same TOML subset
+`oskelp` uses; a malformed manifest, an unknown rule name or a `disabled` that
+is not an array of strings is a configuration error (exit 64), never a silent
+run with the default rules.
+
+`--disable <rule>` adds to the disabled set for one run, and `--enable <rule>`
+removes a rule the manifest disabled:
+
+```sh
+oskelint --disable var-never-reassigned src/*.oskl
+oskelint --enable var-never-reassigned src/*.oskl
+```
 
 ## `--fix`
 

@@ -1028,9 +1028,10 @@ a section is a closed item.
     manifest surface (closed item 48).
 
 16. **[P2]** `oskelint` has `builtin-shadow`, `unused-declaration` and
-    `var-never-reassigned`, and `--fix` rewrites a never-reassigned `var` as
-    `let`. What is left is a config file (enable or disable a rule per
-    project) and a `--fix` for the remaining rules where one can be made safe.
+    `var-never-reassigned`, `--fix` rewrites a never-reassigned `var` as
+    `let`, and the `[lint]` table of the nearest `oskel.toml` turns a rule off
+    per project (`--disable`/`--enable` override it). What is left is a
+    `--fix` for the remaining rules where one can be made safe.
     `@MustUse` stays a compiler warning, not a lint rule: `oskel` already
     reports a discarded call, and a second copy could disagree with it. The
     standard library and the examples declare about 300 `var` bindings that are

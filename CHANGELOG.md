@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelint` project configuration.** The nearest `oskel.toml` may carry a
+  `[lint]` table with `disabled = ["rule", ...]`; the linter walks up from each
+  file, so a nested package can differ from its parent, and a file outside a
+  project keeps every rule on. `--disable <rule>` adds to that set for one run
+  and `--enable <rule>` overrides it. An unknown rule, a malformed `[lint]`
+  table or a manifest the TOML subset rejects is exit 64, never a silent run
+  with the default rules. The TOML subset `oskelp` used is now
+  `tools/toml.cpp`, shared by both tools.
+
 - **Two new `oskelint` rules and `--fix`.** `unused-declaration` reports a
   local `let`/`var`/`const` that is never read (a name starting with `_` and a
   module global are skipped), and `var-never-reassigned` reports a local `var`

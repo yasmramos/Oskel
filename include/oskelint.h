@@ -48,6 +48,16 @@ struct Diagnostic {
   int col = 1;
 };
 
+// A lint configuration: the rules a project turns off. `oskelint` fills it
+// from the `[lint]` table of the nearest `oskel.toml` and from `--disable`.
+struct Config {
+  std::unordered_set<std::string> disabled;
+};
+
+// Every rule name the linter can report, in the order `--list-rules` prints.
+// One list keeps the CLI, the config validation and the documentation in step.
+const std::vector<std::string>& ruleNames();
+
 // The names `registerBuiltins` installs, read from the engine itself rather
 // than copied, so the rule cannot drift from the standard library when a
 // builtin is added or renamed. `oskelint` links the runtime for this one
@@ -66,7 +76,8 @@ const std::unordered_set<std::string>& builtinNames();
 // compiler's own message, so `oskelint` never disagrees with `oskel` about
 // whether a program is valid.
 std::vector<Diagnostic> lint(const std::string& source, const std::string& where,
-                             std::string& parseError, const ModuleScanners* scanners = nullptr);
+                             std::string& parseError, const ModuleScanners* scanners = nullptr,
+                             const Config& config = {});
 
 // Formats one diagnostic the way the compiler formats its own: the file, the
 // position, then the message, with the rule in brackets so a caller can filter.
