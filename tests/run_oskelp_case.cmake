@@ -1146,6 +1146,74 @@ require_success("oskelp metadata with an ignored --mode/--target")
 run_oskelp("${WORK_DIR}/demo" clean --mode hosted --target x86_64-linux-gnu)
 require_success("oskelp clean with an ignored --mode/--target")
 
+# --- 17. A build is cached until an input changes -------------------------
+# The compiler writes the files it read and `build` keeps a copy of each of them
+# beside the binary, so a second build is up to date, an edit rebuilds and an
+# mtime-only touch does not. The comparison is on contents: an edit that keeps
+# the file's size is still noticed, which a timestamp cache would miss.
+run_oskelp("${WORK_DIR}" new cachedemo)
+require_success("oskelp new cachedemo")
+
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("the first build of a fresh project")
+require_contains("the first build of a fresh project" "${run_out}"
+                 "built target/cachedemo")
+if(NOT EXISTS "${WORK_DIR}/cachedemo/target/.oskelp/cachedemo/manifest")
+  message(FATAL_ERROR "oskelp build did not record a cache entry")
+endif()
+
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("the second build")
+require_contains("the second build" "${run_out}" "up to date target/cachedemo")
+
+# A touch changes no content, so the cache stays valid.
+file(TOUCH "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl")
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after an mtime-only touch")
+require_contains("a build after an mtime-only touch" "${run_out}"
+                 "up to date target/cachedemo")
+
+# `Hello, ` -> `Howdy, ` keeps the file the same size.
+file(READ "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl" cached_greeting)
+string(REPLACE "Hello, " "Howdy, " cached_greeting "${cached_greeting}")
+file(WRITE "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl" "${cached_greeting}")
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after a same-size edit of a dependency module")
+require_contains("a build after a same-size edit of a dependency module" "${run_out}"
+                 "built target/cachedemo")
+if(OSKEL_AOT_RUNNABLE)
+  execute_process(
+    COMMAND "${WORK_DIR}/cachedemo/target/cachedemo${exe_suffix}"
+    RESULT_VARIABLE cached_exit
+    OUTPUT_VARIABLE cached_out
+    ERROR_VARIABLE cached_err)
+  if(NOT cached_exit EQUAL 0)
+    message(FATAL_ERROR
+      "the rebuilt binary failed (exit ${cached_exit})\n--- stderr ---\n${cached_err}")
+  endif()
+  require_contains("the rebuilt binary" "${cached_out}" "Howdy, world!")
+endif()
+
+# A different target writes a different image, so the entry cannot be reused.
+run_oskelp("${WORK_DIR}/cachedemo" build --target x86_64-windows-win64)
+require_success("a build for another target")
+require_contains("a build for another target" "${run_out}"
+                 "built target/cachedemo.exe")
+run_oskelp("${WORK_DIR}/cachedemo" build --target x86_64-windows-win64)
+require_success("a second build for another target")
+require_contains("a second build for another target" "${run_out}"
+                 "up to date target/cachedemo.exe")
+
+# The cache lives under target/, so `clean` removes it with the binaries.
+run_oskelp("${WORK_DIR}/cachedemo" clean)
+require_success("oskelp clean removes the cache")
+if(EXISTS "${WORK_DIR}/cachedemo/target")
+  message(FATAL_ERROR "oskelp clean left target/ behind")
+endif()
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after clean")
+require_contains("a build after clean" "${run_out}" "built target/cachedemo")
+
 unset(ENV{OSKEL_REGISTRY})
 
 message(STATUS "oskelp end-to-end: all checks passed")

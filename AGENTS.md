@@ -2501,11 +2501,31 @@ corpus are clean.
   and exits 101 when one fails, `oskelp bench [<filter>]` times
   `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
   for tooling without materialising `.oskel/deps`.
+  `oskelp build` (and `run --native`) is **cached** in
+  `target/.oskelp/<name>/`: the compiler writes the files it read with
+  `oskelc --deps-file <file>` (one absolute path per line, the root source
+  first, the `std` modules included, deduplicated and in load order) and
+  `oskelp` stores a copy of each beside a `manifest` naming the compiler, its
+  size and modification time, the target, the mode, the entry and output paths
+  and the binary's size. The check compares **contents**, never timestamps: an
+  Oskel source is small, and a second-granularity mtime would let an edit that
+  keeps the size and lands in the same second serve a stale binary -- the e2e
+  case edits `Hello, ` to `Howdy, ` (same length) to pin exactly that. The
+  manifest is deleted before the copies are rewritten and written again last,
+  so an interrupted store leaves no entry instead of one that describes copies
+  it never finished; a missing, unreadable or malformed entry is a rebuild.
+  `clean` removes `target/`, and the cache with it. A compiler that answers a
+  usage error for `--deps-file` (an older engine named on `$OSKELC`) is retried
+  once without it and keeps no entry, and a compiler that cannot be stat'd (a
+  bare command name) is never cached: the identity is what makes an entry
+  trustworthy. A build that prints
+  `built target/<name>` ran the compiler; `up to date target/<name>` did not,
+  so the e2e asserts the message, not just the exit code.
   `tests/run_oskelp_case.cmake` drives the real binary through the whole
   workflow, including publish/consume, `add` without
-  `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
-  a `[workspace]`, so a change to the manifest, the lockfile or a command must
-  keep that test green. A `[workspace]` root owns one `oskel.lock`,
+  `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked`, the
+  build cache and a `[workspace]`, so a change to the manifest, the lockfile or
+  a command must keep that test green. A `[workspace]` root owns one `oskel.lock`,
   `.oskel/deps` and `target/`; `Workspace::root` is a **synthetic** manifest
   (`__oskelp_workspace__`) whose dependencies are the member paths, so the
   existing resolver sees one graph and the members are flagged

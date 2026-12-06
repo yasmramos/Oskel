@@ -1,0 +1,138 @@
+// The build cache behind `oskelp build`.
+//
+// The compiler writes the exact list of files it read (`--deps-file`), and the
+// cache keeps a copy of each of them beside the binary. A build is up to date
+// when the compiler is the same, the target and mode are the same, the binary
+// is still there and every listed file still has the same contents.
+//
+// Contents, not modification times. An Oskel source is small enough to compare
+// byte for byte, and a timestamp has one-second granularity: an edit that keeps
+// the file's size and lands in the same second would pass a timestamp check and
+// leave a stale binary. Comparing contents also turns a checkout that only
+// refreshes mtimes into a cache hit.
+//
+// The standard library is covered by the same mechanism, because the compiler
+// lists the `std` modules it loaded like any other file.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+import oskelp.files as files;
+
+// The keys of the context a build is checked against. All of them are stored as
+// text, so the comparison is one string equality per key.
+let _KEYS = ["compiler", "compiler-size", "compiler-modified", "target", "mode", "entry", "output"];
+
+// The cache directory of one package: `target/.oskelp/<name>`. It lives inside
+// `target/`, so `oskelp clean` removes it with the rest of the build output.
+@MustUse
+fn directory(rootDir: string, name: string): string {
+  return path.join(path.join(path.join(rootDir, "target"), ".oskelp"), name);
+}
+
+// True when the entry describes the binary that is still on disk and every
+// input it was built from still has the same contents.
+//
+// A missing, unreadable or malformed entry answers false: the cache is an
+// optimisation, never a source of truth.
+@MustUse
+fn upToDate(cacheDir: string, context: map, binary: string): bool {
+  let checked = pcall(() => _check(cacheDir, context, binary));
+  return checked.ok && checked.value;
+}
+
+fn _check(cacheDir: string, context: map, binary: string): bool {
+  let manifestPath = path.join(cacheDir, "manifest");
+  if (!fs.exists(manifestPath)) {
+    return false;
+  }
+  let stored = _parse(fs.readText(manifestPath));
+  for key in _KEYS {
+    if (_text(stored.context, key) != _text(context, key)) {
+      return false;
+    }
+  }
+  if (!fs.exists(binary)) {
+    return false;
+  }
+  if (_text(stored.context, "binary-size") != str(fsStat(binary).size)) {
+    return false;
+  }
+  let copies = path.join(cacheDir, "src");
+  var index = 0;
+  for dep in stored.files {
+    let copy = path.join(copies, str(index));
+    if (!fs.exists(copy) || fs.readText(copy) != fs.readText(dep)) {
+      return false;
+    }
+    index = index + 1;
+  }
+  return true;
+}
+
+// Records a successful build: a copy of every file the compiler read and the
+// entry that describes them.
+//
+// The manifest is removed before the copies are written and written again last,
+// so an interrupted store leaves no entry instead of one that describes copies
+// it never finished.
+fn store(cacheDir: string, context: map, depsFile: string, binary: string): void {
+  let manifestPath = path.join(cacheDir, "manifest");
+  let deps = [];
+  if (fs.exists(depsFile)) {
+    for line in fs.readText(depsFile).split("\n") {
+      if (line != "") {
+        deps.push(line);
+      }
+    }
+  }
+  if (fs.exists(manifestPath)) {
+    dirs.remove(manifestPath);
+  }
+  let copies = path.join(cacheDir, "src");
+  files.removeTree(copies);
+  files.makeDirs(copies);
+  var index = 0;
+  for dep in deps {
+    fs.copyFile(dep, path.join(copies, str(index)));
+    index = index + 1;
+  }
+  let lines = [];
+  for key in _KEYS {
+    lines.push("${key} ${_text(context, key)}");
+  }
+  lines.push("binary-size ${fsStat(binary).size}");
+  for dep in deps {
+    lines.push("file ${dep}");
+  }
+  fs.writeText(manifestPath, lines.join("\n") + "\n");
+}
+
+// The text form of the manifest: one `key value` per line, a repeated `file`
+// for each input. A path may hold spaces, so only the first one separates.
+fn _parse(text: string): map {
+  let context = {};
+  let deps = [];
+  for line in text.split("\n") {
+    if (line == "") {
+      continue;
+    }
+    let space = line.indexOf(" ");
+    if (space < 0) {
+      panic("malformed cache entry: '${line}'");
+    }
+    let key = line[0:space];
+    let value = line[(space + 1):len(line)];
+    if (key == "file") {
+      deps.push(value);
+    } else {
+      context[key] = value;
+    }
+  }
+  return {context: context, files: deps};
+}
+
+fn _text(values: map, key: string): string {
+  let value = values[key];
+  return value == nil ? "" : str(value);
+}

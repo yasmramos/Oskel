@@ -7,6 +7,7 @@ import std.path as path;
 import std.semver as semver;
 import std.toml;
 
+import oskelp.cache as cache;
 import oskelp.files as files;
 import oskelp.lockfile as lockfile;
 import oskelp.manifest as manifest;
@@ -426,7 +427,28 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     return kFailure;
   }
   let binary = project.targetBinary(ws.rootDir, package.name, target);
+  let cacheDir = cache.directory(ws.rootDir, package.name);
+  // A compiler named on `$OSKELC` may be a bare command rather than a path, and
+  // its identity is what makes an entry trustworthy: without it there is no
+  // cache, only a build.
+  let identity = pcall(() => fsStat(tool.program));
+  var cacheable = identity.ok;
+  let context = {
+    compiler: tool.program,
+    "compiler-size": cacheable ? str(identity.value.size) : "",
+    "compiler-modified": cacheable ? str(identity.value.modified) : "",
+    target: target,
+    mode: mode,
+    entry: path.normalize(path.join(dirs.currentDir(), package.entry)),
+    output: binary
+  };
+  if (cacheable && cache.upToDate(cacheDir, context, binary)) {
+    print("up to date ${path.relative(ws.rootDir, binary)}");
+    return 0;
+  }
   files.makeDirs(path.dirname(binary));
+  files.makeDirs(cacheDir);
+  let depsFile = path.join(cacheDir, "deps");
   let arguments = tool.prefix.slice();
   arguments.push(package.entry);
   arguments.push("-o");
@@ -439,10 +461,24 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     arguments.push("--mode");
     arguments.push(mode);
   }
-  let code = project.run(tool.program, arguments, project.environment(package, depsDir), package.dir);
+  arguments.push("--deps-file");
+  arguments.push(depsFile);
+  var code = project.run(tool.program, arguments, project.environment(package, depsDir), package.dir);
+  if (code == kUsage && cacheable) {
+    // A compiler from before `--deps-file` answers a usage error for it. Build
+    // once without the dependency list, and keep no entry: the cache is the
+    // list.
+    arguments.removeAt(len(arguments) - 1);
+    arguments.removeAt(len(arguments) - 1);
+    cacheable = false;
+    code = project.run(tool.program, arguments, project.environment(package, depsDir), package.dir);
+  }
   if (code != 0) {
     report("the compiler exited with status ${code}");
     return code;
+  }
+  if (cacheable) {
+    cache.store(cacheDir, context, depsFile, binary);
   }
   print("built ${path.relative(ws.rootDir, binary)}");
   return 0;
