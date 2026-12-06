@@ -112,7 +112,9 @@ fn compiler(): map {
 }
 
 fn targetBinary(root: string, name: string, target: string): string {
-  let suffix = isWindows() || target.contains("windows") ? ".exe" : "";
+  // A named target decides the executable format; only the host fallback uses
+  // this machine's convention.
+  let suffix = target != "" ? (target.contains("windows") ? ".exe" : "") : executableSuffix();
   return path.join(path.join(root, "target"), name + suffix);
 }
 

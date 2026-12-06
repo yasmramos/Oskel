@@ -159,6 +159,11 @@ static void test_platform_roundtrip() {
   void* p2 = platform.alloc(32, 16);
   check(p1 != nullptr && p2 != nullptr && p1 != p2, "platform alloc returns distinct blocks");
   check(reinterpret_cast<std::uintptr_t>(p1) % 16 == 0, "platform alloc honours alignment");
+  check(platform.alloc(16, 0) == nullptr, "platform alloc rejects a zero alignment");
+  check(platform.alloc(16, 3) == nullptr, "platform alloc rejects a non-power-of-two alignment");
+  void* p3 = platform.alloc(32, 64);
+  check(p3 != nullptr && reinterpret_cast<std::uintptr_t>(p3) % 64 == 0,
+        "platform alloc honours a wider alignment");
   platform.dealloc(p1);  // no-op, must not crash
 }
 

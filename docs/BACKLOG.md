@@ -960,22 +960,6 @@ a section is a closed item.
 
 ---
 
-## 18. Platform
-
-3. **[P2]** `PlatformFreestanding::alloc` does not validate `alignment == 0` or
-   non-power-of-two (the `Arena` caller does).
-
-4. **[P2]** `PlatformFreestanding::open` and `PlatformPosix::open` hardcode mode
-   `0644`; make it configurable.
-
-5. **[P2]** `PlatformPosix::write` for `kStdout`/`kStderr` uses buffered
-   `std::cout`/`std::cerr`; verify the flush points.
-
-6. **[P3]** `rawSyscall` uses inline asm with a `"memory"` clobber and is not
-   MSVC-portable; note the constraint where it is used.
-
----
-
 ## 19. Tests
 
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
@@ -1026,13 +1010,12 @@ a section is a closed item.
     `--fix` rewrites a never-reassigned `var` as `let` and deletes an unused
     declaration whose initializer has no observable effect (a literal, an
     aggregate of those, a lambda, or none), when it occupies its line alone.
-    What is left is the separate cleanup of the ~300 `var`s the rule finds in
-    `std`, `examples` and `tools/oskelp/src`.
+    The ~300 `var`s the rule found in `std`, `examples` and `tools/oskelp/src`
+    are now `let`, and `oskelint.clean_tree` fails the suite on a new
+    `var-never-reassigned` or `unused-declaration` anywhere in those trees, so
+    the debt cannot come back.
     `@MustUse` stays a compiler warning, not a lint rule: `oskel` already
-    reports a discarded call, and a second copy could disagree with it. The
-    standard library and the examples declare about 300 `var` bindings that are
-    never reassigned; `oskelint --fix` converts them in a separate cleanup, not
-    as part of the rule's own change.
+    reports a discarded call, and a second copy could disagree with it.
 
 ---
 
@@ -1166,10 +1149,12 @@ git history. Item numbers are stable and never reused.
   declaration of an accessor, no `buffer(4)`/`memcpy` dance, and no Linux-only
   refusal. `oskel build` still refuses a freestanding image and WebAssembly,
   which have no C library, and `oskel.build_clib_hosted` runs the fixture on the
-  VM and as a hosted image on Linux, macOS and Windows. Still open: the `E*`
-  constants keep the Linux numbering, so a macOS or Windows program that
-  compares against them can be off (`ENOTEMPTY` and friends differ); compare
-  against the names, not the numbers, until a per-target table lands. (closed).
+  VM and as a hosted image on Linux, macOS and Windows. The `E*` constants that
+  differ per C library (`EAGAIN`, the socket and name errors) are resolved when
+  the module loads through `platform()`, so a macOS or Windows program compares
+  `errno()` against the right number; a constant the target does not define
+  keeps the Linux value. `tests/native_build_clib.oskl` pins all 50 on the three
+  hosted platforms. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -1254,6 +1239,18 @@ git history. Item numbers are stable and never reused.
 - #1 — `PlatformPosix::lookupSymbol` on Windows did not search `kernel32.dll`, so an `extern "C"` to the Win32 API (`GetTickCount`, `Sleep`, ...) failed... (closed).
 - #2 — `PlatformPosix::lookupSymbol` on POSIX relies on `dlsym(RTLD_DEFAULT)`, which needs the executable's symbols in its dynamic symbol table. (closed).
 - #7 — `PlatformPosix::lookupSymbol` on Windows does not search the other DLLs the process has loaded, so a `std.internal.sdl` program linked against... (closed).
+- #3 — `PlatformFreestanding::alloc` rejects a zero or non-power-of-two
+  alignment instead of rounding to a wrong address; `tests/freestanding_test.cpp`
+  pins both refusals and a 64-byte request. (closed).
+- #4 — `Platform::open` takes the creation mode (default `0644`);
+  `PlatformPosix` passes it to `::open` and maps the write bit to `_S_IWRITE`
+  on Windows, and `PlatformFreestanding` passes it to `openat`. `vm_test`
+  creates a `0600` file and reads the mode back. (closed).
+- #5 — verified: `print`, `writeErr` and the diagnostics flush after every
+  write, so a later error cannot overtake buffered output;
+  `PlatformPosix::flush` forwards to the stream. (closed).
+- #6 — noted at `rawSyscall`: MSVC does not accept the inline asm, so the path
+  is GCC/Clang on Linux x86-64 and every other host uses the stub. (closed).
 
 ### 19. Tests
 

@@ -27,16 +27,19 @@
 // and Windows. A freestanding image has no C library to ask, so `oskel build`
 // needs `--mode hosted` and says so by name.
 //
-// The constants are the Linux values (`asm-generic/errno-base.h` and
-// `asm-generic/errno.h`). Another kernel or C library numbers some of them
-// differently, so compare against the names, never against the numbers.
+// The constants follow the C library the program is linked against: the Linux
+// asm-generic numbers, Darwin's, or the UCRT's. The ones that differ are
+// resolved when the module loads, so a program compares `errno()` with the
+// name and gets the right number on every hosted platform. A constant the
+// target does not define keeps the Linux value and never matches a real error.
 
-// Captured when the module loads: a program-level global named `cstr`, `cErrno`
-// or `cSetErrno` would otherwise shadow the builtin inside the module, because
-// builtins and globals share one namespace.
+// Captured when the module loads: a program-level global named `cstr`,
+// `cErrno`, `cSetErrno` or `platform` would otherwise shadow the builtin inside
+// the module, because builtins and globals share one namespace.
 let _cstr = cstr;
 let _cErrno = cErrno;
 let _cSetErrno = cSetErrno;
+let _platform = platform;
 
 extern "C" {
   // The host's message for a code, in a static buffer that the next call
@@ -64,8 +67,22 @@ fn errorText(code: int): string {
   return _cstr(strerror(code));
 }
 
-// The C error numbers of Linux: the base block first, then the ones the file,
-// socket and process surface reaches most often.
+// The Linux, Darwin and UCRT values of a constant that is not the same
+// everywhere. A private helper, so the public surface stays the constants.
+fn _errnoValue(linux: int, macos: int, windows: int): int {
+  let host = _platform();
+  if (host == "windows") {
+    return windows;
+  }
+  if (host == "macos") {
+    return macos;
+  }
+  return linux;
+}
+
+// The C error numbers: the base block first, then the ones the file, socket and
+// process surface reaches most often. The values that differ between the C
+// libraries go through `_errnoValue`.
 const EPERM = 1;
 const ENOENT = 2;
 const ESRCH = 3;
@@ -76,7 +93,7 @@ const E2BIG = 7;
 const ENOEXEC = 8;
 const EBADF = 9;
 const ECHILD = 10;
-const EAGAIN = 11;
+let EAGAIN = _errnoValue(11, 35, 11);
 const ENOMEM = 12;
 const EACCES = 13;
 const EFAULT = 14;
@@ -91,7 +108,7 @@ const EINVAL = 22;
 const ENFILE = 23;
 const EMFILE = 24;
 const ENOTTY = 25;
-const ETXTBSY = 26;
+let ETXTBSY = _errnoValue(26, 26, 139);
 const EFBIG = 27;
 const ENOSPC = 28;
 const ESPIPE = 29;
@@ -100,19 +117,19 @@ const EMLINK = 31;
 const EPIPE = 32;
 const EDOM = 33;
 const ERANGE = 34;
-const ENAMETOOLONG = 36;
-const ENOSYS = 38;
-const ENOTEMPTY = 39;
-const ELOOP = 40;
-const EOVERFLOW = 75;
-const EMSGSIZE = 90;
-const EADDRINUSE = 98;
-const EADDRNOTAVAIL = 99;
-const ECONNABORTED = 103;
-const ECONNRESET = 104;
-const ENOBUFS = 105;
-const EISCONN = 106;
-const ENOTCONN = 107;
-const ETIMEDOUT = 110;
-const ECONNREFUSED = 111;
-const EINPROGRESS = 115;
+let ENAMETOOLONG = _errnoValue(36, 63, 38);
+let ENOSYS = _errnoValue(38, 78, 40);
+let ENOTEMPTY = _errnoValue(39, 66, 41);
+let ELOOP = _errnoValue(40, 62, 114);
+let EOVERFLOW = _errnoValue(75, 84, 132);
+let EMSGSIZE = _errnoValue(90, 40, 115);
+let EADDRINUSE = _errnoValue(98, 48, 100);
+let EADDRNOTAVAIL = _errnoValue(99, 49, 101);
+let ECONNABORTED = _errnoValue(103, 53, 106);
+let ECONNRESET = _errnoValue(104, 54, 108);
+let ENOBUFS = _errnoValue(105, 55, 119);
+let EISCONN = _errnoValue(106, 56, 113);
+let ENOTCONN = _errnoValue(107, 57, 126);
+let ETIMEDOUT = _errnoValue(110, 60, 138);
+let ECONNREFUSED = _errnoValue(111, 61, 107);
+let EINPROGRESS = _errnoValue(115, 36, 112);

@@ -19,6 +19,26 @@ extern "C" {
   fn strlen(text: cstring): size_t;
 }
 
+
+// The constants follow the C library the program is linked against, not the
+// Linux numbering: `EAGAIN` is 11 on Linux and Windows and 35 on Darwin, and
+// the socket errors move further. A constant the target does not define keeps
+// the Linux value, so `ENOTBLK` is 15 everywhere.
+fn checkErrno(name: string, actual: int, linux: int, macos: int, windows: int): void {
+  let host = platform();
+  var expected = linux;
+  if (host == "macos") {
+    expected = macos;
+  }
+  if (host == "windows") {
+    expected = windows;
+  }
+  if (actual != expected) {
+    panic("std.clib " + name + " is " + str(actual) + ", expected " + str(expected) +
+          " on " + host);
+  }
+}
+
 // A failed call reports the reason out of band: `fopen` returns NULL and the
 // slot says why.
 let missing = fopen(cstring("/nonexistent/oskel-clib-fixture"), "r");
@@ -47,5 +67,56 @@ assertEq(clib.errno(), 0);
 
 // An unknown code answers the host's generic text rather than failing.
 print("unknown:", clib.errorText(4095));
+
+checkErrno("EPERM", clib.EPERM, 1, 1, 1);
+checkErrno("ENOENT", clib.ENOENT, 2, 2, 2);
+checkErrno("ESRCH", clib.ESRCH, 3, 3, 3);
+checkErrno("EINTR", clib.EINTR, 4, 4, 4);
+checkErrno("EIO", clib.EIO, 5, 5, 5);
+checkErrno("ENXIO", clib.ENXIO, 6, 6, 6);
+checkErrno("E2BIG", clib.E2BIG, 7, 7, 7);
+checkErrno("ENOEXEC", clib.ENOEXEC, 8, 8, 8);
+checkErrno("EBADF", clib.EBADF, 9, 9, 9);
+checkErrno("ECHILD", clib.ECHILD, 10, 10, 10);
+checkErrno("EAGAIN", clib.EAGAIN, 11, 35, 11);
+checkErrno("ENOMEM", clib.ENOMEM, 12, 12, 12);
+checkErrno("EACCES", clib.EACCES, 13, 13, 13);
+checkErrno("EFAULT", clib.EFAULT, 14, 14, 14);
+checkErrno("ENOTBLK", clib.ENOTBLK, 15, 15, 15);
+checkErrno("EBUSY", clib.EBUSY, 16, 16, 16);
+checkErrno("EEXIST", clib.EEXIST, 17, 17, 17);
+checkErrno("EXDEV", clib.EXDEV, 18, 18, 18);
+checkErrno("ENODEV", clib.ENODEV, 19, 19, 19);
+checkErrno("ENOTDIR", clib.ENOTDIR, 20, 20, 20);
+checkErrno("EISDIR", clib.EISDIR, 21, 21, 21);
+checkErrno("EINVAL", clib.EINVAL, 22, 22, 22);
+checkErrno("ENFILE", clib.ENFILE, 23, 23, 23);
+checkErrno("EMFILE", clib.EMFILE, 24, 24, 24);
+checkErrno("ENOTTY", clib.ENOTTY, 25, 25, 25);
+checkErrno("ETXTBSY", clib.ETXTBSY, 26, 26, 139);
+checkErrno("EFBIG", clib.EFBIG, 27, 27, 27);
+checkErrno("ENOSPC", clib.ENOSPC, 28, 28, 28);
+checkErrno("ESPIPE", clib.ESPIPE, 29, 29, 29);
+checkErrno("EROFS", clib.EROFS, 30, 30, 30);
+checkErrno("EMLINK", clib.EMLINK, 31, 31, 31);
+checkErrno("EPIPE", clib.EPIPE, 32, 32, 32);
+checkErrno("EDOM", clib.EDOM, 33, 33, 33);
+checkErrno("ERANGE", clib.ERANGE, 34, 34, 34);
+checkErrno("ENAMETOOLONG", clib.ENAMETOOLONG, 36, 63, 38);
+checkErrno("ENOSYS", clib.ENOSYS, 38, 78, 40);
+checkErrno("ENOTEMPTY", clib.ENOTEMPTY, 39, 66, 41);
+checkErrno("ELOOP", clib.ELOOP, 40, 62, 114);
+checkErrno("EOVERFLOW", clib.EOVERFLOW, 75, 84, 132);
+checkErrno("EMSGSIZE", clib.EMSGSIZE, 90, 40, 115);
+checkErrno("EADDRINUSE", clib.EADDRINUSE, 98, 48, 100);
+checkErrno("EADDRNOTAVAIL", clib.EADDRNOTAVAIL, 99, 49, 101);
+checkErrno("ECONNABORTED", clib.ECONNABORTED, 103, 53, 106);
+checkErrno("ECONNRESET", clib.ECONNRESET, 104, 54, 108);
+checkErrno("ENOBUFS", clib.ENOBUFS, 105, 55, 119);
+checkErrno("EISCONN", clib.EISCONN, 106, 56, 113);
+checkErrno("ENOTCONN", clib.ENOTCONN, 107, 57, 126);
+checkErrno("ETIMEDOUT", clib.ETIMEDOUT, 110, 60, 138);
+checkErrno("ECONNREFUSED", clib.ECONNREFUSED, 111, 61, 107);
+checkErrno("EINPROGRESS", clib.EINPROGRESS, 115, 36, 112);
 
 print("std.clib ok");

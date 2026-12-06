@@ -254,6 +254,13 @@ may change between minor versions.
 
 ### Changed
 
+- **`std.clib` constants follow the target's C library.** `EAGAIN`, the socket
+  errors and the name errors used to keep the Linux numbers on every platform,
+  so a macOS or Windows program that compared `errno()` against them could be
+  off. The module resolves the ones that differ when it loads, and
+  `tests/native_build_clib.oskl` pins all 50 constants on Linux, macOS and
+  Windows.
+
 - **`oskelint --fix` removes a provably unused declaration.** A local whose
   initializer is a literal, an array/map/struct literal of those values, a
   lambda or absent has no observable effect, so the declaration is deleted
@@ -281,6 +288,23 @@ may change between minor versions.
   iterative path.
 
 ### Fixed
+
+- **`PlatformFreestanding::alloc` rejects an invalid alignment.** A zero or
+  non-power-of-two alignment rounded to a wrong address instead of failing.
+  `Platform::open` also takes the creation mode (default `0644`) instead of
+  hardcoding it, and the Windows implementation maps its write bit.
+
+- **`oskelp` forwards arguments with spaces on Windows.** The launcher used
+  `_spawnvp`, whose argument vector is joined without quoting, so
+  `oskelp run -- account add 1300 "Prepaid Rent" asset` reached the program as
+  two arguments. It now starts `oskel` through `CreateProcess` with the same
+  quoting the C runtime parses, and `oskelp.example_ledger` keeps the
+  regression.
+
+- **A named target decides the executable suffix.** On Windows,
+  `oskelp build --target x86_64-freestanding-sysv` wrote
+  `target/baremetal_hello.exe`, so `oskelp.example_baremetal` could not find the
+  ELF image. The host suffix is the fallback only when no target is named.
 
 - **`oskelp check`, `clean`, `tree` and `metadata` take a shared command line.**
   They accepted `--target` and `--mode` (and `clean` `--package`) without

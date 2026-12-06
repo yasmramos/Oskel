@@ -120,19 +120,21 @@ std::size_t PlatformPosix::read(int fd, char* buffer, std::size_t length) {
   return n > 0 ? static_cast<std::size_t>(n) : 0;
 }
 
-int PlatformPosix::open(const char* path, OpenMode mode) {
+int PlatformPosix::open(const char* path, OpenMode mode, unsigned permission) {
 #ifdef _WIN32
   int flags = _O_RDONLY | _O_BINARY;
   if (mode == OpenMode::Write) flags = _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY;
   if (mode == OpenMode::Append) flags = _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY;
-  // `_open` takes an ANSI path; `_wopen` keeps a UTF-8 path intact.
+  // `_open` takes an ANSI path; `_wopen` keeps a UTF-8 path intact. The UCRT
+  // has no POSIX mode; `_S_IWRITE` is the part a caller can observe.
   const std::wstring wide = fs::u8path(path).wstring();
-  return ::_wopen(wide.c_str(), flags, _S_IREAD | _S_IWRITE);
+  const int access = _S_IREAD | ((permission & 0200u) != 0 ? _S_IWRITE : 0);
+  return ::_wopen(wide.c_str(), flags, access);
 #else
   int flags = O_RDONLY;
   if (mode == OpenMode::Write) flags = O_WRONLY | O_CREAT | O_TRUNC;
   if (mode == OpenMode::Append) flags = O_WRONLY | O_CREAT | O_APPEND;
-  return ::open(path, flags, 0644);
+  return ::open(path, flags, static_cast<mode_t>(permission));
 #endif
 }
 
