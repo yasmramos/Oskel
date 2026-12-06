@@ -101,6 +101,16 @@ what is not true rather than reporting it as a caveat:
   tree. Unpin only after a newer snapshot is verified to boot.
   `bare_metal_test` also carries its own `TIMEOUT 300`, so the next emulator
   regression costs five minutes instead of the whole job.
+- The `Format` workflow (`format.yml`) checks **only the lines the pull request
+  changes**, against the pull request's base sha, with `clang-format==23.1.5`.
+  A build-clean branch can still be red there, so reproduce it before pushing:
+  `pip install clang-format==23.1.5`, then
+  `git clang-format --binary clang-format --diff --extensions c,cc,cpp,h,hpp
+  <base-sha> -- . ':(exclude)src/core/unicode_case.cpp'
+  ':(exclude)include/unicode_case.h'`; `--diff` prints what it wants and exits
+  1, and the same command without `--diff` applies it. A hand-wrapped call that
+  clang-format would join onto one line is exactly how this fails while every
+  build is green.
 
 ## Build and tests
 
@@ -182,6 +192,28 @@ what is not true rather than reporting it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- The Oskel implementation of `oskelp` (`tools/oskelp`) is pinned against the
+  C++ binary by `oskelp.oskl_parity`, which builds it with
+  `oskel build --mode hosted` and replays a workflow through both. A
+  command-line change lands in both (`tools/oskelp_main.cpp` and
+  `tools/oskelp/src/oskelp/main.oskl`) or the fixture fails; its
+  `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
+  Probe `build/oskelp <command> ...` before writing a message into the Oskel
+  side, because the reference words the same failure differently in three
+  corners: an unknown option is `oskelp <command>: unknown option '<arg>'` (64)
+  except in `outdated`, which has no unknown-option branch and calls a stray
+  option an *unexpected argument*; `--` is an unknown option to the
+  hand-written commands, an unexpected argument to the project ones and
+  forwarded by `run`; and a valued option with no value is
+  `oskelp: option '--target' needs an argument`, with the bare `oskelp:`
+  prefix rather than the command's. `-h` prints the help and stops in both
+  binaries. `--name=value` is accepted by the Oskel tool and rejected by the
+  reference: a deliberate superset, recorded in `docs/BACKLOG.md` §20 #48.
+- `OSKEL_MODULE_ROOT` leaks into CTest: exporting it in a shell to run one
+  script makes every later module test fail in 0.01 s with a missing-module
+  error, because CTest inherits the variable. Pass it per command
+  (`OSKEL_MODULE_ROOT=... ./build/oskel -c file`) and run the suite with
+  `env -u OSKEL_MODULE_ROOT ctest`.
 - Every `tests/*.oskl` script the AOT backend can compile belongs to
   `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
   `tests/build_binary.cmake` for each one (build with `oskel build`, run both
