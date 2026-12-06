@@ -22,6 +22,13 @@ may change between minor versions.
   leaf body has no error path; a variable divisor keeps running on the VM. The
   same bytecode runs either way, so no program result changes.
 
+- **JIT hot-call tiering.** The development VM no longer compiles a proto on
+  its first eligible call. `Jit::getHot` keeps the first three matching calls on
+  the interpreter, compiles at the fourth and runs every later call natively; a
+  proto outside the subset is analyzed once and cached as a miss. The direct
+  `Jit::get` still compiles immediately for tools and tests. The first calls are
+  ordinary interpreter executions, so results are unchanged.
+
 - **`oskelint` project configuration.** The nearest `oskel.toml` may carry a
   `[lint]` table with `disabled = ["rule", ...]`; the linter walks up from each
   file, so a nested package can differ from its parent, and a file outside a

@@ -122,8 +122,16 @@ class Jit {
   Jit() = default;
 
   // Returns the compiled function for `proto`, compiling it on first call.
-  // Returns nullptr when the proto is outside the subset.
+  // Returns nullptr when the proto is outside the subset. This is the direct
+  // API: tools and tests that already decided to compile use it.
   JitFunction* get(const std::shared_ptr<const Bytecode>& proto);
+
+  // Tiered entry used by the VM: the first `kHotThreshold - 1` eligible calls
+  // return nullptr and stay interpreted, then the proto is compiled and every
+  // later call runs natively. A proto outside the subset is analyzed once and
+  // then reported as a miss without recompiling. Returns nullptr for a cold or
+  // rejected proto.
+  JitFunction* getHot(const std::shared_ptr<const Bytecode>& proto);
 
   // Drops every compiled function.
   void clear() {
@@ -135,6 +143,12 @@ class Jit {
   // is far more than a session compiles in practice; it exists to bound a
   // session that never ends, not to bound a hot path.
   static constexpr std::size_t kMaxEntries = 256;
+
+  // Eligible calls a proto receives before the VM compiles it. Four keeps a
+  // one-off call out of the JIT while still compiling a loop body almost
+  // immediately; the first calls run on the interpreter, so tiering cannot
+  // change a result.
+  static constexpr std::uint32_t kHotThreshold = 4;
 
   std::size_t size() const { return functions_.size(); }
 
@@ -152,6 +166,8 @@ class Jit {
   struct Entry {
     std::shared_ptr<const Bytecode> proto;  // keeps the address stable
     std::unique_ptr<JitFunction> function;
+    std::uint32_t calls = 0;
+    bool attempted = false;  // compiled, or known outside the subset
   };
   std::unordered_map<const Bytecode*, Entry> functions_;
   std::deque<const Bytecode*> order_;  // insertion order, oldest first

@@ -659,6 +659,44 @@ int main() {
     }
   }
 
+  // --- Tiered entry: cold calls stay interpreted, then compile once ----------
+  {
+    Bytecode bc = compileSource(arith);
+    std::shared_ptr<const Bytecode> proto = findProto(bc, "add");
+    Jit jit;
+    for (std::uint32_t i = 1; i < Jit::kHotThreshold; ++i) {
+      check(jit.getHot(proto) == nullptr, "a cold proto stays interpreted");
+    }
+    JitFunction* hot = jit.getHot(proto);
+    check(hot != nullptr, "a hot proto compiles at the threshold");
+    check(jit.compiledCount() == 1, "tiering compiles the proto once");
+    check(jit.getHot(proto) == hot, "a hot proto reuses its compiled entry");
+    if (hot) {
+      check(hot->call({Value(20), Value(22)}).asInt() == 42,
+            "the tiered function computes the same result");
+    }
+
+    // A proto outside the subset is analyzed once and then reported as a miss,
+    // not recompiled on every call.
+    Bytecode rejected =
+        compileSource("fn callIt(n) { return n; }\nfn g(n) { return callIt(n); }\n");
+    std::shared_ptr<const Bytecode> bad = findProto(rejected, "g");
+    Jit miss;
+    for (std::uint32_t i = 0; i < Jit::kHotThreshold; ++i) {
+      check(miss.getHot(bad) == nullptr, "a rejected proto never compiles");
+    }
+    check(miss.size() == 1, "a rejected proto keeps one cache entry");
+    check(miss.compiledCount() == 0, "a rejected proto is not counted as compiled");
+
+    // The direct API compiles a pending tiered entry immediately, and the
+    // tiered API then reuses that compiled function.
+    Jit direct;
+    check(direct.getHot(proto) == nullptr, "a direct compile starts from a cold entry");
+    JitFunction* forced = direct.get(proto);
+    check(forced != nullptr, "Jit::get compiles a pending entry immediately");
+    check(direct.getHot(proto) == forced, "getHot reuses a directly compiled entry");
+  }
+
   // --- The cache is bounded and evicts the oldest entry ----------------------
   {
     Jit jit;
@@ -714,11 +752,17 @@ int main() {
   {
     const std::string program =
         "fn add(a, b) { return a + b; }\n"
-        "fn work(n) { var s = 0; var i = 0; while (i < n) { s = s + (i * 2); i = i + 1; } return s; }\n"
-        "var r = work(100) + add(2, 3);\n";
+        "fn work(n) { var s = 0; var i = 0; while (i < n) { s = s + (i * 2); i = i + 1; } return "
+        "s; }\n"
+        "var r = 0;\n"
+        "for (var k = 0; k < " +
+        std::to_string(Jit::kHotThreshold) +
+        "; k = k + 1) {\n"
+        "  r = work(100) + add(2, 3);\n"
+        "}\n";
 
-    auto runWith = [&](bool jit) {
-      Bytecode bc = compileSource(program);
+    auto runWith = [&](bool jit, const std::string& source) {
+      Bytecode bc = compileSource(source);
       VM vm;
       vm.setJitEnabled(jit);
       vm.run(bc);
@@ -726,11 +770,13 @@ int main() {
       return std::pair<Value, std::size_t>(result ? *result : Value(), vm.jitCompiledCount());
     };
 
-    auto plain = runWith(false);
-    auto jitted = runWith(true);
+    auto plain = runWith(false, program);
+    auto jitted = runWith(true, program);
     check(plain.first.equals(jitted.first), "VM result is identical with the JIT on");
     check(plain.second == 0, "the JIT compiles nothing while disabled");
-    check(jitted.second >= 1, "the JIT compiles an accepted proto while enabled");
+    check(jitted.second >= 2, "the JIT compiles accepted protos once they are hot");
+    check(runWith(true, "fn add(a, b) { return a + b; }\nvar r = add(1, 2);\n").second == 0,
+          "a cold proto stays on the interpreter");
   }
 
   // --- The VM with the JIT enabled must agree for float protos too -----------
@@ -738,7 +784,12 @@ int main() {
     const std::string program =
         "fn fadd(a: double, b: double) { return a + b; }\n"
         "fn fcmp(a: double) { return a < 2.0; }\n"
-        "var r = fadd(1.5, 2.25) + (fcmp(1.0) ? 1.0 : 0.0);\n";
+        "var r = 0.0;\n"
+        "for (var k = 0; k < " +
+        std::to_string(Jit::kHotThreshold) +
+        "; k = k + 1) {\n"
+        "  r = fadd(1.5, 2.25) + (fcmp(1.0) ? 1.0 : 0.0);\n"
+        "}\n";
 
     auto runWith = [&](bool jit) {
       Bytecode bc = compileSource(program);
@@ -753,7 +804,7 @@ int main() {
     auto jitted = runWith(true);
     check(sameValue(plain.first, jitted.first), "float VM result is identical with the JIT on");
     check(plain.second == 0, "the JIT compiles no float proto while disabled");
-    check(jitted.second >= 2, "the JIT compiles float protos while enabled");
+    check(jitted.second >= 2, "the JIT compiles float protos once they are hot");
   }
 
   // --- A direct call with the wrong argument count is rejected --------------

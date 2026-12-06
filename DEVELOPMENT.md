@@ -74,7 +74,7 @@ bytecode that later turns out to be impossible to compile efficiently).
 | `runtime/vm.cpp` | `Bytecode*` | execution | ✅ |
 | `runtime/builtins.cpp` / `runtime/ops.cpp` | native builtins, shared operators | runtime library | ✅ |
 | `runtime/ffi.cpp`, `runtime/ffi_trampoline.cpp` | `extern "C"` declarations | marshalling natives and x86-64 stubs | ✅ PHASE 6.6/7f |
-| `runtime/jit/jit.cpp` | integer leaf proto | native x86-64 (dev engine only) | 🔶 slices 1-4 |
+| `runtime/jit/jit.cpp` | integer/float leaf proto | native x86-64 (dev engine only) | 🔶 slices 1-6 |
 | `main.cpp` | CLI | full pipeline | ✅ (VM as dev engine, PHASE 4) |
 | `oskelc.cpp` | CLI | full pipeline, AOT only | ✅ (host compiler, no VM) |
 
@@ -2414,11 +2414,21 @@ truthy, and compare-branch fusion is skipped for a float comparison because it
 needs more than one condition code. No new opcode or runtime specialization is
 involved: the same `ADD`/`DIV`/`EQ` bytecode runs, only its emission changes.
 
+Slice 6 (done) adds the **tiering policy**. `VM::jitFor` no longer compiles on
+the first eligible call: `Jit::getHot` counts the calls that match the proto's
+parameter tags and keeps the first `kHotThreshold - 1` (three) on the
+interpreter, then compiles once and runs every later call natively. The direct
+`Jit::get` still compiles immediately, because tools and tests that call it have
+already decided to compile; only the VM path is tiered. A proto outside the
+subset is analyzed at the threshold, cached as a miss and never recompiled, and
+the cache cap still evicts the oldest entry, cold or compiled. The first calls
+are ordinary interpreter executions, so tiering cannot change a result; it only
+avoids paying the compile cost for a function called once.
+
 Later slices widen the subset (strings, then the boxed value runtime, then calls
-and guards) and add the tiering policy (compile after a call threshold instead
-of on the first call), following LuaJIT as the reference. Everything stays 1:1
-with the bytecode in the sense above; the moment a design needs inline caching
-or specialization, it is out of scope (§6).
+and guards), following LuaJIT as the reference. Everything stays 1:1 with the
+bytecode in the sense above; the moment a design needs inline caching or
+specialization, it is out of scope (§6).
 
 ### PHASE 9 — WebAssembly backend 🔶 in progress
 
@@ -3149,7 +3159,7 @@ Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by t
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
-Phase 8: 🔶 in progress (JIT for the development VM, slices 1-5 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
+Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic and 13.6 explicit memory widths; labels/branches and indexed memory operands landed, so floating-point parameters are later)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)

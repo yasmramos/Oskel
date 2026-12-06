@@ -2687,12 +2687,19 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
   if (!proto) return nullptr;
   const Bytecode* key = proto.get();
   auto it = functions_.find(key);
-  if (it != functions_.end()) return it->second.function.get();
+  if (it != functions_.end()) {
+    Entry& entry = it->second;
+    if (!entry.attempted) {
+      entry.function = jitCompile(*proto);
+      entry.attempted = true;
+    }
+    return entry.function.get();
+  }
 
-  std::unique_ptr<JitFunction> compiled = jitCompile(*proto);
   Entry entry;
   entry.proto = proto;
-  entry.function = std::move(compiled);
+  entry.function = jitCompile(*proto);
+  entry.attempted = true;
   JitFunction* result = entry.function.get();
   // Cache even a failed compilation (nullptr function) so a proto outside the
   // subset is analyzed once, not on every call.
@@ -2710,4 +2717,32 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
     functions_.erase(oldest);
   }
   return result;
+}
+
+JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
+  if (!proto) return nullptr;
+  const Bytecode* key = proto.get();
+  auto it = functions_.find(key);
+  if (it != functions_.end()) {
+    Entry& entry = it->second;
+    if (entry.attempted) return entry.function.get();
+    if (++entry.calls < kHotThreshold) return nullptr;
+    entry.function = jitCompile(*proto);
+    entry.attempted = true;
+    return entry.function.get();
+  }
+
+  // First eligible call: remember the proto but interpret it. This also caches
+  // a proto outside the subset after the threshold, so it is analyzed once.
+  Entry entry;
+  entry.proto = proto;
+  entry.calls = 1;
+  functions_.emplace(key, std::move(entry));
+  order_.push_back(key);
+  while (functions_.size() > kMaxEntries && !order_.empty()) {
+    const Bytecode* oldest = order_.front();
+    order_.pop_front();
+    functions_.erase(oldest);
+  }
+  return nullptr;
 }

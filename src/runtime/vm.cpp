@@ -130,9 +130,10 @@ JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto,
   // The compiled body reads the tags its parameter annotations declare, so it
   // is only a valid drop-in when every argument has that tag and the count
   // matches exactly. A widening call (int to float/double) or anything else
-  // stays interpreted.
+  // stays interpreted. `getHot` keeps the first eligible calls interpreted and
+  // compiles only once the proto is hot; either way the result is the same.
   if (!jitAcceptsArguments(*proto, args)) return nullptr;
-  return jit_.get(proto);
+  return jit_.getHot(proto);
 }
 
 Value VM::callNative(Function& fn, std::vector<Value> args, int line, int col) {
