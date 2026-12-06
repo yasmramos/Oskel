@@ -1,0 +1,6 @@
+// A high-byte load cannot use an extended base: r8 needs REX.B.
+asm fn bad_high_byte_mem(a: int64): int64 {
+    mov ah, [r8];
+}
+
+print("unreachable");

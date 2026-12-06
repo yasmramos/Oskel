@@ -731,15 +731,16 @@ a section is a closed item.
     `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
     `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
-    `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family (PHASE
+    `test ah, imm8`, `test ah, al`, `test r64, imm`, `test r64, r64`), `jmp`
+    and the `jcc` family (PHASE
     16.1). The sub-register surface
-    covers the 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte
-    (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) names; a 32-bit write
-    zero-extends into the 64-bit register, a 16/8-bit write leaves the upper
-    bits alone, and the two register operands of one instruction must have the
-    same width. What is still open:
-    - The high-byte registers (`ah`, `ch`, `dh`, `bh`): a REX prefix would
-      turn them into the low-byte REX forms, so they are rejected by name.
+    covers the 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and byte
+    (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`, plus the high-byte
+    `ah`/`ch`/`dh`/`bh`) names; a 32-bit write zero-extends into the 64-bit
+    register, a 16/8-bit write leaves the upper bits alone, and the two
+    register operands of one instruction must have the same width. High-byte
+    forms carry no REX prefix, so mixing them with an extended register or a
+    REX-requiring memory base/index is rejected. What is still open:
     - The SSE/XMM registers and the other operand widths (for example an
       explicit size on a memory-immediate form).
     - An internal `call` to a label and its `ret`: a body is entered and left
@@ -766,7 +767,9 @@ a section is a closed item.
     exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
     `tests/native_build_asm_branches.oskl`,
     `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
-    `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
+    `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
+    `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl`,
+    `tests/asm_high_byte_index.oskl`, `tests/asm_mem_base32.oskl`,
     `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
     `tests/asm_mem_index_scale.oskl`,
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,

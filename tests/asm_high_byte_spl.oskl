@@ -1,0 +1,6 @@
+// spl needs a REX prefix; with REX, ah would be encoded as spl instead.
+asm fn bad_high_byte_spl(a: int64): int64 {
+    mov ah, spl;
+}
+
+print("unreachable");
