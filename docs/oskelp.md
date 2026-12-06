@@ -289,6 +289,13 @@ never writes the lockfile.
 
 ## Commands
 
+Every project command -- `build`, `run`, `check`, `test`, `bench`, `metadata`,
+`clean` and `tree` -- accepts `--locked`, `--package`, `--target`, `--mode` and
+`--manifest-path`, and each uses only what it needs: `check`, `clean`, `tree` and
+`metadata` ignore `--target` and `--mode`, so one command line can be reused
+across commands. An option a command does not accept at all is an unknown
+option.
+
 ### `oskelp new <dir>`
 
 Creates the layout above: a manifest, `src/<name>/main.oskl`, a
@@ -300,7 +307,9 @@ characters are dropped, and a result that starts with a digit is rejected
 ### `oskelp init [dir]`
 
 Adds the same layout to an existing directory. It refuses to overwrite an
-existing `oskel.toml` and leaves existing source files alone.
+existing `oskel.toml` and leaves existing source files alone. It takes the same
+`--name` and `--vcs git` as `new`, and the name otherwise comes from the
+directory.
 
 ### `oskelp add <name> --path <path> [--version <v>] [--package <name>]`
 

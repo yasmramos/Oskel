@@ -282,6 +282,14 @@ may change between minor versions.
 
 ### Fixed
 
+- **`oskelp check`, `clean`, `tree` and `metadata` take a shared command line.**
+  They accepted `--target` and `--mode` (and `clean` `--package`) without
+  listing them as valued, so `oskelp clean --mode hosted` consumed no value and
+  failed with `unexpected argument 'hosted'` where the reference accepted and
+  ignored it. The four commands now list the project options as valued, as the
+  reference's single project parser did, and `oskelp.end_to_end` runs one shared
+  command line through each of them.
+
 - **`oskelp` rejects a dependency cycle again.** The Oskel resolver added a
   package to its memo before checking the active path, so a back edge looked
   like an already-resolved package and `oskelp add` wrote the cycle. The active
