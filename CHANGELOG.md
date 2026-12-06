@@ -22,6 +22,18 @@ may change between minor versions.
   byte/word/dword/qword immediate stores and an indexed sized store through
   the source and image paths; three rejection fixtures pin the diagnostics.
 
+- **XMM registers and scalar double arithmetic in `asm fn`.** A body may now
+  name `xmm0`..`xmm15` and use `movsd` (xmm/xmm, xmm/[base+disp] including the
+  indexed form, and [base+disp]/xmm), `movq` (xmm<->r64), `addsd`, `subsd`,
+  `mulsd`, `divsd`, `sqrtsd`, `ucomisd`, `xorps`, `cvtsi2sd`, `cvttsd2si`,
+  `cvtsd2ss` and `cvtss2sd`. `jp`/`jnp` (and `jpe`/`jpo`) expose the parity
+  flag so an unordered `ucomisd` is distinguishable from equality. A `float`
+  or `double` parameter/return is still rejected, so a body exchanges a double
+  as a 64-bit payload through `movq`. XMM names serialize through `.oskc`
+  without a format change. `tests/native_build_asm.oskl` covers arithmetic,
+  memory and indexed moves, conversions, comparisons and extended registers;
+  `tests/asm_sse_*.oskl` pin the XMM/GPR boundary errors.
+
 - **Indexed memory operands in `asm fn`.** A body may now spell
   `[base+index*scale+disp]` (and `[base+index]`, `[base+index*scale-disp]`)
   in `mov` and `lea`, with scale 1, 2, 4 or 8. The parser keeps the operand

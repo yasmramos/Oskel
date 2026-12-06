@@ -287,7 +287,9 @@ class CodeGen {
   // SSE scalar double helpers (used by the float fast paths).
   void movsdToXmm(int xmm, X64Reg base, std::int64_t disp);    // movsd xmm, [base+disp]
   void movsdFromXmm(X64Reg base, std::int64_t disp, int xmm);  // movsd [base+disp], xmm
-  void movsdReg(int dstXmm, int srcXmm);                       // movsd xmm, xmm
+  void movsdToXmmIndexed(int xmm, X64Reg base, X64Reg index, int scale, std::int64_t disp);
+  void movsdFromXmmIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp, int xmm);
+  void movsdReg(int dstXmm, int srcXmm);  // movsd xmm, xmm
   // Bit-exact moves between a GPR and an xmm register (`movq`). They are how
   // the runtime gets a float's payload bits into and out of an SSE register
   // without going through memory: the payload of a Float/Double value is the
@@ -521,5 +523,7 @@ class CodeGen {
   void shiftImm8(std::uint8_t ext, X64Reg dst, std::uint8_t count);
   void sseRegOp(std::uint8_t prefix, std::uint8_t opcode, int dstXmm, int srcXmm);
   void sseMemOp(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base, std::int64_t disp);
+  void sseMemOpIndexed(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base, X64Reg index,
+                       int scale, std::int64_t disp);
   void resolveFixups();
 };

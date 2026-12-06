@@ -1,0 +1,6 @@
+// An xmm register cannot address memory.
+asm fn bad_sse_base(a: ptr): int64 {
+    movsd xmm0, [xmm1];
+}
+
+print("unreachable");

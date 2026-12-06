@@ -3124,7 +3124,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers and 13.6 explicit memory widths; labels/branches and indexed memory operands landed, so floating-point parameters are later)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic and 13.6 explicit memory widths; labels/branches and indexed memory operands landed, so floating-point parameters are later)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
@@ -3265,6 +3265,23 @@ machine code. The VM and WebAssembly never execute a body.
   `spl`/`bpl`/`sil`/`dil`, or with a memory base/index that needs REX; that
   combination is rejected with the instruction's position instead of silently
   selecting a different register.
+- **13.5 (done) — XMM registers and scalar double arithmetic.** The operand
+  surface adds `xmm0`..`xmm15`. `movsd` moves a scalar double between two xmm
+  registers or between an xmm register and `[base+disp]` (the indexed
+  `[base+index*scale+disp]` form is included); `movq` is the bit-exact bridge
+  between an xmm register and a 64-bit GPR, which is how a body gets a
+  `float`/`double` payload in and out without a floating-point parameter.
+  The arithmetic and conversion mnemonics are `addsd`, `subsd`, `mulsd`,
+  `divsd`, `sqrtsd`, `ucomisd`, `xorps`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss`
+  and `cvtss2sd`. `jp`/`jnp` (and the `jpe`/`jpo` aliases) expose the parity
+  flag, so `ucomisd` can distinguish an unordered (NaN) result from equality.
+  An xmm register is rejected in a GPR-only instruction, a GPR is rejected
+  where an xmm operand is required, `movq` rejects a GPR-to-GPR move, and an
+  xmm register cannot be a memory base or index. A `float`/`double`
+  parameter or return is still rejected: the body's ABI remains the scalar
+  GPR path, and this slice exposes the registers without changing the thunk.
+  The register names serialize through `.oskc`, so the image format does not
+  change.
 - **13.6 (done) — explicit memory widths.** A memory operand may carry
   `byte`, `word`, `dword` or `qword` before the bracket. The width is required
   for `mov [mem], imm` because the immediate alone does not name a size; a
@@ -3274,20 +3291,22 @@ machine code. The VM and WebAssembly never execute a body.
   out-of-range immediate, a width that disagrees with the register, or a width
   on `lea` is rejected with the instruction's position. The width travels
   through `.oskc` (format version 9).
-- The supported surface is straight-line and GPR-only: `mov` (register,
-  immediate, `[base+disp]` or `[base+index*scale+disp]`, and
+- The supported surface is straight-line, GPR plus scalar SSE double: `mov`
+  (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and
   `byte`/`word`/`dword`/`qword [mem], imm`),
   `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
   (imm8 or `cl`), `lea` (64/32/16-bit destinations), `push`/`pop`, `syscall`,
   `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
-  `out dx, al`, `cpuid` and `rdtsc`. A mnemonic may be a keyword (`in`, `int`),
-  because the parser accepts any word in that position. A memory operand's
-  index is a 64-bit register and the scale is 1, 2, 4 or 8; `rsp`/`r12` cannot
-  be an index because the SIB field uses that encoding for "no index". An
-  unknown mnemonic, a high-byte register mixed with a REX-requiring operand, a
-  32-bit index, an unsupported scale, an immediate or displacement wider than
-  its field, or a `ret` is a `LoweringError` with the instruction's line and
-  column and exit 65.
+  `out dx, al`, `cpuid`, `rdtsc`, `movsd`, `movq`, `addsd`/`subsd`/`mulsd`/
+  `divsd`, `sqrtsd`, `ucomisd`, `xorps`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss`
+  and `cvtss2sd`. A mnemonic may be a keyword (`in`, `int`), because the parser
+  accepts any word in that position. A memory operand's index is a 64-bit
+  register and the scale is 1, 2, 4 or 8; `rsp`/`r12` cannot be an index
+  because the SIB field uses that encoding for "no index". An unknown
+  mnemonic, a high-byte register mixed with a REX-requiring operand, a 32-bit
+  index, an unsupported scale, an immediate or displacement wider than its
+  field, an xmm register in a GPR-only instruction, or a `ret` is a
+  `LoweringError` with the instruction's line and column and exit 65.
 - The VM seeds a native trap for every declaration in the proto tree, so a
   call reports `asm function '<name>' requires a native build` and exit 70
   instead of "undefined variable"; an unused declaration is harmless. The
@@ -3312,6 +3331,11 @@ image by `oskel.build_asm_oskc`, so the index and scale survive the round trip.
 The explicit-width forms run through `storeByteSized`, `storeWordSized`,
 `storeDwordSized`, `storeQwordSized` and `storeIndexedSized`; the same `.oskc`
 test carries the width through the image.
+The SSE forms run through `doubleCopy`, `doubleAdd`, `doubleSub`, `doubleMul`,
+`doubleDiv`, `doubleSqrt`, `doubleRoundTrip`, `doubleRoundTripIndexed`,
+`doubleRoundTripIndexedExt`, `doubleToInt`, `intToDouble`, `doubleCompare`,
+`doubleZero`, `doubleNarrow`, `doubleAddExt` and `doubleUnordered`; the `.oskc`
+round trip covers the same bodies.
 `tests/asm_privileged.oskl` exercises the privileged emitters and the
 32/16/8-bit forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 `tests/asm_frame.oskl` and `tests/asm_frame32.oskl` pin the rejection paths
@@ -3321,7 +3345,9 @@ test carries the width through the image.
 `tests/asm_high_byte_index.oskl` pin the high-byte/REX rejections,
 `tests/asm_mem_base32.oskl` the `[eax]` rejection,
 `tests/asm_mem_width_mismatch.oskl`, `tests/asm_mem_width_imm.oskl` and
-`tests/asm_mem_width_lea.oskl` the explicit-width rejections, and
+`tests/asm_mem_width_lea.oskl` the explicit-width rejections,
+`tests/asm_sse_gpr.oskl`, `tests/asm_sse_mix.oskl`, `tests/asm_sse_movq.oskl`
+and `tests/asm_sse_base.oskl` the XMM/GPR boundary, and
 `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl` and
 `tests/asm_mem_index_scale.oskl` the indexed-operand rejections.
 `tests/asm_vm_trap.cmake` and `tests/asm_wasm_reject.cmake` pin the two engine

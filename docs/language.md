@@ -2605,18 +2605,18 @@ The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
 sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
-sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]` /
-`[base+index*scale+disp]`. A memory operand may carry an explicit width before
-the bracket (`byte`, `word`, `dword` or `qword`), which a memory-immediate
-`mov` needs because the immediate alone does not name a width; only `mov`
-accepts the width, and on a register form it must match the register. The body
-sees the target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler
-emits the prologue and the epilogue, so a body must not `ret` or `leave` (nor
-write `rbp`/`rsp`).
+sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an SSE
+register (`xmm0`..`xmm15`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]` / `[base+index*scale+disp]`. A memory operand
+may carry an explicit width before the bracket (`byte`, `word`, `dword` or
+`qword`), which a memory-immediate `mov` needs because the immediate alone
+does not name a width; only `mov` accepts the width, and on a register form it
+must match the register. The body sees the target's argument registers
+(System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; Win64: `rcx`, `rdx`, `r8`,
+`r9`) and returns in `rax`; the compiler emits the prologue and the epilogue,
+so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slices are general-purpose-register only. They support `mov`
+The GPR surface supports `mov`
 (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and a
 memory-immediate form with an explicit `byte`/`word`/`dword`/`qword` width),
 `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
@@ -2639,6 +2639,27 @@ index. A floating-point, struct or callback parameter/return and a C variadic
 are rejected at compile time, because the body's ABI is the scalar integer
 path; a `ptr` or `cstring` parameter travels as the raw address.
 
+The SSE surface adds `xmm0`..`xmm15` and scalar double operations. `movsd`
+moves an xmm register to or from another xmm register or `[base+disp]` (the
+indexed form is included); `movq` moves the raw 64-bit payload between an xmm
+register and a GPR. The arithmetic mnemonics are `addsd`, `subsd`, `mulsd`,
+`divsd` and `sqrtsd`; `ucomisd` compares two doubles and sets the flags;
+`xorps` is the usual zeroing idiom; `cvtsi2sd`/`cvttsd2si` convert between a
+64-bit integer and a double, and `cvtsd2ss`/`cvtss2sd` narrow and widen. An
+xmm register in a GPR-only instruction, a GPR where an xmm operand is required,
+a GPR-to-GPR `movq` and an xmm memory base are compile errors. A `float` or
+`double` parameter or return is still rejected, so a body receives a double as
+a 64-bit payload (`movq xmm0, rdi`) and returns one the same way:
+
+```oskel
+asm fn addDoubleBits(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    addsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+```
+
 A body may define branch targets and jump to them (PHASE 16.1). `@name:`
 defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
 or a conditional tail is written in the body itself:
@@ -2660,8 +2681,10 @@ argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
 x64, where the 32-byte shadow space separates them from the return address.
 
 The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
-`jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
-`jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the
+`jbe`, `ja`, `jae`, `jp`/`jpe` and `jnp`/`jpo`, with the Intel alias spellings
+(`jnge`, `jnle`, `jnae`, `jna`, `jnbe`, `jnb`, `jc`, `jnc`). The parity pair
+distinguishes the unordered (NaN) result of `ucomisd` from equality. Every
+label in the body is bound before the
 first instruction is emitted, so a forward jump resolves. A jump to a name the
 body never defines (`unknown label '@x'`), a second definition of the same name
 (`duplicate label '@x'`) and a label used as a data operand (`a label is only

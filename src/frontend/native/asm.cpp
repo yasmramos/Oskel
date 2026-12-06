@@ -40,53 +40,106 @@ OperandSize operandSize(RegWidth width) {
 struct AsmRegister {
   X64Reg reg;
   RegWidth width;
+  int xmm = -1;
   bool highByte = false;
+
+  bool isXmm() const { return xmm >= 0; }
 };
 
 AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
                           const std::string& name) {
   static const std::unordered_map<std::string, AsmRegister> kRegisters = {
-      {"rax", {X64Reg::Rax, RegWidth::Qword}},     {"rcx", {X64Reg::Rcx, RegWidth::Qword}},
-      {"rdx", {X64Reg::Rdx, RegWidth::Qword}},     {"rbx", {X64Reg::Rbx, RegWidth::Qword}},
-      {"rsp", {X64Reg::Rsp, RegWidth::Qword}},     {"rbp", {X64Reg::Rbp, RegWidth::Qword}},
-      {"rsi", {X64Reg::Rsi, RegWidth::Qword}},     {"rdi", {X64Reg::Rdi, RegWidth::Qword}},
-      {"r8", {X64Reg::R8, RegWidth::Qword}},       {"r9", {X64Reg::R9, RegWidth::Qword}},
-      {"r10", {X64Reg::R10, RegWidth::Qword}},     {"r11", {X64Reg::R11, RegWidth::Qword}},
-      {"r12", {X64Reg::R12, RegWidth::Qword}},     {"r13", {X64Reg::R13, RegWidth::Qword}},
-      {"r14", {X64Reg::R14, RegWidth::Qword}},     {"r15", {X64Reg::R15, RegWidth::Qword}},
-      {"eax", {X64Reg::Rax, RegWidth::Dword}},     {"ecx", {X64Reg::Rcx, RegWidth::Dword}},
-      {"edx", {X64Reg::Rdx, RegWidth::Dword}},     {"ebx", {X64Reg::Rbx, RegWidth::Dword}},
-      {"esp", {X64Reg::Rsp, RegWidth::Dword}},     {"ebp", {X64Reg::Rbp, RegWidth::Dword}},
-      {"esi", {X64Reg::Rsi, RegWidth::Dword}},     {"edi", {X64Reg::Rdi, RegWidth::Dword}},
-      {"r8d", {X64Reg::R8, RegWidth::Dword}},      {"r9d", {X64Reg::R9, RegWidth::Dword}},
-      {"r10d", {X64Reg::R10, RegWidth::Dword}},    {"r11d", {X64Reg::R11, RegWidth::Dword}},
-      {"r12d", {X64Reg::R12, RegWidth::Dword}},    {"r13d", {X64Reg::R13, RegWidth::Dword}},
-      {"r14d", {X64Reg::R14, RegWidth::Dword}},    {"r15d", {X64Reg::R15, RegWidth::Dword}},
-      {"ax", {X64Reg::Rax, RegWidth::Word}},       {"cx", {X64Reg::Rcx, RegWidth::Word}},
-      {"dx", {X64Reg::Rdx, RegWidth::Word}},       {"bx", {X64Reg::Rbx, RegWidth::Word}},
-      {"sp", {X64Reg::Rsp, RegWidth::Word}},       {"bp", {X64Reg::Rbp, RegWidth::Word}},
-      {"si", {X64Reg::Rsi, RegWidth::Word}},       {"di", {X64Reg::Rdi, RegWidth::Word}},
-      {"r8w", {X64Reg::R8, RegWidth::Word}},       {"r9w", {X64Reg::R9, RegWidth::Word}},
-      {"r10w", {X64Reg::R10, RegWidth::Word}},     {"r11w", {X64Reg::R11, RegWidth::Word}},
-      {"r12w", {X64Reg::R12, RegWidth::Word}},     {"r13w", {X64Reg::R13, RegWidth::Word}},
-      {"r14w", {X64Reg::R14, RegWidth::Word}},     {"r15w", {X64Reg::R15, RegWidth::Word}},
-      {"al", {X64Reg::Rax, RegWidth::Byte}},       {"cl", {X64Reg::Rcx, RegWidth::Byte}},
-      {"dl", {X64Reg::Rdx, RegWidth::Byte}},       {"bl", {X64Reg::Rbx, RegWidth::Byte}},
-      {"spl", {X64Reg::Rsp, RegWidth::Byte}},      {"bpl", {X64Reg::Rbp, RegWidth::Byte}},
-      {"sil", {X64Reg::Rsi, RegWidth::Byte}},      {"dil", {X64Reg::Rdi, RegWidth::Byte}},
-      {"r8b", {X64Reg::R8, RegWidth::Byte}},       {"r9b", {X64Reg::R9, RegWidth::Byte}},
-      {"r10b", {X64Reg::R10, RegWidth::Byte}},     {"r11b", {X64Reg::R11, RegWidth::Byte}},
-      {"r12b", {X64Reg::R12, RegWidth::Byte}},     {"r13b", {X64Reg::R13, RegWidth::Byte}},
-      {"r14b", {X64Reg::R14, RegWidth::Byte}},     {"r15b", {X64Reg::R15, RegWidth::Byte}},
-      {"ah", {X64Reg::Rax, RegWidth::Byte, true}}, {"ch", {X64Reg::Rcx, RegWidth::Byte, true}},
-      {"dh", {X64Reg::Rdx, RegWidth::Byte, true}}, {"bh", {X64Reg::Rbx, RegWidth::Byte, true}},
+      {"rax", {X64Reg::Rax, RegWidth::Qword}},
+      {"rcx", {X64Reg::Rcx, RegWidth::Qword}},
+      {"rdx", {X64Reg::Rdx, RegWidth::Qword}},
+      {"rbx", {X64Reg::Rbx, RegWidth::Qword}},
+      {"rsp", {X64Reg::Rsp, RegWidth::Qword}},
+      {"rbp", {X64Reg::Rbp, RegWidth::Qword}},
+      {"rsi", {X64Reg::Rsi, RegWidth::Qword}},
+      {"rdi", {X64Reg::Rdi, RegWidth::Qword}},
+      {"r8", {X64Reg::R8, RegWidth::Qword}},
+      {"r9", {X64Reg::R9, RegWidth::Qword}},
+      {"r10", {X64Reg::R10, RegWidth::Qword}},
+      {"r11", {X64Reg::R11, RegWidth::Qword}},
+      {"r12", {X64Reg::R12, RegWidth::Qword}},
+      {"r13", {X64Reg::R13, RegWidth::Qword}},
+      {"r14", {X64Reg::R14, RegWidth::Qword}},
+      {"r15", {X64Reg::R15, RegWidth::Qword}},
+      {"eax", {X64Reg::Rax, RegWidth::Dword}},
+      {"ecx", {X64Reg::Rcx, RegWidth::Dword}},
+      {"edx", {X64Reg::Rdx, RegWidth::Dword}},
+      {"ebx", {X64Reg::Rbx, RegWidth::Dword}},
+      {"esp", {X64Reg::Rsp, RegWidth::Dword}},
+      {"ebp", {X64Reg::Rbp, RegWidth::Dword}},
+      {"esi", {X64Reg::Rsi, RegWidth::Dword}},
+      {"edi", {X64Reg::Rdi, RegWidth::Dword}},
+      {"r8d", {X64Reg::R8, RegWidth::Dword}},
+      {"r9d", {X64Reg::R9, RegWidth::Dword}},
+      {"r10d", {X64Reg::R10, RegWidth::Dword}},
+      {"r11d", {X64Reg::R11, RegWidth::Dword}},
+      {"r12d", {X64Reg::R12, RegWidth::Dword}},
+      {"r13d", {X64Reg::R13, RegWidth::Dword}},
+      {"r14d", {X64Reg::R14, RegWidth::Dword}},
+      {"r15d", {X64Reg::R15, RegWidth::Dword}},
+      {"ax", {X64Reg::Rax, RegWidth::Word}},
+      {"cx", {X64Reg::Rcx, RegWidth::Word}},
+      {"dx", {X64Reg::Rdx, RegWidth::Word}},
+      {"bx", {X64Reg::Rbx, RegWidth::Word}},
+      {"sp", {X64Reg::Rsp, RegWidth::Word}},
+      {"bp", {X64Reg::Rbp, RegWidth::Word}},
+      {"si", {X64Reg::Rsi, RegWidth::Word}},
+      {"di", {X64Reg::Rdi, RegWidth::Word}},
+      {"r8w", {X64Reg::R8, RegWidth::Word}},
+      {"r9w", {X64Reg::R9, RegWidth::Word}},
+      {"r10w", {X64Reg::R10, RegWidth::Word}},
+      {"r11w", {X64Reg::R11, RegWidth::Word}},
+      {"r12w", {X64Reg::R12, RegWidth::Word}},
+      {"r13w", {X64Reg::R13, RegWidth::Word}},
+      {"r14w", {X64Reg::R14, RegWidth::Word}},
+      {"r15w", {X64Reg::R15, RegWidth::Word}},
+      {"al", {X64Reg::Rax, RegWidth::Byte}},
+      {"cl", {X64Reg::Rcx, RegWidth::Byte}},
+      {"dl", {X64Reg::Rdx, RegWidth::Byte}},
+      {"bl", {X64Reg::Rbx, RegWidth::Byte}},
+      {"spl", {X64Reg::Rsp, RegWidth::Byte}},
+      {"bpl", {X64Reg::Rbp, RegWidth::Byte}},
+      {"sil", {X64Reg::Rsi, RegWidth::Byte}},
+      {"dil", {X64Reg::Rdi, RegWidth::Byte}},
+      {"r8b", {X64Reg::R8, RegWidth::Byte}},
+      {"r9b", {X64Reg::R9, RegWidth::Byte}},
+      {"r10b", {X64Reg::R10, RegWidth::Byte}},
+      {"r11b", {X64Reg::R11, RegWidth::Byte}},
+      {"r12b", {X64Reg::R12, RegWidth::Byte}},
+      {"r13b", {X64Reg::R13, RegWidth::Byte}},
+      {"r14b", {X64Reg::R14, RegWidth::Byte}},
+      {"r15b", {X64Reg::R15, RegWidth::Byte}},
+      {"ah", {X64Reg::Rax, RegWidth::Byte, -1, true}},
+      {"ch", {X64Reg::Rcx, RegWidth::Byte, -1, true}},
+      {"dh", {X64Reg::Rdx, RegWidth::Byte, -1, true}},
+      {"bh", {X64Reg::Rbx, RegWidth::Byte, -1, true}},
+      {"xmm0", {X64Reg::Rax, RegWidth::Qword, 0}},
+      {"xmm1", {X64Reg::Rax, RegWidth::Qword, 1}},
+      {"xmm2", {X64Reg::Rax, RegWidth::Qword, 2}},
+      {"xmm3", {X64Reg::Rax, RegWidth::Qword, 3}},
+      {"xmm4", {X64Reg::Rax, RegWidth::Qword, 4}},
+      {"xmm5", {X64Reg::Rax, RegWidth::Qword, 5}},
+      {"xmm6", {X64Reg::Rax, RegWidth::Qword, 6}},
+      {"xmm7", {X64Reg::Rax, RegWidth::Qword, 7}},
+      {"xmm8", {X64Reg::Rax, RegWidth::Qword, 8}},
+      {"xmm9", {X64Reg::Rax, RegWidth::Qword, 9}},
+      {"xmm10", {X64Reg::Rax, RegWidth::Qword, 10}},
+      {"xmm11", {X64Reg::Rax, RegWidth::Qword, 11}},
+      {"xmm12", {X64Reg::Rax, RegWidth::Qword, 12}},
+      {"xmm13", {X64Reg::Rax, RegWidth::Qword, 13}},
+      {"xmm14", {X64Reg::Rax, RegWidth::Qword, 14}},
+      {"xmm15", {X64Reg::Rax, RegWidth::Qword, 15}},
   };
   auto found = kRegisters.find(name);
   if (found == kRegisters.end()) {
     reject(fn, instruction,
            "unknown register '" + name +
-               "' (the assembler accepts rax..r15, eax..r15d, ax..r15w, al..r15b and "
-               "ah/ch/dh/bh)");
+               "' (the assembler accepts rax..r15, eax..r15d, ax..r15w, al..r15b, "
+               "ah/ch/dh/bh and xmm0..xmm15)");
   }
   return found->second;
 }
@@ -124,6 +177,25 @@ void requireHighByteCompatible(const AsmFunction& fn, const AsmInstruction& inst
   }
 }
 
+AsmRegister parseGpr(const AsmFunction& fn, const AsmInstruction& instruction,
+                     const std::string& name) {
+  AsmRegister reg = parseRegister(fn, instruction, name);
+  if (reg.isXmm()) {
+    reject(fn, instruction,
+           "'" + name + "' is an xmm register; this instruction needs a general-purpose register");
+  }
+  return reg;
+}
+
+AsmRegister parseXmm(const AsmFunction& fn, const AsmInstruction& instruction,
+                     const std::string& name) {
+  AsmRegister reg = parseRegister(fn, instruction, name);
+  if (!reg.isXmm()) {
+    reject(fn, instruction, "'" + name + "' is not an xmm register");
+  }
+  return reg;
+}
+
 void requireOperands(const AsmFunction& fn, const AsmInstruction& instruction, std::size_t count) {
   if (instruction.operands.size() != count) {
     reject(fn, instruction,
@@ -138,7 +210,7 @@ AsmRegister registerOperand(const AsmFunction& fn, const AsmInstruction& instruc
   if (operand.kind != AsmOperand::Kind::Register) {
     reject(fn, instruction, "operand " + std::to_string(index + 1) + " must be a register");
   }
-  return parseRegister(fn, instruction, operand.name);
+  return parseGpr(fn, instruction, operand.name);
 }
 
 std::int64_t immediateOperand(const AsmFunction& fn, const AsmInstruction& instruction,
@@ -246,7 +318,7 @@ AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction
   if (operand.kind != AsmOperand::Kind::Memory) {
     reject(fn, instruction, "operand " + std::to_string(index + 1) + " must be a memory operand");
   }
-  const AsmRegister baseReg = parseRegister(fn, instruction, operand.base);
+  const AsmRegister baseReg = parseGpr(fn, instruction, operand.base);
   if (baseReg.width != RegWidth::Qword) {
     reject(fn, instruction,
            "a memory operand's base must be a 64-bit register; narrower addressing is not "
@@ -260,7 +332,7 @@ AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction
     reject(fn, instruction, "an explicit memory width is only supported on a 'mov' memory operand");
   }
   if (!operand.index.empty()) {
-    const AsmRegister indexReg = parseRegister(fn, instruction, operand.index);
+    const AsmRegister indexReg = parseGpr(fn, instruction, operand.index);
     if (indexReg.width != RegWidth::Qword) {
       reject(fn, instruction,
              "a memory operand's index must be a 64-bit register; narrower addressing is not "
@@ -294,8 +366,8 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
   const AsmOperand& dst = instruction.operands[0];
   const AsmOperand& src = instruction.operands[1];
   if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Register) {
-    const AsmRegister target = parseRegister(fn, instruction, dst.name);
-    const AsmRegister source = parseRegister(fn, instruction, src.name);
+    const AsmRegister target = parseGpr(fn, instruction, dst.name);
+    const AsmRegister source = parseGpr(fn, instruction, src.name);
     rejectFrameWrite(fn, instruction, target);
     if (target.width != source.width) {
       reject(fn, instruction, "'mov' operands must have the same width");
@@ -311,7 +383,7 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     }
     cg.movRegSized(target.reg, source.reg, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Immediate) {
-    const AsmRegister target = parseRegister(fn, instruction, dst.name);
+    const AsmRegister target = parseGpr(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
     if (target.highByte) {
       cg.movHighByteImm(registerCode(target), immediate8Bits(fn, instruction, 1));
@@ -328,7 +400,7 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     cg.movImmSized(target.reg, value, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Memory) {
     const AsmMemory memory = memoryOperand(fn, instruction, 1);
-    const AsmRegister target = parseRegister(fn, instruction, dst.name);
+    const AsmRegister target = parseGpr(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
     if (memory.width && *memory.width != target.width) {
       reject(fn, instruction, "explicit memory width does not match '" + dst.name + "'");
@@ -351,7 +423,7 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     }
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
     const AsmMemory memory = memoryOperand(fn, instruction, 0);
-    const AsmRegister source = parseRegister(fn, instruction, src.name);
+    const AsmRegister source = parseGpr(fn, instruction, src.name);
     if (memory.width && *memory.width != source.width) {
       reject(fn, instruction, "explicit memory width does not match '" + src.name + "'");
     }
@@ -416,7 +488,7 @@ void emitAlu(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
   const std::string& op = instruction.mnemonic;
   if (op != "cmp") rejectFrameWrite(fn, instruction, dst);
   if (src.kind == AsmOperand::Kind::Register) {
-    const AsmRegister rhs = parseRegister(fn, instruction, src.name);
+    const AsmRegister rhs = parseGpr(fn, instruction, src.name);
     if (dst.width != rhs.width) {
       reject(fn, instruction, "'" + op + "' operands must have the same width");
     }
@@ -496,14 +568,14 @@ void emitTest(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruct
     cg.testAlImm8(static_cast<std::uint8_t>(immediate8Bits(fn, instruction, 1)));
     return;
   }
-  const AsmRegister target = parseRegister(fn, instruction, dst.name);
+  const AsmRegister target = parseGpr(fn, instruction, dst.name);
   if (target.highByte) {
     if (src.kind == AsmOperand::Kind::Immediate) {
       cg.testHighByteImm(registerCode(target), immediate8Bits(fn, instruction, 1));
       return;
     }
     if (src.kind == AsmOperand::Kind::Register) {
-      const AsmRegister source = parseRegister(fn, instruction, src.name);
+      const AsmRegister source = parseGpr(fn, instruction, src.name);
       if (source.width != RegWidth::Byte) {
         reject(fn, instruction, "'test' operands must have the same width");
       }
@@ -515,7 +587,7 @@ void emitTest(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruct
   }
   std::optional<AsmRegister> sourceReg;
   if (src.kind == AsmOperand::Kind::Register) {
-    sourceReg = parseRegister(fn, instruction, src.name);
+    sourceReg = parseGpr(fn, instruction, src.name);
     if (sourceReg->highByte) {
       if (target.width != RegWidth::Byte) {
         reject(fn, instruction, "'test' operands must have the same width");
@@ -573,7 +645,128 @@ std::optional<Jcc> conditionCode(const std::string& op) {
   if (op == "jbe" || op == "jna") return Jcc::Be;
   if (op == "ja" || op == "jnbe") return Jcc::A;
   if (op == "jae" || op == "jnb" || op == "jnc") return Jcc::Ae;
+  if (op == "jp" || op == "jpe") return Jcc::P;
+  if (op == "jnp" || op == "jpo") return Jcc::Np;
   return std::nullopt;
+}
+
+int xmmCode(const AsmRegister& reg) { return kXmmBase + reg.xmm; }
+
+AsmRegister gprQword(const AsmFunction& fn, const AsmInstruction& instruction,
+                     const std::string& name) {
+  const AsmRegister reg = parseGpr(fn, instruction, name);
+  if (reg.width != RegWidth::Qword) {
+    reject(fn, instruction, "'" + name + "' must be a 64-bit register");
+  }
+  return reg;
+}
+
+void emitSse(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction) {
+  requireOperands(fn, instruction, 2);
+  const std::string& op = instruction.mnemonic;
+  const AsmOperand& dst = instruction.operands[0];
+  const AsmOperand& src = instruction.operands[1];
+
+  if (op == "movsd") {
+    if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Register) {
+      const AsmRegister target = parseXmm(fn, instruction, dst.name);
+      const AsmRegister source = parseXmm(fn, instruction, src.name);
+      cg.movsdReg(xmmCode(target), xmmCode(source));
+      return;
+    }
+    if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Memory) {
+      const AsmRegister target = parseXmm(fn, instruction, dst.name);
+      const AsmMemory memory = memoryOperand(fn, instruction, 1);
+      if (memory.index) {
+        cg.movsdToXmmIndexed(xmmCode(target), memory.base, *memory.index, memory.scale,
+                             memory.disp);
+      } else {
+        cg.movsdToXmm(xmmCode(target), memory.base, memory.disp);
+      }
+      return;
+    }
+    if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
+      const AsmMemory memory = memoryOperand(fn, instruction, 0);
+      const AsmRegister source = parseXmm(fn, instruction, src.name);
+      if (memory.index) {
+        cg.movsdFromXmmIndexed(memory.base, *memory.index, memory.scale, memory.disp,
+                               xmmCode(source));
+      } else {
+        cg.movsdFromXmm(memory.base, memory.disp, xmmCode(source));
+      }
+      return;
+    }
+    reject(fn, instruction,
+           "the supported 'movsd' forms are xmm, xmm; xmm, [base+disp]; and [base+disp], xmm "
+           "(the memory operand may also be indexed)");
+  }
+
+  if (op == "movq") {
+    if (dst.kind != AsmOperand::Kind::Register || src.kind != AsmOperand::Kind::Register) {
+      reject(fn, instruction, "the supported 'movq' forms are xmm, r64 and r64, xmm");
+    }
+    const AsmRegister target = parseRegister(fn, instruction, dst.name);
+    const AsmRegister source = parseRegister(fn, instruction, src.name);
+    if (target.isXmm() && !source.isXmm()) {
+      cg.movqToXmm(xmmCode(target), gprQword(fn, instruction, src.name).reg);
+      return;
+    }
+    if (!target.isXmm() && source.isXmm()) {
+      cg.movqFromXmm(gprQword(fn, instruction, dst.name).reg, xmmCode(source));
+      return;
+    }
+    reject(fn, instruction, "the supported 'movq' forms are xmm, r64 and r64, xmm");
+  }
+
+  if (op == "addsd" || op == "subsd" || op == "mulsd" || op == "divsd" || op == "sqrtsd" ||
+      op == "ucomisd" || op == "xorps" || op == "cvtsd2ss" || op == "cvtss2sd") {
+    if (dst.kind != AsmOperand::Kind::Register || src.kind != AsmOperand::Kind::Register) {
+      reject(fn, instruction, "'" + op + "' takes two xmm registers");
+    }
+    const AsmRegister target = parseXmm(fn, instruction, dst.name);
+    const AsmRegister source = parseXmm(fn, instruction, src.name);
+    if (op == "addsd") {
+      cg.addsd(xmmCode(target), xmmCode(source));
+    } else if (op == "subsd") {
+      cg.subsd(xmmCode(target), xmmCode(source));
+    } else if (op == "mulsd") {
+      cg.mulsd(xmmCode(target), xmmCode(source));
+    } else if (op == "divsd") {
+      cg.divsd(xmmCode(target), xmmCode(source));
+    } else if (op == "sqrtsd") {
+      cg.sqrtsd(xmmCode(target), xmmCode(source));
+    } else if (op == "ucomisd") {
+      cg.ucomisd(xmmCode(target), xmmCode(source));
+    } else if (op == "xorps") {
+      cg.xorps(xmmCode(target), xmmCode(source));
+    } else if (op == "cvtsd2ss") {
+      cg.cvtsd2ss(xmmCode(target), xmmCode(source));
+    } else {
+      cg.cvtss2sd(xmmCode(target), xmmCode(source));
+    }
+    return;
+  }
+
+  if (op == "cvtsi2sd") {
+    if (dst.kind != AsmOperand::Kind::Register || src.kind != AsmOperand::Kind::Register) {
+      reject(fn, instruction, "'cvtsi2sd' takes an xmm destination and a 64-bit GPR source");
+    }
+    const AsmRegister target = parseXmm(fn, instruction, dst.name);
+    cg.cvtsi2sd(xmmCode(target), gprQword(fn, instruction, src.name).reg);
+    return;
+  }
+
+  if (op == "cvttsd2si") {
+    if (dst.kind != AsmOperand::Kind::Register || src.kind != AsmOperand::Kind::Register) {
+      reject(fn, instruction, "'cvttsd2si' takes a 64-bit GPR destination and an xmm source");
+    }
+    const AsmRegister target = gprQword(fn, instruction, dst.name);
+    const AsmRegister source = parseXmm(fn, instruction, src.name);
+    cg.cvttsd2si(target.reg, xmmCode(source));
+    return;
+  }
+
+  reject(fn, instruction, "unknown mnemonic '" + op + "'");
 }
 
 void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction,
@@ -591,6 +784,11 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
     if (operand.kind == AsmOperand::Kind::Label) {
       reject(fn, instruction, "a label is only the target of a jump");
     }
+  }
+  if (op == "movsd" || op == "movq" || op == "addsd" || op == "subsd" || op == "mulsd" ||
+      op == "divsd" || op == "sqrtsd" || op == "ucomisd" || op == "xorps" || op == "cvtsi2sd" ||
+      op == "cvttsd2si" || op == "cvtsd2ss" || op == "cvtss2sd") {
+    return emitSse(cg, fn, instruction);
   }
   if (op == "test") return emitTest(cg, fn, instruction);
   if (op == "mov") return emitMov(cg, fn, instruction);

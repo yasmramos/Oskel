@@ -725,8 +725,8 @@ a section is a closed item.
 
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
-    supported surface is straight-line and GPR-only: `mov` (register,
-    immediate, `[base+disp]` or `[base+index*scale+disp]`),
+    supported surface is straight-line, GPR plus scalar SSE double: `mov`
+    (register, immediate, `[base+disp]` or `[base+index*scale+disp]`),
     `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or sign-extended imm32),
     `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
@@ -743,8 +743,11 @@ a section is a closed item.
     REX-requiring memory base/index is rejected. A memory operand may carry an
     explicit `byte`/`word`/`dword`/`qword` width, which a memory-immediate
     `mov` needs; an explicit width on a register form must match the register.
-    What is still open:
-    - The SSE/XMM registers.
+    The SSE surface adds `xmm0`..`xmm15`, `movsd` (xmm/xmm, xmm/[base+disp]
+    including the indexed form, and [base+disp]/xmm), `movq` (xmm<->r64),
+    `addsd`/`subsd`/`mulsd`/`divsd`, `sqrtsd`, `ucomisd`, `xorps`,
+    `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss` and `cvtss2sd`; `jp`/`jnp` expose the
+    parity flag for an unordered `ucomisd`. What is still open:
     - An internal `call` to a label and its `ret`: a body is entered and left
       through the compiler's prologue and epilogue, so `ret`/`leave` is still
       rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
@@ -775,6 +778,8 @@ a section is a closed item.
     `tests/asm_high_byte_index.oskl`, `tests/asm_mem_width_mismatch.oskl`,
     `tests/asm_mem_width_imm.oskl`, `tests/asm_mem_width_lea.oskl`,
     `tests/asm_mem_base32.oskl`,
+    `tests/asm_sse_gpr.oskl`, `tests/asm_sse_mix.oskl`,
+    `tests/asm_sse_movq.oskl`, `tests/asm_sse_base.oskl`,
     `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
     `tests/asm_mem_index_scale.oskl`,
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
