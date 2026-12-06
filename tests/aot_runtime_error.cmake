@@ -80,18 +80,59 @@ endif()
 
 # PHASE 7g.3: the binary must name the source position, like the VM does, so a
 # runtime error is locatable without a debugger. The reference is the VM's own
-# report, which the harness already ran: `FILE:LINE:` there, `oskel: FILE:LINE:`
-# here.
+# report, which the harness already ran: `FILE:LINE:COL:` there,
+# `oskel: FILE:LINE:COL:` here.
 if(NOT vm_stderr STREQUAL "")
-  string(REGEX MATCH "^[:\n]*([^:\n]*):([0-9]+):" vm_position "${vm_stderr}")
+  string(REGEX MATCH "^[:\n]*([^:\n]*):([0-9]+):([0-9]+):" vm_position "${vm_stderr}")
   if(vm_position)
     set(vm_line "${CMAKE_MATCH_2}")
+    set(vm_col "${CMAKE_MATCH_3}")
     get_filename_component(vm_file "${OSKEL_SCRIPT}" NAME)
-    if(NOT run_stderr MATCHES "oskel: [^:\n]*${vm_file}:${vm_line}:")
+    if(NOT run_stderr MATCHES "oskel: [^:\n]*${vm_file}:${vm_line}:${vm_col}:")
       message(FATAL_ERROR
         "the generated binary does not name the failing position "
-        "(${vm_file}:${vm_line}):\n--- stderr ---\n${run_stderr}")
+        "(${vm_file}:${vm_line}:${vm_col}):\n--- stderr ---\n${run_stderr}")
     endif()
+  endif()
+endif()
+
+# PHASE 7g.3: the binary's `stack trace:` must match the VM's frame for frame,
+# including the order, the call sites and a deep trace's `... N more ...` line.
+# The VM prefixes each site with the source path; the binary omits it, so strip
+# it before comparing. The caller still passes the expected names so a missing
+# marker is reported clearly.
+function(oskel_trace_block text out)
+  string(FIND "${text}" "stack trace:\n" pos)
+  if(pos EQUAL -1)
+    set(${out} "" PARENT_SCOPE)
+    return()
+  endif()
+  math(EXPR start "${pos} + 13")
+  string(SUBSTRING "${text}" ${start} -1 trace)
+  string(STRIP "${trace}" trace)
+  set(${out} "${trace}" PARENT_SCOPE)
+endfunction()
+
+if(DEFINED OSKEL_EXPECTED_TRACE)
+  oskel_trace_block("${run_stderr}" run_trace)
+  if(run_trace STREQUAL "")
+    message(FATAL_ERROR
+      "the generated binary has no stack trace:\n--- stderr ---\n${run_stderr}")
+  endif()
+  string(REPLACE "," ";" expected_frames "${OSKEL_EXPECTED_TRACE}")
+  foreach(frame ${expected_frames})
+    if(NOT run_stderr MATCHES "at ${frame} \\(")
+      message(FATAL_ERROR
+        "the generated binary stack trace is missing '${frame}':\n"
+        "--- stderr ---\n${run_stderr}")
+    endif()
+  endforeach()
+  oskel_trace_block("${vm_stderr}" vm_trace)
+  string(REGEX REPLACE "\\([^()]*:([0-9]+):([0-9]+)\\)" "(\\1:\\2)" vm_trace "${vm_trace}")
+  if(NOT run_trace STREQUAL vm_trace)
+    message(FATAL_ERROR
+      "the generated binary stack trace disagrees with the VM\n"
+      "--- vm ---\n${vm_trace}\n--- binary ---\n${run_trace}")
   endif()
 endif()
 
@@ -127,6 +168,10 @@ if(DEFINED OSKEL_CHECK_NO_POSITIONS)
   if(frozen_stderr MATCHES "oskel: [^:\n]*:[0-9]+:")
     message(FATAL_ERROR
       "--no-source-positions still names a position:\n${frozen_stderr}")
+  endif()
+  if(frozen_stderr MATCHES "stack trace:")
+    message(FATAL_ERROR
+      "--no-source-positions still prints a stack trace:\n${frozen_stderr}")
   endif()
   if(NOT frozen_stderr MATCHES "oskel: ")
     message(FATAL_ERROR

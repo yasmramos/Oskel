@@ -1,22 +1,27 @@
 # AOT diagnostics: line numbers and stack traces
 
-Status: increment 1 shipped (PHASE 7g.3); increments 2-3 designed.
+Status: increments 1-3 shipped (PHASE 7g.3); the source snippet remains optional.
 
-A compiled Oskel binary (`oskel build`) reports a runtime error as one bare
-line:
+A compiled Oskel binary (`oskel build`) now reports the position and the call
+chain, without the VM's source snippet:
 
-    oskel: type 'nil' has no member 'foo'
+    oskel: file.oskl:2:10: type 'nil' has no member 'foo'
+    stack trace:
+      at inner (9:15)
+      at middle (12:16)
 
-while the VM prints the source position, the snippet, and the call stack:
+The VM prints the same position and trace, prefixed by its own error label and
+followed by the snippet:
 
     file.oskl:2:10: runtime error: type 'nil' has no member 'foo'
       |
     2 |   return nil.foo;
       |          ^
     stack trace:
-      at inner (file.oskl:5:15)
+      at inner (file.oskl:9:15)
+      at middle (file.oskl:12:16)
 
-This document records why the compiled image cannot print that today, what a
+This document records why the compiled image could not print that, what a
 faithful fix needs, and the increments it is delivered in.
 
 ---
@@ -93,10 +98,41 @@ survives the constraints rather than the one drawn above.
   source. This is what keeps the `oskc_parity` test honest: without it the
   image build would name the `.oskc` and the two binaries would differ.
 
-The column (§3 increment 2) is deliberately not in this step: `col` is in the
-bytecode, but printing it needs the same store, a second hidden slot, and the
-VM's caret format has no meaning without the snippet. It is a small follow-up
-on the mechanism this step establishes.
+The column was deliberately left out of this step: `col` is in the bytecode,
+but printing it needs a second hidden slot and a second store. It is a small
+follow-up on the mechanism this step establishes.
+
+### 3.1 Increments 2 and 3: the column and the shadow call stack
+
+- **The column is a second hidden global.** `emitSourcePosition` publishes the
+  line and the column together, deduplicating each. The sink prints
+  `FILE:LINE:COL:` before the message. The VM's caret format still has no
+  meaning here: it needs the source snippet, which increment 4 has not added.
+- **The call chain is a shadow stack, not a PC table.** The freestanding image
+  has no sections and no relocations, so a table the sink indexes by return
+  address would have to be found and decoded at run time. Instead the lowering
+  reserves 20 records (32 bytes each: an `AotString*` name, the call-site line
+  and the call-site column), a depth counter and a ring cursor, all in the same
+  hidden-global area the position uses. A lowered function pushes its record
+  when its body starts and pops it in its epilogue.
+- **The block has the VM's bounded shape.** Records 0-9 are the ten outermost
+  frames and stay fixed. Records 10-19 are a ring: once ten frames are active,
+  each new frame overwrites the oldest ring slot, so the ring always holds the
+  innermost ten. A trace of at most 20 frames prints in full; a deeper one
+  prints the innermost ten, `... N more ...`, then the outermost ten, exactly
+  as the VM's bounded trace does.
+- **The record keeps the call site, not the function's first line.** The
+  caller publishes the position of the instruction that calls the function, so
+  the record naturally carries `at inner (9:15)` -- where `inner` was called --
+  exactly like the VM.
+- **`pcall` restores the depth and the ring cursor.** A caught error abandons
+  every frame above the `pcall` without running their epilogues, so the `pcall`
+  frame saves both values on entry and rewinds them when it resumes. Without
+  that, a later fatal error would print frames that already returned, or read
+  the ring from the wrong slot.
+- **The opt-in is unchanged.** `--no-source-positions` passes no path, so the
+  hidden globals, the stores, the pushes and the trace blobs are all absent and
+  the frozen image stays byte for byte what it was.
 
 ## 4. Increments
 
@@ -107,8 +143,8 @@ so the VM/AOT parity contract covers it.
 | # | Increment | Ends when |
 |---|-----------|-----------|
 | 1 | Position on the sink: `oskel: file.oskl:LINE: <message>` | **shipped**: `tests/aot_runtime_error.cmake` compares the binary's line with the VM's; `tests/lower_test.cpp` pins the byte-for-byte opt-in |
-| 2 | Column, from the same table | the caret column matches the VM's |
-| 3 | Function frame chain: `stack trace:` with `at fn (line)` per frame | a nested-call fixture prints the same three frames the VM prints |
+| 2 | Column, from the same mechanism | **shipped**: the same harness now compares `LINE:COL`, and `tests/aot_runtime_error.oskl` pins `8:10` |
+| 3 | Function frame chain: `stack trace:` with `at fn (line:col)` per frame | **shipped**: `tests/native_build_stack_trace.oskl` catches the error once with `pcall` and then raises it, and `tests/native_build_stack_trace_deep.oskl` pins the elided form; `oskel.build_stack_trace` and `oskel.build_stack_trace_deep` compare the whole trace with the VM's |
 | 4 | Snippet (`|` gutter and caret) | optional; needs the source text in the image |
 
 ## 5. Non-goals

@@ -12141,10 +12141,167 @@ void emitChrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
 // the image and are addressed by label, like every other message.
 struct DebugSink {
   int lineSlot = -1;   // hidden global holding the current source line
+  int colSlot = -1;    // hidden global holding the current source column
   DataBlob path;       // the source path as the command line spelled it
-  DataBlob separator;  // `:` before the number and `: ` after it, split
-  DataBlob tail;       // so the digits can go in between
+  DataBlob separator;  // `:` between the parts of the position
+  DataBlob tail;       // `: ` after the column
+  // The shadow call stack. `traceTopSlot` is -1 when the image has no trace;
+  // otherwise the sink prints `stack trace:` after the message. The first ten
+  // records are the outermost frames and the next ten form a ring holding the
+  // innermost ten, which is the VM's bounded trace.
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
+  DataBlob traceHeader;
+  DataBlob traceAt;
+  DataBlob traceOpen;
+  DataBlob traceClose;
+  DataBlob traceMoreOpen;
+  DataBlob traceMoreClose;
 };
+
+constexpr int kAotTraceOuterFrames = 10;
+constexpr int kAotTraceInnerFrames = 10;
+constexpr int kAotTraceFrameCount = kAotTraceOuterFrames + kAotTraceInnerFrames;
+
+// Emits the `stack trace:` block for a fatal error. Each record is 32 bytes:
+// an `AotString*` name, the call-site line and the call-site column. Records
+// 0-9 are the outermost frames; records 10-19 are a ring of the innermost ten.
+// A trace of at most 20 frames prints in full; a deeper one prints the inner
+// ten, `... N more ...`, and the outer ten, exactly like the VM. Registers
+// rbx/r12/r13/r14 are callee-saved and survive the write helpers.
+void emitStackTrace(CodeGen& cg, CodeGen::Label write, const DebugSink& debug) {
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label noTrace = cg.newLabel();
+  CodeGen::Label shortTrace = cg.newLabel();
+  CodeGen::Label shortLoop = cg.newLabel();
+  CodeGen::Label outerLoop = cg.newLabel();
+  CodeGen::Label outerDone = cg.newLabel();
+  CodeGen::Label innerStartReady = cg.newLabel();
+  CodeGen::Label innerStart = cg.newLabel();
+  CodeGen::Label innerLoop = cg.newLabel();
+  CodeGen::Label innerDec = cg.newLabel();
+  CodeGen::Label innerDecDone = cg.newLabel();
+  CodeGen::Label loopDone = cg.newLabel();
+
+  auto printRecord = [&]() {
+    // `rbx` points at the record.
+    cg.leaRipLabel(Rdi, debug.traceAt.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceAt.text.size()));
+    emitWriteToFd(cg, write, 2);
+    cg.movFromMem(R12, Rbx, 0);  // `AotString*` name
+    cg.movFromMem(Rsi, R12, 0);  // its length word
+    cg.movReg(Rdi, R12);
+    cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+    emitWriteToFd(cg, write, 2);
+
+    cg.leaRipLabel(Rdi, debug.traceOpen.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceOpen.text.size()));
+    emitWriteToFd(cg, write, 2);
+    cg.movFromMem(Rax, Rbx, 8);
+    emitWriteUnsignedDecimal(cg, write, Rax);
+    cg.leaRipLabel(Rdi, debug.separator.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
+    emitWriteToFd(cg, write, 2);
+    cg.movFromMem(Rax, Rbx, 16);
+    emitWriteUnsignedDecimal(cg, write, Rax);
+    cg.leaRipLabel(Rdi, debug.traceClose.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceClose.text.size()));
+    emitWriteToFd(cg, write, 2);
+  };
+
+  // r14 is the live frame count; r13 walks the records.
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, noTrace);
+
+  cg.leaRipLabel(Rdi, debug.traceHeader.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceHeader.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // The decimal formatter builds its digits below rbp, so reserve the space
+  // once for every line/column number in the trace.
+  cg.subRegImm32(Rsp, 32);
+  cg.cmpImm32(R14, kAotTraceFrameCount);
+  cg.jcc(Jcc::Le, shortTrace);
+
+  // Deep trace, in the VM's order: the ten innermost records, the elision
+  // line, then the ten outermost. The ring cursor points at the oldest of the
+  // innermost ten, so the innermost one is one slot below it.
+  cg.movImm(R13, kAotTraceInnerFrames);
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceRingSlot + 8);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Ne, innerStartReady);
+  cg.movImm(R14, kAotTraceInnerFrames - 1);
+  cg.jmp(innerStart);
+  cg.bind(innerStartReady);
+  cg.subRegImm32(R14, 1);
+  cg.bind(innerStart);
+  cg.bind(innerLoop);
+  cg.movReg(Rbx, R14);
+  cg.addImm32(Rbx, kAotTraceOuterFrames);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.testReg(R14);
+  cg.jcc(Jcc::Ne, innerDec);
+  cg.movImm(R14, kAotTraceInnerFrames - 1);
+  cg.jmp(innerDecDone);
+  cg.bind(innerDec);
+  cg.subRegImm32(R14, 1);
+  cg.bind(innerDecDone);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, innerLoop);
+
+  // Reload the total: the ring walk reused r14 for the slot.
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.leaRipLabel(Rdi, debug.traceMoreOpen.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceMoreOpen.text.size()));
+  emitWriteToFd(cg, write, 2);
+  cg.movReg(Rax, R14);
+  cg.subRegImm32(Rax, kAotTraceFrameCount);
+  emitWriteUnsignedDecimal(cg, write, Rax);
+  cg.leaRipLabel(Rdi, debug.traceMoreClose.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceMoreClose.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // The outermost ten are records 9 down to 0, the VM's tail order.
+  cg.movImm(R13, kAotTraceOuterFrames);
+  cg.bind(outerLoop);
+  cg.testReg(R13);
+  cg.jcc(Jcc::Eq, outerDone);
+  cg.subRegImm32(R13, 1);
+  cg.movReg(Rbx, R13);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.jmp(outerLoop);
+  cg.bind(outerDone);
+  cg.jmp(loopDone);
+
+  // A short trace is stored in order, so walk it backwards for the VM's
+  // innermost-first output.
+  cg.bind(shortTrace);
+  cg.movReg(R13, R14);
+  cg.bind(shortLoop);
+  cg.testReg(R13);
+  cg.jcc(Jcc::Eq, loopDone);
+  cg.subRegImm32(R13, 1);
+  cg.movReg(Rbx, R13);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.jmp(shortLoop);
+
+  cg.bind(loopDone);
+  cg.addImm32(Rsp, 32);
+  cg.jmp(done);
+  cg.bind(noTrace);
+  cg.bind(done);
+}
 
 // `void oskel_fail_dynamic(char* text, long length)`: the one runtime-error
 // sink. It writes `oskel: ` + text + newline to stderr and exits 70 -- unless a
@@ -12199,12 +12356,19 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
     emitWriteToFd(cg, write, 2);
     // The formatter builds its digits below rbp, so the space has to be
     // reserved: a `call` would otherwise push a return address over them. The
-    // line is loaded into rax immediately before the formatter, which moves it
-    // to rax itself, so no register has to hold it across a call (r13 is the
-    // arena cursor and must not be reused here).
+    // line and column are loaded into rax immediately before each formatter,
+    // which moves them to rax itself, so no register has to hold a value across
+    // a call (r13 is the arena cursor and must not be reused here).
     cg.subRegImm32(Rsp, 32);
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->lineSlot + 8);
     emitWriteUnsignedDecimal(cg, write, Rax);
+    if (debug->colSlot >= 0) {
+      cg.leaRipLabel(Rdi, debug->separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug->separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->colSlot + 8);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+    }
     cg.addImm32(Rsp, 32);
     cg.leaRipLabel(Rdi, debug->tail.label);
     cg.movImm(Rsi, static_cast<std::int64_t>(debug->tail.text.size()));
@@ -12221,6 +12385,7 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.leaRipLabel(Rdi, newline.label);
   cg.movImm(Rsi, static_cast<std::int64_t>(newline.text.size()));
   emitWriteToFd(cg, write, 2);
+  if (debug != nullptr && debug->traceTopSlot >= 0) emitStackTrace(cg, write, *debug);
   cg.movImm(Rdi, kRuntimeErrorExit);
   cg.callLabel(exit);
   cg.ud2();
@@ -12352,11 +12517,15 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 //
 // The record is the first 48 bytes of the frame, because the sink walks it with
 // constant offsets:
-//   +0 previous handler, +8 saved rsp, +16 saved rbp, +24 resume address,
-//   +32 message bytes, +40 message length.
-// The rest of the 144-byte frame holds the call's inputs and results. 144 is a
-// multiple of 16, so the two saved callee registers plus the frame keep `rsp`
-// 16-byte aligned at the `call` below.
+//   -144 previous handler, -136 saved rsp, -128 saved rbp, -120 resume address,
+//   -112 message bytes, -104 message length.
+// The rest of the 144-byte frame holds the call's inputs and results. Its lowest
+// 16 bytes (-160, -152) are otherwise unused and hold the shadow-stack depth and
+// ring cursor when diagnostics are on, so a caught error unwinds the frames it
+// abandoned without growing the frame -- and therefore without changing the
+// image of a program that asked for no diagnostics. 144 is a multiple of 16, so
+// the two saved callee registers plus the frame keep `rsp` 16-byte aligned at
+// the `call` below.
 //
 // `handlerSlot` is the hidden `$pcallHandler` global's index; the caller emits
 // this body only when the program actually calls `pcall`.
@@ -12365,7 +12534,8 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
                       CodeGen::Label fail, CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
                       const DataBlob& msgOom, CodeGen::Label okConst, CodeGen::Label valueConst,
                       CodeGen::Label errorConst, int handlerSlot, CodeGen::Label tlsGet = {},
-                      CodeGen::Label tlsSet = {}, int keySlot = -1) {
+                      CodeGen::Label tlsSet = {}, int keySlot = -1, int traceTopSlot = -1,
+                      int traceRingSlot = -1) {
   constexpr std::int64_t kPrev = -144;
   constexpr std::int64_t kSavedRsp = -136;
   constexpr std::int64_t kSavedRbp = -128;
@@ -12380,6 +12550,8 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   constexpr std::int64_t kValuePayload = -56;
   constexpr std::int64_t kErrorTag = -48;
   constexpr std::int64_t kErrorPayload = -40;
+  constexpr std::int64_t kTraceTop = -160;
+  constexpr std::int64_t kTraceRing = -152;
   constexpr std::int64_t kFrameBytes = 144;
 
   CodeGen::Label arityOk = cg.newLabel();
@@ -12396,6 +12568,14 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(kFrameBytes));
   cg.movToMem(Rbp, kArgs, Rdi);
   cg.movToMem(Rbp, kArgc, Rsi);
+  if (traceTopSlot >= 0) {
+    cg.movFromMem(Rax, kAotGlobalBase, 16LL * traceTopSlot + 8);
+    cg.movToMem(Rbp, kTraceTop, Rax);
+    if (traceRingSlot >= 0) {
+      cg.movFromMem(Rax, kAotGlobalBase, 16LL * traceRingSlot + 8);
+      cg.movToMem(Rbp, kTraceRing, Rax);
+    }
+  }
 
   // `pcall` needs a function as its first argument: anything else is a caller
   // bug, so it fails loudly instead of returning `{ok: false}`, with the hosted
@@ -12502,6 +12682,17 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.movToMem(Rbp, kErrorPayload, Rax);
 
   cg.bind(buildResult);
+  if (traceTopSlot >= 0) {
+    // A caught error abandoned every frame above this one without running its
+    // epilogue; rewind the shadow stack -- depth and ring cursor -- to the
+    // state `pcall` started with.
+    cg.movFromMem(Rax, Rbp, kTraceTop);
+    cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, Rax);
+    if (traceRingSlot >= 0) {
+      cg.movFromMem(Rax, Rbp, kTraceRing);
+      cg.movToMem(kAotGlobalBase, 16LL * traceRingSlot + 8, Rax);
+    }
+  }
   cg.movImm(Rdi, 1);            // kind 1 = map
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);          // r12 = the result map
@@ -21661,9 +21852,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       extras.sourcePath != nullptr && extras.sourcePath[0] != '\0' && extras.sourceLineSlot >= 0;
   if (wantsDebug) {
     debugSink.lineSlot = extras.sourceLineSlot;
+    debugSink.colSlot = extras.sourceColSlot;
     debugSink.path = addText(extras.sourcePath);
     debugSink.separator = addText(":");
     debugSink.tail = addText(": ");
+    debugSink.traceTopSlot = extras.traceTopSlot;
+    debugSink.traceRingSlot = extras.traceRingSlot;
+    debugSink.traceFramesSlot = extras.traceFramesSlot;
+    if (extras.traceTopSlot >= 0) {
+      debugSink.traceHeader = addText("stack trace:\n");
+      debugSink.traceAt = addText("  at ");
+      debugSink.traceOpen = addText(" (");
+      debugSink.traceClose = addText(")\n");
+      debugSink.traceMoreOpen = addText("  ... ");
+      debugSink.traceMoreClose = addText(" more ...\n");
+    }
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
                   pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet, entry.tlsSet,
@@ -21796,7 +21999,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
     emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew, handles.memberSet,
                      handles.alloc, fail, failDynamic, msgPcallNotFunc, msgOom, okConst, valueConst,
-                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot);
+                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot,
+                     extras.traceTopSlot, extras.traceRingSlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
   dtoa::emitDtoa(cg, dtoaHandles);

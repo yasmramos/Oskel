@@ -183,7 +183,7 @@ asm fn lowBitSet(x: int64): int64 {
 }
 
 asm fn byteBitSet(x: int64): int64 {
-    test al, 8;
+    test rdi, 8;
     jz @clear;
     mov rax, 1;
     jmp @done;

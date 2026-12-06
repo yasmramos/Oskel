@@ -806,9 +806,16 @@ struct AotRuntimeExtras {
   // the sink exactly as it was -- `oskel: <message>` with no position -- so a
   // caller that wants no diagnostics gets the byte-identical image.
   const char* sourcePath = nullptr;
-  // The hidden global the lowering publishes the current source line into, or
-  // -1 when no position tracking is emitted.
+  // The hidden globals the lowering publishes the current source position into,
+  // or -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
+  int sourceColSlot = -1;
+  // The hidden globals behind the shadow call stack: the live frame count, the
+  // ring cursor and the first 32-byte record. All are -1 when no stack trace is
+  // emitted.
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;
