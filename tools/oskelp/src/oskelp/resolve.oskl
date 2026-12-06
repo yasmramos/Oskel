@@ -29,6 +29,18 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
     // `oskelp add` and `oskelp remove` resolve the edited manifest before they
     // write it, so a member's in-memory copy wins over the one on disk.
     let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+    // The key in `[dependencies]` is the identity: a path that points at a
+    // different package is an error, and a pinned version must match exactly.
+    if (package.name != name) {
+      return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
+    }
+    let pinned = record.has("version") ? record.version : "";
+    if (pinned != "" && pinned != package.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${pinned}' but the package is '${package.version}'"
+      };
+    }
     return {
       ok: true,
       error: "",

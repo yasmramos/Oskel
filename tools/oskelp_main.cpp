@@ -404,7 +404,8 @@ int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArg
                         oskelp::BuildOptions& options, std::string& manifestPath, bool& native,
                         std::vector<std::string>& programArguments, std::string& filter,
                         int& iterations, bool& noDeps, int& formatVersion,
-                        const std::string& command) {
+                        const std::string& command, bool& helpRequested) {
+  helpRequested = false;
   native = false;
   iterations = 1;
   noDeps = false;
@@ -427,6 +428,8 @@ int parseProjectOptions(const std::vector<std::string>& arguments, bool allowArg
     }
     if (arg == "-h" || arg == "--help") {
       std::cout << "oskelp " << OSKEL_VERSION << "\n\n" << kUsage;
+      // The caller stops here: printing the help is the whole command.
+      helpRequested = true;
       return oskelp::kOk;
     }
     if (arg == "--native") {
@@ -553,10 +556,13 @@ int main(int argc, char** argv) {
   int formatVersion = 1;
   std::vector<std::string> programArguments;
   const bool allowArguments = command == "run";
+  bool helpRequested = false;
   int status =
       parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
-                          programArguments, filter, iterations, noDeps, formatVersion, command);
+                          programArguments, filter, iterations, noDeps, formatVersion, command,
+                          helpRequested);
   if (status != oskelp::kOk) return status;
+  if (helpRequested) return oskelp::kOk;
 
   if (command != "build" && command != "run" && command != "check" && command != "test" &&
       command != "bench" && command != "metadata" && command != "clean" && command != "tree") {

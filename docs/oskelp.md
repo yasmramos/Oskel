@@ -668,7 +668,9 @@ and a registry dependency comes from `$OSKEL_REGISTRY`.
 workflow through it and through the C++ binary -- a path dependency, a
 published registry dependency, `--locked`, `update`, `update --precise`,
 `yank`, `outdated`, `metadata`, `bench`, a two-member workspace with its error
-paths, `-p` and `--help` -- and fails when a printed line, an exit code
+paths, `-p`, the usage errors of every command, the help of every command, the
+manifest warnings, the dependency table shapes and a dependency whose modules
+are not under `src/<name>/` -- and fails when a printed line, an exit code
 or a written file differs. It then runs the package's own suite
 through the binary it built, so the tool is also a VM/AOT parity fixture for the
 engine: `std.toml`, `std.semver`, `std.fs`, `std.fs.dir`, `std.os.process`,
@@ -687,9 +689,18 @@ Two details are visible in the source and worth knowing:
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
 directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
-The differences left are the ones `docs/BACKLOG.md` §20 #18 lists (an unknown
-option is ignored instead of rejected, and the manifest warnings are not
-printed).
+The command line is the reference's, option for option: each command declares
+the set it accepts, so `oskelp new x --bogus` reports
+`oskelp new: unknown option '--bogus'` and exits 64 rather than ignoring the
+flag, a valued option with no value is
+`oskelp: option '--target' needs an argument`, a command that takes no
+positional argument names the one it was given, and `--help` prints the help
+and stops. A manifest's unknown `[package]` key, unknown dependency key and
+unknown section are printed as `oskelp: warning: ...` by every command that
+loads one, in the reference's order and before anything can fail. What is still
+different is in `docs/BACKLOG.md` §20 #18: a malformed version requirement
+string is reported by the resolver rather than while the manifest is parsed,
+and `--name=value` is accepted here while the reference rejects it.
 
 ## Environment variables
 

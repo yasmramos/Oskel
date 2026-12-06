@@ -1009,18 +1009,30 @@ a section is a closed item.
     `oskelp.oskl_parity`, which replays a two-member workspace, its error paths
     and the usage text. What is left is small and listed as item 18.
 
-18. **[P2]** The Oskel `oskelp` still differs from the C++ reference in three
-    places the parity fixture does not reach. An unknown option is ignored
-    instead of rejected (`oskelp new x --bogus` must print `oskelp new: unknown
-    option '--bogus'` and exit 64), which needs the accepted option set per
-    command in `arguments.parse`. The manifest warnings (`unknown key`,
-    `authors` not supported) are not printed at all: the reference has
-    `printWarnings` and the Oskel loader drops them. A package whose modules do
-    not live under `src/<package>/` reports the loader's own message
-    ("package 'X' has no '<dir>'; a package's modules must live in
-    src/<package>/") where the reference copies and fails with
-    "cannot read '<dir>': No such file or directory"; the exit code differs too
-    (66 against 1).
+18. **[P3]** The Oskel `oskelp` answers the command line the way the reference
+    does. Each command declares the option set it accepts and `arguments.parse`
+    enforces it, so an unknown option is `oskelp new: unknown option '--bogus'`
+    and exit 64 instead of a silently ignored flag, a valued option with no
+    value is `oskelp: option '--target' needs an argument`, a command that takes
+    no positional argument names the one it was given, and a second name or
+    filter is rejected with the reference's wording. A manifest's unknown
+    `[package]` key, unknown dependency key and unknown section are collected
+    while it is parsed, in the reference's order, and printed as
+    `oskelp: warning: ...` by every command that loads a manifest, before
+    anything can fail. A dependency whose modules are not under `src/<name>/`
+    reports `cannot read '<dir>': No such file or directory` and exits 1, and
+    the dependency table rules are the reference's: `path` is required, its
+    `version` is a full `major.minor.patch` pin, the key is the package's
+    identity, and a value that is neither a string nor a table is rejected.
+    What is left:
+    - A malformed version requirement string (`util = "bogus"`) is reported by
+      the resolver (`needs a registry; set $OSKEL_REGISTRY`, exit 1) where the
+      reference rejects it while parsing the manifest (`has an invalid version
+      requirement 'bogus'; use a version, ^, ~, a comparator or a wildcard`,
+      exit 66). Closing it needs a requirement validator on the portable
+      surface: `std.semver` has `satisfies` but no `isValidRequirement`.
+    - `--name=value` is accepted here and rejected by the reference as an
+      unknown option, which spells only `--name value`. A deliberate superset.
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a

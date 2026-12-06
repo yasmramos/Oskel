@@ -34,19 +34,35 @@ fn _dependency(name: string, value: any): map {
     if (len(value) == 0) {
       return {ok: false, error: "dependency '${name}' has an empty version requirement"};
     }
-    return {ok: true, error: "", value: {kind: "registry", req: value, path: "", raw: value}};
+    return {ok: true, error: "", value: {kind: "registry", req: value, path: "", raw: value, version: ""}};
   }
-  if (type(value) == "map") {
-    let target = value["path"];
-    if (type(target) == "string" && len(target) > 0) {
-      return {ok: true, error: "", value: {kind: "path", req: "", path: target, raw: target}};
-    }
-    let requirement = value["version"];
-    if (type(requirement) == "string" && len(requirement) > 0) {
-      return {ok: true, error: "", value: {kind: "registry", req: requirement, path: "", raw: requirement}};
-    }
+  if (type(value) != "map") {
+    return {ok: false, error: "dependency '${name}' must be an inline table or a version requirement string"};
   }
-  return {ok: false, error: "dependency '${name}' needs a 'path' or a 'version' requirement"};
+  // A table is a path dependency, and `path` is required: the reference does
+  // not accept `{ version = ... }` as a registry dependency (that is spelled
+  // `name = "^1.2"`), and it pins a path dependency's version as a full
+  // `major.minor.patch`, not a requirement.
+  let target = value["path"];
+  if (type(target) != "string" || len(target) == 0) {
+    return {ok: false, error: "dependency '${name}' needs a non-empty string 'path'"};
+  }
+  var pinned = "";
+  let version = value["version"];
+  if (version != nil) {
+    if (type(version) != "string") {
+      return {ok: false, error: "dependency '${name}' 'version' must be a string"};
+    }
+    if (!semver.isValid(version)) {
+      return {ok: false, error: "dependency '${name}' version '${version}' is not 'major.minor.patch'"};
+    }
+    pinned = version;
+  }
+  return {
+    ok: true,
+    error: "",
+    value: {kind: "path", req: "", path: target, raw: target, version: pinned}
+  };
 }
 
 // Walks up from `directory` to the file system root looking for `oskel.toml`.
@@ -100,15 +116,55 @@ fn fromDocument(document: map, file: string): map {
     return {ok: false, error: "[package] 'version' is not a semantic version: '${version.value}'"};
   }
 
+  let authors = table["authors"];
+  if (authors != nil) {
+    var valid = type(authors) == "array";
+    if (valid) {
+      for author in authors {
+        if (type(author) != "string") {
+          valid = false;
+        }
+      }
+    }
+    if (!valid) {
+      return {ok: false, error: "[package] 'authors' must be an array of strings"};
+    }
+  }
+
+  // The reference collects the unknown keys and sections it ignored instead of
+  // failing on them, and every command that loads a manifest prints them as
+  // `oskelp: warning: ...`. The order is the reference's: `[package]` keys,
+  // then each dependency's keys, then the sections.
+  var warnings = [];
+  for key in table.keys().sorted() {
+    if (key != "name" && key != "version" && key != "entry" && key != "authors") {
+      warnings.push("[package] unknown key '${key}'");
+    }
+  }
+
   var deps = {};
   let declared = document["dependencies"];
   if (type(declared) == "map") {
-    for dependency in declared.keys() {
+    for dependency in declared.keys().sorted() {
       let parsedDependency = _dependency(dependency, declared[dependency]);
       if (!parsedDependency.ok) {
         return parsedDependency;
       }
       deps[dependency] = parsedDependency.value;
+      let entry = declared[dependency];
+      if (type(entry) == "map") {
+        for key in entry.keys().sorted() {
+          if (key != "path" && key != "version") {
+            warnings.push("dependency '${dependency}' unknown key '${key}'");
+          }
+        }
+      }
+    }
+  }
+
+  for key in document.keys().sorted() {
+    if (key != "package" && key != "dependencies" && key != "workspace") {
+      warnings.push("unknown section '${key}'");
     }
   }
 
@@ -121,7 +177,8 @@ fn fromDocument(document: map, file: string): map {
       entry: entry.value,
       dir: path.dirname(file),
       path: file,
-      deps: deps
+      deps: deps,
+      warnings: warnings
     }
   };
 }

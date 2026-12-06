@@ -234,6 +234,81 @@ function(replay root out)
   file(WRITE "${root}/ws-bad/oskel.toml" "[workspace]\nmembers = [\"gone\"]\nextra = 1\n")
   step("ws unknown key" "${root}/ws-bad" ${command} build)
 
+  # The command line. An option a command does not take is an error rather than
+  # a silently ignored flag, a valued option with no value is an error, and a
+  # command that takes no positional argument names the one it was given.
+  step("new unknown option" "${root}" ${command} new x --bogus)
+  step("new no directory" "${root}" ${command} new)
+  step("new two directories" "${root}" ${command} new one two)
+  step("build unknown option" "${root}/app2" ${command} build --bogus)
+  step("build positional" "${root}/app2" ${command} build extra)
+  step("build missing value" "${root}/app2" ${command} build --target)
+  step("build native" "${root}/app2" ${command} build --native)
+  step("run separator" "${root}/app2" ${command} run -- --help)
+  step("run unknown option" "${root}/app2" ${command} run -x)
+  step("check native" "${root}/app2" ${command} check --native)
+  step("tree native" "${root}/app2" ${command} tree --native)
+  step("test two filters" "${root}/app2" ${command} test one two)
+  step("bench two filters" "${root}/app2" ${command} bench one two)
+  step("yank no name" "${root}" ${command} yank)
+  step("yank no version" "${root}" ${command} yank util)
+  step("yank two names" "${root}" ${command} yank util other --version 0.1.0)
+  step("update two names" "${root}/app2" ${command} update one two)
+  step("publish positional" "${root}/app2" ${command} publish extra)
+  step("outdated positional" "${root}/app2" ${command} outdated extra)
+  step("clean positional" "${root}/app2" ${command} clean extra)
+  step("add unknown option" "${root}/app2" ${command} add util --bogus)
+  step("remove no name" "${root}/app2" ${command} remove)
+  step("metadata iterations" "${root}/app2" ${command} metadata --iterations 2)
+  step("unknown command" "${root}" ${command} nope)
+  # `-h`/`--help` is the whole command: it prints the help and stops, so it is
+  # compared for every command that takes it.
+  foreach(help_command new init add remove publish yank update outdated
+                       build run check test bench metadata tree clean)
+    step("help ${help_command}" "${root}/app2" ${command} ${help_command} --help)
+  endforeach()
+
+  # The manifest warnings the reference prints and the loader ignored: an
+  # unknown `[package]` key, an unknown dependency key and an unknown section.
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\nauthors = [\"A <a@b.c>\"]\nfoo = \"bar\"\n\n[dependencies]\nutil = { path = \"../util\", extra = 1 }\n\n[extra]\nthing = 1\n")
+  step("warnings metadata" "${root}/app2" ${command} metadata)
+  step("warnings tree" "${root}/app2" ${command} tree)
+  step("warnings build" "${root}/app2" ${command} build)
+
+  # The dependency shapes: a table is a path dependency and `path` is required,
+  # its `version` is a full semver pin, the key is the package's identity, and
+  # anything that is neither a string nor a table is rejected.
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = { version = \"^0.2\" }\n")
+  step("dependency needs path" "${root}/app2" ${command} build)
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"^0.1\" }\n")
+  step("dependency version requirement" "${root}/app2" ${command} build)
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"9.9.9\" }\n")
+  step("dependency version mismatch" "${root}/app2" ${command} build)
+  step("new other" "${root}" ${command} new other --name other --vcs none)
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = { path = \"../other\" }\n")
+  step("dependency name mismatch" "${root}/app2" ${command} build)
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = 1\n")
+  step("dependency not a table" "${root}/app2" ${command} build)
+
+  # `authors` is the one key the reference validates.
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\nauthors = \"solo\"\n")
+  step("authors not an array" "${root}/app2" ${command} build)
+  file(WRITE "${root}/app2/oskel.toml"
+       "[package]\nname = \"app2\"\nversion = \"0.1.0\"\nentry = \"src/app2/main.oskl\"\n\n[dependencies]\nutil = \"^0.2\"\n")
+
+  # A dependency whose modules are not under `src/<name>/`: the reference
+  # reports the directory it cannot read and exits 1, not 66.
+  file(RENAME "${root}/util/src/util" "${root}/util/src/util.moved")
+  step("missing package dir" "${root}/app2" ${command} build)
+  file(RENAME "${root}/util/src/util.moved" "${root}/util/src/util")
+
   # The project's own suite, run by the binary under test: `oskelp` testing
   # `oskelp`.
   file(COPY "${PROJECT_DIR}/" DESTINATION "${root}/oskelp-project"

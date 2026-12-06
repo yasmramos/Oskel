@@ -249,6 +249,19 @@ fn load(manifestPath: string): map {
   return {ok: true, error: "", value: workspace};
 }
 
+// The manifest warnings of every member, in member order. The reference
+// prints them right after it loads the workspace and before it resolves
+// anything, so a command shows them even when the resolution then fails.
+fn warnings(workspace: map): array {
+  var out = [];
+  for member in workspace.members {
+    for warning in member.warnings {
+      out.push(warning);
+    }
+  }
+  return out;
+}
+
 fn findMember(workspace: map, name: string): map {
   for member in workspace.members {
     if (member.name == name) {

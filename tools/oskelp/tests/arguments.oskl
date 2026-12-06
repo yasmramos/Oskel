@@ -1,5 +1,5 @@
 // The option parser: `--name value`, `--name=value`, `-n value`, flags,
-// positionals and `--`.
+// positionals, `--`, and the option set one command accepts.
 
 import { parse, value, positional } from oskelp.arguments;
 
@@ -9,9 +9,15 @@ fn expect(condition: bool, message: string): void {
   }
 }
 
+// `new` accepts `--name`, `--vcs` and `-h`.
+fn newCommand(arguments: array): map {
+  return parse(arguments, "new", ["name", "vcs"], ["help", "name", "vcs"], false);
+}
+
 @Test
 fn readsLongOptions(): void {
-  let parsed = parse(["--name", "demo", "--vcs=none"], ["name", "vcs"]);
+  let parsed = newCommand(["--name", "demo", "--vcs=none"]);
+  expect(parsed.ok, "expected a parse");
   expect(value(parsed, "name") == "demo", "expected name 'demo'");
   expect(value(parsed, "vcs") == "none", "expected vcs 'none'");
   expect(len(parsed.positionals) == 0, "expected no positionals");
@@ -19,8 +25,8 @@ fn readsLongOptions(): void {
 
 @Test
 fn keepsFlagsAndPositionals(): void {
-  let parsed = parse(["proj", "--native", "extra"], []);
-  expect(parsed.flags.has("native"), "expected the native flag");
+  let parsed = parse(["proj", "--locked", "extra"], "build", [], ["help", "locked"], false);
+  expect(parsed.flags.has("locked"), "expected the locked flag");
   expect(positional(parsed, 0) == "proj", "expected 'proj' first");
   expect(positional(parsed, 1) == "extra", "expected 'extra' second");
   expect(positional(parsed, 2) == "", "a missing positional is empty");
@@ -28,7 +34,8 @@ fn keepsFlagsAndPositionals(): void {
 
 @Test
 fn stopsAtDoubleDash(): void {
-  let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"], ["target"]);
+  let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"],
+                     "run", ["target"], ["help", "target"], true);
   expect(value(parsed, "target") == "wasm", "expected the target");
   expect(len(parsed.rest) == 2, "expected two forwarded arguments");
   expect(parsed.rest[0] == "--not-an-option", "the rest keeps its dashes");
@@ -36,8 +43,52 @@ fn stopsAtDoubleDash(): void {
 }
 
 @Test
+fn refusesTheSeparatorUnlessTheCommandForwardsIt(): void {
+  let parsed = parse(["--", "x"], "build", [], ["help"], false);
+  expect(!parsed.ok, "expected a failure");
+  expect(parsed.error == "oskelp build: unexpected argument '--'", "got '${parsed.error}'");
+}
+
+@Test
 fn readsShortOptions(): void {
-  let parsed = parse(["-v", "-h"], []);
-  expect(parsed.flags.has("version"), "expected -v");
+  let parsed = newCommand(["-h"]);
+  expect(parsed.ok, "expected a parse");
   expect(parsed.flags.has("help"), "expected -h");
+}
+
+@Test
+fn mapsTheShortPackageOption(): void {
+  let parsed = parse(["-p", "member"], "tree", ["package"], ["help", "package"], false);
+  expect(parsed.ok, "expected a parse");
+  expect(value(parsed, "package") == "member", "expected the package");
+}
+
+@Test
+fn rejectsAnUnknownOption(): void {
+  let parsed = newCommand(["x", "--bogus"]);
+  expect(!parsed.ok, "expected a failure");
+  expect(parsed.error == "oskelp new: unknown option '--bogus'", "got '${parsed.error}'");
+}
+
+@Test
+fn rejectsAShortOptionTheCommandDoesNotTake(): void {
+  let parsed = parse(["-p", "x"], "tree", [], ["help", "manifest-path"], false);
+  expect(!parsed.ok, "expected a failure");
+  expect(parsed.error == "oskelp tree: unknown option '-p'", "got '${parsed.error}'");
+}
+
+@Test
+fn needsAValue(): void {
+  let parsed = parse(["--target"], "build", ["target"], ["help", "target"], false);
+  expect(!parsed.ok, "expected a failure");
+  expect(parsed.error == "oskelp: option '--target' needs an argument", "got '${parsed.error}'");
+}
+
+@Test
+fn checksOptionsBeforeTheSeparatorOnly(): void {
+  let rejected = parse(["--bogus", "--", "--bogus"], "run", [], ["help"], true);
+  expect(!rejected.ok, "an option before -- is still checked");
+  let forwarded = parse(["--", "--bogus"], "run", [], ["help"], true);
+  expect(forwarded.ok, "the rest is never checked");
+  expect(forwarded.rest[0] == "--bogus", "expected the forwarded option");
 }

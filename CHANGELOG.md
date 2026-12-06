@@ -11,6 +11,26 @@ may change between minor versions.
 
 ### Added
 
+- **Command-line and manifest parity in the Oskel `oskelp`.** The Oskel
+  implementation (`tools/oskelp`) now answers the command line the way the C++
+  reference does: `arguments.parse` takes the option set of one command, so an
+  unknown option is `oskelp new: unknown option '--bogus'` and exit 64 instead
+  of a silently ignored flag, a valued option with no value is
+  `oskelp: option '--target' needs an argument`, a command that takes no
+  positional argument names the one it was given, and a second name or filter
+  is rejected with the reference's wording. A manifest's unknown `[package]`
+  key, unknown dependency key and unknown section are collected while it is
+  parsed and printed as `oskelp: warning: ...` by every command that loads one,
+  in the reference's order; `authors` is validated as an array of strings, and
+  a dependency table requires a `path` whose `version` is a full
+  `major.minor.patch` pin. A dependency whose modules are not under
+  `src/<name>/` reports `cannot read '<dir>': No such file or directory` and
+  exits 1. `-h` on a project command now stops after the help in both binaries,
+  where the reference printed it and then ran the command.
+  `oskelp.oskl_parity` gains the usage errors and the help of every command,
+  the manifest warnings, the dependency table shapes and the missing-directory
+  case.
+
 - **Explicit memory widths in `asm fn`.** A memory operand may now carry
   `byte`, `word`, `dword` or `qword` before the bracket, so
   `mov byte [mem], 0x12` states the store size that the immediate alone
