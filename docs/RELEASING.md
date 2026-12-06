@@ -26,7 +26,7 @@ packaged as `0.6.0` too.
 
 ## 2. Pre-flight
 
-From a clean checkout of `develop`, build the bundled UI dependencies first so
+From a clean checkout of `main`, build the bundled UI dependencies first so
 the local build matches the artifacts:
 
 ```sh
@@ -86,14 +86,14 @@ instead of on the platform that builds the artifact. Each format ships the mark:
 
 ## 3. Cut the release
 
-The release branch model is `develop` → `main` (see `CONVENTIONS.md` §2).
-Shipping means the code that is tagged is on `main`:
+There is one long-lived branch, `main` (see `CONVENTIONS.md` §2): every task
+lands there through a pull request, and shipping means the code that is tagged
+is on `main`:
 
 ```sh
 git checkout main
 git pull --rebase origin main
-git merge --no-ff develop        # or open and merge a release/x.y.z PR
-git push origin main
+# a release/x.y.z PR lands here first if the line needed stabilising
 
 git tag -a v0.6.0 -m "Oskel 0.6.0"
 git push origin v0.6.0
@@ -201,5 +201,5 @@ test tags or drafts.
 
 - Bump the version in `CMakeLists.txt` and `editors/vscode/package.json` for
   the next development cycle if the release closes a line.
-- Merge the release branch back into `develop` so the changelog entry and the
-  version bump are not lost.
+- If a `release/x.y.z` branch was used, make sure its changelog entry and
+  version bump reached `main` before the tag, so nothing is lost.

@@ -25,23 +25,23 @@ To attach this workspace to a repository:
 
 ```bash
 git remote add origin https://github.com/yasmramos/<repo>.git
-git fetch origin && git checkout -b develop --track origin/develop   # if it exists
-git push -u origin develop                                            # if it does not
+git fetch origin && git checkout main --track origin/main
 ```
 
 ## 2. Branching model
 
-* `main` / `master` — production-ready code only, never committed to directly.
-* `develop` — **the working branch for all new work.** Every task starts here.
-* `feature/<short-name>` — optional topic branches cut from `develop`, merged back
-  into `develop`.
-* `release/x.y.z` and `hotfix/<name>` — created from/to `main` when shipping.
+* `main` — **the working branch and the release line.** Every task starts here
+  and lands here through a pull request; it is never committed to directly.
+* `feat/<slug>`, `fix/<slug>`, `docs/<slug>` — topic branches cut from `main`
+  and merged back into `main`.
+* `release/x.y.z` — optional, cut from `main` when a line needs stabilising
+  before it is tagged.
 
 Standard start of work:
 
 ```bash
-git checkout develop          # create it if missing: git checkout -b develop
-git pull --rebase origin develop
+git fetch origin
+git checkout -b <type>/<slug> origin/main
 ```
 
 ## 3. Commit message format (always English, Conventional Commits)
