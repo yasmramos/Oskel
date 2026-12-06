@@ -8,13 +8,13 @@ in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
 - **Bring the remote changes before starting any work.** Run
   `git fetch origin` and merge (or reset the base to) the current
-  `origin/develop` **before** creating the work branch. Do it again before
+  `origin/main` **before** creating the work branch. Do it again before
   opening the PR and after any other PR lands. Starting from a stale tree is
-  what turns a clean PR into a conflict: `develop` moves while the branch is
+  what turns a clean PR into a conflict: `main` moves while the branch is
   being written, and a later PR that touches the same lines makes the branch
   `dirty` without any push to it.
-- **Every finished task ends with a pull request against `develop`.** Do not
-  wait to be asked. `develop` is the base branch (CONVENTIONS.md).
+- **Every finished task ends with a pull request against `main`.** Do not
+  wait to be asked. `main` is the base branch (CONVENTIONS.md §2).
 - Branch naming: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>`, `docs/<slug>`.
 - Commit messages: English, Conventional Commits, imperative summary.
   Author/committer `yasmramos <yasmramos95@gmail.com>`. **No AI attribution**
@@ -39,17 +39,20 @@ what is not true rather than reporting it as a caveat:
   API (`GET /repos/{owner}/{repo}/pulls/{n}`) — `gh pr view` and the tool that
   creates the PR both report the state as computed *before* the last push, and
   GitHub needs a moment to recompute after a push, so re-read until the field is
-  no longer `null`. A `dirty` state means a conflict with `develop`: merge
-  `develop` in, resolve it, re-run the suite, push. A `behind` state means the
+  no longer `null`. A `dirty` state means a conflict with `main`: merge
+  `main` in, resolve it, re-run the suite, push. A `behind` state means the
   branch needs the base merged in. Never open a PR and leave it conflicting.
-- **The base is `develop`**, never `main` (only a release targets `main`).
+- **The base is `main`.** The repository keeps one long-lived branch: every
+  task lands on `main` through a pull request, and a release is a tag cut on it
+  (CONVENTIONS.md §2). A PR based on `develop` names a branch that no longer
+  exists, and GitHub closes it the moment that base is deleted.
 - **Every CI job is green**, not just the one you expected to break. Read each
   failing job's log and name the real cause. A red job that is infrastructure
   (a registry 503, a runner image change) is re-run once and then reported as
   infrastructure, with the evidence — never as "probably flaky".
-- **The suite is green *on the merge commit*.** CI tests `develop` merged with
+- **The suite is green *on the merge commit*.** CI tests `main` merged with
   the branch, so a file another PR added after you branched is already in the
-  tree CI builds. Run `git fetch && git merge origin/develop` locally and run
+  tree CI builds. Run `git fetch && git merge origin/main` locally and run
   `ctest` before pushing, or a hard-coded path in someone else's new test will
   fail all eight runners (that is exactly how `vscode_grammar` broke).
 - **When several PRs are open at once, open them in dependency order and

@@ -184,12 +184,12 @@ contract.
 
 ## Commits and pull requests
 
-- Branch from `develop`: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>` or
-  `docs/<slug>`. Only a release targets `main`.
+- Branch from `main`: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>` or
+  `docs/<slug>`.
 - Conventional Commits in English, imperative summary, one logical change per
   commit. No AI attribution and no `Co-Authored-By:` bot trailers.
 - Before opening a PR: `sh build.sh` and the full CTest suite must be green.
-- The PR base is `develop`. CI builds and tests Linux, Windows and macOS, so a
+- The PR base is `main`. CI builds and tests Linux, Windows and macOS, so a
   local green run is necessary but not sufficient; read every failing job.
 - A PR is not finished until it is mergeable (`mergeable_state` is `clean`),
-  the base is `develop`, and every CI job is green.
+  the base is `main`, and every CI job is green.
