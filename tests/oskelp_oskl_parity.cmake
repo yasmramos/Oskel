@@ -73,6 +73,14 @@ macro(step label directory)
   string(REPLACE "\\" "/" error "${error}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" output "${output}")
   string(REPLACE "${RECORD_ROOT}" "<ROOT>" error "${error}")
+  # The reference reports a failed directory read with the platform's own text
+  # (`std::filesystem`'s `ec.message()`), so the same condition reads
+  # "No such file or directory" on Linux and macOS and "The system cannot find
+  # the path specified." on Windows. Fold the Windows spelling.
+  string(REPLACE "The system cannot find the path specified." "No such file or directory"
+                 output "${output}")
+  string(REPLACE "The system cannot find the path specified." "No such file or directory"
+                 error "${error}")
   # A benchmark reports a wall-clock time, and the two binaries cannot agree on
   # the number: the record keeps only the shape of it. Two decimals are part of
   # the shape, so a formatting change still fails the comparison.
