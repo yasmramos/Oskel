@@ -140,6 +140,7 @@ The language surface this reference documents is implemented on the development 
    - [12.34 Statistics](#1234-statistics)
    - [12.35 Randomness and sampling](#1235-randomness-and-sampling)
    - [12.36 INI files](#1236-ini-files)
+   - [12.37 Glob patterns](#1237-glob-patterns)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
