@@ -15,8 +15,7 @@ The language surface this reference documents is implemented on the development 
 | Generic functions and structs (post-1.0, type erasure) | ✅ explicit and inferred type arguments, substituted signature checks | ✅ erased before lowering; no new opcode |
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §16) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only, because a freestanding image has no host to resolve a symbol against (§16); scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
@@ -30,14 +29,14 @@ The language surface this reference documents is implemented on the development 
 2. [Lexical structure](#2-lexical-structure)
 3. [Data types](#3-data-types)
 4. [Variables and scope](#4-variables-and-scope)
-   - [4.6 Type annotations](#46-type-annotations)
-   - [4.7 `struct`](#47-struct)
-   - [4.7.1 Generics](#471-generics)
-   - [4.8 `class`](#48-class)
-   - [4.8.1 `extends` and `super`](#481-extends-and-super)
-   - [4.8.2 `interface` and `trait`](#482-interface-and-trait)
-   - [4.9 `enum`](#49-enum)
-   - [4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)](#410-async-fn-await-spawn-yield-cancel-and-sleep-partial)
+   - [4.5 Type annotations](#45-type-annotations)
+   - [4.6 `struct`](#46-struct)
+   - [4.6.1 Generics](#461-generics)
+   - [4.7 `class`](#47-class)
+   - [4.7.1 `extends` and `super`](#471-extends-and-super)
+   - [4.7.2 `interface` and `trait`](#472-interface-and-trait)
+   - [4.8 `enum`](#48-enum)
+   - [4.9 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)](#49-async-fn-await-spawn-yield-cancel-and-sleep-partial)
 5. [Operators](#5-operators)
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
@@ -217,7 +216,7 @@ Strings are UTF-8 and **immutable**. Length and index operations work on code po
 | `map` | Collection of string keys. | Preserves insertion order. Mutable and by reference. |
 | `function` | Native or user-defined functions. | First-class citizens. |
 | `range` | Interval of integers. | Immutable. |
-| `void` | (no values) | Return type only: a function that produces no value (see §4.6). Maps to C's `void` in the FFI. |
+| `void` | (no values) | Return type only: a function that produces no value (see §4.5). Maps to C's `void` in the FFI. |
 
 The `type(value)` function returns the name of the type as a string.
 
@@ -377,7 +376,7 @@ y = 3; // error: undefined variable 'y'
 
 ---
 
-### 4.6 Type annotations
+### 4.5 Type annotations
 
 Oskel is dynamically typed, but a declaration, a parameter or a return value may
 carry an optional type annotation. Annotations are **compile-time metadata**:
@@ -434,7 +433,7 @@ fn add(a: int, b: int): int {
 
 The accepted type names are the primitives reported by `type()`: `nil`, `bool`,
 `int`, `float`, `double`, `string`, `error`, `array`, `map`, `function` and
-`range`, plus `any`, plus the name of a `struct` (§4.7) or a `class` (§4.8)
+`range`, plus `any`, plus the name of a `struct` (§4.6) or a `class` (§4.7)
 declared in the file. A name that is not one of these is a compile error.
 `void` is accepted **only as a return type** (see below).
 
@@ -577,7 +576,7 @@ extern "C" fn sqrt(x: float): float;       // single: explicit ABI
 The single-line forms are sugar for a one-entry block. The block's ABI is a
 plain string literal and only `"C"` is supported.
 Each entry is a bodyless `fn ...;`; the compiler validates the signature against
-the FFI type vocabulary (see §4.6) and records it as compile-time metadata on
+the FFI type vocabulary (see §4.5) and records it as compile-time metadata on
 the proto, so a declaration emits no bytecode of its own. Declarations are
 hoisted, so a function may call one declared later. Like `import`, `struct` and
 `native fn`, they are module-level metadata: nesting one is a compile error.
@@ -626,7 +625,7 @@ through the pointer cannot mutate the Oskel string. A `string` is not a valid
 `nil` (NULL) and an owned `cstring`/buffer, whose bytes are the address the C
 callee receives.
 
-**Structs by value.** A `struct` (see §4.7) can also cross the C boundary, both
+**Structs by value.** A `struct` (see §4.6) can also cross the C boundary, both
 as a parameter and as a return value. A struct is a map at runtime, so the
 compiler records its field layout from the declaration and the marshalling
 moves the bytes across the ABI in registers:
@@ -906,10 +905,10 @@ let recovered = parse(input) catch 0;    // int
 
 ---
 
-### 4.7 `struct`
+### 4.6 `struct`
 
 A `struct` is a named, data-only shape: a fixed set of fields with optional
-type annotations. It has no methods and no inheritance. A `class` (§4.8) is the
+type annotations. It has no methods and no inheritance. A `class` (§4.7) is the
 method-carrying form: it is sugar over the same map shape plus closures, so a
 `struct` remains the lighter choice when no behaviour is attached. Like
 `import`, a `struct` is
@@ -988,7 +987,7 @@ therefore exports **constructor functions** rather than the type name:
 `std.datetime` (§12.10) declares `struct Date`/`struct DateTime` and exports
 `date`/`datetime`, which return the maps.
 
-### 4.7.1 Generics
+### 4.6.1 Generics
 
 A `fn` or `struct` may declare **type parameters** after its name. They are
 compile-time names the body may use as annotations, and every call or literal
@@ -1073,7 +1072,7 @@ generic declarations are not exported by `import` (export constructor
 functions, like a struct). The AOT backend needs no special case: the
 annotations are erased before lowering.
 
-### 4.8 `class`
+### 4.7 `class`
 
 A `class` is a named shape **with methods**. It is deliberately the smallest
 step beyond `struct`, and it is **pure sugar**: the parser rewrites the
@@ -1112,10 +1111,10 @@ The design has three hard rules:
   `self` is reserved inside a class body (it cannot be a field, a method or a
   parameter).
 - **Single inheritance, explicitly requested.** A class may extend one parent
-  with `extends` and reach it with `super` (§4.8.1). Without `extends` a class is
+  with `extends` and reach it with `super` (§4.7.1). Without `extends` a class is
   a flat shape, and composition (a field that holds another class's instance)
   remains the alternative. Multiple inheritance is not supported; a class may
-  implement several interfaces (§4.8.2).
+  implement several interfaces (§4.7.2).
 
 **The desugaring.** The class above compiles to the equivalent of:
 
@@ -1149,7 +1148,7 @@ caller writes after the class name are forwarded to `init`, so the arity of
 `Point(...)` is the arity `init` declares. Without `init` (and with no parent
 that declares one) the fields keep their initial `nil` and the constructor takes
 no arguments; a child without `init` inherits the nearest parent `init` and its
-parameters (§4.8.1):
+parameters (§4.7.1):
 
 ```oskel
 class Counter {
@@ -1326,7 +1325,7 @@ instead when it wants to keep the class itself private.
 `class` is a **reserved word** from 0.1.0 on: a variable or function named
 `class` no longer parses.
 
-### 4.8.1 `extends` and `super`
+### 4.7.1 `extends` and `super`
 
 A class may extend **one** parent class. The child inherits every parent field
 and method, may add its own, and may override a method with one of the same
@@ -1410,7 +1409,7 @@ module. The generated field and method builders stay internal (`$` names), so
 they do not become user-visible exports; they are reachable only through the
 class the import binds.
 
-### 4.8.2 `interface` and `trait`
+### 4.7.2 `interface` and `trait`
 
 
 An `interface` declares a **compile-time contract**: a set of method names and
@@ -1494,10 +1493,10 @@ classes and a call dispatches to the receiver's own method table. The compiler
 does use the declared hierarchy for assignability, so an instance of a class
 that implements an interface (directly or through a parent) can bind to an
 annotation naming that interface. Inheritance itself is limited to one parent
-class (§4.8.1); an interface contributes method signatures and optional default
+class (§4.7.1); an interface contributes method signatures and optional default
 bodies, not fields or state.
 
-### 4.9 `enum`
+### 4.8 `enum`
 
 An `enum` declares a **scoped set of integer constants**. The declaration is
 compile-time metadata: it emits no bytecode, adds no opcode, and each use folds
@@ -1600,7 +1599,7 @@ not as a runtime global.
 
 ---
 
-### 4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)
+### 4.9 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)
 
 > **PHASE 11.2.3 suspends every construct that can contain an `await`; 11.2.4a adds top-level `await`.**
 > Calling an `async fn` returns a pending `Future` and enqueues its task;
@@ -2693,7 +2692,7 @@ _ = parse(text);      // ok: the discard is deliberate
 
 A warning is a diagnostic, not a rejection. The program still compiles and
 runs, and the exit code is unchanged, so a `@MustUse` annotation can never turn
-a program that would have run into a failure (docs/language.md §4.6). This mirrors Rust's
+a program that would have run into a failure (docs/language.md §4.5). This mirrors Rust's
 `#[must_use]` and Kotlin's `@CheckReturnValue`, and follows Go's
 `errcheck` convention that a deliberate discard should be visible.
 
@@ -2774,7 +2773,7 @@ a file without `@Test` is one whole-program test selected by its path.
 
 `@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
 `MustUse` is reserved and cannot be declared as an annotation; `interface` is
-the keyword of the interface declaration (§4.8.2), so `@interface` is the only
+the keyword of the interface declaration (§4.7.2), so `@interface` is the only
 spelling that introduces an annotation.
 
 ---
@@ -3258,7 +3257,7 @@ operating on the truncated path. These three read or write a whole file; use
 
 ### 12.8 FFI pointers
 
-Opaque `ptr`/`cstring` handles (PHASE 6.6, see §4.6). They own host storage and
+Opaque `ptr`/`cstring` handles (PHASE 6.6, see §4.5). They own host storage and
 are never a machine address the program can dereference.
 
 | Function | Description |
@@ -3358,7 +3357,7 @@ behaves identically on the VM, under `oskel build` and on WebAssembly.
 
 ### 12.8.2 `std.thread` — OS threads, mutexes and channels
 
-`std.thread` is the **real-thread** layer. Unlike `async fn` (§4.10), whose
+`std.thread` is the **real-thread** layer. Unlike `async fn` (§4.9), whose
 tasks are cooperative and run on one interpreter thread, a `thread.Thread` is
 an OS thread and two workers can execute at the same time. They share the
 program's heap and global table, like Java threads share the JVM heap; there is
@@ -3859,7 +3858,7 @@ the development VM, under `oskel build` and on WebAssembly.
 
 `std.io` adds **in-memory text streams**: a `StringReader` that walks a string
 by code point and a `StringWriter` that accumulates text. They are ordinary
-classes (§4.8), so an instance is a value with fields and methods and can be
+classes (§4.7), so an instance is a value with fields and methods and can be
 passed to a function like any other value.
 
 The module is split into focused files. The two classes are **class modules**
@@ -5702,13 +5701,13 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 
 - Dynamic typing. The `oskel` executable compiles source to bytecode and runs it on the register-based VM; the AST is never executed. The compiler and the VM implement the whole language surface this reference documents (PHASE 6 and its 6.5/6.6/6.7 additions).
 - The JIT covers only a narrow integer subset, and only in the development engine. `oskel` (a script run, `-e` and the REPL) compiles a *leaf* function whose body only manipulates `nil`/`bool`/`int` to native x86-64 the first time it is called (PHASE 8, slices 1-4: constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing). Everything else keeps running on the interpreter, so results never change, and `oskel build` and the generated binary never contain the JIT. `oskel --no-jit` disables it.
-- Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.8.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.8.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). All are named map shapes checked at compile time.
+- Classes are supported (see §4.7): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.7.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.7.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.6). All are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
 - No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
-- Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
-- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
+- Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.6) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
+- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.5: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.5), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
 - `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c and 15.3):
   real OS threads share the heap and global table, and `threadStart`/
   `threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield`

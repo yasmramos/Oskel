@@ -13,11 +13,15 @@ Four ways the numbering has gone wrong, each of which shipped at least once:
     the entry scrolls nowhere (`4.10 ... (partial)`).
 
 A reference to another document (`BACKLOG §6`, `DEVELOPMENT.md` §8) is skipped:
-it is checked against that file, not this one.
+it is checked against that file, not this one. A reference to *this* document
+written elsewhere ("`docs/language.md` §4.6") is checked, because renumbering
+here would otherwise leave it pointing at whatever now carries that number.
 
 Usage: python3 tests/docs_sections.py <repository root>
 """
 
+import glob
+import os
 import re
 import sys
 
@@ -89,11 +93,30 @@ def main():
         if anchor != expected:
             problems.append(f"line {index + 1}: the anchor #{anchor} does not match §{number} (#{expected})")
 
+    elsewhere = 0
+    for path in sorted(glob.glob(f"{root}/**/*.md", recursive=True)):
+        if os.path.abspath(path) == os.path.abspath(f"{root}/docs/language.md"):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            for index, line in enumerate(handle.read().split("\n"), 1):
+                for match in REF.finditer(line):
+                    prefix = line[:match.start()]
+                    # The nearest document name decides who owns the number: a
+                    # line may name this file and BACKLOG.md, and `BACKLOG §6.22`
+                    # is not a section of this one.
+                    if prefix.rfind("language.md") <= max(prefix.rfind("BACKLOG"), prefix.rfind("DEVELOPMENT.md")):
+                        continue
+                    elsewhere += 1
+                    if match.group(1) not in headings:
+                        where = os.path.relpath(path, root)
+                        problems.append(f"{where}:{index}: §{match.group(1)} is not a heading in docs/language.md")
+
     if problems:
         print("\n".join(problems))
-        print(f"docs_sections: {len(problems)} problem(s) in docs/language.md")
+        print(f"docs_sections: {len(problems)} problem(s)")
         return 1
-    print(f"docs_sections: {len(headings)} headings, {references} references, {anchors} TOC anchors, all consistent")
+    print(f"docs_sections: {len(headings)} headings, {references} references, {anchors} TOC anchors, "
+          f"{elsewhere} references from other documents, all consistent")
     return 0
 
 
