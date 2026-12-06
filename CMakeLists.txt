@@ -892,6 +892,16 @@ if(BUILD_TESTING)
       "-DOSKELINT_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_builtin_shadow.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelint_cli.cmake")
 
+  # The tree is lint-clean: every `.oskl` under `std/`, `examples/` and the
+  # Oskel package manager, on every platform the suite runs on. The rule that
+  # accumulates is `var-never-reassigned`; `builtin-shadow` is advisory because
+  # the standard library names wrappers after the builtins they expose.
+  add_test(NAME oskelint.clean_tree
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELINT_EXE=$<TARGET_FILE:oskelint>"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_oskelint_clean.cmake")
+
   # End-to-end: run the `bindgen` binary on a header, then feed the generated
   # module back to `oskel -c`, so the tool and the compiler cannot drift apart.
   add_test(NAME bindgen.end_to_end
