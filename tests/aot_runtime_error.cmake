@@ -101,6 +101,26 @@ endif()
 # The VM prefixes each site with the source path; the binary omits it, so strip
 # it before comparing. The caller still passes the expected names so a missing
 # marker is reported clearly.
+function(oskel_snippet_block text out)
+  # The message before the snippet can wrap on a narrow console, so start at the
+  # guide line -- a line of spaces ending in `|` -- rather than after the first
+  # newline. Without the anchor a wrapped VM message would leak into the block.
+  string(REGEX MATCH "\n[ ]+\\|\n" guide "${text}")
+  if(guide STREQUAL "")
+    set(${out} "" PARENT_SCOPE)
+    return()
+  endif()
+  string(FIND "${text}" "${guide}" start)
+  math(EXPR start "${start} + 1")
+  string(SUBSTRING "${text}" ${start} -1 block)
+  string(FIND "${block}" "stack trace:" stop)
+  if(NOT stop EQUAL -1)
+    string(SUBSTRING "${block}" 0 ${stop} block)
+  endif()
+  string(STRIP "${block}" block)
+  set(${out} "${block}" PARENT_SCOPE)
+endfunction()
+
 function(oskel_trace_block text out)
   string(FIND "${text}" "stack trace:\n" pos)
   if(pos EQUAL -1)
@@ -134,6 +154,21 @@ if(DEFINED OSKEL_EXPECTED_TRACE)
       "the generated binary stack trace disagrees with the VM\n"
       "--- vm ---\n${vm_trace}\n--- binary ---\n${run_trace}")
   endif()
+endif()
+
+# PHASE 7g.3 increment 4: the binary quotes the failing line and points at the
+# column, exactly like the VM. The first line (the position) differs by the
+# `oskel: ` prefix, so compare everything after it up to `stack trace:`.
+oskel_snippet_block("${run_stderr}" run_snippet)
+oskel_snippet_block("${vm_stderr}" vm_snippet)
+if(run_snippet STREQUAL "")
+  message(FATAL_ERROR
+    "the generated binary printed no source snippet:\n--- stderr ---\n${run_stderr}")
+endif()
+if(NOT run_snippet STREQUAL vm_snippet)
+  message(FATAL_ERROR
+    "the generated binary source snippet disagrees with the VM\n"
+    "--- vm ---\n${vm_snippet}\n--- binary ---\n${run_snippet}")
 endif()
 
 # `--no-source-positions` is the escape hatch that reproduces the frozen
@@ -172,6 +207,10 @@ if(DEFINED OSKEL_CHECK_NO_POSITIONS)
   if(frozen_stderr MATCHES "stack trace:")
     message(FATAL_ERROR
       "--no-source-positions still prints a stack trace:\n${frozen_stderr}")
+  endif()
+  if(frozen_stderr MATCHES "\n[ ]+\\|\n")
+    message(FATAL_ERROR
+      "--no-source-positions still prints a source snippet:\n${frozen_stderr}")
   endif()
   if(NOT frozen_stderr MATCHES "oskel: ")
     message(FATAL_ERROR

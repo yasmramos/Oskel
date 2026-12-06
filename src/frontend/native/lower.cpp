@@ -4322,6 +4322,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.archName = archName(target.arch);
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
+  extras.sourceText = debug.text.empty() ? nullptr : debug.text.c_str();
+  extras.sourceLength = debug.text.size();
   extras.sourceLineSlot = sourceLineSlot;
   extras.sourceColSlot = sourceColSlot;
   extras.traceTopSlot = traceTopSlot;

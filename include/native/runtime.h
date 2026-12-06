@@ -806,6 +806,11 @@ struct AotRuntimeExtras {
   // the sink exactly as it was -- `oskel: <message>` with no position -- so a
   // caller that wants no diagnostics gets the byte-identical image.
   const char* sourcePath = nullptr;
+  // The source text the sink quotes under the position. Null (or zero length)
+  // keeps the image without a snippet, which is what a caller that only wants
+  // the position gets; `--no-source-positions` leaves both fields null.
+  const char* sourceText = nullptr;
+  std::size_t sourceLength = 0;
   // The hidden globals the lowering publishes the current source position into,
   // or -1 when no position tracking is emitted.
   int sourceLineSlot = -1;

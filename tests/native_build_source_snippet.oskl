@@ -1,0 +1,8 @@
+// expect-exit: 70
+// The caret counts UTF-8 code points, not bytes: the `é` before `chr` must not
+// shift it. `tests/aot_runtime_error.cmake` compares the whole snippet with the
+// VM's, so a byte-column caret would fail here.
+fn fail(): int {
+  print("é"); return chr(0xD800);
+}
+print(fail());

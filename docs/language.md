@@ -5618,14 +5618,15 @@ oskel build app.oskl -o app                # std.ui: hosted + bundled SDL3/Skia
 oskel build app.oskl --mode hosted --link-lib SDL3 -o app   # custom SDL3
 ```
 
-`--no-source-positions` drops the source position from a runtime error: the
-binary then reports `oskel: <message>` instead of
-`oskel: FILE:LINE: <message>`. The position costs one hidden global store per
-line change and the path bytes, so this is the switch that reproduces the
-freestanding image byte for byte when the freestanding emitter must stay frozen.
-It is the only reason the image is not identical by default: without it, the
-emitted code carries the position, which is what makes a compiled program
-debuggable.
+`--no-source-positions` drops the source position, the snippet and the call
+chain from a runtime error: the binary then reports `oskel: <message>` instead
+of `oskel: FILE:LINE:COL: <message>` followed by the quoted line and the
+`stack trace:`. The position costs hidden global stores per position change,
+the path and source-text bytes, and the shadow-stack records, so this is the
+switch that reproduces the freestanding image byte for byte when the
+freestanding emitter must stay frozen. It is the only reason the image is not
+identical by default: without it, the emitted code carries the position,
+snippet and trace, which is what makes a compiled program debuggable.
 
 `--link-lib <name>` adds a library to the hosted link as `-l<name>`, which is
 how an `extern "C"` symbol that lives in a third-party library resolves. It is
@@ -6085,10 +6086,13 @@ source text itself is not stored; the name is, which is what the diagnostics
 print.
 
 The per-proto source path matters to the AOT backend: a generated binary embeds
-it, and a runtime error prints `oskel: FILE:LINE: <message>`. Storing it in the
-image is what makes `oskel build app.oskl` and `oskel build app.oskc` emit the
-same bytes -- without it the image build would name the `.oskc`, and the parity
-test would catch the difference.
+it, and a runtime error prints `oskel: FILE:LINE:COL: <message>`, quotes the
+failing line and prints the call chain. Storing the path in the image is what
+makes `oskel build app.oskl` and `oskel build app.oskc` emit the same bytes --
+without it the image build would name the `.oskc`, and the parity test would
+catch the difference. The image does not store the source text; `oskel build`
+reads the `.oskl` the path names so the snippet can quote it, and a missing file
+loses only the snippet.
 
 A constant is tagged by kind — `nil`, `bool`, `int`, `float`, `double`, `str` —
 and the writer refuses a value `LOADK` could not rebuild (an array, a map), so a

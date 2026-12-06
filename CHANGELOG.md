@@ -112,12 +112,18 @@ may change between minor versions.
   without bound. Every lowered function pushes on entry and pops in its
   epilogue; `pcall` rewinds the depth and ring cursor when it catches an error,
   so frames the error abandoned do not leak into a later report.
+  The source snippet completes the VM's report: the sink quotes the failing
+  line with a `|` gutter and a caret at the VM's display column. The source
+  text is embedded once when positions are enabled; an `.oskc` image names its
+  original `.oskl`, which `oskel build` reads, and a missing file loses only the
+  snippet. The caret counts UTF-8 code points, not bytes.
   `--no-source-positions` still emits none of this and reproduces the frozen
   image byte for byte. `tests/aot_runtime_error.cmake` now compares the full
-  `LINE:COL` and the whole trace against the VM's stderr;
+  `LINE:COL`, the whole trace and the whole snippet against the VM's stderr;
   `tests/native_build_stack_trace.oskl` pins a three-frame trace after a caught
-  error, and `tests/native_build_stack_trace_deep.oskl` pins the elided form.
-  The source snippet remains the only missing diagnostic.
+  error, `tests/native_build_stack_trace_deep.oskl` pins the elided form, and
+  `tests/native_build_source_snippet.oskl` puts a two-byte character before the
+  failing token to pin the caret's display column.
 
 - **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
   `export fn` marks a function a C caller reaches, and

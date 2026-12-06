@@ -568,6 +568,25 @@ void emitWriteUnsignedDecimal(CodeGen& cg, CodeGen::Label writeLabel, X64Reg reg
   emitWriteToFd(cg, writeLabel, 2);
 }
 
+// Emits `count` spaces to stderr. `count` is decremented to zero and may be any
+// callee-saved register the write helper does not touch. A fatal error writes
+// at most one line's gutter and caret, so one syscall per space is fine and
+// keeps the emitter small.
+void emitWriteSpaces(CodeGen& cg, CodeGen::Label writeLabel, X64Reg count, const DataBlob& space) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.testReg(count);
+  cg.jcc(Jcc::Eq, done);
+  cg.bind(loop);
+  cg.leaRipLabel(Rdi, space.label);
+  cg.movImm(Rsi, 1);
+  emitWriteToFd(cg, writeLabel, 2);
+  cg.subRegImm32(count, 1);
+  cg.jcc(Jcc::Ne, loop);
+  cg.bind(done);
+}
+
 // Emits `call fail(message)`: loads the message address and length, then calls
 // the shared fail helper. Never returns.
 void emitFailCall(CodeGen& cg, CodeGen::Label fail, const DataBlob& message) {
@@ -12145,6 +12164,14 @@ struct DebugSink {
   DataBlob path;       // the source path as the command line spelled it
   DataBlob separator;  // `:` between the parts of the position
   DataBlob tail;       // `: ` after the column
+  // The source snippet: the whole source, plus the punctuation around the
+  // quoted line. `source` is empty when the image carries no snippet.
+  DataBlob source;
+  DataBlob snippetBar;       // `|\n` after the leading gutter
+  DataBlob snippetCodeGap;   // ` | ` between the line number and the text
+  DataBlob snippetCaretGap;  // `| ` before the caret's padding
+  DataBlob snippetCaret;     // `^\n`
+  DataBlob space;            // one byte, repeated for the gutter and caret
   // The shadow call stack. `traceTopSlot` is -1 when the image has no trace;
   // otherwise the sink prints `stack trace:` after the message. The first ten
   // records are the outermost frames and the next ten form a ring holding the
@@ -12303,6 +12330,173 @@ void emitStackTrace(CodeGen& cg, CodeGen::Label write, const DebugSink& debug) {
   cg.bind(done);
 }
 
+// Emits the VM's source snippet: a guide line, the failing line, and the
+// caret. The line text is the raw bytes between line breaks; the caret counts
+// UTF-8 code points, exactly like `printSnippet`, so a multi-byte character
+// before the column does not shift it. rbx/r12/r13/r14/r15 are callee-saved and
+// the write helpers preserve them; this runs only on the fatal path, so they
+// need no save/restore. The decimal formatter builds digits below rbp, so the
+// frame reserves 64 bytes before the first call.
+void emitSourceSnippet(CodeGen& cg, CodeGen::Label write, const DebugSink& debug,
+                       const DataBlob& newline) {
+  constexpr std::int32_t kScratchBytes = 64;
+  // Above the 32-byte shadow space a Windows call needs at [rsp, rsp+31], and
+  // above the digits the decimal formatter writes down from [rbp-16].
+  constexpr std::int32_t kGutterSlot = -48;
+
+  CodeGen::Label scanLine = cg.newLabel();
+  CodeGen::Label breakFound = cg.newLabel();
+  CodeGen::Label afterCrSkip = cg.newLabel();
+  CodeGen::Label sourceEnd = cg.newLabel();
+  CodeGen::Label lineFound = cg.newLabel();
+  CodeGen::Label endScan = cg.newLabel();
+  CodeGen::Label endFound = cg.newLabel();
+  CodeGen::Label positiveLine = cg.newLabel();
+  CodeGen::Label digitLoop = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label columnPositive = cg.newLabel();
+  CodeGen::Label limitReady = cg.newLabel();
+  CodeGen::Label limitClamped = cg.newLabel();
+  CodeGen::Label caretLoop = cg.newLabel();
+  CodeGen::Label continuation = cg.newLabel();
+  CodeGen::Label caretDone = cg.newLabel();
+
+  // r14 = source start/current, r11 = source end, r13 = target line.
+  cg.leaRipLabel(R14, debug.source.label);
+  cg.leaMem(R11, R14, static_cast<std::int64_t>(debug.source.text.size()));
+  cg.movFromMem(R13, kAotGlobalBase, 16LL * debug.lineSlot + 8);
+
+  cg.movImm(Rbx, 1);  // current line
+  cg.bind(scanLine);
+  cg.cmpReg(Rbx, R13);
+  cg.jcc(Jcc::Ge, lineFound);
+  cg.cmpReg(R14, R11);
+  cg.jcc(Jcc::Ge, sourceEnd);
+  cg.movzxFromMem(Rax, R14, 0);
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Eq, breakFound);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Eq, breakFound);
+  cg.addImm32(R14, 1);
+  cg.jmp(scanLine);
+
+  cg.bind(breakFound);
+  cg.addImm32(R14, 1);  // skip the break
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Ne, afterCrSkip);
+  cg.cmpReg(R14, R11);
+  cg.jcc(Jcc::Ge, afterCrSkip);
+  cg.movzxFromMem(Rax, R14, 0);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Ne, afterCrSkip);
+  cg.addImm32(R14, 1);
+  cg.bind(afterCrSkip);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(scanLine);
+
+  cg.bind(sourceEnd);
+  cg.movReg(R14, R11);  // no more lines: quote an empty line at EOF
+  cg.bind(lineFound);
+
+  // r12 = length of the line text; r14 = its first byte.
+  cg.movReg(R12, R14);
+  cg.bind(endScan);
+  cg.cmpReg(R12, R11);
+  cg.jcc(Jcc::Ge, endFound);
+  cg.movzxFromMem(Rax, R12, 0);
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Eq, endFound);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Eq, endFound);
+  cg.addImm32(R12, 1);
+  cg.jmp(endScan);
+  cg.bind(endFound);
+  cg.subReg(R12, R14);
+
+  // Gutter width = digits(max(line, 1)); the guide line is one wider.
+  cg.movReg(Rax, R13);
+  cg.cmpImm32(Rax, 1);
+  cg.jcc(Jcc::Ge, positiveLine);
+  cg.movImm(Rax, 1);
+  cg.bind(positiveLine);
+  cg.movImm(Rbx, 1);
+  cg.bind(digitLoop);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.movImm(Rcx, 10);
+  cg.divUnsigned(Rcx);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(digitLoop);
+  cg.bind(digitsDone);
+  cg.addImm32(Rbx, 1);
+  cg.movToMem(Rbp, kGutterSlot, Rbx);
+
+  cg.subRegImm32(Rsp, kScratchBytes);
+
+  // `  |`
+  emitWriteSpaces(cg, write, Rbx, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetBar.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetBar.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // `LINE | text`
+  emitWriteUnsignedDecimal(cg, write, R13);
+  cg.leaRipLabel(Rdi, debug.snippetCodeGap.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCodeGap.text.size()));
+  emitWriteToFd(cg, write, 2);
+  cg.movReg(Rdi, R14);
+  cg.movReg(Rsi, R12);
+  emitWriteToFd(cg, write, 2);
+  cg.leaRipLabel(Rdi, newline.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(newline.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // Caret column: count UTF-8 code points before `col - 1` bytes, clamped to
+  // the line. Continuation bytes (10xxxxxx) do not start a column.
+  cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug.colSlot + 8);
+  cg.cmpImm32(Rax, 1);
+  cg.jcc(Jcc::Ge, columnPositive);
+  cg.xorReg(Rax, Rax);
+  cg.jmp(limitReady);
+  cg.bind(columnPositive);
+  cg.subRegImm32(Rax, 1);
+  cg.bind(limitReady);
+  cg.cmpReg(Rax, R12);
+  cg.jcc(Jcc::Le, limitClamped);
+  cg.movReg(Rax, R12);
+  cg.bind(limitClamped);
+  cg.movReg(R11, Rax);  // byte limit
+  cg.xorReg(Rbx, Rbx);  // index
+  cg.xorReg(R13, R13);  // caret column
+  cg.bind(caretLoop);
+  cg.cmpReg(Rbx, R11);
+  cg.jcc(Jcc::Ge, caretDone);
+  cg.leaMem(Rax, R14, 0);
+  cg.addReg(Rax, Rbx);
+  cg.movzxFromMem(Rax, Rax, 0);
+  cg.andImm32(Rax, 0xC0);
+  cg.cmpImm32(Rax, 0x80);
+  cg.jcc(Jcc::Eq, continuation);
+  cg.addImm32(R13, 1);
+  cg.bind(continuation);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(caretLoop);
+  cg.bind(caretDone);
+
+  // `  |     ^`
+  cg.movFromMem(Rbx, Rbp, kGutterSlot);
+  emitWriteSpaces(cg, write, Rbx, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetCaretGap.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCaretGap.text.size()));
+  emitWriteToFd(cg, write, 2);
+  emitWriteSpaces(cg, write, R13, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetCaret.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCaret.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  cg.addImm32(Rsp, kScratchBytes);
+}
+
 // `void oskel_fail_dynamic(char* text, long length)`: the one runtime-error
 // sink. It writes `oskel: ` + text + newline to stderr and exits 70 -- unless a
 // `pcall` is active, in which case it hands the text to the innermost one and
@@ -12385,6 +12579,9 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.leaRipLabel(Rdi, newline.label);
   cg.movImm(Rsi, static_cast<std::int64_t>(newline.text.size()));
   emitWriteToFd(cg, write, 2);
+  if (debug != nullptr && !debug->source.text.empty()) {
+    emitSourceSnippet(cg, write, *debug, newline);
+  }
   if (debug != nullptr && debug->traceTopSlot >= 0) emitStackTrace(cg, write, *debug);
   cg.movImm(Rdi, kRuntimeErrorExit);
   cg.callLabel(exit);
@@ -20467,6 +20664,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     data.push_back(std::move(blob));
     return data.back();
   };
+  // Arbitrary bytes, not a NUL-terminated string: the source snippet must keep
+  // embedded NULs and every byte exactly as the file spelled them.
+  auto addBytes = [&](std::string bytes) {
+    DataBlob blob{cg.newLabel(), std::move(bytes)};
+    data.push_back(std::move(blob));
+    return data.back();
+  };
   // The same, with the trailing NUL a C API needs: the pool packs blobs back to
   // back, so `addText` alone leaves no terminator for `GetModuleHandleA`.
   auto addCStringText = [&](const char* text) {
@@ -21856,6 +22060,14 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     debugSink.path = addText(extras.sourcePath);
     debugSink.separator = addText(":");
     debugSink.tail = addText(": ");
+    if (extras.sourceText != nullptr && extras.sourceLength > 0) {
+      debugSink.source = addBytes(std::string(extras.sourceText, extras.sourceLength));
+      debugSink.snippetBar = addText("|\n");
+      debugSink.snippetCodeGap = addText(" | ");
+      debugSink.snippetCaretGap = addText("| ");
+      debugSink.snippetCaret = addText("^\n");
+      debugSink.space = addText(" ");
+    }
     debugSink.traceTopSlot = extras.traceTopSlot;
     debugSink.traceRingSlot = extras.traceRingSlot;
     debugSink.traceFramesSlot = extras.traceFramesSlot;
