@@ -1040,9 +1040,15 @@ a section is a closed item.
     `outdated`, whose reference words every stray argument as
     "unexpected argument".
 
-16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
-    is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
-    config file. The `builtin-shadow` rule and the tool itself landed.
+16. **[P2]** `oskelint` has `builtin-shadow`, `unused-declaration` and
+    `var-never-reassigned`, and `--fix` rewrites a never-reassigned `var` as
+    `let`. What is left is a config file (enable or disable a rule per
+    project) and a `--fix` for the remaining rules where one can be made safe.
+    `@MustUse` stays a compiler warning, not a lint rule: `oskel` already
+    reports a discarded call, and a second copy could disagree with it. The
+    standard library and the examples declare about 300 `var` bindings that are
+    never reassigned; `oskelint --fix` converts them in a separate cleanup, not
+    as part of the rule's own change.
 
 ---
 

@@ -103,19 +103,20 @@ int main() {
   // Nesting: a declaration inside a block, an if, a loop, a switch, a lambda
   // body or a function body is still reached. A walker that forgot to descend
   // into one of these would report nothing here.
-  expectDiagnostics("inside a block", "{ var len = 1; }",
+  expectDiagnostics("inside a block", "{ let len = 1; print(len); }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside an if", "if (1) { var len = 1; }",
+  expectDiagnostics("inside an if", "if (1) { let len = 1; print(len); }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside a while", "while (0) { var len = 1; }",
+  expectDiagnostics("inside a while", "while (0) { let len = 1; print(len); }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside a for", "for (var i = 0; i < 1; i = i + 1) { var len = 1; }",
+  expectDiagnostics("inside a for",
+                    "for (var i = 0; i < 1; i = i + 1) { let len = 1; print(len); }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside a switch", "switch (1) { case 1: { var len = 1; } }",
+  expectDiagnostics("inside a switch", "switch (1) { case 1: { let len = 1; print(len); } }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside a function body", "fn f() { var len = 1; return len; }",
+  expectDiagnostics("inside a function body", "fn f() { let len = 1; return len; }",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
-  expectDiagnostics("inside a lambda body", "var f = () => { var len = 1; return len; };",
+  expectDiagnostics("inside a lambda body", "var f = () => { let len = 1; return len; };",
                     {"builtin-shadow: 'len' shadows the builtin 'len'"});
 
   // The re-export idiom is not a shadow: the builtin is being surfaced, not
@@ -132,6 +133,77 @@ int main() {
   // is silent.
   expectSilent("an ordinary name", "var total = 0;");
   expectSilent("an empty program", "");
+
+  // `unused-declaration` speaks about a local binding. A module global is the
+  // module's public surface and another module may read it; a name starting
+  // with `_` is the language's way of saying "intentionally unused".
+  expectDiagnostics("an unused local let", "fn f() { let x = 1; }",
+                    {"unused-declaration: 'x' is declared but never used"});
+  expectDiagnostics("an unused local const", "fn f() { const x = 1; }",
+                    {"unused-declaration: 'x' is declared but never used"});
+  expectSilent("a used local", "fn f() { let x = 1; print(x); }");
+  expectSilent("a local captured by a lambda",
+               "fn f() { let x = 1; let g = () => x; print(g()); }");
+  expectSilent("an underscore name", "fn f() { let _ignored = 1; }");
+  expectSilent("an unused module global", "let x = 1;");
+  expectSilent("an unused parameter", "fn f(x: int): void { }");
+  expectSilent("an unused for-in variable", "fn f() { for x in [1] { print(1); } }");
+  expectSilent("a for init variable", "fn f() { for (var i = 0; i < 1; i = i + 1) { print(1); } }");
+  expectDiagnostics("a local in a top-level block", "{ let x = 1; }",
+                    {"unused-declaration: 'x' is declared but never used"});
+  // A plain `=` writes without reading, so a write-only binding is unused. A
+  // compound operator and `++` read the old value, so they count as a use.
+  expectDiagnostics("a write-only local", "fn f() { var x = 1; x = 2; }",
+                    {"unused-declaration: 'x' is declared but never used"});
+  expectSilent("a compound assignment reads", "fn f() { var x = 1; x += 1; print(x); }");
+  expectSilent("an increment reads and writes", "fn f() { var x = 1; x++; print(x); }");
+
+  // `var-never-reassigned` fires only on a local `var` that is read and never
+  // written again: `let` says the same thing and the compiler can then reject
+  // a later assignment. A module `var` is left alone for the same reason the
+  // unused rule leaves a module global alone.
+  expectDiagnostics(
+      "a var never reassigned", "fn f() { var x = 1; print(x); }",
+      {"var-never-reassigned: 'x' is declared 'var' but never reassigned; use 'let'"});
+  expectSilent("a var reassigned", "fn f() { var x = 1; x = 2; print(x); }");
+  expectSilent("a var with no initializer then assigned", "fn f() { var x; x = 1; print(x); }");
+  expectSilent("a let never reassigned", "fn f() { let x = 1; print(x); }");
+  expectSilent("a module var never reassigned", "var x = 1; print(x);");
+  expectSilent("a var assigned in a lambda",
+               "fn f() { var x = 1; let g = () => { x = x + 1; }; g(); print(x); }");
+
+  // The scopes are lexical: an inner declaration is a different binding, and
+  // the diagnostic names the one that is actually unused.
+  expectSilent("an inner declaration is not the outer one",
+               "fn f() { let x = 1; { let x = 2; print(x); } print(x); }");
+  expectDiagnostics("the inner binding is the unused one",
+                    "fn f() { let x = 1; { let x = 2; } print(x); }",
+                    {"unused-declaration: 'x' is declared but never used"});
+  expectDiagnostics("the outer binding is the unused one",
+                    "fn f() { let x = 1; { let x = 2; print(x); } }",
+                    {"unused-declaration: 'x' is declared but never used"});
+
+  // A read inside an `await` or a `spawn` operand is a use too; a walker that
+  // does not descend into those nodes would report the binding as unused.
+  expectSilent("a read inside await",
+               "async fn f(): int { let x = 1; return await g(x); }\n"
+               "async fn g(v: int): int { return v; }");
+  expectSilent("a read inside spawn",
+               "async fn f(): int { let x = 1; let t = spawn g(x); await t; return 0; }\n"
+               "async fn g(v: int): int { return v; }");
+
+  // Two rules at one declaration are both reported, in rule-name order, and
+  // the diagnostics stay in source order when a scope closes late.
+  expectDiagnostics("a shadowed builtin that is unused", "fn f() { var len = 1; }",
+                    {"builtin-shadow: 'len' shadows the builtin 'len'",
+                     "unused-declaration: 'len' is declared but never used"});
+  expectDiagnostics(
+      "a shadowed builtin that is never reassigned", "fn f() { var len = 1; print(len); }",
+      {"builtin-shadow: 'len' shadows the builtin 'len'",
+       "var-never-reassigned: 'len' is declared 'var' but never reassigned; use 'let'"});
+  expectDiagnostics("diagnostics stay in source order",
+                    "fn f() { let a = 1; print(a); let b = 2; }",
+                    {"unused-declaration: 'b' is declared but never used"});
 
   // A program the compiler rejects is not a lint question: the parse error is
   // reported through `parseError` and no diagnostics are produced, so the tool

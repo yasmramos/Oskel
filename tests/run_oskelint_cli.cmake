@@ -102,3 +102,123 @@ if(NOT typed_stdout STREQUAL "")
     "oskelint reported a file annotated with an imported class, which is legal\n"
     "--- stdout ---\n${typed_stdout}")
 endif()
+
+# `--list-rules` is the tool's contract with a caller that filters diagnostics:
+# every rule the walker can emit must be named, one per line.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --list-rules
+  RESULT_VARIABLE rules_exit
+  OUTPUT_VARIABLE rules_stdout
+  ERROR_VARIABLE rules_stderr
+)
+if(NOT rules_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --list-rules exited ${rules_exit}, expected 0")
+endif()
+string(REPLACE "\n" ";" rules_list "${rules_stdout}")
+list(REMOVE_ITEM rules_list "")
+set(expected_rules builtin-shadow unused-declaration var-never-reassigned)
+if(NOT rules_list STREQUAL expected_rules)
+  message(FATAL_ERROR
+    "oskelint --list-rules printed ${rules_list}, expected ${expected_rules}")
+endif()
+
+# The two new rules on a real file: an unused local and a `var` that is read
+# but never reassigned. `kept` is reassigned, so it must stay silent.
+set(rules_file "${CMAKE_CURRENT_BINARY_DIR}/oskelint_cli_rules.oskl")
+file(WRITE "${rules_file}"
+  "fn f(): void {\n"
+  "  var kept = 1;\n"
+  "  kept = 2;\n"
+  "  print(kept);\n"
+  "  var never = 3;\n"
+  "  print(never);\n"
+  "  let unused = 4;\n"
+  "}\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${rules_file}"
+  RESULT_VARIABLE rules_lint_exit
+  OUTPUT_VARIABLE rules_lint_stdout
+  ERROR_VARIABLE rules_lint_stderr
+)
+if(NOT rules_lint_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskelint exited ${rules_lint_exit} on the new-rule fixture, expected 0\n"
+    "--- stdout ---\n${rules_lint_stdout}\n--- stderr ---\n${rules_lint_stderr}")
+endif()
+string(REGEX MATCHALL "\\[var-never-reassigned\\]" var_found "${rules_lint_stdout}")
+list(LENGTH var_found var_count)
+if(NOT var_count EQUAL 1)
+  message(FATAL_ERROR
+    "oskelint reported ${var_count} var-never-reassigned diagnostic(s), expected 1\n"
+    "--- stdout ---\n${rules_lint_stdout}")
+endif()
+string(REGEX MATCHALL "\\[unused-declaration\\]" unused_found "${rules_lint_stdout}")
+list(LENGTH unused_found unused_count)
+if(NOT unused_count EQUAL 1)
+  message(FATAL_ERROR
+    "oskelint reported ${unused_count} unused-declaration diagnostic(s), expected 1\n"
+    "--- stdout ---\n${rules_lint_stdout}")
+endif()
+if(NOT rules_lint_stdout MATCHES "'never' is declared 'var' but never reassigned; use 'let' \\[var-never-reassigned\\]")
+  message(FATAL_ERROR
+    "oskelint did not print the expected var-never-reassigned message\n"
+    "--- stdout ---\n${rules_lint_stdout}")
+endif()
+
+# `--fix` rewrites only the `var` the rule named: `kept` keeps its keyword, the
+# unused declaration cannot be fixed safely and stays a diagnostic.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --fix "${rules_file}"
+  RESULT_VARIABLE fix_exit
+  OUTPUT_VARIABLE fix_stdout
+  ERROR_VARIABLE fix_stderr
+)
+if(NOT fix_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskelint --fix exited ${fix_exit}, expected 0\n"
+    "--- stdout ---\n${fix_stdout}\n--- stderr ---\n${fix_stderr}")
+endif()
+if(fix_stdout MATCHES "\\[var-never-reassigned\\]")
+  message(FATAL_ERROR
+    "oskelint --fix left the fixed diagnostic in its output\n"
+    "--- stdout ---\n${fix_stdout}")
+endif()
+if(NOT fix_stdout MATCHES "\\[unused-declaration\\]")
+  message(FATAL_ERROR
+    "oskelint --fix hid a diagnostic it cannot fix\n"
+    "--- stdout ---\n${fix_stdout}")
+endif()
+file(READ "${rules_file}" fixed_text)
+if(NOT fixed_text MATCHES "let never = 3;")
+  message(FATAL_ERROR
+    "oskelint --fix did not rewrite the never-reassigned var\n"
+    "--- file ---\n${fixed_text}")
+endif()
+if(NOT fixed_text MATCHES "var kept = 1;")
+  message(FATAL_ERROR
+    "oskelint --fix rewrote a var that is reassigned\n"
+    "--- file ---\n${fixed_text}")
+endif()
+if(fixed_text MATCHES "var never")
+  message(FATAL_ERROR
+    "oskelint --fix left the old keyword beside the declaration\n"
+    "--- file ---\n${fixed_text}")
+endif()
+
+# A second run is a no-op: the fix is idempotent.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --fix "${rules_file}"
+  RESULT_VARIABLE fix_again_exit
+  OUTPUT_VARIABLE fix_again_stdout
+  ERROR_VARIABLE fix_again_stderr
+)
+file(READ "${rules_file}" fixed_again_text)
+file(REMOVE "${rules_file}")
+if(NOT fix_again_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --fix exited ${fix_again_exit} on the second run, expected 0")
+endif()
+if(NOT fixed_again_text STREQUAL fixed_text)
+  message(FATAL_ERROR
+    "oskelint --fix is not idempotent\n"
+    "--- first ---\n${fixed_text}\n--- second ---\n${fixed_again_text}")
+endif()

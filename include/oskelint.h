@@ -13,13 +13,25 @@
 // code would make the language reject programs it accepts. A separate tool can
 // hold both facts without bending either rule.
 //
-// This first rule, `builtin-shadow`, reports a declaration whose name is a
-// builtin (`print`, `len`, ...). Shadowing is legal and the standard library
-// relies on it -- `std.sys` re-exports `time` with `let time = time;` -- so the
-// rule is advisory, never an error, and it never fires on the re-export idiom
-// (a declaration whose initializer reads the same name, which is how a builtin
-// is surfaced under its own name). It is the Oskel equivalent of pylint's
-// W0622 (`redefined-builtin`) and ruff's A001.
+// The rules are advisory, never errors, and a file with diagnostics still
+// exits 0:
+//
+//   * `builtin-shadow` reports a declaration whose name is a builtin
+//     (`print`, `len`, ...). Shadowing is legal and the standard library
+//     relies on it -- `std.sys` re-exports `time` with `let time = time;` -- so
+//     the rule never fires on the re-export idiom (a declaration whose
+//     initializer reads the same name, which is how a builtin is surfaced under
+//     its own name). It is the Oskel equivalent of pylint's W0622
+//     (`redefined-builtin`) and ruff's A001.
+//   * `unused-declaration` reports a local `let`/`var`/`const` that is never
+//     read. A name starting with `_` is intentionally unused and is skipped;
+//     module globals are not reported because another module may read them.
+//   * `var-never-reassigned` reports a local `var` that is read but never
+//     written after its declaration: `let` says the same thing and the compiler
+//     can then reject a later assignment.
+//
+// The compiler already warns when a `@MustUse` call is used as a statement
+// (`oskel` prints it), so the linter does not duplicate that rule.
 
 // The module probes the front end builds for `import` (`src/frontend/cli_internal.h`),
 // forward declared so this header stays free of the compiler's own headers.
