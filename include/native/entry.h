@@ -210,6 +210,18 @@ constexpr std::int64_t kAotArenaSize = 1 << 20;       // 1 MiB
 constexpr std::int64_t kAotArenaChunkSize = 1 << 20;  // 1 MiB
 constexpr std::int64_t kAotArenaFirstOffset = 16;
 
+// Where the line reader behind `input()` takes its bytes. A hosted image and a
+// freestanding Linux image read file descriptor 0; a freestanding Windows image
+// has no CRT descriptor and asks kernel32 for the standard input handle.
+enum class StdinSource { FileDescriptor, WindowsHandle };
+
+// Binds `read`: one line into `buf`, at most `len` bytes, without the newline,
+// and -1 at the end of the input. `readFd` is the prelude's `read`/`ReadFile`
+// thunk, so the helper is the same code on every target. The caller emits it
+// only when the program mentions `input()`, which keeps every other image byte
+// for byte.
+void emitLineReader(CodeGen& code, CodeGen::Label read, CodeGen::Label readFd, StdinSource source);
+
 // Appends `oskel_write`, `oskel_exit` and `_start` to `code`, binding the
 // handles. `programEntry` must be bound at the program's entry; `_start` calls
 // it with (argc, argv) and hands its return value to `oskel_exit`. Returns the

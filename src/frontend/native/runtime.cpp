@@ -13496,7 +13496,7 @@ void emitConstStringBuiltin(CodeGen& cg, CodeGen::Label label,
 // The line is read into a fixed 256-byte stack buffer -- the same size as the
 // kernel's keyboard ring buffer -- and copied into a fresh arena string, so the
 // result outlives the call. `read` consumes the newline and returns the byte
-// count, which may be zero for an empty line.
+// count, which may be zero for an empty line, or -1 at the end of the input.
 void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabel,
                       CodeGen::Label rawPrint, CodeGen::Label allocLabel,
                       CodeGen::Label fail, const DataBlob& msgArgc,
@@ -13505,6 +13505,7 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   constexpr std::int64_t kBufferOffset = -272;  // rbp-relative, below rbx/r12
   CodeGen::Label noPrompt = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label eof = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
@@ -13529,12 +13530,13 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   cg.callLabel(rawPrint);
 
   cg.bind(noPrompt);
-  // read(buf, 256): rdi = &buf, rsi = 256. The keyboard has no end of input, so
-  // the count is the line's byte length and may be zero for an empty line --
-  // which becomes an empty string, exactly like the hosted `input`.
+  // read(buf, 256): rdi = &buf, rsi = 256. A negative result is the end of the
+  // input, which answers nil; zero is an empty line and becomes "".
   cg.leaMem(Rdi, Rbp, kBufferOffset);
   cg.movImm(Rsi, kBufferBytes);
   cg.callLabel(readLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, eof);
 
   cg.movReg(R12, Rax);  // byte count
   cg.movReg(Rdi, Rax);
@@ -13552,6 +13554,11 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   cg.repMovsb();
   cg.movReg(Rdx, Rbx);
   cg.movImm(Rax, kTagStr);
+  cg.jmp(done);
+
+  cg.bind(eof);
+  cg.movImm(Rax, kTagNil);
+  cg.xorReg(Rdx, Rdx);
   cg.jmp(done);
 
   cg.bind(oom);

@@ -289,6 +289,9 @@ may change between minor versions.
 
 ### Fixed
 
+- `input()` works in hosted and freestanding images now: every AOT prelude
+  binds a line reader over standard input, and end of input answers `nil` like
+  the VM and WebAssembly.
 - **`PlatformFreestanding::alloc` rejects an invalid alignment.** A zero or
   non-power-of-two alignment rounded to a wrong address instead of failing.
   `Platform::open` also takes the creation mode (default `0644`) instead of

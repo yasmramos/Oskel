@@ -3427,12 +3427,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       {"clock", rt.clockBuiltin},
   };
 
-  // `input` reads the keyboard, so only the bare-metal prelude -- the one that
-  // binds `entry.read` -- seeds it. The other targets reject it by name below,
-  // like the file builtins. This mirrors `emitAotRuntime`'s `hasInput`.
-  const bool hasInput = target.os == Os::Freestanding;
-  if (hasInput) builtins.emplace("input", rt.inputBuiltin);
-
   // The file builtins and `args()` (BACKLOG §6 item 25) need something from the
   // prelude, so they are seeded only where it exists:
   //
@@ -3508,6 +3502,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     return read && !assigned;
   };
 
+  // `input()` is a prelude handle (`entry.read`): bare metal binds the
+  // keyboard, every other target a line reader over standard input. It is
+  // seeded and emitted only when the program mentions it, so an image that
+  // does not call it stays byte for byte.
+  const bool hasInput = unassignedRead("input");
+  if (hasInput) builtins.emplace("input", rt.inputBuiltin);
+
   // `cErrno()`/`cSetErrno()` (std.clib) reach the C library's per-thread error
   // slot. The accessor that returns the slot's address is a C library detail --
   // `__errno_location` on glibc and musl, `__error` on macOS, `_errno` on the
@@ -3580,14 +3581,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         "lowering: args() needs a process argument vector, which this target "
         "does not provide (the freestanding Windows image has no command line "
         "and bare metal has none)");
-  }
-  // `input()` reads the keyboard through `entry.read`, which only the bare-metal
-  // prelude binds.
-  if (!hasInput && unassignedRead("input")) {
-    throw LoweringError(
-        "lowering: input() needs a keyboard, which only the bare-metal target "
-        "(x86_64-freestanding-sysv) provides; a hosted image reads standard "
-        "input instead");
   }
   // The file and directory builtins need the prelude's file-system handles,
   // which a bare-metal image has no file system for.
@@ -4305,6 +4298,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     emitBareMetalRuntime(cg, entry);
   } else {
     startOffset = emitFreestandingRuntime(cg, entry, mainEntry);
+  }
+  // The line reader `input()` calls is the same code everywhere; only where it
+  // takes its bytes differs. Bare metal already bound `read` to the keyboard.
+  if (hasInput && target.os != Os::Freestanding) {
+    emitLineReader(cg, entry.read, entry.readFd,
+                   target.os == Os::Windows && mode == LinkMode::Freestanding
+                       ? StdinSource::WindowsHandle
+                       : StdinSource::FileDescriptor);
   }
   AotRuntimeExtras extras;
   // The loader bodies are emitted only when the program reads one of the two
