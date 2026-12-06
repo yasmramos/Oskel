@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **`examples/baremetal-hello`, a real multiboot kernel project.** A complete
+  `oskelp` project for `x86_64-freestanding-sysv` that boots with no operating
+  system underneath. Its Oskel code reads the multiboot memory map, the CPU
+  vendor through `cpuid`, the time-stamp counter through `rdtsc` and the CMOS
+  real-time clock through port I/O written as `asm fn`; it waits for the PIT
+  interrupt to advance `clock()` and prints a boot report over COM1. The
+  project has a QEMU launcher, a pure formatting test that runs on the VM, and
+  the `oskelp.example_baremetal` CTest builds the image and boots it when
+  `qemu-system-x86_64` is available.
+
 - **Explicit memory widths in `asm fn`.** A memory operand may now carry
   `byte`, `word`, `dword` or `qword` before the bracket, so
   `mov byte [mem], 0x12` states the store size that the immediate alone
