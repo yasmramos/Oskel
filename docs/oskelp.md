@@ -706,10 +706,14 @@ Two details are visible in the source and worth knowing:
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
 directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
-The manifest surface matches the reference as well: the warnings, `authors`,
-the identifier and version validation, the default entry and the dependency
-load errors print the same lines and exit codes (`docs/BACKLOG.md` §20 #48 is
-closed).
+The command line matches beyond the option sets: a valued option with no value,
+a positional argument a command does not take and a second name or filter are
+reported the way the reference reports them, `--` is an unknown option to the
+hand-written commands, an unexpected argument to the project ones and forwarded
+by `run`, and `-h`/`--help` prints the help and stops. The manifest surface
+matches as well: the warnings, `authors`, the identifier and version validation,
+the default entry and the dependency load errors print the same lines and exit
+codes (`docs/BACKLOG.md` §20 #48).
 
 ## Environment variables
 

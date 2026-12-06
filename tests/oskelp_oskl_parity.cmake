@@ -136,6 +136,35 @@ function(replay root out)
   step("metadata native" "${root}/app" ${command} metadata --native)
   step("tree unknown option" "${root}/app" ${command} tree --bogus)
   step("clean unknown option" "${root}/app" ${command} clean --bogus)
+  # Beyond the unknown options: a valued option with no value, a positional
+  # argument a command does not take, a second name or filter, the `--`
+  # separator (an unknown option to the hand-written commands, an unexpected
+  # argument to the project ones and forwarded by `run`), and the commands
+  # whose reference words a stray option differently.
+  step("new no directory" "${root}" ${command} new)
+  step("new two directories" "${root}" ${command} new one two)
+  step("new separator" "${root}" ${command} new -- x)
+  step("build positional" "${root}/app" ${command} build extra)
+  step("build separator" "${root}/app" ${command} build -- x)
+  step("build missing value" "${root}/app" ${command} build --target)
+  step("run separator" "${root}/app" ${command} run -- --help)
+  step("run short option" "${root}/app" ${command} run -x)
+  step("test two filters" "${root}/app" ${command} test one two)
+  step("bench two filters" "${root}/app" ${command} bench one two)
+  step("yank no name" "${root}" ${command} yank)
+  step("yank no version" "${root}" ${command} yank util)
+  step("yank two names" "${root}" ${command} yank util other --version 0.1.0)
+  step("update two names" "${root}/app" ${command} update one two)
+  step("publish positional" "${root}/app" ${command} publish extra)
+  step("outdated short option" "${root}/app" ${command} outdated -x)
+  step("clean positional" "${root}/app" ${command} clean extra)
+  step("unknown command" "${root}" ${command} nope)
+  # `-h`/`--help` is the whole command: it prints the help and stops.
+  foreach(help_command new init add remove publish yank update outdated
+                       build run check test bench metadata tree clean)
+    step("help ${help_command}" "${root}/app" ${command} ${help_command} --help)
+  endforeach()
+
   # The entry guards and the path validations, all of which leave the manifest
   # untouched.
   step("add no name" "${root}/app" ${command} add)

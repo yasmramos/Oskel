@@ -1341,4 +1341,12 @@ git history. Item numbers are stable and never reused.
   manifest reports `cannot read '<file>'`. A dependency whose `src/<name>/` is
   missing reports `cannot read '<dir>': No such file or directory` and exit 1
   (a path that exists but is not a directory keeps the package-shaped message
-  and exit 1). `oskelp.oskl_parity` replays one fixture per message.
+  and exit 1). The rest of the command line matches too: a valued option with
+  no value is `oskelp: option '--target' needs an argument`, a positional
+  argument a command does not take is an unexpected argument, a second name or
+  filter is rejected, `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`, and `-h`
+  prints the help and stops (the reference's project commands printed it and
+  then ran the command, which they no longer do). `--name=value` is accepted
+  here and rejected by the reference, which spells only `--name value`: a
+  deliberate superset. `oskelp.oskl_parity` replays one fixture per message.

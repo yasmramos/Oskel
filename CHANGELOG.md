@@ -273,8 +273,16 @@ may change between minor versions.
   "unexpected argument" wording). The accepted sets match the C++ parser,
   including the shared `--locked`, `--target`, `--mode` and `-p/--package` for
   the project commands, so an option that belongs to another command is
-  rejected too. `tools/oskelp/tests/arguments.oskl` covers the parser and
-  `oskelp.oskl_parity` replays one rejection per command.
+  rejected too. The shapes around the options match as well: a valued option
+  with no value is `oskelp: option '--target' needs an argument`, a positional
+  argument a command does not take is an unexpected argument, a second name or
+  filter is rejected (`a single dependency name is expected`, `a single filter
+  is expected`), and `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`. `-h`/`--help`
+  prints the help and stops in both binaries; the reference's project commands
+  printed it and then ran the command. `tools/oskelp/tests/arguments.oskl`
+  covers the parser and `oskelp.oskl_parity` replays one rejection per command,
+  the shapes above and the help of every command.
 
 - **`oskelp` matches the reference on the manifest surface.** The Oskel
   implementation dropped the reference's manifest warnings, so a typo in

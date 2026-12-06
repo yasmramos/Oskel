@@ -1,10 +1,21 @@
 // Command-line parsing: `--name value`, `--name=value`, `-n value`, flags,
 // positionals, and `--` for the arguments `oskelp run` forwards.
 //
-// `valued` and `flags` are the options the command accepts; `-h`/`--help` is
-// accepted everywhere. An option outside those sets is rejected with its
-// spelling, so a typo fails instead of being silently ignored. `ok` is false
-// and `error` carries the offending argument.
+// `accepted` is one command's option set, spelled the way the reference's
+// hand-written loops spell it: an option outside it is an error rather than a
+// silently ignored flag, which is what `oskelp new x --bogus` must report.
+// `valued` names the accepted options that take an argument.
+//
+// `separator` is the `--` policy, which the reference splits three ways: `run`
+// forwards what follows (`"rest"`), the hand-written commands report `--`
+// itself as an unknown option (`"unknown"`) and the project commands report it
+// as an unexpected argument (`"unexpected"`).
+//
+// The answer is `{ok, kind, argument, error, flags, values, positionals, rest}`.
+// When `ok` is false, `kind` is `"unknown"`, `"value"` or `"unexpected"`,
+// `argument` is the offending spelling and `error` is the whole line; a caller
+// whose reference words one of those differently reads `kind` and `argument`
+// instead of `error`. The caller prints and exits 64.
 
 fn drop(text: string, count: int): string {
   var out = "";
@@ -16,15 +27,38 @@ fn drop(text: string, count: int): string {
   return out;
 }
 
-fn _failed(argument: string): map {
-  return {ok: false, error: argument, flags: {}, values: {}, positionals: [], rest: []};
+fn _unknown(command: string, argument: string): map {
+  return {
+    ok: false,
+    kind: "unknown",
+    argument: argument,
+    error: "oskelp ${command}: unknown option '${argument}'"
+  };
 }
 
-// `{ok, error, flags, values, positionals, rest}`. `valued` names the options
-// that take the next argument; `flags` names the boolean ones; `--` starts
-// `rest`.
-fn parse(arguments: array, valued: array, flags: array): map {
-  var parsedFlags = {};
+fn _needsValue(argument: string): map {
+  return {
+    ok: false,
+    kind: "value",
+    argument: argument,
+    error: "oskelp: option '${argument}' needs an argument"
+  };
+}
+
+fn _separator(command: string, separator: string): map {
+  if (separator == "unknown") {
+    return _unknown(command, "--");
+  }
+  return {
+    ok: false,
+    kind: "unexpected",
+    argument: "--",
+    error: "oskelp ${command}: unexpected argument '--'"
+  };
+}
+
+fn parse(arguments: array, command: string, valued: array, accepted: array, separator: string): map {
+  var flags = {};
   var values = {};
   var positionals = [];
   var rest = [];
@@ -32,6 +66,9 @@ fn parse(arguments: array, valued: array, flags: array): map {
   while (index < len(arguments)) {
     let argument = arguments[index];
     if (argument == "--") {
+      if (separator != "rest") {
+        return _separator(command, separator);
+      }
       index = index + 1;
       while (index < len(arguments)) {
         rest.push(arguments[index]);
@@ -42,36 +79,46 @@ fn parse(arguments: array, valued: array, flags: array): map {
     if (len(argument) > 2 && argument.startsWith("--")) {
       let body = drop(argument, 2);
       let equals = body.indexOf("=");
-      if (equals >= 0) {
-        let name = body[0:equals];
-        if (!valued.contains(name)) {
-          return _failed(argument);
-        }
-        values[name] = drop(body, equals + 1);
-      } else if (valued.contains(body)) {
-        index = index + 1;
-        values[body] = index < len(arguments) ? arguments[index] : "";
-      } else if (body == "help" || flags.contains(body)) {
-        parsedFlags[body] = true;
-      } else {
-        return _failed(argument);
+      let name = equals >= 0 ? body[0:equals] : body;
+      if (!accepted.contains(name)) {
+        return _unknown(command, argument);
       }
-    } else if (len(argument) == 2 && argument[0] == "-") {
-      let name = argument[1];
-      if (name == "h") {
-        parsedFlags["help"] = true;
-      } else if (name == "p" && valued.contains("package")) {
-        // The one short option every project command shares: `-p` is
-        // `--package`, the workspace member a command covers.
-        index = index + 1;
-        values["package"] = index < len(arguments) ? arguments[index] : "";
+      if (equals >= 0) {
+        values[name] = drop(body, equals + 1);
       } else if (valued.contains(name)) {
+        if (index + 1 >= len(arguments)) {
+          return _needsValue(argument);
+        }
         index = index + 1;
-        values[name] = index < len(arguments) ? arguments[index] : "";
-      } else if (flags.contains(name)) {
-        parsedFlags[name] = true;
+        values[name] = arguments[index];
       } else {
-        return _failed(argument);
+        flags[name] = true;
+      }
+    } else if (len(argument) > 0 && argument[0] == "-") {
+      // `-h`, `-p` and `-v` are the only short options, and only where the
+      // command's set names the long form they stand for.
+      var name = "";
+      if (len(argument) == 2) {
+        let short = argument[1];
+        if (short == "h") {
+          name = "help";
+        } else if (short == "p") {
+          name = "package";
+        } else if (short == "v") {
+          name = "version";
+        }
+      }
+      if (name == "" || !accepted.contains(name)) {
+        return _unknown(command, argument);
+      }
+      if (valued.contains(name)) {
+        if (index + 1 >= len(arguments)) {
+          return _needsValue(argument);
+        }
+        index = index + 1;
+        values[name] = arguments[index];
+      } else {
+        flags[name] = true;
       }
     } else {
       positionals.push(argument);
@@ -80,11 +127,13 @@ fn parse(arguments: array, valued: array, flags: array): map {
   }
   return {
     ok: true,
+    kind: "",
+    argument: "",
     error: "",
-    flags: parsedFlags,
+    flags: flags,
     values: values,
     positionals: positionals,
-    rest: rest,
+    rest: rest
   };
 }
 
