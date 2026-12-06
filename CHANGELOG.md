@@ -289,6 +289,9 @@ may change between minor versions.
 
 ### Fixed
 
+- The hosted thread records are 16-byte aligned: Darwin clears a
+  `pthread_mutex_t`/`pthread_cond_t` with aligned stores, and the 8-byte-aligned
+  storage made the macOS x86-64 thread fixtures die with `SIGBUS` at exit.
 - `input()` works in hosted and freestanding images now: every AOT prelude
   binds a line reader over standard input, and end of input answers `nil` like
   the VM and WebAssembly.
