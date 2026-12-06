@@ -461,17 +461,21 @@ a section is a closed item.
     its operands after the allocation. Any new allocating helper belongs in that
     fixture.
 
-38. **[P1] [done]** AOT runtime errors publish `FILE:LINE:COL:` and the call
-    chain (`stack trace:` with `at fn (line:col)` per frame), matching the VM
-    except for the source snippet. The column rides in a second hidden global;
-    the chain is a 20-record shadow stack -- ten fixed outer frames plus a ring
-    of the innermost ten, so a deep trace elides the middle like the VM -- that
+38. **[P1] [done]** AOT runtime errors publish `FILE:LINE:COL:`, the call chain
+    (`stack trace:` with `at fn (line:col)` per frame), and the VM's source
+    snippet with its caret. The column rides in a second hidden global; the
+    chain is a 20-record shadow stack -- ten fixed outer frames plus a ring of
+    the innermost ten, so a deep trace elides the middle like the VM -- that
     each lowered function pushes on entry and pops in its epilogue. `pcall`
     rewinds the depth and ring cursor when it catches an error so abandoned
-    frames do not leak into a later report. `tests/aot_runtime_error.cmake` now
-    compares the full `LINE:COL` and the whole trace, and the short and deep
-    fixtures pin the full and elided forms. The snippet is the only remaining
-    increment (`docs/aot-diagnostics.md` §4).
+    frames do not leak into a later report. The snippet embeds the source text
+    once when positions are enabled, scans it at run time, and counts UTF-8
+    code points for the caret; `oskel build` reads the `.oskl` named by an
+    `.oskc` image so building from the image still carries the text.
+    `tests/aot_runtime_error.cmake` compares the full `LINE:COL`, the whole
+    trace and the whole snippet; `tests/native_build_source_snippet.oskl` puts a
+    two-byte character before the failing token. The design is in
+    `docs/aot-diagnostics.md` §3.2.
 
 39. **[P2] [done]** The WebAssembly backend bound a closure per method call,
     the shape item 35 removed from the native binary: `xs.push(i)` cost ~120 ns

@@ -274,16 +274,19 @@ what is not true rather than reporting it as a caveat:
   program crash the moment the first growth ran; if a helper needs to follow
   System V across an allocation, it must save its own state first.
 - A runtime error in a compiled binary names the source position
-  (`oskel: FILE:LINE: <message>`), so a failure is locatable without a
-  debugger (PHASE 7g.3). The lowering publishes the line into a hidden global
-  before the instruction runs, deduplicated per line change **and always
-  republished at a jump target** — a fall-through path can skip the store that
-  published, so an `if` inside a loop would otherwise report a stale line. The
-  path travels in the `.oskc` chunk, which is what makes a build from the image
-  emit the same bytes as a build from the source. `--no-source-positions`
-  drops both the store and the path and reproduces the historical freestanding
-  image byte for byte; that flag is the frozen-image escape hatch, and removing
-  it breaks the byte-for-byte contract below.
+  (`oskel: FILE:LINE:COL: <message>`), quotes the failing line with the VM's
+  caret, and prints the same bounded `stack trace:`, so a failure is locatable
+  without a debugger (PHASE 7g.3). The lowering publishes the line and column
+  into hidden globals before the instruction runs, deduplicated per position
+  change **and always republished at a jump target** — a fall-through path can
+  skip the store that published, so an `if` inside a loop would otherwise
+  report a stale position. The path travels in the `.oskc` chunk, which is what
+  makes a build from the image emit the same bytes as a build from the source;
+  `oskel build` also reads that `.oskl` so the snippet can quote it (a missing
+  file loses only the snippet). `--no-source-positions` drops the stores, the
+  path, the embedded text and the trace and reproduces the historical
+  freestanding image byte for byte; that flag is the frozen-image escape hatch,
+  and removing it breaks the byte-for-byte contract below.
 - The AOT backend has two link modes (`LinkMode`, PHASE 7f.3/7f.4), chosen on
   the command line and never in the source: `freestanding` (the default on
   Linux and Windows) is the self-contained image (no libc, no linker, `ldd`

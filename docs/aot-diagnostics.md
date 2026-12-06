@@ -1,17 +1,20 @@
-# AOT diagnostics: line numbers and stack traces
+# AOT diagnostics: line numbers, snippets and stack traces
 
-Status: increments 1-3 shipped (PHASE 7g.3); the source snippet remains optional.
+Status: all four increments shipped (PHASE 7g.3).
 
-A compiled Oskel binary (`oskel build`) now reports the position and the call
-chain, without the VM's source snippet:
+A compiled Oskel binary (`oskel build`) now reports the position, the source
+snippet and the call chain:
 
     oskel: file.oskl:2:10: type 'nil' has no member 'foo'
+      |
+    2 |   return nil.foo;
+      |          ^
     stack trace:
       at inner (9:15)
       at middle (12:16)
 
-The VM prints the same position and trace, prefixed by its own error label and
-followed by the snippet:
+The VM prints the same position, snippet and trace, prefixed by its own error
+label:
 
     file.oskl:2:10: runtime error: type 'nil' has no member 'foo'
       |
@@ -106,8 +109,7 @@ follow-up on the mechanism this step establishes.
 
 - **The column is a second hidden global.** `emitSourcePosition` publishes the
   line and the column together, deduplicating each. The sink prints
-  `FILE:LINE:COL:` before the message. The VM's caret format still has no
-  meaning here: it needs the source snippet, which increment 4 has not added.
+  `FILE:LINE:COL:` before the message; increment 4 adds the VM's caret under it.
 - **The call chain is a shadow stack, not a PC table.** The freestanding image
   has no sections and no relocations, so a table the sink indexes by return
   address would have to be found and decoded at run time. Instead the lowering
@@ -134,6 +136,37 @@ follow-up on the mechanism this step establishes.
   hidden globals, the stores, the pushes and the trace blobs are all absent and
   the frozen image stays byte for byte what it was.
 
+### 3.2 Increment 4: the source snippet
+
+The sink now quotes the failing line under the position, using the VM's exact
+shape:
+
+```
+oskel: tests/native_build_source_snippet.oskl:6:26: chr() code point is a surrogate
+  |
+6 |   print("é"); return chr(0xD800);
+  |                         ^
+stack trace:
+  at fail (8:11)
+```
+
+- **The source text is embedded in the image.** The `.oskc` image already
+  carries the source *path*; it does not carry the text, and repeating the text
+  in every child chunk would bloat the image. `oskel build` therefore reads the
+  original `.oskl` named by the image and embeds it once, only when positions
+  are enabled. If that file is gone, the position and trace still work and only
+  the snippet is missing.
+- **The snippet is computed at run time.** The sink scans the embedded text for
+  the failing line, so the image needs no line-offset table and the program's
+  own code is unchanged. `\n`, `\r\n` and a lone `\r` all end a line, exactly
+  like the VM's `lineText`.
+- **The caret uses display columns.** It counts UTF-8 code points before the
+  byte column, not bytes, so a multi-byte character before the failing token
+  does not shift it. `tests/native_build_source_snippet.oskl` puts a two-byte
+  `é` on the failing line and compares the whole snippet with the VM's.
+- **The opt-in is unchanged.** `--no-source-positions` embeds no path and no
+  text, so the frozen image stays byte for byte what it was.
+
 ## 4. Increments
 
 Each increment is independently shippable, keeps the emitted binary of the
@@ -145,7 +178,7 @@ so the VM/AOT parity contract covers it.
 | 1 | Position on the sink: `oskel: file.oskl:LINE: <message>` | **shipped**: `tests/aot_runtime_error.cmake` compares the binary's line with the VM's; `tests/lower_test.cpp` pins the byte-for-byte opt-in |
 | 2 | Column, from the same mechanism | **shipped**: the same harness now compares `LINE:COL`, and `tests/aot_runtime_error.oskl` pins `8:10` |
 | 3 | Function frame chain: `stack trace:` with `at fn (line:col)` per frame | **shipped**: `tests/native_build_stack_trace.oskl` catches the error once with `pcall` and then raises it, and `tests/native_build_stack_trace_deep.oskl` pins the elided form; `oskel.build_stack_trace` and `oskel.build_stack_trace_deep` compare the whole trace with the VM's |
-| 4 | Snippet (`|` gutter and caret) | optional; needs the source text in the image |
+| 4 | Snippet (pipe gutter and caret) | **shipped**: `tests/native_build_source_snippet.oskl` puts a multi-byte character before the failing token, and the same harness compares the whole snippet with the VM's |
 
 ## 5. Non-goals
 

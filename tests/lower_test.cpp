@@ -117,9 +117,9 @@ static void testDiagnosticsAreOptIn() {
         "without a source path the line numbers must not reach the image");
 
   check(lowerToX64(Target::linuxX64(), withLines, CodeGen{}, LinkMode::Freestanding,
-                   DebugSource{"prog.oskl"})
+                   DebugSource{"prog.oskl", ""})
                 .code != lowerToX64(Target::linuxX64(), withoutLines, CodeGen{},
-                                    LinkMode::Freestanding, DebugSource{"prog.oskl"})
+                                    LinkMode::Freestanding, DebugSource{"prog.oskl", ""})
                              .code,
         "with a source path the line numbers must reach the image");
 }

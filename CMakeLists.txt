@@ -3226,6 +3226,16 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_TRACE=f"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # The source snippet must put the caret at the VM's display column, not its
+    # byte column: the fixture puts a two-byte `é` before the failing call.
+    add_test(NAME oskel.build_source_snippet
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_source_snippet"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_source_snippet.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # A read of a global before the assignment that fills it must fail at run
     # time with the hosted engine's wording and exit 70, not read the seeded slot
     # as `nil` (BACKLOG §6 item 30). The fixture's assignment exists, so the

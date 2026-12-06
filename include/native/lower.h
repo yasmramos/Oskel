@@ -112,11 +112,14 @@ struct LoweredChunk {
 };
 
 // Where the source of a lowered program came from, so a runtime error can name
-// it. `path` is the spelling the command line used. An empty `path` keeps the
-// image exactly as it was before this existed: the sink prints its message with
-// no position prefix, which is what a direct caller (the tests) gets.
+// it and quote the failing line. `path` is the spelling the command line used;
+// `text` is the whole source, embedded only for the snippet. An empty `path`
+// keeps the image exactly as it was before this existed: the sink prints its
+// message with no position prefix or snippet, which is what a direct caller
+// (the tests) gets.
 struct DebugSource {
   std::string path;
+  std::string text;
 };
 
 // Lowers `proto` to x86-64 machine code. The lowering assumes the System V
