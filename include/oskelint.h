@@ -39,7 +39,8 @@ struct ModuleScanners;
 
 namespace oskelint {
 
-// One diagnostic. `line`/`col` are the position of the declaration's name.
+// One diagnostic. `line`/`col` are the position of the declaration keyword
+// (`let`, `var`, `fn`), which is the text `--fix` rewrites.
 struct Diagnostic {
   std::string rule;
   std::string message;
