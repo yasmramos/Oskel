@@ -3201,6 +3201,31 @@ if(BUILD_TESTING)
         "-DOSKEL_CHECK_NO_POSITIONS=1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # A fatal error inside a function also prints the call chain the VM prints.
+    # The fixture catches the same error once with `pcall` before raising it for
+    # real, so the trace must not retain the abandoned frames.
+    add_test(NAME oskel.build_stack_trace
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_stack_trace"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_stack_trace.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_TRACE=inner,middle,outer"
+        "-DOSKEL_CHECK_NO_POSITIONS=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
+    # A deep trace keeps the VM's bounded shape: innermost ten, `... N more ...`,
+    # outermost ten. The exact comparison against the VM's stderr pins the order
+    # and the call sites, not merely the presence of a few names.
+    add_test(NAME oskel.build_stack_trace_deep
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_stack_trace_deep"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_stack_trace_deep.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_TRACE=f"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # A read of a global before the assignment that fills it must fail at run
     # time with the hosted engine's wording and exit 70, not read the seeded slot
     # as `nil` (BACKLOG §6 item 30). The fixture's assignment exists, so the

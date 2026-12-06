@@ -1,0 +1,11 @@
+// expect-exit: 70
+// A deep trace must match the VM's bounded form: the innermost ten frames, a
+// `... N more ...` line, then the outermost ten. The recursion depth is small
+// enough to stay well inside the VM's frame limit.
+fn f(n: int): int {
+  if (n == 0) {
+    return chr(0xD800);
+  }
+  return f(n - 1);
+}
+print(f(30));

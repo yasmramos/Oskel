@@ -1,0 +1,22 @@
+// expect-exit: 70
+// The AOT sink must name the failing position and print the same call chain as
+// the VM. `recovers` first catches the same error with `pcall`, so a stale
+// shadow-stack frame from the caught error would show up in the trace below.
+fn inner(): int {
+  return chr(0xD800);
+}
+fn middle(): int {
+  return inner();
+}
+fn outer(): int {
+  return middle();
+}
+fn recovers(): int {
+  var result = pcall(inner);
+  if (result.ok) {
+    return 0;
+  }
+  return 7;
+}
+print(recovers());
+print(outer());

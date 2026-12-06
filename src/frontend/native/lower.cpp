@@ -367,7 +367,8 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
 // range, error or pointer result leaves the arena alone, because rewinding
 // would free the value being returned.
 void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegisters = 0,
-                          int fileLocals = 0, bool restoresLoopRegs = false) {
+                          int fileLocals = 0, bool restoresLoopRegs = false,
+                          int traceTopSlot = -1) {
   if (restoresLoopRegs) {
     const bool hasMark = markOffset != 0;
     cg.movFromMem(X64Reg::Rbx, kFileBase,
@@ -382,22 +383,36 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.movFromMem(X64Reg::R13, kFileBase, markOffset);
     cg.bind(keep);
   }
+  if (traceTopSlot >= 0) {
+    // rcx, not rax/rdx: those two carry the function's result to the caller.
+    cg.movFromMem(X64Reg::Rcx, kAotGlobalBase, 16LL * traceTopSlot + 8);
+    cg.subRegImm32(X64Reg::Rcx, 1);
+    cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, X64Reg::Rcx);
+  }
   cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
   cg.pop(X64Reg::Rbp);
   cg.retInsn();
 }
 
-// PHASE 7g.3: publishes `line` in the hidden global at `slot` so the one
-// runtime-error sink can print `FILE:LINE: `. One store, and only when the line
-// changed since the previous instruction, so a straight-line block costs
-// nothing extra. `lastLine` is the value already published for this function;
-// a negative `slot` disables the tracking entirely and leaves the image
-// byte-for-byte what it was before this existed.
-void emitSourceLine(CodeGen& cg, int slot, int line, int& lastLine, bool force) {
-  if (slot < 0 || line <= 0 || (!force && line == lastLine)) return;
+// PHASE 7g.3: publishes `line` and `col` in the hidden globals at `lineSlot`
+// and `colSlot` so the one runtime-error sink can print `FILE:LINE:COL: `. The
+// stores happen only when the position changed since the previous instruction,
+// so a straight-line block costs nothing extra. `lastLine`/`lastCol` are the
+// values already published for this function; a negative `lineSlot` disables
+// the tracking entirely and leaves the image byte-for-byte what it was before
+// this existed.
+void emitSourcePosition(CodeGen& cg, int lineSlot, int colSlot, int line, int col, int& lastLine,
+                        int& lastCol, bool force) {
+  if (lineSlot < 0 || line <= 0) return;
+  if (!force && line == lastLine && col == lastCol) return;
   lastLine = line;
+  lastCol = col;
   cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(line));
-  cg.movToMem(kAotGlobalBase, 16LL * slot + 8, X64Reg::Rax);
+  cg.movToMem(kAotGlobalBase, 16LL * lineSlot + 8, X64Reg::Rax);
+  if (colSlot >= 0) {
+    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(col));
+    cg.movToMem(kAotGlobalBase, 16LL * colSlot + 8, X64Reg::Rax);
+  }
 }
 
 // Loads register `index` into `tag`:`payload`. Two moves, the tagged load the
@@ -1323,14 +1338,77 @@ struct FrameInfo {
   // The frame slot holding the arena cursor on entry, or 0 when this proto
   // cannot hand the arena back (PHASE 14.1). The epilogue rewinds to it.
   std::int64_t arenaMark = 0;
-  // PHASE 7g.3: the hidden global the current source line is published in, or
-  // -1 when the caller asked for no diagnostics.
+  // PHASE 7g.3: the hidden globals the current source position is published
+  // in, or -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
+  int sourceColSlot = -1;
+  // The hidden globals for the shadow call stack: the live frame count, the
+  // ring cursor and the first record. Each record is 32 bytes (name pointer,
+  // line, column). All are -1 when diagnostics are off.
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
+  // The static `AotString` holding this function's name for a stack trace.
+  CodeGen::Label traceName;
   // True when the body promotes a loop, so rbx/r12 hold a local's payload and
   // the prologue/epilogue save and restore them in the frame (PHASE 14.2).
   bool savesLoopRegs = false;
   std::unordered_set<int> capturedSlots;
 };
+
+// The shadow call stack the runtime-error sink walks. Each active function
+// pushes one 32-byte record when it starts and pops it on return; the record
+// keeps the name and the call site, which is what the VM's `stack trace:`
+// prints. The first ten records are the outermost frames; the next ten form a
+// ring that always holds the innermost ten, so a deep recursion overwrites the
+// middle instead of growing the block. The sink reproduces the VM's bounded
+// trace: ten innermost, `... N more ...`, ten outermost.
+constexpr int kTraceOuterFrames = 10;
+constexpr int kTraceInnerFrames = 10;
+constexpr int kTraceFrameCount = kTraceOuterFrames + kTraceInnerFrames;
+constexpr std::int64_t kTraceFrameBytes = 32;
+
+void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
+  if (frame.traceTopSlot < 0 || frame.traceRingSlot < 0 || frame.traceFramesSlot < 0) return;
+  CodeGen::Label ring = cg.newLabel();
+  CodeGen::Label haveIndex = cg.newLabel();
+  CodeGen::Label cursorStored = cg.newLabel();
+  // r8/r10/r11 are scratch here: rax/rdx carry the function's result on the way
+  // out, and an `asm fn` wrapper's body observes the caller's rax, so the push
+  // must not disturb either.
+  cg.movFromMem(X64Reg::R10, kAotGlobalBase, 16LL * frame.traceTopSlot + 8);
+  cg.cmpImm32(X64Reg::R10, kTraceOuterFrames);
+  cg.jcc(Jcc::Ae, ring);
+  // The first ten frames keep their fixed record, which is the outermost part
+  // of a bounded trace.
+  cg.movReg(X64Reg::R11, X64Reg::R10);
+  cg.jmp(haveIndex);
+  cg.bind(ring);
+  // Past ten, the record index is 10 + ringCursor, and the cursor advances
+  // modulo ten so the ring always holds the most recent ten frames.
+  cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.traceRingSlot + 8);
+  cg.movReg(X64Reg::R11, X64Reg::R8);
+  cg.addImm32(X64Reg::R11, kTraceOuterFrames);
+  cg.addImm32(X64Reg::R8, 1);
+  cg.cmpImm32(X64Reg::R8, kTraceInnerFrames);
+  cg.jcc(Jcc::Ne, cursorStored);
+  cg.movImm(X64Reg::R8, 0);
+  cg.bind(cursorStored);
+  cg.movToMem(kAotGlobalBase, 16LL * frame.traceRingSlot + 8, X64Reg::R8);
+  cg.bind(haveIndex);
+  cg.imulImm32(X64Reg::R11, X64Reg::R11, static_cast<std::int32_t>(kTraceFrameBytes));
+  cg.addImm32(X64Reg::R11, static_cast<std::int32_t>(16LL * frame.traceFramesSlot));
+  cg.addReg(X64Reg::R11, kAotGlobalBase);
+  cg.leaRipLabel(X64Reg::R8, frame.traceName);
+  cg.movToMem(X64Reg::R11, 0, X64Reg::R8);
+  cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.sourceLineSlot + 8);
+  cg.movToMem(X64Reg::R11, 8, X64Reg::R8);
+  cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.sourceColSlot + 8);
+  cg.movToMem(X64Reg::R11, 16, X64Reg::R8);
+  cg.movFromMem(X64Reg::R10, kAotGlobalBase, 16LL * frame.traceTopSlot + 8);
+  cg.addImm32(X64Reg::R10, 1);
+  cg.movToMem(kAotGlobalBase, 16LL * frame.traceTopSlot + 8, X64Reg::R10);
+}
 
 // The local slots of `proto` that at least one of its children captures: each
 // is a `UpvalDesc` with `inParentLocal` pointing at the slot. Such a slot must
@@ -2533,7 +2611,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& displayOf,
                       std::vector<StringConstant>& stringConstants,
                       const std::unordered_set<std::size_t>& checkedReads, int& lastPublishedLine,
-                      bool isJumpTarget, const std::vector<int>& fusedMembers,
+                      int& lastPublishedCol, bool isJumpTarget,
+                      const std::vector<int>& fusedMembers,
                       const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
                       const std::vector<std::vector<SlotTy>>& types) {
@@ -2542,7 +2621,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
   // different path, so a deduplicated store could leave a stale line behind
   // (`if` inside a loop is enough to reach this). Publishing unconditionally
   // there costs one store per loop header and per merge point.
-  emitSourceLine(cg, frame.sourceLineSlot, instr.line, lastPublishedLine, isJumpTarget);
+  emitSourcePosition(cg, frame.sourceLineSlot, frame.sourceColSlot, instr.line, instr.col,
+                     lastPublishedLine, lastPublishedCol, isJumpTarget);
   switch (instr.op) {
     case OpCode::LOADK: {
       const Value& value = proto.constants.at(static_cast<std::size_t>(instr.b));
@@ -2929,7 +3009,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       if (frame.hasSelf) {
         emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
-                             frame.savesLoopRegs);
+                             frame.savesLoopRegs, frame.traceTopSlot);
       } else {
         emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
       }
@@ -3240,6 +3320,15 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   for (const Bytecode* p : protos) {
     // The root chunk is never a value: only a `CLOSURE` names a proto.
     if (p != &proto) displayOf[p] = cg.newLabel();
+  }
+
+  // A stack-trace record points at the function's plain name, not at the
+  // `<fn name>` display text, so the sink prints `at inner`, matching the VM.
+  std::unordered_map<const Bytecode*, CodeGen::Label> traceNameOf;
+  if (!debug.path.empty()) {
+    for (const Bytecode* p : protos) {
+      if (p != &proto) traceNameOf[p] = cg.newLabel();
+    }
   }
 
   // The builtins the AOT runtime provides, keyed by the global name the hosted
@@ -3752,14 +3841,26 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotArgsGlobal] = argsSlot;
   }
 
-  // PHASE 7g.3: a runtime error names its source position. The current line
-  // lives in a hidden global the sink reads, and the lowering stores it before
-  // each instruction (only when it changes). A caller that passes no source
-  // path gets no slot and no tracking, so its image stays byte for byte what it
-  // was.
+  // PHASE 7g.3: a runtime error names its source position and, when the error
+  // escapes a function, the active call chain. The current line and column live
+  // in hidden globals the sink reads, and the lowering stores them before each
+  // instruction (only when they change). The shadow stack is a block of 20
+  // 32-byte records -- ten outer frames and a ring of the innermost ten -- with
+  // its counter and ring cursor in hidden globals too. A caller that passes no
+  // source path gets none of this and no tracking, so its image stays byte for
+  // byte what it was.
   int sourceLineSlot = -1;
+  int sourceColSlot = -1;
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
   if (!debug.path.empty()) {
     sourceLineSlot = globals.count++;
+    sourceColSlot = globals.count++;
+    traceTopSlot = globals.count++;
+    traceRingSlot = globals.count++;
+    traceFramesSlot = globals.count;
+    globals.count += kTraceFrameCount * 2;  // 32 bytes per record, 16 per slot
   }
 
   // A callback crosses a C boundary, where the C caller expects r13/r14/r15 to
@@ -3822,6 +3923,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   cg.callLabel(entry.initArena);
   cg.movImm(X64Reg::Rdi, globals.count);
   cg.callLabel(rt.initGlobals);
+  if (traceTopSlot >= 0) {
+    cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, 0);
+    cg.movImmToMem(kAotGlobalBase, 16LL * traceRingSlot, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImmToMem(kAotGlobalBase, 16LL * traceRingSlot + 8, 0);
+  }
   if (pcallKeySlot >= 0) {
     cg.leaMem(X64Reg::Rdi, kAotGlobalBase, 16LL * pcallKeySlot + 8);
     cg.callLabel(entry.tlsInit);
@@ -3903,6 +4010,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.callbackStateSlot = callbackStateSlot;
     frame.libraryState = library;
     frame.sourceLineSlot = sourceLineSlot;
+    frame.sourceColSlot = sourceColSlot;
     frame.capturedSlots = capturedLocalSlots(proto);
     std::vector<CodeGen::Label> labels;
     labels.reserve(proto.code.size() + 1);
@@ -3914,6 +4022,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // `lastPublishedLine` is per function: the previous function's last line is
     // not what this frame published, so the first instruction always stores.
     int lastPublishedLine = 0;
+    int lastPublishedCol = 0;
     const std::unordered_set<std::size_t> jumpTargets = jumpTargetIndices(proto);
     const std::vector<std::vector<SlotTy>> rootTypes = slotTypes(proto);
     const std::vector<int> rootFusedMembers = fusedMemberCalls(proto, jumpTargets);
@@ -3937,7 +4046,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.bind(labels[i]);
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
-                       displayOf, stringConstants, checked, lastPublishedLine,
+                       displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
                        rootTypes);
     }
@@ -3998,6 +4107,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.hasSelf = true;
     frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
+    frame.sourceColSlot = sourceColSlot;
+    frame.traceTopSlot = traceTopSlot;
+    frame.traceRingSlot = traceRingSlot;
+    frame.traceFramesSlot = traceFramesSlot;
+    if (!debug.path.empty()) frame.traceName = traceNameOf.at(p);
     frame.capturedSlots = capturedLocalSlots(fn);
     const std::vector<PromotedLoop> promoted = promotedLoops(fn, frame, jumpTargets);
     frame.savesLoopRegs = !promoted.empty();
@@ -4065,6 +4179,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
 
     cg.bind(scalarBody);
+    emitTracePush(cg, frame);
 
     std::vector<CodeGen::Label> labels;
     labels.reserve(fn.code.size() + 1);
@@ -4074,6 +4189,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         checkedGlobalReads(fn, globals, unsetCandidates);
     if (!checked.empty()) needsGlobalGetChecked = true;
     int lastPublishedLine = 0;
+    int lastPublishedCol = 0;
     const std::vector<std::vector<SlotTy>> fnTypes = slotTypes(fn);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
@@ -4092,14 +4208,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.bind(labels[i]);
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
-                       stringConstants, checked, lastPublishedLine, jumpTargets.count(i) != 0,
-                       fnFusedMembers, fnDirect, protoScalarEntry, fnTypes);
+                       stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                       jumpTargets.count(i) != 0, fnFusedMembers, fnDirect, protoScalarEntry,
+                       fnTypes);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
-    emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs);
+    emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs,
+                         frame.traceTopSlot);
     unwind.push_back(
         {fnStart,
          cg.code().size(),
@@ -4205,6 +4323,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.needsGlobalGetChecked = needsGlobalGetChecked;
   extras.sourcePath = debug.path.empty() ? nullptr : debug.path.c_str();
   extras.sourceLineSlot = sourceLineSlot;
+  extras.sourceColSlot = sourceColSlot;
+  extras.traceTopSlot = traceTopSlot;
+  extras.traceRingSlot = traceRingSlot;
+  extras.traceFramesSlot = traceFramesSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
   extras.channelTableSlot = channelTableSlot;
@@ -4232,6 +4354,15 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     if (child == &proto) continue;
     StringConstant display{displayOf.at(child), "<fn " + child->name + ">"};
     stringConstants.push_back(std::move(display));
+  }
+  // `traceNameOf` is an unordered map, so walk `protos` for a deterministic
+  // constant order (a map walk would make two identical builds differ).
+  for (const Bytecode* child : protos) {
+    if (child == &proto) continue;
+    const auto it = traceNameOf.find(child);
+    if (it == traceNameOf.end()) continue;
+    StringConstant name{it->second, child->name};
+    stringConstants.push_back(std::move(name));
   }
   emitStringConstants(cg, stringConstants);
 

@@ -102,6 +102,22 @@ may change between minor versions.
   templates. It adds no runtime type, opcode or builtin, so the VM, the
   native build and WebAssembly agree; `tests/93_std_regex.oskl` and
   `tests/native_build_regex.oskl` pin the three engines.
+- **AOT runtime errors carry the column and the call chain (PHASE 7g.3).** A
+  compiled binary now reports `oskel: FILE:LINE:COL: <message>` and, when the
+  error escapes a function, the same `stack trace:` the VM prints, with one
+  `at fn (line:col)` line per active call. The column rides in a second hidden
+  global next to the line. The chain is a shadow stack of 20 records: ten
+  outermost frames plus a ring of the innermost ten, so a deep trace prints the
+  VM's innermost ten, `... N more ...`, and outermost ten instead of growing
+  without bound. Every lowered function pushes on entry and pops in its
+  epilogue; `pcall` rewinds the depth and ring cursor when it catches an error,
+  so frames the error abandoned do not leak into a later report.
+  `--no-source-positions` still emits none of this and reproduces the frozen
+  image byte for byte. `tests/aot_runtime_error.cmake` now compares the full
+  `LINE:COL` and the whole trace against the VM's stderr;
+  `tests/native_build_stack_trace.oskl` pins a three-frame trace after a caught
+  error, and `tests/native_build_stack_trace_deep.oskl` pins the elided form.
+  The source snippet remains the only missing diagnostic.
 
 - **`export fn`: Oskel produces libraries (PHASE 10.4/10.5).** A module-level
   `export fn` marks a function a C caller reaches, and
