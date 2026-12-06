@@ -16,7 +16,7 @@ The language surface this reference documents is implemented on the development 
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §16) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
@@ -37,7 +37,7 @@ The language surface this reference documents is implemented on the development 
    - [4.8.1 `extends` and `super`](#481-extends-and-super)
    - [4.8.2 `interface` and `trait`](#482-interface-and-trait)
    - [4.9 `enum`](#49-enum)
-   - [4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep`](#410-async-fn-await-spawn-yield-cancel-and-sleep)
+   - [4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)](#410-async-fn-await-spawn-yield-cancel-and-sleep-partial)
 5. [Operators](#5-operators)
 6. [Statements](#6-statements)
 7. [Functions and closures](#7-functions-and-closures)
@@ -60,6 +60,8 @@ The language surface this reference documents is implemented on the development 
 19. [File extensions](#19-file-extensions)
 
 ---
+
+## 1. Execution model
 
 A Oskel program is a UTF-8 text file (extension `.oskl`). The pipeline is:
 
