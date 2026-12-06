@@ -201,8 +201,9 @@ what is not true rather than reporting it as a caveat:
   `oskel build --mode hosted` and runs the suite through that image where the
   AOT backend can run, and `oskelp.end_to_end` drives the whole workflow. Its
   `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
-  Probe `build/oskelp <command> ...` before changing a message; the same
-  failure is worded in three corners: an unknown option is
+  Probe `build/oskelp <command> ...` before changing a message: the suite pins
+  the wording, and one failure is worded differently per command. An unknown
+  option is
   `oskelp <command>: unknown option '<arg>'` (64) except in `outdated`, which
   has no unknown-option branch and calls a stray option an *unexpected
   argument*; `--` is an unknown option to the hand-written commands, an

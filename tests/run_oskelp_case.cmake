@@ -1129,6 +1129,23 @@ require_failure("oskelp add a registry requirement on a member" "1")
 require_contains("oskelp add a registry requirement on a member" "${run_err}"
                  "is a workspace member")
 
+# --- 16. One command line for every project command ----------------------
+# `check`, `tree`, `metadata` and `clean` accept the same `--locked`,
+# `--package`, `--target`, `--mode` and `--manifest-path` as `build` and ignore
+# the ones they do not use, so a script can reuse a command line. A valued
+# option not listed as valued would leave its value as a positional
+# and fail with "unexpected argument".
+run_oskelp("${WORK_DIR}/demo" check --mode hosted --target x86_64-linux-gnu)
+require_success("oskelp check with an ignored --mode/--target")
+run_oskelp("${WORK_DIR}/demo" tree --mode hosted --target x86_64-linux-gnu --locked)
+require_success("oskelp tree with an ignored --mode/--target/--locked")
+require_contains("oskelp tree with an ignored --mode/--target/--locked" "${run_out}"
+                 "demo v0.1.0")
+run_oskelp("${WORK_DIR}/demo" metadata --mode hosted --target x86_64-linux-gnu --no-deps)
+require_success("oskelp metadata with an ignored --mode/--target")
+run_oskelp("${WORK_DIR}/demo" clean --mode hosted --target x86_64-linux-gnu)
+require_success("oskelp clean with an ignored --mode/--target")
+
 unset(ENV{OSKEL_REGISTRY})
 
 message(STATUS "oskelp end-to-end: all checks passed")
