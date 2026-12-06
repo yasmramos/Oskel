@@ -59,7 +59,7 @@ fn creditLine(accountCode: string, amount: any): map {
 }
 
 fn _id(entry: map): string {
-  var parts = [entry.date, entry.memo];
+  let parts = [entry.date, entry.memo];
   for line in entry.lines {
     parts[len(parts)] = line.account + ":" + money.format(line.debit) + ":" + money.format(line.credit);
   }
@@ -73,7 +73,7 @@ fn entry(date: string, memo: string, lines: array): map {
   if (len(memo) == 0) {
     panic("journal: the memo must not be empty");
   }
-  var normalized = [];
+  let normalized = [];
   for item in lines {
     normalized[len(normalized)] = line(item.account, item.debit, item.credit);
   }
@@ -146,7 +146,7 @@ fn validate(entry: map, chart: map): map {
 }
 
 fn toJson(entry: map): map {
-  var lines = [];
+  let lines = [];
   for line in entry.lines {
     lines[len(lines)] = {
       account: line.account,
@@ -161,7 +161,7 @@ fn fromJson(data: any): map {
   if (type(data) != "map") {
     panic("journal: expected an entry object");
   }
-  var lines = [];
+  let lines = [];
   for item in data.lines {
     lines[len(lines)] = line(item.account, item.debit, item.credit);
   }

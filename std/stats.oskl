@@ -134,7 +134,7 @@ fn _modesOf(xs: array): array {
       best = entry.count;
     }
   }
-  var out = [];
+  let out = [];
   for entry in entries {
     if (entry.count == best) {
       out.push(entry.value);
@@ -146,7 +146,7 @@ fn _modesOf(xs: array): array {
 // The `{value, count}` entries of a sample, in first-seen order.
 @MustUse
 fn _frequencyOf(xs: array): array {
-  var entries = [];
+  let entries = [];
   for x in xs {
     var found = false;
     var i = 0;
@@ -393,7 +393,7 @@ fn histogram(xs: array, bins: int): array {
     hi = hi + 0.5;
   }
   let width = (hi - lo) / double(bins);
-  var counts = [];
+  let counts = [];
   var i = 0;
   while (i < bins) {
     counts.push(0);
@@ -409,7 +409,7 @@ fn histogram(xs: array, bins: int): array {
     }
     counts[slot] = counts[slot] + 1;
   }
-  var out = [];
+  let out = [];
   i = 0;
   while (i < bins) {
     let from = lo + double(i) * width;

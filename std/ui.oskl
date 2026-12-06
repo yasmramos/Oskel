@@ -2173,7 +2173,7 @@ class Table extends List {
   }
 
   fn _computeWidths(contentW: int): array {
-    var widths = [];
+    let widths = [];
     let count = len(self.columns);
     if (count == 0) {
       return widths;
@@ -2626,7 +2626,7 @@ class Menu extends List {
   }
 
   fn _rows(): array {
-    var rows = [];
+    let rows = [];
     self._appendRows(rows, 0, self.disabled);
     return rows;
   }
@@ -4130,7 +4130,7 @@ class TextField extends Component {
     if (self.disabled) {
       return false;
     }
-    var changed = self.clearComposition();
+    let changed = self.clearComposition();
     if (start == end && text == "") {
       return changed;
     }
@@ -4183,7 +4183,7 @@ class TextField extends Component {
     if (self.disabled) {
       return false;
     }
-    var changed = self.clearComposition();
+    let changed = self.clearComposition();
     var next = index;
     if (next < 0) {
       next = 0;
@@ -4226,7 +4226,7 @@ class TextField extends Component {
     if (self.disabled) {
       return false;
     }
-    var changed = self.clearComposition();
+    let changed = self.clearComposition();
     if (len(self.value) == 0) {
       return changed;
     }
@@ -4332,7 +4332,7 @@ class Input extends TextField {
   // Hard lines only: every explicit newline starts a new row, and a long row
   // scrolls horizontally instead of wrapping.
   fn _lines(text: string): array {
-    var out = [];
+    let out = [];
     var start = 0;
     for paragraph in text.split("\n") {
       let end = start + len(paragraph);
@@ -4417,7 +4417,7 @@ class Input extends TextField {
     if (self.scrollX < 0) {
       self.scrollX = 0;
     }
-    var caretTop = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
+    let caretTop = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
     if (caretTop < y + self.padding) {
       self.scrollY = lineIndex * self.lineHeight;
     }
@@ -4773,7 +4773,7 @@ fn _fixedAdvance(text, size): int {
 // hard breaks; a word wider than the line is split between characters so it
 // never overflows.
 fn _wrapText(content, size, maxWidth, measure): array {
-  var lines = [];
+  let lines = [];
   for paragraph in content.split("\n") {
     if (paragraph == "") {
       lines[len(lines)] = "";
@@ -4920,7 +4920,7 @@ fn _focusHit(root, x, y): bool {
       kind != "Table" && kind != "Menu" && kind != "MenuBar") {
     return clearFocus(root);
   }
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   let index = _focusedIndex(list);
   var next = -1;
@@ -5171,7 +5171,7 @@ fn layoutWith(root, width, height, measure) {
 // The draw commands for a laid-out tree, in paint order.
 @MustUse
 fn commands(root) {
-  var out = [];
+  let out = [];
   root.collect(out);
   return out;
 }
@@ -5210,7 +5210,7 @@ fn damage(previous, current, width: int, height: int): array {
   if (previous == nil) {
     return [0, 0, width, height];
   }
-  var state = [width, height, 0, 0, false];
+  let state = [width, height, 0, 0, false];
   var count = len(previous);
   if (len(current) > count) {
     count = len(current);
@@ -5292,7 +5292,7 @@ fn hitTest(root, x, y) {
 // same state directly.
 @MustUse
 fn focusNext(root) {
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   if (len(list) == 0) {
     return nil;
@@ -5307,7 +5307,7 @@ fn focusNext(root) {
 
 @MustUse
 fn focusPrevious(root) {
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   if (len(list) == 0) {
     return nil;
@@ -5322,7 +5322,7 @@ fn focusPrevious(root) {
 
 @MustUse
 fn clearFocus(root): bool {
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   var changed = false;
   for node in list {
@@ -5339,7 +5339,7 @@ fn clearFocus(root): bool {
 
 @MustUse
 fn activateFocused(root): bool {
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   let index = _focusedIndex(list);
   if (index < 0) {
@@ -5349,7 +5349,7 @@ fn activateFocused(root): bool {
 }
 
 fn _focusedNode(root) {
-  var list = [];
+  let list = [];
   _collectFocusable(root, list);
   let index = _focusedIndex(list);
   if (index < 0) {

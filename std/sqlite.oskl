@@ -145,7 +145,7 @@ class Database {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
     stmt.bind(params);
-    var rows = [];
+    let rows = [];
     while (true) {
       let code = stmt.step();
       if (code == sqlite3.SQLITE_ROW) {
@@ -342,7 +342,7 @@ class Statement {
 
   // The current row as a map from column name to value.
   fn row(): map {
-    var result = {};
+    let result = {};
     let count = self.columnCount();
     var i = 0;
     while (i < count) {
@@ -355,7 +355,7 @@ class Statement {
 
   // The column names, in select order.
   fn columns(): array {
-    var names = [];
+    let names = [];
     let count = self.columnCount();
     var i = 0;
     while (i < count) {
@@ -407,7 +407,7 @@ class Statement {
     if (data == nil) {
       return [];
     }
-    var out = [];
+    let out = [];
     var i = 0;
     while (i < byteLen(data)) {
       out[len(out)] = loadByte(data, i);

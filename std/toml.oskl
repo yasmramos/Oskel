@@ -348,7 +348,7 @@ fn _parseBareValue(s: map): map {
 
 fn _parseArray(s: map): map {
   _advance(s);  // '['
-  var out = [];
+  let out = [];
   _skipWhitespaceAndComments(s);
   if (!_atEnd(s) && _peek(s) == "]") {
     _advance(s);
@@ -382,7 +382,7 @@ fn _parseArray(s: map): map {
 
 fn _parseInlineTable(s: map): map {
   _advance(s);  // '{'
-  var out = {};
+  let out = {};
   _skipWhitespaceAndComments(s);
   if (!_atEnd(s) && _peek(s) == "}") {
     _advance(s);
@@ -489,7 +489,7 @@ fn _parseSection(s: map, root: map): bool {
     isArray = true;
   }
   _skipHorizontal(s);
-  var parts = [];
+  let parts = [];
   while (true) {
     let key = _parseKey(s);
     if (len(key) == 0) {
@@ -534,7 +534,7 @@ fn _parseSection(s: map, root: map): bool {
     } else if (type(table[last]) != "array") {
       return _fail(s, "'" + last + "' is already defined as a value");
     }
-    var entry = {};
+    let entry = {};
     table[last].push(entry);
     s.current = entry;
     return true;
@@ -553,7 +553,7 @@ fn _parseKeyValue(s: map, table: map): bool {
   if (len(first) == 0) {
     return false;
   }
-  var parts = [];
+  let parts = [];
   parts.push(first);
   _skipHorizontal(s);
   while (!_atEnd(s) && _peek(s) == ".") {
@@ -627,8 +627,8 @@ fn _parseDocument(s: map, root: map): bool {
 // `error` is `std.toml: line:column: reason` when `ok` is false.
 @MustUse
 fn tryParse(text: string): map {
-  var state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
-  var root = {};
+  let state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
+  let root = {};
   state.current = root;
   if (!_parseDocument(state, root)) {
     return {ok: false, value: nil, error: "std.toml: " + state.error};
@@ -740,7 +740,7 @@ fn _renderInlineTable(table: map): string {
   if (len(keys) == 0) {
     return "{}";
   }
-  var parts = [];
+  let parts = [];
   for key in keys {
     parts.push(_renderKey(key) + " = " + _renderValue(table[key]));
   }
@@ -763,7 +763,7 @@ fn _renderValue(value: any): string {
     return _renderDouble(value);
   }
   if (kind == "array") {
-    var parts = [];
+    let parts = [];
     for item in value {
       parts.push(_renderValue(item));
     }
@@ -777,7 +777,7 @@ fn _renderValue(value: any): string {
 
 @MustUse
 fn _sortedKeys(table: map): array {
-  var keys = [];
+  let keys = [];
   for key in table {
     keys.push(key);
   }
@@ -791,7 +791,7 @@ fn _isTableArray(value: array): bool {
 
 @MustUse
 fn _renderPath(path: array): string {
-  var parts = [];
+  let parts = [];
   for segment in path {
     parts.push(_renderKey(segment));
   }
@@ -800,7 +800,7 @@ fn _renderPath(path: array): string {
 
 @MustUse
 fn _appendPath(path: array, segment: string): array {
-  var out = [];
+  let out = [];
   for part in path {
     out.push(part);
   }
@@ -813,9 +813,9 @@ fn _appendPath(path: array, segment: string): array {
 @MustUse
 fn _renderTable(table: map, path: array, root: bool): string {
   let keys = _sortedKeys(table);
-  var scalars = [];
-  var tables = [];
-  var tableArrays = [];
+  let scalars = [];
+  let tables = [];
+  let tableArrays = [];
   for key in keys {
     let value = table[key];
     let kind = type(value);
@@ -872,7 +872,7 @@ fn render(document: map): string {
 // edit cannot change the file's line endings.
 @MustUse
 fn _splitLines(text: string): array {
-  var lines = [];
+  let lines = [];
   var current = "";
   for c in text {
     current = current + c;
@@ -923,7 +923,7 @@ fn _isHeaderLine(line: string): bool {
 
 @MustUse
 fn _headerName(line: string): string {
-  var body = _lineBody(line).trim();
+  let body = _lineBody(line).trim();
   if (body.startsWith("[[") && body.endsWith("]]")) {
     return body[2:len(body) - 2].trim();
   }
@@ -1019,7 +1019,7 @@ fn setValue(text: string, path: array, value: any): string {
     return text;
   }
   let eol = text.contains("\r\n") ? "\r\n" : "\n";
-  var lines = _splitLines(text);
+  let lines = _splitLines(text);
   let section = path[0:len(path) - 1];
   let key = path[len(path) - 1];
   let rendered = _renderKey(key) + " = " + _renderValue(value);
@@ -1076,7 +1076,7 @@ fn removeKey(text: string, path: array): map {
   if (len(path) == 0) {
     return {ok: false, text: text, error: "std.toml: an empty path names no key"};
   }
-  var lines = _splitLines(text);
+  let lines = _splitLines(text);
   let section = path[0:len(path) - 1];
   let key = path[len(path) - 1];
   let located = _findSection(lines, section);

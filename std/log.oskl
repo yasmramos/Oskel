@@ -201,7 +201,7 @@ fn create(options: any): map {
   if (type(sink) != "function") {
     panic("std.log.create: sink must be a function taking a record");
   }
-  var state = {level: level, name: name, clock: clock, sink: sink};
+  let state = {level: level, name: name, clock: clock, sink: sink};
   return {
     trace: (message: any, rest: any...) => _emit(state, TRACE, message, rest),
     debug: (message: any, rest: any...) => _emit(state, DEBUG, message, rest),

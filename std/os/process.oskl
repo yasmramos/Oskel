@@ -119,7 +119,7 @@ fn exec(command: string): int {
 // Runs `program` with `args`, each argument quoted so the shell passes it
 // through unchanged, and answers its exit code.
 fn execArgs(program: string, args: array): int {
-  var parts = [];
+  let parts = [];
   parts.push(shellQuote(program));
   for arg in args {
     parts.push(shellQuote(str(arg)));

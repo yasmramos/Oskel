@@ -39,7 +39,7 @@ fn _memberPaths(section: map): map {
   if (type(members) != "array" || len(members) == 0) {
     return {ok: false, error: "[workspace] needs a non-empty 'members' array"};
   }
-  var paths = [];
+  let paths = [];
   for member in members {
     if (type(member) != "string" || len(member) == 0) {
       return {ok: false, error: "[workspace] 'members' must be an array of non-empty strings"};
@@ -112,9 +112,9 @@ fn _addMember(workspace: map, member: map): map {
 }
 
 fn _single(member: map): map {
-  var names = [];
+  let names = [];
   names.push(member.name);
-  var members = [];
+  let members = [];
   members.push(member);
   return {
     ok: true,
@@ -183,7 +183,7 @@ fn load(manifestPath: string): map {
   }
 
   let rootDir = path.dirname(absolute);
-  var workspace = {
+  let workspace = {
     isWorkspace: true,
     rootDir: rootDir,
     manifestPath: absolute,
@@ -228,7 +228,7 @@ fn load(manifestPath: string): map {
     return {ok: false, error: "[workspace] needs at least one member"};
   }
 
-  var deps = {};
+  let deps = {};
   for member in workspace.members {
     let relative = path.relative(rootDir, member.dir);
     deps[member.name] = {kind: "path", req: "", path: relative, raw: relative, version: ""};
@@ -272,7 +272,7 @@ fn findMember(workspace: map, name: string): map {
 // `build`/`check`/`test`/`bench`: a named member wins, otherwise the member the
 // command was invoked from, otherwise every member.
 fn selectMembers(workspace: map, requested: string): map {
-  var selected = [];
+  let selected = [];
   if (requested != "") {
     let member = findMember(workspace, requested);
     if (len(member) == 0) {

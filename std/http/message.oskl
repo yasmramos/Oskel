@@ -159,7 +159,7 @@ fn _splitMessage(text: any, who: string): map {
 // The lines of a head, one trailing `\r` removed from each. A bare LF and CRLF
 // both end a line, so a message written by hand parses too.
 fn _splitHead(head: string): array {
-  var lines = [];
+  let lines = [];
   var start = 0;
   var i = 0;
   while (i <= len(head)) {

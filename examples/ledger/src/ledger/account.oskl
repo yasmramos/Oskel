@@ -116,7 +116,7 @@ fn defaultChart(): array {
 
 // `code -> account`, the lookup every journal validation uses.
 fn chartByCode(accounts: array): map {
-  var byCode = {};
+  let byCode = {};
   for account in accounts {
     validate(account);
     if (byCode[account.code] != nil) {

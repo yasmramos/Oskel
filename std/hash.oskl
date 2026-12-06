@@ -78,7 +78,7 @@ fn _inputBytes(input: any, name: string): array {
 @MustUse
 fn _pad64(bytes: array): array {
   let bitLen = len(bytes) * 8;
-  var out = [];
+  let out = [];
   for b in bytes {
     out[len(out)] = b;
   }
@@ -123,7 +123,7 @@ fn _sha256(bytes: array): array {
   var h7 = _H256[7];
   var offset = 0;
   while (offset < len(msg)) {
-    var w = [];
+    let w = [];
     var i = 0;
     while (i < 16) {
       w[len(w)] = _wordBE(msg, offset + i * 4);
@@ -171,7 +171,7 @@ fn _sha256(bytes: array): array {
     h7 = (h7 + h) & 0xFFFFFFFF;
     offset = offset + 64;
   }
-  var out = [];
+  let out = [];
   _pushWordBE(out, h0);
   _pushWordBE(out, h1);
   _pushWordBE(out, h2);
@@ -199,7 +199,7 @@ fn _sha1(bytes: array): array {
   var h4 = _H1[4];
   var offset = 0;
   while (offset < len(msg)) {
-    var w = [];
+    let w = [];
     var i = 0;
     while (i < 16) {
       w[len(w)] = _wordBE(msg, offset + i * 4);
@@ -246,7 +246,7 @@ fn _sha1(bytes: array): array {
     h4 = (h4 + e) & 0xFFFFFFFF;
     offset = offset + 64;
   }
-  var out = [];
+  let out = [];
   _pushWordBE(out, h0);
   _pushWordBE(out, h1);
   _pushWordBE(out, h2);
@@ -260,7 +260,7 @@ fn _sha1(bytes: array): array {
 // `left ++ right` over byte arrays.
 @MustUse
 fn _concat(left: array, right: array): array {
-  var out = [];
+  let out = [];
   for b in left {
     out[len(out)] = b;
   }
@@ -282,8 +282,8 @@ fn _hmacSha256(key: any, message: any): array {
   while (len(k) < 64) {
     k[len(k)] = 0;
   }
-  var ipad = [];
-  var opad = [];
+  let ipad = [];
+  let opad = [];
   for b in k {
     ipad[len(ipad)] = b ^ 0x36;
     opad[len(opad)] = b ^ 0x5C;

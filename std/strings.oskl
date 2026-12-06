@@ -55,7 +55,7 @@ fn _contains(haystack: string, needle: string): bool {
 //   words("   ")           -> []
 @MustUse
 fn words(s: string): array {
-  var out = [];
+  let out = [];
   var i = 0;
   let n = len(s);
   while (i < n) {
@@ -121,7 +121,7 @@ fn countOf(s: string, needle: string): int {
 //   indexOfAll("aaaa", "aa")   -> [0, 2]
 @MustUse
 fn indexOfAll(s: string, needle: string): array {
-  var out = [];
+  let out = [];
   let n = len(needle);
   if (n == 0) {
     return out;

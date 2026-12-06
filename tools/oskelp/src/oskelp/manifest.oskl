@@ -159,7 +159,7 @@ fn fromDocument(document: map, file: string): map {
   }
 
   // `authors` is a known key; an invalid shape is an error, not a warning.
-  var authors = [];
+  let authors = [];
   if (table.has("authors")) {
     let declaredAuthors = table["authors"];
     if (type(declaredAuthors) != "array") {
@@ -174,14 +174,14 @@ fn fromDocument(document: map, file: string): map {
   }
 
   // The reference walks `std::map`s, so its warnings come out in sorted order.
-  var warnings = [];
+  let warnings = [];
   for key in table.keys().sorted() {
     if (key != "name" && key != "version" && key != "entry" && key != "authors") {
       warnings.push("[package] unknown key '${key}'");
     }
   }
 
-  var deps = {};
+  let deps = {};
   let declared = document["dependencies"];
   if (type(declared) == "map") {
     for dependency in declared.keys().sorted() {

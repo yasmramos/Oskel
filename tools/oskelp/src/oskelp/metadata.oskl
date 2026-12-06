@@ -70,7 +70,7 @@ fn _targetName(base: string, file: string): string {
 }
 
 fn _targets(package: map): string {
-  var entries = [];
+  let entries = [];
   if (package.entry != "") {
     let entry = manifest.absolute(path.join(package.dir, package.entry));
     entries.push({kind: "bin", name: package.name, path: entry});

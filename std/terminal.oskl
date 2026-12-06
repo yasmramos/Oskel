@@ -161,7 +161,7 @@ fn style(text: any, rest: any...): string {
   if (len(rest) == 0) {
     return str(text);
   }
-  var parts = [];
+  let parts = [];
   for item in rest {
     parts[len(parts)] = code(item);
   }

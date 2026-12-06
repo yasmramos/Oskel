@@ -55,17 +55,17 @@ fn isOperatorChar(c: string): bool {
 // is a small state machine: numbers are a run of digits, optionally a decimal
 // point.
 fn tokenize(src: string): map {
-  var tokens = [];
+  let tokens = [];
   var i = 0;
   while (i < src.length) {
-    var c = src[i];
+    let c = src[i];
     if (isSpace(c)) {
       i = i + 1;
     } else if (isDigit(c) || c == ".") {
-      var start = i;
+      let start = i;
       var seenDot = false;
       while (i < src.length) {
-        var d = src[i];
+        let d = src[i];
         if (isDigit(d)) {
           i = i + 1;
         } else if (d == "." && !seenDot) {
@@ -81,7 +81,7 @@ fn tokenize(src: string): map {
       // prefix; the lexer peeks at the next character.
       var text = c;
       if (i + 1 < src.length) {
-        var two = src[i:i + 2];
+        let two = src[i:i + 2];
         if (two == "**" || two == "<=" || two == ">=" || two == "==" || two == "!=") {
           text = two;
         }
@@ -109,10 +109,10 @@ fn tokenize(src: string): map {
 fn makeParser(tokens: array): map {
   var pos = 0;
 
-  var peek = () => tokens[pos];
-  var atEnd = () => tokens[pos].kind == "end";
-  var advance = () => {
-    var t = tokens[pos];
+  let peek = () => tokens[pos];
+  let atEnd = () => tokens[pos].kind == "end";
+  let advance = () => {
+    let t = tokens[pos];
     pos = pos + 1;
     return t;
   };
@@ -130,8 +130,8 @@ fn makeParser(tokens: array): map {
   // parseUnary := ('-' | '+') parseUnary | parsePrimary
   parseUnary = () => {
     if (!atEnd() && peek().kind == "op" && (peek().text == "-" || peek().text == "+")) {
-      var op = advance().text;
-      var operand = parseUnary();
+      let op = advance().text;
+      let operand = parseUnary();
       if (!operand.ok) { return operand; }
       return ok({"kind": "un", "op": op, "operand": operand.value});
     }
@@ -140,11 +140,11 @@ fn makeParser(tokens: array): map {
 
   // parsePower := parseUnary ('**' parsePower)?   -- right associative
   parsePower = () => {
-    var base = parseUnary();
+    let base = parseUnary();
     if (!base.ok) { return base; }
     if (!atEnd() && peek().kind == "op" && peek().text == "**") {
       advance();
-      var exp = parsePower();
+      let exp = parsePower();
       if (!exp.ok) { return exp; }
       return ok({"kind": "bin", "op": "**", "lhs": base.value, "rhs": exp.value});
     }
@@ -157,8 +157,8 @@ fn makeParser(tokens: array): map {
     if (!left.ok) { return left; }
     while (!atEnd() && peek().kind == "op" &&
            (peek().text == "*" || peek().text == "/" || peek().text == "%")) {
-      var op = advance().text;
-      var right = parsePower();
+      let op = advance().text;
+      let right = parsePower();
       if (!right.ok) { return right; }
       left = ok({"kind": "bin", "op": op, "lhs": left.value, "rhs": right.value});
     }
@@ -170,8 +170,8 @@ fn makeParser(tokens: array): map {
     var left = parseTerm();
     if (!left.ok) { return left; }
     while (!atEnd() && peek().kind == "op" && (peek().text == "+" || peek().text == "-")) {
-      var op = advance().text;
-      var right = parseTerm();
+      let op = advance().text;
+      let right = parseTerm();
       if (!right.ok) { return right; }
       left = ok({"kind": "bin", "op": op, "lhs": left.value, "rhs": right.value});
     }
@@ -183,16 +183,16 @@ fn makeParser(tokens: array): map {
     if (atEnd()) {
       return fail("unexpected end of input");
     }
-    var t = peek();
+    let t = peek();
     if (t.kind == "num") {
       advance();
       return ok({"kind": "num", "text": t.text});
     }
     if (t.kind == "op" && t.text == "(") {
       advance();
-      var inner = parseExpr();
+      let inner = parseExpr();
       if (!inner.ok) { return inner; }
-      var close = advance();
+      let close = advance();
       if (close.text != ")") {
         return fail("expected ')', found '${close.text}'");
       }
@@ -234,11 +234,11 @@ fn parseNumber(text: string): double {
   var seenDot = false;
   var i = 0;
   while (i < text.length) {
-    var c = text[i];
+    let c = text[i];
     if (c == ".") {
       seenDot = true;
     } else {
-      var d = digitValue(c);
+      let d = digitValue(c);
       if (seenDot) {
         value = value + d * scale;
         scale = scale * 0.1;
@@ -288,7 +288,7 @@ fn sin(x: double): double {
   var sign = 1.0;
   var k = 0;
   while (k < 10) {
-    var n = 2 * k + 1;
+    let n = 2 * k + 1;
     result = result + sign * power(x, n) / factorial(n);
     sign = -sign;
     k = k + 1;
@@ -321,19 +321,19 @@ fn applyBinary(op: string, a: double, b: double): map {
 // Walks the AST. Returns `{ok, value}` so an error propagates up the recursion
 // without a single exception; every caller checks `ok`.
 fn evalNode(node: map): map {
-  var kind = node.kind;
+  let kind = node.kind;
   if (kind == "num") {
     return ok(parseNumber(node.text));
   }
   if (kind == "un") {
-    var inner = evalNode(node.operand);
+    let inner = evalNode(node.operand);
     if (!inner.ok) { return inner; }
     if (node.op == "-") { return ok(-inner.value); }
     return ok(inner.value);
   }
-  var left = evalNode(node.lhs);
+  let left = evalNode(node.lhs);
   if (!left.ok) { return left; }
-  var right = evalNode(node.rhs);
+  let right = evalNode(node.rhs);
   if (!right.ok) { return right; }
   return applyBinary(node.op, left.value, right.value);
 }
@@ -342,10 +342,10 @@ fn evalNode(node: map): map {
 
 // Evaluates one expression string end to end.
 fn evaluate(src: string): map {
-  var lexed = tokenize(src);
+  let lexed = tokenize(src);
   if (!lexed.ok) { return lexed; }
-  var parser = makeParser(lexed.value);
-  var parsed = parser.parse();
+  let parser = makeParser(lexed.value);
+  let parsed = parser.parse();
   if (!parsed.ok) { return parsed; }
   return evalNode(parsed.value);
 }
@@ -353,7 +353,7 @@ fn evaluate(src: string): map {
 // Evaluates and prints one expression. `str` renders a whole float without a
 // trailing ".0", so 42.0 prints as "42" and 3.5 as "3.5".
 fn run(src: string): void {
-  var result = evaluate(src);
+  let result = evaluate(src);
   if (result.ok) {
     print("${src} = ${result.value}");
   } else {

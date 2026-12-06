@@ -68,7 +68,7 @@ fn _metric(label: string, amount: any): any {
 
 fn _trialPanel(): any {
   let trial = core.trialBalance(_book);
-  var items = [];
+  let items = [];
   for row in trial.rows {
     let side = money.isZero(row.debit)
       ? "Cr " + money.formatGrouped(row.credit)
@@ -90,7 +90,7 @@ fn _trialPanel(): any {
 
 fn _recentPanel(): any {
   let entries = core.sortedEntries(_book);
-  var items = [];
+  let items = [];
   var index = len(entries) - 1;
   while (index >= 0 && len(items) < 5) {
     let entry = entries[index];
@@ -140,7 +140,7 @@ fn _overviewPage(): array {
 }
 
 fn _journalPage(): array {
-  var items = [];
+  let items = [];
   for entry in core.sortedEntries(_book) {
     items.push(entry.date + "  " + entry.id + "  "
       + entry.memo.padEnd(30)
@@ -160,7 +160,7 @@ fn _journalPage(): array {
 }
 
 fn _accountsPage(): array {
-  var items = [];
+  let items = [];
   for value in _book.chart {
     let amount = core.balance(_book, value.code);
     if (!_showZero && money.isZero(amount)) {

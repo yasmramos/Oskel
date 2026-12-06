@@ -149,7 +149,7 @@ fn sampleWithReplacement(xs: array, count: int): array {
   if (count > 0 && n == 0) {
     panic("rand.sampleWithReplacement: cannot draw from an empty array");
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < count) {
     out.push(xs[random(n)]);

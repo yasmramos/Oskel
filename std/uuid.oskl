@@ -87,7 +87,7 @@ fn tryParse(text: any): map {
     return {ok: false, value: nil,
       error: "std.uuid.parse: expected 32 hexadecimal digits"};
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < 32) {
     let hi = _hexValue(s[i]);
@@ -198,7 +198,7 @@ fn compare(left: any, right: any): int {
 // seed the same value produce the same UUID.
 @MustUse
 fn v4(): string {
-  var bytes = [];
+  let bytes = [];
   var i = 0;
   while (i < 16) {
     bytes[len(bytes)] = random(0, 256);
@@ -227,7 +227,7 @@ fn _nameBytes(name: any): array {
 @MustUse
 fn v5(namespace: any, name: any): string {
   let ns = parse(namespace);
-  var input = [];
+  let input = [];
   for b in ns {
     input[len(input)] = b;
   }
@@ -235,7 +235,7 @@ fn v5(namespace: any, name: any): string {
     input[len(input)] = b;
   }
   let digest = _hash.sha1(input);
-  var bytes = digest[0:16];
+  let bytes = digest[0:16];
   bytes[6] = (bytes[6] & 0x0F) | 0x50;
   bytes[8] = (bytes[8] & 0x3F) | 0x80;
   return _formatBytes(bytes);

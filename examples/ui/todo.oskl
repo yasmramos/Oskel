@@ -66,7 +66,7 @@ fn removeTask(index) {
 }
 
 fn clearDone() {
-  var remaining = [];
+  let remaining = [];
   for task in tasks {
     if (task.done == false) {
       remaining.push(task);
@@ -96,7 +96,7 @@ fn taskRow(task, index) {
 }
 
 fn refresh() {
-  var rows = [];
+  let rows = [];
   for i in 0..len(tasks) {
     rows.push(taskRow(tasks[i], i));
   }

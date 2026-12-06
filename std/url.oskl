@@ -365,7 +365,7 @@ fn _decode(s: any, plusAsSpace: bool): string {
   if (type(s) != "string") {
     panic("std.url.decode: expected a string");
   }
-  var bytes = [];
+  let bytes = [];
   var i = 0;
   while (i < len(s)) {
     let c = s[i];
@@ -411,7 +411,7 @@ fn decodeQueryComponent(s: any): string {
 // trailing `&` are ignored; a name without `=` has the empty value.
 @MustUse
 fn parseQuery(query: any): array {
-  var out = [];
+  let out = [];
   if (query == nil || len(query) == 0) {
     return out;
   }
@@ -443,7 +443,7 @@ fn parseQuery(query: any): array {
 // A query map with the last value of each name.
 @MustUse
 fn parseQueryMap(query: any): map {
-  var out = {};
+  let out = {};
   for pair in parseQuery(query) {
     out[pair.name] = pair.value;
   }
@@ -453,7 +453,7 @@ fn parseQueryMap(query: any): map {
 // A query map with every value of each name, in order.
 @MustUse
 fn parseQueryAll(query: any): map {
-  var out = {};
+  let out = {};
   for pair in parseQuery(query) {
     if (out[pair.name] == nil) {
       out[pair.name] = [];
@@ -477,7 +477,7 @@ fn queryGet(query: any, name: string): any {
 // Every value of `name` in a query, in order.
 @MustUse
 fn queryGetAll(query: any, name: string): array {
-  var out = [];
+  let out = [];
   for pair in parseQuery(query) {
     if (pair.name == name) {
       out[len(out)] = pair.value;
@@ -493,7 +493,7 @@ fn buildQuery(pairs: any): string {
   if (type(pairs) != "array") {
     panic("std.url.buildQuery: expected an array of {name, value} pairs");
   }
-  var parts = [];
+  let parts = [];
   for pair in pairs {
     if (type(pair) != "map") {
       panic("std.url.buildQuery: every pair must be a map");
@@ -593,7 +593,7 @@ fn _merge(basePath: string, refPath: string, baseHasAuthority: bool): string {
 fn resolve(base: any, reference: any): string {
   let b = parse(base);
   let r = parse(reference);
-  var target = {};
+  let target = {};
   if (r.scheme != nil) {
     target.scheme = r.scheme;
     target.user = r.user;

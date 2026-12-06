@@ -150,7 +150,7 @@ fn _readHex(state: map, digits: int): int {
 }
 
 fn _parseFlags(flags: string): map {
-  var options = {i: false, m: false, s: false};
+  let options = {i: false, m: false, s: false};
   for c in flags {
     if (c == "i") {
       options.i = true;
@@ -330,7 +330,7 @@ fn _parseClass(state: map): map {
     negate = true;
     state.pos = state.pos + 1;
   }
-  var items = [];
+  let items = [];
   var first = true;
   var closed = false;
   while (state.pos < len(state.pattern)) {
@@ -520,7 +520,7 @@ fn _parseTerm(state: map): map {
 }
 
 fn _parseSequence(state: map): map {
-  var nodes = [];
+  let nodes = [];
   while (state.pos < len(state.pattern)) {
     let c = state.pattern[state.pos];
     if (c == "|" || c == ")") {
@@ -536,7 +536,7 @@ fn _parseAlternation(state: map): map {
   if (state.pos >= len(state.pattern) || state.pattern[state.pos] != "|") {
     return first;
   }
-  var branches = [first];
+  let branches = [first];
   while (state.pos < len(state.pattern) && state.pattern[state.pos] == "|") {
     state.pos = state.pos + 1;
     branches[len(branches)] = _parseSequence(state);
@@ -555,7 +555,7 @@ fn compileWith(pattern: any, flags: any): map {
     panic("std.regex: expected a flags string");
   }
   let options = _parseFlags(flags);
-  var state = {
+  let state = {
     pattern: pattern,
     pos: 0,
     groups: 0,
@@ -642,7 +642,7 @@ fn _replacement(value: any): string {
 // --- matching ---------------------------------------------------------------
 
 fn _emptyCaps(groupCount: int): array {
-  var caps = [];
+  let caps = [];
   var i = 0;
   while (i < 2 * (groupCount + 1)) {
     caps[len(caps)] = -1;
@@ -895,7 +895,7 @@ fn _matchAt(regex: map, text: string, start: int): any {
 
 fn _matchMap(regex: map, text: string, result: map): map {
   let caps = result.caps;
-  var groups = [];
+  let groups = [];
   var index = 1;
   while (index <= regex.groupCount) {
     let start = caps[2 * index];
@@ -907,7 +907,7 @@ fn _matchMap(regex: map, text: string, result: map): map {
     }
     index = index + 1;
   }
-  var named = {};
+  let named = {};
   for name, groupIndex in regex.names {
     let start = caps[2 * groupIndex];
     let end = caps[2 * groupIndex + 1];
@@ -1000,7 +1000,7 @@ fn fullMatch(pattern: any, text: any): any {
 fn findAll(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
-  var out = [];
+  let out = [];
   var pos = 0;
   while (pos <= len(subject)) {
     let match = _searchFrom(regex, subject, pos);
@@ -1155,7 +1155,7 @@ fn replaceAll(pattern: any, text: any, replacement: any): string {
 fn split(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
-  var out = [];
+  let out = [];
   var last = 0;
   var pos = 0;
   while (pos <= len(subject)) {

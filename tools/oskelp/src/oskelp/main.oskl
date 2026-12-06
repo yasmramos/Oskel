@@ -13,7 +13,7 @@ const VERSION = "0.6.0";
 // The help text. `usage` writes it to stdout (a help request); `usageError`
 // writes it to stderr, where the reference puts it for an unknown command.
 fn _usageLines(): array {
-  var lines = [];
+  let lines = [];
   lines.push("usage:");
   lines.push("  oskelp new <dir> [--name <name>] [--vcs none|git]");
   lines.push("  oskelp init [dir] [--name <name>] [--vcs none|git]");
@@ -268,7 +268,7 @@ if (command == "new") {
                        "rest");
   // A positional before `--` is the program's too, and in the order it was
   // written: everything after `--` follows.
-  var extra = [];
+  let extra = [];
   for argument in parsed.positionals {
     extra.push(argument);
   }

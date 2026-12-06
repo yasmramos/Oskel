@@ -281,13 +281,13 @@ fn _parseDocument(s: map, root: map): bool {
 // `error` is `std.ini: line:column: reason` when `ok` is false.
 @MustUse
 fn tryParse(text: string): map {
-  var state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
+  let state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
   // A UTF-8 BOM is what a Windows editor writes; it is not part of the first
   // key's name.
   if (len(text) > 0 && text[0] == "\uFEFF") {
     state.pos = 1;
   }
-  var root = {};
+  let root = {};
   if (!_parseDocument(state, root)) {
     return {ok: false, value: nil, error: "std.ini: " + state.error};
   }
@@ -522,7 +522,7 @@ fn getBoolOr(document: any, section: string, key: string, fallback: bool): bool 
 
 @MustUse
 fn _sortedKeys(table: map): array {
-  var keys = [];
+  let keys = [];
   for key in table {
     keys.push(key);
   }
@@ -676,7 +676,7 @@ fn render(document: map): string {
 // edit cannot change the file's line endings.
 @MustUse
 fn _splitLines(text: string): array {
-  var lines = [];
+  let lines = [];
   var current = "";
   for c in text {
     current = current + c;
@@ -850,7 +850,7 @@ fn _setValueText(text: string, section: string, key: string, value: any): string
   }
   let eol = text.contains("\r\n") ? "\r\n" : "\n";
   let rendered = key + " = " + _quoteValue(value);
-  var lines = _splitLines(text);
+  let lines = _splitLines(text);
   let range = _sectionRange(lines, section);
 
   if (!range.found) {
@@ -910,7 +910,7 @@ fn setValue(text: string, section: string, key: string, value: any): string {
 fn removeKey(text: string, section: string, key: string): map {
   let bom = len(text) > 0 && text[0] == "\uFEFF";
   let body = bom ? text[1:len(text)] : text;
-  var lines = _splitLines(body);
+  let lines = _splitLines(body);
   if (section != GLOBAL_SECTION && !_sectionRange(lines, section).found) {
     return {ok: false, text: text,
       error: "std.ini: no [" + section + "] section"};

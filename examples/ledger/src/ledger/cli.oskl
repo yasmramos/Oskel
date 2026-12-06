@@ -130,7 +130,7 @@ fn _post(book: map, args: array, dataPath: string): int {
   if (len(memo) == 0) {
     return _fail("the memo must not be empty", 2);
   }
-  var lines = [];
+  let lines = [];
   var debitTotal = money.zero();
   var creditTotal = money.zero();
   for lineSpec in args[2:len(args)] {

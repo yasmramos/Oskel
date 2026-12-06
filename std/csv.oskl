@@ -149,7 +149,7 @@ fn _parseField(state: map): string {
 // One record, consuming its separator. A trailing delimiter therefore leaves
 // one empty field at the end, as RFC 4180 requires.
 fn _parseRecord(state: map): array {
-  var row = [];
+  let row = [];
   while (true) {
     let field = _parseField(state);
     if (state.error != nil) {
@@ -176,7 +176,7 @@ fn _parseRecord(state: map): array {
 // Every record. A separator at the very end of the input closes the last
 // record without adding an empty one; an empty input has no records at all.
 fn _parseAll(state: map): array {
-  var rows = [];
+  let rows = [];
   if (len(state.text) == 0) {
     return rows;
   }
@@ -347,7 +347,7 @@ fn toMaps(rows: array): array {
   if (type(header) != "array") {
     panic("std.csv.toMaps: the header record must be an array");
   }
-  var seen = {};
+  let seen = {};
   var h = 0;
   while (h < len(header)) {
     let name = header[h];
@@ -360,14 +360,14 @@ fn toMaps(rows: array): array {
     seen[name] = true;
     h = h + 1;
   }
-  var out = [];
+  let out = [];
   var r = 1;
   while (r < len(rows)) {
     let row = rows[r];
     if (type(row) != "array") {
       panic("std.csv.toMaps: every record must be an array");
     }
-    var record = {};
+    let record = {};
     var c = 0;
     while (c < len(header)) {
       record[header[c]] = c < len(row) ? row[c] : "";
@@ -390,7 +390,7 @@ fn fromMaps(records: array, columns: array): array {
   if (type(columns) != "array") {
     panic("std.csv.fromMaps: expected an array of column names");
   }
-  var seen = {};
+  let seen = {};
   var c = 0;
   while (c < len(columns)) {
     let name = columns[c];
@@ -403,7 +403,7 @@ fn fromMaps(records: array, columns: array): array {
     seen[name] = true;
     c = c + 1;
   }
-  var rows = [];
+  let rows = [];
   rows[len(rows)] = columns[0:len(columns)];
   var r = 0;
   while (r < len(records)) {
@@ -411,7 +411,7 @@ fn fromMaps(records: array, columns: array): array {
     if (type(record) != "map") {
       panic("std.csv.fromMaps: every record must be a map");
     }
-    var row = [];
+    let row = [];
     c = 0;
     while (c < len(columns)) {
       row[len(row)] = _fieldText(record[columns[c]]);

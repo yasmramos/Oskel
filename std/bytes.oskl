@@ -111,7 +111,7 @@ fn _isContinuation(value: int): bool {
 //   fromString("hé") -> [104, 195, 169]
 @MustUse
 fn fromString(s: string): array {
-  var out = [];
+  let out = [];
   for ch in s {
     for value in _utf8Bytes(ord(ch)) {
       out[len(out)] = value;
@@ -236,7 +236,7 @@ fn hexDecode(text: string): array {
   if (len(text) % 2 != 0) {
     panic("std.bytes.hexDecode: expected an even number of digits");
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(text)) {
     let high = _hexValue(text[i]);
@@ -354,7 +354,7 @@ fn _base64Decode(text: string, urlSafe: bool): array {
     panic("std.bytes.base64Decode: invalid Base64 length");
   }
 
-  var out = [];
+  let out = [];
   var i = 0;
   while (i + 4 <= len(clean)) {
     let a = _b64Value(clean[i], urlSafe);
@@ -583,7 +583,7 @@ fn writeI32BE(value: int): array {
 fn concat(left: array, right: array): array {
   _checkBytes(left);
   _checkBytes(right);
-  var out = [];
+  let out = [];
   for value in left {
     out[len(out)] = value;
   }
@@ -600,7 +600,7 @@ fn slice(bytes: array, start: int, end: int): array {
   if (start < 0 || end < start || end > len(bytes)) {
     panic("std.bytes.slice: invalid range " + str(start) + ".." + str(end));
   }
-  var out = [];
+  let out = [];
   var i = start;
   while (i < end) {
     out[len(out)] = bytes[i];
@@ -713,7 +713,7 @@ fn compare(left: array, right: array): int {
 @MustUse
 fn reversed(bytes: array): array {
   _checkBytes(bytes);
-  var out = [];
+  let out = [];
   var i = len(bytes) - 1;
   while (i >= 0) {
     out[len(out)] = bytes[i];
@@ -729,7 +729,7 @@ fn repeat(bytes: array, count: int): array {
   if (count < 0) {
     panic("std.bytes.repeat: count must not be negative");
   }
-  var out = [];
+  let out = [];
   var n = 0;
   while (n < count) {
     for value in bytes {
