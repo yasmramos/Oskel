@@ -254,6 +254,13 @@ may change between minor versions.
 
 ### Changed
 
+- **`std.clib` constants follow the target's C library.** `EAGAIN`, the socket
+  errors and the name errors used to keep the Linux numbers on every platform,
+  so a macOS or Windows program that compared `errno()` against them could be
+  off. The module resolves the ones that differ when it loads, and
+  `tests/native_build_clib.oskl` pins all 50 constants on Linux, macOS and
+  Windows.
+
 - **`oskelint --fix` removes a provably unused declaration.** A local whose
   initializer is a literal, an array/map/struct literal of those values, a
   lambda or absent has no observable effect, so the declaration is deleted

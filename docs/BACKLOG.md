@@ -1165,10 +1165,12 @@ git history. Item numbers are stable and never reused.
   declaration of an accessor, no `buffer(4)`/`memcpy` dance, and no Linux-only
   refusal. `oskel build` still refuses a freestanding image and WebAssembly,
   which have no C library, and `oskel.build_clib_hosted` runs the fixture on the
-  VM and as a hosted image on Linux, macOS and Windows. Still open: the `E*`
-  constants keep the Linux numbering, so a macOS or Windows program that
-  compares against them can be off (`ENOTEMPTY` and friends differ); compare
-  against the names, not the numbers, until a per-target table lands. (closed).
+  VM and as a hosted image on Linux, macOS and Windows. The `E*` constants that
+  differ per C library (`EAGAIN`, the socket and name errors) are resolved when
+  the module loads through `platform()`, so a macOS or Windows program compares
+  `errno()` against the right number; a constant the target does not define
+  keeps the Linux value. `tests/native_build_clib.oskl` pins all 50 on the three
+  hosted platforms. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
