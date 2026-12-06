@@ -1,0 +1,7 @@
+// `input()` reads one line from standard input and answers `nil` at the end of
+// it. The harness feeds `native_build_input.stdin` to the VM and the image, so
+// the empty line and the two end-of-input calls are the point of the fixture.
+print("first =", input("name? "));
+print("second =", input());
+print("eof =", input());
+print("eof again =", input());

@@ -316,6 +316,70 @@ void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label mono
   code.retInsn();
 }
 
+void emitLineReader(CodeGen& code, CodeGen::Label read, CodeGen::Label readFd, StdinSource source) {
+  constexpr std::int64_t kWinStdInputHandle = -10;
+  CodeGen::Label loop = code.newLabel();
+  CodeGen::Label done = code.newLabel();
+  CodeGen::Label eof = code.newLabel();
+  CodeGen::Label epilogueLabel = code.newLabel();
+
+  code.bind(read);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.push(X64Reg::Rbx);
+  code.push(X64Reg::R12);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movReg(X64Reg::R12, X64Reg::Rdi);         // current = buf
+  code.movReg(X64Reg::Rbx, X64Reg::Rsi);         // len
+  code.addReg(X64Reg::Rbx, X64Reg::R12);         // end = buf + len
+  code.movToMem(X64Reg::Rbp, -24, X64Reg::R12);  // start
+
+  code.bind(loop);
+  code.cmpReg(X64Reg::R12, X64Reg::Rbx);
+  code.jcc(Jcc::Ae, done);  // the buffer is full; the rest stays for the next call
+
+  if (source == StdinSource::WindowsHandle) {
+    code.subRegImm32(X64Reg::Rsp, 32);
+    code.movImm(X64Reg::Rcx, kWinStdInputHandle);
+    callImport(code, PeImport::GetStdHandle);
+    code.addImm32(X64Reg::Rsp, 32);
+    code.movReg(X64Reg::Rdi, X64Reg::Rax);
+  } else {
+    code.xorReg(X64Reg::Rdi, X64Reg::Rdi);  // fd 0
+  }
+  code.movReg(X64Reg::Rsi, X64Reg::R12);
+  code.movImm(X64Reg::Rdx, 1);
+  code.callLabel(readFd);
+  code.cmpImm32(X64Reg::Rax, 1);
+  code.jcc(Jcc::Ne, eof);  // 0 or an error is the end of the input
+
+  code.movzxFromMem(X64Reg::Rcx, X64Reg::R12, 0);
+  code.cmpImm32(X64Reg::Rcx, '\n');
+  code.jcc(Jcc::Eq, done);  // drop the newline
+  code.addImm32(X64Reg::R12, 1);
+  code.jmp(loop);
+
+  code.bind(eof);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -24);
+  code.cmpReg(X64Reg::R12, X64Reg::Rcx);
+  code.jcc(Jcc::Ne, done);  // a partial line before the end
+  code.movImm(X64Reg::Rax, -1);
+  code.jmp(epilogueLabel);
+
+  code.bind(done);
+  code.movReg(X64Reg::Rax, X64Reg::R12);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -24);
+  code.subReg(X64Reg::Rax, X64Reg::Rcx);
+
+  code.bind(epilogueLabel);
+  code.addImm32(X64Reg::Rsp, 16);
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+}
+
 std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handles,
                                       CodeGen::Label programEntry) {
   // --- long oskel_write(long fd, const char* buf, long len) ---

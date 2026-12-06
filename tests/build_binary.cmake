@@ -7,6 +7,13 @@
 #   -DOSKEL_SCRIPT=<the .oskl file to build>
 #   -DOSKEL_TEST_NAME=<the CTest name, used for a unique output path>
 #   -DOSKEL_ARGS=<optional list of script arguments>
+#   -DOSKEL_STDIN=<optional file fed to standard input of both runs>
+#   -DOSKEL_BUILD_MODE=<optional `--mode` value, e.g. `hosted`>
+#
+# `OSKEL_STDIN` is passed to *both* runs, so a fixture that reads `input()` sees
+# the same lines in the VM and in the image. `OSKEL_BUILD_MODE` selects the
+# link mode; the static-link assertion is skipped for `hosted`, whose binary is
+# dynamically linked by construction.
 #
 # `OSKEL_ARGS` is passed to *both* runs, so a fixture that reads `args()` sees
 # the same vector in the VM and in the binary. It is a CMake list (a semicolon
@@ -42,8 +49,17 @@ endif()
 set(out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}${exe_suffix}")
 file(REMOVE "${out}")
 
+set(mode_args)
+if(DEFINED OSKEL_BUILD_MODE)
+  set(mode_args --mode "${OSKEL_BUILD_MODE}")
+endif()
+set(stdin_args)
+if(DEFINED OSKEL_STDIN)
+  set(stdin_args INPUT_FILE "${OSKEL_STDIN}")
+endif()
+
 execute_process(
-  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}"
+  COMMAND "${OSKEL_EXE}" build ${mode_args} "${OSKEL_SCRIPT}" -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
@@ -59,7 +75,7 @@ endif()
 
 # The reference output is the development VM's: the AOT binary must agree.
 execute_process(
-  COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}" ${OSKEL_ARGS}
+  COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}" ${OSKEL_ARGS} ${stdin_args}
   RESULT_VARIABLE vm_exit
   OUTPUT_VARIABLE vm_stdout
 )
@@ -68,7 +84,7 @@ if(NOT vm_exit EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND "${out}" ${OSKEL_ARGS}
+  COMMAND "${out}" ${OSKEL_ARGS} ${stdin_args}
   RESULT_VARIABLE run_exit
   OUTPUT_VARIABLE run_stdout
   ERROR_VARIABLE run_stderr
@@ -87,7 +103,7 @@ endif()
 # A freestanding ELF binary must not depend on a shared runtime. The PE target
 # has no `ldd` and needs none: a PE that imports only kernel32.dll is static by
 # construction.
-if(UNIX)
+if(UNIX AND NOT OSKEL_BUILD_MODE STREQUAL "hosted")
   execute_process(
     COMMAND ldd "${out}"
     RESULT_VARIABLE ldd_exit

@@ -3107,6 +3107,27 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endforeach()
 
+    # `input()` reads standard input on every AOT target now, so the harness
+    # feeds the same file to the VM and the image. The freestanding case covers
+    # the syscall/kernel32 line reader; the hosted one the CRT descriptor.
+    add_test(NAME oskel.build_binary_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.oskl"
+        "-DOSKEL_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.stdin"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(NOT WIN32)
+      add_test(NAME oskel.build_hosted_input
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_input"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.oskl"
+          "-DOSKEL_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.stdin"
+          "-DOSKEL_BUILD_MODE=hosted"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
     # An `extern "C"` symbol is a host binding the AOT backend cannot resolve
     # (the FFI lowering is PHASE 7f), so `oskel build` must fail with the
     # dedicated message and write no binary.
@@ -4530,6 +4551,12 @@ endif()
        OR name STREQUAL "native_build_asm_branches"
        OR name STREQUAL "asm_label_unknown" OR name STREQUAL "asm_label_duplicate"
        OR name STREQUAL "asm_label_as_data")
+      continue()
+    endif()
+    # `native_build_input` reads standard input, so the glob would block
+    # waiting for a terminal. `oskel.build_binary_input` and
+    # `oskel.build_hosted_input` feed the same file to the VM and the image.
+    if(name STREQUAL "native_build_input")
       continue()
     endif()
     # `native_build_link_lib` binds a symbol only the helper shared library

@@ -960,19 +960,6 @@ a section is a closed item.
 
 ---
 
-## 18. Platform
-
-8. **[P2]** `input()` is bare-metal only in the AOT backend. The language
-   reference promises a line with `nil` at the end of the input, and the VM and
-   WASM honor it, but `oskel build --mode hosted` rejects the name with "a
-   hosted image reads standard input instead" and a freestanding Linux/Windows
-   image has no `entry.read` binding. The hosted and freestanding preludes
-   should bind a line reader over fd 0, the builtin should map EOF to `nil`
-   (the read handle answers -1), and a fixture fed by an input file should pin
-   the VM/AOT parity.
-
----
-
 ## 19. Tests
 
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
@@ -1264,6 +1251,13 @@ git history. Item numbers are stable and never reused.
   `PlatformPosix::flush` forwards to the stream. (closed).
 - #6 — noted at `rawSyscall`: MSVC does not accept the inline asm, so the path
   is GCC/Clang on Linux x86-64 and every other host uses the stub. (closed).
+- #8 — `input()` was bare-metal only in AOT. `emitLineReader` binds `entry.read`
+  on every prelude (fd 0 on POSIX and hosted Windows, `GetStdHandle` +
+  `ReadFile` freestanding Windows, the keyboard bare metal), the builtin maps a
+  negative read to `nil`, and `tests/build_binary.cmake` feeds
+  `native_build_input.stdin` to both engines through `OSKEL_STDIN`;
+  `oskel.build_binary_input` and `oskel.build_hosted_input` are the coverage.
+  (closed).
 
 ### 19. Tests
 

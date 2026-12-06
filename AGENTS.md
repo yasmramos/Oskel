@@ -2320,7 +2320,7 @@ corpus are clean.
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
-  its own message: the streaming file builtins and `input` on anything but bare metal,
+  its own message: the streaming file builtins on anything but bare metal,
   `args` where the entry receives an argument vector (Linux freestanding and
   hosted), and `memSize` which only bare metal backs. The gate matters because
   the fallback message --
@@ -2328,7 +2328,14 @@ corpus are clean.
   program that spelled a real builtin correctly must not see it. A `native fn`
   used as a rejection fixture therefore has to be a symbol the backend has *no*
   binding for (`getpid`, not `clock`) -- `clock` became a builtin and stopped
-  working as that fixture.
+  working as that fixture. `input()` is the exception to the per-target gates:
+  every prelude binds `entry.read` now (bare metal the keyboard, the rest a line
+  reader over standard input), so `emitLineReader` is emitted only when the
+  program mentions the name, and an image that does not call it stays byte for
+  byte. The reader answers -1 at the end of the input, which the builtin turns
+  into `nil`; `tests/build_binary.cmake` feeds the same `OSKEL_STDIN` file to
+  the VM and the image, and `native_build_input` is out of the VM glob because
+  the glob would block on a terminal.
 - A check that reads the source tree must name the *basename* of the file it
   wants, never a fixed `src/<name>.cpp` path, and must fail loudly when the file
   is missing. `tests/check_vscode_grammar.cmake` reads the keyword table, the
