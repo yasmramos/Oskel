@@ -118,6 +118,13 @@ what is not true rather than reporting it as a caveat:
   guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
   command line, PHASE 10.3b) instead of skipping it, and fails once the argument
   vector lands, so the exception cannot outlive the gap.
+- Full projects under `examples/<name>/` are outside the `examples/*.oskl`
+  glob. `examples/ledger` is driven by `oskelp.example_ledger`;
+  `examples/baremetal-hello` is driven by `oskelp.example_baremetal`
+  (`tests/run_example_baremetal.cmake`), which runs `oskelp check` and
+  `oskelp test`, builds the multiboot image and boots it under QEMU when
+  `qemu-system-x86_64` is on `PATH`. The kernel is a project, not a globbed
+  example, so adding or changing it does not need a new `examples.<name>` entry.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is

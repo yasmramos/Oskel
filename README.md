@@ -569,6 +569,11 @@ oskel build --target x86_64-freestanding-sysv hello.oskl -o hello.elf
 qemu-system-x86_64 -kernel hello.elf -serial stdio -display none
 ```
 
+A complete project, [`examples/baremetal-hello`](examples/baremetal-hello/README.md),
+goes further: it is scaffolded with `oskelp`, reads the multiboot memory map,
+CPUID, the TSC and the CMOS RTC through `asm fn` port I/O, waits for the PIT
+interrupt and prints a boot report over COM1.
+
 The same image boots from GRUB or Limine with a multiboot entry. The whole
 language core that builds for Linux builds here too — the two share the
 lowering and the embedded runtime; the divergences in

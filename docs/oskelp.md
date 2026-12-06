@@ -641,6 +641,25 @@ never imports SDL or Skia, so the freestanding build is unchanged. The
 and compares the VM and native trial balances byte for byte; it also checks
 that both manifests compile.
 
+## Worked example: `examples/baremetal-hello`
+
+A second complete project, also created with `oskelp new`, is a multiboot
+kernel for the bare-metal target:
+
+```sh
+oskelp build --target x86_64-freestanding-sysv \
+  --manifest-path examples/baremetal-hello/oskel.toml
+cd examples/baremetal-hello && ./scripts/run-qemu.sh
+```
+
+The Oskel code reads the multiboot memory map, CPUID, the TSC and the CMOS
+real-time clock, waits for the PIT interrupt and prints a boot report over
+COM1. `oskelp test` still runs the pure formatting tests on the development
+VM; only `oskelp build --target x86_64-freestanding-sysv` produces the kernel.
+The `oskelp.example_baremetal` CTest checks and tests the project, builds the
+image and boots it under QEMU when `qemu-system-x86_64` is available. See
+`examples/baremetal-hello/README.md` for the hardware details.
+
 ## The Oskel implementation (`tools/oskelp`)
 
 The project manager also exists as an Oskel program: `tools/oskelp` is a
@@ -687,9 +706,10 @@ Two details are visible in the source and worth knowing:
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
 directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
-The differences left are the ones `docs/BACKLOG.md` §20 #18 lists (an unknown
-option is ignored instead of rejected, and the manifest warnings are not
-printed).
+The manifest surface matches the reference as well: the warnings, `authors`,
+the identifier and version validation, the default entry and the dependency
+load errors print the same lines and exit codes (`docs/BACKLOG.md` §20 #48 is
+closed).
 
 ## Environment variables
 

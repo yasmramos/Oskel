@@ -19,30 +19,7 @@ fn root(): string {
 }
 
 fn isIdentifier(name: string): bool {
-  if (len(name) == 0) {
-    return false;
-  }
-  let first = name[0];
-  if (!_isAlpha(first) && first != "_") {
-    return false;
-  }
-  var index = 0;
-  while (index < len(name)) {
-    let character = name[index];
-    if (!_isAlpha(character) && !_isDigit(character) && character != "_") {
-      return false;
-    }
-    index = index + 1;
-  }
-  return true;
-}
-
-fn _isAlpha(character: string): bool {
-  return (character >= "a" && character <= "z") || (character >= "A" && character <= "Z");
-}
-
-fn _isDigit(character: string): bool {
-  return character >= "0" && character <= "9";
+  return manifest.isIdentifier(name);
 }
 
 fn isYanked(name: string, version: string, registry: string): bool {

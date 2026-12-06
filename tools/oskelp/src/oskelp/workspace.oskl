@@ -231,7 +231,7 @@ fn load(manifestPath: string): map {
   var deps = {};
   for member in workspace.members {
     let relative = path.relative(rootDir, member.dir);
-    deps[member.name] = {kind: "path", req: "", path: relative, raw: relative};
+    deps[member.name] = {kind: "path", req: "", path: relative, raw: relative, version: ""};
   }
   workspace.root = {
     name: kRootName,
@@ -247,6 +247,17 @@ fn load(manifestPath: string): map {
     }
   }
   return {ok: true, error: "", value: workspace};
+}
+
+// The manifest warnings, in the order the reference prints them: `prepareProject`
+// and the commands that read the workspace directly call this once after the
+// load; `tree` and `clean` stay silent.
+fn reportWarnings(workspace: map): void {
+  for member in workspace.members {
+    for warning in member.warnings {
+      eprint("oskelp: warning: ${warning}");
+    }
+  }
 }
 
 fn findMember(workspace: map, name: string): map {

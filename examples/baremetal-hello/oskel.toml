@@ -1,0 +1,6 @@
+[package]
+name = "baremetal_hello"
+version = "0.1.0"
+entry = "src/baremetal_hello/main.oskl"
+
+[dependencies]

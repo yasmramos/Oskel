@@ -19,6 +19,16 @@ may change between minor versions.
   re-lints the file; `--list-rules` names all three rules. The walker now also
   descends into `await` and `spawn`, which the shadow rule had skipped.
 
+- **`examples/baremetal-hello`, a real multiboot kernel project.** A complete
+  `oskelp` project for `x86_64-freestanding-sysv` that boots with no operating
+  system underneath. Its Oskel code reads the multiboot memory map, the CPU
+  vendor through `cpuid`, the time-stamp counter through `rdtsc` and the CMOS
+  real-time clock through port I/O written as `asm fn`; it waits for the PIT
+  interrupt to advance `clock()` and prints a boot report over COM1. The
+  project has a QEMU launcher, a pure formatting test that runs on the VM, and
+  the `oskelp.example_baremetal` CTest builds the image and boots it when
+  `qemu-system-x86_64` is available.
+
 - **Explicit memory widths in `asm fn`.** A memory operand may now carry
   `byte`, `word`, `dword` or `qword` before the bracket, so
   `mov byte [mem], 0x12` states the store size that the immediate alone
@@ -261,8 +271,6 @@ may change between minor versions.
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
   that cannot resolve `github.com` for a moment does not fail the release job.
 
-### Fixed
-
 - **`oskelp` rejects an unknown option.** The Oskel implementation of the
   package manager treated every `--name` it did not know as a boolean flag, so
   a typo (`oskelp build --native`, `oskelp add --bogus`) ran the command with
@@ -275,6 +283,24 @@ may change between minor versions.
   the project commands, so an option that belongs to another command is
   rejected too. `tools/oskelp/tests/arguments.oskl` covers the parser and
   `oskelp.oskl_parity` replays one rejection per command.
+
+- **`oskelp` matches the reference on the manifest surface.** The Oskel
+  implementation dropped the reference's manifest warnings, so a typo in
+  `[package]`, a dependency table or a top-level section went unreported. The
+  loader now collects `[package] unknown key`, `dependency '<n>' unknown key`
+  and `unknown section` in the reference's sorted order, and every command that
+  reads the workspace prints them (`tree` and `clean` stay silent, as in the
+  reference). The rest of the manifest validation follows: `authors` is
+  validated and kept, a package or dependency name must be an Oskel identifier,
+  `entry` defaults to `src/<name>/main.oskl`, a path dependency's `version` is
+  validated and compared, a dependency is read from `<dir>/oskel.toml` exactly
+  (with the `dependency '<n>':` prefix, its name check and its version check),
+  a missing manifest reports `cannot read '<file>'`, and a missing
+  `[package]` section reports `'<file>' has no [package] section`. A dependency
+  whose `src/<name>/` is absent now reports the reference's
+  `cannot read '<dir>': No such file or directory` and exit 1 instead of the
+  loader's own message and exit 66. `tools/oskelp/tests/manifest.oskl` covers
+  the loader and `oskelp.oskl_parity` replays one fixture per message.
 
 ## [0.6.0] - 2026-12-03
 
