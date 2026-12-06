@@ -1,0 +1,564 @@
+// Standard library: glob patterns.
+//
+// Imported as `import std.glob;` (qualified: `std.glob.match`),
+// `import std.glob.*;` (unqualified: `match`), `import std.glob as g;` or
+// `import { match, filter } from std.glob;`.
+//
+// A pattern is compiled to an ordinary map, so the engine needs no runtime
+// type, opcode or builtin and the VM, `oskel build` and WebAssembly agree by
+// construction. `compile` builds it once; `match`, `filter` and `hasMatch`
+// accept either a compiled glob or a pattern string, so a loop that tests many
+// paths compiles once. `tryCompile` and `isValid` report a malformed pattern as
+// a value instead of aborting.
+//
+// The syntax is the shell's, with one rule that belongs to paths: a pattern is
+// matched against the whole path, segment by segment.
+//
+//   literal   a  é  \*  \\
+//   *         any run of characters inside one segment (never '/')
+//   ?         exactly one character inside one segment
+//   [abc]     a character class; [!abc] or [^abc] negates it, [a-z] ranges
+//   {a,b}     alternation, nestable, with empty alternatives
+//   **        as a whole segment: zero or more segments
+//
+// `**` is a whole segment, never part of one: `a/**/b` matches `a/b` and
+// `a/x/y/b`, while `a**b` is the same pattern as `a*b`. A trailing slash
+// matters (`a/` requires the path to end with one) and a pattern that starts
+// with `/` matches only an absolute path.
+//
+// The matcher is a text matcher, not a directory walker: it touches no file
+// system, so it is portable everywhere and `*` also matches a leading dot,
+// unlike a shell's hidden-file rule. `/` is the only separator and also the
+// one character a class cannot contain; normalize a Windows path with
+// `path.replace("\\", "/")` before matching it.
+//
+// A malformed pattern raises `std.glob: <reason>`. The module is plain Oskel
+// over strings, arrays, maps and integer arithmetic.
+
+// The path separator the matcher splits patterns and paths on. It is the only
+// separator, and the one character a character class cannot contain.
+const _SEPARATOR = "/";
+
+// A pattern with many brace groups expands to one alternative per combination;
+// the cap keeps a pathological pattern from allocating without bound.
+const _MAX_ALTERNATIVES = 256;
+
+// --- pattern parser ---------------------------------------------------------
+
+// Splits `text` at the top-level commas of one brace group, so `a,{b,c},d`
+// yields `["a", "{b,c}", "d"]`. Escapes and character classes are skipped,
+// because a comma there is literal.
+@MustUse
+fn _splitAlternatives(text: string): array {
+  let chars = text.chars();
+  var parts: array = [];
+  var current: array = [];
+  var depth = 0;
+  var inClass = false;
+  var i = 0;
+  while (i < len(chars)) {
+    let c = chars[i];
+    if (c == "\\") {
+      current.push(c);
+      if (i + 1 < len(chars)) {
+        current.push(chars[i + 1]);
+        i = i + 2;
+      } else {
+        i = i + 1;
+      }
+    } else if (inClass) {
+      current.push(c);
+      if (c == "]") {
+        inClass = false;
+      }
+      i = i + 1;
+    } else if (c == "[") {
+      current.push(c);
+      inClass = true;
+      i = i + 1;
+    } else if (c == "{") {
+      current.push(c);
+      depth = depth + 1;
+      i = i + 1;
+    } else if (c == "}") {
+      current.push(c);
+      if (depth > 0) {
+        depth = depth - 1;
+      }
+      i = i + 1;
+    } else if (c == "," && depth == 0) {
+      parts.push(current.join(""));
+      current = [];
+      i = i + 1;
+    } else {
+      current.push(c);
+      i = i + 1;
+    }
+  }
+  parts.push(current.join(""));
+  return parts;
+}
+
+// The index of the `}` that closes the `{` at `open`, skipping escapes, nested
+// groups and character classes. `_fail` when the group never closes.
+@MustUse
+fn _closingBrace(chars: array, open: int): int {
+  var depth = 0;
+  var inClass = false;
+  var i = open;
+  while (i < len(chars)) {
+    let c = chars[i];
+    if (c == "\\") {
+      i = i + 2;
+    } else if (inClass) {
+      if (c == "]") {
+        inClass = false;
+      }
+      i = i + 1;
+    } else if (c == "[") {
+      inClass = true;
+      i = i + 1;
+    } else if (c == "{") {
+      depth = depth + 1;
+      i = i + 1;
+    } else if (c == "}") {
+      depth = depth - 1;
+      if (depth == 0) {
+        return i;
+      }
+      i = i + 1;
+    } else {
+      i = i + 1;
+    }
+  }
+  panic("std.glob: unterminated brace");
+  return -1;
+}
+
+// The text between two code-point indices of `chars`.
+@MustUse
+fn _charsText(chars: array, start: int, stop: int): string {
+  var out: array = [];
+  for i in range(start, stop) {
+    out.push(chars[i]);
+  }
+  return out.join("");
+}
+
+// Every pattern a brace group stands for. A group with no top-level comma is
+// literal, as in a shell (`{a}` matches the text `{a}`), so nesting is handled
+// by expanding each part again.
+@MustUse
+fn _expandBraces(text: string): array {
+  let chars = text.chars();
+  var i = 0;
+  var inClass = false;
+  while (i < len(chars)) {
+    let c = chars[i];
+    if (c == "\\") {
+      i = i + 2;
+    } else if (inClass) {
+      if (c == "]") {
+        inClass = false;
+      }
+      i = i + 1;
+    } else if (c == "[") {
+      inClass = true;
+      i = i + 1;
+    } else if (c == "}") {
+      panic("std.glob: unmatched '}'");
+    } else if (c == "{") {
+      let close = _closingBrace(chars, i);
+      let parts = _splitAlternatives(_charsText(chars, i + 1, close));
+      if (len(parts) < 2) {
+        // No alternative separator: the braces are literal text.
+        i = close + 1;
+        continue;
+      }
+      let prefix = _charsText(chars, 0, i);
+      let suffix = _charsText(chars, close + 1, len(chars));
+      var out: array = [];
+      for part in parts {
+        for expanded in _expandBraces(prefix + part + suffix) {
+          if (len(out) >= _MAX_ALTERNATIVES) {
+            panic("std.glob: the pattern expands to more than "
+              + str(_MAX_ALTERNATIVES) + " alternatives");
+          }
+          out.push(expanded);
+        }
+      }
+      return out;
+    } else {
+      i = i + 1;
+    }
+  }
+  return [text];
+}
+
+// One character class, starting at the `[` in `open`. Returns the token and
+// the index after the closing `]`. A `]` in the first position is a member, as
+// in a shell, so `[]]` is the class holding `]`.
+@MustUse
+fn _parseClass(chars: array, open: int): map {
+  var i = open + 1;
+  var negated = false;
+  if (i < len(chars) && (chars[i] == "!" || chars[i] == "^")) {
+    negated = true;
+    i = i + 1;
+  }
+  var ranges: array = [];
+  var first = true;
+  var closed = false;
+  while (i < len(chars)) {
+    if (chars[i] == "]" && !first) {
+      closed = true;
+      i = i + 1;
+      break;
+    }
+    var lowText = chars[i];
+    if (lowText == "\\") {
+      if (i + 1 >= len(chars)) {
+        panic("std.glob: trailing backslash");
+      }
+      lowText = chars[i + 1];
+      i = i + 2;
+    } else {
+      i = i + 1;
+    }
+    let low = ord(lowText);
+    var high = low;
+    if (i < len(chars) && chars[i] == "-" && i + 1 < len(chars) && chars[i + 1] != "]") {
+      i = i + 1;
+      var highText = chars[i];
+      if (highText == "\\") {
+        if (i + 1 >= len(chars)) {
+          panic("std.glob: trailing backslash");
+        }
+        highText = chars[i + 1];
+        i = i + 2;
+      } else {
+        i = i + 1;
+      }
+      high = ord(highText);
+    }
+    ranges.push([low, high]);
+    first = false;
+  }
+  if (!closed) {
+    panic("std.glob: unterminated character class");
+  }
+  return {token: {kind: "class", negated: negated, ranges: ranges}, next: i};
+}
+
+// One path segment as a flat token list: `literal` holds the characters it
+// matches, `star` any run inside the segment and `question` one character.
+// Adjacent `*` collapse, because they are the same pattern.
+@MustUse
+fn _parseSegment(text: string): array {
+  let chars = text.chars();
+  var tokens: array = [];
+  var literal = "";
+  var i = 0;
+  while (i < len(chars)) {
+    let c = chars[i];
+    if (c == "\\") {
+      if (i + 1 >= len(chars)) {
+        panic("std.glob: trailing backslash");
+      }
+      literal = literal + chars[i + 1];
+      i = i + 2;
+    } else if (c == "*") {
+      if (literal != "") {
+        tokens.push({kind: "literal", chars: literal.chars()});
+        literal = "";
+      }
+      if (len(tokens) == 0 || tokens[len(tokens) - 1].kind != "star") {
+        tokens.push({kind: "star"});
+      }
+      i = i + 1;
+    } else if (c == "?") {
+      if (literal != "") {
+        tokens.push({kind: "literal", chars: literal.chars()});
+        literal = "";
+      }
+      tokens.push({kind: "question"});
+      i = i + 1;
+    } else if (c == "[") {
+      if (literal != "") {
+        tokens.push({kind: "literal", chars: literal.chars()});
+        literal = "";
+      }
+      let parsed = _parseClass(chars, i);
+      tokens.push(parsed.token);
+      i = parsed.next;
+    } else {
+      literal = literal + c;
+      i = i + 1;
+    }
+  }
+  if (literal != "") {
+    tokens.push({kind: "literal", chars: literal.chars()});
+  }
+  return tokens;
+}
+
+// One brace-free pattern as a list of segments. `{globstar: true}` marks `**`,
+// which crosses separators; every other segment holds its token list.
+@MustUse
+fn _parsePattern(text: string): array {
+  var segments: array = [];
+  for part in text.split(_SEPARATOR) {
+    if (part == "**") {
+      segments.push({globstar: true, tokens: []});
+    } else {
+      segments.push({globstar: false, tokens: _parseSegment(part)});
+    }
+  }
+  return segments;
+}
+
+// --- matching ---------------------------------------------------------------
+
+// How many characters `token` consumes at `at`, or -1 when it does not match.
+// A `star` is handled by the caller's backtracking loop, not here.
+@MustUse
+fn _matchesToken(token: map, chars: array, at: int): int {
+  let kind = token.kind;
+  if (kind == "literal") {
+    let lit = token.chars;
+    if (at + len(lit) > len(chars)) {
+      return -1;
+    }
+    var i = 0;
+    while (i < len(lit)) {
+      if (chars[at + i] != lit[i]) {
+        return -1;
+      }
+      i = i + 1;
+    }
+    return len(lit);
+  }
+  if (kind == "question") {
+    return 1;
+  }
+  if (kind == "class") {
+    let code = ord(chars[at]);
+    var inside = false;
+    for bounds in token.ranges {
+      if (code >= bounds[0] && code <= bounds[1]) {
+        inside = true;
+      }
+    }
+    if (token.negated) {
+      inside = !inside;
+    }
+    if (inside) {
+      return 1;
+    }
+  }
+  return -1;
+}
+
+// One segment of the path against one segment of the pattern. A `*` remembers
+// the position it last tried and backtracks one character at a time, so a
+// pattern with several stars stays polynomial instead of exponential.
+@MustUse
+fn _matchesSegment(tokens: array, text: string): bool {
+  let chars = text.chars();
+  var ti = 0;
+  var si = 0;
+  var starSi = -1;
+  var starTi = -1;
+  while (ti < len(chars)) {
+    var consumed = -1;
+    if (si < len(tokens)) {
+      consumed = _matchesToken(tokens[si], chars, ti);
+    }
+    if (consumed > 0) {
+      si = si + 1;
+      ti = ti + consumed;
+    } else if (si < len(tokens) && tokens[si].kind == "star") {
+      starSi = si;
+      starTi = ti;
+      si = si + 1;
+    } else if (starSi >= 0) {
+      starTi = starTi + 1;
+      ti = starTi;
+      si = starSi + 1;
+    } else {
+      return false;
+    }
+  }
+  while (si < len(tokens) && tokens[si].kind == "star") {
+    si = si + 1;
+  }
+  return si == len(tokens);
+}
+
+// The segment lists against the path's names. `**` either matches no segment
+// at all or swallows one and stays, which is what makes `a/**/b` match `a/b`.
+// The memo table keeps the two branches from rescanning the same suffix.
+@MustUse
+fn _matchesSegments(segments: array, names: array, memo: map, si: int, ni: int): bool {
+  let key = str(si) + "," + str(ni);
+  if (memo.has(key)) {
+    return memo[key];
+  }
+  var matched = false;
+  if (si == len(segments)) {
+    matched = ni == len(names);
+  } else if (segments[si].globstar) {
+    if (_matchesSegments(segments, names, memo, si + 1, ni)) {
+      matched = true;
+    } else if (ni < len(names)) {
+      matched = _matchesSegments(segments, names, memo, si, ni + 1);
+    }
+  } else if (ni < len(names)
+    && _matchesSegment(segments[si].tokens, names[ni])) {
+    matched = _matchesSegments(segments, names, memo, si + 1, ni + 1);
+  }
+  memo[key] = matched;
+  return matched;
+}
+
+@MustUse
+fn _matchesCompiled(compiled: map, path: string): bool {
+  let names = path.split(_SEPARATOR);
+  for segments in compiled.alternatives {
+    if (_matchesSegments(segments, names, {}, 0, 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// --- compilation ------------------------------------------------------------
+
+@MustUse
+fn compile(pattern: any): map {
+  if (type(pattern) != "string") {
+    panic("std.glob: expected a pattern string");
+  }
+  var alternatives: array = [];
+  for expanded in _expandBraces(pattern) {
+    alternatives.push(_parsePattern(expanded));
+  }
+  return {pattern: pattern, alternatives: alternatives};
+}
+
+@MustUse
+fn tryCompile(pattern: any): map {
+  let attempt = pcall(() => compile(pattern));
+  if (attempt.ok) {
+    return {ok: true, value: attempt.value, error: nil};
+  }
+  return {ok: false, value: nil, error: attempt.error.message};
+}
+
+@MustUse
+fn isValid(pattern: any): bool {
+  return tryCompile(pattern).ok;
+}
+
+// Accepts a compiled glob or a pattern string, compiling the latter.
+@MustUse
+fn _glob(value: any): map {
+  if (type(value) == "map" && value.has("alternatives")
+    && value.alternatives != nil) {
+    return value;
+  }
+  if (type(value) == "string") {
+    return compile(value);
+  }
+  panic("std.glob: expected a pattern string or a compiled glob");
+}
+
+// --- matching entry points --------------------------------------------------
+
+// Whether `path` matches `pattern` in full. Both a compiled glob and a pattern
+// string are accepted.
+@MustUse
+fn match(pattern: any, path: any): bool {
+  if (type(path) != "string") {
+    panic("std.glob: expected a string, got '" + type(path) + "'");
+  }
+  return _matchesCompiled(_glob(pattern), path);
+}
+
+// The entries of `paths` that match `pattern`, in the order they were given.
+@MustUse
+fn filter(pattern: any, paths: any): array {
+  if (type(paths) != "array") {
+    panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
+  }
+  let compiled = _glob(pattern);
+  var out: array = [];
+  for path in paths {
+    if (type(path) != "string") {
+      panic("std.glob: expected a string, got '" + type(path) + "'");
+    }
+    if (_matchesCompiled(compiled, path)) {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+// Whether any entry of `paths` matches `pattern`. Stops at the first match.
+@MustUse
+fn hasMatch(pattern: any, paths: any): bool {
+  if (type(paths) != "array") {
+    panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
+  }
+  let compiled = _glob(pattern);
+  for path in paths {
+    if (type(path) != "string") {
+      panic("std.glob: expected a string, got '" + type(path) + "'");
+    }
+    if (_matchesCompiled(compiled, path)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// --- helpers ----------------------------------------------------------------
+
+// Whether `text` contains a metacharacter the matcher would interpret, so a
+// caller can compare literally when it does not.
+@MustUse
+fn isPattern(text: any): bool {
+  if (type(text) != "string") {
+    panic("std.glob: expected a string, got '" + type(text) + "'");
+  }
+  let chars = text.chars();
+  var i = 0;
+  while (i < len(chars)) {
+    let c = chars[i];
+    if (c == "\\") {
+      i = i + 2;
+    } else if (c == "*" || c == "?" || c == "[" || c == "{") {
+      return true;
+    } else {
+      i = i + 1;
+    }
+  }
+  return false;
+}
+
+// Quotes the metacharacters of `text` so the result matches it literally.
+@MustUse
+fn escape(text: any): string {
+  if (type(text) != "string") {
+    panic("std.glob: expected a string, got '" + type(text) + "'");
+  }
+  var out: array = [];
+  for c in text.chars() {
+    if (c == "\\" || c == "*" || c == "?" || c == "[" || c == "]"
+      || c == "{" || c == "}") {
+      out.push("\\");
+    }
+    out.push(c);
+  }
+  return out.join("");
+}

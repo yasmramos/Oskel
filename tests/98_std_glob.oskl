@@ -1,0 +1,158 @@
+// std.glob: shell-style path patterns over the portable surface.
+//
+// The module is pure Oskel over strings, arrays and maps, so every expected
+// value here must hold on the development VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_glob.oskl`). The error text is checked
+// here and only here, because a raised runtime error is not a value the
+// compiled fixtures can compare.
+
+import std.glob;
+import std.glob.*;
+import std.glob as g;
+import { compile, match, filter, hasMatch, isPattern, escape } from std.glob;
+
+// --- one segment ------------------------------------------------------------
+
+assertEq(match("*.txt", "notes.txt"), true);
+assertEq(match("*.txt", "notes.md"), false);
+assertEq(match("*.txt", "notes.txt.bak"), false);
+assertEq(match("file?.txt", "file1.txt"), true);
+assertEq(match("file?.txt", "file12.txt"), false);
+assertEq(match("a?c", "ac"), false);
+assertEq(match("*", ""), true);
+assertEq(match("", ""), true);
+assertEq(match("", "a"), false);
+assertEq(match("a**b", "axxb"), true);
+assertEq(match("a**b", "a/b"), false);
+
+// --- character classes ------------------------------------------------------
+
+assertEq(match("[a-c]x", "bx"), true);
+assertEq(match("[a-c]x", "dx"), false);
+assertEq(match("[!a-c]x", "dx"), true);
+assertEq(match("[^a-c]x", "dx"), true);
+assertEq(match("[]]", "]"), true);
+assertEq(match("[a-]", "-"), true);
+assertEq(match("[\\]]", "]"), true);
+assertEq(match("[0-9][0-9]", "42"), true);
+assertEq(match("[0-9][0-9]", "4"), false);
+
+// --- segments and `**` ------------------------------------------------------
+
+assertEq(match("src/*.oskl", "src/main.oskl"), true);
+assertEq(match("src/*.oskl", "src/a/main.oskl"), false);
+assertEq(match("src/**/*.oskl", "src/main.oskl"), true);
+assertEq(match("src/**/*.oskl", "src/net/http.oskl"), true);
+assertEq(match("src/**/*.oskl", "lib/main.oskl"), false);
+assertEq(match("**/*.oskl", "main.oskl"), true);
+assertEq(match("**", "a/b/c"), true);
+assertEq(match("**", ""), true);
+assertEq(match("a/**/b", "a/b"), true);
+assertEq(match("a/**/b", "a/x/y/b"), true);
+assertEq(match("a/**/b", "a/x/b/c"), false);
+
+// --- braces -----------------------------------------------------------------
+
+assertEq(match("*.{png,jpg}", "logo.png"), true);
+assertEq(match("*.{png,jpg}", "logo.jpg"), true);
+assertEq(match("*.{png,jpg}", "logo.gif"), false);
+assertEq(match("{src,lib}/**/*.oskl", "lib/a.oskl"), true);
+assertEq(match("x{a,{b,c}}y", "xby"), true);
+assertEq(match("x{a,{b,c}}y", "xcy"), true);
+assertEq(match("x{a,{b,c}}y", "xay"), true);
+assertEq(match("{a}", "{a}"), true);
+assertEq(match("{a,b}{1,2}", "b2"), true);
+assertEq(match("{a,b}{1,2}", "c2"), false);
+
+// --- separators -------------------------------------------------------------
+
+assertEq(match("a/", "a/"), true);
+assertEq(match("a/", "a"), false);
+assertEq(match("/etc/*", "/etc/hosts"), true);
+assertEq(match("etc/*", "/etc/hosts"), false);
+assertEq(match("*/", "dir/"), true);
+
+// --- escapes and helpers ----------------------------------------------------
+
+assertEq(isPattern("a*b"), true);
+assertEq(isPattern("plain.txt"), false);
+assertEq(isPattern("a\\*b"), false);
+assertEq(escape("a[1].txt"), "a\\[1\\].txt");
+assertEq(match(escape("a[1].txt"), "a[1].txt"), true);
+assertEq(match(escape("a[1].txt"), "a1.txt"), false);
+assertEq(match("a[1].txt", "a1.txt"), true);
+assertEq(match("\\*", "*"), true);
+assertEq(match("\\*", "x"), false);
+
+// --- many paths -------------------------------------------------------------
+
+let paths = ["main.oskl", "notes.md", "net/http.oskl", "src/net/http.oskl",
+  "README"];
+assertEq(filter("*.oskl", paths), ["main.oskl"]);
+assertEq(filter("**/*.oskl", paths),
+  ["main.oskl", "net/http.oskl", "src/net/http.oskl"]);
+assertEq(filter("*.md", paths), ["notes.md"]);
+assertEq(filter("*.rs", paths), []);
+assertEq(hasMatch("*.md", paths), true);
+assertEq(hasMatch("*.rs", paths), false);
+assertEq(hasMatch("**/http.oskl", paths), true);
+
+// A compiled glob is reusable across the same entry points.
+let compiled = compile("*.{png,jpg}");
+assertEq(type(compiled), "map");
+assertEq(match(compiled, "a.png"), true);
+assertEq(match(compiled, "a.gif"), false);
+assertEq(filter(compiled, ["a.jpg", "a.txt"]), ["a.jpg"]);
+assertEq(hasMatch(compiled, ["a.gif"]), false);
+
+// --- reporting a malformed pattern -----------------------------------------
+
+assertEq(isValid("*.txt"), true);
+assertEq(isValid("[abc"), false);
+assertEq(tryCompile("[abc").ok, false);
+assertEq(tryCompile("[abc").error, "std.glob: unterminated character class");
+assertEq(tryCompile("a{b,c").error, "std.glob: unterminated brace");
+assertEq(tryCompile("a}b").error, "std.glob: unmatched '}'");
+assertEq(tryCompile("a\\").error, "std.glob: trailing backslash");
+assertEq(tryCompile(1).error, "std.glob: expected a pattern string");
+assertEq(isValid(1), false);
+
+// A pattern with many brace groups expands to one alternative per combination;
+// the cap turns a pathological pattern into an error instead of an allocation
+// that never ends.
+let wide = "{a,b}".repeat(9);
+assertEq(tryCompile(wide).error,
+  "std.glob: the pattern expands to more than 256 alternatives");
+
+// `compile` raises the same text `tryCompile` reports.
+let raised = pcall(() => compile("[abc"));
+assertEq(raised.ok, false);
+assertEq(str(raised.error), "std.glob: unterminated character class");
+
+// --- argument checks --------------------------------------------------------
+
+let badPath = pcall(() => match("a*", 1));
+assertEq(str(badPath.error), "std.glob: expected a string, got 'int'");
+let badPaths = pcall(() => filter("*", "x"));
+assertEq(str(badPaths.error),
+  "std.glob: expected an array of paths, got 'string'");
+let badItem = pcall(() => filter("*", [1]));
+assertEq(str(badItem.error), "std.glob: expected a string, got 'int'");
+let badGlob = pcall(() => match(1, "x"));
+assertEq(str(badGlob.error),
+  "std.glob: expected a pattern string or a compiled glob");
+let badHasMatch = pcall(() => hasMatch("*", "x"));
+assertEq(str(badHasMatch.error),
+  "std.glob: expected an array of paths, got 'string'");
+let badIsPattern = pcall(() => isPattern(1));
+assertEq(str(badIsPattern.error), "std.glob: expected a string, got 'int'");
+let badEscape = pcall(() => escape(1));
+assertEq(str(badEscape.error), "std.glob: expected a string, got 'int'");
+
+// --- the alias and the qualified form ---------------------------------------
+
+assertEq(std.glob.match("*.txt", "a.txt"), true);
+assertEq(g.match("*.txt", "a.txt"), true);
+assertEq(std.glob.filter("*.txt", ["a.txt", "b.md"]), ["a.txt"]);
+
+print("std.glob ok");

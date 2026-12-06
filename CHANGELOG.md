@@ -115,6 +115,19 @@ may change between minor versions.
   `tests/97_std_ini.oskl` is the VM fixture and `tests/native_build_ini.oskl`
   pins the three engines.
 
+- **`std.glob`.** Shell-style path patterns, matched segment by segment: `*`
+  inside one segment, `?` for one character, `[a-z]`/`[!abc]` classes, nested
+  `{a,b}` alternatives and `**` as a whole segment for zero or more segments.
+  `compile` builds a reusable map and `tryCompile`/`isValid` report a malformed
+  pattern as a value; `match`, `filter` and `hasMatch` accept either a compiled
+  glob or a pattern string, and `isPattern`/`escape` handle text that must be
+  treated literally. A brace pattern expands to one alternative per combination
+  with a cap of 256, so a pathological pattern is an error instead of an
+  allocation that never ends. The matcher reads no file system, so it adds no
+  runtime type, opcode or builtin and the VM, `oskel build` and WebAssembly
+  agree; `tests/98_std_glob.oskl` is the VM fixture and
+  `tests/native_build_glob.oskl` pins the three engines.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and

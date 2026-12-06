@@ -5255,6 +5255,68 @@ not read it back unchanged, and separates blocks with a blank line, so
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
+### 12.37 Glob patterns
+
+`import std.glob;` matches a path against a shell pattern. A pattern is
+compiled to an ordinary map, so the module adds no runtime type, opcode or
+builtin and the VM, `oskel build` and WebAssembly agree. The matcher is a text
+matcher, not a directory walker: it reads no file, so the same call answers the
+same way everywhere.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` | The compiled glob, or a runtime error `std.glob: reason`. |
+| `tryCompile(pattern)` | `{ok, value, error}` instead of raising. |
+| `isValid(pattern)` | Whether the pattern compiles. |
+| `match(pattern, path)` | Whether the whole path matches. |
+| `filter(pattern, paths)` | The entries of `paths` that match, in their order. |
+| `hasMatch(pattern, paths)` | Whether any entry matches, stopping at the first. |
+| `isPattern(text)` | Whether `text` holds a metacharacter. |
+| `escape(text)` | `text` quoted so the result matches it literally. |
+
+`match`, `filter` and `hasMatch` accept either a compiled glob or a pattern
+string, so a loop that tests many paths compiles once.
+
+| Form | Matches |
+| --- | --- |
+| `a` `é` `\*` `\\` | A literal character; a backslash quotes the next one. |
+| `*` | Any run of characters inside one segment, never `/`. |
+| `?` | Exactly one character inside one segment. |
+| `[abc]` `[a-z]` `[!abc]` `[^abc]` | One character of a class; `]` is literal first and `-` is literal last. |
+| `{a,b}` | One alternative, nestable, and an empty alternative is allowed. |
+| `**` | As a whole segment: zero or more segments. |
+
+A pattern and a path are split on `/` and matched segment by segment, so `*`
+never crosses a separator and `**` is a whole segment: `src/**/*.oskl` matches
+`src/main.oskl` as well as `src/net/http.oskl`, while `a**b` is the same
+pattern as `a*b`. A trailing slash is significant (`a/` requires the path to
+end with one) and a leading one makes the pattern absolute. `/` is the only
+separator, so normalize a Windows path before matching it.
+
+```oskl
+import std.glob.*;
+
+print(match("*.{png,jpg}", "logo.png"));             // true
+print(match("src/**/*.oskl", "src/net/http.oskl")); // true
+print(filter("*.md", ["README.md", "main.oskl"]));  // ["README.md"]
+print(match(escape("a[1].txt"), "a[1].txt"));       // true
+```
+
+`{a}` with no comma is literal text, as in a shell, and so is an escaped
+metacharacter. `*` does match a leading dot, unlike a shell's hidden-file rule,
+because the module has no directory listing to hide it from. A brace pattern
+expands to one alternative per combination of its groups, and a pattern that
+would exceed 256 alternatives is a runtime error rather than an allocation that
+never ends.
+
+A malformed pattern is a runtime error whose message is `std.glob: reason`: an
+unterminated character class or brace, an unmatched `}`, a trailing backslash,
+or more alternatives than the cap allows. `tryCompile` reports that text as a
+value and `isValid` as a boolean instead.
+
+The module is plain Oskel over strings, arrays and maps, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
 ---
 
 ## 13. Errors and diagnostics

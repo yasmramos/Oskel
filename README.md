@@ -59,6 +59,11 @@ for language in languages {
   comments, blank lines, indentation and line endings. It is plain Oskel over
   the portable primitive surface, so the VM, `oskel build` and WebAssembly
   agree.
+- **Glob patterns (`std.glob`)**: `match`, `filter` and `hasMatch` over shell
+  patterns with `*`, `?`, `[a-z]` classes, nested `{a,b}` alternatives and `**`
+  for zero or more path segments, plus `compile`/`tryCompile`/`isValid`,
+  `isPattern` and `escape`. It is a text matcher over the portable primitive
+  surface -- no file system -- so the VM, `oskel build` and WebAssembly agree.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -631,12 +636,12 @@ arrays and maps (indexing, iteration, structural equality, `str`/`repr`),
 slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
-`std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
-`std/toml`, `std/terminal`, `std/mem`, `std/math` and `std/regex` build and
-agree with the VM byte for byte (`std/thread` is VM-only under WASM), and
-`double` printing is the same shortest round-trip form. A builtin with no
-WASM body is seeded as a closure that raises a clear runtime error when
-called. The remaining gaps are listed in
+`std/hash`, `std/glob`, `std/uuid`, `std/url`, `std/cli`, `std/log`,
+`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math` and
+`std/regex` build and agree with the VM byte for byte (`std/thread` is VM-only
+under WASM), and `double` printing is the same shortest round-trip form. A
+builtin with no WASM body is seeded as a closure that raises a clear runtime
+error when called. The remaining gaps are listed in
 [DEVELOPMENT.md](DEVELOPMENT.md) PHASE 9 and `docs/BACKLOG.md` §6.
 
 ## Tests
