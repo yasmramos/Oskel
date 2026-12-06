@@ -1,0 +1,60 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.glob` on a compiled target.
+//
+// The module is pure Oskel over strings, arrays and maps, so every line below
+// must agree with the development VM byte for byte. A raised runtime error is
+// not a value the harness can compare, so this fixture stays on the successful
+// paths; `tests/98_std_glob.oskl` owns the error text.
+
+import std.glob;
+import std.glob.*;
+import std.glob as g;
+import { compile, match, filter, hasMatch } from std.glob;
+
+print("one =", match("*.txt", "notes.txt"), match("*.txt", "notes.md"),
+      match("file?.txt", "file1.txt"), match("file?.txt", "file12.txt"));
+print("empty =", match("*", ""), match("", ""), match("", "a"));
+print("stars =", match("a**b", "axxb"), match("a**b", "a/b"));
+
+print("class =", match("[a-c]x", "bx"), match("[a-c]x", "dx"),
+      match("[!a-c]x", "dx"), match("[^a-c]x", "dx"));
+print("class2 =", match("[]]", "]"), match("[a-]", "-"), match("[0-9][0-9]", "42"));
+
+print("segments =", match("src/*.oskl", "src/main.oskl"),
+      match("src/*.oskl", "src/a/main.oskl"));
+print("globstar =", match("src/**/*.oskl", "src/main.oskl"),
+      match("src/**/*.oskl", "src/net/http.oskl"),
+      match("src/**/*.oskl", "lib/main.oskl"));
+print("globstar2 =", match("**/*.oskl", "main.oskl"), match("**", "a/b/c"),
+      match("a/**/b", "a/b"), match("a/**/b", "a/x/y/b"),
+      match("a/**/b", "a/x/b/c"));
+
+print("braces =", match("*.{png,jpg}", "logo.png"), match("*.{png,jpg}", "logo.jpg"),
+      match("*.{png,jpg}", "logo.gif"));
+print("braces2 =", match("{src,lib}/**/*.oskl", "lib/a.oskl"),
+      match("x{a,{b,c}}y", "xby"), match("{a}", "{a}"),
+      match("{a,b}{1,2}", "b2"));
+
+print("separators =", match("a/", "a/"), match("a/", "a"),
+      match("/etc/*", "/etc/hosts"), match("etc/*", "/etc/hosts"));
+
+print("helpers =", isPattern("a*b"), isPattern("plain.txt"), isPattern("a\\*b"));
+print("escape =", escape("a[1].txt"), match(escape("a[1].txt"), "a[1].txt"),
+      match(escape("a[1].txt"), "a1.txt"), match("\\*", "*"));
+
+let paths = ["main.oskl", "notes.md", "net/http.oskl", "src/net/http.oskl",
+  "README"];
+print("filter =", filter("*.oskl", paths));
+print("filter2 =", filter("**/*.oskl", paths), filter("*.rs", paths));
+print("hasMatch =", hasMatch("*.md", paths), hasMatch("*.rs", paths),
+      hasMatch("**/http.oskl", paths));
+
+let compiled = compile("*.{png,jpg}");
+print("compiled =", type(compiled), match(compiled, "a.png"),
+      match(compiled, "a.gif"), filter(compiled, ["a.jpg", "a.txt"]));
+
+print("valid =", isValid("*.txt"), isValid("[abc"), tryCompile("a{b,c").ok);
+
+print("alias =", g.match("*.txt", "b.txt"), std.glob.filter("*.md", paths));
+
+print("std.glob ok");

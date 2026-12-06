@@ -725,8 +725,8 @@ a section is a closed item.
 
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
-    supported surface is straight-line and GPR-only: `mov` (register,
-    immediate, `[base+disp]` or `[base+index*scale+disp]`),
+    supported surface is straight-line, GPR plus scalar SSE double: `mov`
+    (register, immediate, `[base+disp]` or `[base+index*scale+disp]`),
     `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or sign-extended imm32),
     `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
@@ -743,8 +743,11 @@ a section is a closed item.
     REX-requiring memory base/index is rejected. A memory operand may carry an
     explicit `byte`/`word`/`dword`/`qword` width, which a memory-immediate
     `mov` needs; an explicit width on a register form must match the register.
-    What is still open:
-    - The SSE/XMM registers.
+    The SSE surface adds `xmm0`..`xmm15`, `movsd` (xmm/xmm, xmm/[base+disp]
+    including the indexed form, and [base+disp]/xmm), `movq` (xmm<->r64),
+    `addsd`/`subsd`/`mulsd`/`divsd`, `sqrtsd`, `ucomisd`, `xorps`,
+    `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss` and `cvtss2sd`; `jp`/`jnp` expose the
+    parity flag for an unordered `ucomisd`. What is still open:
     - An internal `call` to a label and its `ret`: a body is entered and left
       through the compiler's prologue and epilogue, so `ret`/`leave` is still
       rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
@@ -775,6 +778,8 @@ a section is a closed item.
     `tests/asm_high_byte_index.oskl`, `tests/asm_mem_width_mismatch.oskl`,
     `tests/asm_mem_width_imm.oskl`, `tests/asm_mem_width_lea.oskl`,
     `tests/asm_mem_base32.oskl`,
+    `tests/asm_sse_gpr.oskl`, `tests/asm_sse_mix.oskl`,
+    `tests/asm_sse_movq.oskl`, `tests/asm_sse_base.oskl`,
     `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
     `tests/asm_mem_index_scale.oskl`,
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
@@ -812,6 +817,18 @@ a section is a closed item.
     the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
+
+47. **[P3]** An undefined global is a **build** error under `oskel build` and a
+    catchable **runtime** error in the VM. `tests/23_pcall.oskl` reads
+    `missingName` inside a `pcall` to assert the error value: the VM raises
+    `undefined variable 'missingName'` and `pcall` returns a failed map, while
+    the lowerer refuses the program with `global 'missingName' is read but
+    never assigned` (exit 65). The check is deliberate -- it is what makes a
+    misspelled builtin a build error instead of a run-time surprise (item 25)
+    -- so the difference stays. A fixture that wants a caught error on both
+    engines uses a failure that exists at run time: a division by zero, an
+    out-of-range index or `panic`, which is what the thirty
+    `native_build_*.oskl` fixtures that call `pcall` do.
 ---
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
@@ -1015,16 +1032,19 @@ a section is a closed item.
     and exit 64 instead of a silently ignored flag, a valued option with no
     value is `oskelp: option '--target' needs an argument`, a command that takes
     no positional argument names the one it was given, and a second name or
-    filter is rejected with the reference's wording. A manifest's unknown
-    `[package]` key, unknown dependency key and unknown section are collected
-    while it is parsed, in the reference's order, and printed as
-    `oskelp: warning: ...` by every command that loads a manifest, before
-    anything can fail. A dependency whose modules are not under `src/<name>/`
-    reports `cannot read '<dir>': No such file or directory` and exits 1, and
-    the dependency table rules are the reference's: `path` is required, its
-    `version` is a full `major.minor.patch` pin, the key is the package's
-    identity, and a value that is neither a string nor a table is rejected.
-    What is left:
+    filter is rejected with the reference's wording. `--` is an unknown option
+    to the hand-written commands, an unexpected argument to the project ones and
+    forwarded by `run`, and `outdated` words every stray option as an unexpected
+    argument, because its reference has no unknown-option branch at all. A
+    manifest's unknown `[package]` key, unknown dependency key and unknown
+    section are collected while it is parsed, in the reference's order, and
+    printed as `oskelp: warning: ...` by every command that loads a manifest,
+    before anything can fail. A dependency whose modules are not under
+    `src/<name>/` reports `cannot read '<dir>': No such file or directory` and
+    exits 1, and the dependency table rules are the reference's: `path` is
+    required, its `version` is a full `major.minor.patch` pin, the key is the
+    package's identity, and a value that is neither a string nor a table is
+    rejected. What is left:
     - A malformed version requirement string (`util = "bogus"`) is reported by
       the resolver (`needs a registry; set $OSKEL_REGISTRY`, exit 1) where the
       reference rejects it while parsing the manifest (`has an invalid version

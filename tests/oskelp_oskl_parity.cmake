@@ -108,6 +108,34 @@ function(replay root out)
   step("new util" "${root}" ${command} new util --name util --vcs none)
   step("add" "${root}/app" ${command} add util --path ../util)
   step("add again" "${root}/app" ${command} add util --path ../util)
+  # An option the command does not declare is rejected before any work runs,
+  # with the reference's spelling of the offending argument.
+  step("new unknown option" "${root}" ${command} new rejected --bogus)
+  step("new package" "${root}" ${command} new rejected2 --package app)
+  step("init unknown option" "${root}/app" ${command} init --bogus)
+  step("add unknown option" "${root}/app" ${command} add util --bogus)
+  step("remove unknown option" "${root}/app" ${command} remove util --bogus)
+  step("publish unknown option" "${root}/util" ${command} publish --bogus)
+  step("yank unknown option" "${root}" ${command} yank util --version 0.1.1 --bogus)
+  step("yank manifest path" "${root}" ${command} yank util --version 0.1.1 --manifest-path oskel.toml)
+  step("update unknown option" "${root}/app" ${command} update --bogus)
+  step("update package" "${root}/app" ${command} update --package app)
+  step("outdated unknown option" "${root}/app" ${command} outdated --bogus)
+  step("outdated positional" "${root}/app" ${command} outdated extra)
+  step("build unknown option" "${root}/app" ${command} build --bogus)
+  step("build native" "${root}/app" ${command} build --native)
+  step("build version" "${root}/app" ${command} build -v)
+  step("run unknown option" "${root}/app" ${command} run --bogus)
+  step("run no-deps" "${root}/app" ${command} run --no-deps)
+  step("check unknown option" "${root}/app" ${command} check --bogus)
+  step("test unknown option" "${root}/app" ${command} test --bogus)
+  step("test iterations" "${root}/app" ${command} test --iterations 2)
+  step("bench unknown option" "${root}/app" ${command} bench --bogus)
+  step("bench no-deps" "${root}/app" ${command} bench --no-deps)
+  step("metadata unknown option" "${root}/app" ${command} metadata --bogus)
+  step("metadata native" "${root}/app" ${command} metadata --native)
+  step("tree unknown option" "${root}/app" ${command} tree --bogus)
+  step("clean unknown option" "${root}/app" ${command} clean --bogus)
   # The entry guards and the path validations, all of which leave the manifest
   # untouched.
   step("add no name" "${root}/app" ${command} add)
@@ -234,18 +262,19 @@ function(replay root out)
   file(WRITE "${root}/ws-bad/oskel.toml" "[workspace]\nmembers = [\"gone\"]\nextra = 1\n")
   step("ws unknown key" "${root}/ws-bad" ${command} build)
 
-  # The command line. An option a command does not take is an error rather than
-  # a silently ignored flag, a valued option with no value is an error, and a
-  # command that takes no positional argument names the one it was given.
-  step("new unknown option" "${root}" ${command} new x --bogus)
+  # The command line beyond the unknown options above: a valued option with no
+  # value, a positional argument a command does not take, a second name or
+  # filter, the `--` separator (an unknown option to the hand-written commands,
+  # an unexpected argument to the project ones, forwarded by `run`), and the
+  # two commands whose reference words a stray option differently.
   step("new no directory" "${root}" ${command} new)
   step("new two directories" "${root}" ${command} new one two)
-  step("build unknown option" "${root}/app2" ${command} build --bogus)
+  step("new separator" "${root}" ${command} new -- x)
   step("build positional" "${root}/app2" ${command} build extra)
+  step("build separator" "${root}/app2" ${command} build -- x)
   step("build missing value" "${root}/app2" ${command} build --target)
-  step("build native" "${root}/app2" ${command} build --native)
   step("run separator" "${root}/app2" ${command} run -- --help)
-  step("run unknown option" "${root}/app2" ${command} run -x)
+  step("run short option" "${root}/app2" ${command} run -x)
   step("check native" "${root}/app2" ${command} check --native)
   step("tree native" "${root}/app2" ${command} tree --native)
   step("test two filters" "${root}/app2" ${command} test one two)
@@ -255,10 +284,8 @@ function(replay root out)
   step("yank two names" "${root}" ${command} yank util other --version 0.1.0)
   step("update two names" "${root}/app2" ${command} update one two)
   step("publish positional" "${root}/app2" ${command} publish extra)
-  step("outdated positional" "${root}/app2" ${command} outdated extra)
+  step("outdated short option" "${root}/app2" ${command} outdated -x)
   step("clean positional" "${root}/app2" ${command} clean extra)
-  step("add unknown option" "${root}/app2" ${command} add util --bogus)
-  step("remove no name" "${root}/app2" ${command} remove)
   step("metadata iterations" "${root}/app2" ${command} metadata --iterations 2)
   step("unknown command" "${root}" ${command} nope)
   # `-h`/`--help` is the whole command: it prints the help and stops, so it is

@@ -11,7 +11,7 @@ fn expect(condition: bool, message: string): void {
 
 // `new` accepts `--name`, `--vcs` and `-h`.
 fn newCommand(arguments: array): map {
-  return parse(arguments, "new", ["name", "vcs"], ["help", "name", "vcs"], false);
+  return parse(arguments, "new", ["name", "vcs"], ["help", "name", "vcs"], "unknown");
 }
 
 @Test
@@ -25,7 +25,7 @@ fn readsLongOptions(): void {
 
 @Test
 fn keepsFlagsAndPositionals(): void {
-  let parsed = parse(["proj", "--locked", "extra"], "build", [], ["help", "locked"], false);
+  let parsed = parse(["proj", "--locked", "extra"], "build", [], ["help", "locked"], "unexpected");
   expect(parsed.flags.has("locked"), "expected the locked flag");
   expect(positional(parsed, 0) == "proj", "expected 'proj' first");
   expect(positional(parsed, 1) == "extra", "expected 'extra' second");
@@ -35,7 +35,7 @@ fn keepsFlagsAndPositionals(): void {
 @Test
 fn stopsAtDoubleDash(): void {
   let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"],
-                     "run", ["target"], ["help", "target"], true);
+                     "run", ["target"], ["help", "target"], "rest");
   expect(value(parsed, "target") == "wasm", "expected the target");
   expect(len(parsed.rest) == 2, "expected two forwarded arguments");
   expect(parsed.rest[0] == "--not-an-option", "the rest keeps its dashes");
@@ -44,7 +44,7 @@ fn stopsAtDoubleDash(): void {
 
 @Test
 fn refusesTheSeparatorUnlessTheCommandForwardsIt(): void {
-  let parsed = parse(["--", "x"], "build", [], ["help"], false);
+  let parsed = parse(["--", "x"], "build", [], ["help"], "unexpected");
   expect(!parsed.ok, "expected a failure");
   expect(parsed.error == "oskelp build: unexpected argument '--'", "got '${parsed.error}'");
 }
@@ -58,7 +58,7 @@ fn readsShortOptions(): void {
 
 @Test
 fn mapsTheShortPackageOption(): void {
-  let parsed = parse(["-p", "member"], "tree", ["package"], ["help", "package"], false);
+  let parsed = parse(["-p", "member"], "tree", ["package"], ["help", "package"], "unexpected");
   expect(parsed.ok, "expected a parse");
   expect(value(parsed, "package") == "member", "expected the package");
 }
@@ -72,23 +72,40 @@ fn rejectsAnUnknownOption(): void {
 
 @Test
 fn rejectsAShortOptionTheCommandDoesNotTake(): void {
-  let parsed = parse(["-p", "x"], "tree", [], ["help", "manifest-path"], false);
+  let parsed = parse(["-p", "x"], "tree", [], ["help", "manifest-path"], "unexpected");
   expect(!parsed.ok, "expected a failure");
   expect(parsed.error == "oskelp tree: unknown option '-p'", "got '${parsed.error}'");
 }
 
 @Test
 fn needsAValue(): void {
-  let parsed = parse(["--target"], "build", ["target"], ["help", "target"], false);
+  let parsed = parse(["--target"], "build", ["target"], ["help", "target"], "unexpected");
   expect(!parsed.ok, "expected a failure");
   expect(parsed.error == "oskelp: option '--target' needs an argument", "got '${parsed.error}'");
 }
 
 @Test
+fn reportsTheKindOfFailure(): void {
+  let unknown = newCommand(["--bogus"]);
+  expect(unknown.kind == "unknown", "an option is an unknown option");
+  expect(unknown.argument == "--bogus", "the offending spelling is kept");
+  let missing = parse(["--target"], "build", ["target"], ["help", "target"], "unexpected");
+  expect(missing.kind == "value", "a valued option with no value is its own kind");
+}
+
+@Test
+fn wordsTheSeparatorPerCommand(): void {
+  let asUnknown = parse(["--", "x"], "new", ["name"], ["help", "name"], "unknown");
+  expect(asUnknown.error == "oskelp new: unknown option '--'", "got '${asUnknown.error}'");
+  let asUnexpected = parse(["--", "x"], "build", [], ["help"], "unexpected");
+  expect(asUnexpected.error == "oskelp build: unexpected argument '--'", "got '${asUnexpected.error}'");
+}
+
+@Test
 fn checksOptionsBeforeTheSeparatorOnly(): void {
-  let rejected = parse(["--bogus", "--", "--bogus"], "run", [], ["help"], true);
+  let rejected = parse(["--bogus", "--", "--bogus"], "run", [], ["help"], "rest");
   expect(!rejected.ok, "an option before -- is still checked");
-  let forwarded = parse(["--", "--bogus"], "run", [], ["help"], true);
+  let forwarded = parse(["--", "--bogus"], "run", [], ["help"], "rest");
   expect(forwarded.ok, "the rest is never checked");
   expect(forwarded.rest[0] == "--bogus", "expected the forwarded option");
 }

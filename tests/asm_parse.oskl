@@ -43,4 +43,23 @@ asm fn sized(a: ptr): int64 {
     mov rax, qword [rdi-32];
 }
 
+asm fn sse(a: ptr, i: int64): int64 {
+    movq xmm0, rdi;
+    movsd xmm1, [rdi+8];
+    movsd [rdi+16], xmm1;
+    movsd xmm2, [rdi+rsi*2+24];
+    addsd xmm0, xmm1;
+    subsd xmm0, xmm2;
+    mulsd xmm0, xmm1;
+    divsd xmm0, xmm2;
+    sqrtsd xmm1, xmm0;
+    ucomisd xmm0, xmm1;
+    xorps xmm2, xmm2;
+    cvtsi2sd xmm3, rdi;
+    cvttsd2si rax, xmm3;
+    cvtsd2ss xmm4, xmm0;
+    cvtss2sd xmm5, xmm4;
+    movq rax, xmm5;
+}
+
 print("ok");

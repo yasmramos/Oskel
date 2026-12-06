@@ -11,26 +11,6 @@ may change between minor versions.
 
 ### Added
 
-- **Command-line and manifest parity in the Oskel `oskelp`.** The Oskel
-  implementation (`tools/oskelp`) now answers the command line the way the C++
-  reference does: `arguments.parse` takes the option set of one command, so an
-  unknown option is `oskelp new: unknown option '--bogus'` and exit 64 instead
-  of a silently ignored flag, a valued option with no value is
-  `oskelp: option '--target' needs an argument`, a command that takes no
-  positional argument names the one it was given, and a second name or filter
-  is rejected with the reference's wording. A manifest's unknown `[package]`
-  key, unknown dependency key and unknown section are collected while it is
-  parsed and printed as `oskelp: warning: ...` by every command that loads one,
-  in the reference's order; `authors` is validated as an array of strings, and
-  a dependency table requires a `path` whose `version` is a full
-  `major.minor.patch` pin. A dependency whose modules are not under
-  `src/<name>/` reports `cannot read '<dir>': No such file or directory` and
-  exits 1. `-h` on a project command now stops after the help in both binaries,
-  where the reference printed it and then ran the command.
-  `oskelp.oskl_parity` gains the usage errors and the help of every command,
-  the manifest warnings, the dependency table shapes and the missing-directory
-  case.
-
 - **Explicit memory widths in `asm fn`.** A memory operand may now carry
   `byte`, `word`, `dword` or `qword` before the bracket, so
   `mov byte [mem], 0x12` states the store size that the immediate alone
@@ -41,6 +21,18 @@ may change between minor versions.
   than decoded without the field). `tests/native_build_asm.oskl` pins
   byte/word/dword/qword immediate stores and an indexed sized store through
   the source and image paths; three rejection fixtures pin the diagnostics.
+
+- **XMM registers and scalar double arithmetic in `asm fn`.** A body may now
+  name `xmm0`..`xmm15` and use `movsd` (xmm/xmm, xmm/[base+disp] including the
+  indexed form, and [base+disp]/xmm), `movq` (xmm<->r64), `addsd`, `subsd`,
+  `mulsd`, `divsd`, `sqrtsd`, `ucomisd`, `xorps`, `cvtsi2sd`, `cvttsd2si`,
+  `cvtsd2ss` and `cvtss2sd`. `jp`/`jnp` (and `jpe`/`jpo`) expose the parity
+  flag so an unordered `ucomisd` is distinguishable from equality. A `float`
+  or `double` parameter/return is still rejected, so a body exchanges a double
+  as a 64-bit payload through `movq`. XMM names serialize through `.oskc`
+  without a format change. `tests/native_build_asm.oskl` covers arithmetic,
+  memory and indexed moves, conversions, comparisons and extended registers;
+  `tests/asm_sse_*.oskl` pin the XMM/GPR boundary errors.
 
 - **Indexed memory operands in `asm fn`.** A body may now spell
   `[base+index*scale+disp]` (and `[base+index]`, `[base+index*scale-disp]`)
@@ -146,6 +138,19 @@ may change between minor versions.
   `tests/97_std_ini.oskl` is the VM fixture and `tests/native_build_ini.oskl`
   pins the three engines.
 
+- **`std.glob`.** Shell-style path patterns, matched segment by segment: `*`
+  inside one segment, `?` for one character, `[a-z]`/`[!abc]` classes, nested
+  `{a,b}` alternatives and `**` as a whole segment for zero or more segments.
+  `compile` builds a reusable map and `tryCompile`/`isValid` report a malformed
+  pattern as a value; `match`, `filter` and `hasMatch` accept either a compiled
+  glob or a pattern string, and `isPattern`/`escape` handle text that must be
+  treated literally. A brace pattern expands to one alternative per combination
+  with a cap of 256, so a pathological pattern is an error instead of an
+  allocation that never ends. The matcher reads no file system, so it adds no
+  runtime type, opcode or builtin and the VM, `oskel build` and WebAssembly
+  agree; `tests/98_std_glob.oskl` is the VM fixture and
+  `tests/native_build_glob.oskl` pins the three engines.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and
@@ -247,6 +252,35 @@ may change between minor versions.
 - **Transient vcpkg network failures no longer abort the UI build.** `tools/prepare_ui_deps.py`
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
   that cannot resolve `github.com` for a moment does not fail the release job.
+
+### Fixed
+
+- **`oskelp` matches the C++ reference on the command line and in the
+  manifest.** The Oskel implementation of the package manager treated every
+  `--name` it did not know as a boolean flag, so a typo (`oskelp build
+  --native`, `oskelp add --bogus`) ran the command with the option silently
+  ignored. `arguments.parse` now takes the option set of one command and answers
+  `ok`/`kind`/`argument`/`error`; every command reports the reference's
+  `oskelp <command>: unknown option '<arg>'` and exit 64 (`outdated`, whose
+  reference has no unknown-option branch, keeps its "unexpected argument"
+  wording). A valued option with no value is
+  `oskelp: option '--target' needs an argument`, a positional argument a
+  command does not take is an unexpected argument, a second name or filter is
+  rejected, and `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`. `-h`/`--help`
+  prints the help and stops in both binaries; the reference's project commands
+  printed it and then ran the command. The manifest parser collects the unknown
+  `[package]` keys, dependency keys and sections the reference warns about, and
+  every command prints them as `oskelp: warning: ...` before anything can fail;
+  `authors` is validated as an array of strings, a dependency table requires a
+  `path` whose `version` is a full `major.minor.patch` pin, the key is the
+  package's identity, and a value that is neither a string nor a table is
+  rejected. A dependency whose modules are not under `src/<name>/` reports
+  `cannot read '<dir>': No such file or directory` and exits 1, not 66.
+  `tools/oskelp/tests/arguments.oskl` covers the parser and
+  `oskelp.oskl_parity` replays the usage errors and the help of every command,
+  the manifest warnings, the dependency table shapes and the missing-directory
+  case.
 
 ## [0.6.0] - 2026-12-03
 

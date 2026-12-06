@@ -27,8 +27,20 @@ The language surface this reference documents is implemented on the development 
 
 1. [Execution model](#1-execution-model)
 2. [Lexical structure](#2-lexical-structure)
+   - [2.1 Comments](#21-comments)
+   - [2.2 Identifiers and reserved words](#22-identifiers-and-reserved-words)
+   - [2.3 Numbers](#23-numbers)
+   - [2.4 Strings](#24-strings)
+   - [2.5 Interpolation](#25-interpolation)
 3. [Data types](#3-data-types)
+   - [3.1 Truthiness](#31-truthiness)
+   - [3.2 Equality](#32-equality)
+   - [3.3 Mutability and references](#33-mutability-and-references)
 4. [Variables and scope](#4-variables-and-scope)
+   - [4.1 Declaration](#41-declaration)
+   - [4.2 Block scope](#42-block-scope)
+   - [4.3 Assignment](#43-assignment)
+   - [4.4 Function declarations](#44-function-declarations)
    - [4.5 Type annotations](#45-type-annotations)
    - [4.6 `struct`](#46-struct)
    - [4.6.1 Generics](#461-generics)
@@ -38,25 +50,116 @@ The language surface this reference documents is implemented on the development 
    - [4.8 `enum`](#48-enum)
    - [4.9 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)](#49-async-fn-await-spawn-yield-cancel-and-sleep-partial)
 5. [Operators](#5-operators)
+   - [5.1 Precedence](#51-precedence)
+   - [5.2 Arithmetic](#52-arithmetic)
+   - [5.3 Comparison](#53-comparison)
+   - [5.4 Equality](#54-equality)
+   - [5.5 Logical](#55-logical)
+   - [5.6 Bitwise](#56-bitwise)
+   - [5.7 Membership](#57-membership)
+   - [5.8 Ternary](#58-ternary)
+   - [5.8.1 Null-safe operators](#581-null-safe-operators)
+   - [5.9 Assignment](#59-assignment)
+   - [5.10 Increment and decrement](#510-increment-and-decrement)
 6. [Statements](#6-statements)
+   - [6.1 Expression statements](#61-expression-statements)
+   - [6.2 Blocks](#62-blocks)
+   - [6.3 `if` / `else`](#63-if-else)
+   - [6.4 `while` and `do`/`while`](#64-while-and-dowhile)
+   - [6.5 Classic `for`](#65-classic-for)
+   - [6.6 `for ... in`](#66-for-in)
+   - [6.7 `break` and `continue`](#67-break-and-continue)
+   - [6.8 `return`](#68-return)
+   - [6.9 Function declarations](#69-function-declarations)
+   - [6.10 `switch`](#610-switch)
+   - [6.11 `defer`](#611-defer)
 7. [Functions and closures](#7-functions-and-closures)
+   - [7.1 Declarations and calls](#71-declarations-and-calls)
+   - [7.2 Lambdas](#72-lambdas)
+   - [7.3 Recursive lambdas](#73-recursive-lambdas)
+   - [7.4 Closures](#74-closures)
+   - [7.5 Recursion and depth](#75-recursion-and-depth)
    - [7.6 `native fn`](#76-native-fn)
    - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
+   - [8.1 Literals and indexes](#81-literals-and-indexes)
+   - [8.2 Members](#82-members)
+   - [8.3 Array methods](#83-array-methods)
 9. [Strings](#9-strings)
+   - [9.1 String methods](#91-string-methods)
 10. [Maps](#10-maps)
+   - [10.1 Literals](#101-literals)
+   - [10.2 Access and assignment](#102-access-and-assignment)
+   - [10.3 Members and collisions with methods](#103-members-and-collisions-with-methods)
+   - [10.4 Map methods](#104-map-methods)
 11. [Ranges](#11-ranges)
+   - [11.1 Syntax](#111-syntax)
+   - [11.2 Operations](#112-operations)
 12. [Standard library](#12-standard-library)
+   - [12.1 Console and input](#121-console-and-input)
+   - [12.2 Types and conversion](#122-types-and-conversion)
+   - [12.3 Math](#123-math)
+   - [12.4 Randomness and time](#124-randomness-and-time)
+   - [12.5 Utilities](#125-utilities)
+   - [12.6 Files](#126-files)
+   - [12.7 Assertions and control](#127-assertions-and-control)
+   - [12.8 FFI pointers](#128-ffi-pointers)
+   - [12.8.1 `std.mem` — safe memory buffers](#1281-stdmem-safe-memory-buffers)
+   - [12.8.2 `std.thread` — OS threads, mutexes and channels](#1282-stdthread-os-threads-mutexes-and-channels)
+   - [12.8.3 `std.clib` — the C error surface](#1283-stdclib-the-c-error-surface)
+   - [12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`](#1284-dynamic-ffi-dlopen-dlsym-and-cfn)
+   - [12.9 JSON](#129-json)
+   - [12.10 Dates and time](#1210-dates-and-time)
+   - [12.11 Paths](#1211-paths)
+   - [12.12 Collections](#1212-collections)
+   - [12.13 Text](#1213-text)
+   - [12.14 I/O](#1214-io)
+   - [12.15 Filesystem](#1215-filesystem)
+   - [12.16 Process and system](#1216-process-and-system)
+   - [12.17 Bytes and binary codecs](#1217-bytes-and-binary-codecs)
+   - [12.18 Exact decimals](#1218-exact-decimals)
+   - [12.19 CSV](#1219-csv)
+   - [12.20 Hashing](#1220-hashing)
+   - [12.21 UUIDs](#1221-uuids)
+   - [12.22 URLs](#1222-urls)
+   - [12.23 Command-line arguments](#1223-command-line-arguments)
+   - [12.24 Logging](#1224-logging)
+   - [12.25 Semantic versions](#1225-semantic-versions)
+   - [12.26 Terminal styling](#1226-terminal-styling)
+   - [12.27 SQLite](#1227-sqlite)
+   - [12.28 Network addresses](#1228-network-addresses)
+   - [12.28.1 Hosted POSIX TCP sockets](#12281-hosted-posix-tcp-sockets)
+   - [12.28.2 Asynchronous socket reads](#12282-asynchronous-socket-reads)
+   - [12.29 Testing](#1229-testing)
+   - [12.30 HTTP messages](#1230-http-messages)
+   - [12.31 HTTP client](#1231-http-client)
+   - [12.32 Regular expressions](#1232-regular-expressions)
+   - [12.33 TOML](#1233-toml)
+   - [12.34 Statistics](#1234-statistics)
+   - [12.35 Randomness and sampling](#1235-randomness-and-sampling)
+   - [12.36 INI files](#1236-ini-files)
+   - [12.37 Glob patterns](#1237-glob-patterns)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
-    - [13.3 Propagating and recovering: `try` and `catch`](#133-propagating-and-recovering-try-and-catch)
+   - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
+   - [13.2 Errors as values](#132-errors-as-values)
+   - [13.3 Propagating and recovering: `try` and `catch`](#133-propagating-and-recovering-try-and-catch)
 14. [REPL](#14-repl)
 15. [Command line](#15-command-line)
+   - [15.1 Script arguments](#151-script-arguments)
 16. [Known limitations](#16-known-limitations)
 17. [Complete example](#17-complete-example)
 18. [Modules and `import`](#18-modules-and-import)
+   - [18.1 The four forms](#181-the-four-forms)
+   - [18.2 What a module exports](#182-what-a-module-exports)
+   - [18.3 Conflict detection](#183-conflict-detection)
+   - [18.4 Module resolution](#184-module-resolution)
+   - [18.5 Example](#185-example)
+   - [18.6 Class modules](#186-class-modules)
+   - [18.7 `export fn`: an entry point for a C caller](#187-export-fn-an-entry-point-for-a-c-caller)
 19. [File extensions](#19-file-extensions)
+   - [19.1 The `.oskc` image](#191-the-oskc-image)
 
 ---
 
@@ -2605,18 +2708,18 @@ The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
 sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
-sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]` /
-`[base+index*scale+disp]`. A memory operand may carry an explicit width before
-the bracket (`byte`, `word`, `dword` or `qword`), which a memory-immediate
-`mov` needs because the immediate alone does not name a width; only `mov`
-accepts the width, and on a register form it must match the register. The body
-sees the target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler
-emits the prologue and the epilogue, so a body must not `ret` or `leave` (nor
-write `rbp`/`rsp`).
+sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an SSE
+register (`xmm0`..`xmm15`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]` / `[base+index*scale+disp]`. A memory operand
+may carry an explicit width before the bracket (`byte`, `word`, `dword` or
+`qword`), which a memory-immediate `mov` needs because the immediate alone
+does not name a width; only `mov` accepts the width, and on a register form it
+must match the register. The body sees the target's argument registers
+(System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; Win64: `rcx`, `rdx`, `r8`,
+`r9`) and returns in `rax`; the compiler emits the prologue and the epilogue,
+so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slices are general-purpose-register only. They support `mov`
+The GPR surface supports `mov`
 (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and a
 memory-immediate form with an explicit `byte`/`word`/`dword`/`qword` width),
 `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
@@ -2639,6 +2742,27 @@ index. A floating-point, struct or callback parameter/return and a C variadic
 are rejected at compile time, because the body's ABI is the scalar integer
 path; a `ptr` or `cstring` parameter travels as the raw address.
 
+The SSE surface adds `xmm0`..`xmm15` and scalar double operations. `movsd`
+moves an xmm register to or from another xmm register or `[base+disp]` (the
+indexed form is included); `movq` moves the raw 64-bit payload between an xmm
+register and a GPR. The arithmetic mnemonics are `addsd`, `subsd`, `mulsd`,
+`divsd` and `sqrtsd`; `ucomisd` compares two doubles and sets the flags;
+`xorps` is the usual zeroing idiom; `cvtsi2sd`/`cvttsd2si` convert between a
+64-bit integer and a double, and `cvtsd2ss`/`cvtss2sd` narrow and widen. An
+xmm register in a GPR-only instruction, a GPR where an xmm operand is required,
+a GPR-to-GPR `movq` and an xmm memory base are compile errors. A `float` or
+`double` parameter or return is still rejected, so a body receives a double as
+a 64-bit payload (`movq xmm0, rdi`) and returns one the same way:
+
+```oskel
+asm fn addDoubleBits(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    addsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+```
+
 A body may define branch targets and jump to them (PHASE 16.1). `@name:`
 defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
 or a conditional tail is written in the body itself:
@@ -2660,8 +2784,10 @@ argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
 x64, where the 32-byte shadow space separates them from the return address.
 
 The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
-`jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
-`jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the
+`jbe`, `ja`, `jae`, `jp`/`jpe` and `jnp`/`jpo`, with the Intel alias spellings
+(`jnge`, `jnle`, `jnae`, `jna`, `jnbe`, `jnb`, `jc`, `jnc`). The parity pair
+distinguishes the unordered (NaN) result of `ucomisd` from equality. Every
+label in the body is bound before the
 first instruction is emitted, so a forward jump resolves. A jump to a name the
 body never defines (`unknown label '@x'`), a second definition of the same name
 (`duplicate label '@x'`) and a label used as a data operand (`a label is only
@@ -5262,6 +5388,68 @@ not read it back unchanged, and separates blocks with a blank line, so
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
+### 12.37 Glob patterns
+
+`import std.glob;` matches a path against a shell pattern. A pattern is
+compiled to an ordinary map, so the module adds no runtime type, opcode or
+builtin and the VM, `oskel build` and WebAssembly agree. The matcher is a text
+matcher, not a directory walker: it reads no file, so the same call answers the
+same way everywhere.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` | The compiled glob, or a runtime error `std.glob: reason`. |
+| `tryCompile(pattern)` | `{ok, value, error}` instead of raising. |
+| `isValid(pattern)` | Whether the pattern compiles. |
+| `match(pattern, path)` | Whether the whole path matches. |
+| `filter(pattern, paths)` | The entries of `paths` that match, in their order. |
+| `hasMatch(pattern, paths)` | Whether any entry matches, stopping at the first. |
+| `isPattern(text)` | Whether `text` holds a metacharacter. |
+| `escape(text)` | `text` quoted so the result matches it literally. |
+
+`match`, `filter` and `hasMatch` accept either a compiled glob or a pattern
+string, so a loop that tests many paths compiles once.
+
+| Form | Matches |
+| --- | --- |
+| `a` `é` `\*` `\\` | A literal character; a backslash quotes the next one. |
+| `*` | Any run of characters inside one segment, never `/`. |
+| `?` | Exactly one character inside one segment. |
+| `[abc]` `[a-z]` `[!abc]` `[^abc]` | One character of a class; `]` is literal first and `-` is literal last. |
+| `{a,b}` | One alternative, nestable, and an empty alternative is allowed. |
+| `**` | As a whole segment: zero or more segments. |
+
+A pattern and a path are split on `/` and matched segment by segment, so `*`
+never crosses a separator and `**` is a whole segment: `src/**/*.oskl` matches
+`src/main.oskl` as well as `src/net/http.oskl`, while `a**b` is the same
+pattern as `a*b`. A trailing slash is significant (`a/` requires the path to
+end with one) and a leading one makes the pattern absolute. `/` is the only
+separator, so normalize a Windows path before matching it.
+
+```oskl
+import std.glob.*;
+
+print(match("*.{png,jpg}", "logo.png"));             // true
+print(match("src/**/*.oskl", "src/net/http.oskl")); // true
+print(filter("*.md", ["README.md", "main.oskl"]));  // ["README.md"]
+print(match(escape("a[1].txt"), "a[1].txt"));       // true
+```
+
+`{a}` with no comma is literal text, as in a shell, and so is an escaped
+metacharacter. `*` does match a leading dot, unlike a shell's hidden-file rule,
+because the module has no directory listing to hide it from. A brace pattern
+expands to one alternative per combination of its groups, and a pattern that
+would exceed 256 alternatives is a runtime error rather than an allocation that
+never ends.
+
+A malformed pattern is a runtime error whose message is `std.glob: reason`: an
+unterminated character class or brace, an unmatched `}`, a trailing backslash,
+or more alternatives than the cap allows. `tryCompile` reports that text as a
+value and `isValid` as a boolean instead.
+
+The module is plain Oskel over strings, arrays and maps, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
 ---
 
 ## 13. Errors and diagnostics
@@ -5720,6 +5908,13 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.6) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.5: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.5), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
+
+- An undefined global is a **build** error under `oskel build` and a catchable
+  **runtime** error in the VM. `pcall(() => missingName)` returns a failed map
+  there (`undefined variable 'missingName'`), while the AOT lowerer refuses the
+  program with `global 'missingName' is read but never assigned` and exit 65
+  (BACKLOG §6.47). The stricter check is deliberate: it is what makes a
+  misspelled builtin a build error rather than a run-time surprise.
 - `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c and 15.3):
   real OS threads share the heap and global table, and `threadStart`/
   `threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield`

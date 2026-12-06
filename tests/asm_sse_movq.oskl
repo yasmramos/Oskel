@@ -1,0 +1,6 @@
+// `movq` is the xmm <-> GPR bridge, not a GPR-to-GPR move.
+asm fn bad_sse_movq(a: int64): int64 {
+    movq rax, rbx;
+}
+
+print("unreachable");

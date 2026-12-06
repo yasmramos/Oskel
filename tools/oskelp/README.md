@@ -45,7 +45,10 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 
 ## What is not here yet
 
-Every command is ported, `[workspace]` included. The remaining differences from
-the C++ reference are the ones `docs/BACKLOG.md` §20 lists: an unknown option is
-ignored instead of rejected, and the manifest warnings (`unknown key`, `authors`)
-are not printed.
+Every command is ported, `[workspace]` included. An option a command does not
+declare is rejected with the reference's message and exit 64, a valued option
+with no value and a stray positional argument are reported the same way, and a
+manifest's unknown keys and sections are printed as warnings by every command
+that loads one. The remaining differences are the ones `docs/BACKLOG.md` §20 #18
+lists: a malformed version requirement is reported by the resolver rather than
+while the manifest is parsed, and `--name=value` is accepted here.

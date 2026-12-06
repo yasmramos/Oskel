@@ -4,11 +4,18 @@
 // `accepted` is one command's option set, spelled the way the reference's
 // hand-written loops spell it: an option outside it is an error rather than a
 // silently ignored flag, which is what `oskelp new x --bogus` must report.
-// `valued` names the accepted options that take an argument, and `allowsRest`
-// is true only for `run`, the one command that forwards `--`.
+// `valued` names the accepted options that take an argument.
 //
-// The answer is `{ok, error, flags, values, positionals, rest}`; when `ok` is
-// false the caller prints `error` and exits 64.
+// `separator` is the `--` policy, which the reference splits three ways: `run`
+// forwards what follows (`"rest"`), the hand-written commands report `--`
+// itself as an unknown option (`"unknown"`) and the project commands report it
+// as an unexpected argument (`"unexpected"`).
+//
+// The answer is `{ok, kind, argument, error, flags, values, positionals, rest}`.
+// When `ok` is false, `kind` is `"unknown"`, `"value"` or `"unexpected"`,
+// `argument` is the offending spelling and `error` is the whole line; a caller
+// whose reference words one of those differently reads `kind` and `argument`
+// instead of `error`. The caller prints and exits 64.
 
 fn drop(text: string, count: int): string {
   var out = "";
@@ -21,14 +28,36 @@ fn drop(text: string, count: int): string {
 }
 
 fn _unknown(command: string, argument: string): map {
-  return {ok: false, error: "oskelp ${command}: unknown option '${argument}'"};
+  return {
+    ok: false,
+    kind: "unknown",
+    argument: argument,
+    error: "oskelp ${command}: unknown option '${argument}'"
+  };
 }
 
 fn _needsValue(argument: string): map {
-  return {ok: false, error: "oskelp: option '${argument}' needs an argument"};
+  return {
+    ok: false,
+    kind: "value",
+    argument: argument,
+    error: "oskelp: option '${argument}' needs an argument"
+  };
 }
 
-fn parse(arguments: array, command: string, valued: array, accepted: array, allowsRest: bool): map {
+fn _separator(command: string, separator: string): map {
+  if (separator == "unknown") {
+    return _unknown(command, "--");
+  }
+  return {
+    ok: false,
+    kind: "unexpected",
+    argument: "--",
+    error: "oskelp ${command}: unexpected argument '--'"
+  };
+}
+
+fn parse(arguments: array, command: string, valued: array, accepted: array, separator: string): map {
   var flags = {};
   var values = {};
   var positionals = [];
@@ -37,8 +66,8 @@ fn parse(arguments: array, command: string, valued: array, accepted: array, allo
   while (index < len(arguments)) {
     let argument = arguments[index];
     if (argument == "--") {
-      if (!allowsRest) {
-        return {ok: false, error: "oskelp ${command}: unexpected argument '--'"};
+      if (separator != "rest") {
+        return _separator(command, separator);
       }
       index = index + 1;
       while (index < len(arguments)) {
@@ -96,7 +125,16 @@ fn parse(arguments: array, command: string, valued: array, accepted: array, allo
     }
     index = index + 1;
   }
-  return {ok: true, error: "", flags: flags, values: values, positionals: positionals, rest: rest};
+  return {
+    ok: true,
+    kind: "",
+    argument: "",
+    error: "",
+    flags: flags,
+    values: values,
+    positionals: positionals,
+    rest: rest
+  };
 }
 
 fn value(parsed: map, key: string): string {
