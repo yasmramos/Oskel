@@ -289,6 +289,11 @@ may change between minor versions.
 
 ### Fixed
 
+- **`PlatformFreestanding::alloc` rejects an invalid alignment.** A zero or
+  non-power-of-two alignment rounded to a wrong address instead of failing.
+  `Platform::open` also takes the creation mode (default `0644`) instead of
+  hardcoding it, and the Windows implementation maps its write bit.
+
 - **`oskelp` forwards arguments with spaces on Windows.** The launcher used
   `_spawnvp`, whose argument vector is joined without quoting, so
   `oskelp run -- account add 1300 "Prepaid Rent" asset` reached the program as

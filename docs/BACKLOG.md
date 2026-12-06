@@ -960,22 +960,6 @@ a section is a closed item.
 
 ---
 
-## 18. Platform
-
-3. **[P2]** `PlatformFreestanding::alloc` does not validate `alignment == 0` or
-   non-power-of-two (the `Arena` caller does).
-
-4. **[P2]** `PlatformFreestanding::open` and `PlatformPosix::open` hardcode mode
-   `0644`; make it configurable.
-
-5. **[P2]** `PlatformPosix::write` for `kStdout`/`kStderr` uses buffered
-   `std::cout`/`std::cerr`; verify the flush points.
-
-6. **[P3]** `rawSyscall` uses inline asm with a `"memory"` clobber and is not
-   MSVC-portable; note the constraint where it is used.
-
----
-
 ## 19. Tests
 
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
@@ -1255,6 +1239,18 @@ git history. Item numbers are stable and never reused.
 - #1 — `PlatformPosix::lookupSymbol` on Windows did not search `kernel32.dll`, so an `extern "C"` to the Win32 API (`GetTickCount`, `Sleep`, ...) failed... (closed).
 - #2 — `PlatformPosix::lookupSymbol` on POSIX relies on `dlsym(RTLD_DEFAULT)`, which needs the executable's symbols in its dynamic symbol table. (closed).
 - #7 — `PlatformPosix::lookupSymbol` on Windows does not search the other DLLs the process has loaded, so a `std.internal.sdl` program linked against... (closed).
+- #3 — `PlatformFreestanding::alloc` rejects a zero or non-power-of-two
+  alignment instead of rounding to a wrong address; `tests/freestanding_test.cpp`
+  pins both refusals and a 64-byte request. (closed).
+- #4 — `Platform::open` takes the creation mode (default `0644`);
+  `PlatformPosix` passes it to `::open` and maps the write bit to `_S_IWRITE`
+  on Windows, and `PlatformFreestanding` passes it to `openat`. `vm_test`
+  creates a `0600` file and reads the mode back. (closed).
+- #5 — verified: `print`, `writeErr` and the diagnostics flush after every
+  write, so a later error cannot overtake buffered output;
+  `PlatformPosix::flush` forwards to the stream. (closed).
+- #6 — noted at `rawSyscall`: MSVC does not accept the inline asm, so the path
+  is GCC/Clang on Linux x86-64 and every other host uses the stub. (closed).
 
 ### 19. Tests
 

@@ -1138,7 +1138,7 @@ class CapturingPlatform : public Platform {
   void writeErr(const char* data, std::size_t length) override { out.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
