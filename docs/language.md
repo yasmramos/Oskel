@@ -5029,66 +5029,6 @@ count code points, and `\d`/`\w`/`\s` stay ASCII for consistency with the rest
 of the string helpers. A zero-length match makes `findAll`, `replaceAll` and
 `split` advance by one code point, so they always terminate.
 
----
-
-## 13. Errors and diagnostics
-
-Oskel distinguishes two kinds of errors:
-
-- **Compile error**: detected by the lexer or the parser (for example, a missing `;` or a malformed literal).
-- **Runtime error**: detected while the program runs (for example, an undefined variable, a division by zero or an out-of-range index).
-
-Both are shown with the location and a code snippet:
-
-```text
-script.oskl:3:11: runtime error: division by zero
-  |
-3 | let x = 1 / 0;
-  |           ^
-```
-
-Runtime errors also include a stack trace with the active functions. A deep
-call chain (for example an accidental infinite recursion) builds thousands of
-frames, so the trace prints the outermost ten and the innermost ten and elides
-the middle with a `... N more ...` line; a short trace is printed in full.
-
-A read of an undefined name suggests the path when the name exists as a member
-of a visible global table. `import std.math;` binds the module as `std.math`
-and, when free, as `math` (see §18), so a member read that drops both names is
-caught with the fix spelled out:
-
-```text
-script.oskl:2:7: runtime error: undefined variable 'PI' (did you mean 'math.PI'?)
-  |
-2 | print(PI);
-  |       ^
-```
-
-A third kind of diagnostic is non-fatal: a **warning**. A warning is reported
-with the same snippet form but does not stop the program, which still compiles
-and runs and keeps its exit code. The only warning today is the discarded result
-of a `@MustUse` function (see §7.7).
-
-```text
-script.oskl:4:6: warning: the result of '@MustUse' function 'parse' is discarded; assign it to '_' to acknowledge
-  |
-4 | parse(text);
-  |      ^
-```
-
-Process exit codes:
-
-| Code | Meaning |
-| --- | --- |
-| `0` | Success. |
-| `64` | Incorrect command-line usage. |
-| `65` | Compile, type-check or lowering error. |
-| `66` | The file could not be read. |
-| `70` | Runtime error. |
-| other | Code given to `exit(n)`. |
-
-`oskel -c file.oskl` compiles the script without running it: the lexer, the parser, the compiler and import resolution all run, so syntax errors, type errors and a missing module are reported, but the VM never starts and no output is produced. Use it to validate a file in CI.
-
 ### 12.33 TOML
 
 `import std.toml;` reads and writes TOML, the format `oskel.toml` and
@@ -5308,6 +5248,66 @@ not read it back unchanged, and separates blocks with a blank line, so
 
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
+
+---
+
+## 13. Errors and diagnostics
+
+Oskel distinguishes two kinds of errors:
+
+- **Compile error**: detected by the lexer or the parser (for example, a missing `;` or a malformed literal).
+- **Runtime error**: detected while the program runs (for example, an undefined variable, a division by zero or an out-of-range index).
+
+Both are shown with the location and a code snippet:
+
+```text
+script.oskl:3:11: runtime error: division by zero
+  |
+3 | let x = 1 / 0;
+  |           ^
+```
+
+Runtime errors also include a stack trace with the active functions. A deep
+call chain (for example an accidental infinite recursion) builds thousands of
+frames, so the trace prints the outermost ten and the innermost ten and elides
+the middle with a `... N more ...` line; a short trace is printed in full.
+
+A read of an undefined name suggests the path when the name exists as a member
+of a visible global table. `import std.math;` binds the module as `std.math`
+and, when free, as `math` (see §18), so a member read that drops both names is
+caught with the fix spelled out:
+
+```text
+script.oskl:2:7: runtime error: undefined variable 'PI' (did you mean 'math.PI'?)
+  |
+2 | print(PI);
+  |       ^
+```
+
+A third kind of diagnostic is non-fatal: a **warning**. A warning is reported
+with the same snippet form but does not stop the program, which still compiles
+and runs and keeps its exit code. The only warning today is the discarded result
+of a `@MustUse` function (see §7.7).
+
+```text
+script.oskl:4:6: warning: the result of '@MustUse' function 'parse' is discarded; assign it to '_' to acknowledge
+  |
+4 | parse(text);
+  |      ^
+```
+
+Process exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success. |
+| `64` | Incorrect command-line usage. |
+| `65` | Compile, type-check or lowering error. |
+| `66` | The file could not be read. |
+| `70` | Runtime error. |
+| other | Code given to `exit(n)`. |
+
+`oskel -c file.oskl` compiles the script without running it: the lexer, the parser, the compiler and import resolution all run, so syntax errors, type errors and a missing module are reported, but the VM never starts and no output is produced. Use it to validate a file in CI.
 
 ### 13.1 Recovering from an error: `pcall`
 
