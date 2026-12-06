@@ -1026,18 +1026,19 @@ a section is a closed item.
     `oskelp.oskl_parity`, which replays a two-member workspace, its error paths
     and the usage text. What is left is small and listed as item 18.
 
-18. **[P2]** The Oskel `oskelp` still differs from the C++ reference in three
-    places the parity fixture does not reach. An unknown option is ignored
-    instead of rejected (`oskelp new x --bogus` must print `oskelp new: unknown
-    option '--bogus'` and exit 64), which needs the accepted option set per
-    command in `arguments.parse`. The manifest warnings (`unknown key`,
-    `authors` not supported) are not printed at all: the reference has
+18. **[P2]** The Oskel `oskelp` still differs from the C++ reference in two
+    places the parity fixture does not reach. The manifest warnings (`unknown
+    key`, `authors` not supported) are not printed at all: the reference has
     `printWarnings` and the Oskel loader drops them. A package whose modules do
     not live under `src/<package>/` reports the loader's own message
     ("package 'X' has no '<dir>'; a package's modules must live in
     src/<package>/") where the reference copies and fails with
     "cannot read '<dir>': No such file or directory"; the exit code differs too
-    (66 against 1).
+    (66 against 1). The unknown-option gap is closed: `arguments.parse` takes
+    the valued options and the flags a command declares and rejects anything
+    else with `oskelp <command>: unknown option '<arg>'` and exit 64, except
+    `outdated`, whose reference words every stray argument as
+    "unexpected argument".
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a

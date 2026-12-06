@@ -45,7 +45,8 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 
 ## What is not here yet
 
-Every command is ported, `[workspace]` included. The remaining differences from
-the C++ reference are the ones `docs/BACKLOG.md` §20 lists: an unknown option is
-ignored instead of rejected, and the manifest warnings (`unknown key`, `authors`)
-are not printed.
+Every command is ported, `[workspace]` included. An option a command does not
+declare is rejected with the reference's message and exit 64. The remaining
+differences are the ones `docs/BACKLOG.md` §20 lists: the manifest warnings
+(`unknown key`, `authors`) are not printed, and a package whose modules do not
+live under `src/<package>/` reports a different message and exit code.

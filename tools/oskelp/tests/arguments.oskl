@@ -1,5 +1,6 @@
 // The option parser: `--name value`, `--name=value`, `-n value`, flags,
-// positionals and `--`.
+// positionals, `--`, and the rejection of an option the command does not
+// declare.
 
 import { parse, value, positional } from oskelp.arguments;
 
@@ -11,7 +12,8 @@ fn expect(condition: bool, message: string): void {
 
 @Test
 fn readsLongOptions(): void {
-  let parsed = parse(["--name", "demo", "--vcs=none"], ["name", "vcs"]);
+  let parsed = parse(["--name", "demo", "--vcs=none"], ["name", "vcs"], []);
+  expect(parsed.ok, "expected a successful parse");
   expect(value(parsed, "name") == "demo", "expected name 'demo'");
   expect(value(parsed, "vcs") == "none", "expected vcs 'none'");
   expect(len(parsed.positionals) == 0, "expected no positionals");
@@ -19,7 +21,8 @@ fn readsLongOptions(): void {
 
 @Test
 fn keepsFlagsAndPositionals(): void {
-  let parsed = parse(["proj", "--native", "extra"], []);
+  let parsed = parse(["proj", "--native", "extra"], [], ["native"]);
+  expect(parsed.ok, "expected a successful parse");
   expect(parsed.flags.has("native"), "expected the native flag");
   expect(positional(parsed, 0) == "proj", "expected 'proj' first");
   expect(positional(parsed, 1) == "extra", "expected 'extra' second");
@@ -28,7 +31,8 @@ fn keepsFlagsAndPositionals(): void {
 
 @Test
 fn stopsAtDoubleDash(): void {
-  let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"], ["target"]);
+  let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"], ["target"], []);
+  expect(parsed.ok, "expected a successful parse");
   expect(value(parsed, "target") == "wasm", "expected the target");
   expect(len(parsed.rest) == 2, "expected two forwarded arguments");
   expect(parsed.rest[0] == "--not-an-option", "the rest keeps its dashes");
@@ -37,7 +41,34 @@ fn stopsAtDoubleDash(): void {
 
 @Test
 fn readsShortOptions(): void {
-  let parsed = parse(["-v", "-h"], []);
-  expect(parsed.flags.has("version"), "expected -v");
+  let parsed = parse(["-h", "-p", "app"], ["package"], []);
+  expect(parsed.ok, "expected a successful parse");
   expect(parsed.flags.has("help"), "expected -h");
+  expect(value(parsed, "package") == "app", "expected -p to take the package");
+}
+
+@Test
+fn rejectsUnknownOptions(): void {
+  expect(!parse(["--bogus"], [], []).ok, "an unknown long option is rejected");
+  expect(parse(["--bogus"], [], []).error == "--bogus", "the message keeps the spelling");
+  expect(!parse(["--native"], [], []).ok, "a flag the command does not declare is rejected");
+  expect(!parse(["-x"], [], []).ok, "an unknown short option is rejected");
+  expect(parse(["-x"], [], []).error == "-x", "the short spelling is kept");
+  expect(!parse(["--bogus=1"], [], []).ok, "an unknown option with a value is rejected");
+  expect(parse(["--bogus=1"], [], []).error == "--bogus=1", "the whole argument is kept");
+  expect(!parse(["--native=1"], [], ["native"]).ok, "a flag does not take a value");
+}
+
+@Test
+fn acceptsHelpEverywhere(): void {
+  let parsed = parse(["--help"], [], []);
+  expect(parsed.ok, "help is always accepted");
+  expect(parsed.flags.has("help"), "expected the help flag");
+}
+
+@Test
+fn acceptsOnlyDeclaredValuedOptions(): void {
+  expect(value(parse(["--package", "app"], ["package"], []), "package") == "app",
+         "expected the declared value");
+  expect(!parse(["--package", "app"], [], []).ok, "a valued option needs its declaration");
 }
