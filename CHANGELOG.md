@@ -3114,7 +3114,7 @@ may change between minor versions.
   fusion is a peephole rewrite of the emission, not a superinstruction.
 
 - **FFI is documented as hosted-only under `oskel build`.** The decision (PHASE
-  7f) is recorded in `docs/language.md` §4.5 and §16 and BACKLOG §7.20: a program
+  7f) is recorded in `docs/language.md` §4.6 and §16 and BACKLOG §7.20: a program
   using `extern "C"` builds with `--mode hosted`; the freestanding default, which
   is self-contained by construction, reports the unresolved symbol instead of
   emitting a broken binary. This is the design, not a temporary gap.

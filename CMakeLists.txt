@@ -1065,6 +1065,18 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_diagnostics.cmake")
 
+  # --- The language reference's sections agree with themselves ---
+  # `docs/language.md` numbers every section and nothing else reads those
+  # numbers, so a duplicate, a section left under the wrong chapter, a `§N.M`
+  # reference to a heading that does not exist and a table-of-contents anchor
+  # that dropped the heading's `(partial)` all ship silently. The check
+  # re-derives the numbers from the headings and tests those four cases; it is
+  # standard-library Python and reads the repository only, so it runs everywhere.
+  add_test(NAME docs_sections
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_sections.cmake")
+
   # --- The icons match their generator, and every package ships them ---
   # `assets/make-icons.py` renders the PNGs, the Windows `.ico`, the macOS
   # `.icns` and the editor's SVGs from one piece of geometry. An asset edited by
