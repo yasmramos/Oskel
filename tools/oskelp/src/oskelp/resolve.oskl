@@ -89,15 +89,18 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
 
 fn _visit(package: map, source: string, state: map): map {
   let name = package.name;
+  // The cycle check must come before the memo: the package is added to
+  // `packages` on entry so a second reference can share it, and a back edge
+  // would otherwise look like an already-resolved package.
+  if (state.visiting.contains(name)) {
+    return {ok: false, error: "dependency cycle through '${name}'"};
+  }
   if (state.packages.has(name)) {
     let known = state.packages[name];
     if (known.version != package.version) {
       return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
     }
     return {ok: true, error: ""};
-  }
-  if (state.visiting.contains(name)) {
-    return {ok: false, error: "dependency cycle through '${name}'"};
   }
   state.visiting.push(name);
   state.packages[name] = {

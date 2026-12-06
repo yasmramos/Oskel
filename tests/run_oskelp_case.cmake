@@ -108,6 +108,19 @@ run_oskelp("${WORK_DIR}" new 123bad)
 require_failure("oskelp new rejects a digit-leading name" "1")
 require_contains("oskelp new rejects a digit-leading name" "${run_err}"
                  "not a valid package name")
+
+run_oskelp("${WORK_DIR}" new my-app --vcs none)
+require_success("oskelp new derives a package name from a directory")
+require_contains("oskelp new derives a package name" "${run_out}" "package my_app")
+if(NOT EXISTS "${WORK_DIR}/my-app/src/my_app/main.oskl")
+  message(FATAL_ERROR "oskelp new did not derive 'my_app' from 'my-app'")
+endif()
+
+run_oskelp("${WORK_DIR}" new bad-vcs --vcs svn)
+require_failure("oskelp new rejects an unknown --vcs" "64")
+require_contains("oskelp new rejects an unknown --vcs" "${run_err}"
+                 "unknown --vcs 'svn'")
+
 foreach(file oskel.toml .gitignore src/demo/main.oskl src/demo/greeting.oskl tests/smoke.oskl)
   if(NOT EXISTS "${WORK_DIR}/demo/${file}")
     message(FATAL_ERROR "oskelp new did not create '${file}'")
@@ -568,6 +581,16 @@ endif()
 if(NOT EXISTS "${WORK_DIR}/existing/src/existing/main.oskl")
   message(FATAL_ERROR "oskelp init did not create src/existing/main.oskl")
 endif()
+
+run_oskelp("${WORK_DIR}" init existing)
+require_failure("oskelp init refuses an existing oskel.toml" "1")
+require_contains("oskelp init refuses an existing oskel.toml" "${run_err}"
+                 "already exists")
+
+run_oskelp("${WORK_DIR}" init missing-dir)
+require_failure("oskelp init refuses a missing directory" "66")
+require_contains("oskelp init refuses a missing directory" "${run_err}"
+                 "is not a directory")
 
 # --- 13. `--version` and `--help` ------------------------------------------
 run_oskelp("${WORK_DIR}" --version)

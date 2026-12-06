@@ -198,10 +198,12 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
   return {ok: true, error: ""};
 }
 
-// Loads the workspace, resolves the graph, writes `oskel.lock` (or verifies it
-// under `--locked`) and materialises the dependencies, all at the workspace
-// root. `{ok, error, exit, workspace, resolution, depsDir}`.
-fn prepare(manifestPath: string, locked: bool): map {
+// Loads the workspace, resolves the graph and writes `oskel.lock` (or verifies
+// it under `--locked`). When `materialize` is true it also refreshes
+// `.oskel/deps`, all at the workspace root. `metadata` passes false: it reads
+// the graph but must not create the dependency tree.
+// `{ok, error, exit, workspace, resolution, depsDir}`.
+fn prepare(manifestPath: string, locked: bool, materialize: bool): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     return {ok: false, error: loaded.error, exit: 66};
@@ -233,9 +235,11 @@ fn prepare(manifestPath: string, locked: bool): map {
     fs.writeText(lockPath, lockfile.render(resolution.value));
   }
   let depsDir = path.join(ws.rootDir, ".oskel/deps");
-  let materialized = _materialize(depsDir, resolution.value);
-  if (!materialized.ok) {
-    return {ok: false, error: materialized.error, exit: materialized.exit};
+  if (materialize) {
+    let materialized = _materialize(depsDir, resolution.value);
+    if (!materialized.ok) {
+      return {ok: false, error: materialized.error, exit: materialized.exit};
+    }
   }
   return {
     ok: true,

@@ -12,6 +12,7 @@
 #
 #   /usr/local/bin/oskel
 #   /usr/local/share/oskel/std/*.oskl
+#   /usr/local/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/local/lib/oskel/ui/*    (bundled SDL3 and Skia shim)
 #
 # `standardLibraryDir` looks for `../share/oskel/std` relative to the
@@ -63,6 +64,10 @@ if [ ! -f "$stage/share/oskel/std/math.oskl" ]; then
   echo "package-macos: $stage/share/oskel/std/math.oskl not found" >&2
   exit 1
 fi
+if [ ! -f "$stage/share/oskelp/src/oskelp/main.oskl" ]; then
+  echo "package-macos: $stage/share/oskelp/src/oskelp/main.oskl not found" >&2
+  exit 1
+fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
   echo "package-macos: $stage/lib/oskel/ui not found; build with the bundled UI dependencies" >&2
   exit 1
@@ -80,7 +85,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # already holds package metadata from a previous run.
 payload="$work/payload"
 mkdir -p "$payload/usr/local/bin" "$payload/usr/local/share/oskel" \
-  "$payload/usr/local/lib/oskel"
+  "$payload/usr/local/share/oskelp" "$payload/usr/local/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$payload/usr/local/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$payload/usr/local/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$payload/usr/local/bin/oskelld"
@@ -88,6 +93,7 @@ install -m 0755 "$stage/bin/oskelp" "$payload/usr/local/bin/oskelp"
 install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$payload/usr/local/bin/oskelint"
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
+cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
 install -m 0644 "$repo_root/assets/oskel.icns" \
   "$payload/usr/local/share/oskel/oskel.icns"
