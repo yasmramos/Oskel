@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Two new `oskelint` rules and `--fix`.** `unused-declaration` reports a
+  local `let`/`var`/`const` that is never read (a name starting with `_` and a
+  module global are skipped), and `var-never-reassigned` reports a local `var`
+  that is read but never written after its declaration, where `let` says the
+  same thing. `oskelint --fix` rewrites that declaration as `let` and then
+  re-lints the file; `--list-rules` names all three rules. The walker now also
+  descends into `await` and `spawn`, which the shadow rule had skipped.
+
 - **`examples/baremetal-hello`, a real multiboot kernel project.** A complete
   `oskelp` project for `x86_64-freestanding-sysv` that boots with no operating
   system underneath. Its Oskel code reads the multiboot memory map, the CPU

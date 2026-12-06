@@ -1,5 +1,6 @@
 #include "oskelint.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -13,34 +14,93 @@
 namespace oskelint {
 namespace {
 
-// Walks a parsed program and reports a declaration whose name is a builtin.
+// One name a scope binds. `reportable` marks a local `let`/`var`/`const`: the
+// only declarations the unused and reassignment rules speak about. Parameters,
+// loop variables and module globals are tracked (so a read resolves to them and
+// a nested binding shadows the right name) but never reported.
+struct Binding {
+  std::string name;
+  int line = 1;
+  int col = 1;
+  bool isVar = false;
+  bool reportable = false;
+  bool used = false;
+  bool assigned = false;
+};
+
+// A name that starts with `_` is the language's way of saying "intentionally
+// unused": `_ = f();` acknowledges a `@MustUse` discard and `_index` names a
+// placeholder. Reporting those would make the rules unusable on real code.
+bool isIgnored(const std::string& name) { return !name.empty() && name[0] == '_'; }
+
+// Walks a parsed program once and reports three things:
 //
-// Only *declarations* are reported: a `LetStmt`, a `FnDeclStmt`, a
-// `StructDeclStmt`, an `EnumDeclStmt` and a parameter all introduce a name. A
-// `for ... in` loop variable is a declaration too, and the easiest way to shadow
-// a builtin by accident (`for len in xs`). `expr catch fallback` binds no name,
-// so it is not a declaration.
+//   * `builtin-shadow` — a declaration whose name is a builtin.
+//   * `unused-declaration` — a local `let`/`var`/`const` that is never read.
+//   * `var-never-reassigned` — a local `var` that is read but never written
+//     after its declaration, so `let` would say what the code means.
 //
-// The re-export idiom (`let time = time;`) reads the builtin in its own
-// initializer. That is not a shadow -- the builtin is being surfaced, not
-// hidden -- so it is skipped: the initializer is a `VariableExpr` with the same
-// name as the declaration.
-class ShadowWalker {
+// A declaration is the only way to introduce a name. `for ... in` binds two
+// names, a parameter and a lambda parameter bind one, and a `class`/`struct`/
+// `enum` binds its own. A bodyless declaration (`native fn`, `extern "C"`)
+// names its parameters for the signature only, so they bind nothing here.
+//
+// Module globals are never reported: a `let` at the top level is part of the
+// module's public surface and another module may read it, and a top-level `var`
+// may be assigned from a function declared before it. Only a name a block owns
+// is the tool's business.
+class LintWalker {
  public:
-  ShadowWalker(const std::unordered_set<std::string>& builtins, std::vector<Diagnostic>& out)
+  LintWalker(const std::unordered_set<std::string>& builtins, std::vector<Diagnostic>& out)
       : builtins_(builtins), out_(out) {}
 
   void walkProgram(const StmtPtr& program) { walkStmt(program); }
 
  private:
-  void report(const std::string& name, int line, int col) {
-    if (builtins_.find(name) == builtins_.end()) return;
+  void add(const std::string& rule, const std::string& message, int line, int col) {
     Diagnostic diagnostic;
-    diagnostic.rule = "builtin-shadow";
-    diagnostic.message = "'" + name + "' shadows the builtin '" + name + "'";
+    diagnostic.rule = rule;
+    diagnostic.message = message;
     diagnostic.line = line;
     diagnostic.col = col;
     out_.push_back(std::move(diagnostic));
+  }
+
+  void pushScope() { scopes_.emplace_back(); }
+
+  void popScope() {
+    for (const Binding& binding : scopes_.back()) {
+      if (!binding.reportable || isIgnored(binding.name)) continue;
+      if (!binding.used) {
+        add("unused-declaration", "'" + binding.name + "' is declared but never used", binding.line,
+            binding.col);
+      } else if (binding.isVar && !binding.assigned) {
+        add("var-never-reassigned",
+            "'" + binding.name + "' is declared 'var' but never reassigned; use 'let'",
+            binding.line, binding.col);
+      }
+    }
+    scopes_.pop_back();
+  }
+
+  Binding* resolve(const std::string& name) {
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+      for (auto binding = scope->rbegin(); binding != scope->rend(); ++binding) {
+        if (binding->name == name) return &*binding;
+      }
+    }
+    return nullptr;
+  }
+
+  // Declares `name` in the current scope and reports a builtin shadow unless
+  // the caller already decided the declaration is the re-export idiom.
+  void declare(const std::string& name, int line, int col, bool isVar, bool reportable,
+               bool checkShadow = true) {
+    if (name.empty() || scopes_.empty()) return;
+    if (checkShadow && builtins_.find(name) != builtins_.end()) {
+      add("builtin-shadow", "'" + name + "' shadows the builtin '" + name + "'", line, col);
+    }
+    scopes_.back().push_back(Binding{name, line, col, isVar, reportable, false, false});
   }
 
   // A declaration is the re-export idiom when its initializer is exactly a read
@@ -58,24 +118,33 @@ class ShadowWalker {
         [&](const auto& node) {
           using T = std::decay_t<decltype(node)>;
           if constexpr (std::is_same_v<T, LetStmt>) {
-            if (!isReexport(node.name, node.init)) report(node.name, stmt->line, stmt->col);
+            // The initializer runs before the name exists, so a self-read
+            // (`var x = x;`) resolves to the outer binding.
             walkExpr(node.init);
+            const bool local = scopes_.size() > 1;
+            declare(node.name, stmt->line, stmt->col, node.kind == Tok::Var, local,
+                    !isReexport(node.name, node.init));
           } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
-            report(node.name, stmt->line, stmt->col);
+            declare(node.name, stmt->line, stmt->col, false, false);
             // A bodyless declaration (`native fn`, `extern "C"`) names a
-            // parameter for the signature only; nothing is bound, so a
-            // parameter called `len` hides no builtin.
+            // parameter for the signature only; nothing is bound.
             if (node.body) {
-              for (const Param& param : node.params) report(param.name, stmt->line, stmt->col);
+              pushScope();
+              for (const Param& param : node.params) {
+                declare(param.name, stmt->line, stmt->col, false, false);
+              }
+              walkStmt(node.body);
+              popScope();
             }
-            walkStmt(node.body);
           } else if constexpr (std::is_same_v<T, StructDeclStmt> ||
                                std::is_same_v<T, EnumDeclStmt>) {
             // An enum binds its name like a struct does; its members live under
             // it (`len.A`), so they cannot shadow a builtin on their own.
-            report(node.name, stmt->line, stmt->col);
+            declare(node.name, stmt->line, stmt->col, false, false);
           } else if constexpr (std::is_same_v<T, BlockStmt>) {
+            pushScope();
             for (const StmtPtr& inner : node.stmts) walkStmt(inner);
+            popScope();
           } else if constexpr (std::is_same_v<T, IfStmt>) {
             walkExpr(node.condition);
             walkStmt(node.thenBranch);
@@ -87,15 +156,21 @@ class ShadowWalker {
             walkStmt(node.body);
             walkExpr(node.condition);
           } else if constexpr (std::is_same_v<T, ForStmt>) {
+            // The init declaration belongs to the loop, not the enclosing
+            // block, so `for (var i = ...)` does not leak `i`.
+            pushScope();
             walkStmt(node.init);
             walkExpr(node.condition);
             walkExpr(node.step);
             walkStmt(node.body);
+            popScope();
           } else if constexpr (std::is_same_v<T, ForInStmt>) {
-            report(node.var, stmt->line, stmt->col);
-            report(node.valueVar, stmt->line, stmt->col);
             walkExpr(node.iterable);
+            pushScope();
+            declare(node.var, stmt->line, stmt->col, false, false);
+            declare(node.valueVar, stmt->line, stmt->col, false, false);
             walkStmt(node.body);
+            popScope();
           } else if constexpr (std::is_same_v<T, ReturnStmt>) {
             walkExpr(node.value);
           } else if constexpr (std::is_same_v<T, ExprStmt>) {
@@ -113,10 +188,11 @@ class ShadowWalker {
             // Each declaration binds the C symbol's Oskel name; its parameters
             // are the C side's, not names this program can refer to.
             for (const FnDeclStmt& decl : node.decls) {
-              report(decl.name, stmt->line, stmt->col);
+              declare(decl.name, stmt->line, stmt->col, false, false);
             }
           }
-          // BreakStmt, ContinueStmt and ImportStmt introduce no name.
+          // AnnotationDeclStmt lives in the `@` namespace, and BreakStmt,
+          // ContinueStmt and ImportStmt bind no value name.
         },
         stmt->node);
   }
@@ -126,7 +202,22 @@ class ShadowWalker {
     std::visit(
         [&](const auto& node) {
           using T = std::decay_t<decltype(node)>;
-          if constexpr (std::is_same_v<T, InterpExpr>) {
+          if constexpr (std::is_same_v<T, VariableExpr>) {
+            if (Binding* binding = resolve(node.name)) binding->used = true;
+          } else if constexpr (std::is_same_v<T, AssignExpr>) {
+            // A plain `=` writes without reading; a compound operator and
+            // `++`/`--` read the old value too, so they count as a use.
+            const auto* target = std::get_if<VariableExpr>(&node.target->node);
+            if (target != nullptr) {
+              if (Binding* binding = resolve(target->name)) {
+                binding->assigned = true;
+                if (node.op != Tok::Eq) binding->used = true;
+              }
+            } else {
+              walkExpr(node.target);
+            }
+            walkExpr(node.value);
+          } else if constexpr (std::is_same_v<T, InterpExpr>) {
             for (const InterpPart& part : node.parts) {
               if (const auto* inner = std::get_if<ExprPtr>(&part.content)) walkExpr(*inner);
             }
@@ -144,9 +235,6 @@ class ShadowWalker {
           } else if constexpr (std::is_same_v<T, BinaryExpr>) {
             walkExpr(node.lhs);
             walkExpr(node.rhs);
-          } else if constexpr (std::is_same_v<T, AssignExpr>) {
-            walkExpr(node.target);
-            walkExpr(node.value);
           } else if constexpr (std::is_same_v<T, TernaryExpr>) {
             walkExpr(node.condition);
             walkExpr(node.thenExpr);
@@ -166,6 +254,10 @@ class ShadowWalker {
             walkExpr(node.object);
           } else if constexpr (std::is_same_v<T, NonNullExpr>) {
             walkExpr(node.operand);
+          } else if constexpr (std::is_same_v<T, AwaitExpr>) {
+            walkExpr(node.operand);
+          } else if constexpr (std::is_same_v<T, SpawnExpr>) {
+            walkExpr(node.operand);
           } else if constexpr (std::is_same_v<T, RangeExpr>) {
             walkExpr(node.start);
             walkExpr(node.end);
@@ -175,16 +267,21 @@ class ShadowWalker {
             walkExpr(node.operand);
             walkExpr(node.fallback);
           } else if constexpr (std::is_same_v<T, LambdaExpr>) {
-            for (const Param& param : node.params) report(param.name, expr->line, expr->col);
+            pushScope();
+            for (const Param& param : node.params) {
+              declare(param.name, expr->line, expr->col, false, false);
+            }
             walkStmt(node.body);
+            popScope();
           }
-          // LiteralExpr and VariableExpr are leaves.
+          // LiteralExpr and YieldExpr are leaves.
         },
         expr->node);
   }
 
   const std::unordered_set<std::string>& builtins_;
   std::vector<Diagnostic>& out_;
+  std::vector<std::vector<Binding>> scopes_;
 };
 
 }  // namespace
@@ -209,14 +306,24 @@ std::vector<Diagnostic> lint(const std::string& source, const std::string& where
     Parser parser(lex(source), where);
     if (scanners != nullptr) installModuleProbes(parser, *scanners);
     StmtPtr program = parser.parseProgram();
-    ShadowWalker walker(builtinNames(), diagnostics);
+    LintWalker walker(builtinNames(), diagnostics);
     walker.walkProgram(program);
   } catch (const std::exception& error) {
     // A program the compiler rejects is not a lint question: report its error
     // and let the caller print it, so `oskelint` and `oskel` agree on validity.
     parseError = error.what();
     diagnostics.clear();
+    return diagnostics;
   }
+  // A scope closes after the statements it holds, so a diagnostic about a
+  // declaration is appended when the block ends. Sorting by position keeps the
+  // output in source order, and the rule name breaks a tie at one declaration.
+  std::stable_sort(diagnostics.begin(), diagnostics.end(),
+                   [](const Diagnostic& left, const Diagnostic& right) {
+                     if (left.line != right.line) return left.line < right.line;
+                     if (left.col != right.col) return left.col < right.col;
+                     return left.rule < right.rule;
+                   });
   return diagnostics;
 }
 

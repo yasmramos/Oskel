@@ -7,14 +7,24 @@ clear of the builtin names (`tests/check_compiler_boundary.cmake` forbids the
 front end from reaching `runtime/builtins.h`). A tool can hold both facts.
 
 ```sh
-oskelint <file.oskl>     # report the diagnostics on stdout
-oskelint --list-rules    # print the rule names, one per line
+oskelint <file.oskl>...        # report the diagnostics on stdout
+oskelint --fix <file.oskl>...  # rewrite the safe fixes, then report the rest
+oskelint --list-rules          # print the rule names, one per line
 ```
 
 A file with diagnostics exits 0. A lint warning is not an error: the compiler's
 own warnings do not fail a build either, and a linter that turned every
 advisory into a red job would be switched off. Exit 64 is a usage error, 65 a
-file the compiler rejects, 66 an unreadable input.
+file the compiler rejects, 66 an unreadable input (or an input `--fix` could
+not write).
+
+The rules are independent and advisory. `--list-rules` prints:
+
+```
+builtin-shadow
+unused-declaration
+var-never-reassigned
+```
 
 ## `builtin-shadow`
 
@@ -51,6 +61,64 @@ let time = time;      // no diagnostic: the builtin is being re-exported
 
 A rule that fired here would report the standard library against itself.
 
+## `unused-declaration`
+
+A local `let`, `var` or `const` that is never read is dead code:
+
+```oskel
+fn f(): void {
+  let x = 1;          // warning: 'x' is declared but never used
+}
+```
+
+Only a name a **block** owns is reported. A module global is the module's
+public surface and another module may read it, so a top-level `let` is left
+alone; a top-level `var` may also be assigned from a function declared before
+it, which a single-file walk cannot see in order. A name that starts with `_`
+is the language's way of saying "intentionally unused" (`_ = f();`
+acknowledges a `@MustUse` discard), so it is skipped.
+
+A plain `=` writes without reading, so a write-only binding is unused; a
+compound operator (`+=`) and `++`/`--` read the old value and count as a use.
+A read inside a lambda, an `await` or a `spawn` operand is a use too.
+
+## `var-never-reassigned`
+
+A local `var` that is read but never written after its declaration asks for
+mutability and never uses it:
+
+```oskel
+fn f(): void {
+  var n = 3;          // warning: 'n' is declared 'var' but never reassigned; use 'let'
+  print(n);
+}
+```
+
+`let` is not a deep const: `let xs = []; xs.push(1);` is legal, so a container
+mutated through a method but never rebound is exactly this case. The rule stays
+silent when the variable is reassigned (`x = 2`, `x += 1`, `x++`), when it has
+no initializer and is assigned later, and when it is never read at all —
+`unused-declaration` is the useful diagnostic then. Module globals are left
+alone, for the same reason as above.
+
+## `--fix`
+
+`--fix` applies the fixes that cannot change behaviour and then re-lints the
+rewritten file, so the output describes what is on disk. Today there is one: a
+`var-never-reassigned` declaration becomes `let`. It is idempotent and it does
+not touch a declaration that is reassigned.
+
+An `unused-declaration` is **not** removed: deleting a declaration also drops
+its initializer, which may have side effects, so that fix belongs to a person.
+
+## What the walker reaches
+
+The rules walk the whole program: a block, an `if`/`while`/`do`/`for`/`for ...
+in`, a `switch` case, a `defer`, a function body, a lambda body, an `await`, a
+`spawn`, a `catch` fallback and every expression form. A construct the walker
+forgets is a rule that silently stops firing, so a new AST node belongs in the
+walker in the same change that adds it.
+
 ## Where the builtin names come from
 
 `oskelint` links the engine for one question: it constructs a `VM` and reads
@@ -58,3 +126,10 @@ A rule that fired here would report the standard library against itself.
 list to drift when a builtin is added or renamed. The tool never runs a program,
 so `oskelc` — which must not carry the interpreter — is untouched, and
 `nm build/oskel | grep oskelint` stays empty.
+
+## `@MustUse` is a compiler warning
+
+The compiler already warns when a call to a `@MustUse` function is used as a
+statement (`oskel` prints `the result of '@MustUse' function 'x' is discarded`),
+so `oskelint` does not repeat it: a lint rule must not disagree with a check
+the compiler already makes.
