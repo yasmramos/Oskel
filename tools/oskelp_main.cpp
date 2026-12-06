@@ -557,10 +557,9 @@ int main(int argc, char** argv) {
   std::vector<std::string> programArguments;
   const bool allowArguments = command == "run";
   bool helpRequested = false;
-  int status =
-      parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
-                          programArguments, filter, iterations, noDeps, formatVersion, command,
-                          helpRequested);
+  int status = parseProjectOptions(arguments, allowArguments, options, manifestPath, native,
+                                   programArguments, filter, iterations, noDeps, formatVersion,
+                                   command, helpRequested);
   if (status != oskelp::kOk) return status;
   if (helpRequested) return oskelp::kOk;
 
