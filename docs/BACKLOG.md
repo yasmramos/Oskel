@@ -526,11 +526,12 @@ a section is a closed item.
     close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
     `std.http` still opens no socket, and importing it inherits the refusal
     above (`oskel.build_http_client_{freestanding,wasm,windows}_error`).
-    Still open: Winsock initialisation and `closesocket` on Windows, DNS
+    Winsock landed: `net.windows.oskl` starts Winsock, uses the 64-bit `SOCKET`
+    and `closesocket`, and the hosted/own links reach `ws2_32`. Still open: DNS
     (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
-    non-blocking/async sockets, chunked decoding and TLS (a crypto library the
-    project does not vendor). arm64 macOS is a separate ABI case for the hosted
-    image. A real-network test is still out of scope; the loopback fixture is
+    non-blocking/async sockets (`WSAPoll` for `std.internal.net_async`),
+    chunked decoding and TLS (a crypto library the project does not vendor).
+    arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
 

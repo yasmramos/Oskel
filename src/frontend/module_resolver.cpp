@@ -11,6 +11,17 @@ bool fileExists(const std::string& path) {
   return static_cast<bool>(file);
 }
 
+// `internal/net.oskl` + `windows` -> `internal/net.windows.oskl`.
+std::string platformVariant(const std::string& relative, const std::string& platform) {
+  if (platform.empty()) return {};
+  const std::string suffix = ".oskl";
+  if (relative.size() <= suffix.size() ||
+      relative.compare(relative.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return {};
+  }
+  return relative.substr(0, relative.size() - suffix.size()) + "." + platform + suffix;
+}
+
 std::string joinPath(const std::string& dir, const std::string& relative) {
   if (dir.empty()) return relative;
   char last = dir.back();
@@ -41,7 +52,16 @@ bool ModuleResolver::resolve(const std::string& path, std::string& file,
   if (isReservedStd(path)) {
     std::string rest = path == "std" ? std::string() : path.substr(4);
     if (!rest.empty() && !stdlibDir_.empty()) {
-      std::string candidate = joinPath(stdlibDir_, modulePathToFile(rest));
+      std::string relative = modulePathToFile(rest);
+      std::string variant = platformVariant(relative, platform_);
+      if (!variant.empty()) {
+        std::string candidate = joinPath(stdlibDir_, variant);
+        if (fileExists(candidate)) {
+          file = std::move(candidate);
+          return true;
+        }
+      }
+      std::string candidate = joinPath(stdlibDir_, relative);
       if (fileExists(candidate)) {
         file = std::move(candidate);
         return true;
@@ -56,12 +76,27 @@ bool ModuleResolver::resolve(const std::string& path, std::string& file,
     return false;
   }
 
+  const std::string variant = platformVariant(relative, platform_);
+  if (!variant.empty()) {
+    std::string candidate = joinPath(projectDir_, variant);
+    if (fileExists(candidate)) {
+      file = std::move(candidate);
+      return true;
+    }
+  }
   std::string projectCandidate = joinPath(projectDir_, relative);
   if (fileExists(projectCandidate)) {
     file = std::move(projectCandidate);
     return true;
   }
   if (!packagesDir_.empty()) {
+    if (!variant.empty()) {
+      std::string candidate = joinPath(packagesDir_, variant);
+      if (fileExists(candidate)) {
+        file = std::move(candidate);
+        return true;
+      }
+    }
     std::string packageCandidate = joinPath(packagesDir_, relative);
     if (fileExists(packageCandidate)) {
       file = std::move(packageCandidate);

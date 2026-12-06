@@ -1,0 +1,217 @@
+// Internal standard library: TCP sockets, Windows/Winsock variant.
+//
+// The resolver picks this file for `import std.internal.net` when the
+// destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
+// binding in `net.oskl` stays the one Linux and macOS load. The public surface
+// is the same: a caller owns the descriptor and closes it with `closeSocket`.
+//
+// Winsock differs from the POSIX surface in three ways the declarations below
+// encode:
+//   - `SOCKET` is `UINT_PTR` (64-bit on x64), so every handle is an `int64`;
+//     the Oskel `int` that carries it is 64 bits too.
+//   - `send`/`recv` return a C `int`, not `ssize_t`, and their length is a C
+//     `int`; `bind`/`connect` take an `int` length.
+//   - `closesocket` replaces `close`, and the library must be started with
+//     `WSAStartup` before the first socket call.
+//
+// `sockaddr_in` uses the Linux layout on Windows: `sin_family` at 0 (host
+// order), `sin_port` at 2 (network order), `sin_addr` at 4 and eight zero
+// bytes. There is no `sin_len`.
+
+import std.net as address;
+
+const AF_INET = 2;
+const SOCK_STREAM = 1;
+const IPPROTO_TCP = 6;
+const SHUT_RDWR = 2;
+const SOCKADDR_IN_BYTES = 16;
+const SOCKLEN_BYTES = 4;
+const SOCKET_ERROR = -1;
+
+extern "C" {
+  fn WSAStartup(version: int32, data: ptr): int32;
+  fn socket(af: int32, kind: int32, protocol: int32): int64;
+  fn bind(s: int64, addr: ptr, len: int32): int32;
+  fn listen(s: int64, backlog: int32): int32;
+  fn accept(s: int64, addr: ptr, len: ptr): int64;
+  fn connect(s: int64, addr: ptr, len: int32): int32;
+  fn send(s: int64, data: cstring, len: int32, flags: int32): int32;
+  fn recv(s: int64, data: ptr, len: int32, flags: int32): int32;
+  fn getsockname(s: int64, addr: ptr, len: ptr): int32;
+  fn shutdown(s: int64, how: int32): int32;
+  fn closesocket(s: int64): int32;
+}
+
+// `WSAStartup(MAKEWORD(2, 2), &data)` runs once, when the module loads, before
+// any socket call. `WSADATA` is 408 bytes on x64; a failure is a runtime error
+// rather than a socket call that fails later with a less useful code.
+let _wsadata = buffer(408);
+let _wsa = WSAStartup(0x0202, _wsadata);
+if (_wsa != 0) {
+  panic("std.internal.net: WSAStartup failed with " + str(_wsa));
+}
+
+// A new IPv4 TCP socket, or `SOCKET_ERROR`.
+fn tcpSocket(): int {
+  return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+}
+
+// The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
+// `bind` or `connect` and does not need to keep it afterwards.
+fn ipv4Address(host: string, port: int): ptr {
+  if (port < 0 || port > 65535) {
+    panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
+  }
+  let value = address.parseIPv4(host);
+  let bytes = buffer(SOCKADDR_IN_BYTES);
+  storeByte(bytes, 0, AF_INET & 255);
+  storeByte(bytes, 1, (AF_INET >> 8) & 255);
+  storeByte(bytes, 2, (port >> 8) & 255);
+  storeByte(bytes, 3, port & 255);
+  storeByte(bytes, 4, (value >> 24) & 255);
+  storeByte(bytes, 5, (value >> 16) & 255);
+  storeByte(bytes, 6, (value >> 8) & 255);
+  storeByte(bytes, 7, value & 255);
+  return bytes;
+}
+
+// The port in a `sockaddr_in`, in host order.
+fn addressPort(addr: ptr): int {
+  return loadByte(addr, 2) * 256 + loadByte(addr, 3);
+}
+
+// The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
+fn localPort(fd: int): int {
+  let addr = buffer(SOCKADDR_IN_BYTES);
+  let length = buffer(SOCKLEN_BYTES);
+  storeByte(length, 0, SOCKADDR_IN_BYTES);
+  if (getsockname(fd, addr, length) != 0) {
+    return SOCKET_ERROR;
+  }
+  return addressPort(addr);
+}
+
+// Bind `fd` to `host:port` (port 0 asks the kernel for an ephemeral port).
+fn bindIPv4(fd: int, host: string, port: int): int {
+  return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+}
+
+// Connect `fd` to `host:port`.
+fn connectIPv4(fd: int, host: string, port: int): int {
+  return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+}
+
+// A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
+// fields are `SOCKET_ERROR` and the descriptor is already closed.
+fn listenIPv4(host: string, port: int, backlog: int): map {
+  let fd = tcpSocket();
+  if (fd == SOCKET_ERROR) {
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  if (bindIPv4(fd, host, port) != 0) {
+    closeSocket(fd);
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  if (listen(fd, backlog) != 0) {
+    closeSocket(fd);
+    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+  }
+  return {fd: fd, port: localPort(fd)};
+}
+
+// Send all of `text`, or `SOCKET_ERROR` when the peer closes or a call fails.
+fn sendAll(fd: int, text: string): int {
+  var sent = 0;
+  while (sent < len(text)) {
+    let chunk = text[sent:len(text)];
+    let n = send(fd, chunk, len(chunk), 0);
+    if (n <= 0) {
+      return SOCKET_ERROR;
+    }
+    sent = sent + n;
+  }
+  return sent;
+}
+
+// Read exactly `count` bytes. A peer that closes early returns the bytes read
+// so far, so the caller can compare `len(result)` with `count`.
+fn recvExact(fd: int, count: int): string {
+  if (count <= 0) {
+    return "";
+  }
+  let bytes = buffer(count);
+  let chars = [];
+  var total = 0;
+  while (total < count) {
+    let n = recv(fd, bytes, count - total, 0);
+    if (n <= 0) {
+      return chars.join("");
+    }
+    var i = 0;
+    while (i < n) {
+      chars.push(chr(loadByte(bytes, i)));
+      i = i + 1;
+    }
+    total = total + n;
+  }
+  return chars.join("");
+}
+
+// Read up to `maxBytes` once. An empty result means EOF or a failed read; a
+// stream may return fewer bytes than asked for, so a caller that needs an exact
+// count loops.
+fn recvSome(fd: int, maxBytes: int): string {
+  if (maxBytes <= 0) {
+    return "";
+  }
+  let bytes = buffer(maxBytes);
+  let n = recv(fd, bytes, maxBytes, 0);
+  if (n <= 0) {
+    return "";
+  }
+  let chars = [];
+  var i = 0;
+  while (i < n) {
+    chars.push(chr(loadByte(bytes, i)));
+    i = i + 1;
+  }
+  return chars.join("");
+}
+
+// Read until the peer closes, accumulating at most `limit` bytes. `who` is the
+// caller's name and prefixes every diagnostic, so a failure names the module
+// that asked rather than this binding.
+fn recvUntilClose(fd: int, limit: int, who: string): string {
+  if (limit <= 0) {
+    return "";
+  }
+  let bytes = buffer(4096);
+  let chunks = [];
+  var total = 0;
+  while (true) {
+    let n = recv(fd, bytes, 4096, 0);
+    if (n < 0) {
+      panic(who + ": the connection failed while reading");
+    }
+    if (n == 0) {
+      break;
+    }
+    if (total + n > limit) {
+      panic(who + ": the reply exceeds " + str(limit) + " bytes");
+    }
+    let part = [];
+    var i = 0;
+    while (i < n) {
+      part.push(chr(loadByte(bytes, i)));
+      i = i + 1;
+    }
+    chunks.push(part.join(""));
+    total = total + n;
+  }
+  return chunks.join("");
+}
+
+// Close a socket. Named `closeSocket` because `close` is the CRT's file call.
+fn closeSocket(fd: int): int {
+  return closesocket(fd);
+}

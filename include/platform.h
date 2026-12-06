@@ -3,6 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 
+// The host OS name, spelled exactly as the `platform()` builtin reports it.
+// The module resolver uses the same name to pick a platform-specific module
+// variant, so the two cannot drift.
+const char* hostPlatformName();
+
 // Host interface for the embeddable Oskel runtime.
 //
 // The runtime core (values, ops, the bytecode VM and, later, the AOT runtime)

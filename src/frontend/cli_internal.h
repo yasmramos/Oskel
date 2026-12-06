@@ -7,6 +7,7 @@
 #include "bytecode_io.h"
 #include "compiler.h"
 #include "frontend/module_resolver.h"
+#include "platform.h"
 #include "frontend/parser.h"
 #include "native/target.h"
 
@@ -33,7 +34,8 @@ std::string packagesDir();
 // Resolver for a program named `name`: imports resolve from the project root,
 // the directory of the file being compiled (or the working directory for
 // `-e`/stdin).
-ModuleResolver resolverFor(const std::string& name, const std::string& argv0);
+ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
+                           const std::string& platform = hostPlatformName());
 
 // The module loader the compiler uses for `import` declarations.
 Compiler::ImportLoader makeImportLoader(ModuleResolver resolver);

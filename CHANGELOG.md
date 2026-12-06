@@ -11,6 +11,11 @@ may change between minor versions.
 
 ### Added
 
+- `std.internal.net` works on Windows: the module resolver selects a
+  `<module>.<platform>.oskl` variant (the host for the VM, the target for
+  `oskel build`), `net.windows.oskl` starts Winsock and uses the 64-bit
+  `SOCKET`, and the hosted/own links reach `ws2_32`. `std.internal.net_async`
+  stays POSIX and a Windows destination refuses it by name.
 - **`oskelint` project configuration.** The nearest `oskel.toml` may carry a
   `[lint]` table with `disabled = ["rule", ...]`; the linter walks up from each
   file, so a nested package can differ from its parent, and a file outside a

@@ -45,6 +45,10 @@ set(mode_args "")
 if(DEFINED OSKEL_BUILD_MODE AND NOT OSKEL_BUILD_MODE STREQUAL "")
   set(mode_args "--mode" "${OSKEL_BUILD_MODE}")
 endif()
+set(target_args "")
+if(DEFINED OSKEL_TARGET AND NOT OSKEL_TARGET STREQUAL "")
+  set(target_args "--target" "${OSKEL_TARGET}")
+endif()
 
 execute_process(
   COMMAND "${OSKELC_EXE}" -c "${OSKEL_SCRIPT}" -o "${image}"
@@ -60,12 +64,14 @@ if(NOT EXISTS "${image}")
 endif()
 
 execute_process(
-  COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" ${mode_args} -o "${from_source}"
+  COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" ${mode_args} ${target_args}
+          -o "${from_source}"
   RESULT_VARIABLE source_exit
   ERROR_VARIABLE source_stderr
 )
 execute_process(
-  COMMAND "${OSKELC_EXE}" "${image}" ${mode_args} -o "${from_image}"
+  COMMAND "${OSKELC_EXE}" "${image}" ${mode_args} ${target_args}
+          -o "${from_image}"
   RESULT_VARIABLE image_exit
   ERROR_VARIABLE image_stderr
 )

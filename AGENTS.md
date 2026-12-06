@@ -2592,24 +2592,37 @@ and a feature that works only in AOT is a bug. Concretely:
   and the transport/TLS half stays BACKLOG §6 item 40; the fixture
   (`tests/native_build_http.oskl`) is registered through the same `std_module`
   foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
-- `std.internal.net` is the socket binding: `extern "C"` over the POSIX surface
-  (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
-  `shutdown`/`close`) with a `sockaddr_in` assembled through the pointer
-  builtins, so no struct crosses the FFI boundary. It is hosted Linux and macOS
-  only, and the compiler says so *by module*, not by symbol: `std.internal.net`
-  is recorded as a host requirement in `cli.cpp` (and as
-  `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or WebAssembly
-  destination reports "requires a hosted binary" / "is unavailable on
-  WebAssembly" instead of whichever libc symbol the lowerer reaches first
-  ("symbol 'close' cannot be resolved"), which reads like a typo. Windows has
-  no binding yet and is rejected with its own message; `WSAStartup`,
-  `closesocket` and the 64-bit `SOCKET` are BACKLOG §6 item 40. The gate lives
-  in `emitNativeImage`, the mode is **not** switched automatically (unlike
-  `std.ui`), and the refusals are
-  `oskel.build_net_{freestanding,wasm,windows}_error`, with
+- `std.internal.net` is the socket binding: `extern "C"` over the host surface
+  with a `sockaddr_in` assembled through the pointer builtins, so no struct
+  crosses the FFI boundary. Linux and macOS load the POSIX file (`net.oskl`:
+  `socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+  `shutdown`/`close`); a Windows destination loads `net.windows.oskl`, the
+  Winsock variant (`WSAStartup` at module load, a 64-bit `SOCKET`, `int`
+  lengths and `closesocket`). The resolver chooses it by target, not by a
+  symbol name, so the compiler still says *by module* what the destination
+  needs: `std.internal.net` is recorded as a host requirement in `cli.cpp`
+  (and as `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or
+  WebAssembly destination reports "requires a hosted binary" / "is unavailable
+  on WebAssembly" instead of whichever symbol the lowerer reaches first. The
+  gate lives in `emitNativeImage`, the mode is **not** switched automatically
+  (unlike `std.ui`), and the refusals are
+  `oskel.build_net_{freestanding,wasm}_error`, with
   `oskelc.oskc_net_requirement` proving the image records and applies the bit.
   `tests/native_build_net_freestanding.oskl` is the shared input and stays out
-  of the script glob.
+  of the script glob. `std.internal.net_async` is still the POSIX `poll`
+  surface: a Windows destination refuses it by name
+  (`oskel.build_net_async_windows_error`) rather than lowering an unresolved
+  `poll`.
+- A module may carry **platform variants**: `ModuleResolver` tries
+  `<stem>.<platform>.oskl` before `<stem>.oskl`, with the host name for the VM
+  (`hostPlatformName()`, the same spelling `platform()` reports) and the target
+  OS for `oskel build` (`platformNameForTarget`). The module keeps the import
+  path as its name, so `import std.internal.net` is `std.internal.net` on every
+  target and the host requirements cannot miss the variant.
+  `std/internal/net.windows.oskl` is the first user. `oskelc -c` resolves for
+  the host, so a `.oskc` compiled on one platform carries that platform's
+  binding; building it for another target needs the source path (or a host
+  whose platform matches the destination).
 - `std.http.client` is the *transport* half and lives in its own module
   (`std/http/client.oskl`) so `std.http` never opens a socket: importing
   `std.http.client` loads `std.internal.net`, which is what makes the program a
