@@ -262,6 +262,91 @@ function(replay root out)
   file(WRITE "${root}/ws-bad/oskel.toml" "[workspace]\nmembers = [\"gone\"]\nextra = 1\n")
   step("ws unknown key" "${root}/ws-bad" ${command} build)
 
+  # Manifest parity: the warnings the reference prints, `authors` as a known
+  # key, and the errors a broken dependency reports. Each fixture is its own
+  # directory so a failing build cannot disturb the workflow above.
+  file(MAKE_DIRECTORY "${root}/warned/src/warned")
+  file(WRITE "${root}/warned/oskel.toml"
+       "[package]\nname = \"warned\"\nversion = \"0.1.0\"\nentry = \"src/warned/main.oskl\"\nauthors = [\"Ada\"]\nzzz = \"x\"\naaa = \"y\"\n\n[dependencies]\nutil = { path = \"../util\", extra = \"z\" }\n\n[bogus]\nk = 1\n")
+  file(WRITE "${root}/warned/src/warned/main.oskl" "")
+  step("warned build" "${root}/warned" ${command} build)
+  step("warned tree" "${root}/warned" ${command} tree)
+  step("warned metadata no deps" "${root}/warned" ${command} metadata --no-deps)
+  step("warned clean" "${root}/warned" ${command} clean)
+  step("missing manifest path" "${root}" ${command} tree --manifest-path nope/oskel.toml)
+
+  file(MAKE_DIRECTORY "${root}/needs_hollow/src/needs_hollow")
+  file(WRITE "${root}/needs_hollow/oskel.toml"
+       "[package]\nname = \"needs_hollow\"\nversion = \"0.1.0\"\nentry = \"src/needs_hollow/main.oskl\"\n\n[dependencies]\nhollow = { path = \"../hollow\" }\n")
+  file(WRITE "${root}/needs_hollow/src/needs_hollow/main.oskl" "")
+  file(MAKE_DIRECTORY "${root}/hollow")
+  file(WRITE "${root}/hollow/oskel.toml"
+       "[package]\nname = \"hollow\"\nversion = \"0.1.0\"\nentry = \"src/hollow/main.oskl\"\n")
+  step("package without src dir" "${root}/needs_hollow" ${command} build)
+  file(MAKE_DIRECTORY "${root}/hollow/src")
+  file(WRITE "${root}/hollow/src/hollow" "x")
+  step("package src is a file" "${root}/needs_hollow" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/missing_dep/src/missing_dep")
+  file(WRITE "${root}/missing_dep/oskel.toml"
+       "[package]\nname = \"missing_dep\"\nversion = \"0.1.0\"\nentry = \"src/missing_dep/main.oskl\"\n\n[dependencies]\nnowhere = { path = \"../nowhere\" }\n")
+  file(WRITE "${root}/missing_dep/src/missing_dep/main.oskl" "")
+  step("missing dependency" "${root}/missing_dep" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/alt_name/src/alt_name")
+  file(WRITE "${root}/alt_name/oskel.toml"
+       "[package]\nname = \"alt_name\"\nversion = \"0.1.0\"\nentry = \"src/alt_name/main.oskl\"\n")
+  file(WRITE "${root}/alt_name/src/alt_name/main.oskl" "")
+  file(MAKE_DIRECTORY "${root}/mismatch/src/mismatch")
+  file(WRITE "${root}/mismatch/oskel.toml"
+       "[package]\nname = \"mismatch\"\nversion = \"0.1.0\"\nentry = \"src/mismatch/main.oskl\"\n\n[dependencies]\nalt = { path = \"../alt_name\" }\n")
+  file(WRITE "${root}/mismatch/src/mismatch/main.oskl" "")
+  step("dependency name mismatch" "${root}/mismatch" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/version_ok/src/version_ok")
+  file(WRITE "${root}/version_ok/oskel.toml"
+       "[package]\nname = \"version_ok\"\nversion = \"0.1.0\"\nentry = \"src/version_ok/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"0.2.0\" }\n")
+  file(WRITE "${root}/version_ok/src/version_ok/main.oskl" "")
+  step("dependency version match" "${root}/version_ok" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/version_bad/src/version_bad")
+  file(WRITE "${root}/version_bad/oskel.toml"
+       "[package]\nname = \"version_bad\"\nversion = \"0.1.0\"\nentry = \"src/version_bad/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"9.9.9\" }\n")
+  file(WRITE "${root}/version_bad/src/version_bad/main.oskl" "")
+  step("dependency version mismatch" "${root}/version_bad" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/bad_name/src/bad_name")
+  file(WRITE "${root}/bad_name/oskel.toml"
+       "[package]\nname = \"bad-name\"\nversion = \"0.1.0\"\nentry = \"src/bad_name/main.oskl\"\n")
+  step("invalid package name" "${root}/bad_name" ${command} tree)
+
+  file(MAKE_DIRECTORY "${root}/default_entry/src/default_entry")
+  file(WRITE "${root}/default_entry/oskel.toml"
+       "[package]\nname = \"default_entry\"\nversion = \"0.1.0\"\n")
+  file(WRITE "${root}/default_entry/src/default_entry/main.oskl" "")
+  step("default entry" "${root}/default_entry" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/empty_entry/src/empty_entry")
+  file(WRITE "${root}/empty_entry/oskel.toml"
+       "[package]\nname = \"empty_entry\"\nversion = \"0.1.0\"\nentry = \"\"\n")
+  step("empty entry" "${root}/empty_entry" ${command} tree)
+
+  file(MAKE_DIRECTORY "${root}/bad_dep_name/src/bad_dep_name")
+  file(WRITE "${root}/bad_dep_name/oskel.toml"
+       "[package]\nname = \"bad_dep_name\"\nversion = \"0.1.0\"\nentry = \"src/bad_dep_name/main.oskl\"\n\n[dependencies]\nbad-name = \"0.1\"\n")
+  file(WRITE "${root}/bad_dep_name/src/bad_dep_name/main.oskl" "")
+  step("invalid dependency name" "${root}/bad_dep_name" ${command} build)
+
+  file(MAKE_DIRECTORY "${root}/no_section")
+  file(WRITE "${root}/no_section/oskel.toml" "[dependencies]\n")
+  step("missing package section" "${root}/no_section" ${command} tree)
+
+  file(MAKE_DIRECTORY "${root}/bad_authors/src/bad_authors")
+  file(WRITE "${root}/bad_authors/oskel.toml"
+       "[package]\nname = \"bad_authors\"\nversion = \"0.1.0\"\nentry = \"src/bad_authors/main.oskl\"\nauthors = \"Ada\"\n")
+  file(WRITE "${root}/bad_authors/src/bad_authors/main.oskl" "")
+  step("invalid authors" "${root}/bad_authors" ${command} tree)
+
   # The project's own suite, run by the binary under test: `oskelp` testing
   # `oskelp`.
   file(COPY "${PROJECT_DIR}/" DESTINATION "${root}/oskelp-project"

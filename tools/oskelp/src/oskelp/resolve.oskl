@@ -22,9 +22,23 @@ fn registryRoot(): string {
 fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (record.kind == "path") {
     let directory = path.normalize(path.join(parentDir, record.path));
-    let loaded = manifest.load(directory);
+    // The reference reads `<dir>/oskel.toml` exactly; it does not walk upward
+    // from a dependency directory the way the invoked path is resolved.
+    let loaded = manifest.load(path.join(directory, "oskel.toml"));
     if (!loaded.ok) {
-      return loaded;
+      return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+    }
+    if (loaded.value.name != name) {
+      return {
+        ok: false,
+        error: "dependency '${name}' points to a package named '${loaded.value.name}'"
+      };
+    }
+    if (type(record.version) == "string" && record.version != "" && record.version != loaded.value.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
+      };
     }
     // `oskelp add` and `oskelp remove` resolve the edited manifest before they
     // write it, so a member's in-memory copy wins over the one on disk.

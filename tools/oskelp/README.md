@@ -46,7 +46,7 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 ## What is not here yet
 
 Every command is ported, `[workspace]` included. An option a command does not
-declare is rejected with the reference's message and exit 64. The remaining
-differences are the ones `docs/BACKLOG.md` §20 lists: the manifest warnings
-(`unknown key`, `authors`) are not printed, and a package whose modules do not
-live under `src/<package>/` reports a different message and exit code.
+declare is rejected with the reference's message and exit 64, and the manifest
+surface matches too: the warnings, `authors`, the identifier and version
+validation, the default entry and the dependency load errors print the same
+lines and exit codes. `oskelp.oskl_parity` replays each of them.

@@ -1024,21 +1024,8 @@ a section is a closed item.
     covers the whole CLI, `[workspace]` and `--package`/`-p` included. It is
     built with `oskel build --mode hosted` and pinned against the C++ binary by
     `oskelp.oskl_parity`, which replays a two-member workspace, its error paths
-    and the usage text. What is left is small and listed as item 18.
-
-18. **[P2]** The Oskel `oskelp` still differs from the C++ reference in two
-    places the parity fixture does not reach. The manifest warnings (`unknown
-    key`, `authors` not supported) are not printed at all: the reference has
-    `printWarnings` and the Oskel loader drops them. A package whose modules do
-    not live under `src/<package>/` reports the loader's own message
-    ("package 'X' has no '<dir>'; a package's modules must live in
-    src/<package>/") where the reference copies and fails with
-    "cannot read '<dir>': No such file or directory"; the exit code differs too
-    (66 against 1). The unknown-option gap is closed: `arguments.parse` takes
-    the valued options and the flags a command declares and rejects anything
-    else with `oskelp <command>: unknown option '<arg>'` and exit 64, except
-    `outdated`, whose reference words every stray argument as
-    "unexpected argument".
+    and the usage text. The two binaries agree on the command line and on the
+    manifest surface (closed item 48).
 
 16. **[P2]** `oskelint` needs more rules (an unused declaration, a `var` that
     is never reassigned, a `@MustUse` value discarded), a `--fix` mode and a
@@ -1338,3 +1325,20 @@ git history. Item numbers are stable and never reused.
   failing a bare `assert`, so the next Windows run reports the value; if it is
   still 0 the manager itself is empty and the vcpkg Skia build's font-manager
   options are the thing to check. Linux and macOS measure text correctly.
+
+- #48 — The Oskel `oskelp` matches the reference on the command line and on the
+  manifest surface. `arguments.parse` takes the valued options and the flags a
+  command declares and rejects anything else with
+  `oskelp <command>: unknown option '<arg>'` and exit 64 (`outdated` keeps
+  "unexpected argument", as its reference does). The manifest loader collects
+  the reference's warnings (`[package] unknown key`, `dependency '<n>' unknown
+  key`, `unknown section`) and `workspace.reportWarnings` prints them from the
+  same commands (not `tree` or `clean`); `authors` is validated and kept; a
+  package or dependency name must be an Oskel identifier; `entry` defaults to
+  `src/<name>/main.oskl`; a path dependency's `version` is validated and
+  compared; a dependency is loaded from `<dir>/oskel.toml` exactly, with its
+  `dependency '<n>':` prefix, name check and version check; and a missing
+  manifest reports `cannot read '<file>'`. A dependency whose `src/<name>/` is
+  missing reports `cannot read '<dir>': No such file or directory` and exit 1
+  (a path that exists but is not a directory keeps the package-shaped message
+  and exit 1). `oskelp.oskl_parity` replays one fixture per message.

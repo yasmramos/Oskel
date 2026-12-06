@@ -58,3 +58,106 @@ fn reportsAnInvalidVersion(): void {
   expect(!loaded.ok, "a non-semver version must not load");
   expect(loaded.error.contains("not a semantic version"), "unexpected error: ${loaded.error}");
 }
+
+@Test
+fn warnsOnUnknownKeys(): void {
+  let path = fixture("warns", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\nzzz = \"x\"\naaa = \"y\"\n\n[dependencies]\nutil = { path = \"../util\", extra = \"z\" }\n\n[bogus]\nk = 1\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.warnings == [
+    "[package] unknown key 'aaa'",
+    "[package] unknown key 'zzz'",
+    "dependency 'util' unknown key 'extra'",
+    "unknown section 'bogus'"
+  ], "unexpected warnings: ${loaded.value.warnings}");
+}
+
+@Test
+fn acceptsAuthors(): void {
+  let path = fixture("authors", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\nauthors = [\"Ada\", \"Grace\"]\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.authors == ["Ada", "Grace"], "expected the authors");
+  expect(len(loaded.value.warnings) == 0, "authors is a known key: ${loaded.value.warnings}");
+}
+
+@Test
+fn rejectsInvalidAuthors(): void {
+  let path = fixture("badauthors", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\nauthors = \"Ada\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "authors must be an array of strings");
+  expect(loaded.error == "[package] 'authors' must be an array of strings", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn reportsAMissingFile(): void {
+  let path = manifest.absolute("target/tests/does-not-exist.toml");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a missing manifest must not load");
+  expect(loaded.error == "cannot read '${path}'", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn readsAPathDependencyVersion(): void {
+  let path = fixture("depversion", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"0.1.0\" }\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.deps["util"].version == "0.1.0", "expected the declared version");
+  expect(len(loaded.value.warnings) == 0, "version is a known key: ${loaded.value.warnings}");
+}
+
+@Test
+fn rejectsAnInvalidDependencyVersion(): void {
+  let path = fixture("baddepversion", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = \"one\" }\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a non-semver dependency version must not load");
+  expect(loaded.error == "dependency 'util' version 'one' is not 'major.minor.patch'", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn rejectsANonStringDependencyVersion(): void {
+  let path = fixture("typeddepversion", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", version = 1 }\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a non-string dependency version must not load");
+  expect(loaded.error == "dependency 'util' 'version' must be a string", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn rejectsAnInvalidName(): void {
+  let path = fixture("badname", "[package]\nname = \"bad-name\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a package name must be an Oskel identifier");
+  expect(loaded.error == "package name 'bad-name' is not a valid Oskel identifier", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn defaultsTheEntry(): void {
+  let path = fixture("noentry", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.entry == "src/demo/main.oskl", "expected the default entry: ${loaded.value.entry}");
+}
+
+@Test
+fn rejectsAnEmptyEntry(): void {
+  let path = fixture("emptyentry", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "an empty entry must not load");
+  expect(loaded.error == "[package] 'entry' must be a non-empty string", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn rejectsAnInvalidDependencyName(): void {
+  let path = fixture("baddepname", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nbad-name = \"0.1\"\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a dependency name must be an Oskel identifier");
+  expect(loaded.error == "dependency name 'bad-name' is not a valid Oskel identifier", "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn reportsAMissingPackageSection(): void {
+  let path = manifest.absolute(fixture("nosection", "[dependencies]\n"));
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "a manifest without [package] must not load");
+  expect(loaded.error == "'${path}' has no [package] section", "unexpected error: ${loaded.error}");
+}

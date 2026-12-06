@@ -192,6 +192,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     return kIoError;
   }
   let ws = loaded.value;
+  workspace.reportWarnings(ws);
   let selected = workspace.selectOneMember(ws, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -245,7 +246,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
       }
       updating = true;
     }
-    package.deps[name] = {kind: "registry", req: requirement, path: "", raw: requirement};
+    package.deps[name] = {kind: "registry", req: requirement, path: "", raw: requirement, version: ""};
     let edited = toml.setValue(fs.readText(package.path), ["dependencies", name], requirement);
     let committed = _commitEdit(manifestPath, package, edited);
     if (!committed.ok) {
@@ -312,7 +313,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     }
     updating = true;
   }
-  package.deps[dependencyName] = {kind: "path", req: version, path: stored, raw: stored};
+  package.deps[dependencyName] = {kind: "path", req: version, path: stored, raw: stored, version: version};
   var value = {path: stored};
   if (version != "") {
     value = {path: stored, version: version};
@@ -337,6 +338,7 @@ fn commandRemove(name: string, manifestPath: string, packageName: string): int {
     report(loaded.error);
     return kIoError;
   }
+  workspace.reportWarnings(loaded.value);
   let selected = workspace.selectOneMember(loaded.value, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -842,6 +844,7 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
     report(loaded.error);
     return kIoError;
   }
+  workspace.reportWarnings(loaded.value);
   let selected = workspace.selectOneMember(loaded.value, packageName);
   if (!selected.ok) {
     report(selected.error);
@@ -888,6 +891,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
     return kIoError;
   }
   let ws = loaded.value;
+  workspace.reportWarnings(ws);
   let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
@@ -993,6 +997,7 @@ fn commandOutdated(manifestPath: string): int {
     return kIoError;
   }
   let ws = loaded.value;
+  workspace.reportWarnings(ws);
   let previous = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
   if (!previous.ok) {
     report(previous.error);
@@ -1104,6 +1109,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
       return kIoError;
     }
     ws = loaded.value;
+    workspace.reportWarnings(ws);
   } else {
     let prepared = project.prepare(manifestPath, locked);
     if (!prepared.ok) {

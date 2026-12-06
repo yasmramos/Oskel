@@ -128,7 +128,16 @@ fn _materialize(depsDir: string, resolution: map): map {
     }
     let source = path.join(path.join(package.dir, "src"), name);
     if (!dirs.isDir(source)) {
-      return {ok: false, error: "package '${name}' has no '${source}'; a package's modules must live in src/<package>/"};
+      // The reference reports the OS error when the directory is missing and
+      // the package-shaped message when it exists but is not a directory.
+      if (!fs.exists(source)) {
+        return {ok: false, error: "cannot read '${source}': No such file or directory", exit: 1};
+      }
+      return {
+        ok: false,
+        error: "package '${name}' has no '${source}'; a package's modules must live in src/<package>/",
+        exit: 1
+      };
     }
     files.copyTree(source, path.join(depsDir, name));
   }
@@ -198,6 +207,7 @@ fn prepare(manifestPath: string, locked: bool): map {
     return {ok: false, error: loaded.error, exit: 66};
   }
   let ws = loaded.value;
+  workspace.reportWarnings(ws);
   let lockPath = path.join(ws.rootDir, "oskel.lock");
   let pins = lockfile.read(lockPath);
   if (!pins.ok) {
@@ -225,7 +235,7 @@ fn prepare(manifestPath: string, locked: bool): map {
   let depsDir = path.join(ws.rootDir, ".oskel/deps");
   let materialized = _materialize(depsDir, resolution.value);
   if (!materialized.ok) {
-    return {ok: false, error: materialized.error, exit: 66};
+    return {ok: false, error: materialized.error, exit: materialized.exit};
   }
   return {
     ok: true,
