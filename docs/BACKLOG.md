@@ -817,6 +817,18 @@ a section is a closed item.
     the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
+
+47. **[P3]** An undefined global is a **build** error under `oskel build` and a
+    catchable **runtime** error in the VM. `tests/23_pcall.oskl` reads
+    `missingName` inside a `pcall` to assert the error value: the VM raises
+    `undefined variable 'missingName'` and `pcall` returns a failed map, while
+    the lowerer refuses the program with `global 'missingName' is read but
+    never assigned` (exit 65). The check is deliberate -- it is what makes a
+    misspelled builtin a build error instead of a run-time surprise (item 25)
+    -- so the difference stays. A fixture that wants a caught error on both
+    engines uses a failure that exists at run time: a division by zero, an
+    out-of-range index or `panic`, which is what the thirty
+    `native_build_*.oskl` fixtures that call `pcall` do.
 ---
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
