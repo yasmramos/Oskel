@@ -98,9 +98,14 @@ a section is a closed item.
 
 ## 4. AST (`src/frontend/ast.h`)
 
-1. **[P1]** The iterative teardown (`collectExprChildren` + `collectStmtChildren`
+1. **[P1] [done]** The iterative teardown (`collectExprChildren` + `collectStmtChildren`
    + the destructor) needs each new node added in three places; a miss is a
-   silent leak or a stack overflow. Make it one place.
+   silent leak or a stack overflow. `collectNodeChildren` now names every
+   expression and statement node's children in one place, and both destructors
+   and `teardownAst` call it through `collectChildren`; a new variant
+   alternative without a branch hits a `static_assert`. `YieldExpr` became an
+   explicit leaf in the process, and `testDeepAstDestructionDoesNotRecurse`
+   drops a 100k-node chain.
 
 2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
    `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as

@@ -2152,6 +2152,22 @@ void testCyclicImportIsRejected() {
   assert(selfThrew && "a self-import must raise a CompileError");
 }
 
+void testDeepAstDestructionDoesNotRecurse() {
+  // The destructor frees the tree iteratively. A recursive teardown would
+  // overflow the stack well before this depth, so the test locks the invariant
+  // that a long operator chain stays safe to drop.
+  constexpr int kDepth = 100000;
+  ExprPtr root = makeExpr(LiteralExpr{}, 1, 1);
+  for (int i = 0; i < kDepth; ++i) {
+    UnaryExpr unary;
+    unary.op = Tok::Bang;
+    unary.operand = std::move(root);
+    root = makeExpr(std::move(unary), 1, 1);
+  }
+  root.reset();
+  assert(root == nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -2241,6 +2257,7 @@ int main() {
   testExternStructByValueIsAbiGated();
   testExternCallbackSignatureIsRecordedOnTheProto();
   testCyclicImportIsRejected();
+  testDeepAstDestructionDoesNotRecurse();
   testStrictTypesRequiresAnnotations();
   testStrictIsTheDefault();
   testLooseTypesMarker();
