@@ -5250,6 +5250,65 @@ negative`). The module is plain Oskel over the portable primitive surface, and
 `tests/native_build_rand.oskl` keeps the VM, the native binary and the
 WebAssembly module in agreement.
 
+### 12.36 INI files
+
+`import std.ini;` reads and writes INI, the configuration format desktop
+applications and Windows tools write. A document is the language's own model: a
+section is a `map` of key to `string`, the file is a `map` of section name to
+that table, and the keys written before the first `[section]` header live under
+`GLOBAL_SECTION`, the empty name `""`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document, or a runtime error `std.ini: line:column: reason`. |
+| `tryParse(text)` | `{ok, value, error}` instead of raising. |
+| `render(document)` | The canonical text, with the sections and their keys sorted. |
+| `get(document, section, key)` | The value, or `nil` when the section or the key is missing. |
+| `getOr(document, section, key, fallback)` | The value, or `fallback`. |
+| `getInt`/`getDouble`/`getBool(document, section, key)` | The value converted; a missing key or a value that does not convert is a runtime error naming the section and the key. |
+| `getIntOr`/`getDoubleOr`/`getBoolOr(..., fallback)` | The conversion, or `fallback` when the key is missing or the text does not convert. |
+| `setValue(text, section, key, value)` | The text with that key written, edited in place. |
+| `removeKey(text, section, key)` | `{ok, text, error}`, the text without that key. |
+
+Supported: `[section]` headers (a repeated header merges into its section),
+`key = value` and `key: value`, `;` and `#` comments (a whole line, or a
+trailing one after whitespace), unquoted values that run to the end of the line,
+and quoted values with either `"` or `'` where a doubled quote is the quote
+itself. A quoted value is literal: a backslash is not an escape, so
+`path = "C:\new\table"` keeps both separators. A leading UTF-8 BOM is skipped,
+because the editors that write these files add one. Multi-line values,
+interpolation, nested sections and includes are not supported, and every value
+is read back as the text it was written as -- the typed getters convert on
+demand.
+
+```oskl
+import std.ini;
+
+let text = "title = My App\n[database]\nhost = localhost\nport = 5432\n";
+let doc = std.ini.parse(text);
+print(std.ini.get(doc, "database", "host"));                  // localhost
+print(std.ini.getInt(doc, "database", "port"));               // 5432
+print(std.ini.getBoolOr(doc, "database", "enabled", false));  // false
+```
+
+`getBool` accepts `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`, in any
+case. A malformed document is a runtime error whose message is
+`std.ini: line:column: reason`, and the column points just past the token that
+failed: a bare `k` reports `1:2: expected '=' after the key`, because that is
+where the `=` belongs.
+
+`setValue` and `removeKey` edit the **text**, never a re-rendered document, so
+comments, blank lines, the indentation, the trailing comment of the edited line
+and the file's line endings survive an edit; a new key goes after the last
+non-blank line of its section, and a section that is not there is appended.
+`render` is the other direction: it writes the global section first, then the
+named sections and their keys sorted, quotes a value only when the parser would
+not read it back unchanged, and separates blocks with a blank line, so
+`parse(render(doc))` is `doc` when every value is already a string.
+
+The module is plain Oskel over the portable primitive surface, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
 ### 13.1 Recovering from an error: `pcall`
 
 `pcall(fn, args...)` calls `fn` with the remaining arguments and turns a

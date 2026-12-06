@@ -53,6 +53,12 @@ for language in languages {
   choice and the `normal`/`exponential` distributions, all drawn from the
   `random()`/`seed()` generator so a seeded program is reproducible on the VM,
   under `oskel build` and on WebAssembly.
+- **INI files (`std.ini`)**: `parse`/`tryParse` and `render` over the
+  language's own maps, the typed `getInt`/`getDouble`/`getBool` families with
+  their `...Or` forms, and text-preserving `setValue`/`removeKey` that keep
+  comments, blank lines, indentation and line endings. It is plain Oskel over
+  the portable primitive surface, so the VM, `oskel build` and WebAssembly
+  agree.
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links

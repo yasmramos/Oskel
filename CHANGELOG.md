@@ -75,6 +75,23 @@ may change between minor versions.
   empty`). `tests/96_std_rand.oskl` is the VM fixture and
   `tests/native_build_rand.oskl` pins the three engines.
 
+- **`std.ini`.** INI parsing and rendering over the language's own maps: a
+  section is a map of key to `string`, the file is a map of section name to that
+  table, and the keys written before the first header live under
+  `GLOBAL_SECTION` (`""`). `parse` and `tryParse` accept `[section]` headers, an
+  `=` or `:` separator, `;` and `#` comments (a whole line or a trailing one),
+  unquoted values that run to the end of the line and quoted values with either
+  quote character, where a doubled quote is the quote itself and a backslash is
+  literal so a Windows path survives. `render` sorts sections and keys, quotes
+  only what would not read back unchanged and puts a blank line between blocks.
+  `get`/`getOr` and the typed `getInt`/`getDouble`/`getBool` families read a
+  value, and `setValue`/`removeKey` edit the **text**, so comments, blank lines,
+  indentation and line endings survive an edit. A malformed document is a
+  runtime error `std.ini: line:column: reason`. It is plain Oskel over the
+  portable primitive surface, so the VM, `oskel build` and WebAssembly agree;
+  `tests/97_std_ini.oskl` is the VM fixture and `tests/native_build_ini.oskl`
+  pins the three engines.
+
 - **`std.regex`.** A pure-Oskel backtracking regular-expression engine: literals,
   classes and ranges, `\d`/`\w`/`\s`, anchors, word boundaries, capturing and
   named groups, backreferences, alternation, greedy and lazy quantifiers, and
