@@ -131,6 +131,11 @@ var code = 64;
 
 // The two answers every command shares: an unknown option or a missing value
 // is a usage error (64), and `-h`/`--help` prints the help and succeeds.
+//
+// `accepted` is what the command allows and `valued` is what consumes the next
+// word: an option in `accepted` alone is a flag, so its value would fall through
+// as a positional. Every project command lists the same five (the reference had
+// one parser for all of them) and ignores the ones it does not use.
 fn _parsed(command: string, arguments: array, valued: array, accepted: array, separator: string): map {
   let parsed = cli.parse(arguments, command, valued, accepted, separator);
   if (!parsed.ok) {
