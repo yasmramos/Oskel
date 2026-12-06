@@ -3396,6 +3396,30 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=memory operand whose base or index needs a REX prefix"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    add_test(NAME oskel.build_asm_mem_width_mismatch
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_width_mismatch"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_width_mismatch.oskl"
+        "-DEXPECTED_MESSAGE=explicit memory width does not match 'al'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_mem_width_imm
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_width_imm"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_width_imm.oskl"
+        "-DEXPECTED_MESSAGE=does not fit in an 8-bit field"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_mem_width_lea
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_width_lea"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_width_lea.oskl"
+        "-DEXPECTED_MESSAGE=an explicit memory width is only supported on a 'mov' memory operand"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     add_test(NAME oskel.build_asm_mem_base32
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_asm_mem_base32"
@@ -4422,7 +4446,9 @@ endif()
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
        OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_high_byte_spl"
        OR name STREQUAL "asm_high_byte_mem" OR name STREQUAL "asm_high_byte_mem_store"
-       OR name STREQUAL "asm_high_byte_index" OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "asm_high_byte_index" OR name STREQUAL "asm_mem_width_mismatch"
+       OR name STREQUAL "asm_mem_width_imm" OR name STREQUAL "asm_mem_width_lea"
+       OR name STREQUAL "asm_mem_base32"
        OR name STREQUAL "asm_mem_index32" OR name STREQUAL "asm_mem_index_rsp"
        OR name STREQUAL "asm_mem_index_scale"
        OR name STREQUAL "native_build_asm_branches"

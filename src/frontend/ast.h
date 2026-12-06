@@ -516,6 +516,7 @@ struct ClassInfo {
 // the body.
 struct AsmOperand {
   enum class Kind { Register, Immediate, Memory, Label };
+  enum class Width { None, Byte, Word, Dword, Qword };
 
   Kind kind = Kind::Register;
   std::string name;       // Register: the register spelling; Label: the target
@@ -524,6 +525,7 @@ struct AsmOperand {
   std::string index;      // Memory: the optional index register
   int scale = 1;          // Memory: index scale, 1/2/4/8
   std::int64_t disp = 0;  // Memory: the displacement
+  Width width = Width::None;  // Memory: optional explicit operand width
 };
 
 // One instruction of an `asm fn` body: a mnemonic plus its operands, each with

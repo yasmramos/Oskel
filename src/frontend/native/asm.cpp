@@ -210,6 +210,7 @@ struct AsmMemory {
   std::optional<X64Reg> index;
   int scale = 1;
   std::int64_t disp = 0;
+  std::optional<RegWidth> width;
 };
 
 void requireHighByteMemory(const AsmFunction& fn, const AsmInstruction& instruction,
@@ -221,6 +222,22 @@ void requireHighByteMemory(const AsmFunction& fn, const AsmInstruction& instruct
                "' cannot be used with a memory operand whose base or index needs "
                "a REX prefix");
   }
+}
+
+std::optional<RegWidth> memoryWidth(const AsmOperand& operand) {
+  switch (operand.width) {
+    case AsmOperand::Width::None:
+      return std::nullopt;
+    case AsmOperand::Width::Byte:
+      return RegWidth::Byte;
+    case AsmOperand::Width::Word:
+      return RegWidth::Word;
+    case AsmOperand::Width::Dword:
+      return RegWidth::Dword;
+    case AsmOperand::Width::Qword:
+      return RegWidth::Qword;
+  }
+  return std::nullopt;
 }
 
 AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction,
@@ -238,6 +255,10 @@ AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction
   AsmMemory memory;
   memory.base = baseReg.reg;
   memory.disp = operand.disp;
+  memory.width = memoryWidth(operand);
+  if (memory.width && instruction.mnemonic != "mov") {
+    reject(fn, instruction, "an explicit memory width is only supported on a 'mov' memory operand");
+  }
   if (!operand.index.empty()) {
     const AsmRegister indexReg = parseRegister(fn, instruction, operand.index);
     if (indexReg.width != RegWidth::Qword) {
@@ -309,6 +330,9 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     const AsmMemory memory = memoryOperand(fn, instruction, 1);
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
+    if (memory.width && *memory.width != target.width) {
+      reject(fn, instruction, "explicit memory width does not match '" + dst.name + "'");
+    }
     if (target.highByte) {
       requireHighByteMemory(fn, instruction, target, memory);
       if (memory.index) {
@@ -328,6 +352,9 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
     const AsmMemory memory = memoryOperand(fn, instruction, 0);
     const AsmRegister source = parseRegister(fn, instruction, src.name);
+    if (memory.width && *memory.width != source.width) {
+      reject(fn, instruction, "explicit memory width does not match '" + src.name + "'");
+    }
     if (source.highByte) {
       requireHighByteMemory(fn, instruction, source, memory);
       if (memory.index) {
@@ -346,10 +373,27 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     }
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Immediate) {
     const AsmMemory memory = memoryOperand(fn, instruction, 0);
+    const RegWidth width = memory.width.value_or(RegWidth::Qword);
+    std::int64_t value = 0;
+    switch (width) {
+      case RegWidth::Qword:
+        value = immediate32(fn, instruction, 1);
+        break;
+      case RegWidth::Dword:
+        value = immediate32Bits(fn, instruction, 1);
+        break;
+      case RegWidth::Word:
+        value = immediate16Bits(fn, instruction, 1);
+        break;
+      case RegWidth::Byte:
+        value = immediate8Bits(fn, instruction, 1);
+        break;
+    }
     if (memory.index) {
-      cg.movImmToMemIndexed(memory.base, *memory.index, memory.scale, memory.disp, src.imm);
+      cg.movImmToMemIndexedSized(memory.base, *memory.index, memory.scale, memory.disp, value,
+                                 operandSize(width));
     } else {
-      cg.movImmToMem(memory.base, memory.disp, src.imm);
+      cg.movImmToMemSized(memory.base, memory.disp, value, operandSize(width));
     }
   } else {
     reject(fn, instruction, "unsupported 'mov' operand combination");
