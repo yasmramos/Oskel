@@ -130,12 +130,19 @@ oskelint --enable var-never-reassigned src/*.oskl
 ## `--fix`
 
 `--fix` applies the fixes that cannot change behaviour and then re-lints the
-rewritten file, so the output describes what is on disk. Today there is one: a
-`var-never-reassigned` declaration becomes `let`. It is idempotent and it does
-not touch a declaration that is reassigned.
+rewritten file, so the output describes what is on disk. It is idempotent.
 
-An `unused-declaration` is **not** removed: deleting a declaration also drops
-its initializer, which may have side effects, so that fix belongs to a person.
+- A `var-never-reassigned` declaration becomes `let`; a declaration that is
+  reassigned is not touched.
+- An `unused-declaration` whose initializer has no observable effect is
+  deleted: a literal, an array/map/struct literal of those values, a lambda
+  (creating a closure does not run its body), or no initializer at all. The
+  declaration must occupy its line alone; a trailing comment, another statement
+  on the same line or a multi-line initializer is left untouched, because the
+  edit would remove more than the binding.
+- An unused declaration whose initializer calls a function, indexes a value or
+  reads a member stays a diagnostic: evaluating it can raise or have a side
+  effect, so deleting it would change the program.
 
 ## What the walker reaches
 

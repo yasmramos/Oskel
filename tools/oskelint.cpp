@@ -26,6 +26,9 @@ struct Binding {
   bool reportable = false;
   bool used = false;
   bool assigned = false;
+  // The declaration can be deleted without changing behaviour: its initializer
+  // has no observable effect. Only consulted for an unused local.
+  bool removable = false;
 };
 
 // A name that starts with `_` is the language's way of saying "intentionally
@@ -57,12 +60,14 @@ class LintWalker {
   void walkProgram(const StmtPtr& program) { walkStmt(program); }
 
  private:
-  void add(const std::string& rule, const std::string& message, int line, int col) {
+  void add(const std::string& rule, const std::string& message, int line, int col,
+           bool fixable = false) {
     Diagnostic diagnostic;
     diagnostic.rule = rule;
     diagnostic.message = message;
     diagnostic.line = line;
     diagnostic.col = col;
+    diagnostic.fixable = fixable;
     out_.push_back(std::move(diagnostic));
   }
 
@@ -73,11 +78,11 @@ class LintWalker {
       if (!binding.reportable || isIgnored(binding.name)) continue;
       if (!binding.used) {
         add("unused-declaration", "'" + binding.name + "' is declared but never used", binding.line,
-            binding.col);
+            binding.col, binding.removable);
       } else if (binding.isVar && !binding.assigned) {
         add("var-never-reassigned",
             "'" + binding.name + "' is declared 'var' but never reassigned; use 'let'",
-            binding.line, binding.col);
+            binding.line, binding.col, true);
       }
     }
     scopes_.pop_back();
@@ -95,12 +100,12 @@ class LintWalker {
   // Declares `name` in the current scope and reports a builtin shadow unless
   // the caller already decided the declaration is the re-export idiom.
   void declare(const std::string& name, int line, int col, bool isVar, bool reportable,
-               bool checkShadow = true) {
+               bool checkShadow = true, bool removable = false) {
     if (name.empty() || scopes_.empty()) return;
     if (checkShadow && builtins_.find(name) != builtins_.end()) {
       add("builtin-shadow", "'" + name + "' shadows the builtin '" + name + "'", line, col);
     }
-    scopes_.back().push_back(Binding{name, line, col, isVar, reportable, false, false});
+    scopes_.back().push_back(Binding{name, line, col, isVar, reportable, false, false, removable});
   }
 
   // A declaration is the re-export idiom when its initializer is exactly a read
@@ -110,6 +115,43 @@ class LintWalker {
     if (!init) return false;
     const auto* variable = std::get_if<VariableExpr>(&init->node);
     return variable != nullptr && variable->name == name;
+  }
+
+  // An initializer whose evaluation cannot be observed: a literal, an array,
+  // map or struct literal of such values, or a lambda (creating a closure does
+  // not run its body). A call, an index, a member read or an arithmetic
+  // expression can raise or read a global, so an unused declaration that uses
+  // one stays a diagnostic instead of being deleted.
+  static bool isPureInitializer(const ExprPtr& expr) {
+    if (!expr) return true;
+    return std::visit(
+        [](const auto& node) -> bool {
+          using T = std::decay_t<decltype(node)>;
+          if constexpr (std::is_same_v<T, LiteralExpr>) {
+            return true;
+          } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+            for (const ExprPtr& element : node.elements) {
+              if (!isPureInitializer(element)) return false;
+            }
+            return true;
+          } else if constexpr (std::is_same_v<T, MapExpr>) {
+            for (const MapEntry& entry : node.entries) {
+              if (!isPureInitializer(entry.keyExpr) || !isPureInitializer(entry.value)) {
+                return false;
+              }
+            }
+            return true;
+          } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+            for (const StructLitEntry& entry : node.entries) {
+              if (!isPureInitializer(entry.value)) return false;
+            }
+            return true;
+          } else if constexpr (std::is_same_v<T, LambdaExpr>) {
+            return true;
+          }
+          return false;
+        },
+        expr->node);
   }
 
   void walkStmt(const StmtPtr& stmt) {
@@ -123,7 +165,7 @@ class LintWalker {
             walkExpr(node.init);
             const bool local = scopes_.size() > 1;
             declare(node.name, stmt->line, stmt->col, node.kind == Tok::Var, local,
-                    !isReexport(node.name, node.init));
+                    !isReexport(node.name, node.init), isPureInitializer(node.init));
           } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
             declare(node.name, stmt->line, stmt->col, false, false);
             // A bodyless declaration (`native fn`, `extern "C"`) names a

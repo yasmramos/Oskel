@@ -254,6 +254,14 @@ may change between minor versions.
 
 ### Changed
 
+- **`oskelint --fix` removes a provably unused declaration.** A local whose
+  initializer is a literal, an array/map/struct literal of those values, a
+  lambda or absent has no observable effect, so the declaration is deleted
+  when it occupies its line alone. A call, an index or a member read stays a
+  diagnostic, and a trailing comment or a multi-line initializer is never
+  touched. The rule reports `fixable` per diagnostic, so the tool never
+  guesses.
+
 - **`oskelp` now has a single implementation, written in Oskel.**
   `tools/oskelp.cpp`, `tools/oskelp_main.cpp`, `include/oskelp.h` and
   `tests/oskelp_test.cpp` are gone. The `oskelp` executable is a small launcher

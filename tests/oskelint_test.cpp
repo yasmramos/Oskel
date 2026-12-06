@@ -247,6 +247,22 @@ int main() {
           "ruleNames lists every rule in --list-rules order");
   }
 
+  // `fixable` is what `--fix` acts on: an unused declaration is removable only
+  // when evaluating its initializer cannot be observed.
+  const auto fixableOf = [](const std::string& source) {
+    std::string parseError;
+    const std::vector<oskelint::Diagnostic> diagnostics =
+        oskelint::lint(source, "test.oskl", parseError);
+    return !diagnostics.empty() && diagnostics.front().fixable;
+  };
+  check(fixableOf("fn f() { let unused = 1; }"), "a literal initializer is removable");
+  check(fixableOf("fn f() { var unused; }"), "a declaration without an initializer is removable");
+  check(fixableOf("fn f() { let unused = [1, {a: 2}]; }"), "an aggregate of literals is removable");
+  check(fixableOf("fn f() { let unused = () => 1; }"), "a lambda is removable");
+  check(!fixableOf("fn f() { let unused = g(); }"), "a call is not removable");
+  check(!fixableOf("fn f() { let unused = xs[0]; }"), "an index is not removable");
+  check(fixableOf("fn f() { var never = 1; print(never); }"), "var-never-reassigned is fixable");
+
   // A program the compiler rejects is not a lint question: the parse error is
   // reported through `parseError` and no diagnostics are produced, so the tool
   // never disagrees with `oskel` about whether a program is valid.

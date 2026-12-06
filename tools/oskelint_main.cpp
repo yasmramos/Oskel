@@ -38,7 +38,9 @@ const char* kUsage =
     "  oskelint --list-rules\n"
     "\n"
     "options:\n"
-    "  --fix             rewrite a `var` that is never reassigned as `let`\n"
+    "  --fix             apply the safe fixes (a never-reassigned `var`\n"
+    "                    becomes `let`; a provably unused declaration is\n"
+    "                    removed)\n"
     "  --disable <rule>  turn a rule off for this run\n"
     "  --enable <rule>   turn a rule on, overriding the project config\n"
     "  -h, --help        show this help\n"
@@ -80,26 +82,86 @@ size_t lineColumnOffset(const std::string& source, int line, int col) {
   return position;
 }
 
-// Rewrites every `var-never-reassigned` diagnostic's `var` keyword as `let`.
-// The diagnostics are applied from the end so an earlier offset stays valid.
-// A position that does not hold `var` is skipped rather than corrupted: the
-// rule and the source cannot disagree, but a fix that guesses is worse than a
-// diagnostic that stays.
-size_t applyVarFixes(std::string& source, const std::vector<oskelint::Diagnostic>& diagnostics) {
-  std::vector<size_t> offsets;
+struct Edit {
+  size_t offset = 0;
+  size_t length = 0;
+  std::string text;
+};
+
+// The `;` that ends the declaration on the keyword's line, or npos when the
+// statement does not end there. Brackets are tracked and strings skipped, so a
+// `;` inside a lambda body or a string is not mistaken for the terminator.
+size_t statementEnd(const std::string& source, size_t keyword, size_t lineEnd) {
+  int depth = 0;
+  bool inString = false;
+  for (size_t i = keyword; i < lineEnd; ++i) {
+    const char c = source[i];
+    if (inString) {
+      if (c == '\\') {
+        ++i;
+      } else if (c == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (c == '"') {
+      inString = true;
+    } else if (c == '(' || c == '[' || c == '{') {
+      ++depth;
+    } else if (c == ')' || c == ']' || c == '}') {
+      if (depth > 0) --depth;
+    } else if (c == ';' && depth == 0) {
+      return i;
+    }
+  }
+  return std::string::npos;
+}
+
+// The whole line that holds a declaration, when the declaration is the only
+// thing on it. Removing a line that also holds another statement or a comment
+// would change more than the unused binding, so the edit is refused.
+bool declarationLineEdit(const std::string& source, size_t keyword, Edit& edit) {
+  const size_t previous = keyword == 0 ? std::string::npos : source.rfind('\n', keyword - 1);
+  const size_t start = previous == std::string::npos ? 0 : previous + 1;
+  for (size_t i = start; i < keyword; ++i) {
+    if (source[i] != ' ' && source[i] != '\t') return false;
+  }
+  const size_t newline = source.find('\n', keyword);
+  const size_t lineEnd = newline == std::string::npos ? source.size() : newline;
+  const size_t semicolon = statementEnd(source, keyword, lineEnd);
+  if (semicolon == std::string::npos) return false;
+  for (size_t i = semicolon + 1; i < lineEnd; ++i) {
+    if (source[i] != ' ' && source[i] != '\t' && source[i] != '\r') return false;
+  }
+  edit.offset = start;
+  edit.length = (newline == std::string::npos ? source.size() : newline + 1) - start;
+  edit.text.clear();
+  return true;
+}
+
+// Applies every safe fix, from the end so an earlier offset stays valid. A
+// `var-never-reassigned` replaces the keyword; an `unused-declaration` deletes
+// the declaration's line when the linter marked its initializer pure and the
+// line holds nothing else. A position that does not match is skipped rather
+// than corrupted: a fix that guesses is worse than a diagnostic that stays.
+size_t applyFixes(std::string& source, const std::vector<oskelint::Diagnostic>& diagnostics) {
+  std::vector<Edit> edits;
   for (const oskelint::Diagnostic& diagnostic : diagnostics) {
-    if (diagnostic.rule != "var-never-reassigned") continue;
+    if (!diagnostic.fixable) continue;
     const size_t offset = lineColumnOffset(source, diagnostic.line, diagnostic.col);
     if (offset == std::string::npos) continue;
-    if (source.compare(offset, 3, "var") != 0) continue;
-    offsets.push_back(offset);
+    if (diagnostic.rule == "var-never-reassigned") {
+      if (source.compare(offset, 3, "var") != 0) continue;
+      edits.push_back({offset, 3, "let"});
+    } else if (diagnostic.rule == "unused-declaration") {
+      Edit edit;
+      if (declarationLineEdit(source, offset, edit)) edits.push_back(std::move(edit));
+    }
   }
-  std::sort(offsets.begin(), offsets.end());
-  offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
-  for (auto offset = offsets.rbegin(); offset != offsets.rend(); ++offset) {
-    source.replace(*offset, 3, "let");
-  }
-  return offsets.size();
+  std::sort(edits.begin(), edits.end(),
+            [](const Edit& left, const Edit& right) { return left.offset > right.offset; });
+  for (const Edit& edit : edits) source.replace(edit.offset, edit.length, edit.text);
+  return edits.size();
 }
 
 bool isRule(const std::string& name) {
@@ -263,7 +325,7 @@ int main(int argc, char** argv) {
       continue;
     }
     if (fix) {
-      const size_t fixed = applyVarFixes(source, diagnostics);
+      const size_t fixed = applyFixes(source, diagnostics);
       if (fixed != 0) {
         if (!writeText(path, source)) {
           std::cerr << "oskelint: cannot write file '" << path << "'\n";
