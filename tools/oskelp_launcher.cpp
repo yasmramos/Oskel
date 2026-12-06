@@ -15,7 +15,6 @@
 #include <vector>
 
 #if defined(_WIN32)
-#include <process.h>
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -160,6 +159,40 @@ void setEnvironment(const char* name, const std::string& value) {
 #endif
 }
 
+#if defined(_WIN32)
+// `_spawnvp` joins its argument vector without quoting, so an argument with a
+// space reaches the child as two arguments. Quote the way the C runtime parses.
+std::string quoteWindowsArgument(const std::string& argument) {
+  if (argument.empty()) {
+    return "\"\"";
+  }
+  if (argument.find_first_of(" \t\n\v\"") == std::string::npos) {
+    return argument;
+  }
+  std::string result = "\"";
+  for (size_t index = 0; index < argument.size(); ++index) {
+    size_t backslashes = 0;
+    while (index < argument.size() && argument[index] == '\\') {
+      ++backslashes;
+      ++index;
+    }
+    if (index == argument.size()) {
+      result.append(backslashes * 2, '\\');
+      break;
+    }
+    if (argument[index] == '"') {
+      result.append(backslashes * 2 + 1, '\\');
+      result += '"';
+    } else {
+      result.append(backslashes, '\\');
+      result += argument[index];
+    }
+  }
+  result += '"';
+  return result;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -199,12 +232,30 @@ int main(int argc, char** argv) {
   raw.push_back(nullptr);
 
 #if defined(_WIN32)
-  const intptr_t status = _spawnvp(_P_WAIT, engine.c_str(), raw.data());
-  if (status == -1) {
-    std::cerr << "oskelp: cannot run '" << engine << "': " << std::strerror(errno) << "\n";
+  std::string commandLine;
+  for (size_t index = 0; index < arguments.size(); ++index) {
+    if (index != 0) {
+      commandLine += ' ';
+    }
+    commandLine += quoteWindowsArgument(arguments[index]);
+  }
+  std::vector<char> mutableCommand(commandLine.begin(), commandLine.end());
+  mutableCommand.push_back('\0');
+
+  STARTUPINFOA startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessA(nullptr, mutableCommand.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr,
+                      &startup, &process)) {
+    std::cerr << "oskelp: cannot run '" << engine << "': Windows error " << GetLastError() << "\n";
     return 127;
   }
-  return static_cast<int>(status);
+  WaitForSingleObject(process.hProcess, INFINITE);
+  DWORD code = 127;
+  GetExitCodeProcess(process.hProcess, &code);
+  CloseHandle(process.hProcess);
+  CloseHandle(process.hThread);
+  return static_cast<int>(code);
 #else
   execvp(engine.c_str(), raw.data());
   std::cerr << "oskelp: cannot run '" << engine << "': " << std::strerror(errno) << "\n";

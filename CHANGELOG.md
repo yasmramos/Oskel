@@ -274,6 +274,18 @@ may change between minor versions.
 
 ### Fixed
 
+- **`oskelp` forwards arguments with spaces on Windows.** The launcher used
+  `_spawnvp`, whose argument vector is joined without quoting, so
+  `oskelp run -- account add 1300 "Prepaid Rent" asset` reached the program as
+  two arguments. It now starts `oskel` through `CreateProcess` with the same
+  quoting the C runtime parses, and `oskelp.example_ledger` keeps the
+  regression.
+
+- **A named target decides the executable suffix.** On Windows,
+  `oskelp build --target x86_64-freestanding-sysv` wrote
+  `target/baremetal_hello.exe`, so `oskelp.example_baremetal` could not find the
+  ELF image. The host suffix is the fallback only when no target is named.
+
 - **`oskelp` rejects a dependency cycle again.** The Oskel resolver added a
   package to its memo before checking the active path, so a back edge looked
   like an already-resolved package and `oskelp add` wrote the cycle. The active
