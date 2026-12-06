@@ -18,8 +18,14 @@
 #include <string>
 #include <utility>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "compiler.h"
 #include "ffi_marshal.h"
+#include "platform_posix.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "runtime/builtins.h"
@@ -87,7 +93,7 @@ struct StringPlatform final : Platform {
   void writeErr(const char* data, std::size_t length) override { err.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -416,7 +422,7 @@ struct MemoryPlatform final : Platform {
   void writeErr(const char*, std::size_t) override {}
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -1961,7 +1967,7 @@ struct SymbolPlatform final : Platform {
   void writeErr(const char* data, std::size_t length) override { err.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -2721,6 +2727,23 @@ void testFfiErrorsAreCleanRuntimeFailures() {
 
 }  // namespace
 
+void testPlatformOpenMode() {
+  TEST_SCOPE();
+#ifndef _WIN32
+  // `open` takes the creation mode. 0600 survives the usual 022 umask, so the
+  // file ends up with exactly the mode the caller asked for.
+  const std::string path = "/tmp/oskel_platform_open_mode_" + std::to_string(::getpid()) + ".txt";
+  Platform& platform = platformPosix();
+  const int fd = platform.open(path.c_str(), Platform::OpenMode::Write, 0600);
+  assert(fd != Platform::kInvalidFd);
+  platform.close(fd);
+  struct stat info{};
+  assert(::stat(path.c_str(), &info) == 0);
+  assert((info.st_mode & 0777) == 0600);
+  std::remove(path.c_str());
+#endif
+}
+
 int main() {
   testIntegerArithmetic();
   testFloatArithmetic();
@@ -2738,6 +2761,7 @@ int main() {
   testPrintUsesInjectedPlatform();
   testBuiltinIoUsesInjectedPlatform();
   testMemSizeReadsThePlatform();
+  testPlatformOpenMode();
   testDivisionByZero();
   testModuloByZero();
   testUndefinedGlobal();

@@ -19,7 +19,7 @@ class PlatformPosix final : public Platform {
   void flush(int fd) override;
   std::size_t read(int fd, char* buffer, std::size_t length) override;
 
-  int open(const char* path, OpenMode mode) override;
+  int open(const char* path, OpenMode mode, unsigned permission = 0644) override;
   void close(int fd) override;
   bool seek(int fd, std::int64_t offset, SeekOrigin origin) override;
   std::int64_t tell(int fd) override;

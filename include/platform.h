@@ -80,7 +80,10 @@ class Platform {
   virtual std::size_t read(int fd, char* buffer, std::size_t length) = 0;
 
   // Opens `path` and returns a descriptor, or kInvalidFd. `Write` truncates.
-  virtual int open(const char* path, OpenMode mode) = 0;
+  // `permission` is the POSIX creation mode for a new file; a host without
+  // POSIX permissions (Windows) keeps its own ACL and honours only the write
+  // bit. The default keeps the historical 0644.
+  virtual int open(const char* path, OpenMode mode, unsigned permission = 0644) = 0;
   virtual void close(int fd) = 0;
 
   // Moves the read/write offset. `offset` is signed so rewinding and
