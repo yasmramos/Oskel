@@ -237,8 +237,8 @@ if (command == "new") {
   code = commands.commandUpdate(_manifestPath(parsed), cli.positional(parsed, 0),
                                 cli.value(parsed, "precise"));
 } else if (command == "outdated") {
-  // The reference has no unknown-option branch for `outdated`: a stray option
-  // is an unexpected argument, the same as a stray positional.
+  // `outdated` has no unknown-option branch: a stray option is an unexpected
+  // argument, the same as a stray positional.
   let parsed = cli.parse(arguments, "outdated", ["manifest-path"],
                          ["help", "manifest-path"], "unexpected");
   if (!parsed.ok) {
@@ -280,8 +280,9 @@ if (command == "new") {
                              parsed.flags.has("locked"), extra,
                              cli.value(parsed, "package"));
 } else if (command == "check") {
-  let parsed = _parsed("check", arguments, ["package", "manifest-path"],
-                       ["help", "locked", "package", "manifest-path"], "unexpected");
+  let parsed = _parsed("check", arguments, ["target", "mode", "package", "manifest-path"],
+                       ["help", "locked", "target", "mode", "package", "manifest-path"],
+                       "unexpected");
   _noPositionals("check", parsed);
   code = commands.commandCheck(_manifestPath(parsed), parsed.flags.has("locked"),
                                cli.value(parsed, "package"));
@@ -321,7 +322,7 @@ if (command == "new") {
                                iterations, cli.value(parsed, "package"));
 } else if (command == "metadata") {
   let parsed = _parsed("metadata", arguments,
-                       ["format-version", "package", "manifest-path"],
+                       ["format-version", "target", "mode", "package", "manifest-path"],
                        ["help", "locked", "no-deps", "format-version", "target", "mode",
                         "package", "manifest-path"], "unexpected");
   _noPositionals("metadata", parsed);
@@ -333,13 +334,15 @@ if (command == "new") {
   code = commands.commandMetadata(_manifestPath(parsed), parsed.flags.has("locked"),
                                   cli.value(parsed, "package"), parsed.flags.has("no-deps"), 1);
 } else if (command == "tree") {
-  let parsed = _parsed("tree", arguments, ["package", "manifest-path"],
-                       ["help", "locked", "target", "mode", "package", "manifest-path"], "unexpected");
+  let parsed = _parsed("tree", arguments, ["target", "mode", "package", "manifest-path"],
+                       ["help", "locked", "target", "mode", "package", "manifest-path"],
+                       "unexpected");
   _noPositionals("tree", parsed);
   code = commands.commandTree(_manifestPath(parsed), cli.value(parsed, "package"));
 } else if (command == "clean") {
-  let parsed = _parsed("clean", arguments, ["manifest-path"],
-                       ["help", "locked", "target", "mode", "package", "manifest-path"], "unexpected");
+  let parsed = _parsed("clean", arguments, ["target", "mode", "package", "manifest-path"],
+                       ["help", "locked", "target", "mode", "package", "manifest-path"],
+                       "unexpected");
   _noPositionals("clean", parsed);
   code = commands.commandClean(_manifestPath(parsed));
 } else {
