@@ -418,7 +418,7 @@ previous one.
   parameters and return types, checked at compile time and then **erased**
   (identical bytecode with or without the annotation, so the VM and the AOT
   backend never see a type). Accepted names are the `type()` primitives plus
-  `any`; `int` widens to `float`. See `docs/language.md` §4.6 and
+  `any`; `int` widens to `float`. See `docs/language.md` §4.5 and
   `tests/16_types.oskl`.
 - Local type inference: `let x = 5` (x: int) — **done**: the type is inferred
   from literal initializers and from other typed bindings, and later
@@ -429,7 +429,7 @@ previous one.
   short-circuiting), `a?.b` (safe access, read-only) and `a!!` (non-null
   assertion). Only `nil` triggers them (not truthiness), and none adds an
   opcode: `??`/`?.` lower to `EQ`/`JMP_IF_*`/`GETTABLE`/`MOVE`, `!!` to a call
-  to the hidden `$nonNull` helper. See `docs/language.md` §4.6 and §5.8.1 and
+  to the hidden `$nonNull` helper. See `docs/language.md` §4.5 and §5.8.1 and
   `tests/17_nullability.oskl`.
 - `defer { ... }` — **done**: the deferred block is inlined at every exit from
   its scope (fall-through, `return`, `break`/`continue`), LIFO order, no new
@@ -468,7 +468,7 @@ previous one.
   shorthand `Point { x, y }` (sugar for `Point { x: x, y: y }`, from the
   variables in scope), a parser-only desugaring. A struct name is a valid
   annotation and is visible to the whole file (like a hoisted `fn`). See
-  `docs/language.md` §4.7 and `tests/18_structs.oskl`.
+  `docs/language.md` §4.6 and `tests/18_structs.oskl`.
 - `switch` simple (literals and ranges) — **done**: no fallthrough, labels are
   literals, integer ranges or `const` names (a top-level `const`, or a local
   `const`/`let` in the same frame; the compiler rejects any other name, so a
@@ -489,7 +489,7 @@ previous one.
   function still returns `nil` at run time, so no opcode and no runtime type is
   added. `return expr;` is rejected in a `void` function (use a bare
   `return;`), and a `void` expression cannot be used as a value. See
-  `docs/language.md` §4.6 and `tests/27_void.oskl`.
+  `docs/language.md` §4.5 and `tests/27_void.oskl`.
 - **Variadic parameters** — **done**: a trailing `rest...` parameter
   (`fn sum(first, rest...)`) binds an array holding every extra argument; the
   `...` follows the optional element type (`rest...` or `parts: int...`) and
@@ -651,7 +651,7 @@ previous one.
 - Support for ints, floats, strings, structs, callbacks.
 - **Out-of-scope C shapes.** `long double`, `__int128`, an array by value (it
   decays to a pointer at the ABI, so `ptr` spells it), a union and a bitfield
-  have no Oskel spelling; `docs/language.md` §4.6 records the reasons. A nested
+  have no Oskel spelling; `docs/language.md` §4.5 records the reasons. A nested
   callback is out of scope; a struct parameter inside a callback is supported
   since PHASE 7f.13.
 - **FFI type vocabulary (done)** — the type names needed to *spell* a C
@@ -662,7 +662,7 @@ previous one.
   primitive name. `checkAssignable` knows `nil` is NULL for a pointer (even
   without a `?`), `cstring` upcasts to `ptr`, and the integer family is
   mutually assignable and widens to `float`/`double`. See
-  `docs/language.md` §4.6 and `tests/28_ffi_types.oskl`.
+  `docs/language.md` §4.5 and `tests/28_ffi_types.oskl`.
 - **Pointer runtime representation (done)** — `ptr`/`cstring` is the one FFI
   type with a runtime value of its own: `VType::Ptr` backed by a
   reference-counted `PtrObj` (`PtrKind::Void`/`CString`/`Buffer`). It is an
@@ -677,7 +677,7 @@ previous one.
   `loadByte`, `storeByte`, `intToPtr`/`ptrToInt` and `free` (a released handle
   is a clean runtime error, not a use-after-free). No new opcode: these are
   ordinary host natives. The AOT backend (PHASE 7) lowers the same handles to
-  real C pointers. See `docs/language.md` §4.6, `tests/30_ffi_ptr.oskl` and
+  real C pointers. See `docs/language.md` §4.5, `tests/30_ffi_ptr.oskl` and
   `tests/value_test.cpp`.
 - **`extern` declarations and marshalling (done)** — a C function is declared
   with an `extern "C" { fn ...; }` block or the single-line `extern fn ...;`
@@ -700,9 +700,9 @@ previous one.
   declared width. A parameter may be spelled `string` as well as `cstring`: a
   Oskel string is NUL-terminated and alive for the whole call, so it is a valid
   `const char *`; a `string` is not a valid *return* type (C returns a
-  `cstring`). See `docs/language.md` §4.6 and `tests/29_extern_c.oskl` /
+  `cstring`). See `docs/language.md` §4.5 and `tests/29_extern_c.oskl` /
   `tests/33_extern_single.oskl`.
-- **Structs by value (done)** — a `struct` (see `docs/language.md` §4.7) crosses
+- **Structs by value (done)** — a `struct` (see `docs/language.md` §4.6) crosses
   the C boundary as a parameter and as a return value. The compiler resolves the struct's fields
   from its declaration into a `ffi::TypeSpec` on the proto's `ExternSymbol`, and
   `ffi_types.h` computes the C layout (natural alignment, field offsets) and the
@@ -722,7 +722,7 @@ previous one.
   CMake gates the script test). A non-x86-64 host rejects the declaration, so it
   fails cleanly at compile time instead of crashing at the call. Scalars stay
   portable because the call is a typed function pointer. See
-  `docs/language.md` §4.6 and `tests/31_ffi_struct.oskl`.
+  `docs/language.md` §4.5 and `tests/31_ffi_struct.oskl`.
 - **Class-MEMORY structs by value (done, PHASE 7f.7)** — a struct larger than
   two eightbytes (more than 16 bytes) is class MEMORY: it travels in the
   outgoing stack-argument area and is returned through a hidden `sret` buffer the
@@ -780,7 +780,7 @@ previous one.
   lowers callbacks to its own generated stubs and neither links a host FFI
   library. The boundary check (`tests/check_compiler_boundary.cmake`) forbids
   the compiler and the native backend from including `ffi_marshal.h` or a host
-  FFI library, so the split cannot regress. See `docs/language.md` §4.6, `tests/32_ffi_callback.oskl` and
+  FFI library, so the split cannot regress. See `docs/language.md` §4.5, `tests/32_ffi_callback.oskl` and
   `tests/vm_test.cpp`.
 - **C variadics (done)** — a trailing bare `...` declares a C variadic
   (`extern "C" { fn printf(fmt: cstring, ...): int; }`): the named parameters
@@ -797,7 +797,7 @@ previous one.
   x64); off that the declaration is rejected at compile time
   (`OSKEL_FFI_VARIADIC` skips the script test). `oskel build` does not consult
   that flag: the AOT backend lowers the variadic itself on System V and Win64
-  (7f.10). See `docs/language.md` §4.6 and
+  (7f.10). See `docs/language.md` §4.5 and
   `tests/53_ffi_variadic.oskl`.
 
 ### PHASE 6.7 — Error handling ✅
@@ -851,7 +851,7 @@ Slices, each independently shippable:
   `testUnionTypes` in `compiler_test.cpp`.
 - **6.7.5 `@MustUse` (done)** — a warning (never a hard error) when a
   `@MustUse` return is discarded, matching Rust `#[must_use]` and Kotlin
-  `@CheckReturnValue`. A hard error would violate the `docs/language.md` §4.6
+  `@CheckReturnValue`. A hard error would violate the `docs/language.md` §4.5
   principle that inference never rejects a program that would have run. `_ = expr`
   acknowledges a discard. `@` is a new lexer token (`Tok::At`), the only
   grammar change: `@MustUse` precedes a `fn` or `native fn` and sets a
@@ -3038,7 +3038,7 @@ Fixtures: `tests/69_interfaces.oskl`,
 `tests/native_build_interfaces.oskl` (AOT and WASM, including a class that
 implements an imported interface), `tests/errors/interface_missing_method.oskl`
 and `tests/errors/interface_arity.oskl` (rejections). See `docs/language.md`
-§4.8.2.
+§4.7.2.
 
 ### PHASE 12.3 — Class inheritance (`extends`/`super`) ✅
 
@@ -3074,7 +3074,7 @@ an earlier REPL entry), and the `tests/errors/class_extends_unknown.oskl`,
 `class_inheritance_cycle.oskl`, `class_override_arity.oskl`,
 `class_override_async.oskl`, `class_missing_super_args.oskl`,
 `class_field_shadow_parent.oskl` and `class_interface_inherited_missing.oskl`
-rejections. See `docs/language.md` §4.8.1.
+rejections. See `docs/language.md` §4.7.1.
 
 ### Post-1.0 — Other features
 
@@ -3124,7 +3124,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-4 done: integer leaf protos with constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v3 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, and later slices add labels/branches, indexed memory operands and high-byte registers (all landed), so floating-point parameters are later)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers and 13.6 explicit memory widths; labels/branches and indexed memory operands landed, so floating-point parameters are later)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
@@ -3229,7 +3229,8 @@ declaration without the macro layer: `asm fn name(params): ret { ... }` at
 module level, beside `native fn` and `extern "C"`. It is a native binding whose
 body is a list of target-neutral instructions; the parser keeps them as
 mnemonics, registers, immediates and `[base+disp]`/`[base+index*scale+disp]`
-operands, and the x86-64 AOT backend is the only consumer that turns them into
+operands, plus an optional `byte`/`word`/`dword`/`qword` width on a memory
+operand, and the x86-64 AOT backend is the only consumer that turns them into
 machine code. The VM and WebAssembly never execute a body.
 
 - **13.1 (done) — the declaration and the x86-64 assembler.** The lexer has an
@@ -3264,8 +3265,18 @@ machine code. The VM and WebAssembly never execute a body.
   `spl`/`bpl`/`sil`/`dil`, or with a memory base/index that needs REX; that
   combination is rejected with the instruction's position instead of silently
   selecting a different register.
+- **13.6 (done) — explicit memory widths.** A memory operand may carry
+  `byte`, `word`, `dword` or `qword` before the bracket. The width is required
+  for `mov [mem], imm` because the immediate alone does not name a size; a
+  register operand already supplies it, and an explicit width there must
+  match. `byte` uses `C6 /0 ib`, `word` adds `0x66` and `C7 /0 iw`, `dword`
+  uses `C7 /0 id`, and `qword` uses the sign-extended `C7 /0 id` form. An
+  out-of-range immediate, a width that disagrees with the register, or a width
+  on `lea` is rejected with the instruction's position. The width travels
+  through `.oskc` (format version 9).
 - The supported surface is straight-line and GPR-only: `mov` (register,
-  immediate, `[base+disp]` or `[base+index*scale+disp]`),
+  immediate, `[base+disp]` or `[base+index*scale+disp]`, and
+  `byte`/`word`/`dword`/`qword [mem], imm`),
   `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
   (imm8 or `cl`), `lea` (64/32/16-bit destinations), `push`/`pop`, `syscall`,
   `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`,
@@ -3298,6 +3309,9 @@ forms run through `indexedLoad`/`indexedStore` (64-bit), `indexedLoad2`/
 `indexedStore2` (scale 2), `indexedLoad32`/`indexedStore32`, `indexedLoad8`/
 `indexedStore8` and `indexedLea`; the same fixture is built from a `.oskc`
 image by `oskel.build_asm_oskc`, so the index and scale survive the round trip.
+The explicit-width forms run through `storeByteSized`, `storeWordSized`,
+`storeDwordSized`, `storeQwordSized` and `storeIndexedSized`; the same `.oskc`
+test carries the width through the image.
 `tests/asm_privileged.oskl` exercises the privileged emitters and the
 32/16/8-bit forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 `tests/asm_frame.oskl` and `tests/asm_frame32.oskl` pin the rejection paths
@@ -3305,7 +3319,9 @@ image by `oskel.build_asm_oskc`, so the index and scale survive the round trip.
 `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
 `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl` and
 `tests/asm_high_byte_index.oskl` pin the high-byte/REX rejections,
-`tests/asm_mem_base32.oskl` the `[eax]` rejection, and
+`tests/asm_mem_base32.oskl` the `[eax]` rejection,
+`tests/asm_mem_width_mismatch.oskl`, `tests/asm_mem_width_imm.oskl` and
+`tests/asm_mem_width_lea.oskl` the explicit-width rejections, and
 `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl` and
 `tests/asm_mem_index_scale.oskl` the indexed-operand rejections.
 `tests/asm_vm_trap.cmake` and `tests/asm_wasm_reject.cmake` pin the two engine
@@ -3475,7 +3491,7 @@ is:
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 9) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs |
 | 16 | 4 | Requirement bits (SDL3 / Skia) |

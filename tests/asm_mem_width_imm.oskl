@@ -1,0 +1,6 @@
+// A byte-sized memory store cannot carry an immediate wider than 8 bits.
+asm fn bad_width_immediate(a: ptr): int64 {
+    mov byte [rax], 256;
+}
+
+print("unreachable");
