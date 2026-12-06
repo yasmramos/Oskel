@@ -7,7 +7,9 @@
 // opcode, no superinstruction), so a mismatch is a JIT bug, never a language
 // change.
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -79,31 +81,53 @@ static bool runOnJit(const std::string& source, const std::string& name,
   if (!proto) return false;
   std::unique_ptr<JitFunction> fn = jitCompile(*proto);
   if (!fn) return false;
-  out = fn->call(args);
+  try {
+    out = fn->call(args);
+  } catch (const std::logic_error&) {
+    return false;
+  }
   return true;
 }
 
-// The heart of the suite: run `fnName(args)` on the VM and on the JIT and
-// require the same value.
-static void differential(const std::string& source, const std::string& fnName,
-                         const std::vector<Value>& args, const char* what) {
-  const std::string call = fnName + "(";
-  std::string argList;
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    if (i) argList += ", ";
-    argList += std::to_string(args[i].asInt());
+// NaN is not equal to itself under `Value::equals`, but a differential test
+// must still accept two NaNs of the same numeric kind.
+static bool sameValue(const Value& expected, const Value& actual) {
+  if (expected.type() != actual.type()) return false;
+  if (expected.isDouble() && std::isnan(expected.asDouble()) && std::isnan(actual.asDouble())) {
+    return true;
   }
-  argList += ")";
+  if (expected.isFloat() && std::isnan(expected.asFloat()) && std::isnan(actual.asFloat())) {
+    return true;
+  }
+  return expected.equals(actual);
+}
 
-  Value expected = runOnVm("var r = " + call + argList + ";\n" + source);
+// The heart of the suite: run `fnName(args)` on the VM and on the JIT and
+// require the same value. The call site is built from `argList` so a float,
+// NaN or infinity can be spelled as source instead of as an integer.
+static void differentialCall(const std::string& source, const std::string& fnName,
+                             const std::string& argList, const std::vector<Value>& args,
+                             const char* what) {
+  const std::string call = fnName + "(" + argList + ")";
+  Value expected = runOnVm("var r = " + call + ";\n" + source);
   Value actual;
   const bool compiled = runOnJit(source, fnName, args, actual);
-  const bool ok = compiled && actual.equals(expected);
+  const bool ok = compiled && sameValue(expected, actual);
   check(ok, what);
   if (!ok) {
     std::printf("      compiled=%d expected=%s actual=%s\n", compiled ? 1 : 0,
                 expected.toString().c_str(), actual.toString().c_str());
   }
+}
+
+static void differential(const std::string& source, const std::string& fnName,
+                         const std::vector<Value>& args, const char* what) {
+  std::string argList;
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (i) argList += ", ";
+    argList += std::to_string(args[i].asInt());
+  }
+  differentialCall(source, fnName, argList, args, what);
 }
 
 // A proto the JIT must reject: it returns nullptr so the VM keeps interpreting.
@@ -194,6 +218,90 @@ static void fuzzDifferential(Rng& rng, int rounds) {
   }
   check(mismatches == 0, "random integer leaf functions match the VM");
   check(compiled == rounds, "every random integer leaf function was compiled");
+}
+
+// Builds a random float/double expression. Every literal is a `double`, so the
+// expression stays in one numeric kind; a division always uses a non-zero
+// literal divisor, the only shape the JIT accepts.
+static std::string randomFloatExpr(Rng& rng, int depth) {
+  if (depth <= 0) {
+    switch (rng.below(8)) {
+      case 0:
+        return "a";
+      case 1:
+        return "b";
+      case 2:
+        return "c";
+      case 3:
+        return "1.5";
+      case 4:
+        return "-2.25";
+      case 5:
+        return "0.5";
+      case 6:
+        return "3.0";
+      default:
+        return "-0.75";
+    }
+  }
+  const int choice = rng.below(10);
+  if (choice == 0) return "(- " + randomFloatExpr(rng, depth - 1) + ")";
+  if (choice == 1) {
+    static const char* divisors[] = {"2.0", "-3.0", "0.5", "4.0"};
+    return "(" + randomFloatExpr(rng, depth - 1) + " / " + divisors[rng.below(4)] + ")";
+  }
+  static const char* ops[] = {"+", "-", "*"};
+  const char* op = ops[rng.below(3)];
+  return "(" + randomFloatExpr(rng, depth - 1) + " " + op + " " + randomFloatExpr(rng, depth - 1) +
+         ")";
+}
+
+static std::string randomFloatCond(Rng& rng, int depth) {
+  static const char* cmps[] = {"<", "<=", ">", ">=", "==", "!="};
+  const char* cmp = cmps[rng.below(6)];
+  return randomFloatExpr(rng, depth) + " " + cmp + " " + randomFloatExpr(rng, depth);
+}
+
+// The float counterpart of `fuzzDifferential`: a generated leaf function stays
+// inside the scalar subset, and the JIT must agree with the VM on every input.
+static void fuzzFloatDifferential(Rng& rng, int rounds) {
+  int mismatches = 0;
+  int compiled = 0;
+  const double pool[] = {1.5, -2.25, 0.5, 3.0, -0.75, 0.0};
+  for (int r = 0; r < rounds; ++r) {
+    const std::string body =
+        "fn f(a: double, b: double, c: double) {\n"
+        "  var t = " +
+        randomFloatExpr(rng, 3) +
+        ";\n"
+        "  if (" +
+        randomFloatCond(rng, 2) + ") { t = t + (" + randomFloatExpr(rng, 2) +
+        "); }\n"
+        "  else { t = t - (" +
+        randomFloatExpr(rng, 2) +
+        "); }\n"
+        "  return t;\n"
+        "}\n";
+    const double a = pool[rng.below(6)];
+    const double b = pool[rng.below(6)];
+    const double c = pool[rng.below(6)];
+    const std::string argList =
+        std::to_string(a) + ", " + std::to_string(b) + ", " + std::to_string(c);
+    const std::vector<Value> args = {Value(a), Value(b), Value(c)};
+    const Value expected = runOnVm("var r = f(" + argList + ");\n" + body);
+    Value actual;
+    const bool ok = runOnJit(body, "f", args, actual);
+    if (ok) ++compiled;
+    if (!ok || !sameValue(expected, actual)) {
+      ++mismatches;
+      if (mismatches <= 3) {
+        std::printf("      float fuzz mismatch\n%s      expected=%s actual=%s\n", body.c_str(),
+                    expected.toString().c_str(), actual.toString().c_str());
+      }
+    }
+  }
+  check(mismatches == 0, "random float leaf functions match the VM");
+  check(compiled == rounds, "every random float leaf function was compiled");
 }
 
 static void testFrameOverflowIsRejected() {
@@ -405,10 +513,112 @@ int main() {
   differential(branchFusion, "reuse", {Value(1), Value(9)}, "a reused comparison result stays correct");
   differential(branchFusion, "reuse", {Value(9), Value(1)}, "a reused comparison result stays correct (b)");
 
-  // --- Rejections: everything outside the integer-leaf subset ----------------
+  // --- Floats and doubles ----------------------------------------------------
+  const char* floats =
+      "fn fadd(a: double, b: double) { return a + b; }\n"
+      "fn fsub(a: double, b: double) { return a - b; }\n"
+      "fn fmul(a: double, b: double) { return a * b; }\n"
+      "fn fdiv(a: double) { return a / 2.0; }\n"
+      "fn fdivi(a: double) { return a / 2; }\n"
+      "fn fneg(a: double) { return -a; }\n"
+      "fn faddf(a: float, b: float) { return a + b; }\n"
+      "fn mixed(a: double, b: int) { return a * b + 1.5; }\n"
+      "fn fconst() { return 1.5 + 2.5; }\n"
+      "fn fsum(n: int) { var s = 0.0; var i = 0; while (i < n) { s = s + 0.5; i = i + 1; } return "
+      "s; }\n"
+      "fn ftruth(a: double) { if (a) { return 1; } return 0; }\n"
+      "fn fnot(a: double) { return !a; }\n"
+      "fn fbranch(a: double) { if (a < 0.0) { return -1; } return 1; }\n"
+      "fn fmixkind(a: float, b: double) { return a + b; }\n"
+      "fn fnegf(a: float) { return -a; }\n";
+
+  differentialCall(floats, "fadd", "1.5, 2.25", {Value(1.5), Value(2.25)},
+                   "double addition matches the VM");
+  differentialCall(floats, "fsub", "1.5, 2.25", {Value(1.5), Value(2.25)},
+                   "double subtraction matches the VM");
+  differentialCall(floats, "fmul", "1.5, -2.25", {Value(1.5), Value(-2.25)},
+                   "double multiplication matches the VM");
+  differentialCall(floats, "fdiv", "7.5", {Value(7.5)},
+                   "double division by a constant matches the VM");
+  differentialCall(floats, "fdivi", "7.5", {Value(7.5)},
+                   "double division by an integer constant matches the VM");
+  differentialCall(floats, "fneg", "-3.5", {Value(-3.5)}, "double negation matches the VM");
+  differentialCall(floats, "faddf", "0.1f, 0.2f", {Value::fromFloat(0.1f), Value::fromFloat(0.2f)},
+                   "binary32 addition rounds like the VM");
+  differentialCall(floats, "mixed", "1.5, 3", {Value(1.5), Value(3)},
+                   "mixed int/double arithmetic matches the VM");
+  differentialCall(floats, "fconst", "", {}, "constant float arithmetic folds like the VM");
+  differentialCall(floats, "fsum", "10", {Value(10)}, "a float loop local matches the VM");
+  differentialCall(floats, "ftruth", "0.0", {Value(0.0)}, "a zero double is truthy like the VM");
+  differentialCall(floats, "ftruth", "double(\"nan\")",
+                   {Value(std::numeric_limits<double>::quiet_NaN())},
+                   "a NaN double is truthy like the VM");
+  differentialCall(floats, "fnot", "1.5", {Value(1.5)}, "!double is false like the VM");
+  differentialCall(floats, "fbranch", "-2.5", {Value(-2.5)},
+                   "a float comparison feeding an if matches the VM");
+  differentialCall(floats, "fbranch", "2.5", {Value(2.5)},
+                   "a float comparison feeding an if (false) matches the VM");
+  differentialCall(floats, "fmixkind", "1.5f, 2.25", {Value::fromFloat(1.5f), Value(2.25)},
+                   "float plus double widens like the VM");
+  differentialCall(floats, "fnegf", "-1.5f", {Value::fromFloat(-1.5f)},
+                   "float negation matches the VM");
+
+  const char* floatCmp =
+      "fn flt(a: double, b: double) { return a < b; }\n"
+      "fn fle(a: double, b: double) { return a <= b; }\n"
+      "fn fgt(a: double, b: double) { return a > b; }\n"
+      "fn fge(a: double, b: double) { return a >= b; }\n"
+      "fn feq(a: double, b: double) { return a == b; }\n"
+      "fn fne(a: double, b: double) { return a != b; }\n"
+      "fn fmix(a: int, b: double) { return a < b; }\n";
+  differentialCall(floatCmp, "flt", "1.5, 2.5", {Value(1.5), Value(2.5)},
+                   "double < matches the VM");
+  differentialCall(floatCmp, "fle", "2.5, 2.5", {Value(2.5), Value(2.5)},
+                   "double <= matches the VM");
+  differentialCall(floatCmp, "fgt", "3.5, 2.5", {Value(3.5), Value(2.5)},
+                   "double > matches the VM");
+  differentialCall(floatCmp, "fge", "2.5, 3.5", {Value(2.5), Value(3.5)},
+                   "double >= (false) matches the VM");
+  differentialCall(floatCmp, "feq", "2.5, 2.5", {Value(2.5), Value(2.5)},
+                   "double == matches the VM");
+  differentialCall(floatCmp, "fne", "2.5, 3.5", {Value(2.5), Value(3.5)},
+                   "double != matches the VM");
+  differentialCall(floatCmp, "fmix", "2, 2.5", {Value(2), Value(2.5)},
+                   "mixed int/double comparison matches the VM");
+
+  // NaN is unordered: the interpreter's `<=`/`>=` are negations of the ordered
+  // comparisons, so they are true while `<`, `>`, `==` are false and `!=` true.
+  const Value nan = Value(std::numeric_limits<double>::quiet_NaN());
+  differentialCall(floatCmp, "flt", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN < matches the VM");
+  differentialCall(floatCmp, "fle", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN <= matches the VM");
+  differentialCall(floatCmp, "fgt", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN > matches the VM");
+  differentialCall(floatCmp, "fge", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN >= matches the VM");
+  differentialCall(floatCmp, "feq", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN == matches the VM");
+  differentialCall(floatCmp, "fne", "double(\"nan\"), 1.0", {nan, Value(1.0)},
+                   "NaN != matches the VM");
+  differentialCall(floatCmp, "feq", "double(\"nan\"), double(\"nan\")", {nan, nan},
+                   "NaN == NaN matches the VM");
+
+  // A widening call is not a JIT call: the proto is compiled for `double`, but
+  // an `int` argument keeps the interpreter (and must not be misread as bits).
+  {
+    Value out;
+    check(!runOnJit("fn id(a: double) { return a; }\n", "id", {Value(2)}, out),
+          "an int argument to a double parameter is not compiled");
+  }
+
+  // --- Rejections: everything outside the scalar-leaf subset -----------------
   expectRejected("fn greet(n) { return \"hi\"; }\n", "greet", "a string return is rejected");
-  expectRejected("fn useGlobal(n) { return n + 1.5; }\n", "useGlobal",
-                 "a float literal is rejected");
+  expectRejected("fn fdiv(a: double, b: double) { return a / b; }\n", "fdiv",
+                 "a variable divisor is rejected");
+  expectRejected("fn fdiv(a: double) { return a / 0.0; }\n", "fdiv",
+                 "a zero constant divisor is rejected");
+  expectRejected("fn fmod(a: double) { return a % 2.0; }\n", "fmod", "float modulo is rejected");
   expectRejected("fn callIt(n) { return n; }\nfn g(n) { return callIt(n); }\n", "g",
                  "a proto that CALLs is rejected");
   expectRejected("fn mk(n) { return (x) => x; }\n", "mk",
@@ -523,6 +733,29 @@ int main() {
     check(jitted.second >= 1, "the JIT compiles an accepted proto while enabled");
   }
 
+  // --- The VM with the JIT enabled must agree for float protos too -----------
+  {
+    const std::string program =
+        "fn fadd(a: double, b: double) { return a + b; }\n"
+        "fn fcmp(a: double) { return a < 2.0; }\n"
+        "var r = fadd(1.5, 2.25) + (fcmp(1.0) ? 1.0 : 0.0);\n";
+
+    auto runWith = [&](bool jit) {
+      Bytecode bc = compileSource(program);
+      VM vm;
+      vm.setJitEnabled(jit);
+      vm.run(bc);
+      const Value* result = vm.findGlobal("r");
+      return std::pair<Value, std::size_t>(result ? *result : Value(), vm.jitCompiledCount());
+    };
+
+    auto plain = runWith(false);
+    auto jitted = runWith(true);
+    check(sameValue(plain.first, jitted.first), "float VM result is identical with the JIT on");
+    check(plain.second == 0, "the JIT compiles no float proto while disabled");
+    check(jitted.second >= 2, "the JIT compiles float protos while enabled");
+  }
+
   // --- A direct call with the wrong argument count is rejected --------------
   {
     Bytecode bc = compileSource("fn add(a, b) { return a + b; }\n");
@@ -549,10 +782,11 @@ int main() {
     }
   }
 
-  // --- Differential fuzz over random integer leaf functions ------------------
+  // --- Differential fuzz over random integer and float leaf functions --------
   {
     Rng rng;
     fuzzDifferential(rng, 200);
+    fuzzFloatDifferential(rng, 150);
   }
 
   if (g_failures != 0) {

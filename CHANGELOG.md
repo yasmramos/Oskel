@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **`float` and `double` in the development JIT.** A leaf proto may now take
+  `float`/`double` parameters and lower `ADD`/`SUB`/`MUL`/`DIV` to
+  `addsd`/`subsd`/`mulsd`/`divsd`, widening an integer operand and rounding a
+  binary32 result back to binary32. Comparisons reproduce the interpreter's NaN
+  rules, constant propagation folds float expressions, and unary `-` flips the
+  sign bit. The VM only enters the compiled body when every argument has the
+  tag its parameter annotation declares, so a widening call stays interpreted.
+  `DIV` is accepted only with a known non-zero constant divisor, because the
+  leaf body has no error path; a variable divisor keeps running on the VM. The
+  same bytecode runs either way, so no program result changes.
+
 - **`oskelint` project configuration.** The nearest `oskel.toml` may carry a
   `[lint]` table with `disabled = ["rule", ...]`; the linter walks up from each
   file, so a nested package can differ from its parent, and a file outside a

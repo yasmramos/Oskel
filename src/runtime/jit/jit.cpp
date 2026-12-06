@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -57,19 +58,25 @@ constexpr X64Reg kJitRegPool[kJitRegPoolCount] = {
     X64Reg::Rax, X64Reg::Rcx, X64Reg::Rdx, X64Reg::Rsi,
     X64Reg::Rdi, X64Reg::R8, X64Reg::R9};
 
+// Scratch XMM registers for scalar floating-point arithmetic. A supported proto
+// is a leaf, so no call can clobber them, and the allocator never places a slot
+// in an XMM register.
+constexpr int kJitXmm0 = kXmmBase + 0;
+constexpr int kJitXmm1 = kXmmBase + 1;
+
 // -------------------------------------------------------------- value analysis
 //
-// The JIT only compiles a proto whose body provably manipulates `nil`, `bool`
-// and `int` alone. Those three value kinds carry no reference count and own no
-// memory, so the generated code never has to touch the heap or the cycle
-// collector: it reads and writes a self-contained register file and returns a
-// value. Everything else (strings, floats, containers, functions, globals) is
+// The JIT only compiles a proto whose body provably manipulates `nil`, `bool`,
+// `int`, `float` and `double` alone. Those value kinds carry no reference count
+// and own no memory, so the generated code never has to touch the heap or the
+// cycle collector: it reads and writes a self-contained register file and
+// returns a value. Everything else (strings, containers, functions, globals) is
 // left to the interpreter.
 //
 // `Ty` is the per-register lattice element. `Undef` means "not yet known" and
 // is only meaningful while the fixpoint runs; once it settles, a read of an
 // `Undef` or `Top` register means the proto is outside the subset.
-enum class Ty : std::uint8_t { Undef, Nil, Bool, Int, Top };
+enum class Ty : std::uint8_t { Undef, Nil, Bool, Int, Float, Double, Top };
 
 Ty mergeTy(Ty a, Ty b) {
   if (a == Ty::Undef) return b;
@@ -78,7 +85,109 @@ Ty mergeTy(Ty a, Ty b) {
   return Ty::Top;
 }
 
-bool isScalar(Ty t) { return t == Ty::Nil || t == Ty::Bool || t == Ty::Int; }
+bool isScalar(Ty t) {
+  return t == Ty::Nil || t == Ty::Bool || t == Ty::Int || t == Ty::Float || t == Ty::Double;
+}
+
+bool isNumericTy(Ty t) { return t == Ty::Int || t == Ty::Float || t == Ty::Double; }
+bool isFloatTy(Ty t) { return t == Ty::Float || t == Ty::Double; }
+
+// Java-style numeric promotion: int -> float -> double. The result of an
+// operation is the widest operand's type.
+Ty numericTy(Ty a, Ty b) {
+  if (!isNumericTy(a) || !isNumericTy(b)) return Ty::Top;
+  if (a == Ty::Double || b == Ty::Double) return Ty::Double;
+  if (a == Ty::Float || b == Ty::Float) return Ty::Float;
+  return Ty::Int;
+}
+
+std::uint64_t bitsOfDouble(double value) {
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+double doubleOfBits(std::int64_t bits) {
+  double value = 0;
+  const std::uint64_t raw = static_cast<std::uint64_t>(bits);
+  std::memcpy(&value, &raw, sizeof(value));
+  return value;
+}
+
+// The raw payload a Value contributes to a JIT slot. Floats store their
+// binary64 bit pattern, including a binary32 value widened to double.
+std::int64_t valuePayload(const Value& value, Ty kind) {
+  switch (kind) {
+    case Ty::Bool:
+      return value.asBool() ? 1 : 0;
+    case Ty::Int:
+      return value.asInt();
+    case Ty::Float:
+    case Ty::Double:
+      return static_cast<std::int64_t>(bitsOfDouble(value.asDouble()));
+    default:
+      return 0;
+  }
+}
+
+// The parameter type the JIT may assume from the proto's annotation. `float`
+// and `double` are exact; every other name, including an unannotated one,
+// keeps the old integer-only entry contract.
+Ty paramTy(const Bytecode& proto, int index) {
+  if (index < 0) return Ty::Top;
+  if (index < static_cast<int>(proto.paramTypes.size())) {
+    const std::string& name = proto.paramTypes[static_cast<std::size_t>(index)].name;
+    if (name == "float") return Ty::Float;
+    if (name == "double") return Ty::Double;
+    // `int`, an unannotated parameter and every other annotation keep the
+    // pre-float integer entry contract; `jitAcceptsArguments` then rejects a
+    // call whose value is not an int, so a string/bool/any parameter simply
+    // stays interpreted.
+    return Ty::Int;
+  }
+  return Ty::Int;
+}
+
+VType paramVType(Ty kind) {
+  switch (kind) {
+    case Ty::Float:
+      return VType::Float;
+    case Ty::Double:
+      return VType::Double;
+    default:
+      return VType::Int;
+  }
+}
+
+const char* vtypeName(VType type) {
+  switch (type) {
+    case VType::Nil:
+      return "nil";
+    case VType::Bool:
+      return "bool";
+    case VType::Int:
+      return "int";
+    case VType::Float:
+      return "float";
+    case VType::Double:
+      return "double";
+    case VType::Str:
+      return "string";
+    case VType::Error:
+      return "error";
+    case VType::Array:
+      return "array";
+    case VType::Map:
+      return "map";
+    case VType::Func:
+      return "function";
+    case VType::Range:
+      return "range";
+    case VType::Ptr:
+      return "ptr";
+  }
+  return "unknown";
+}
 
 // The lattice element a constant maps to, or `Top` when the constant is a kind
 // the JIT does not handle.
@@ -90,6 +199,10 @@ Ty constTy(const Value& value) {
       return Ty::Bool;
     case VType::Int:
       return Ty::Int;
+    case VType::Float:
+      return Ty::Float;
+    case VType::Double:
+      return Ty::Double;
     default:
       return Ty::Top;
   }
@@ -101,6 +214,10 @@ std::uint8_t tagOf(Ty t) {
       return static_cast<std::uint8_t>(VType::Nil);
     case Ty::Bool:
       return static_cast<std::uint8_t>(VType::Bool);
+    case Ty::Float:
+      return static_cast<std::uint8_t>(VType::Float);
+    case Ty::Double:
+      return static_cast<std::uint8_t>(VType::Double);
     default:
       return static_cast<std::uint8_t>(VType::Int);
   }
@@ -133,6 +250,14 @@ bool foldBinaryInt(OpCode op, std::int64_t a, std::int64_t b, std::int64_t& out)
     case OpCode::ADD: out = static_cast<std::int64_t>(ua + ub); return true;
     case OpCode::SUB: out = static_cast<std::int64_t>(ua - ub); return true;
     case OpCode::MUL: out = static_cast<std::int64_t>(ua * ub); return true;
+    case OpCode::DIV:
+      if (b == 0) return false;
+      if (a == std::numeric_limits<std::int64_t>::min() && b == -1) {
+        out = a;
+      } else {
+        out = a / b;
+      }
+      return true;
     case OpCode::BAND: out = a & b; return true;
     case OpCode::BOR: out = a | b; return true;
     case OpCode::BXOR: out = a ^ b; return true;
@@ -165,6 +290,81 @@ bool foldUnaryInt(UnaryOp op, std::int64_t a, std::int64_t& out) {
     case UnaryOp::BitNot: out = ~a; return true;
     default: return false;
   }
+}
+
+// Folds `a OP b` for a numeric pair, following the interpreter's Java-style
+// promotion. Integer operands keep the wrapping integer path; a float/double
+// operand widens the result and a binary32 result is rounded back.
+bool foldBinaryNumeric(OpCode op, Ty ak, std::int64_t av, Ty bk, std::int64_t bv, Ty& outKind,
+                       std::int64_t& out) {
+  if (!isNumericTy(ak) || !isNumericTy(bk)) return false;
+  if (ak == Ty::Int && bk == Ty::Int) {
+    if (!foldBinaryInt(op, av, bv, out)) return false;
+    outKind = Ty::Int;
+    return true;
+  }
+  const double a = (ak == Ty::Int) ? static_cast<double>(av) : doubleOfBits(av);
+  const double b = (bk == Ty::Int) ? static_cast<double>(bv) : doubleOfBits(bv);
+  double result = 0;
+  switch (op) {
+    case OpCode::ADD:
+      result = a + b;
+      break;
+    case OpCode::SUB:
+      result = a - b;
+      break;
+    case OpCode::MUL:
+      result = a * b;
+      break;
+    case OpCode::DIV:
+      if (b == 0.0) return false;
+      result = a / b;
+      break;
+    default:
+      return false;
+  }
+  outKind = numericTy(ak, bk);
+  if (outKind == Ty::Float) result = static_cast<float>(result);
+  out = static_cast<std::int64_t>(bitsOfDouble(result));
+  return true;
+}
+
+// Folds a numeric comparison exactly like `ops::binary`: `<`/`>` are ordered,
+// `<=`/`>=` are their negations (so an unordered NaN compares true), and
+// equality is IEEE equality (so NaN is not equal to itself).
+bool foldCompareNumeric(OpCode op, Ty ak, std::int64_t av, Ty bk, std::int64_t bv, bool& out) {
+  if (!isNumericTy(ak) || !isNumericTy(bk)) return false;
+  if (ak == Ty::Int && bk == Ty::Int) return foldCompareInt(op, av, bv, out);
+  const double a = (ak == Ty::Int) ? static_cast<double>(av) : doubleOfBits(av);
+  const double b = (bk == Ty::Int) ? static_cast<double>(bv) : doubleOfBits(bv);
+  switch (op) {
+    case OpCode::LT:
+      out = a < b;
+      return true;
+    case OpCode::LTE:
+      out = !(b < a);
+      return true;
+    case OpCode::GT:
+      out = b < a;
+      return true;
+    case OpCode::GTE:
+      out = !(a < b);
+      return true;
+    case OpCode::EQ:
+      out = a == b;
+      return true;
+    case OpCode::NEQ:
+      out = a != b;
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool numericZero(Ty kind, std::int64_t bits) {
+  if (kind == Ty::Int) return bits == 0;
+  if (kind == Ty::Float || kind == Ty::Double) return doubleOfBits(bits) == 0.0;
+  return false;
 }
 
 // Oskel truthiness for a scalar constant: only `nil` and `false` are falsy.
@@ -237,13 +437,14 @@ struct Analysis {
   std::vector<std::vector<Ty>> stateIn;
   // Per slot (registers then locals), true when the slot can live in a
   // physical CPU register instead of its 16-byte stack slot: every reachable
-  // read observes a concrete scalar (`nil`/`bool`/`int`) and every write stores
-  // one. In a supported proto that is *every* slot, because the verifier
-  // already rejects any read of a non-scalar; the flag stays explicit so a
-  // future opcode that produces a reference type cannot silently break the
-  // invariant. The register holds the raw payload (int64, or 0/1 for a bool,
-  // 0 for nil); the exact kind at each use is recovered from the dataflow
-  // state, so a slot may legitimately change scalar kind across the body.
+  // read observes a concrete scalar (`nil`/`bool`/`int`/`float`/`double`) and
+  // every write stores one. In a supported proto that is *every* slot, because
+  // the verifier already rejects any read of a non-scalar; the flag stays
+  // explicit so a future opcode that produces a reference type cannot silently
+  // break the invariant. The register holds the raw payload (int64, the
+  // binary64 bits of a float/double, 0/1 for a bool, 0 for nil); the exact kind
+  // at each use is recovered from the dataflow state, so a slot may legitimately
+  // change scalar kind across the body.
   std::vector<bool> regResident;
 
   // Compile-time constant of a slot at the entry of each instruction, or a
@@ -252,8 +453,9 @@ struct Analysis {
   // it the same `LOADK` value and nothing else writes it in between; the
   // emitter uses this to fold an operation whose operands are both constant,
   // and to pick an immediate form for one that is. `constVal` holds the
-  // payload (int64, or 0/1 for a bool, 0 for nil) and `constKind` its scalar
-  // kind, so a folded result keeps the same tag the interpreter would produce.
+  // payload (int64, the binary64 bits of a float/double, 0/1 for a bool, 0 for
+  // nil) and `constKind` its scalar kind, so a folded result keeps the same tag
+  // the interpreter would produce.
   std::vector<std::vector<bool>> hasConst;
   std::vector<std::vector<std::int64_t>> constVal;
   std::vector<std::vector<Ty>> constKind;
@@ -301,6 +503,7 @@ void instrReads(const Instruction& in, int numRegs, int total, std::vector<int>&
     case OpCode::ADD:
     case OpCode::SUB:
     case OpCode::MUL:
+    case OpCode::DIV:
     case OpCode::BAND:
     case OpCode::BOR:
     case OpCode::BXOR:
@@ -345,6 +548,7 @@ void instrWrites(const Instruction& in, int numRegs, int total, std::vector<int>
     case OpCode::ADD:
     case OpCode::SUB:
     case OpCode::MUL:
+    case OpCode::DIV:
     case OpCode::BAND:
     case OpCode::BOR:
     case OpCode::BXOR:
@@ -448,6 +652,7 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
+      case OpCode::DIV:
       case OpCode::BAND:
       case OpCode::BOR:
       case OpCode::BXOR: {
@@ -974,11 +1179,14 @@ Analysis analyze(const Bytecode& proto) {
     return result;
   }
 
-  // Entry state: the VM only enters the JIT with all-integer arguments, so the
-  // parameters start as `Int`. Locals start undeclared.
+  // Entry state: a parameter starts at the type its annotation declares. An
+  // unannotated parameter keeps the old integer-only contract, which
+  // `jitAcceptsArguments` enforces at the call site. Locals start undeclared.
   result.reachable[0] = true;
   for (int i = 0; i < proto.numParams && i < result.numRegs; ++i) {
-    result.stateIn[0][i] = Ty::Int;
+    const Ty declared = paramTy(proto, i);
+    if (declared == Ty::Top) return result;
+    result.stateIn[0][i] = declared;
   }
 
   auto indexOk = [&](int r) { return r >= 0 && r < total; };
@@ -1003,6 +1211,16 @@ Analysis analyze(const Bytecode& proto) {
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
+      case OpCode::DIV: {
+        const Ty x = reg(in.b), y = reg(in.c);
+        if (indexOk(in.a)) {
+          if (x == Ty::Undef || y == Ty::Undef)
+            st[in.a] = Ty::Undef;
+          else
+            st[in.a] = numericTy(x, y);
+        }
+        break;
+      }
       case OpCode::BAND:
       case OpCode::BOR:
       case OpCode::BXOR: {
@@ -1019,8 +1237,8 @@ Analysis analyze(const Bytecode& proto) {
         if (!indexOk(in.a)) break;
         if (static_cast<UnaryOp>(in.c) == UnaryOp::Not) {
           st[in.a] = Ty::Bool;  // `!x` is a bool whatever `x` is
-        } else if (x == Ty::Int) {
-          st[in.a] = Ty::Int;
+        } else if (isNumericTy(x)) {
+          st[in.a] = x;  // unary `-` keeps the numeric kind; `~` is int-only
         } else {
           st[in.a] = x == Ty::Undef ? Ty::Undef : Ty::Top;
         }
@@ -1101,178 +1319,6 @@ Analysis analyze(const Bytecode& proto) {
     }
   }
 
-  // Verification pass against the settled state. Every register read must be a
-  // concrete scalar and every opcode must be one the JIT can lower.
-  for (int i = 0; i < n; ++i) {
-    if (!result.reachable[static_cast<std::size_t>(i)]) continue;
-    const Instruction& in = proto.code[static_cast<std::size_t>(i)];
-    const std::vector<Ty>& st = result.stateIn[static_cast<std::size_t>(i)];
-    auto reg = [&](int r) -> Ty { return indexOk(r) ? st[static_cast<std::size_t>(r)] : Ty::Top; };
-    auto local = [&](int l) -> Ty {
-      return indexOk(result.numRegs + l) ? st[static_cast<std::size_t>(result.numRegs + l)] : Ty::Top;
-    };
-    auto scalarReg = [&](int r) { return isScalar(reg(r)); };
-    auto intReg = [&](int r) { return reg(r) == Ty::Int; };
-
-    switch (in.op) {
-      case OpCode::LOADK:
-        if (!indexOk(in.a) || in.b < 0 || static_cast<std::size_t>(in.b) >= proto.constants.size() ||
-            constTy(proto.constants[static_cast<std::size_t>(in.b)]) == Ty::Top) {
-          return result;
-        }
-        break;
-      case OpCode::MOVE:
-        if (!indexOk(in.a) || !scalarReg(in.b)) return result;
-        break;
-      case OpCode::ADD:
-      case OpCode::SUB:
-      case OpCode::MUL:
-      case OpCode::BAND:
-      case OpCode::BOR:
-      case OpCode::BXOR:
-        if (!indexOk(in.a) || !intReg(in.b) || !intReg(in.c)) return result;
-        break;
-      case OpCode::UNOP:
-        if (!indexOk(in.a) || !indexOk(in.b)) return result;
-        if (static_cast<UnaryOp>(in.c) == UnaryOp::Not) {
-          if (!scalarReg(in.b)) return result;
-        } else if (static_cast<UnaryOp>(in.c) == UnaryOp::Negate ||
-                   static_cast<UnaryOp>(in.c) == UnaryOp::BitNot) {
-          if (!intReg(in.b)) return result;
-        } else {
-          return result;  // unknown selector
-        }
-        break;
-      case OpCode::EQ:
-      case OpCode::NEQ:
-        if (!indexOk(in.a)) return result;
-        if (!((intReg(in.b) && intReg(in.c)) || (reg(in.b) == Ty::Bool && reg(in.c) == Ty::Bool))) {
-          return result;
-        }
-        break;
-      case OpCode::LT:
-      case OpCode::LTE:
-      case OpCode::GT:
-      case OpCode::GTE:
-        if (!indexOk(in.a) || !intReg(in.b) || !intReg(in.c)) return result;
-        break;
-      case OpCode::JMP:
-        if (in.jump < 0 || in.jump > n) return result;
-        break;
-      case OpCode::JMP_IF_FALSE:
-      case OpCode::JMP_IF_TRUE:
-        if (!indexOk(in.a) || !scalarReg(in.a) || in.jump < 0 || in.jump > n) return result;
-        break;
-      case OpCode::DECLLOCAL:
-        // The local is being declared here, so only the source must be scalar;
-        // the slot itself is Undef until this instruction defines it.
-        if (!scalarReg(in.a) || !indexOk(result.numRegs + in.b)) return result;
-        break;
-      case OpCode::SETLOCAL:
-        if (!scalarReg(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b))) return result;
-        break;
-      case OpCode::GETLOCAL:
-        if (!indexOk(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b))) return result;
-        break;
-      case OpCode::RETURN:
-        if (!indexOk(in.a) || !scalarReg(in.a)) return result;
-        break;
-      case OpCode::HALT:
-        break;
-      default:
-        return result;  // globals, calls, closures, collections, iteration
-    }
-  }
-
-  // Register-resident-slot discovery (see `Analysis::regResident`). Runs after
-  // verification, so every reachable instruction is already known valid and
-  // every operand read is a concrete scalar. A slot is register-resident when
-  // every reachable read observes a scalar and every write stores one; the
-  // verifier already guarantees reads, so only the writes need a pass. The
-  // scalar kind at each use is read back from `stateIn` when the body is
-  // emitted, so a slot may change kind (`bool` result feeding an `int` slot,
-  // and back) without leaving its register.
-  result.regResident.assign(static_cast<std::size_t>(total), false);
-  {
-    std::vector<bool> everRead(static_cast<std::size_t>(total), false);
-    std::vector<bool> scalarWrite(static_cast<std::size_t>(total), true);
-    auto noteRead = [&](int slot) {
-      if (indexOk(slot)) everRead[static_cast<std::size_t>(slot)] = true;
-    };
-    auto noteWrite = [&](int slot, Ty t) {
-      if (!indexOk(slot)) return;
-      if (!isScalar(t)) scalarWrite[static_cast<std::size_t>(slot)] = false;
-    };
-    // A parameter enters as an `Int` (the VM only enters the JIT with
-    // all-integer arguments), a write with no instruction behind it.
-    for (int i = 0; i < proto.numParams && i < result.numRegs; ++i) noteWrite(i, Ty::Int);
-    for (int i = 0; i < n; ++i) {
-      if (!result.reachable[static_cast<std::size_t>(i)]) continue;
-      const Instruction& in = proto.code[static_cast<std::size_t>(i)];
-      const std::vector<Ty>& st = result.stateIn[static_cast<std::size_t>(i)];
-      auto ty = [&](int r) { return indexOk(r) ? st[static_cast<std::size_t>(r)] : Ty::Top; };
-      auto lty = [&](int l) {
-        const int slot = result.numRegs + l;
-        return indexOk(slot) ? st[static_cast<std::size_t>(slot)] : Ty::Top;
-      };
-      switch (in.op) {
-        case OpCode::LOADK:
-          noteWrite(in.a, constTy(proto.constants[static_cast<std::size_t>(in.b)]));
-          break;
-        case OpCode::MOVE:
-          noteRead(in.b);
-          noteWrite(in.a, ty(in.b));
-          break;
-        case OpCode::ADD:
-        case OpCode::SUB:
-        case OpCode::MUL:
-        case OpCode::BAND:
-        case OpCode::BOR:
-        case OpCode::BXOR:
-          noteRead(in.b);
-          noteRead(in.c);
-          noteWrite(in.a, Ty::Int);
-          break;
-        case OpCode::UNOP:
-          noteRead(in.b);
-          noteWrite(in.a, static_cast<UnaryOp>(in.c) == UnaryOp::Not ? Ty::Bool : Ty::Int);
-          break;
-        case OpCode::EQ:
-        case OpCode::NEQ:
-        case OpCode::LT:
-        case OpCode::LTE:
-        case OpCode::GT:
-        case OpCode::GTE:
-          noteRead(in.b);
-          noteRead(in.c);
-          noteWrite(in.a, Ty::Bool);
-          break;
-        case OpCode::JMP_IF_FALSE:
-        case OpCode::JMP_IF_TRUE:
-          noteRead(in.a);
-          break;
-        case OpCode::DECLLOCAL:
-        case OpCode::SETLOCAL:
-          noteRead(in.a);
-          noteWrite(result.numRegs + in.b, ty(in.a));
-          break;
-        case OpCode::GETLOCAL:
-          noteRead(result.numRegs + in.b);
-          noteWrite(in.a, lty(in.b));
-          break;
-        case OpCode::RETURN:
-          noteRead(in.a);
-          break;
-        default:
-          break;
-      }
-    }
-    for (int s = 0; s < total; ++s) {
-      const std::size_t slot = static_cast<std::size_t>(s);
-      result.regResident[slot] = everRead[slot] && scalarWrite[slot];
-    }
-  }
-
   // Constant propagation (see `Analysis::hasConst`). A slot is constant on entry
   // to an instruction when *every* reachable predecessor agrees on the same
   // `LOADK` value and no other instruction wrote the slot on the way in. The
@@ -1329,7 +1375,7 @@ Analysis analyze(const Bytecode& proto) {
         };
         // An arithmetic/comparison result is constant only when both operands
         // are; fold it exactly like the interpreter, else mark it Top.
-        auto foldInto = [&](int dst, bool isIntOp) {
+        auto foldInto = [&](int dst, bool isCompare) {
           std::int64_t av = 0, bv = 0;
           Ty ak = Ty::Undef, bk = Ty::Undef;
           const bool aConst = readConst(in.b, av, ak);
@@ -1339,16 +1385,29 @@ Analysis analyze(const Bytecode& proto) {
             return;
           }
           std::int64_t res = 0;
+          Ty resultKind = Ty::Undef;
           bool ok = false;
-          if (isIntOp) {
-            ok = foldBinaryInt(in.op, av, bv, res);
+          if (isCompare) {
+            bool compared = false;
+            if (isNumericTy(ak) && isNumericTy(bk)) {
+              ok = foldCompareNumeric(in.op, ak, av, bk, bv, compared);
+            } else if (ak == Ty::Bool && bk == Ty::Bool &&
+                       (in.op == OpCode::EQ || in.op == OpCode::NEQ)) {
+              compared = (av == bv) == (in.op == OpCode::EQ);
+              ok = true;
+            }
+            res = compared ? 1 : 0;
+            resultKind = Ty::Bool;
+          } else if (in.op == OpCode::BAND || in.op == OpCode::BOR || in.op == OpCode::BXOR) {
+            if (ak == Ty::Int && bk == Ty::Int) {
+              ok = foldBinaryInt(in.op, av, bv, res);
+              resultKind = Ty::Int;
+            }
           } else {
-            bool b = false;
-            ok = foldCompareInt(in.op, av, bv, b);
-            res = b ? 1 : 0;
+            ok = foldBinaryNumeric(in.op, ak, av, bk, bv, resultKind, res);
           }
           if (ok) {
-            writeConst(dst, true, res, isIntOp ? Ty::Int : Ty::Bool);
+            writeConst(dst, true, res, resultKind);
           } else {
             writeConst(dst, false, 0, Ty::Undef);
           }
@@ -1357,9 +1416,7 @@ Analysis analyze(const Bytecode& proto) {
           case OpCode::LOADK: {
             const Value& k = proto.constants[static_cast<std::size_t>(in.b)];
             const Ty t = constTy(k);
-            const std::int64_t payload =
-                (t == Ty::Int) ? k.asInt() : (t == Ty::Bool ? (k.asBool() ? 1 : 0) : 0);
-            writeConst(in.a, t != Ty::Top, payload, t);
+            writeConst(in.a, t != Ty::Top, valuePayload(k, t), t);
             break;
           }
           case OpCode::MOVE:
@@ -1369,10 +1426,11 @@ Analysis analyze(const Bytecode& proto) {
           case OpCode::ADD:
           case OpCode::SUB:
           case OpCode::MUL:
+          case OpCode::DIV:
           case OpCode::BAND:
           case OpCode::BOR:
           case OpCode::BXOR:
-            foldInto(in.a, true);
+            foldInto(in.a, false);
             break;
           case OpCode::EQ:
           case OpCode::NEQ:
@@ -1389,6 +1447,21 @@ Analysis analyze(const Bytecode& proto) {
             if (op == UnaryOp::Not) {
               if (readConst(in.b, bv, bk)) writeConst(in.a, true, truthyConst(bk, bv) ? 0 : 1, Ty::Bool);
               else writeConst(in.a, false, 0, Ty::Undef);
+            } else if (op == UnaryOp::Negate) {
+              if (!readConst(in.b, bv, bk) || !isNumericTy(bk)) {
+                writeConst(in.a, false, 0, Ty::Undef);
+                break;
+              }
+              if (bk == Ty::Int) {
+                std::int64_t res = 0;
+                if (foldUnaryInt(op, bv, res))
+                  writeConst(in.a, true, res, Ty::Int);
+                else
+                  writeConst(in.a, false, 0, Ty::Undef);
+              } else {
+                const std::int64_t res = static_cast<std::int64_t>(bitsOfDouble(-doubleOfBits(bv)));
+                writeConst(in.a, true, res, bk);
+              }
             } else {
               std::int64_t res = 0;
               if (readConst(in.b, bv, bk) && foldUnaryInt(op, bv, res)) {
@@ -1473,6 +1546,7 @@ Analysis analyze(const Bytecode& proto) {
         case OpCode::ADD:
         case OpCode::SUB:
         case OpCode::MUL:
+        case OpCode::DIV:
         case OpCode::BAND:
         case OpCode::BOR:
         case OpCode::BXOR:
@@ -1493,6 +1567,225 @@ Analysis analyze(const Bytecode& proto) {
         result.defVal[i] = outValArr[i][in.a];
         result.defKind[i] = outKindArr[i][in.a];
       }
+    }
+  }
+
+  // Verification pass against the settled state. Every register read must be a
+  // concrete scalar and every opcode must be one the JIT can lower.
+  for (int i = 0; i < n; ++i) {
+    if (!result.reachable[static_cast<std::size_t>(i)]) continue;
+    const Instruction& in = proto.code[static_cast<std::size_t>(i)];
+    const std::vector<Ty>& st = result.stateIn[static_cast<std::size_t>(i)];
+    auto reg = [&](int r) -> Ty { return indexOk(r) ? st[static_cast<std::size_t>(r)] : Ty::Top; };
+    auto local = [&](int l) -> Ty {
+      return indexOk(result.numRegs + l) ? st[static_cast<std::size_t>(result.numRegs + l)]
+                                         : Ty::Top;
+    };
+    auto scalarReg = [&](int r) { return isScalar(reg(r)); };
+    auto intReg = [&](int r) { return reg(r) == Ty::Int; };
+    auto numericReg = [&](int r) { return isNumericTy(reg(r)); };
+    auto constAt = [&](int slot, std::int64_t& value, Ty& kind) {
+      if (!indexOk(slot)) return false;
+      const std::size_t ii = static_cast<std::size_t>(i);
+      if (ii >= result.hasConst.size() ||
+          static_cast<std::size_t>(slot) >= result.hasConst[ii].size() ||
+          !result.hasConst[ii][static_cast<std::size_t>(slot)]) {
+        return false;
+      }
+      value = result.constVal[ii][static_cast<std::size_t>(slot)];
+      kind = result.constKind[ii][static_cast<std::size_t>(slot)];
+      return true;
+    };
+
+    switch (in.op) {
+      case OpCode::LOADK:
+        if (!indexOk(in.a) || in.b < 0 ||
+            static_cast<std::size_t>(in.b) >= proto.constants.size() ||
+            constTy(proto.constants[static_cast<std::size_t>(in.b)]) == Ty::Top) {
+          return result;
+        }
+        break;
+      case OpCode::MOVE:
+        if (!indexOk(in.a) || !scalarReg(in.b)) return result;
+        break;
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL:
+        if (!indexOk(in.a) || !numericReg(in.b) || !numericReg(in.c)) return result;
+        break;
+      case OpCode::DIV: {
+        if (!indexOk(in.a) || !numericReg(in.b) || !numericReg(in.c)) return result;
+        // The interpreter raises on a zero divisor, and the JIT body has no
+        // error path. Only a known non-zero constant divisor is safe; a folded
+        // constant expression may also take the integer path.
+        std::int64_t divisor = 0;
+        Ty divisorKind = Ty::Undef;
+        if (!constAt(in.c, divisor, divisorKind) || !isNumericTy(divisorKind) ||
+            numericZero(divisorKind, divisor)) {
+          return result;
+        }
+        if (result.defConst[static_cast<std::size_t>(i)]) break;
+        const Ty resultKind = numericTy(reg(in.b), reg(in.c));
+        if (resultKind != Ty::Float && resultKind != Ty::Double) return result;
+        break;
+      }
+      case OpCode::BAND:
+      case OpCode::BOR:
+      case OpCode::BXOR:
+        if (!indexOk(in.a) || !intReg(in.b) || !intReg(in.c)) return result;
+        break;
+      case OpCode::UNOP:
+        if (!indexOk(in.a) || !indexOk(in.b)) return result;
+        if (static_cast<UnaryOp>(in.c) == UnaryOp::Not) {
+          if (!scalarReg(in.b)) return result;
+        } else if (static_cast<UnaryOp>(in.c) == UnaryOp::Negate) {
+          if (!numericReg(in.b)) return result;
+        } else if (static_cast<UnaryOp>(in.c) == UnaryOp::BitNot) {
+          if (!intReg(in.b)) return result;
+        } else {
+          return result;  // unknown selector
+        }
+        break;
+      case OpCode::EQ:
+      case OpCode::NEQ:
+        if (!indexOk(in.a)) return result;
+        if (!((numericReg(in.b) && numericReg(in.c)) ||
+              (reg(in.b) == Ty::Bool && reg(in.c) == Ty::Bool))) {
+          return result;
+        }
+        break;
+      case OpCode::LT:
+      case OpCode::LTE:
+      case OpCode::GT:
+      case OpCode::GTE:
+        if (!indexOk(in.a) || !numericReg(in.b) || !numericReg(in.c)) return result;
+        break;
+      case OpCode::JMP:
+        if (in.jump < 0 || in.jump > n) return result;
+        break;
+      case OpCode::JMP_IF_FALSE:
+      case OpCode::JMP_IF_TRUE:
+        if (!indexOk(in.a) || !scalarReg(in.a) || in.jump < 0 || in.jump > n) return result;
+        break;
+      case OpCode::DECLLOCAL:
+        // The local is being declared here, so only the source must be scalar;
+        // the slot itself is Undef until this instruction defines it.
+        if (!scalarReg(in.a) || !indexOk(result.numRegs + in.b)) return result;
+        break;
+      case OpCode::SETLOCAL:
+        if (!scalarReg(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b)))
+          return result;
+        break;
+      case OpCode::GETLOCAL:
+        if (!indexOk(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b)))
+          return result;
+        break;
+      case OpCode::RETURN:
+        if (!indexOk(in.a) || !scalarReg(in.a)) return result;
+        break;
+      case OpCode::HALT:
+        break;
+      default:
+        return result;  // globals, calls, closures, collections, iteration
+    }
+  }
+
+  // Register-resident-slot discovery (see `Analysis::regResident`). Runs after
+  // verification, so every reachable instruction is already known valid and
+  // every operand read is a concrete scalar. A slot is register-resident when
+  // every reachable read observes a scalar and every write stores one; the
+  // verifier already guarantees reads, so only the writes need a pass. The
+  // scalar kind at each use is read back from `stateIn` when the body is
+  // emitted, so a slot may change kind (`bool` result feeding an `int` slot,
+  // and back) without leaving its register.
+  result.regResident.assign(static_cast<std::size_t>(total), false);
+  {
+    std::vector<bool> everRead(static_cast<std::size_t>(total), false);
+    std::vector<bool> scalarWrite(static_cast<std::size_t>(total), true);
+    auto noteRead = [&](int slot) {
+      if (indexOk(slot)) everRead[static_cast<std::size_t>(slot)] = true;
+    };
+    auto noteWrite = [&](int slot, Ty t) {
+      if (!indexOk(slot)) return;
+      if (!isScalar(t)) scalarWrite[static_cast<std::size_t>(slot)] = false;
+    };
+    // A parameter enters at its declared type, a write with no instruction
+    // behind it.
+    for (int i = 0; i < proto.numParams && i < result.numRegs; ++i) {
+      noteWrite(i, paramTy(proto, i));
+    }
+    for (int i = 0; i < n; ++i) {
+      if (!result.reachable[static_cast<std::size_t>(i)]) continue;
+      const Instruction& in = proto.code[static_cast<std::size_t>(i)];
+      const std::vector<Ty>& st = result.stateIn[static_cast<std::size_t>(i)];
+      auto ty = [&](int r) { return indexOk(r) ? st[static_cast<std::size_t>(r)] : Ty::Top; };
+      auto lty = [&](int l) {
+        const int slot = result.numRegs + l;
+        return indexOk(slot) ? st[static_cast<std::size_t>(slot)] : Ty::Top;
+      };
+      switch (in.op) {
+        case OpCode::LOADK:
+          noteWrite(in.a, constTy(proto.constants[static_cast<std::size_t>(in.b)]));
+          break;
+        case OpCode::MOVE:
+          noteRead(in.b);
+          noteWrite(in.a, ty(in.b));
+          break;
+        case OpCode::ADD:
+        case OpCode::SUB:
+        case OpCode::MUL:
+        case OpCode::DIV:
+          noteRead(in.b);
+          noteRead(in.c);
+          noteWrite(in.a, numericTy(ty(in.b), ty(in.c)));
+          break;
+        case OpCode::BAND:
+        case OpCode::BOR:
+        case OpCode::BXOR:
+          noteRead(in.b);
+          noteRead(in.c);
+          noteWrite(in.a, Ty::Int);
+          break;
+        case OpCode::UNOP: {
+          noteRead(in.b);
+          const UnaryOp op = static_cast<UnaryOp>(in.c);
+          noteWrite(in.a,
+                    op == UnaryOp::Not ? Ty::Bool : (op == UnaryOp::Negate ? ty(in.b) : Ty::Int));
+          break;
+        }
+        case OpCode::EQ:
+        case OpCode::NEQ:
+        case OpCode::LT:
+        case OpCode::LTE:
+        case OpCode::GT:
+        case OpCode::GTE:
+          noteRead(in.b);
+          noteRead(in.c);
+          noteWrite(in.a, Ty::Bool);
+          break;
+        case OpCode::JMP_IF_FALSE:
+        case OpCode::JMP_IF_TRUE:
+          noteRead(in.a);
+          break;
+        case OpCode::DECLLOCAL:
+        case OpCode::SETLOCAL:
+          noteRead(in.a);
+          noteWrite(result.numRegs + in.b, ty(in.a));
+          break;
+        case OpCode::GETLOCAL:
+          noteRead(result.numRegs + in.b);
+          noteWrite(in.a, lty(in.b));
+          break;
+        case OpCode::RETURN:
+          noteRead(in.a);
+          break;
+        default:
+          break;
+      }
+    }
+    for (int s = 0; s < total; ++s) {
+      const std::size_t slot = static_cast<std::size_t>(s);
+      result.regResident[slot] = everRead[slot] && scalarWrite[slot];
     }
   }
 
@@ -1575,6 +1868,14 @@ Analysis analyze(const Bytecode& proto) {
           continue;
       }
       if (result.defConst[static_cast<std::size_t>(i)]) continue;  // the branch sees a constant
+      // A float comparison needs more than one condition code (orderedness plus
+      // the predicate), so it materializes a bool and lets the branch test it.
+      const std::vector<Ty>& state = result.stateIn[static_cast<std::size_t>(i)];
+      if (in.b >= 0 && in.b < total && in.c >= 0 && in.c < total &&
+          (isFloatTy(state[static_cast<std::size_t>(in.b)]) ||
+           isFloatTy(state[static_cast<std::size_t>(in.c)]))) {
+        continue;
+      }
       const int j = i + 1;
       if (!result.reachable[static_cast<std::size_t>(j)]) continue;
       const Instruction& br = proto.code[static_cast<std::size_t>(j)];
@@ -1651,7 +1952,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
     cg.movImmByteToMem(X64Reg::Rbp, disp, tag);
   };
   // Copies a tagged stack slot (payload qword + tag byte) without touching
-  // refcounts: only nil/bool/int reach here, and none of them owns a reference.
+  // refcounts: only scalars reach here, and none of them owns a reference.
   auto copySlot = [&](std::int64_t dstDisp, std::int64_t srcDisp) {
     cg.movFromMem(X64Reg::R10, X64Reg::Rbp, srcDisp + 8);
     cg.movToMem(X64Reg::Rbp, dstDisp + 8, X64Reg::R10);
@@ -1773,6 +2074,112 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       storeSlot(slotDisp(slot), tagOf(kind), value);
     }
   };
+  // Loads a numeric slot into an XMM register as a binary64 value. An integer
+  // operand widens with `cvtsi2sd`; a float/double slot already stores the
+  // binary64 bit pattern, so `movq` is enough.
+  auto loadNumberAt = [&](int i, int xmm, int slot, Ty kind) {
+    std::int64_t cv = 0;
+    Ty ck = Ty::Undef;
+    if (constIn(i, slot, cv, ck)) {
+      cg.movImm(X64Reg::R11, cv);
+      if (ck == Ty::Int)
+        cg.cvtsi2sd(xmm, X64Reg::R11);
+      else
+        cg.movqToXmm(xmm, X64Reg::R11);
+      return;
+    }
+    loadScalarAt(i, X64Reg::R11, slot);
+    if (kind == Ty::Int)
+      cg.cvtsi2sd(xmm, X64Reg::R11);
+    else
+      cg.movqToXmm(xmm, X64Reg::R11);
+  };
+
+  // `dst = lhs OP rhs` for a float/double result. Integer operands widen to
+  // binary64; a binary32 result is rounded back before its bits are stored.
+  auto emitFloatBin = [&](OpCode op, int dst, int lhs, int rhs, Ty lhsKind, Ty rhsKind,
+                          Ty resultKind) {
+    loadNumberAt(curI, kJitXmm0, lhs, lhsKind);
+    loadNumberAt(curI, kJitXmm1, rhs, rhsKind);
+    switch (op) {
+      case OpCode::ADD:
+        cg.addsd(kJitXmm0, kJitXmm1);
+        break;
+      case OpCode::SUB:
+        cg.subsd(kJitXmm0, kJitXmm1);
+        break;
+      case OpCode::MUL:
+        cg.mulsd(kJitXmm0, kJitXmm1);
+        break;
+      case OpCode::DIV:
+        cg.divsd(kJitXmm0, kJitXmm1);
+        break;
+      default:
+        assert(false && "emitFloatBin received a non-arithmetic opcode");
+        break;
+    }
+    if (resultKind == Ty::Float) {
+      cg.cvtsd2ss(kJitXmm0, kJitXmm0);
+      cg.cvtss2sd(kJitXmm0, kJitXmm0);
+    }
+    cg.movqFromXmm(X64Reg::R10, kJitXmm0);
+    storeScalarAt(curI, dst, resultKind, X64Reg::R10);
+  };
+
+  // Materializes a float/double comparison as a bool. The interpreter's
+  // `<=`/`>=` are the negations of `<`/`>`, so an unordered NaN makes them
+  // true, while `==` stays false and `!=` true; combining the predicate with
+  // the parity flag reproduces that exactly.
+  auto emitFloatCompare = [&](OpCode op, int dst, int lhs, int rhs, int i, Ty lhsKind, Ty rhsKind) {
+    loadNumberAt(i, kJitXmm0, lhs, lhsKind);
+    loadNumberAt(i, kJitXmm1, rhs, rhsKind);
+    cg.ucomisd(kJitXmm0, kJitXmm1);
+    Jcc primary = Jcc::Eq;
+    Jcc parity = Jcc::Np;
+    bool combineWithAnd = true;
+    switch (op) {
+      case OpCode::LT:
+        primary = Jcc::B;
+        parity = Jcc::Np;
+        combineWithAnd = true;
+        break;
+      case OpCode::LTE:
+        primary = Jcc::Be;
+        parity = Jcc::P;
+        combineWithAnd = false;
+        break;
+      case OpCode::GT:
+        primary = Jcc::A;
+        parity = Jcc::Np;
+        combineWithAnd = true;
+        break;
+      case OpCode::GTE:
+        primary = Jcc::Ae;
+        parity = Jcc::P;
+        combineWithAnd = false;
+        break;
+      case OpCode::EQ:
+        primary = Jcc::Eq;
+        parity = Jcc::Np;
+        combineWithAnd = true;
+        break;
+      default:
+        primary = Jcc::Ne;
+        parity = Jcc::P;
+        combineWithAnd = false;
+        break;
+    }
+    cg.setcc(primary, X64Reg::R10);
+    cg.movzx(X64Reg::R10, X64Reg::R10);
+    cg.setcc(parity, X64Reg::R11);
+    cg.movzx(X64Reg::R11, X64Reg::R11);
+    if (combineWithAnd)
+      cg.andReg(X64Reg::R10, X64Reg::R11);
+    else
+      cg.orReg(X64Reg::R10, X64Reg::R11);
+    storeScalarAt(i, dst, Ty::Bool, X64Reg::R10);
+  };
+
   auto applyReg = [&](OpCode op, X64Reg dst, X64Reg src) {
     switch (op) {
       case OpCode::ADD: cg.addReg(dst, src); break;
@@ -1942,9 +2349,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
         // The verifier rejects a proto that loads an unsupported constant, so
         // `t` is never `Ty::Top` here; `tagOf` would otherwise box it as Int.
         assert(t != Ty::Top && "LOADK reached emitProto with an unsupported constant type");
-        const std::int64_t payload =
-            (t == Ty::Int) ? k.asInt() : (t == Ty::Bool ? (k.asBool() ? 1 : 0) : 0);
-        emitConst(in.a, t, payload);
+        emitConst(in.a, t, valuePayload(k, t));
         break;
       }
       case OpCode::MOVE:
@@ -1953,14 +2358,25 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
-      case OpCode::BAND:
-      case OpCode::BOR:
-      case OpCode::BXOR: {
+      case OpCode::DIV: {
         // A definition the propagation pinned to a constant skips its opcode:
         // `2 * 3` is just `6`, and the emitter writes the folded value.
         if (analysis.defConst[static_cast<std::size_t>(i)]) {
           emitConst(in.a, analysis.defKind[static_cast<std::size_t>(i)],
                     analysis.defVal[static_cast<std::size_t>(i)]);
+          break;
+        }
+        const Ty lhsKind = tyOf(in.b);
+        const Ty rhsKind = tyOf(in.c);
+        const Ty resultKind = numericTy(lhsKind, rhsKind);
+        if (resultKind == Ty::Float || resultKind == Ty::Double) {
+          emitFloatBin(in.op, in.a, in.b, in.c, lhsKind, rhsKind, resultKind);
+          break;
+        }
+        // The verifier only lets an integer DIV through when both operands are
+        // constants, so it was folded above.
+        if (in.op == OpCode::DIV) {
+          assert(false && "integer division reached emitProto without folding");
           break;
         }
         std::int64_t cv = 0;
@@ -1986,6 +2402,29 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
         }
         break;
       }
+      case OpCode::BAND:
+      case OpCode::BOR:
+      case OpCode::BXOR: {
+        if (analysis.defConst[static_cast<std::size_t>(i)]) {
+          emitConst(in.a, analysis.defKind[static_cast<std::size_t>(i)],
+                    analysis.defVal[static_cast<std::size_t>(i)]);
+          break;
+        }
+        std::int64_t cv = 0;
+        Ty ck = Ty::Undef;
+        const bool bConst = constIn(i, in.b, cv, ck);
+        std::int64_t dv = 0;
+        Ty dk = Ty::Undef;
+        const bool cConst = constIn(i, in.c, dv, dk);
+        if (bConst && !cConst) {
+          emitBinImm(in.op, in.a, in.c, cv);
+        } else if (cConst && !bConst) {
+          emitBinImm(in.op, in.a, in.b, dv);
+        } else {
+          emitBinReg(in.op, in.a, in.b, in.c);
+        }
+        break;
+      }
       case OpCode::UNOP: {
         if (analysis.defConst[static_cast<std::size_t>(i)]) {
           emitConst(in.a, analysis.defKind[static_cast<std::size_t>(i)],
@@ -1994,13 +2433,13 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
         }
         const UnaryOp op = static_cast<UnaryOp>(in.c);
         if (op == UnaryOp::Not) {
-          // Oskel truthiness: only `nil` and `false` are falsy, so `!int` is
-          // always false and `!nil` always true; only a bool operand needs a
-          // real test.
+          // Oskel truthiness: only `nil` and `false` are falsy, so `!int` and
+          // `!float` are always false and `!nil` always true; only a bool
+          // operand needs a real test.
           const Ty operand = tyOf(in.b);
           if (operand == Ty::Nil) {
             cg.movImm(X64Reg::R10, 1);
-          } else if (operand == Ty::Int) {
+          } else if (operand == Ty::Int || operand == Ty::Float || operand == Ty::Double) {
             cg.movImm(X64Reg::R10, 0);
           } else {
             loadScalarAt(i, X64Reg::R10, in.b);
@@ -2011,7 +2450,16 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
           storeScalarAt(i, in.a, Ty::Bool, X64Reg::R10);
           break;
         }
+        const Ty operand = tyOf(in.b);
         loadScalarAt(i, X64Reg::R10, in.b);
+        if (op == UnaryOp::Negate && isFloatTy(operand)) {
+          // Both float kinds store binary64 bits, so flipping the sign bit is
+          // exact (including -0.0 and NaN).
+          cg.movImm(X64Reg::R11, std::numeric_limits<std::int64_t>::min());
+          cg.xorReg(X64Reg::R10, X64Reg::R11);
+          storeScalarAt(i, in.a, operand, X64Reg::R10);
+          break;
+        }
         if (op == UnaryOp::Negate) cg.negReg(X64Reg::R10);
         else cg.notReg(X64Reg::R10);
         storeScalarAt(i, in.a, Ty::Int, X64Reg::R10);
@@ -2025,6 +2473,12 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       case OpCode::GTE: {
         if (analysis.defConst[static_cast<std::size_t>(i)]) {
           emitConst(in.a, Ty::Bool, analysis.defVal[static_cast<std::size_t>(i)]);
+          break;
+        }
+        // A float comparison cannot use the single-condition-code fusion; it
+        // materializes a bool and the branch tests that.
+        if (isFloatTy(tyOf(in.b)) || isFloatTy(tyOf(in.c))) {
+          emitFloatCompare(in.op, in.a, in.b, in.c, i, tyOf(in.b), tyOf(in.c));
           break;
         }
         // A fused comparison leaves its condition in the flags for the branch
@@ -2063,11 +2517,11 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
           if (taken) cg.jmp(labels[static_cast<std::size_t>(in.jump)]);
           break;
         }
-        // `nil` is always falsy, a non-nil int is always truthy, and only a
+        // `nil` is always falsy, a non-nil number is always truthy, and only a
         // bool needs the payload test.
         if (tyOf(in.a) == Ty::Nil) {
           if (!jumpWhenTrue) cg.jmp(labels[static_cast<std::size_t>(in.jump)]);
-        } else if (tyOf(in.a) == Ty::Int) {
+        } else if (tyOf(in.a) == Ty::Int || tyOf(in.a) == Ty::Float || tyOf(in.a) == Ty::Double) {
           if (jumpWhenTrue) cg.jmp(labels[static_cast<std::size_t>(in.jump)]);
         } else if (tyOf(in.a) == Ty::Bool) {
           const int ar = readRegOf(i, in.a);
@@ -2181,16 +2635,33 @@ bool JitCode::assign(const std::vector<std::uint8_t>& bytes) {
 
 Value JitFunction::call(const std::vector<Value>& args) const {
   // The native body reads `args[0 .. numParams_ - 1]` with no bounds check, so
-  // a shorter vector would be an out-of-bounds read. `VM::jitFor` already
-  // guarantees the count; this keeps a direct caller from breaking the contract.
+  // a shorter vector would be an out-of-bounds read. A value of the wrong tag
+  // would be read as another type. `VM::jitFor` already guarantees both; this
+  // keeps a direct caller from breaking the contract.
   if (args.size() != static_cast<std::size_t>(numParams_)) {
     throw std::logic_error("jit: JitFunction::call expects " + std::to_string(numParams_) +
                            " argument(s), got " + std::to_string(args.size()));
+  }
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i].type() != paramTags_[i]) {
+      throw std::logic_error("jit: argument " + std::to_string(i) + " must be '" +
+                             vtypeName(paramTags_[i]) + "', got '" + args[i].typeName() + "'");
+    }
   }
   Value out;
   auto entry = reinterpret_cast<Entry>(code_.entry());
   entry(args.data(), static_cast<std::int64_t>(args.size()), &out);
   return out;
+}
+
+bool jitAcceptsArguments(const Bytecode& proto, const std::vector<Value>& args) {
+  if (proto.variadic || proto.numParams != static_cast<int>(args.size())) return false;
+  for (int i = 0; i < proto.numParams; ++i) {
+    const Ty declared = paramTy(proto, i);
+    if (declared == Ty::Top) return false;
+    if (args[static_cast<std::size_t>(i)].type() != paramVType(declared)) return false;
+  }
+  return true;
 }
 
 std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto) {
@@ -2201,7 +2672,15 @@ std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto) {
   if (bytes.empty()) return nullptr;
   JitCode code;
   if (!code.assign(bytes)) return nullptr;
-  return std::unique_ptr<JitFunction>(new JitFunction(std::move(code), proto.numParams));
+  std::vector<VType> paramTags;
+  paramTags.reserve(static_cast<std::size_t>(proto.numParams));
+  for (int i = 0; i < proto.numParams; ++i) {
+    const Ty declared = paramTy(proto, i);
+    if (declared == Ty::Top) return nullptr;
+    paramTags.push_back(paramVType(declared));
+  }
+  return std::unique_ptr<JitFunction>(
+      new JitFunction(std::move(code), proto.numParams, std::move(paramTags)));
 }
 
 JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {

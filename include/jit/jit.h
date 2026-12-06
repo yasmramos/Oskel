@@ -19,14 +19,14 @@
 // the AOT backend must stay able to reject this header (the compiler boundary
 // check forbids it there).
 //
-// Slice 1 compiles a *leaf* proto -- no `CALL`, no `CLOSURE`, no collections,
-// no globals -- whose body a dataflow analysis proves only ever manipulates
-// `nil`, `bool` and `int`. Those values carry no reference count, so the
-// generated code touches neither the heap nor the cycle collector: it is a
-// pure integer function that makes no call back into the runtime. A proto
-// outside the subset is simply not compiled and keeps running on the
-// interpreter, so the JIT can never change a program's result; it only changes
-// how fast the subset runs.
+// The compiled subset is a *leaf* proto -- no `CALL`, no `CLOSURE`, no
+// collections, no globals -- whose body a dataflow analysis proves only ever
+// manipulates `nil`, `bool`, `int`, `float` and `double`. Those values carry no
+// reference count, so the generated code touches neither the heap nor the
+// cycle collector: it is a pure scalar function that makes no call back into
+// the runtime. A proto outside the subset is simply not compiled and keeps
+// running on the interpreter, so the JIT can never change a program's result;
+// it only changes how fast the subset runs.
 //
 // The bytecode contract is untouched: no new opcode, no superinstruction, no
 // inline cache and no runtime specialization (DEVELOPMENT.md §3.3/§6). The lowering
@@ -69,18 +69,21 @@ class JitFunction {
  public:
   using Entry = void (*)(const Value* args, std::int64_t argc, Value* out);
 
-  JitFunction(JitCode code, int numParams) : code_(std::move(code)), numParams_(numParams) {}
+  JitFunction(JitCode code, int numParams, std::vector<VType> paramTags)
+      : code_(std::move(code)), numParams_(numParams), paramTags_(std::move(paramTags)) {}
 
   int numParams() const { return numParams_; }
 
-  // Runs the native code. `args` must hold exactly `numParams` integers. The
-  // count is checked here and a mismatch throws `std::logic_error`; that every
-  // argument is an integer stays the caller's contract (`VM::jitFor` checks it).
+  // Runs the native code. `args` must hold exactly `numParams` values and each
+  // value must have the tag the proto was compiled for. Both are checked here;
+  // a mismatch throws `std::logic_error` (`VM::jitFor` checks the same contract
+  // before calling).
   Value call(const std::vector<Value>& args) const;
 
  private:
   JitCode code_;
   int numParams_ = 0;
+  std::vector<VType> paramTags_;
 };
 
 // True when this host has a JIT backend at all: x86-64 Linux and x86-64 macOS,
@@ -98,6 +101,11 @@ std::string jitUnsupportedReason();
 // supported subset or this host has no backend. Exposed for tests; production
 // goes through `Jit::get`, which caches the result.
 std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto);
+
+// True when `args` have exactly the tags the compiled proto expects. The VM
+// uses this before entering a JIT function; an unannotated parameter accepts
+// only `int`, preserving the pre-float contract.
+bool jitAcceptsArguments(const Bytecode& proto, const std::vector<Value>& args);
 
 // Per-VM cache of compiled protos. The cache holds a strong reference to each
 // proto it compiled, so a proto address can never be reused by a different
