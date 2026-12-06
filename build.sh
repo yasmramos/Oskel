@@ -82,10 +82,10 @@ echo "Built build/oskelld"
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/bindgen tools/bindgen.cpp tools/cxxbind.cpp tools/bindgen_main.cpp
 echo "Built build/bindgen"
 
-# The project and package manager: another standalone tool, so it is built on
-# its own. It drives `oskel`/`oskelc` as child processes and links no engine
-# code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp.cpp tools/oskelp_main.cpp
+# The project and package manager: the implementation is the Oskel program in
+# tools/oskelp/src. This small launcher finds `oskel` and runs the VM on it; it
+# links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp_launcher.cpp
 echo "Built build/oskelp"
 
 # The linter. Unlike the two tools above it links the engine, because its rule

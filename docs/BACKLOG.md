@@ -1020,13 +1020,6 @@ a section is a closed item.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-17. **[P3]** `oskelp` has an Oskel implementation at `tools/oskelp` that
-    covers the whole CLI, `[workspace]` and `--package`/`-p` included. It is
-    built with `oskel build --mode hosted` and pinned against the C++ binary by
-    `oskelp.oskl_parity`, which replays a two-member workspace, its error paths
-    and the usage text. The two binaries agree on the command line and on the
-    manifest surface (closed item 48).
-
 16. **[P2]** `oskelint` has `builtin-shadow`, `unused-declaration` and
     `var-never-reassigned`, `--fix` rewrites a never-reassigned `var` as
     `let`, and the `[lint]` table of the nearest `oskel.toml` turns a rule off
@@ -1356,4 +1349,10 @@ git history. Item numbers are stable and never reused.
   prints the help and stops (the reference's project commands printed it and
   then ran the command, which they no longer do). `--name=value` is accepted
   here and rejected by the reference, which spells only `--name value`: a
-  deliberate superset. `oskelp.oskl_parity` replays one fixture per message.
+  deliberate superset. `oskelp.oskl_suite` and `oskelp.end_to_end` replay one
+  fixture per message.
+- #49 — The C++ `oskelp` reference implementation was deleted. The Oskel
+  program in `tools/oskelp` is now the only implementation: `oskelp` is a
+  launcher that runs it on the VM, the installed package ships the source under
+  `share/oskelp/src`, and `oskelp.oskl_suite`, `oskelp.oskl_native` and
+  `oskelp.end_to_end` replace `oskelp.oskl_parity` and `tests/oskelp_test.cpp`.

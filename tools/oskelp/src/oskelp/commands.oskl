@@ -1,5 +1,5 @@
-// The commands. Each one answers an exit code and prints what the C++
-// implementation prints, so the two `oskelp` binaries are interchangeable.
+// The commands. Each one answers an exit code and prints the tool's contract;
+// `oskelp.end_to_end` pins the workflow and the messages.
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -65,6 +65,28 @@ fn _writeIfMissing(target: string, text: string): void {
   }
 }
 
+// A directory name becomes an Oskel identifier the way the C++ tool did it:
+// `my-app` becomes `my_app`, punctuation is dropped and an empty result is
+// `app`.
+fn _derivePackageName(directory: string): string {
+  var name = "";
+  for character in path.basename(directory) {
+    let alpha = (character >= "a" && character <= "z")
+      || (character >= "A" && character <= "Z");
+    let digit = character >= "0" && character <= "9";
+    if (alpha || digit || character == "_") {
+      name = name + character;
+    } else if (character == "-" || character == "." || character == " ") {
+      name = name + "_";
+    }
+  }
+  return len(name) == 0 ? "app" : name;
+}
+
+fn _validVcs(vcs: string): bool {
+  return vcs == "none" || vcs == "git";
+}
+
 fn _writeSkeleton(directory: string, name: string): void {
   files.makeDirs(path.join(directory, "src/${name}"));
   files.makeDirs(path.join(directory, "tests"));
@@ -76,12 +98,22 @@ fn _writeSkeleton(directory: string, name: string): void {
 }
 
 fn commandNew(target: string, name: string, vcs: string): int {
+  if (!_validVcs(vcs)) {
+    report("unknown --vcs '${vcs}' (supported: none, git)");
+    return kUsage;
+  }
   let directory = manifest.absolute(target);
-  if (dirs.exists(directory) && len(dirs.listDir(directory)) > 0) {
-    report("'${target}' already exists and is not empty");
+  if (dirs.exists(directory)) {
+    if (!dirs.isDir(directory) || len(dirs.listDir(directory)) > 0) {
+      report("directory '${target}' already exists and is not empty");
+      return kFailure;
+    }
+  }
+  let packageName = name == "" ? _derivePackageName(target) : name;
+  if (!manifest.isIdentifier(packageName)) {
+    report("'${packageName}' is not a valid package name; use --name to choose one");
     return kFailure;
   }
-  let packageName = name == "" ? path.basename(directory) : name;
   _writeSkeleton(directory, packageName);
   if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
     eprint("oskelp: warning: git init failed; the project was created without a repository");
@@ -91,13 +123,34 @@ fn commandNew(target: string, name: string, vcs: string): int {
 }
 
 fn commandInit(target: string, name: string, vcs: string): int {
-  let directory = manifest.absolute(target == "" ? "." : target);
-  let packageName = name == "" ? path.basename(directory) : name;
+  if (!_validVcs(vcs)) {
+    report("unknown --vcs '${vcs}' (supported: none, git)");
+    return kUsage;
+  }
+  let root = target == "" ? "." : target;
+  let directory = manifest.absolute(root);
+  if (!dirs.isDir(directory)) {
+    report("'${root}' is not a directory");
+    return kIoError;
+  }
+  if (fs.exists(path.join(directory, "oskel.toml"))) {
+    report("'${path.join(root, "oskel.toml")}' already exists");
+    return kFailure;
+  }
+  var baseName = path.basename(directory);
+  if (baseName == "" || baseName == "." || baseName == "..") {
+    baseName = "app";
+  }
+  let packageName = name == "" ? _derivePackageName(baseName) : name;
+  if (!manifest.isIdentifier(packageName)) {
+    report("'${packageName}' is not a valid package name; use --name to choose one");
+    return kFailure;
+  }
   _writeSkeleton(directory, packageName);
   if (vcs == "git" && project.run("git", ["init", "-q"], {}, directory) != 0) {
     eprint("oskelp: warning: git init failed; the project was created without a repository");
   }
-  print("initialized ${directory} (package ${packageName})");
+  print("initialized ${root} (package ${packageName})");
   return 0;
 }
 
@@ -396,7 +449,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
 }
 
 fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked);
+  let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -416,7 +469,7 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
 }
 
 fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked);
+  let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -449,7 +502,7 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
 }
 
 fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked);
+  let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -518,7 +571,7 @@ fn _display(ws: map, package: map, file: string): string {
 }
 
 fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked);
+  let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -674,7 +727,7 @@ fn _millis(value: double): string {
 // wall-clock time of `iterations` runs. A benchmark is a whole program, so the
 // time includes interpreter or binary startup, exactly as in the reference.
 fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked);
+  let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -1111,7 +1164,7 @@ fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDe
     ws = loaded.value;
     workspace.reportWarnings(ws);
   } else {
-    let prepared = project.prepare(manifestPath, locked);
+    let prepared = project.prepare(manifestPath, locked, false);
     if (!prepared.ok) {
       report(prepared.error);
       return prepared.exit;

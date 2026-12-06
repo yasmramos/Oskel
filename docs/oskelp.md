@@ -660,11 +660,13 @@ The `oskelp.example_baremetal` CTest checks and tests the project, builds the
 image and boots it under QEMU when `qemu-system-x86_64` is available. See
 `examples/baremetal-hello/README.md` for the hardware details.
 
-## The Oskel implementation (`tools/oskelp`)
+## The implementation (`tools/oskelp`)
 
-The project manager also exists as an Oskel program: `tools/oskelp` is a
-package of its own (`src/oskelp/*.oskl`, `tests/*.oskl`), bootstrapped with the
-C++ `oskelp new` and built with the engine it drives:
+The project manager is an Oskel program: `tools/oskelp` is a package of its own
+(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is a small
+launcher that finds `oskel` and this source tree and runs it on the VM; the
+installed package ships the sources under `share/oskelp/src`. The program can
+also be built with the engine it drives:
 
 ```sh
 OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
@@ -674,25 +676,24 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
 It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
 `bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated` and
 `metadata`, including `--locked`, `--precise` and the `[workspace]` member
-selection, and it reads and writes exactly the files
-the C++ binary does: `oskel.toml` through `std.toml` (edited as text, so comments and ordering
-survive), `oskel.lock` (version 1, `[packages.<name>]` with `version` and
-`source`, where the source is `path+<as written>` or
-`registry+<name>@<version>`), and `.oskel/deps/<name>` holding the contents of
-each dependency's `src/<name>/`. The resolution prefers a pinned version while
-it still satisfies the manifest, a path dependency is loaded where it lives,
-and a registry dependency comes from `$OSKEL_REGISTRY`.
+selection. It reads and writes `oskel.toml` through `std.toml` (edited as
+text, so comments and ordering survive), `oskel.lock` (version 1,
+`[packages.<name>]` with `version` and `source`, where the source is
+`path+<as written>` or `registry+<name>@<version>`), and `.oskel/deps/<name>`
+holding the contents of each dependency's `src/<name>/`. The resolution prefers
+a pinned version while it still satisfies the manifest, a path dependency is
+loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
 
-`oskelp.oskl_parity` builds this program with the AOT backend, replays the same
-workflow through it and through the C++ binary -- a path dependency, a
-published registry dependency, `--locked`, `update`, `update --precise`,
-`yank`, `outdated`, `metadata`, `bench`, a two-member workspace with its error
-paths, `-p` and `--help` -- and fails when a printed line, an exit code
-or a written file differs. It then runs the package's own suite
-through the binary it built, so the tool is also a VM/AOT parity fixture for the
-engine: `std.toml`, `std.semver`, `std.fs`, `std.fs.dir`, `std.os.process`,
-`std.path` and the process helpers all have to behave identically for the test
-to pass.
+`oskelp.oskl_suite` runs the package's own suite through the launcher;
+`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+and runs the suite through that image where the AOT backend can run; and
+`oskelp.end_to_end` drives the launcher through the whole user workflow -- a
+path dependency, a published registry dependency, `--locked`, `update`,
+`update --precise`, `yank`, `outdated`, `metadata`, `bench`, a two-member
+workspace with its error paths, `-p` and `--help`. The native test keeps the
+tool a VM/AOT fixture for the engine: `std.toml`, `std.semver`, `std.fs`,
+`std.fs.dir`, `std.os.process`, `std.path` and the process helpers all have to
+behave identically for it to pass.
 
 Two details are visible in the source and worth knowing:
 
@@ -706,14 +707,13 @@ Two details are visible in the source and worth knowing:
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
 directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
-The command line matches beyond the option sets: a valued option with no value,
-a positional argument a command does not take and a second name or filter are
-reported the way the reference reports them, `--` is an unknown option to the
-hand-written commands, an unexpected argument to the project ones and forwarded
-by `run`, and `-h`/`--help` prints the help and stops. The manifest surface
-matches as well: the warnings, `authors`, the identifier and version validation,
-the default entry and the dependency load errors print the same lines and exit
-codes (`docs/BACKLOG.md` §20 #48).
+The command line covers the option sets: a valued option with no value, a
+positional argument a command does not take and a second name or filter are
+reported consistently, `--` is an unknown option to the hand-written commands,
+an unexpected argument to the project ones and forwarded by `run`, and
+`-h`/`--help` prints the help and stops. The manifest surface covers the
+warnings, `authors`, the identifier and version validation, the default entry
+and the dependency load errors.
 
 ## Environment variables
 
@@ -721,6 +721,7 @@ codes (`docs/BACKLOG.md` §20 #48).
 |----------|---------|
 | `OSKEL` | Path to the `oskel` binary (default: a sibling of `oskelp`, then `PATH`). |
 | `OSKELC` | Path to the `oskelc` binary (same rule). |
+| `OSKELP_SOURCE_DIR` | Overrides the directory holding the Oskel `oskelp` sources (default: `share/oskelp/src`, then the build tree). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |

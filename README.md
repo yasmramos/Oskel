@@ -171,9 +171,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelc \
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
     src/oskelld.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 
-# the project and package manager (standalone)
+# the project and package manager (a launcher for the Oskel implementation)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
-    tools/oskelp.cpp tools/oskelp_main.cpp
+    tools/oskelp_launcher.cpp
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
@@ -257,9 +257,11 @@ skipped.
 `oskelp` is the Cargo-style project layer: a manifest (`oskel.toml`), a
 lockfile, dependency resolution (path and local-registry) and the
 `new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
-`run`/`check`/`test`/`bench`/`metadata` workflow. It is a standalone tool that
-drives `oskel` and `oskelc` as child processes, so the engine carries no
-project or dependency policy:
+`run`/`check`/`test`/`bench`/`metadata` workflow. The implementation is the
+Oskel program in `tools/oskelp/src`; the `oskelp` executable is a small launcher
+that runs it on the VM, and the installed package ships the source under
+`share/oskelp/src`. It drives `oskel` and `oskelc` as child processes, so the
+engine carries no project or dependency policy:
 
 ```sh
 ./build/oskelp new hello

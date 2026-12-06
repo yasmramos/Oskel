@@ -4,10 +4,10 @@
 #include <string>
 #include <vector>
 
-// The TOML subset Oskel's own tools read: `oskelp` for `oskel.toml` and
-// `oskel.lock`, `oskelint` for the `[lint]` table. `std.toml` is the Oskel
-// implementation of the same format; this one stays in C++ because a tool that
-// runs before a program exists cannot call the standard library.
+// The TOML subset `oskelint` reads for the `[lint]` table in `oskel.toml`.
+// `oskelp` is written in Oskel and uses `std.toml`; this parser stays in C++
+// because a tool that runs before a program exists cannot call the standard
+// library.
 namespace toml {
 
 struct TomlValue {

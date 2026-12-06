@@ -1,13 +1,13 @@
 # oskelp, written in Oskel
 
-This is the Oskel implementation of the project and package manager. It is a
-package of its own: `src/oskelp/` holds the modules and `tests/` the suite that
-`oskelp test` runs.
+This is the implementation of the project and package manager. It is a package
+of its own: `src/oskelp/` holds the modules and `tests/` the suite that
+`oskelp test` runs. There is no C++ copy of the tool.
 
-`tools/oskelp.cpp` is the reference implementation and the bootstrapper: the
-project was created with `oskelp new`, and `oskelp.oskl_parity` keeps the two
-binaries interchangeable by replaying the same workflow through each and
-comparing every line, every exit code and every file they write.
+The `oskelp` executable is a small bootstrap launcher: it finds `oskel` and this
+source tree, then runs `oskel --no-jit src/oskelp/main.oskl` with the arguments
+it received. The installed package ships these sources under
+`share/oskelp/src`, beside the `bin/oskelp` launcher.
 
 ## Building it
 
@@ -43,12 +43,16 @@ OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
 | `metadata.oskl` | The `metadata` JSON document. |
 | `files.oskl` | Recursive remove, `mkdir -p`, recursive copy and the `.oskl` file listing. |
 
-## What is not here yet
+## Coverage
 
-Every command is ported, `[workspace]` included. An option a command does not
-declare is rejected with the reference's message and exit 64, and so are a
-valued option with no value, a positional argument the command does not take, a
-second name or filter and a `--` the command does not forward; `-h` prints the
-help and stops. The manifest surface matches too: the warnings, `authors`, the identifier and version
-validation, the default entry and the dependency load errors print the same
-lines and exit codes. `oskelp.oskl_parity` replays each of them.
+Every command is implemented, `[workspace]` included. An option a command does
+not declare is rejected with exit 64, and so are a valued option with no value,
+a positional argument the command does not take, a second name or filter and a
+`--` the command does not forward; `-h` prints the help and stops. The manifest
+surface covers the warnings, `authors`, the identifier and version validation,
+the default entry and the dependency load errors.
+
+`oskelp.oskl_suite` runs this package's suite through the launcher;
+`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+and runs the suite through that image where the AOT backend can run; and
+`oskelp.end_to_end` drives the launcher through the whole user workflow.

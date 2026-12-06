@@ -1,4 +1,4 @@
-// `oskelp metadata`: the workspace as JSON, in the shape the C++ tool prints.
+// `oskelp metadata`: the workspace as JSON, in the documented shape.
 //
 // The layout is fixed and indented by hand, because editors and tools parse it
 // and the two implementations must agree byte for byte.

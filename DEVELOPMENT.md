@@ -121,9 +121,12 @@ under `tools/`, outside the three `src/` globs that build the engine, so it can
 be built and shipped on its own.
 
 A fifth standalone binary is `oskelp`, the project and package manager
-(`docs/oskelp.md`). Like `bindgen` it lives under `tools/` and links no engine
-code; it drives `oskel`/`oskelc` as child processes. It owns the manifest
-(`oskel.toml`), the lockfile, path-dependency resolution and the
+(`docs/oskelp.md`). The implementation is the Oskel program in
+`tools/oskelp/src`; the `oskelp` executable is a small launcher that finds
+`oskel` and runs the VM on that source, so it links no engine code and works on
+every host the engine runs on. The installed package ships the source under
+`share/oskelp/src`. It owns the manifest (`oskel.toml`), the lockfile,
+path-dependency resolution and the
 `new`/`build`/`run`/`check`/`test`/`bench`/`metadata` workflow. The
 compiler-side hooks are `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`: `resolverFor`
 honours them so a package's `src/` is the module root and its materialised

@@ -78,9 +78,9 @@ if errorlevel 1 (
 
 echo Built build\bindgen.exe
 
-rem The project and package manager: another standalone tool that drives
-rem `oskel`/`oskelc` as child processes.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelp.exe tools\oskelp.cpp tools\oskelp_main.cpp
+rem The project and package manager: the implementation is the Oskel program in
+rem tools\oskelp\src. This launcher finds `oskel` and runs the VM on it.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelp.exe tools\oskelp_launcher.cpp
 
 if errorlevel 1 (
     echo.
