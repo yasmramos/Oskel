@@ -960,6 +960,19 @@ a section is a closed item.
 
 ---
 
+## 18. Platform
+
+8. **[P2]** `input()` is bare-metal only in the AOT backend. The language
+   reference promises a line with `nil` at the end of the input, and the VM and
+   WASM honor it, but `oskel build --mode hosted` rejects the name with "a
+   hosted image reads standard input instead" and a freestanding Linux/Windows
+   image has no `entry.read` binding. The hosted and freestanding preludes
+   should bind a line reader over fd 0, the builtin should map EOF to `nil`
+   (the read handle answers -1), and a fixture fed by an input file should pin
+   the VM/AOT parity.
+
+---
+
 ## 19. Tests
 
 12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
