@@ -11,6 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Explicit memory widths in `asm fn`.** A memory operand may now carry
+  `byte`, `word`, `dword` or `qword` before the bracket, so
+  `mov byte [mem], 0x12` states the store size that the immediate alone
+  cannot. The x86-64 backend emits `C6 /0 ib`, `66 C7 /0 iw`, `C7 /0 id`
+  and the sign-extended `C7 /0 id` form; a width on a register form must
+  match the register, and a width on `lea` is rejected. The `.oskc` image
+  carries the width (format version 9; an older image is rejected rather
+  than decoded without the field). `tests/native_build_asm.oskl` pins
+  byte/word/dword/qword immediate stores and an indexed sized store through
+  the source and image paths; three rejection fixtures pin the diagnostics.
+
 - **Indexed memory operands in `asm fn`.** A body may now spell
   `[base+index*scale+disp]` (and `[base+index]`, `[base+index*scale-disp]`)
   in `mov` and `lea`, with scale 1, 2, 4 or 8. The parser keeps the operand

@@ -176,6 +176,12 @@ class CodeGen {
   void movImmToMem(X64Reg base, std::int64_t disp, std::int64_t value);
   void movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
                           std::int64_t value);
+  // Width-selecting memory-immediate forms used by the inline assembler. The
+  // caller has already checked that `value` fits the width (Word uses the 0x66
+  // prefix; Byte uses C6 /0 ib).
+  void movImmToMemSized(X64Reg base, std::int64_t disp, std::int64_t value, OperandSize size);
+  void movImmToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                               std::int64_t value, OperandSize size);
   void movImmByteToMem(X64Reg base, std::int64_t disp, std::uint8_t value);  // mov byte [m], imm8
   void movByteToMem(X64Reg base, std::int64_t disp, X64Reg src);             // mov [m], r8
   // High-byte register forms (ah/ch/dh/bh). The caller passes the ModRM code

@@ -1765,6 +1765,18 @@ AsmInstruction Parser::parseAsmInstruction() {
 
 AsmOperand Parser::parseAsmOperand() {
   AsmOperand operand;
+  if (check(Tok::Ident) && peek(1).is(Tok::LBracket)) {
+    const std::string& word = peek().lexeme;
+    if (word == "byte")
+      operand.width = AsmOperand::Width::Byte;
+    else if (word == "word")
+      operand.width = AsmOperand::Width::Word;
+    else if (word == "dword")
+      operand.width = AsmOperand::Width::Dword;
+    else if (word == "qword")
+      operand.width = AsmOperand::Width::Qword;
+    if (operand.width != AsmOperand::Width::None) advance();
+  }
   if (match(Tok::At)) {
     const Token& name = consume(Tok::Ident, "expected a label name after '@'");
     operand.kind = AsmOperand::Kind::Label;

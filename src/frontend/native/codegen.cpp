@@ -396,6 +396,29 @@ void CodeGen::movImmToMem32(X64Reg base, std::int64_t disp, std::int64_t value) 
   emit32(static_cast<std::int32_t>(value));
 }
 
+void CodeGen::movImmToMemSized(X64Reg base, std::int64_t disp, std::int64_t value,
+                               OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMem(base, disp, value);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movImmToMem32(base, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmDisp(0, b, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else {
+    emit16(static_cast<std::uint16_t>(value));
+  }
+}
+
 // mov r/m8, imm8: opcode C6 /0. `storeToMem` covers 64-bit stores only; the
 // integer-to-text routine writes individual characters, so it needs the
 // byte form. No REX.W, but a REX prefix still selects spl/bpl/sil/dil.
@@ -877,6 +900,28 @@ void CodeGen::movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int6
   emitByte(0xC7);
   modRmSib(0, b, i, scale, disp);
   emit32(static_cast<std::int32_t>(value));
+}
+
+void CodeGen::movImmToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                      std::int64_t value, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMemIndexed(base, index, scale, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(false, 0, true, i, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmSib(0, b, i, scale, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else if (size == OperandSize::Word) {
+    emit16(static_cast<std::uint16_t>(value));
+  } else {
+    emit32(static_cast<std::int32_t>(value));
+  }
 }
 
 void CodeGen::aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size) {

@@ -1,0 +1,6 @@
+// `lea` takes its width from the destination register, not the memory operand.
+asm fn bad_width_lea(a: ptr): int64 {
+    lea rax, qword [rax];
+}
+
+print("unreachable");
