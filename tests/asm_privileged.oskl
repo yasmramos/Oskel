@@ -36,6 +36,22 @@ asm fn subregisters(a: int64): void {
     cmp eax, edi;
 }
 
+// Indexed addressing across every width and an extended base/index pair. The
+// function is never called, so the encodings are built but not executed.
+asm fn indexedAddressing(a: ptr, i: int64): void {
+    mov rax, [rdi+rsi*8];
+    mov eax, [rdi+rsi*4+8];
+    mov ax, [rdi+rsi*2-8];
+    mov al, [rdi+rsi];
+    mov [rdi+rsi*8], rax;
+    mov [rdi+rsi*4+8], eax;
+    mov [rdi+rsi*2-8], ax;
+    mov [rdi+rsi], al;
+    mov [rdi+rsi*8+16], 42;
+    lea rax, [rbp+rsi*8];
+    lea eax, [r12+r13*4+16];
+}
+
 // The 16-bit and 8-bit forms are likewise built on every host, never called.
 asm fn wordByteSubregisters(a: int64, b: int64): void {
     mov ax, di;

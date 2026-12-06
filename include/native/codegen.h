@@ -162,8 +162,19 @@ class CodeGen {
   void movImmSized(X64Reg dst, std::int64_t value, OperandSize size);
   void movToMemSized(X64Reg base, std::int64_t disp, X64Reg src, OperandSize size);
   void movFromMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size);
+  // Indexed forms (`[base + index*scale + disp]`, scale 1/2/4/8). The SIB byte
+  // carries the index; `index` must not be rsp/r12 (encoding 100 means "no
+  // index"), which the inline assembler rejects before calling here.
+  void movToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp, X64Reg src,
+                            OperandSize size);
+  void movFromMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                              OperandSize size);
+  void leaMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                          OperandSize size);
   void leaMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSize size);
   void movImmToMem(X64Reg base, std::int64_t disp, std::int64_t value);
+  void movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                          std::int64_t value);
   void movImmByteToMem(X64Reg base, std::int64_t disp, std::uint8_t value);  // mov byte [m], imm8
   void movByteToMem(X64Reg base, std::int64_t disp, X64Reg src);             // mov [m], r8
   void leaRip(X64Reg dst, std::int32_t ripDelta);  // lea dst, [rip + delta]
@@ -474,6 +485,10 @@ class CodeGen {
   // ModRM (+ SIB + disp8/disp32) for [base+disp] memory operands. Never
   // emits the RIP form; `leaRip()` handles that addressing explicitly.
   void modRmDisp(std::uint8_t regField, std::uint8_t rm, std::int64_t disp);
+  // ModRM + SIB + disp8/disp32 for [base + index*scale + disp]. The caller
+  // contributes REX.B and REX.X from the full register numbers.
+  void modRmSib(std::uint8_t regField, std::uint8_t base, std::uint8_t index, int scale,
+                std::int64_t disp);
   // Shared body of `movToMem`/`movsdFromXmm`: store `src` (a GPR or, when
   // `isSse` is set, an xmm register encoded as kXmmBase + N) to [base+disp].
   void storeToMem(X64Reg base, std::int64_t disp, std::uint8_t src, bool isSse);

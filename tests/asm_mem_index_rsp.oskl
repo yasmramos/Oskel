@@ -1,0 +1,7 @@
+// The SIB index field uses encoding 100 for "no index", so rsp/r12 cannot be
+// an index register.
+asm fn bad_index(a: ptr, i: int64): int64 {
+    mov rax, [rdi+rsp*8];
+}
+
+print("unreachable");

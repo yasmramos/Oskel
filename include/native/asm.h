@@ -8,20 +8,21 @@
 //
 // `asm fn` is a native binding whose body is a list of target-neutral
 // instructions parsed by the front end (a mnemonic, registers, immediates and
-// `[base+disp]` memory operands). This module is the only place that maps those
-// spellings to machine code: it emits the function's prologue and epilogue and
-// translates each instruction through the same `CodeGen` primitives the rest of
-// the AOT backend uses, so the assembly shares the emitter's encoding rules and
-// label fixups.
+// `[base+disp]` or `[base+index*scale+disp]` memory operands). This module is
+// the only place that maps those spellings to machine code: it emits the
+// function's prologue and epilogue and translates each instruction through the
+// same `CodeGen` primitives the rest of the AOT backend uses, so the assembly
+// shares the emitter's encoding rules and label fixups.
 //
-// The first slices are deliberately straight-line and GPR-only: no labels,
-// branches, high-byte registers or SSE. A form outside that surface is a
-// `LoweringError` with the instruction's source position, never a silently
-// mis-encoded instruction. The 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`)
-// and low-byte (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil`) sub-registers are
-// supported; a 32-bit write zero-extends into the 64-bit register, a 16/8-bit
-// write leaves the upper bits alone. The high-byte forms cannot coexist with
-// a REX prefix, so `ah`/`ch`/`dh`/`bh` are rejected by name.
+// The supported surface is straight-line and GPR-only: no high-byte registers
+// or SSE. A form outside that surface is a `LoweringError` with the
+// instruction's source position, never a silently mis-encoded instruction. The
+// 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte (`al`..`r15b`,
+// `spl`/`bpl`/`sil`/`dil`) sub-registers are supported; a 32-bit write
+// zero-extends into the 64-bit register, a 16/8-bit write leaves the upper bits
+// alone. A memory operand is `[base+disp]` or `[base+index*scale+disp]`, with
+// scale 1/2/4/8; rsp/r12 cannot be the index. The high-byte forms cannot
+// coexist with a REX prefix, so `ah`/`ch`/`dh`/`bh` are rejected by name.
 
 namespace native_asm {
 

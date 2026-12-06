@@ -251,6 +251,8 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
         appendString(out, operand.name);
         appendU64(out, static_cast<std::uint64_t>(operand.imm));
         appendString(out, operand.base);
+        appendString(out, operand.index);
+        appendU32(out, static_cast<std::uint32_t>(operand.scale));
         appendU64(out, static_cast<std::uint64_t>(operand.disp));
       }
       appendI32(out, instruction.line);
@@ -661,6 +663,11 @@ Bytecode readChunk(Reader& reader, int depth) {
         operand.name = reader.str("asm operand name");
         operand.imm = static_cast<std::int64_t>(reader.u64("asm immediate"));
         operand.base = reader.str("asm memory base");
+        operand.index = reader.str("asm memory index");
+        // The scale is target-neutral here; the x86-64 assembler is the one
+        // place that rejects a value it cannot encode, with the instruction's
+        // source position.
+        operand.scale = static_cast<int>(reader.u32("asm memory scale"));
         operand.disp = static_cast<std::int64_t>(reader.u64("asm displacement"));
         instruction.operands.push_back(std::move(operand));
       }

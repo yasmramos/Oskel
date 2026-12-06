@@ -1845,13 +1845,15 @@ corpus are clean.
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
 - The supported surface is GPR-only: `mov` (register, immediate,
-  `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
-  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
-  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+  `[base+disp]` or `[base+index*scale+disp]`), `add`/`sub`/`and`/`or`/`xor`/
+  `cmp` (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
+  `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
   `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
   `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family with the Intel
-  aliases. A 32-bit sub-register, an indexed memory operand or an SSE register
-  is a clear build error (exit 65) with the instruction's line and column.
+  aliases. A memory operand's index is a 64-bit register and its scale is
+  1/2/4/8; `rsp`/`r12` cannot be an index. A 32-bit index, an unsupported
+  scale, a 32-bit sub-register or an SSE register is a clear build error
+  (exit 65) with the instruction's line and column.
 - Labels and branches (PHASE 16.1) are part of that surface: `@name:` defines
   a target, `jmp`/`jcc` take one as their only operand, and every label is
   bound to a `CodeGen::Label` before the first instruction is emitted, so a
@@ -1886,11 +1888,12 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 7: version 7 added the asm label definitions and the
-  label operand kind, version 6 the channel/thread runtime tables, version 5
-  the resolved callback parameter shapes, version 4 the proto
-  parameter/return types, version 3 the bodies and version 2 `sourcePath`. `oskelc -c` writes them
-  and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
+- `.oskc` is version 8: version 8 added the asm scaled index register and
+  scale, version 7 the asm label definitions and the label operand kind,
+  version 6 the channel/thread runtime tables, version 5 the resolved callback
+  parameter shapes, version 4 the proto parameter/return types, version 3 the
+  bodies and version 2 `sourcePath`. `oskelc -c` writes them and
+  `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
 - Tests: `tests/asm_case.cmake` builds and runs `native_build_asm.oskl` against
@@ -1898,10 +1901,10 @@ corpus are clean.
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
   `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
-  `asm_frame*`, `asm_high_byte`, `asm_mem_base32` and the three
-  `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay in it
-  because they only declare asm functions. `native_build_asm_branches` is the
-  only body that runs on Windows (the macOS runners are arm64 and cannot
+  `asm_frame*`, `asm_high_byte`, `asm_mem_base32`, `asm_mem_index*` and the
+  three `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay
+  in it because they only declare asm functions. `native_build_asm_branches` is
+  the only body that runs on Windows (the macOS runners are arm64 and cannot
   execute an x86-64 image), and it runs through `asm_case.cmake` and through
   `asm_oskc_roundtrip.cmake` so a label survives the image.
   `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
@@ -2007,8 +2010,10 @@ corpus are clean.
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
   builds the same 32/16/8-bit forms on every host without calling them.
-  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
-  `tests/asm_frame32.oskl` pin the rejection paths.
+  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
+  `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
+  `tests/asm_mem_index_scale.oskl` and `tests/asm_frame32.oskl` pin the
+  rejection paths.
 
 ### The async drain runs by deadline, not by queue position
 

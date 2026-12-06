@@ -3360,6 +3360,30 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=a memory operand's base must be a 64-bit register"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    add_test(NAME oskel.build_asm_mem_index32
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_index32"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_index32.oskl"
+        "-DEXPECTED_MESSAGE=a memory operand's index must be a 64-bit register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_mem_index_rsp
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_index_rsp"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_index_rsp.oskl"
+        "-DEXPECTED_MESSAGE=rsp/r12 cannot be an index register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_mem_index_scale
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_mem_index_scale"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_mem_index_scale.oskl"
+        "-DEXPECTED_MESSAGE=index scale must be 1, 2, 4 or 8"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     # Labels and branches (PHASE 16.1). The fixture uses no syscall, so it runs
     # wherever a freestanding x86-64 image can run: Linux and Windows. The macOS
     # runners are arm64 and cannot execute it, and the three rejection fixtures
@@ -4353,6 +4377,8 @@ endif()
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
        OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "asm_mem_index32" OR name STREQUAL "asm_mem_index_rsp"
+       OR name STREQUAL "asm_mem_index_scale"
        OR name STREQUAL "native_build_asm_branches"
        OR name STREQUAL "asm_label_unknown" OR name STREQUAL "asm_label_duplicate"
        OR name STREQUAL "asm_label_as_data")

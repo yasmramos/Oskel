@@ -510,9 +510,10 @@ struct ClassInfo {
 
 // One operand of an `asm fn` instruction (PHASE 13). The parser keeps the
 // surface syntax target-neutral: a register or label is a name, an immediate is
-// an integer and a memory operand is a base register plus a displacement. The
-// x86-64 assembler resolves the names and rejects a form it does not support;
-// the VM and the WebAssembly backend never look at the body.
+// an integer and a memory operand is a base register, an optional scaled index
+// and a displacement. The x86-64 assembler resolves the names and rejects a
+// form it does not support; the VM and the WebAssembly backend never look at
+// the body.
 struct AsmOperand {
   enum class Kind { Register, Immediate, Memory, Label };
 
@@ -520,6 +521,8 @@ struct AsmOperand {
   std::string name;       // Register: the register spelling; Label: the target
   std::int64_t imm = 0;   // Immediate: the value
   std::string base;       // Memory: the base register
+  std::string index;      // Memory: the optional index register
+  int scale = 1;          // Memory: index scale, 1/2/4/8
   std::int64_t disp = 0;  // Memory: the displacement
 };
 
