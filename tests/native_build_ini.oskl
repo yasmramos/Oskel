@@ -1,0 +1,72 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.ini` on a compiled target.
+//
+// The module is plain Oskel over the portable primitive surface (maps, arrays,
+// strings, `len`, `type`, `str`, `panic`), so every line below must agree with
+// the development VM byte for byte.
+import std.ini;
+import std.ini.*;
+import std.ini as ini;
+import { parse, render } from std.ini;
+
+let text = "; a desktop config\n"
+  + "title = My App\n"
+  + "path = C:\\apps\\thing\n"
+  + "\n"
+  + "[database]\n"
+  + "host = localhost\n"
+  + "port = 5432\n"
+  + "ratio = 0.75\n"
+  + "enabled = yes\n"
+  + "name = \"say \"\"hi\"\"\"\n";
+
+let doc = parse(text);
+
+// --- reading ----------------------------------------------------------------
+
+print("title =", std.ini.get(doc, "", "title"));
+print("path =", ini.get(doc, "", "path"));
+print("host =", get(doc, "database", "host"));
+print("missing =", type(get(doc, "database", "nope")),
+      getOr(doc, "database", "nope", "fallback"));
+print("quote =", get(doc, "database", "name"));
+print("typed =", getInt(doc, "database", "port"), getDouble(doc, "database", "ratio"),
+      getBool(doc, "database", "enabled"));
+print("fallbacks =", getIntOr(doc, "database", "host", -1),
+      getDoubleOr(doc, "database", "port", 0.5), getBoolOr(doc, "database", "host", false));
+print("bool-spellings =", getBool(parse("a = OFF\n"), "", "a"),
+      getBool(parse("a = On\n"), "", "a"), getBool(parse("a = 1\n"), "", "a"));
+print("signs =", getInt(parse("a = +42\nb = -7\n"), "", "a"),
+      getInt(parse("a = +42\nb = -7\n"), "", "b"));
+
+// --- rendering --------------------------------------------------------------
+
+print("--- render ---");
+print(render(doc));
+print("--- scalars ---");
+print(render({s: {n: 7, flag: true, ratio: 0.5}}));
+print("round-trip =", parse(render(doc)) == doc);
+print("stable =", render(parse(render(doc))) == render(doc));
+
+// --- text-preserving edits --------------------------------------------------
+
+let edited = setValue(text, "database", "port", 5433);
+print("edited-port =", getInt(parse(edited), "database", "port"));
+print("edited-comment =", edited.startsWith("; a desktop config"));
+let appended = setValue(text, "ui", "theme", "dark");
+print("appended =", get(parse(appended), "ui", "theme"));
+let globalInserted = setValue(text, "", "log", "/tmp/app.log");
+print("global-inserted =", get(parse(globalInserted), "", "log"));
+let removed = removeKey(text, "database", "ratio");
+print("removed =", removed.ok, type(get(parse(removed.text), "database", "ratio")),
+      removed.error);
+let missing = removeKey(text, "database", "nope");
+print("missing-key =", missing.ok, missing.error);
+
+// --- errors -----------------------------------------------------------------
+
+print("no-equals =", tryParse("k\n").ok, tryParse("k\n").error);
+print("duplicate =", tryParse("k = 1\nk = 2\n").error);
+print("unterminated =", tryParse("k = \"abc\n").ok, tryParse("k = \"abc\n").error);
+print("empty-section =", tryParse("[]\n").ok, tryParse("[]\n").error);
+print("unclosed-section =", tryParse("[a\n").ok, tryParse("[a\n").error);
