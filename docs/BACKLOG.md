@@ -136,12 +136,15 @@ a section is a closed item.
 
 ## 5. JIT (`src/runtime/jit/jit.cpp`)
 
-1. **[P1]** The JIT compiles only `nil`/`bool`/`int`: no floats, strings,
-   containers, `CALL`, `GETGLOBAL`/`SETGLOBAL`. It accelerates very little.
+1. **[P1]** The JIT compiles only `nil`/`bool`/`int`/`float`/`double`: no
+   strings, containers, `CALL`, `GETGLOBAL`/`SETGLOBAL`. It accelerates very
+   little. Float `DIV` only accepts a non-zero constant divisor (the leaf body
+   has no error path); a variable divisor stays interpreted.
 
 7. **[P2]** `emitProto` does not handle `MOD`/`POW` (`i % 2` in a loop is
-   common), `CALL`, `GETGLOBAL`/`SETGLOBAL` or `NEWTABLE`/`GETTABLE`/`SETTABLE`;
-   any function using a builtin or a collection is not compiled.
+   common), a float `DIV` with a variable divisor, `CALL`,
+   `GETGLOBAL`/`SETGLOBAL` or `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function
+   using a builtin or a collection is not compiled.
 
 8. **[P2] [done]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
    1)` and `subRegImm32` takes a signed 32-bit immediate. `analyze` now rejects a

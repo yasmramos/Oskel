@@ -19,14 +19,14 @@
 // the AOT backend must stay able to reject this header (the compiler boundary
 // check forbids it there).
 //
-// Slice 1 compiles a *leaf* proto -- no `CALL`, no `CLOSURE`, no collections,
-// no globals -- whose body a dataflow analysis proves only ever manipulates
-// `nil`, `bool` and `int`. Those values carry no reference count, so the
-// generated code touches neither the heap nor the cycle collector: it is a
-// pure integer function that makes no call back into the runtime. A proto
-// outside the subset is simply not compiled and keeps running on the
-// interpreter, so the JIT can never change a program's result; it only changes
-// how fast the subset runs.
+// The compiled subset is a *leaf* proto -- no `CALL`, no `CLOSURE`, no
+// collections, no globals -- whose body a dataflow analysis proves only ever
+// manipulates `nil`, `bool`, `int`, `float` and `double`. Those values carry no
+// reference count, so the generated code touches neither the heap nor the
+// cycle collector: it is a pure scalar function that makes no call back into
+// the runtime. A proto outside the subset is simply not compiled and keeps
+// running on the interpreter, so the JIT can never change a program's result;
+// it only changes how fast the subset runs.
 //
 // The bytecode contract is untouched: no new opcode, no superinstruction, no
 // inline cache and no runtime specialization (DEVELOPMENT.md §3.3/§6). The lowering
@@ -69,18 +69,21 @@ class JitFunction {
  public:
   using Entry = void (*)(const Value* args, std::int64_t argc, Value* out);
 
-  JitFunction(JitCode code, int numParams) : code_(std::move(code)), numParams_(numParams) {}
+  JitFunction(JitCode code, int numParams, std::vector<VType> paramTags)
+      : code_(std::move(code)), numParams_(numParams), paramTags_(std::move(paramTags)) {}
 
   int numParams() const { return numParams_; }
 
-  // Runs the native code. `args` must hold exactly `numParams` integers. The
-  // count is checked here and a mismatch throws `std::logic_error`; that every
-  // argument is an integer stays the caller's contract (`VM::jitFor` checks it).
+  // Runs the native code. `args` must hold exactly `numParams` values and each
+  // value must have the tag the proto was compiled for. Both are checked here;
+  // a mismatch throws `std::logic_error` (`VM::jitFor` checks the same contract
+  // before calling).
   Value call(const std::vector<Value>& args) const;
 
  private:
   JitCode code_;
   int numParams_ = 0;
+  std::vector<VType> paramTags_;
 };
 
 // True when this host has a JIT backend at all: x86-64 Linux and x86-64 macOS,
@@ -99,6 +102,11 @@ std::string jitUnsupportedReason();
 // goes through `Jit::get`, which caches the result.
 std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto);
 
+// True when `args` have exactly the tags the compiled proto expects. The VM
+// uses this before entering a JIT function; an unannotated parameter accepts
+// only `int`, preserving the pre-float contract.
+bool jitAcceptsArguments(const Bytecode& proto, const std::vector<Value>& args);
+
 // Per-VM cache of compiled protos. The cache holds a strong reference to each
 // proto it compiled, so a proto address can never be reused by a different
 // proto while its entry is cached. Single-threaded, like the VM.
@@ -114,8 +122,16 @@ class Jit {
   Jit() = default;
 
   // Returns the compiled function for `proto`, compiling it on first call.
-  // Returns nullptr when the proto is outside the subset.
+  // Returns nullptr when the proto is outside the subset. This is the direct
+  // API: tools and tests that already decided to compile use it.
   JitFunction* get(const std::shared_ptr<const Bytecode>& proto);
+
+  // Tiered entry used by the VM: the first `kHotThreshold - 1` eligible calls
+  // return nullptr and stay interpreted, then the proto is compiled and every
+  // later call runs natively. A proto outside the subset is analyzed once and
+  // then reported as a miss without recompiling. Returns nullptr for a cold or
+  // rejected proto.
+  JitFunction* getHot(const std::shared_ptr<const Bytecode>& proto);
 
   // Drops every compiled function.
   void clear() {
@@ -127,6 +143,12 @@ class Jit {
   // is far more than a session compiles in practice; it exists to bound a
   // session that never ends, not to bound a hot path.
   static constexpr std::size_t kMaxEntries = 256;
+
+  // Eligible calls a proto receives before the VM compiles it. Four keeps a
+  // one-off call out of the JIT while still compiling a loop body almost
+  // immediately; the first calls run on the interpreter, so tiering cannot
+  // change a result.
+  static constexpr std::uint32_t kHotThreshold = 4;
 
   std::size_t size() const { return functions_.size(); }
 
@@ -144,6 +166,8 @@ class Jit {
   struct Entry {
     std::shared_ptr<const Bytecode> proto;  // keeps the address stable
     std::unique_ptr<JitFunction> function;
+    std::uint32_t calls = 0;
+    bool attempted = false;  // compiled, or known outside the subset
   };
   std::unordered_map<const Bytecode*, Entry> functions_;
   std::deque<const Bytecode*> order_;  // insertion order, oldest first
