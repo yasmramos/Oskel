@@ -3190,7 +3190,7 @@ platform's entropy source and a native binary from the standard's default seed
 (5489), because an image has no entropy source and a fixture must be
 reproducible. A program that needs a fixed stream calls `seed(n)` first.
 
-The `std.rand` module (§12.34) builds the higher-level operations on top of this
+The `std.rand` module (§12.35) builds the higher-level operations on top of this
 stream: `uniform`, `chance`, `pick`, `shuffle`, `sample` and the `normal` and
 `exponential` distributions all draw from `random()`, so a `seed(n)` call makes
 them reproducible too.
@@ -5089,7 +5089,7 @@ Process exit codes:
 
 `oskel -c file.oskl` compiles the script without running it: the lexer, the parser, the compiler and import resolution all run, so syntax errors, type errors and a missing module are reported, but the VM never starts and no output is produced. Use it to validate a file in CI.
 
-### 12.32 TOML
+### 12.33 TOML
 
 `import std.toml;` reads and writes TOML, the format `oskel.toml` and
 `oskel.lock` use. A document is the language's own model: a table is a `map`, a
@@ -5134,7 +5134,7 @@ becomes a table array.
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
-### 12.33 Statistics
+### 12.34 Statistics
 
 `import std.stats;` is descriptive statistics over arrays of numbers. It adds
 no runtime type, opcode or builtin: every entry point is plain Oskel over
@@ -5192,7 +5192,7 @@ reordered. `quartiles` is the one that sorts once and answers three positions,
 so a caller that needs more than one cut point should prefer it over three
 `quantile` calls.
 
-### 12.34 Randomness and sampling
+### 12.35 Randomness and sampling
 
 `import std.rand;` is the higher-level randomness layer over the `random()` and
 `seed()` builtins of §12.4. Everything here draws from the same generator, so a
@@ -5886,7 +5886,7 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15), `std.stats` (§12.33) and `std.test` (§12.29). `std.ffi`
+`std.fs` (§12.15), `std.stats` (§12.34) and `std.test` (§12.29). `std.ffi`
 (§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules
