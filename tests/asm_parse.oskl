@@ -23,4 +23,9 @@ asm fn add8(a: int64, b: int64): int64 {
     add al, sil;
 }
 
+asm fn indexed(a: ptr, i: int64): int64 {
+    mov rax, [rdi+rsi*8+16];
+    lea rax, [rdi+rsi*2-8];
+}
+
 print("ok");

@@ -717,8 +717,9 @@ a section is a closed item.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line and GPR-only: `mov` (register,
-    immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
-    sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
+    immediate, `[base+disp]` or `[base+index*scale+disp]`),
+    `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or sign-extended imm32),
+    `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
     `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
     `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
     `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family (PHASE
@@ -736,8 +737,9 @@ a section is a closed item.
       through the compiler's prologue and epilogue, so `ret`/`leave` is still
       rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
       loop no longer needs them.
-    - Indexed memory operands (`[rax+rbx*8+16]`), RIP-relative operands and a
-      symbol operand (`call printf`); only `[base+disp]` is parsed.
+    - RIP-relative operands and a symbol operand (`call printf`). Indexed
+      memory operands (`[rax+rbx*8+16]`) now work in `mov` and `lea`; the
+      scale is 1/2/4/8 and `rsp`/`r12` cannot be an index.
     - A floating-point or struct parameter/return, a callback parameter and a
       C variadic. The compiler rejects them because the body's ABI is the
       scalar GPR path; supporting them needs an XMM/stack-argument prologue.
@@ -746,15 +748,18 @@ a section is a closed item.
       interpreter for the same instruction list; that interpreter, with a
       virtual port space for `in`/`out`, is PHASE 16.5, and until it lands the
       "one file, three modes" story holds for two.
-    - The `.oskc` format is version 7 (version 7 added the asm label
-      definitions and the label operand kind); an older image is rejected
-      rather than decoded with a missing section. There is no compatibility
-      reader for older images (the format is still pre-1.0).
+    - The `.oskc` format is version 8 (version 7 added the asm label
+      definitions and the label operand kind; version 8 added the scaled index
+      register and scale); an older image is rejected rather than decoded with
+      a missing section. There is no compatibility reader for older images
+      (the format is still pre-1.0).
     Each unsupported shape fails with the instruction's source position and
     exit 65, never a mis-encoded binary. `tests/native_build_asm.oskl`,
     `tests/native_build_asm_branches.oskl`,
     `tests/asm_privileged.oskl`, `tests/asm_bad_mnemonic.oskl`,
     `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
+    `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
+    `tests/asm_mem_index_scale.oskl`,
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
     `tests/asm_label_as_data.oskl`, `tests/asm_vm_trap.cmake`,
     `tests/asm_wasm_reject.cmake` and `tests/check/asm_*.oskl` pin the slice.

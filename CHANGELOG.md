@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **Indexed memory operands in `asm fn`.** A body may now spell
+  `[base+index*scale+disp]` (and `[base+index]`, `[base+index*scale-disp]`)
+  in `mov` and `lea`, with scale 1, 2, 4 or 8. The parser keeps the operand
+  target-neutral, the x86-64 backend emits the SIB byte, and the `.oskc` image
+  carries the index and scale (format version 8; an older image is rejected
+  rather than decoded without the fields). `rsp`/`r12` are rejected as
+  indexes because the SIB field uses that encoding for "no index"; a 32-bit
+  index and any other scale are rejected with the instruction's position.
+  `tests/native_build_asm.oskl` pins 8-, 32- and 64-bit loads and stores plus
+  `lea` through the source and image paths; the three new rejection fixtures
+  pin the diagnostics.
+
 - **`std.stats`.** Descriptive statistics over arrays of numbers, in pure Oskel
   over the portable primitive surface (so the VM, `oskel build` and WebAssembly
   produce identical numbers). Centre: `mean`, `median`, `mode`/`modes` (the

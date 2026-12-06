@@ -1775,11 +1775,36 @@ AsmOperand Parser::parseAsmOperand() {
     operand.kind = AsmOperand::Kind::Memory;
     const Token& base = consume(Tok::Ident, "expected a base register in a memory operand");
     operand.base = base.lexeme;
-    if (match(Tok::Plus) || match(Tok::Minus)) {
-      const bool negative = previous().type == Tok::Minus;
+    auto parseDisplacement = [&](bool negative) {
       const Token& value = consume(Tok::Int, "expected a displacement after the sign");
       if (value.intNeedsNegation) error(value, "integer literal is out of range");
       operand.disp = negative ? -value.intValue : value.intValue;
+    };
+    bool hasIndex = false;
+    if (match(Tok::Plus)) {
+      if (check(Tok::Ident)) {
+        operand.index = advance().lexeme;
+        hasIndex = true;
+        if (match(Tok::Star)) {
+          const Token& value = consume(Tok::Int, "expected an index scale after '*'");
+          if (value.intNeedsNegation || value.intValue < 0 ||
+              value.intValue > std::numeric_limits<int>::max()) {
+            error(value, "index scale is out of range");
+          }
+          operand.scale = static_cast<int>(value.intValue);
+        }
+      } else {
+        parseDisplacement(false);
+      }
+    } else if (match(Tok::Minus)) {
+      parseDisplacement(true);
+    }
+    if (hasIndex) {
+      if (match(Tok::Plus)) {
+        parseDisplacement(false);
+      } else if (match(Tok::Minus)) {
+        parseDisplacement(true);
+      }
     }
     consume(Tok::RBracket, "expected ']' to close a memory operand");
     return operand;

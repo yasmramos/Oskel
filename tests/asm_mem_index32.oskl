@@ -1,0 +1,6 @@
+// 64-bit mode has no 32-bit index register in an addressing form.
+asm fn bad_index(a: ptr, i: int64): int64 {
+    mov rax, [rdi+esi*8];
+}
+
+print("unreachable");

@@ -72,8 +72,9 @@
 //                 count * <asmInstruction>
 //   asmInstruction mnemonic string, operands u32 count then count * <asmOperand>,
 //                 line i32, col i32
-//   asmOperand    kind u8 (0 register, 1 immediate, 2 memory), name string,
-//                 imm i64, base string, disp i64
+//   asmOperand    kind u8 (0 register, 1 immediate, 2 memory, 3 label),
+//                 name string, imm i64, base string, index string, scale u32,
+//                 disp i64
 //   typespec      scalarType string, isStruct u8, fields <ffiField list>,
 //                 isCallback u8, callbackParams <string list>,
 //                 callbackReturn string, callbackReturnsStruct u8,
@@ -94,9 +95,11 @@
 // shape of an FFI struct field (PHASE 7f.18), written recursively after each
 // field's scalar name. Version 7 adds the `asm fn` label definitions and the
 // label operand kind (PHASE 16.1), so a branch target survives the round trip.
+// Version 8 adds the `asm fn` scaled index register and its scale to a memory
+// operand, so `[base+index*scale+disp]` survives the round trip.
 // A reader rejects any other version, so an older image does not silently
 // decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 7;
+constexpr std::uint32_t kOskcVersion = 8;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

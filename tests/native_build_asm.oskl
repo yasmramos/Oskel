@@ -233,6 +233,43 @@ asm fn loadFirst(p: ptr): int64 {
     mov rax, [rdi];
 }
 
+asm fn indexedLoad(base: ptr, index: int64): int64 {
+    mov rax, [rdi+rsi*8+8];
+}
+
+asm fn indexedLoad2(base: ptr, index: int64): int64 {
+    mov rax, [rdi+rsi*2+4];
+}
+
+asm fn indexedLoad32(base: ptr, index: int64): int64 {
+    mov eax, [rdi+rsi*8];
+}
+
+asm fn indexedLoad8(base: ptr, index: int64): int64 {
+    mov al, [rdi+rsi*8];
+    and eax, 255;
+}
+
+asm fn indexedStore(base: ptr, index: int64): void {
+    mov [rdi+rsi*8+8], 42;
+}
+
+asm fn indexedStore2(base: ptr, index: int64): void {
+    mov [rdi+rsi*2+4], 77;
+}
+
+asm fn indexedStore32(base: ptr, index: int64, value: int64): void {
+    mov [rdi+rsi*8], edx;
+}
+
+asm fn indexedStore8(base: ptr, index: int64, value: int64): void {
+    mov [rdi+rsi*8], dl;
+}
+
+asm fn indexedLea(base: ptr, index: int64): ptr {
+    lea rax, [rdi+rsi*8+8];
+}
+
 asm fn getpid(): int64 {
     mov rax, 39;
     syscall;
@@ -290,6 +327,16 @@ var scratch = buffer(8);
 storeByte(scratch, 0, 65);
 storeByte(scratch, 1, 66);
 print(loadFirst(scratch));
+var indexedScratch = buffer(64);
+indexedStore(indexedScratch, 2);
+print(indexedLoad(indexedScratch, 2));
+print(loadFirst(indexedLea(indexedScratch, 2)));
+indexedStore2(indexedScratch, 1);
+print(indexedLoad2(indexedScratch, 1));
+indexedStore32(indexedScratch, 1, 305419896);
+print(indexedLoad32(indexedScratch, 1));
+indexedStore8(indexedScratch, 4, 65);
+print(indexedLoad8(indexedScratch, 4));
 print(type(identity(scratch)));
 print(getpid() > 0);
 print(cpuidMax() > 0);

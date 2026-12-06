@@ -224,6 +224,49 @@ void CodeGen::modRmDisp(std::uint8_t regField, std::uint8_t rm, std::int64_t dis
   }
 }
 
+void CodeGen::modRmSib(std::uint8_t regField, std::uint8_t base, std::uint8_t index, int scale,
+                       std::int64_t disp) {
+  if ((index & 7) == 4) {
+    throw std::logic_error("codegen: rsp/r12 cannot be a SIB index register");
+  }
+  std::uint8_t scaleBits = 0;
+  switch (scale) {
+    case 1:
+      scaleBits = 0;
+      break;
+    case 2:
+      scaleBits = 1;
+      break;
+    case 4:
+      scaleBits = 2;
+      break;
+    case 8:
+      scaleBits = 3;
+      break;
+    default:
+      throw std::logic_error("codegen: invalid SIB scale");
+  }
+
+  const std::uint8_t lowBase = static_cast<std::uint8_t>(base & 7);
+  const bool baseNeedsDisp = lowBase == 5;  // rbp/r13: mod=00 means no base
+  std::uint8_t mod;
+  if (disp == 0 && !baseNeedsDisp) {
+    mod = 0x00;
+  } else if (disp >= -128 && disp <= 127) {
+    mod = 0x01;
+  } else {
+    mod = 0x02;
+  }
+
+  emitByte(static_cast<std::uint8_t>((mod << 6) | ((regField & 7) << 3) | 0x04));
+  emitByte(static_cast<std::uint8_t>((scaleBits << 6) | ((index & 7) << 3) | lowBase));
+  if (mod == 0x01) {
+    emitByte(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
+  } else if (mod == 0x02) {
+    emit32(static_cast<std::int32_t>(disp));
+  }
+}
+
 void CodeGen::movImm(X64Reg dst, std::int64_t value) {
   std::uint8_t d = enc(dst);
   if (value >= -2147483648LL && value <= 2147483647LL) {
@@ -723,6 +766,54 @@ void CodeGen::leaMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSiz
   rex(false, d, false, 0, b);
   emitByte(0x8D);
   modRmDisp(d, b, disp);
+}
+
+void CodeGen::movToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                   X64Reg src, OperandSize size) {
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  std::uint8_t s = enc(src);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, s, true, i, b, byteForm);
+  emitByte(byteForm ? 0x88 : 0x89);
+  modRmSib(s, b, i, scale, disp);
+}
+
+void CodeGen::movFromMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale,
+                                     std::int64_t disp, OperandSize size) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, d, true, i, b, byteForm);
+  emitByte(byteForm ? 0x8A : 0x8B);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::leaMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale,
+                                 std::int64_t disp, OperandSize size) {
+  if (size == OperandSize::Byte) {
+    throw std::logic_error("codegen: lea has no byte form");
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, d, true, i, b);
+  emitByte(0x8D);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                 std::int64_t value) {
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  rex(true, 0, true, i, b);
+  emitByte(0xC7);
+  modRmSib(0, b, i, scale, disp);
+  emit32(static_cast<std::int32_t>(value));
 }
 
 void CodeGen::aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size) {

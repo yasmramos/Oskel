@@ -173,8 +173,15 @@ void rejectFrameWrite(const AsmFunction& fn, const AsmInstruction& instruction, 
   }
 }
 
-void memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction, std::size_t index,
-                   X64Reg& base, std::int64_t& disp) {
+struct AsmMemory {
+  X64Reg base;
+  std::optional<X64Reg> index;
+  int scale = 1;
+  std::int64_t disp = 0;
+};
+
+AsmMemory memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction,
+                        std::size_t index) {
   const AsmOperand& operand = instruction.operands[index];
   if (operand.kind != AsmOperand::Kind::Memory) {
     reject(fn, instruction, "operand " + std::to_string(index + 1) + " must be a memory operand");
@@ -185,15 +192,37 @@ void memoryOperand(const AsmFunction& fn, const AsmInstruction& instruction, std
            "a memory operand's base must be a 64-bit register; narrower addressing is not "
            "encodable in 64-bit mode");
   }
-  base = baseReg.reg;
-  disp = operand.disp;
-  // x86-64 has only a sign-extended disp32 in a `[base+disp]` operand; a wider
-  // value would be silently truncated by the encoder.
-  if (disp < std::numeric_limits<std::int32_t>::min() ||
-      disp > std::numeric_limits<std::int32_t>::max()) {
-    reject(fn, instruction,
-           "displacement " + std::to_string(disp) + " does not fit in a signed 32-bit field");
+  AsmMemory memory;
+  memory.base = baseReg.reg;
+  memory.disp = operand.disp;
+  if (!operand.index.empty()) {
+    const AsmRegister indexReg = parseRegister(fn, instruction, operand.index);
+    if (indexReg.width != RegWidth::Qword) {
+      reject(fn, instruction,
+             "a memory operand's index must be a 64-bit register; narrower addressing is not "
+             "encodable in 64-bit mode");
+    }
+    if (indexReg.reg == X64Reg::Rsp || indexReg.reg == X64Reg::R12) {
+      reject(fn, instruction,
+             "rsp/r12 cannot be an index register; the SIB index field uses that encoding for "
+             "'no index'");
+    }
+    if (operand.scale != 1 && operand.scale != 2 && operand.scale != 4 && operand.scale != 8) {
+      reject(fn, instruction,
+             "index scale must be 1, 2, 4 or 8, got " + std::to_string(operand.scale));
+    }
+    memory.index = indexReg.reg;
+    memory.scale = operand.scale;
   }
+  // x86-64 has only a sign-extended disp32 in a memory operand; a wider value
+  // would be silently truncated by the encoder.
+  if (memory.disp < std::numeric_limits<std::int32_t>::min() ||
+      memory.disp > std::numeric_limits<std::int32_t>::max()) {
+    reject(
+        fn, instruction,
+        "displacement " + std::to_string(memory.disp) + " does not fit in a signed 32-bit field");
+  }
+  return memory;
 }
 
 void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction) {
@@ -221,23 +250,31 @@ void emitMov(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
     }
     cg.movImmSized(target.reg, value, operandSize(target.width));
   } else if (dst.kind == AsmOperand::Kind::Register && src.kind == AsmOperand::Kind::Memory) {
-    X64Reg base = X64Reg::Rax;
-    std::int64_t disp = 0;
-    memoryOperand(fn, instruction, 1, base, disp);
+    const AsmMemory memory = memoryOperand(fn, instruction, 1);
     const AsmRegister target = parseRegister(fn, instruction, dst.name);
     rejectFrameWrite(fn, instruction, target);
-    cg.movFromMemSized(target.reg, base, disp, operandSize(target.width));
+    if (memory.index) {
+      cg.movFromMemIndexedSized(target.reg, memory.base, *memory.index, memory.scale, memory.disp,
+                                operandSize(target.width));
+    } else {
+      cg.movFromMemSized(target.reg, memory.base, memory.disp, operandSize(target.width));
+    }
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Register) {
-    X64Reg base = X64Reg::Rax;
-    std::int64_t disp = 0;
-    memoryOperand(fn, instruction, 0, base, disp);
+    const AsmMemory memory = memoryOperand(fn, instruction, 0);
     const AsmRegister source = parseRegister(fn, instruction, src.name);
-    cg.movToMemSized(base, disp, source.reg, operandSize(source.width));
+    if (memory.index) {
+      cg.movToMemIndexedSized(memory.base, *memory.index, memory.scale, memory.disp, source.reg,
+                              operandSize(source.width));
+    } else {
+      cg.movToMemSized(memory.base, memory.disp, source.reg, operandSize(source.width));
+    }
   } else if (dst.kind == AsmOperand::Kind::Memory && src.kind == AsmOperand::Kind::Immediate) {
-    X64Reg base = X64Reg::Rax;
-    std::int64_t disp = 0;
-    memoryOperand(fn, instruction, 0, base, disp);
-    cg.movImmToMem(base, disp, src.imm);
+    const AsmMemory memory = memoryOperand(fn, instruction, 0);
+    if (memory.index) {
+      cg.movImmToMemIndexed(memory.base, *memory.index, memory.scale, memory.disp, src.imm);
+    } else {
+      cg.movImmToMem(memory.base, memory.disp, src.imm);
+    }
   } else {
     reject(fn, instruction, "unsupported 'mov' operand combination");
   }
@@ -397,13 +434,16 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
     requireOperands(fn, instruction, 2);
     const AsmRegister dst = registerOperand(fn, instruction, 0);
     rejectFrameWrite(fn, instruction, dst);
-    X64Reg base = X64Reg::Rax;
-    std::int64_t disp = 0;
-    memoryOperand(fn, instruction, 1, base, disp);
+    const AsmMemory memory = memoryOperand(fn, instruction, 1);
     if (dst.width == RegWidth::Byte) {
       reject(fn, instruction, "'lea' has no 8-bit form");
     }
-    cg.leaMemSized(dst.reg, base, disp, operandSize(dst.width));
+    if (memory.index) {
+      cg.leaMemIndexedSized(dst.reg, memory.base, *memory.index, memory.scale, memory.disp,
+                            operandSize(dst.width));
+    } else {
+      cg.leaMemSized(dst.reg, memory.base, memory.disp, operandSize(dst.width));
+    }
     return;
   }
   if (op == "push" || op == "pop") {
