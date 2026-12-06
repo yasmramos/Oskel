@@ -636,7 +636,8 @@ endif()
 # executable: it links no engine code and drives `oskel`/`oskelc` as child
 # processes. Its sources live under `tools/`, outside the three `src/` globs, so
 # it never ends up inside `oskel` or `oskelc`.
-add_library(oskelp_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp.cpp")
+add_library(oskelp_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp.cpp"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/tools/toml.cpp")
 target_include_directories(oskelp_lib PUBLIC include src)
 target_compile_options(oskelp_lib PRIVATE ${OSKEL_WARNINGS})
 
@@ -659,7 +660,8 @@ install(TARGETS oskelp RUNTIME DESTINATION bin)
 # that would drift. It never runs a program, so `oskelc` (which must not carry
 # the interpreter) is untouched. Its sources live under `tools/`, outside the
 # `src/*.cpp` glob, so it is never pulled into `oskel` or `oskelc`.
-add_library(oskelint_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelint.cpp")
+add_library(oskelint_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelint.cpp"
+                             "${CMAKE_CURRENT_SOURCE_DIR}/tools/toml.cpp")
 target_include_directories(oskelint_lib PUBLIC include src)
 target_link_libraries(oskelint_lib PUBLIC oskel_lib)
 target_compile_options(oskelint_lib PRIVATE ${OSKEL_WARNINGS})

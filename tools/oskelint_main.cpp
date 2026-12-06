@@ -1,7 +1,11 @@
 // The `oskelint` command-line tool: lint an Oskel source file.
 //
-//   oskelint [--fix] <file.oskl>...   report the diagnostics on stdout
+//   oskelint [--fix] [--disable <rule>]... <file.oskl>...
+//                                     report the diagnostics on stdout
 //   oskelint --list-rules             print the rule names, one per line
+//
+// A project turns rules off in the `[lint]` table of the nearest `oskel.toml`;
+// `--disable`/`--enable` override it for one run.
 //
 // The lint itself lives in `oskelint.cpp` (`oskelint::lint`); this file is only
 // the CLI: argument parsing, file I/O, the `--fix` rewrite and the exit codes
@@ -11,27 +15,39 @@
 // compiler's own warnings do not fail a build.
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "frontend/cli_internal.h"
 #include "oskelint.h"
+#include "toml.h"
 #include "version.h"
+
+namespace fs = std::filesystem;
 
 namespace {
 
 const char* kUsage =
     "usage:\n"
-    "  oskelint [--fix] <file.oskl>...   lint one or more files\n"
-    "  oskelint --list-rules             list the rule names\n"
+    "  oskelint [--fix] [--disable <rule>]... <file.oskl>...\n"
+    "  oskelint --list-rules\n"
     "\n"
     "options:\n"
-    "  --fix           rewrite a `var` that is never reassigned as `let`\n"
-    "  -h, --help      show this help\n"
-    "  -v, --version   show the version\n";
+    "  --fix             rewrite a `var` that is never reassigned as `let`\n"
+    "  --disable <rule>  turn a rule off for this run\n"
+    "  --enable <rule>   turn a rule on, overriding the project config\n"
+    "  -h, --help        show this help\n"
+    "  -v, --version     show the version\n"
+    "\n"
+    "a project turns rules off in its oskel.toml:\n"
+    "\n"
+    "  [lint]\n"
+    "  disabled = [\"var-never-reassigned\"]\n";
 
 bool readText(const std::string& path, std::string& out) {
   std::ifstream file(path, std::ios::binary);
@@ -86,10 +102,83 @@ size_t applyVarFixes(std::string& source, const std::vector<oskelint::Diagnostic
   return offsets.size();
 }
 
+bool isRule(const std::string& name) {
+  const std::vector<std::string>& rules = oskelint::ruleNames();
+  return std::find(rules.begin(), rules.end(), name) != rules.end();
+}
+
+std::string knownRules() {
+  std::string out;
+  for (const std::string& rule : oskelint::ruleNames()) {
+    if (!out.empty()) out += ", ";
+    out += rule;
+  }
+  return out;
+}
+
+// The nearest `oskel.toml` at or above the file's directory. A lint run on a
+// file outside a project has no manifest, and every rule stays on.
+std::string nearestManifest(const std::string& path) {
+  std::error_code ec;
+  fs::path directory = fs::absolute(fs::path(path), ec);
+  if (ec) directory = fs::path(path);
+  directory = directory.parent_path();
+  while (!directory.empty()) {
+    const fs::path candidate = directory / "oskel.toml";
+    if (fs::is_regular_file(candidate, ec)) return candidate.string();
+    const fs::path parent = directory.parent_path();
+    if (parent == directory) break;
+    directory = parent;
+  }
+  return "";
+}
+
+// Reads the `[lint]` table. The rest of the manifest is `oskelp`'s business;
+// the linter only needs the rules the project turned off.
+bool loadLintConfig(const std::string& manifest, oskelint::Config& config, std::string& error) {
+  std::string source;
+  if (!readText(manifest, source)) {
+    error = "cannot read the manifest";
+    return false;
+  }
+  toml::TomlDocument document;
+  std::string parseError;
+  if (!toml::parseToml(source, document, parseError)) {
+    error = parseError;
+    return false;
+  }
+  const auto lint = document.values.find("lint");
+  if (lint == document.values.end()) return true;
+  if (!lint->second.isTable()) {
+    error = "[lint] must be a table";
+    return false;
+  }
+  const auto disabled = lint->second.table.find("disabled");
+  if (disabled == lint->second.table.end()) return true;
+  if (!disabled->second.isArray()) {
+    error = "[lint] disabled must be an array of rule names";
+    return false;
+  }
+  for (const toml::TomlValue& entry : disabled->second.array) {
+    if (!entry.isString()) {
+      error = "[lint] disabled must contain only rule names";
+      return false;
+    }
+    if (!isRule(entry.text)) {
+      error = "unknown rule '" + entry.text + "' (known: " + knownRules() + ")";
+      return false;
+    }
+    config.disabled.insert(entry.text);
+  }
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   std::vector<std::string> files;
+  std::unordered_set<std::string> disabled;
+  std::unordered_set<std::string> enabled;
   bool fix = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -102,13 +191,30 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (arg == "--list-rules") {
-      std::cout << "builtin-shadow\n"
-                   "unused-declaration\n"
-                   "var-never-reassigned\n";
+      for (const std::string& rule : oskelint::ruleNames()) std::cout << rule << "\n";
       return 0;
     }
     if (arg == "--fix") {
       fix = true;
+      continue;
+    }
+    if (arg == "--disable" || arg == "--enable") {
+      if (i + 1 >= argc) {
+        std::cerr << "oskelint: " << arg << " needs a rule name\n\n" << kUsage;
+        return 64;
+      }
+      const std::string rule = argv[++i];
+      if (!isRule(rule)) {
+        std::cerr << "oskelint: unknown rule '" << rule << "' (known: " << knownRules() << ")\n";
+        return 64;
+      }
+      if (arg == "--disable") {
+        disabled.insert(rule);
+        enabled.erase(rule);
+      } else {
+        enabled.insert(rule);
+        disabled.erase(rule);
+      }
       continue;
     }
     if (!arg.empty() && arg[0] == '-') {
@@ -134,9 +240,21 @@ int main(int argc, char** argv) {
     // imported enum, interface or class name is a valid annotation here too.
     const ModuleResolver resolver = resolverFor(path, argv[0]);
     const ModuleScanners scanners = makeModuleScanners(resolver);
+    oskelint::Config config;
+    config.disabled = disabled;
+    const std::string manifest = nearestManifest(path);
+    if (!manifest.empty()) {
+      std::string configError;
+      if (!loadLintConfig(manifest, config, configError)) {
+        std::cerr << "oskelint: " << manifest << ": " << configError << "\n";
+        exitCode = 64;
+        continue;
+      }
+    }
+    for (const std::string& rule : enabled) config.disabled.erase(rule);
     std::string parseError;
     std::vector<oskelint::Diagnostic> diagnostics =
-        oskelint::lint(source, path, parseError, &scanners);
+        oskelint::lint(source, path, parseError, &scanners, config);
     if (!parseError.empty()) {
       // The compiler's own message, unmodified: the linter does not re-word a
       // syntax error it did not detect.
@@ -154,7 +272,7 @@ int main(int argc, char** argv) {
         }
         // Re-lint the rewritten text so the diagnostics describe the file on
         // disk, not the one that was read.
-        diagnostics = oskelint::lint(source, path, parseError, &scanners);
+        diagnostics = oskelint::lint(source, path, parseError, &scanners, config);
         if (!parseError.empty()) {
           std::cerr << path << ": " << parseError << "\n";
           exitCode = 65;

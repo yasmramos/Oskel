@@ -298,8 +298,15 @@ const std::unordered_set<std::string>& builtinNames() {
   return names;
 }
 
+const std::vector<std::string>& ruleNames() {
+  static const std::vector<std::string> names = {"builtin-shadow", "unused-declaration",
+                                                 "var-never-reassigned"};
+  return names;
+}
+
 std::vector<Diagnostic> lint(const std::string& source, const std::string& where,
-                             std::string& parseError, const ModuleScanners* scanners) {
+                             std::string& parseError, const ModuleScanners* scanners,
+                             const Config& config) {
   parseError.clear();
   std::vector<Diagnostic> diagnostics;
   try {
@@ -324,6 +331,13 @@ std::vector<Diagnostic> lint(const std::string& source, const std::string& where
                      if (left.col != right.col) return left.col < right.col;
                      return left.rule < right.rule;
                    });
+  if (!config.disabled.empty()) {
+    diagnostics.erase(std::remove_if(diagnostics.begin(), diagnostics.end(),
+                                     [&config](const Diagnostic& diagnostic) {
+                                       return config.disabled.count(diagnostic.rule) != 0;
+                                     }),
+                      diagnostics.end());
+  }
   return diagnostics;
 }
 

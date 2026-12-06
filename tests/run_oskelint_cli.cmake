@@ -222,3 +222,137 @@ if(NOT fixed_again_text STREQUAL fixed_text)
     "oskelint --fix is not idempotent\n"
     "--- first ---\n${fixed_text}\n--- second ---\n${fixed_again_text}")
 endif()
+
+# A project turns a rule off in the `[lint]` table of its `oskel.toml`, and the
+# nearest manifest wins: the linter walks up from the file's directory, so a
+# nested package can differ from its parent. `--enable` overrides the config and
+# `--disable` adds to it. A bad config is a usage error (64), never a silent
+# run with the default rules.
+set(config_dir "${CMAKE_CURRENT_BINARY_DIR}/oskelint_cli_config")
+file(MAKE_DIRECTORY "${config_dir}/src")
+file(WRITE "${config_dir}/oskel.toml"
+  "[package]\n"
+  "name = \"lintproj\"\n"
+  "version = \"0.1.0\"\n"
+  "\n"
+  "[lint]\n"
+  "disabled = [\"var-never-reassigned\"]\n")
+file(WRITE "${config_dir}/src/x.oskl"
+  "fn f(): void {\n"
+  "  var never = 1;\n"
+  "  print(never);\n"
+  "  let unused = 2;\n"
+  "}\n")
+
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/x.oskl"
+  RESULT_VARIABLE config_exit
+  OUTPUT_VARIABLE config_stdout
+  ERROR_VARIABLE config_stderr)
+if(NOT config_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskelint exited ${config_exit} with a project config, expected 0\n"
+    "--- stdout ---\n${config_stdout}\n--- stderr ---\n${config_stderr}")
+endif()
+if(config_stdout MATCHES "\\[var-never-reassigned\\]")
+  message(FATAL_ERROR
+    "oskelint ignored the [lint] table of oskel.toml\n"
+    "--- stdout ---\n${config_stdout}")
+endif()
+if(NOT config_stdout MATCHES "\\[unused-declaration\\]")
+  message(FATAL_ERROR
+    "oskelint dropped a rule the config did not disable\n"
+    "--- stdout ---\n${config_stdout}")
+endif()
+
+# `--enable` overrides the manifest for one run.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --enable var-never-reassigned "${config_dir}/src/x.oskl"
+  RESULT_VARIABLE enable_exit
+  OUTPUT_VARIABLE enable_stdout
+  ERROR_VARIABLE enable_stderr)
+if(NOT enable_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --enable exited ${enable_exit}, expected 0")
+endif()
+if(NOT enable_stdout MATCHES "\\[var-never-reassigned\\]")
+  message(FATAL_ERROR
+    "oskelint --enable did not override the project config\n"
+    "--- stdout ---\n${enable_stdout}")
+endif()
+
+# The nearest manifest wins: the nested one disables the other rule, so only
+# the `var` diagnostic survives.
+file(WRITE "${config_dir}/src/oskel.toml"
+  "[package]\n"
+  "name = \"nested\"\n"
+  "version = \"0.1.0\"\n"
+  "\n"
+  "[lint]\n"
+  "disabled = [\"unused-declaration\"]\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/x.oskl"
+  RESULT_VARIABLE nested_exit
+  OUTPUT_VARIABLE nested_stdout
+  ERROR_VARIABLE nested_stderr)
+if(NOT nested_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint exited ${nested_exit} with a nested manifest, expected 0")
+endif()
+if(nested_stdout MATCHES "\\[unused-declaration\\]")
+  message(FATAL_ERROR
+    "oskelint used the parent manifest instead of the nearest one\n"
+    "--- stdout ---\n${nested_stdout}")
+endif()
+if(NOT nested_stdout MATCHES "\\[var-never-reassigned\\]")
+  message(FATAL_ERROR
+    "oskelint lost the rule the nested manifest did not disable\n"
+    "--- stdout ---\n${nested_stdout}")
+endif()
+file(REMOVE "${config_dir}/src/oskel.toml")
+
+# An unknown rule is a configuration error, not a silently ignored line.
+file(WRITE "${config_dir}/oskel.toml"
+  "[lint]\n"
+  "disabled = [\"nope\"]\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/x.oskl"
+  RESULT_VARIABLE bad_config_exit
+  OUTPUT_VARIABLE bad_config_stdout
+  ERROR_VARIABLE bad_config_stderr)
+if(NOT bad_config_exit EQUAL 64)
+  message(FATAL_ERROR
+    "oskelint exited ${bad_config_exit} on an unknown rule, expected 64\n"
+    "--- stderr ---\n${bad_config_stderr}")
+endif()
+if(NOT bad_config_stderr MATCHES "unknown rule 'nope'")
+  message(FATAL_ERROR
+    "oskelint did not name the unknown rule\n"
+    "--- stderr ---\n${bad_config_stderr}")
+endif()
+
+# A `[lint]` table whose `disabled` is not an array is reported the same way.
+file(WRITE "${config_dir}/oskel.toml"
+  "[lint]\n"
+  "disabled = \"var-never-reassigned\"\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/x.oskl"
+  RESULT_VARIABLE bad_shape_exit
+  OUTPUT_VARIABLE bad_shape_stdout
+  ERROR_VARIABLE bad_shape_stderr)
+if(NOT bad_shape_exit EQUAL 64)
+  message(FATAL_ERROR
+    "oskelint exited ${bad_shape_exit} on a malformed [lint], expected 64\n"
+    "--- stderr ---\n${bad_shape_stderr}")
+endif()
+file(REMOVE_RECURSE "${config_dir}")
+
+# An unknown rule on the command line is rejected before any file is read.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --disable nope "${OSKELINT_SCRIPT}"
+  RESULT_VARIABLE bad_rule_exit
+  OUTPUT_VARIABLE bad_rule_stdout
+  ERROR_VARIABLE bad_rule_stderr)
+if(NOT bad_rule_exit EQUAL 64)
+  message(FATAL_ERROR
+    "oskelint --disable nope exited ${bad_rule_exit}, expected 64\n"
+    "--- stderr ---\n${bad_rule_stderr}")
+endif()

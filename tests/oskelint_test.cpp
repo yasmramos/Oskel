@@ -35,6 +35,20 @@ static std::vector<std::string> lintMessages(const std::string& source) {
   return messages;
 }
 
+// The same, with a rule configuration: a disabled rule must not reach the
+// output, and the rules that stay on must be unaffected.
+static std::vector<std::string> lintMessages(const std::string& source,
+                                             const oskelint::Config& config) {
+  std::string parseError;
+  const std::vector<oskelint::Diagnostic> diagnostics =
+      oskelint::lint(source, "test.oskl", parseError, nullptr, config);
+  std::vector<std::string> messages;
+  for (const oskelint::Diagnostic& diagnostic : diagnostics) {
+    messages.push_back(diagnostic.rule + ": " + diagnostic.message);
+  }
+  return messages;
+}
+
 // Asserts that `source` produces exactly `expected` messages, in order.
 static void expectDiagnostics(const std::string& what, const std::string& source,
                               const std::vector<std::string>& expected) {
@@ -204,6 +218,34 @@ int main() {
   expectDiagnostics("diagnostics stay in source order",
                     "fn f() { let a = 1; print(a); let b = 2; }",
                     {"unused-declaration: 'b' is declared but never used"});
+
+  // A disabled rule is filtered out and the others still fire; the rule list
+  // names every rule so the CLI and the config share one vocabulary.
+  {
+    oskelint::Config config;
+    config.disabled.insert("var-never-reassigned");
+    const std::vector<std::string> actual =
+        lintMessages("fn f() { var len = 1; print(len); }", config);
+    check(actual == std::vector<std::string>{"builtin-shadow: 'len' shadows the builtin 'len'"},
+          "a disabled rule is filtered out and the others still fire");
+  }
+  {
+    oskelint::Config config;
+    config.disabled.insert("builtin-shadow");
+    const std::vector<std::string> actual =
+        lintMessages("fn f() { var len = 1; print(len); }", config);
+    check(actual ==
+              std::vector<std::string>{
+                  "var-never-reassigned: 'len' is declared 'var' but never reassigned; "
+                  "use 'let'"},
+          "disabling one rule leaves the other diagnostics intact");
+  }
+  {
+    const std::vector<std::string>& rules = oskelint::ruleNames();
+    check(rules == std::vector<std::string>{"builtin-shadow", "unused-declaration",
+                                            "var-never-reassigned"},
+          "ruleNames lists every rule in --list-rules order");
+  }
 
   // A program the compiler rejects is not a lint question: the parse error is
   // reported through `parseError` and no diagnostics are produced, so the tool
