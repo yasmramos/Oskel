@@ -3428,6 +3428,38 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=a memory operand's base must be a 64-bit register"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+    add_test(NAME oskel.build_asm_sse_gpr
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_sse_gpr"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_sse_gpr.oskl"
+        "-DEXPECTED_MESSAGE='xmm0' is an xmm register; this instruction needs a general-purpose register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_sse_mix
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_sse_mix"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_sse_mix.oskl"
+        "-DEXPECTED_MESSAGE='rax' is not an xmm register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_sse_movq
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_sse_movq"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_sse_movq.oskl"
+        "-DEXPECTED_MESSAGE=the supported 'movq' forms are xmm, r64 and r64, xmm"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_sse_base
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_sse_base"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_sse_base.oskl"
+        "-DEXPECTED_MESSAGE='xmm1' is an xmm register; this instruction needs a general-purpose register"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     add_test(NAME oskel.build_asm_mem_index32
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_asm_mem_index32"
@@ -4449,6 +4481,8 @@ endif()
        OR name STREQUAL "asm_high_byte_index" OR name STREQUAL "asm_mem_width_mismatch"
        OR name STREQUAL "asm_mem_width_imm" OR name STREQUAL "asm_mem_width_lea"
        OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "asm_sse_gpr" OR name STREQUAL "asm_sse_mix"
+       OR name STREQUAL "asm_sse_movq" OR name STREQUAL "asm_sse_base"
        OR name STREQUAL "asm_mem_index32" OR name STREQUAL "asm_mem_index_rsp"
        OR name STREQUAL "asm_mem_index_scale"
        OR name STREQUAL "native_build_asm_branches"

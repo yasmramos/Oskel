@@ -1,0 +1,6 @@
+// An xmm register is not a general-purpose operand.
+asm fn bad_sse_gpr(a: int64): int64 {
+    mov rax, xmm0;
+}
+
+print("unreachable");

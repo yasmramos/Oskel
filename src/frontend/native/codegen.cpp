@@ -1286,6 +1286,33 @@ void CodeGen::movsdFromXmm(X64Reg base, std::int64_t disp, int xmm) {
   storeToMem(base, disp, static_cast<std::uint8_t>(xmm), true);
 }
 
+void CodeGen::sseMemOpIndexed(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base,
+                              X64Reg index, int scale, std::int64_t disp) {
+  std::uint8_t d = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  // REX.R selects xmm8-15 in the reg field; REX.X/REX.B select r8-r15 in the
+  // SIB index/base fields.
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (i >= 8) byte |= 0x02;
+  if (b >= 8) byte |= 0x01;
+  if (prefix != 0) emitByte(prefix);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(opcode);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::movsdToXmmIndexed(int xmm, X64Reg base, X64Reg index, int scale, std::int64_t disp) {
+  sseMemOpIndexed(0xF2, 0x10, xmm, base, index, scale, disp);
+}
+
+void CodeGen::movsdFromXmmIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                  int xmm) {
+  sseMemOpIndexed(0xF2, 0x11, xmm, base, index, scale, disp);
+}
+
 void CodeGen::cvttsd2si(X64Reg dst, int srcXmm) {
   std::uint8_t d = enc(dst);
   std::uint8_t s = static_cast<std::uint8_t>(srcXmm - kXmmBase);

@@ -1844,17 +1844,24 @@ corpus are clean.
   language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
-- The supported surface is GPR-only: `mov` (register, immediate,
+- The supported surface is GPR plus scalar SSE double: `mov` (register, immediate,
   `[base+disp]` or `[base+index*scale+disp]`, and
   `byte`/`word`/`dword`/`qword [mem], imm`), `add`/`sub`/`and`/`or`/`xor`/
   `cmp` (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
   `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
   `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
   `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family with the Intel
-  aliases. A memory operand's index is a 64-bit register and its scale is
-  1/2/4/8; `rsp`/`r12` cannot be an index. A 32-bit index, an unsupported
-  scale, a 32-bit sub-register or an SSE register is a clear build error
-  (exit 65) with the instruction's line and column.
+  aliases. The SSE side is `xmm0`..`xmm15`, `movsd`, `movq`,
+  `addsd`/`subsd`/`mulsd`/`divsd`, `sqrtsd`, `ucomisd`, `xorps`,
+  `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss` and `cvtss2sd`; `jp`/`jnp` expose the
+  parity flag for `ucomisd`. A memory operand's index is a 64-bit register and
+  its scale is 1/2/4/8; `rsp`/`r12` cannot be an index. A 32-bit index, an
+  unsupported scale, a 32-bit sub-register, an xmm register in a GPR-only
+  instruction, a GPR where an xmm operand is required, or an xmm memory base
+  is a clear build error (exit 65) with the instruction's line and column.
+  `float`/`double` parameters and returns remain rejected: a body exchanges a
+  double as a 64-bit payload with `movq`, because the thunk is still the scalar
+  GPR path.
 - A memory operand may carry `byte`/`word`/`dword`/`qword` before the bracket.
   `mov [mem], imm` needs it because the immediate alone has no width; on a
   register form the width must match the register. The parser stores it in
@@ -2021,11 +2028,25 @@ corpus are clean.
   `aluImm32`, `shift32`) already had the fields right.
 - A memory operand's base must be a 64-bit register: 32-bit addressing does not
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
+- XMM operands are encoded as `kXmmBase + N` for every `CodeGen` SSE method
+  that subtracts `kXmmBase` (`movsdToXmm`, `movsdFromXmm`, `movqToXmm`,
+  `movqFromXmm`, `cvtsi2sd`, `cvttsd2si`); `sseRegOp` masks with `0x0F`, so
+  passing the raw 0-15 index there happens to work but is not the contract.
+  The indexed `movsd` forms use `sseMemOpIndexed`, which sets REX.R for the xmm
+  reg field, REX.X for the SIB index and REX.B for the base.
+- `movsd` is xmm/xmm, xmm/[base+disp] and [base+disp]/xmm, including the
+  indexed form. `movq` is the only xmm <-> GPR bridge and rejects a GPR-to-GPR
+  move. `addsd`/`subsd`/`mulsd`/`divsd`/`sqrtsd`/`ucomisd`/`xorps`/
+  `cvtsd2ss`/`cvtss2sd` take two xmm registers; `cvtsi2sd` takes an xmm
+  destination and a 64-bit GPR source, `cvttsd2si` the reverse.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
   builds the same 32/16/8-bit forms on every host without calling them.
   `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
   `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl`,
-  `tests/asm_high_byte_index.oskl`, `tests/asm_mem_base32.oskl`,
+  `tests/asm_high_byte_index.oskl`, `tests/asm_mem_width_mismatch.oskl`,
+  `tests/asm_mem_width_imm.oskl`, `tests/asm_mem_width_lea.oskl`,
+  `tests/asm_mem_base32.oskl`, `tests/asm_sse_gpr.oskl`, `tests/asm_sse_mix.oskl`,
+  `tests/asm_sse_movq.oskl`, `tests/asm_sse_base.oskl`,
   `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
   `tests/asm_mem_index_scale.oskl` and `tests/asm_frame32.oskl` pin the
   rejection paths.

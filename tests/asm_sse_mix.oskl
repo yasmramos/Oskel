@@ -1,0 +1,6 @@
+// `movsd` takes xmm registers; a GPR needs `movq`.
+asm fn bad_sse_mix(a: int64): int64 {
+    movsd xmm0, rax;
+}
+
+print("unreachable");

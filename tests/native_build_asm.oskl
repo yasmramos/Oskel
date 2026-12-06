@@ -408,6 +408,123 @@ asm fn storeIndexedSized(): int64 {
     mov rax, [rsp+rsi*2-25];
 }
 
+asm fn doubleCopy(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    movsd xmm2, xmm1;
+    movq rax, xmm2;
+}
+
+asm fn doubleAdd(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    addsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn doubleSub(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    subsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn doubleMul(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    mulsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn doubleDiv(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    divsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn doubleSqrt(a: int64): int64 {
+    movq xmm0, rdi;
+    sqrtsd xmm1, xmm0;
+    movq rax, xmm1;
+}
+
+asm fn doubleRoundTrip(a: int64): int64 {
+    movq xmm0, rdi;
+    movsd [rsp-8], xmm0;
+    movsd xmm1, [rsp-8];
+    movq rax, xmm1;
+}
+
+asm fn doubleRoundTripIndexed(a: int64): int64 {
+    movq xmm0, rdi;
+    mov rsi, 0;
+    movsd [rsp+rsi*2-32], xmm0;
+    movsd xmm1, [rsp+rsi*2-32];
+    movq rax, xmm1;
+}
+
+asm fn doubleRoundTripIndexedExt(a: int64): int64 {
+    movq xmm8, rdi;
+    mov r8, rsp;
+    mov r9, 0;
+    movsd [r8+r9*2-32], xmm8;
+    movsd xmm9, [r8+r9*2-32];
+    movq rax, xmm9;
+}
+
+asm fn doubleToInt(a: int64): int64 {
+    movq xmm0, rdi;
+    cvttsd2si rax, xmm0;
+}
+
+asm fn intToDouble(a: int64): int64 {
+    cvtsi2sd xmm0, rdi;
+    movq rax, xmm0;
+}
+
+asm fn doubleCompare(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    ucomisd xmm0, xmm1;
+    ja @greater;
+    mov rax, 0;
+    jmp @done;
+@greater:
+    mov rax, 1;
+@done:
+}
+
+asm fn doubleZero(): int64 {
+    xorps xmm0, xmm0;
+    movq rax, xmm0;
+}
+
+asm fn doubleNarrow(a: int64): int64 {
+    movq xmm0, rdi;
+    cvtsd2ss xmm1, xmm0;
+    cvtss2sd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn doubleAddExt(a: int64, b: int64): int64 {
+    movq xmm8, rdi;
+    movq xmm9, rsi;
+    addsd xmm8, xmm9;
+    movq rax, xmm8;
+}
+
+asm fn doubleUnordered(a: int64): int64 {
+    movq xmm0, rdi;
+    ucomisd xmm0, xmm0;
+    jp @unordered;
+    mov rax, 0;
+    jmp @done;
+@unordered:
+    mov rax, 1;
+@done:
+}
+
 touch();
 print(add(2, 3));
 print(add(-5, 2));
@@ -482,3 +599,21 @@ print(storeWordSized());
 print(storeDwordSized());
 print(storeQwordSized());
 print(storeIndexedSized());
+print(doubleCopy(4609434218613702656, 4612248968380809216));
+print(doubleAdd(4609434218613702656, 4612248968380809216));
+print(doubleSub(4612248968380809216, 4609434218613702656));
+print(doubleMul(4609434218613702656, 4612248968380809216));
+print(doubleDiv(4612248968380809216, 4609434218613702656));
+print(doubleSqrt(4621256167635550208));
+print(doubleRoundTrip(4609434218613702656));
+print(doubleRoundTripIndexed(4609434218613702656));
+print(doubleRoundTripIndexedExt(4609434218613702656));
+print(doubleToInt(4615964438073389875));
+print(intToDouble(42));
+print(doubleCompare(4612248968380809216, 4609434218613702656));
+print(doubleCompare(4609434218613702656, 4612248968380809216));
+print(doubleZero());
+print(doubleNarrow(4609434218613702656));
+print(doubleAddExt(4609434218613702656, 4612248968380809216));
+print(doubleUnordered(4609434218613702656));
+print(doubleUnordered(9221120237041090560));
