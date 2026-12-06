@@ -1,15 +1,13 @@
 // `oskelp`, the Oskel project and package manager, written in Oskel.
 //
-// `tools/oskelp.cpp` is the reference implementation; this program drives the
-// same files (`oskel.toml`, `oskel.lock`, `.oskel/deps`, `target/`) and prints
-// the same lines, so the two binaries are interchangeable for every command.
+// This is the implementation. The `oskelp` executable is a small launcher that
+// finds the engine and runs this file on the VM; it owns no project logic.
 
 import oskelp.arguments as cli;
 import oskelp.commands as commands;
 
-// The engine version this program was built with. The parity test compares
-// `oskelp -v` against the C++ binary, which prints `include/version.h`, so the
-// two cannot drift apart silently.
+// The engine version this program reports. CMake fails configure when this
+// constant and `include/version.h` disagree.
 const VERSION = "0.6.0";
 
 // The help text. `usage` writes it to stdout (a help request); `usageError`

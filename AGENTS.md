@@ -192,23 +192,24 @@ what is not true rather than reporting it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
-- The Oskel implementation of `oskelp` (`tools/oskelp`) is pinned against the
-  C++ binary by `oskelp.oskl_parity`, which builds it with
-  `oskel build --mode hosted` and replays a workflow through both. A
-  command-line change lands in both (`tools/oskelp_main.cpp` and
-  `tools/oskelp/src/oskelp/main.oskl`) or the fixture fails; its
+- `oskelp` (`tools/oskelp`) is implemented in Oskel. The `oskelp` executable is
+  a launcher (`tools/oskelp_launcher.cpp`) that finds `oskel` and the source
+  tree and runs `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no
+  C++ copy of the project manager. A command-line change lands in
+  `tools/oskelp/src/oskelp/main.oskl`; `oskelp.oskl_suite` runs the package
+  suite through the launcher, `oskelp.oskl_native` builds the same program with
+  `oskel build --mode hosted` and runs the suite through that image where the
+  AOT backend can run, and `oskelp.end_to_end` drives the whole workflow. Its
   `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
-  Probe `build/oskelp <command> ...` before writing a message into the Oskel
-  side, because the reference words the same failure differently in three
-  corners: an unknown option is `oskelp <command>: unknown option '<arg>'` (64)
-  except in `outdated`, which has no unknown-option branch and calls a stray
-  option an *unexpected argument*; `--` is an unknown option to the
-  hand-written commands, an unexpected argument to the project ones and
-  forwarded by `run`; and a valued option with no value is
-  `oskelp: option '--target' needs an argument`, with the bare `oskelp:`
-  prefix rather than the command's. `-h` prints the help and stops in both
-  binaries. `--name=value` is accepted by the Oskel tool and rejected by the
-  reference: a deliberate superset, recorded in `docs/BACKLOG.md` §20 #48.
+  Probe `build/oskelp <command> ...` before changing a message; the same
+  failure is worded in three corners: an unknown option is
+  `oskelp <command>: unknown option '<arg>'` (64) except in `outdated`, which
+  has no unknown-option branch and calls a stray option an *unexpected
+  argument*; `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`; and a valued
+  option with no value is `oskelp: option '--target' needs an argument`, with
+  the bare `oskelp:` prefix rather than the command's. `-h` prints the help and
+  stops. `--name=value` is accepted.
 - `OSKEL_MODULE_ROOT` leaks into CTest: exporting it in a shell to run one
   script makes every later module test fail in 0.01 s with a missing-module
   error, because CTest inherits the variable. Pass it per command
@@ -425,7 +426,7 @@ what is not true rather than reporting it as a caveat:
   the one frame that allocates and then fails; the Windows wait binding now
   makes it succeed, so no fixture reaches that refusal there any more.
 - `std.toml` is the format `oskel.toml` and `oskel.lock` are written in, and
-  the first half of moving `oskelp` out of C++ into the language itself. A document is the
+  the manifest layer the Oskel `oskelp` uses. A document is the
   language's own model -- a table is a `map`, a table array an array of maps --
   so the module needs no new type. `parse`/`tryParse` report
   `std.toml: line:column: reason`, `render` sorts keys and writes scalars before

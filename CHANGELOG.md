@@ -17,8 +17,7 @@ may change between minor versions.
   project keeps every rule on. `--disable <rule>` adds to that set for one run
   and `--enable <rule>` overrides it. An unknown rule, a malformed `[lint]`
   table or a manifest the TOML subset rejects is exit 64, never a silent run
-  with the default rules. The TOML subset `oskelp` used is now
-  `tools/toml.cpp`, shared by both tools.
+  with the default rules. The TOML subset lives in `tools/toml.cpp`.
 
 - **Two new `oskelint` rules and `--fix`.** `unused-declaration` reports a
   local `let`/`var`/`const` that is never read (a name starting with `_` and a
@@ -263,6 +262,16 @@ may change between minor versions.
   touched. The rule reports `fixable` per diagnostic, so the tool never
   guesses.
 
+- **`oskelp` now has a single implementation, written in Oskel.**
+  `tools/oskelp.cpp`, `tools/oskelp_main.cpp`, `include/oskelp.h` and
+  `tests/oskelp_test.cpp` are gone. The `oskelp` executable is a small launcher
+  (`tools/oskelp_launcher.cpp`) that finds `oskel` and the Oskel package in
+  `tools/oskelp/src`, runs it on the VM, and forwards the arguments and exit
+  code. Installed packages ship that source under `share/oskelp/src`. The
+  `oskelp.oskl_parity` test is replaced by `oskelp.oskl_suite` (the suite through
+  the launcher), `oskelp.oskl_native` (the suite through a hosted AOT image when
+  the host can run one) and the existing `oskelp.end_to_end` workflow.
+
 - **AST teardown has one source of truth.** `collectNodeChildren` now names the
   children of every expression and statement node, and both destructors and the
   iterative worklist reach it through `collectChildren`. A new `ExprNode` or
@@ -273,12 +282,20 @@ may change between minor versions.
 
 ### Fixed
 
-- **`oskelp` reports a missing path the same way on Windows.** The reference
-  printed `std::error_code::message()` ("The system cannot find the path
-  specified."), which is localized and differs from the Oskel implementation's
-  `No such file or directory`, so `oskelp.oskl_parity` failed on
-  `windows-latest`. `fileErrorMessage` maps a missing file or path to the
-  POSIX sentence and keeps `ec.message()` for every other error.
+- **`oskelp` rejects a dependency cycle again.** The Oskel resolver added a
+  package to its memo before checking the active path, so a back edge looked
+  like an already-resolved package and `oskelp add` wrote the cycle. The active
+  path is checked first now, and `oskelp.end_to_end` keeps the regression.
+
+- **`oskelp metadata` no longer creates `.oskel/deps`.** It resolves and writes
+  `oskel.lock`, but the dependency tree is materialised only by commands that
+  compile or run a project.
+
+- **`oskelp new`/`init` validate the package name and `--vcs` again.** A
+  digit-leading directory or `--name` exits 1 with `not a valid package name`,
+  `--vcs` accepts only `none` and `git`, `init` refuses a non-directory or an
+  existing `oskel.toml`, and a directory name is derived the same way as before
+  (`my-app` becomes `my_app`).
 
 - **`std.path` treats a Windows drive path as absolute.** `isAbsolute("C:/a")`
   was false everywhere because only a leading separator counted, so a Windows

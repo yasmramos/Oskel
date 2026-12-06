@@ -25,6 +25,20 @@ if(NOT OSKEL_HEADER_VERSION STREQUAL PROJECT_VERSION)
     "CMakeLists.txt says '${PROJECT_VERSION}'; update both to the same value")
 endif()
 
+# The Oskel `oskelp` prints its own VERSION constant, so it must follow the
+# header the C++ binaries print.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/oskelp/main.oskl"
+  _oskelp_version_line REGEX "const VERSION =")
+string(REGEX MATCH "\"([0-9]+\\.[0-9]+\\.[0-9]+)\"" _oskelp_version_match
+  "${_oskelp_version_line}")
+set(OSKELP_OSKL_VERSION "${CMAKE_MATCH_1}")
+if(NOT OSKELP_OSKL_VERSION STREQUAL PROJECT_VERSION)
+  message(FATAL_ERROR
+    "version drift: tools/oskelp/src/oskelp/main.oskl says "
+    "'${OSKELP_OSKL_VERSION}' but CMakeLists.txt says '${PROJECT_VERSION}'; "
+    "update both to the same value")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 
 # The hosted link is a C link, but this project enables only CXX. The Visual
@@ -632,26 +646,30 @@ else()
 endif()
 
 # --------------------------------------------------------------------------- oskelp
-# The project and package manager. Like `bindgen`, it is a standalone
-# executable: it links no engine code and drives `oskel`/`oskelc` as child
-# processes. Its sources live under `tools/`, outside the three `src/` globs, so
-# it never ends up inside `oskel` or `oskelc`.
-add_library(oskelp_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp.cpp"
-                           "${CMAKE_CURRENT_SOURCE_DIR}/tools/toml.cpp")
-target_include_directories(oskelp_lib PUBLIC include src)
-target_compile_options(oskelp_lib PRIVATE ${OSKEL_WARNINGS})
-
-add_executable(oskelp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp_main.cpp")
-target_link_libraries(oskelp PRIVATE oskelp_lib)
+# The project and package manager. The implementation is the Oskel program in
+# `tools/oskelp/src/oskelp/`; this executable is only the bootstrap that finds
+# `oskel` and that source tree and runs the VM on it. It links no engine code,
+# and it works on every host the engine runs on (the Oskel source is not an
+# x86-64 AOT image).
+add_executable(oskelp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp_launcher.cpp")
 target_compile_options(oskelp PRIVATE ${OSKEL_WARNINGS})
+
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src" _oskelp_source)
+target_compile_definitions(oskelp PRIVATE
+  "OSKELP_BUILD_SOURCE_DIR=\"${_oskelp_source}\"")
 
 # `std::filesystem` needs an extra library on GCC 8; modern toolchains fold it
 # into libstdc++.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-  target_link_libraries(oskelp_lib PUBLIC stdc++fs)
+  target_link_libraries(oskelp PRIVATE stdc++fs)
 endif()
 
 install(TARGETS oskelp RUNTIME DESTINATION bin)
+# The launcher reads the Oskel implementation from `../share/oskelp/src`, the
+# same relative convention `oskel` uses for `share/oskel/std`.
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/"
+  DESTINATION share/oskelp/src
+  FILES_MATCHING PATTERN "*.oskl")
 
 # --------------------------------------------------------------------------- oskelint
 # The linter. Unlike `bindgen` and `oskelp` it links the engine, but only for one
@@ -961,13 +979,6 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_skia_case.cmake")
   endif()
 
-  # `oskelp` is standalone too, so its unit test links `oskelp_lib` directly.
-  add_executable(oskelp_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelp_test.cpp")
-  target_link_libraries(oskelp_test PRIVATE oskelp_lib)
-  target_compile_options(oskelp_test PRIVATE ${OSKEL_WARNINGS})
-  add_test(NAME oskelp_test COMMAND oskelp_test
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
   # End-to-end: the real binary through new/check/build/run/test, a path
   # dependency, --locked, a cycle, a failing test, clean and init. The AOT
   # backend only runs on an x86-64 host (Linux, Windows and Intel macOS), so
@@ -989,21 +1000,26 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
-  # The Oskel implementation of `oskelp` (tools/oskelp) must be interchangeable
-  # with the C++ one: the same workflow, the same lines and the same files. It
-  # is built with the AOT backend, so this is also the guard that the project
-  # manager is VM/AOT-consistent -- and it runs its own suite through the binary
-  # it built.
-  add_test(NAME oskelp.oskl_parity
+  # The Oskel implementation's own suite, run through the bootstrap launcher.
+  # `run_oskelp_case` exercises the same binary end to end; this test keeps the
+  # module-level suite (`manifest`, `arguments`, `lockfile`, `registry`,
+  # `workspace`) in the main run.
+  add_test(NAME oskelp.oskl_suite
+    COMMAND "$<TARGET_FILE:oskelp>" test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp")
+
+  # The same suite through a hosted AOT image, so the implementation stays
+  # buildable by the compiler it drives. Skipped where the x86-64 image cannot
+  # run.
+  add_test(NAME oskelp.oskl_native
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_TEST_NAME=oskelp.oskl_parity"
+      "-DOSKEL_TEST_NAME=oskelp.oskl_native"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
       "-DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp"
       "-DAOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
-      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-parity"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelp_oskl_parity.cmake")
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-native"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_oskl.cmake")
 
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the

@@ -44,7 +44,7 @@ sh build.sh
 | `oskelc` | host compiler: front end + AOT backend, no interpreter |
 | `oskelld` | the project's own linker (PHASE 10) |
 | `bindgen` | C binding generator (standalone) |
-| `oskelp` | project and package manager (standalone) |
+| `oskelp` | project and package manager (launcher for the Oskel implementation) |
 | `oskelint` | linter (standalone; links the runtime for the builtin names) |
 
 Choose the compiler and flags with environment variables:
