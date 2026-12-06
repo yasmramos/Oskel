@@ -1901,7 +1901,7 @@ corpus are clean.
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
   `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
-  `asm_frame*`, `asm_high_byte`, `asm_mem_base32`, `asm_mem_index*` and the
+  `asm_frame*`, `asm_high_byte*`, `asm_mem_base32`, `asm_mem_index*` and the
   three `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay
   in it because they only declare asm functions. `native_build_asm_branches` is
   the only body that runs on Windows (the macOS runners are arm64 and cannot
@@ -1985,17 +1985,20 @@ corpus are clean.
 ## Inline assembly (`asm fn`, PHASE 13)
 
 - The x86-64 assembler accepts the 64-bit GPRs, the 32-bit sub-registers
-  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the low-byte
-  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`). A 32-bit
-  write zero-extends into its 64-bit register; a 16/8-bit write leaves the
-  upper bits alone, which is the ISA rule. The two register operands of one
-  instruction must have the same width. `push`/`pop` accept 64-bit and 16-bit
-  registers; long mode has no 32-bit or byte form.
-- The high-byte registers (`ah`, `ch`, `dh`, `bh`) are rejected by name: a REX
-  prefix turns register numbers 4-7 into `spl`/`bpl`/`sil`/`dil`, so encoding
-  them through the byte path would silently select a different register. The
-  byte forms always force a REX prefix for exactly that reason, and the 16-bit
-  forms put `0x66` before the REX prefix.
+  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the byte
+  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`, plus the
+  high-byte `ah`/`ch`/`dh`/`bh`). A 32-bit write zero-extends into its 64-bit
+  register; a 16/8-bit write leaves the upper bits alone, which is the ISA rule.
+  The two register operands of one instruction must have the same width.
+  `push`/`pop` accept 64-bit and 16-bit registers; long mode has no 32-bit or
+  byte form.
+- The high-byte registers use ModRM codes 4-7 and must be encoded without REX:
+  a REX prefix would turn those codes into `spl`/`bpl`/`sil`/`dil`. They
+  therefore cannot share an instruction with an extended register, with
+  `spl`/`bpl`/`sil`/`dil`, or with a memory base/index that needs REX; the
+  assembler rejects that combination with the instruction's position. The
+  low-byte forms always force a REX prefix for exactly that reason, and the
+  16-bit forms put `0x66` before the REX prefix.
 - `mov r/m8, r8` is `88 /r`, `mov r8, r/m8` is `8A /r`; the ALU byte opcodes
   are `00`/`28`/`20`/`08`/`30`/`38` and the immediate form is `80 /digit ib`.
   The 16-bit forms use the same opcodes as 32/64-bit with the `0x66` prefix.
@@ -2010,7 +2013,9 @@ corpus are clean.
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
   builds the same 32/16/8-bit forms on every host without calling them.
-  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl`,
+  `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
+  `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl`,
+  `tests/asm_high_byte_index.oskl`, `tests/asm_mem_base32.oskl`,
   `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
   `tests/asm_mem_index_scale.oskl` and `tests/asm_frame32.oskl` pin the
   rejection paths.

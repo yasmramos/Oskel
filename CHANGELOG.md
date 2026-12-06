@@ -23,6 +23,17 @@ may change between minor versions.
   `lea` through the source and image paths; the three new rejection fixtures
   pin the diagnostics.
 
+- **High-byte registers in `asm fn`.** `ah`, `ch`, `dh` and `bh` are now
+  accepted in `mov`, the ALU ops, `shl`/`shr`, `test` and the register/memory
+  forms. Their ModRM codes 4-7 are encoded without a REX prefix, so they can
+  share an instruction only with `al`/`cl`/`dl`/`bl`, another high-byte
+  register, or a memory operand whose base and index need no REX. Mixing one
+  with `r8`-`r15`, `spl`/`bpl`/`sil`/`dil`, or a REX-requiring base/index is
+  rejected with the instruction's position rather than silently selecting a
+  different register. `tests/native_build_asm.oskl` pins the executed forms
+  (register moves, ALU, shifts, `test`, stack and indexed memory), and five
+  rejection fixtures pin the REX diagnostics.
+
 - **`std.stats`.** Descriptive statistics over arrays of numbers, in pure Oskel
   over the portable primitive surface (so the VM, `oskel build` and WebAssembly
   produce identical numbers). Centre: `mean`, `median`, `mode`/`modes` (the

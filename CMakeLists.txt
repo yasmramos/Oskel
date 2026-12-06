@@ -3349,7 +3349,39 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_asm_high_byte"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_high_byte.oskl"
-        "-DEXPECTED_MESSAGE=high-byte register"
+        "-DEXPECTED_MESSAGE=high-byte register 'ah' cannot be used with 'r8b'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_high_byte_spl
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_high_byte_spl"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_high_byte_spl.oskl"
+        "-DEXPECTED_MESSAGE=high-byte register 'ah' cannot be used with 'spl'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_high_byte_mem
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_high_byte_mem"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_high_byte_mem.oskl"
+        "-DEXPECTED_MESSAGE=memory operand whose base or index needs a REX prefix"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_high_byte_mem_store
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_high_byte_mem_store"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_high_byte_mem_store.oskl"
+        "-DEXPECTED_MESSAGE=memory operand whose base or index needs a REX prefix"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    add_test(NAME oskel.build_asm_high_byte_index
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_asm_high_byte_index"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_high_byte_index.oskl"
+        "-DEXPECTED_MESSAGE=memory operand whose base or index needs a REX prefix"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     add_test(NAME oskel.build_asm_mem_base32
@@ -4376,7 +4408,9 @@ endif()
     # driven by its own runner.
     if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
-       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_mem_base32"
+       OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_high_byte_spl"
+       OR name STREQUAL "asm_high_byte_mem" OR name STREQUAL "asm_high_byte_mem_store"
+       OR name STREQUAL "asm_high_byte_index" OR name STREQUAL "asm_mem_base32"
        OR name STREQUAL "asm_mem_index32" OR name STREQUAL "asm_mem_index_rsp"
        OR name STREQUAL "asm_mem_index_scale"
        OR name STREQUAL "native_build_asm_branches"

@@ -28,4 +28,11 @@ asm fn indexed(a: ptr, i: int64): int64 {
     lea rax, [rdi+rsi*2-8];
 }
 
+asm fn highByte(i: int64): int64 {
+    mov ax, di;
+    mov ah, al;
+    add ah, 1;
+    test ah, 0x10;
+}
+
 print("ok");

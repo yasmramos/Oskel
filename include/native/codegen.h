@@ -69,9 +69,9 @@ enum class RelocKind {
 };
 
 struct ExternalRef {
-  std::size_t patchAt = 0;  // offset of the displacement slot in .text
-  std::string symbol;       // the undefined symbol's name (e.g. "write")
-  bool call = false;        // x86-64: true -> PLT32/BRANCH, false -> PC32/SIGNED
+  std::size_t patchAt = 0;              // offset of the displacement slot in .text
+  std::string symbol;                   // the undefined symbol's name (e.g. "write")
+  bool call = false;                    // x86-64: true -> PLT32/BRANCH, false -> PC32/SIGNED
   RelocKind kind = RelocKind::PcRel32;  // arm64: the AArch64 relocation shape
   // A reference to this object's own writable data instead of an undefined
   // symbol: the relocation names the `.data` section and `addend` is the byte
@@ -157,7 +157,8 @@ class CodeGen {
   // Width-selecting forms used by the inline assembler. The 64-bit and 32-bit
   // cases route to the emitters above; Word adds the 0x66 operand prefix and
   // Byte uses the byte opcodes, with REX forced so spl/bpl/sil/dil are
-  // reachable. A high-byte register (ah/ch/dh/bh) is not representable here.
+  // reachable. The high-byte forms (ah/ch/dh/bh) use the dedicated helpers
+  // below because they must not carry REX.
   void movRegSized(X64Reg dst, X64Reg src, OperandSize size);
   void movImmSized(X64Reg dst, std::int64_t value, OperandSize size);
   void movToMemSized(X64Reg base, std::int64_t disp, X64Reg src, OperandSize size);
@@ -177,6 +178,22 @@ class CodeGen {
                           std::int64_t value);
   void movImmByteToMem(X64Reg base, std::int64_t disp, std::uint8_t value);  // mov byte [m], imm8
   void movByteToMem(X64Reg base, std::int64_t disp, X64Reg src);             // mov [m], r8
+  // High-byte register forms (ah/ch/dh/bh). The caller passes the ModRM code
+  // 4-7 and must ensure no operand needs a REX prefix: REX reinterprets those
+  // codes as spl/bpl/sil/dil. These emitters therefore never emit REX.
+  void movHighByteReg(std::uint8_t dst, std::uint8_t src);
+  void movHighByteImm(std::uint8_t dst, std::int64_t value);
+  void movHighByteToMem(std::uint8_t src, X64Reg base, std::int64_t disp);
+  void movHighByteToMemIndexed(std::uint8_t src, X64Reg base, X64Reg index, int scale,
+                               std::int64_t disp);
+  void movHighByteFromMem(std::uint8_t dst, X64Reg base, std::int64_t disp);
+  void movHighByteFromMemIndexed(std::uint8_t dst, X64Reg base, X64Reg index, int scale,
+                                 std::int64_t disp);
+  void aluHighByteReg(AluOp op, std::uint8_t dst, std::uint8_t src);
+  void aluHighByteImm(AluOp op, std::uint8_t dst, std::int64_t value);
+  void shiftHighByte(std::uint8_t dst, bool left, bool byCl, std::uint8_t count);
+  void testHighByteImm(std::uint8_t dst, std::int64_t value);
+  void testHighByteReg(std::uint8_t dst, std::uint8_t src);
   void leaRip(X64Reg dst, std::int32_t ripDelta);  // lea dst, [rip + delta]
   // `lea dst, [rip + label]`, the label resolved by `finalize()`. Used to
   // address constant data emitted inline (error messages): unlike `leaRip`

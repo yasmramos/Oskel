@@ -14,15 +14,17 @@
 // same `CodeGen` primitives the rest of the AOT backend uses, so the assembly
 // shares the emitter's encoding rules and label fixups.
 //
-// The supported surface is straight-line and GPR-only: no high-byte registers
-// or SSE. A form outside that surface is a `LoweringError` with the
-// instruction's source position, never a silently mis-encoded instruction. The
-// 32-bit (`eax`..`r15d`), 16-bit (`ax`..`r15w`) and low-byte (`al`..`r15b`,
-// `spl`/`bpl`/`sil`/`dil`) sub-registers are supported; a 32-bit write
+// The supported surface is straight-line and GPR-only: no SSE. A form outside
+// that surface is a `LoweringError` with the instruction's source position,
+// never a silently mis-encoded instruction. The 32-bit (`eax`..`r15d`),
+// 16-bit (`ax`..`r15w`) and 8-bit (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil` and
+// `ah`/`ch`/`dh`/`bh`) sub-registers are supported; a 32-bit write
 // zero-extends into the 64-bit register, a 16/8-bit write leaves the upper bits
 // alone. A memory operand is `[base+disp]` or `[base+index*scale+disp]`, with
-// scale 1/2/4/8; rsp/r12 cannot be the index. The high-byte forms cannot
-// coexist with a REX prefix, so `ah`/`ch`/`dh`/`bh` are rejected by name.
+// scale 1/2/4/8; rsp/r12 cannot be the index. High-byte forms are encoded
+// without REX, so they cannot share an instruction with an extended register
+// or a memory base/index that needs REX; that combination is rejected with the
+// instruction's position.
 
 namespace native_asm {
 

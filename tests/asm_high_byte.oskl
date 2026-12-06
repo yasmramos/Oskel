@@ -1,8 +1,7 @@
-// `ah`/`ch`/`dh`/`bh` are not encodable once a REX prefix selects
-// spl/bpl/sil/dil, so the assembler rejects them by name instead of silently
-// encoding a different register.
+// A high-byte register and an extended byte register cannot share an
+// instruction: r8b needs a REX prefix, and REX reinterprets ah as spl.
 asm fn bad_high_byte(a: int64): int64 {
-    mov ah, 1;
+    mov ah, r8b;
 }
 
 print("unreachable");

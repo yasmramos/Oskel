@@ -421,6 +421,69 @@ void CodeGen::movByteToMem(X64Reg base, std::int64_t disp, X64Reg src) {
   modRmDisp(s, b, disp);
 }
 
+// High-byte forms. A REX prefix is never emitted: with one, ModRM codes 4-7
+// name spl/bpl/sil/dil instead of ah/ch/dh/bh. The caller has already rejected
+// every operand that would require REX (r8-r15, or spl/bpl/sil/dil).
+void CodeGen::movHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x88);  // mov r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::movHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(static_cast<std::uint8_t>(0xB0 + (dst & 7)));  // mov r8, imm8
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::movHighByteToMem(std::uint8_t src, X64Reg base, std::int64_t disp) {
+  emitByte(0x88);
+  modRmDisp(src, enc(base), disp);
+}
+
+void CodeGen::movHighByteToMemIndexed(std::uint8_t src, X64Reg base, X64Reg index, int scale,
+                                      std::int64_t disp) {
+  emitByte(0x88);
+  modRmSib(src, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::movHighByteFromMem(std::uint8_t dst, X64Reg base, std::int64_t disp) {
+  emitByte(0x8A);
+  modRmDisp(dst, enc(base), disp);
+}
+
+void CodeGen::movHighByteFromMemIndexed(std::uint8_t dst, X64Reg base, X64Reg index, int scale,
+                                        std::int64_t disp) {
+  emitByte(0x8A);
+  modRmSib(dst, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::aluHighByteReg(AluOp op, std::uint8_t dst, std::uint8_t src) {
+  emitByte(aluOpcode(op, true));
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::aluHighByteImm(AluOp op, std::uint8_t dst, std::int64_t value) {
+  emitByte(0x80);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (aluDigit(op) << 3) | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::shiftHighByte(std::uint8_t dst, bool left, bool byCl, std::uint8_t count) {
+  emitByte(byCl ? 0xD2 : 0xC0);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (dst & 7)));
+  if (!byCl) emitByte(count);
+}
+
+void CodeGen::testHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(0xF6);  // test r/m8, imm8 (/0)
+  emitByte(static_cast<std::uint8_t>(0xC0 | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::testHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x84);  // test r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
 void CodeGen::leaRip(X64Reg dst, std::int32_t ripDelta) {
   std::uint8_t d = enc(dst);
   rex(true, d, false, 0, 5);  // rm = 101 without SIB => RIP-relative

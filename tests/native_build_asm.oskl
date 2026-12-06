@@ -109,6 +109,82 @@ asm fn mem8(a: int64): int64 {
     and eax, 255;
 }
 
+asm fn highByteReg(a: int64): int64 {
+    mov ax, di;
+    mov ah, al;
+    mov al, ah;
+    and eax, 65535;
+}
+
+asm fn highByteAlu(a: int64): int64 {
+    mov ax, di;
+    add ah, al;
+    and eax, 65535;
+}
+
+asm fn highByteAluLow(a: int64): int64 {
+    mov ax, di;
+    add al, ah;
+    and eax, 65535;
+}
+
+asm fn highByteImm(a: int64): int64 {
+    mov ax, di;
+    add ah, 1;
+    and eax, 65535;
+}
+
+asm fn highByteLoadImm(): int64 {
+    mov ah, 0x12;
+    mov al, 0x34;
+    and eax, 65535;
+}
+
+asm fn highByteShift(a: int64): int64 {
+    mov ax, di;
+    shl ah, 1;
+    and eax, 65535;
+}
+
+asm fn highByteShiftCl(a: int64): int64 {
+    mov ax, di;
+    mov cl, 1;
+    shl ah, cl;
+    and eax, 65535;
+}
+
+asm fn highByteMem(a: int64): int64 {
+    mov ax, di;
+    mov [rsp-8], ah;
+    mov al, [rsp-8];
+    and eax, 255;
+}
+
+asm fn highByteMemLoad(a: int64): int64 {
+    mov ax, di;
+    mov [rsp-8], al;
+    mov ah, [rsp-8];
+    and eax, 65535;
+}
+
+asm fn highByteTest(a: int64): int64 {
+    mov ax, di;
+    test ah, 0x10;
+    mov eax, 0;
+    je @zero;
+    mov eax, 1;
+@zero:
+}
+
+asm fn highByteTestReg(a: int64): int64 {
+    mov ax, di;
+    test ah, al;
+    mov eax, 0;
+    je @zero;
+    mov eax, 1;
+@zero:
+}
+
 asm fn shl16(a: int64): int64 {
     mov ax, di;
     shl ax, 2;
@@ -270,6 +346,17 @@ asm fn indexedLea(base: ptr, index: int64): ptr {
     lea rax, [rdi+rsi*8+8];
 }
 
+asm fn highByteIndexedLoad(base: ptr, index: int64): int64 {
+    mov al, [rdi+rsi*8];
+    mov ah, [rdi+rsi*8];
+    and eax, 65535;
+}
+
+asm fn highByteIndexedStore(base: ptr, index: int64, value: int64): void {
+    mov ax, dx;
+    mov [rdi+rsi*8], ah;
+}
+
 asm fn getpid(): int64 {
     mov rax, 39;
     syscall;
@@ -307,6 +394,19 @@ print(imm16());
 print(imm8());
 print(mem16(4660));
 print(mem8(90));
+print(highByteReg(0x1234));
+print(highByteAlu(0x1234));
+print(highByteAluLow(0x1234));
+print(highByteImm(0x1234));
+print(highByteLoadImm());
+print(highByteShift(0x1234));
+print(highByteShiftCl(0x1234));
+print(highByteMem(0x1234));
+print(highByteMemLoad(0x1234));
+print(highByteTest(0x1234));
+print(highByteTest(0x0034));
+print(highByteTestReg(0x1234));
+print(highByteTestReg(0x0034));
 print(shl16(3));
 print(shl8(3));
 print(push16(4660));
@@ -337,6 +437,8 @@ indexedStore32(indexedScratch, 1, 305419896);
 print(indexedLoad32(indexedScratch, 1));
 indexedStore8(indexedScratch, 4, 65);
 print(indexedLoad8(indexedScratch, 4));
+highByteIndexedStore(indexedScratch, 5, 0x1234);
+print(highByteIndexedLoad(indexedScratch, 5));
 print(type(identity(scratch)));
 print(getpid() > 0);
 print(cpuidMax() > 0);
