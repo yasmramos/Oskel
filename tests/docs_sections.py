@@ -10,7 +10,9 @@ Four ways the numbering has gone wrong, each of which shipped at least once:
   * a `§N.M` reference to a heading that does not exist (`§4.5`, a hole in
     chapter 4's numbering that no section ever filled);
   * a table-of-contents anchor that does not match the heading it links to, so
-    the entry scrolls nowhere (`4.10 ... (partial)`).
+    the entry scrolls nowhere (`4.10 ... (partial)`);
+  * a heading that no table-of-contents entry points at, so the section is
+    reachable only by scrolling (the TOC listed 13 of the 115 sections).
 
 A reference to another document (`BACKLOG §6`, `DEVELOPMENT.md` §8) is skipped:
 it is checked against that file, not this one. A reference to *this* document
@@ -79,6 +81,7 @@ def main():
                 problems.append(f"line {index}: §{match.group(1)} is not a heading in this file")
 
     anchors = 0
+    listed = set()
     for index in table_of_contents(lines):
         line = lines[index]
         match = TOC_CHAPTER.match(line) or TOC_SECTION.match(line)
@@ -86,12 +89,17 @@ def main():
             continue
         number, anchor = match.group(1), match.group(3)
         anchors += 1
+        listed.add(number)
         if number not in headings:
             problems.append(f"line {index + 1}: the table of contents lists §{number}, which has no heading")
             continue
         expected = slug(headings[number][1])
         if anchor != expected:
             problems.append(f"line {index + 1}: the anchor #{anchor} does not match §{number} (#{expected})")
+
+    for number, (index, text) in headings.items():
+        if number not in listed:
+            problems.append(f"line {index}: §{number} ({text}) has no table-of-contents entry")
 
     elsewhere = 0
     for path in sorted(glob.glob(f"{root}/**/*.md", recursive=True)):
