@@ -40,12 +40,15 @@ struct ModuleScanners;
 namespace oskelint {
 
 // One diagnostic. `line`/`col` are the position of the declaration keyword
-// (`let`, `var`, `fn`), which is the text `--fix` rewrites.
+// (`let`, `var`, `fn`), which is the text `--fix` rewrites. `fixable` says a
+// safe automatic rewrite exists: every `var-never-reassigned`, and an
+// `unused-declaration` whose initializer has no observable effect.
 struct Diagnostic {
   std::string rule;
   std::string message;
   int line = 1;
   int col = 1;
+  bool fixable = false;
 };
 
 // A lint configuration: the rules a project turns off. `oskelint` fills it

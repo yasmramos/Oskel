@@ -165,8 +165,8 @@ if(NOT rules_lint_stdout MATCHES "'never' is declared 'var' but never reassigned
     "--- stdout ---\n${rules_lint_stdout}")
 endif()
 
-# `--fix` rewrites only the `var` the rule named: `kept` keeps its keyword, the
-# unused declaration cannot be fixed safely and stays a diagnostic.
+# `--fix` rewrites the `var` the rule named and deletes the unused declaration
+# whose initializer is a literal; `kept` keeps its keyword.
 execute_process(
   COMMAND "${OSKELINT_EXE}" --fix "${rules_file}"
   RESULT_VARIABLE fix_exit
@@ -183,12 +183,17 @@ if(fix_stdout MATCHES "\\[var-never-reassigned\\]")
     "oskelint --fix left the fixed diagnostic in its output\n"
     "--- stdout ---\n${fix_stdout}")
 endif()
-if(NOT fix_stdout MATCHES "\\[unused-declaration\\]")
+if(fix_stdout MATCHES "\\[unused-declaration\\]")
   message(FATAL_ERROR
-    "oskelint --fix hid a diagnostic it cannot fix\n"
+    "oskelint --fix left a diagnostic whose declaration it removed\n"
     "--- stdout ---\n${fix_stdout}")
 endif()
 file(READ "${rules_file}" fixed_text)
+if(fixed_text MATCHES "let unused = 4;")
+  message(FATAL_ERROR
+    "oskelint --fix kept a literal-initialized unused declaration\n"
+    "--- file ---\n${fixed_text}")
+endif()
 if(NOT fixed_text MATCHES "let never = 3;")
   message(FATAL_ERROR
     "oskelint --fix did not rewrite the never-reassigned var\n"
@@ -355,4 +360,113 @@ if(NOT bad_rule_exit EQUAL 64)
   message(FATAL_ERROR
     "oskelint --disable nope exited ${bad_rule_exit}, expected 64\n"
     "--- stderr ---\n${bad_rule_stderr}")
+endif()
+
+# `--fix` also deletes a provably unused declaration: a literal, an aggregate
+# of literals, a lambda or no initializer has no observable effect. A call is
+# not removable, and a multi-line initializer is left alone because the edit
+# cannot see where the statement ends.
+set(unused_file "${CMAKE_CURRENT_BINARY_DIR}/oskelint_cli_unused.oskl")
+file(WRITE "${unused_file}"
+  "fn g(): int { return 1; }\n"
+  "\n"
+  "fn f(): void {\n"
+  "  let unused = 1;\n"
+  "  let kept = g();\n"
+  "  print(kept);\n"
+  "  var unusedVar;\n"
+  "  let unusedCall = g();\n"
+  "  let unusedLambda = () => {\n"
+  "    return 1;\n"
+  "  };\n"
+  "}\n"
+  "\n"
+  "f();\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --fix "${unused_file}"
+  RESULT_VARIABLE unused_exit
+  OUTPUT_VARIABLE unused_stdout
+  ERROR_VARIABLE unused_stderr)
+if(NOT unused_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskelint --fix exited ${unused_exit} on the unused fixture, expected 0\n"
+    "--- stdout ---\n${unused_stdout}\n--- stderr ---\n${unused_stderr}")
+endif()
+file(READ "${unused_file}" unused_text)
+if(unused_text MATCHES "let unused = 1;")
+  message(FATAL_ERROR
+    "oskelint --fix kept a literal-initialized unused declaration\n"
+    "--- file ---\n${unused_text}")
+endif()
+if(unused_text MATCHES "var unusedVar")
+  message(FATAL_ERROR
+    "oskelint --fix kept an initializer-less unused declaration\n"
+    "--- file ---\n${unused_text}")
+endif()
+string(FIND "${unused_text}" "let kept = g();" kept_position)
+if(kept_position EQUAL -1)
+  message(FATAL_ERROR
+    "oskelint --fix removed a used declaration\n"
+    "--- file ---\n${unused_text}")
+endif()
+string(FIND "${unused_text}" "let unusedCall = g();" call_position)
+if(call_position EQUAL -1)
+  message(FATAL_ERROR
+    "oskelint --fix removed a declaration whose initializer can have a side effect\n"
+    "--- file ---\n${unused_text}")
+endif()
+if(NOT unused_text MATCHES "let unusedLambda = ")
+  message(FATAL_ERROR
+    "oskelint --fix removed a multi-line declaration it cannot edit safely\n"
+    "--- file ---\n${unused_text}")
+endif()
+if(NOT unused_stdout MATCHES "\\[unused-declaration\\]")
+  message(FATAL_ERROR
+    "oskelint --fix hid the diagnostics it could not fix\n"
+    "--- stdout ---\n${unused_stdout}")
+endif()
+
+# A trailing comment belongs to the line, so the declaration is not removed:
+# deleting it would delete the comment too.
+set(comment_file "${CMAKE_CURRENT_BINARY_DIR}/oskelint_cli_comment.oskl")
+file(WRITE "${comment_file}"
+  "fn f(): void {\n"
+  "  let unused = 1; // keep me\n"
+  "}\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --fix "${comment_file}"
+  RESULT_VARIABLE comment_exit
+  OUTPUT_VARIABLE comment_stdout
+  ERROR_VARIABLE comment_stderr)
+file(READ "${comment_file}" comment_text)
+file(REMOVE "${comment_file}")
+if(NOT comment_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --fix exited ${comment_exit} on the comment fixture")
+endif()
+if(NOT comment_text MATCHES "let unused = 1; // keep me")
+  message(FATAL_ERROR
+    "oskelint --fix deleted a line that carried a comment\n"
+    "--- file ---\n${comment_text}")
+endif()
+if(NOT comment_stdout MATCHES "\\[unused-declaration\\]")
+  message(FATAL_ERROR
+    "oskelint --fix hid the diagnostic of a declaration it did not remove\n"
+    "--- stdout ---\n${comment_stdout}")
+endif()
+
+# The second run is a no-op.
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --fix "${unused_file}"
+  RESULT_VARIABLE unused_again_exit
+  OUTPUT_VARIABLE unused_again_stdout
+  ERROR_VARIABLE unused_again_stderr)
+file(READ "${unused_file}" unused_again_text)
+file(REMOVE "${unused_file}")
+if(NOT unused_again_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --fix exited ${unused_again_exit} on the second unused run")
+endif()
+if(NOT unused_again_text STREQUAL unused_text)
+  message(FATAL_ERROR
+    "oskelint --fix is not idempotent on the unused fixture\n"
+    "--- first ---\n${unused_text}\n--- second ---\n${unused_again_text}")
 endif()
