@@ -253,8 +253,6 @@ may change between minor versions.
   retries the vcpkg clone, fetch and bootstrap with a short backoff, so a runner
   that cannot resolve `github.com` for a moment does not fail the release job.
 
-### Fixed
-
 - **`oskelp` rejects an unknown option.** The Oskel implementation of the
   package manager treated every `--name` it did not know as a boolean flag, so
   a typo (`oskelp build --native`, `oskelp add --bogus`) ran the command with
@@ -267,6 +265,24 @@ may change between minor versions.
   the project commands, so an option that belongs to another command is
   rejected too. `tools/oskelp/tests/arguments.oskl` covers the parser and
   `oskelp.oskl_parity` replays one rejection per command.
+
+- **`oskelp` matches the reference on the manifest surface.** The Oskel
+  implementation dropped the reference's manifest warnings, so a typo in
+  `[package]`, a dependency table or a top-level section went unreported. The
+  loader now collects `[package] unknown key`, `dependency '<n>' unknown key`
+  and `unknown section` in the reference's sorted order, and every command that
+  reads the workspace prints them (`tree` and `clean` stay silent, as in the
+  reference). The rest of the manifest validation follows: `authors` is
+  validated and kept, a package or dependency name must be an Oskel identifier,
+  `entry` defaults to `src/<name>/main.oskl`, a path dependency's `version` is
+  validated and compared, a dependency is read from `<dir>/oskel.toml` exactly
+  (with the `dependency '<n>':` prefix, its name check and its version check),
+  a missing manifest reports `cannot read '<file>'`, and a missing
+  `[package]` section reports `'<file>' has no [package] section`. A dependency
+  whose `src/<name>/` is absent now reports the reference's
+  `cannot read '<dir>': No such file or directory` and exit 1 instead of the
+  loader's own message and exit 66. `tools/oskelp/tests/manifest.oskl` covers
+  the loader and `oskelp.oskl_parity` replays one fixture per message.
 
 ## [0.6.0] - 2026-12-03
 
