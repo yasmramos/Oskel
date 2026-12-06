@@ -56,6 +56,13 @@ inline sk_sp<SkTypeface> defaultTypeface() {
     // the manager real; an already-initialized thread keeps its own model.
     ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     manager = SkFontMgr_New_DirectWrite();
+    if (manager == nullptr) {
+      // The vcpkg port can be built without the DirectWrite manager (its
+      // `core` feature drops the port's defaults). GDI is compiled on every
+      // Windows target and reads the same installed faces, so text keeps a
+      // non-zero advance instead of falling back to an empty typeface.
+      manager = SkFontMgr_New_GDI();
+    }
 #elif defined(__APPLE__)
     manager = SkFontMgr_New_CoreText(nullptr);
 #else

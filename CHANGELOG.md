@@ -289,6 +289,8 @@ may change between minor versions.
 
 ### Fixed
 
+- `measureText` on Windows falls back to the GDI font manager when
+  DirectWrite is unavailable, so text advances are no longer zero.
 - `input()` works in hosted and freestanding images now: every AOT prelude
   binds a line reader over standard input, and end of input answers `nil` like
   the VM and WebAssembly.
