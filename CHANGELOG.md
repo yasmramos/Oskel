@@ -16,6 +16,25 @@ may change between minor versions.
   `oskel build`), `net.windows.oskl` starts Winsock and uses the 64-bit
   `SOCKET`, and the hosted/own links reach `ws2_32`. `std.internal.net_async`
   stays POSIX and a Windows destination refuses it by name.
+
+- **`float` and `double` in the development JIT.** A leaf proto may now take
+  `float`/`double` parameters and lower `ADD`/`SUB`/`MUL`/`DIV` to
+  `addsd`/`subsd`/`mulsd`/`divsd`, widening an integer operand and rounding a
+  binary32 result back to binary32. Comparisons reproduce the interpreter's NaN
+  rules, constant propagation folds float expressions, and unary `-` flips the
+  sign bit. The VM only enters the compiled body when every argument has the
+  tag its parameter annotation declares, so a widening call stays interpreted.
+  `DIV` is accepted only with a known non-zero constant divisor, because the
+  leaf body has no error path; a variable divisor keeps running on the VM. The
+  same bytecode runs either way, so no program result changes.
+
+- **JIT hot-call tiering.** The development VM no longer compiles a proto on
+  its first eligible call. `Jit::getHot` keeps the first three matching calls on
+  the interpreter, compiles at the fourth and runs every later call natively; a
+  proto outside the subset is analyzed once and cached as a miss. The direct
+  `Jit::get` still compiles immediately for tools and tests. The first calls are
+  ordinary interpreter executions, so results are unchanged.
+
 - **`oskelint` project configuration.** The nearest `oskel.toml` may carry a
   `[lint]` table with `disabled = ["rule", ...]`; the linter walks up from each
   file, so a nested package can differ from its parent, and a file outside a
@@ -294,6 +313,9 @@ may change between minor versions.
 
 ### Fixed
 
+- The hosted thread records are 16-byte aligned: Darwin clears a
+  `pthread_mutex_t`/`pthread_cond_t` with aligned stores, and the 8-byte-aligned
+  storage made the macOS x86-64 thread fixtures die with `SIGBUS` at exit.
 - `input()` works in hosted and freestanding images now: every AOT prelude
   binds a line reader over standard input, and end of input answers `nil` like
   the VM and WebAssembly.

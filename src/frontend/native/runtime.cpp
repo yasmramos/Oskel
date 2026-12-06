@@ -19310,8 +19310,11 @@ constexpr std::int64_t kThreadRecordSize = 96;
 // `SRWLOCK` (8) on Windows, so the record is sized for the largest and the
 // allocator's 8-byte alignment is what `pthread_mutex_init` requires.
 constexpr std::int64_t kMutexRecordMagic = 0x4F534B454C4D5458;  // "OSKELMTX"
+// Darwin's `pthread_mutex_init` clears the opaque storage with aligned stores,
+// so the record base is 16-byte aligned and the storage starts at 16; glibc is
+// happy with either. The record is sized for the larger host (64 bytes).
 constexpr std::int64_t kMutexRecordSize = 80;
-constexpr std::int64_t kMutexStorageOffset = 8;
+constexpr std::int64_t kMutexStorageOffset = 16;
 // The handle table is a fixed array of record pointers in a hidden global: the
 // id the builtins hand out is a 1-based index into it, so a forged id is a
 // clean error rather than a wild read.
@@ -19772,10 +19775,13 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
       cg.addImm32(R12, 1);
       cg.jmp(scan);
       cg.bind(claim);
-      cg.movImm(Rdi, kMutexRecordSize);
+      cg.movImm(Rdi, kMutexRecordSize + 16);
       cg.callLabel(handles.alloc);
       cg.testReg(Rax);
       cg.jcc(Jcc::Eq, oom);
+      cg.addImm32(Rax, 15);
+      cg.movImm(R11, -16);
+      cg.andReg(Rax, R11);
       cg.movImm(R11, kMutexRecordMagic);
       cg.movToMem(Rax, 0, R11);
       // Publish before preparing the storage: `mutexInit` may clobber rax, and
@@ -20073,10 +20079,13 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
     cg.addImm32(R12, 1);
     cg.jmp(scan);
     cg.bind(claim);
-    cg.movImm(Rdi, kChannelRecordSize);
+    cg.movImm(Rdi, kChannelRecordSize + 16);
     cg.callLabel(handles.alloc);
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, oom);
+    cg.addImm32(Rax, 15);
+    cg.movImm(R11, -16);
+    cg.andReg(Rax, R11);
     cg.movImm(R11, kChannelRecordMagic);
     cg.movToMem(Rax, 0, R11);
     // Publish before preparing the storage: the init thunks may clobber rax.
