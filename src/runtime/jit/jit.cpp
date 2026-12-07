@@ -2634,15 +2634,19 @@ bool JitCode::assign(const std::vector<std::uint8_t>& bytes) {
 // --------------------------------------------------------------- public API
 
 Value JitFunction::call(const std::vector<Value>& args) const {
+  return call(args.data(), args.size());
+}
+
+Value JitFunction::call(const Value* args, std::size_t argc) const {
   // The native body reads `args[0 .. numParams_ - 1]` with no bounds check, so
   // a shorter vector would be an out-of-bounds read. A value of the wrong tag
   // would be read as another type. `VM::jitFor` already guarantees both; this
   // keeps a direct caller from breaking the contract.
-  if (args.size() != static_cast<std::size_t>(numParams_)) {
+  if (argc != static_cast<std::size_t>(numParams_)) {
     throw std::logic_error("jit: JitFunction::call expects " + std::to_string(numParams_) +
-                           " argument(s), got " + std::to_string(args.size()));
+                           " argument(s), got " + std::to_string(argc));
   }
-  for (std::size_t i = 0; i < args.size(); ++i) {
+  for (std::size_t i = 0; i < argc; ++i) {
     if (args[i].type() != paramTags_[i]) {
       throw std::logic_error("jit: argument " + std::to_string(i) + " must be '" +
                              vtypeName(paramTags_[i]) + "', got '" + args[i].typeName() + "'");
@@ -2650,12 +2654,16 @@ Value JitFunction::call(const std::vector<Value>& args) const {
   }
   Value out;
   auto entry = reinterpret_cast<Entry>(code_.entry());
-  entry(args.data(), static_cast<std::int64_t>(args.size()), &out);
+  entry(args, static_cast<std::int64_t>(argc), &out);
   return out;
 }
 
 bool jitAcceptsArguments(const Bytecode& proto, const std::vector<Value>& args) {
-  if (proto.variadic || proto.numParams != static_cast<int>(args.size())) return false;
+  return jitAcceptsArguments(proto, args.data(), args.size());
+}
+
+bool jitAcceptsArguments(const Bytecode& proto, const Value* args, std::size_t argc) {
+  if (proto.variadic || proto.numParams != static_cast<int>(argc)) return false;
   for (int i = 0; i < proto.numParams; ++i) {
     const Ty declared = paramTy(proto, i);
     if (declared == Ty::Top) return false;

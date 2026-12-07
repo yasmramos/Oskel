@@ -80,6 +80,10 @@ class JitFunction {
   // before calling).
   Value call(const std::vector<Value>& args) const;
 
+  // The same contract over a borrowed window: `CALL` passes the caller's
+  // register slice, so a JIT-eligible call allocates no temporary vector.
+  Value call(const Value* args, std::size_t argc) const;
+
  private:
   JitCode code_;
   int numParams_ = 0;
@@ -106,6 +110,9 @@ std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto);
 // uses this before entering a JIT function; an unannotated parameter accepts
 // only `int`, preserving the pre-float contract.
 bool jitAcceptsArguments(const Bytecode& proto, const std::vector<Value>& args);
+
+// The same check over a borrowed window (see `JitFunction::call`).
+bool jitAcceptsArguments(const Bytecode& proto, const Value* args, std::size_t argc);
 
 // Per-VM cache of compiled protos. The cache holds a strong reference to each
 // proto it compiled, so a proto address can never be reused by a different

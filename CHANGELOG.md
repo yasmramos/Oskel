@@ -436,6 +436,15 @@ may change between minor versions.
 
 ### Changed
 
+- **`CALL` no longer allocates an argument vector per call.** The arguments
+  travel as the caller's own register window `R[a+1 .. a+argc]`:
+  `pushOskelFrameFromWindow` copies them into the callee's window and the JIT
+  takes a borrowed `const Value*`, so only a native -- which owns its arguments
+  across a re-entry -- still builds a vector. `fib` (2.7M JIT calls) goes from
+  847 ms to 771 ms and `classes` (600k interpreted calls) from 1261 ms to
+  1249 ms. The arguments are still copied, so a string or array argument stays
+  valid in the caller after the call.
+
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),
   the contracts in `std/ui/widgets/contracts.oskl` and the shared primitives
