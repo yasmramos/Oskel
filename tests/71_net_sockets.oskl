@@ -75,11 +75,40 @@ fn checkResolve(): void {
   print("resolve ok");
 }
 
+// A multibyte payload goes out and comes back whole: the send and receive
+// helpers count bytes, not code points.
+fn checkUtf8(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+  let client = net.tcpSocket();
+  assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  assertEq(net.sendAll(client, "héllo"), 6);
+  assertEq(net.closeSocket(client), 0);
+  assertEq(net.recvUntilClose(peer, 64, "test"), "héllo");
+  assertEq(net.closeSocket(peer), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+
+  let server2 = net.listenIPv4("127.0.0.1", 0, 8);
+  let client2 = net.tcpSocket();
+  assertEq(net.connectIPv4(client2, "127.0.0.1", server2.port), 0);
+  let peer2 = net.accept(server2.fd, nil, nil);
+  assertEq(peer2 >= 0, true);
+  assertEq(net.sendAll(peer2, "ñ"), 2);
+  assertEq(net.recvExact(client2, 2), "ñ");
+  assertEq(net.closeSocket(client2), 0);
+  assertEq(net.closeSocket(peer2), 0);
+  assertEq(net.closeSocket(server2.fd), 0);
+}
+
 fn main(): void {
   checkAddressEncoding();
   checkLoopback();
   checkPartialRead();
   checkResolve();
+  checkUtf8();
   print("net sockets ok");
 }
 

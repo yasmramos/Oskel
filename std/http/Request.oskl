@@ -10,9 +10,10 @@
 //   r.text()
 //
 // `text()` is the wire form: the request line, the header block with `Host` and
-// `Content-Length` added when the message has no explicit one, and the body. It
-// never rewrites a field the caller set -- an explicit `Host` or
-// `Content-Length` is left exactly as it is.
+// `Content-Length` (from the body's byte length) added when the message has no
+// explicit one, and the body. It never rewrites a field the caller set -- an
+// explicit `Host` or `Content-Length` is left exactly as it is.
+import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.target as _target;
 import std.net as _net;
@@ -122,7 +123,7 @@ class Request {
     out = out + _headers.text(self.headers);
     if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
         !_headers.has(self.headers, "Transfer-Encoding")) {
-      out = out + "Content-Length: " + str(len(self.body)) + "\r\n";
+      out = out + "Content-Length: " + str(_bytes.byteLength(self.body)) + "\r\n";
     }
     return out + "\r\n" + self.body;
   }
