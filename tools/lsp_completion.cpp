@@ -23,6 +23,10 @@ bool isIdentChar(char c) {
   return std::isalnum(value) != 0 || c == '_';
 }
 
+bool isPrivateName(const std::string& name) {
+  return (!name.empty() && name[0] == '$') || name.rfind("__oskel", 0) == 0;
+}
+
 char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
 bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) {
@@ -251,6 +255,7 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
 
   for (const StmtPtr& child : block->stmts) {
     if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (!fn->isClassConstructor && isPrivateName(fn->name)) continue;
       Symbol symbol;
       symbol.line = child->line;
       symbol.endLine = braceEndLine(tokens, child->line, child->col);
@@ -518,6 +523,7 @@ std::vector<Item> complete(const std::string& source, const std::string& name, i
   std::vector<Item> result;
   std::set<std::string> seen;
   auto add = [&](Item item) {
+    if (isPrivateName(item.label)) return;
     if (!startsWithIgnoreCase(item.label, prefix)) return;
     if (!seen.insert(item.label).second) return;
     result.push_back(std::move(item));

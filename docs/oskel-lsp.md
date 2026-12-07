@@ -39,7 +39,8 @@ offers is a name the compiler sees. It answers four shapes:
   the built-in methods of an `array`, `string`, `map` or `range`. The receiver
   is resolved from its `let`/`var` annotation, a parameter type, a global type
   or `self` inside a class body. A receiver of unknown type answers nothing
-  rather than guessing.
+  rather than guessing. Compiler-private helpers (`$class$...`,
+  `__oskel...`) never appear in the list.
 - **Annotation** (`@`): `@MustUse`, `@Test` and the module's own
   `@interface` declarations.
 - **Typing**: a buffer that does not parse yet still answers the keyword and

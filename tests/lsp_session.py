@@ -270,6 +270,45 @@ def main():
         )
         check("print" in completion_labels(16, 1, 5), "completion on a broken buffer")
 
+        class_source = (
+            "class Counter {\n"
+            "  total: int = 0;\n"
+            "  fn bump(): int {\n"
+            "    return self.total;\n"
+            "  }\n"
+            "}\n"
+            "\n"
+            "fn main(): void {\n"
+            "  let c: Counter = Counter();\n"
+            "  print(c.bump());\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 7},
+                    "contentChanges": [{"text": class_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "class diagnostics",
+        )
+        check(
+            {"total", "bump"}.issubset(completion_labels(17, 3, 16)),
+            "self completion",
+        )
+        check(
+            {"total", "bump"}.issubset(completion_labels(18, 9, 10)),
+            "class member completion",
+        )
+        general = completion_labels(19, 9, 0)
+        check("Counter" in general, "class completion")
+        check(not any(label.startswith("$") for label in general), "private names hidden")
+
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         response = client.wait_for(lambda m: m.get("id") == 3, "shutdown")
         check(response.get("result") is None, "shutdown result")
