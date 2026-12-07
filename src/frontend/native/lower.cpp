@@ -687,16 +687,20 @@ constexpr const char* kAotArgsGlobal = "$args";
 // keep their clean build error instead of compiling to a thunk that would
 // marshal the wrong registers. A C variadic is expressible (PHASE 7f.5): its
 // declared parameters are the fixed prefix and the thunk walks the tail at run
-// time, so the signature is validated as scalars-only by `validateSignature`.
+// time, so the prefix is placed by the ordinary path -- a struct there included
+// (PHASE 7f.14) -- and only the tail is special. The prefix must stay in the
+// registers, because the tail's outgoing area is reserved below the fixed frame;
+// a prefix that spills is refused, and `rejected` records why so `collectGlobals`
+// can name the reason instead of the generic "no stub" message when the program
+// uses the symbol.
 //
 // Deduplicated by symbol name: several protos may declare the same C function
 // (`std.math` and a user block both naming `abs`), and one thunk serves all of
 // them, seeded into the single global slot the name resolves to.
-std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
-                                                const std::vector<const Bytecode*>& protos,
-                                                std::unordered_set<std::string>& resolved,
-                                                std::vector<AotCallbackSignature>& callbacks,
-                                                Abi abi) {
+std::vector<AotExternThunk> collectExternThunks(
+    CodeGen& cg, const std::vector<const Bytecode*>& protos,
+    std::unordered_set<std::string>& resolved, std::vector<AotCallbackSignature>& callbacks,
+    Abi abi, std::unordered_map<std::string, std::string>* rejected = nullptr) {
   std::vector<AotExternThunk> thunks;
   std::unordered_set<std::string> seen;
   // The Microsoft x64 ABI uses four integer and four SSE argument registers,
@@ -1069,6 +1073,11 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
               gpr += needGpr;
               sse += needSse;
             } else if (symbol.variadic) {
+              if (rejected != nullptr) {
+                (*rejected)[symbol.name] =
+                    "a variadic 'extern \"C\"' function must keep its fixed prefix in the "
+                    "integer and SSE registers, and this struct does not fit the ones left";
+              }
               supported = false;
               break;
             } else {
@@ -1112,6 +1121,11 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
         } else if (symbol.variadic) {
           // The variadic tail's stack area is allocated below the fixed frame,
           // so the fixed prefix must stay in registers.
+          if (rejected != nullptr) {
+            (*rejected)[symbol.name] =
+                "a variadic 'extern \"C\"' function must keep its fixed prefix in the integer "
+                "and SSE registers, and this prefix needs more than the six integer ones";
+          }
           supported = false;
           break;
         } else {
@@ -1166,7 +1180,8 @@ std::vector<AotExternThunk> collectExternThunks(CodeGen& cg,
 
 GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
                            const std::unordered_map<std::string, CodeGen::Label>& builtins,
-                           const std::unordered_set<std::string>& resolvedExterns) {
+                           const std::unordered_set<std::string>& resolvedExterns,
+                           const std::unordered_map<std::string, std::string>& rejectedExterns) {
   GlobalSlots globals;
   // The host bindings the chunk declares: `extern "C"` symbols and `native fn`
   // names. Each declaration compiles to `GETGLOBAL N; SETGLOBAL N` (the read
@@ -1284,6 +1299,10 @@ GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
     const bool used = usedNatives.find(name) != usedNatives.end();
     if (!used && reads[name] <= declarations[name]) continue;  // declared but unused
     if (externNames.find(name) != externNames.end()) {
+      const auto reason = rejectedExterns.find(name);
+      if (reason != rejectedExterns.end()) {
+        throw LoweringError("lowering: extern \"C\" symbol '" + name + "': " + reason->second);
+      }
       throw LoweringError("lowering: extern \"C\" symbol '" + name +
                           "' cannot be resolved by the AOT backend (PHASE 7f)");
     }
@@ -3165,9 +3184,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::NEWTABLE:
-      // R[a] = a fresh array (`c == 0`) or map (`c == 1`); `b` is a capacity
-      // hint the runtime ignores, exactly like the VM (PHASE 6c).
+      // R[a] = a fresh array (`c == 0`) or map (`c == 1`). `b` is the element
+      // or entry count of a literal; the runtime pre-sizes the block with it,
+      // which is only a capacity (the VM ignores it too).
       cg.movImm(X64Reg::Rdi, instr.c);
+      cg.movImm(X64Reg::Rsi, instr.b);
       cg.callLabel(rt.tableNew);
       storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       break;
@@ -3879,8 +3900,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   std::vector<AotExternThunk> externThunks;
   std::vector<AotCallbackSignature> callbackSignatures;
   std::unordered_set<std::string> resolvedExterns;
+  std::unordered_map<std::string, std::string> rejectedExterns;
   if (mode == LinkMode::Hosted) {
-    externThunks = collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi);
+    externThunks = collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi,
+                                       &rejectedExterns);
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
   }
 
@@ -3988,7 +4011,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
-  GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns);
+  GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns, rejectedExterns);
   // One hidden global per shared class table: the builder stores the table
   // there on its first call and returns the cached value afterwards. The slot
   // starts `Unset`, so no program can observe it.

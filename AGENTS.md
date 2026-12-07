@@ -666,11 +666,18 @@ what is not true rather than reporting it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct in the *fixed prefix*
-  of a C variadic is unimplemented -- `validateSignature` refuses it with a
-  dedicated message on both engines rather than mis-compiling the call (PHASE
-  7f.14, BACKLOG §6 item 45); a scalar prefix and a struct in the tail walker's
-  own paths are done.
+  to a callback is rejected by both engines. A struct in the *fixed prefix* of a
+  C variadic works on both, because the prefix is placed by the ordinary struct
+  path -- `callDynamic` in the VM, and in the thunk one `AotThunkParam` per
+  eightbyte, so the tail's `fixedGpr`/`fixedSse` counts count eightbytes and a
+  class-MEMORY struct travels in `stackArgs` -- and only the tail is special
+  (PHASE 7f.14, BACKLOG §6 item 45). What the AOT backend still refuses is a
+  fixed prefix that *spills*: the tail's outgoing area is reserved below the
+  fixed frame, so the prefix must stay in the registers. That limit predates the
+  struct case, applies to scalars too, and now has a dedicated message naming the
+  rule (`tests/errors/variadic_prefix_spill.oskl`) instead of the generic "no
+  stub". `tests/native_build_variadic_prefix.oskl` runs the three supported
+  shapes against the VM through the preloaded helper.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**
@@ -1050,12 +1057,16 @@ corpus are clean.
 ## Benchmarks
 
 - `benchmarks/` holds the suite: `startup`, `fib`, `arith`, `arrays`,
-  `strings` and `classes`, each written once per language, all printing the
-  same checksum. `classes` is the row that measures the class representation
-  (construction, method dispatch, field access) and `cpp` is its zero-overhead
-  reference column; `arith` measures a top-level integer loop, which the AOT
-  register allocator wins by 350x because the tiered JIT compiles a *called*
-  proto and the root chunk runs once.
+  `strings`, `classes` and `classes-shared`, each written once per language
+  where the shape exists, all printing the same checksum. `classes` is the row
+  that measures the class representation (construction, method dispatch, field
+  access) and `cpp` is its zero-overhead reference column; `classes-shared` is
+  the same workload over a class with no `init`, the only shape the AOT backend
+  gives a shared method table, so it is **Oskel-only** and every other column
+  reports `n/a` with the missing file named (an `Unavailable`, not a `fail`).
+  `arith` measures a loop inside a leaf function, which the JIT now compiles on
+  its first call (`Jit::getHot` compiles a proto that has a backward branch
+  immediately) and the AOT register allocator still wins.
   `python3 benchmarks/run.py` runs what is installed and prints a Markdown
   table; `--output docs/benchmarks.md` regenerates the checked-in one. It is
   not in CI: it needs `cc`, `node`, `lua` and `luajit`, and a timing test on a

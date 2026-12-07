@@ -10,38 +10,51 @@ the reason -- and `n/a` that its runtime is not installed here.
 
 | benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | 1.6 | 1.5 | 0.2 | 40.4 | 0.8 | 0.8 | 0.9 | 1.6 | 36.0 | 12.5 | 28.3 | 1.1 |
-| fib | 857.6 | 861.9 | 37.2 | 89.7 | 2.0 | 2.0 | 3.0 | 6.6 | 50.2 | 107.5 | 40.0 | 46.9 |
-| arith | 4445.5 | 4423.6 | 12.7 | 433.0 | 0.7 | 0.7 | 0.9 | 9.6 | 57.1 | 2358.1 | 49.5 | 120.6 |
-| arrays | 145.5 | 150.6 | 8.9 | 53.7 | 1.6 | 3.4 | 1.9 | 10.4 | 55.0 | 32.5 | 44.1 | 12.3 |
-| strings | 26.8 | 26.2 | 4.4 | 46.9 | 2.6 | 2.7 | 3.1 | 5.4 | 74.0 | 18.9 | 37.2 | 11.9 |
-| classes | 1267.2 | 1268.0 | 87.9 | 307.7 | 0.7 | 0.6 | 0.9 | 1.9 | 78.8 | 105.9 | 36.4 | 55.3 |
+| startup | 1.6 | 1.6 | 0.3 | 34.2 | 0.7 | 0.7 | 1.0 | 1.6 | 34.4 | 12.0 | 30.1 | 1.1 |
+| fib | 838.7 | 824.5 | 37.6 | 82.2 | 2.0 | 2.0 | 2.9 | 6.1 | 49.9 | 106.5 | 39.0 | 46.3 |
+| arith | 14.4 | 4583.9 | 12.4 | 415.9 | 0.7 | 0.7 | 0.9 | 9.3 | 53.1 | 2278.2 | 52.3 | 120.5 |
+| arrays | 143.2 | 144.5 | 8.8 | 51.3 | 1.6 | 3.7 | 1.9 | 9.6 | 56.4 | 33.2 | 43.3 | 11.9 |
+| strings | 26.6 | 26.4 | 4.6 | 45.1 | 2.6 | 2.6 | 3.0 | 5.2 | 68.3 | 18.6 | 39.1 | 11.8 |
+| classes | 1239.3 | 1246.3 | 70.8 | 313.4 | 0.7 | 0.7 | 0.9 | 1.8 | 76.6 | 101.9 | 35.8 | 56.3 |
+| classes-shared | 1101.6 | 1091.4 | 60.8 | 244.7 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Same numbers relative to `oskel-aot` (lower is better):
 
 | benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | x6.52 | x6.38 | x166.54 | x3.40 | x3.18 | x3.91 | x6.63 | x148.35 | x51.69 | x116.73 | x4.72 |
-| fib | x23.08 | x23.20 | x2.41 | x0.05 | x0.05 | x0.08 | x0.18 | x1.35 | x2.89 | x1.08 | x1.26 |
-| arith | x351.28 | x349.55 | x34.21 | x0.06 | x0.05 | x0.07 | x0.76 | x4.51 | x186.33 | x3.91 | x9.53 |
-| arrays | x16.42 | x17.00 | x6.06 | x0.18 | x0.38 | x0.21 | x1.17 | x6.21 | x3.67 | x4.98 | x1.38 |
-| strings | x6.17 | x6.03 | x10.79 | x0.59 | x0.62 | x0.70 | x1.24 | x17.00 | x4.35 | x8.54 | x2.73 |
-| classes | x14.42 | x14.43 | x3.50 | x0.01 | x0.01 | x0.01 | x0.02 | x0.90 | x1.20 | x0.41 | x0.63 |
+| startup | x5.97 | x5.95 | x129.03 | x2.55 | x2.49 | x3.68 | x5.89 | x129.53 | x45.05 | x113.47 | x4.22 |
+| fib | x22.29 | x21.91 | x2.19 | x0.05 | x0.05 | x0.08 | x0.16 | x1.33 | x2.83 | x1.04 | x1.23 |
+| arith | x1.17 | x371.09 | x33.67 | x0.05 | x0.06 | x0.07 | x0.75 | x4.30 | x184.43 | x4.23 | x9.76 |
+| arrays | x16.29 | x16.43 | x5.83 | x0.19 | x0.42 | x0.22 | x1.09 | x6.42 | x3.77 | x4.92 | x1.35 |
+| strings | x5.75 | x5.70 | x9.75 | x0.56 | x0.56 | x0.66 | x1.12 | x14.76 | x4.01 | x8.44 | x2.54 |
+| classes | x17.50 | x17.60 | x4.42 | x0.01 | x0.01 | x0.01 | x0.03 | x1.08 | x1.44 | x0.51 | x0.80 |
+| classes-shared | x18.12 | x17.95 | x4.03 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Commands:
 
-- `oskel-vm`: `/workspace/project/Oskel/build/oskel /workspace/project/Oskel/benchmarks/startup.oskl`
-- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /workspace/project/Oskel/benchmarks/startup.oskl`
+- `oskel-vm`: `/workspace/project/Oskel/build/oskel /tmp/perfwt/benchmarks/startup.oskl`
+- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /tmp/perfwt/benchmarks/startup.oskl`
 - `oskel-aot`: `<build>/startup`
-- `oskel-wasm`: `/usr/local/bin/node /workspace/project/Oskel/tests/run_wasm.cjs <build>/startup.wasm`
+- `oskel-wasm`: `/usr/local/bin/node /tmp/perfwt/tests/run_wasm.cjs <build>/startup.wasm`
 - `c`: `<build>/startup_c`
 - `cpp`: `<build>/startup_cpp`
 - `rust`: `<build>/startup_rs`
 - `go`: `<build>/startup_go`
 - `java`: `/usr/bin/java -cp <build>/startup_java startup`
-- `python`: `/usr/local/bin/python3 /workspace/project/Oskel/benchmarks/startup.py`
-- `node`: `/usr/local/bin/node /workspace/project/Oskel/benchmarks/startup.js`
-- `lua`: `/usr/bin/lua5.4 /workspace/project/Oskel/benchmarks/startup.lua`
+- `python`: `/usr/local/bin/python3 /tmp/perfwt/benchmarks/startup.py`
+- `node`: `/usr/local/bin/node /tmp/perfwt/benchmarks/startup.js`
+- `lua`: `/usr/bin/lua5.4 /tmp/perfwt/benchmarks/startup.lua`
+
+Not measured:
+
+- `classes-shared/c`: no classes-shared.c
+- `classes-shared/cpp`: no classes-shared.cpp
+- `classes-shared/go`: no classes-shared.go
+- `classes-shared/java`: no classes-shared.java
+- `classes-shared/lua`: no classes-shared.lua
+- `classes-shared/node`: no classes-shared.js
+- `classes-shared/python`: no classes-shared.py
+- `classes-shared/rust`: no classes-shared.rs
 
 Runtimes:
 

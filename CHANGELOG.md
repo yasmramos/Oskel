@@ -25,6 +25,28 @@ may change between minor versions.
   `tests/native_build_ui_controls.oskl`,
   `oskel.build_binary_ui_controls` and `oskel.build_wasm_ui_controls` pin them.
 
+- **`std.ui.layout.GridLayout` and `StackLayout`.** The layout layer gains a
+  fixed-column grid and an overlay stack over a shared `Layout` base.
+  `GridLayout(columns, children)` shares the inner width across the columns,
+  sizes each row to its tallest child and wraps children left to right with
+  `withColumns`, `withGap` and `withPadding`. `StackLayout(children)` puts every
+  child in the same box, paints later children on top and hit-tests in reverse
+  paint order; `withAlign` selects `START`, `CENTER`, `END` or `STRETCH`, and
+  `withPadding` insets the box. Both walk like a `Column` for focus, pointer
+  state and scrolling, and disabling either disables its children. They are
+  pure Oskel over the portable surface, so the VM, `oskel build` and
+  WebAssembly agree; `tests/native_build_ui_layout.oskl`,
+  `oskel.build_binary_ui_layout` and `oskel.build_wasm_ui_layout` pin them.
+
+- **A `classes-shared` benchmark and per-language sources.** The `classes`
+  workload over a class with no `init` is the only shape the AOT backend gives
+  a shared method table (PHASE 6.8), so the pair of rows separates what the
+  per-instance table costs in time (about 10% on the recorded machine) from
+  what it costs in memory. The row is Oskel-only, and the runner now knows
+  which source suffix each column needs: a benchmark a language does not have
+  reports `n/a` with the missing file named, instead of the `fail` a missing
+  file used to produce. `docs/benchmarks.md` is regenerated.
+
 - **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
   into a canonical layout: two-space indentation, one space around the
   unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,
@@ -449,6 +471,26 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+
+- **The tiered JIT compiles a proto that contains a loop on its first call.**
+  Compilation was tiered on a proto's *calls*, so a leaf function called once
+  that loops for millions of iterations -- `fn arith()` in the benchmark suite
+  -- never reached the threshold and ran interpreted. `Jit::getHot` now checks
+  for a backward branch (`protoHasLoop`) and compiles immediately; a leaf
+  without a loop still waits for `kHotThreshold` calls. `arith` on the VM goes
+  from 4445 ms to 14.4 ms, and `jit_test` pins that a loop proto compiles on its
+  first call and computes the interpreter's result.
+
+- **Map literals and class instances allocate their entry block once.** The
+  compiler passes a map or struct literal's entry count as `NEWTABLE`'s `b`,
+  and the AOT runtime pre-sizes the block instead of growing it on the first
+  insert (the VM and WebAssembly keep ignoring the hint, so the bytecode and
+  the observable behaviour are unchanged). A class instance map is now a
+  literal with one entry per field, and the append path checks the capacity and
+  the hash index inline, so `blockEnsure` and `mapIndexInsert` are reached only
+  when they have work. The `classes` benchmark's AOT image goes from 87.9 ms to
+  70.8 ms and a two-entry map literal from 37 ms to 18 ms per 200 000, with the
+  same checksum on all three engines.
 
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),

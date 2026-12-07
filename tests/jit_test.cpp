@@ -697,6 +697,23 @@ int main() {
     check(direct.getHot(proto) == forced, "getHot reuses a directly compiled entry");
   }
 
+  // --- A proto with a loop compiles on its first call ------------------------
+  {
+    // A call counter never fires for a function that is called once and loops
+    // for millions of iterations, so a loop proto is compiled immediately; the
+    // loop repays the compilation. `arith` in the benchmark suite is the shape.
+    Bytecode bc = compileSource(
+        "fn work(n) { var s = 0; var i = 0; while (i < n) { s = s + i; i = i + 1; } return s; }\n");
+    std::shared_ptr<const Bytecode> proto = findProto(bc, "work");
+    Jit jit;
+    JitFunction* first = jit.getHot(proto);
+    check(first != nullptr, "a loop proto compiles on its first call");
+    check(jit.compiledCount() == 1, "the loop proto is counted as compiled");
+    if (first) {
+      check(first->call({Value(10)}).asInt() == 45, "the compiled loop sums like the interpreter");
+    }
+  }
+
   // --- The cache is bounded and evicts the oldest entry ----------------------
   {
     Jit jit;

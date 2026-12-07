@@ -90,10 +90,11 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
 }
 
 // Container kinds that hold an array of children. `RadioGroup` and `FormField`
-// extend `Column`, so they walk like one.
+// extend `Column`; the layout containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField" || kind == "FlexLayout";
+         kind == "FormField" || kind == "FlexLayout" ||
+         kind == "GridLayout" || kind == "StackLayout";
 }
 
 // Container kinds that hold one child. `Card` extends `Panel`; `Expander`
@@ -273,7 +274,8 @@ fn scrollHit(node: any, x: int, y: int): any {
   if (kind == "Padding" || kind == "Panel") {
     return scrollHit(node.child, x, y);
   }
-  if (kind == "Column" || kind == "Row" || kind == "FlexLayout") {
+  if (kind == "Column" || kind == "Row" || kind == "FlexLayout" ||
+      kind == "GridLayout" || kind == "StackLayout") {
     for child in node.children {
       let hit = scrollHit(child, x, y);
       if (hit != nil) {

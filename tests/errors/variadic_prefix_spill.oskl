@@ -1,0 +1,21 @@
+// expect-exit: 65
+// expect-message: must keep its fixed prefix in the integer and SSE registers
+// A C variadic's tail area is reserved below the fixed frame, so the fixed
+// prefix has to stay in the registers. Six integer eightbytes are taken here
+// (four scalars plus the struct's two), so `tailCount` would spill and the
+// AOT backend refuses the declaration instead of emitting a call that puts the
+// prefix and the tail in the wrong order.
+//
+// The VM marshals this shape, so the fixture is a build-only test: it is
+// skipped by the `tests/errors/*.oskl` glob and registered explicitly.
+struct Wide {
+  a: int64;
+  b: int64;
+}
+
+extern "C" {
+  fn prefix_wide_tail(a: int32, b: int32, c: int32, d: int32, w: Wide,
+                      tailCount: int32, ...): int64;
+}
+
+print(prefix_wide_tail(1, 2, 3, 4, {a: 5, b: 6}, 3, 7, 8, 9));

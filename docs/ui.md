@@ -20,7 +20,8 @@ the layout, display-list, focus and pointer entry points. Each widget is its
 own class module under `std/ui/widgets/`, the two contracts live in
 `std/ui/widgets/contracts.oskl`, and the primitives and tree traversal they
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
-`std/ui/layout.oskl`; `FlexLayout` is the first one. `import std.ui as ui;` and
+`std/ui/layout.oskl`; `FlexLayout`, `GridLayout` and `StackLayout` are the
+current ones, over a shared `Layout` base. `import std.ui as ui;` and
 `import std.ui.*;` keep working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
@@ -165,6 +166,8 @@ they are not part of the public API and are not documented for users.
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `FlexLayout(direction, children)` | flex container; `direction` is `layout.Direction.ROW` or `layout.Direction.COLUMN`. `withGap(px)`, `withJustify(justify)`, `withAlign(align)`, `withWrap(bool)`, `withAlignContent(alignContent)` and `withPadding(px)` configure it. Children opt into growing, shrinking and a fixed basis with `withFlex(grow, shrink, basis)`; a negative basis keeps the measured main size. See [FlexLayout](#flexlayout) |
+| `GridLayout(columns, children)` | fixed-column grid; cells share the inner width, each row takes its tallest child, and children wrap left to right and top to bottom. `withColumns(count)`, `withGap(px)` and `withPadding(px)` configure it. See [GridLayout](#gridlayout) |
+| `StackLayout(children)` | overlay container; every child occupies the same box, later children paint on top, and hit testing walks in reverse paint order. `withAlign(align)` chooses `START`, `CENTER`, `END` or `STRETCH` (the default), and `withPadding(px)` insets the box. See [StackLayout](#stacklayout) |
 | `Padding(all, child)` | inset one child |
 | `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px and the child fills the rest |
@@ -385,6 +388,49 @@ line by the stacked line heights); `place` resolves the actual frame. A
 `FlexLayout` paints nothing, and disabling it disables its children. It walks
 like a `Column` for focus, hit testing, pointer state and scrolling.
 
+### GridLayout
+
+`std.ui.layout.GridLayout` is the fixed-column grid. The column count is the
+only structural parameter; children fill the columns left to right and wrap to
+the next row. Cells share the inner width equally and each row is as tall as
+its tallest measured child.
+
+```oskel
+let grid = layout.GridLayout(3, [
+  ui.Text("A", 14),
+  ui.Text("B", 14),
+  ui.Text("C", 14),
+  ui.Text("D", 14),
+]).withGap(8).withPadding(12);
+```
+
+`withColumns(count)` changes the column count without rebuilding the tree,
+`withGap(px)` sets both the column and row gap, and `withPadding(px)` insets the
+grid. `measure` reports the intrinsic content size; `place` resolves the actual
+cells in the frame the parent gives it. A grid paints nothing and walks like a
+`Column` for focus, hit testing, pointer state and scrolling.
+
+### StackLayout
+
+`std.ui.layout.StackLayout` puts every child in the same box, so later children
+paint over earlier ones. It is the overlay and badge container.
+
+```oskel
+let stack = layout.StackLayout([
+  ui.Image("cover.png", 320, 180),
+  ui.Badge("New"),
+]).withAlign(layout.Align.CENTER).withPadding(8);
+```
+
+`withAlign(align)` applies to both axes: `STRETCH` (the default) fills the
+inner box, while `START`, `CENTER` and `END` use the child's measured size and
+position it inside the box. `withPadding(px)` insets the box. `measure` reports
+the intrinsic content size; `place` fills the frame the parent gives it. Hit
+testing walks the children in reverse paint order, so the topmost widget wins;
+`setHover` and `setPressed` follow the same rule, and a lower child is cleared
+when the pointer is over a higher one. A stack paints nothing and walks like a
+`Column` for focus, pointer state and scrolling.
+
 ## Display list
 
 `commands(root)` returns an array in paint order:
@@ -463,8 +509,11 @@ build.
   Up/Down preserve the caret's horizontal offset as closely as the target row
   allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
   viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
-- There is no alignment, border or animation beyond the window's per-frame
-  redraw. `Image` loads from a file path, scales into its box and silently draws
+- There is no border or animation beyond the window's per-frame redraw.
+  Alignment is available through `StackLayout` (and `FlexLayout`'s
+  cross-axis `Align`); a single child can be aligned by putting it in a
+  one-child `StackLayout`.
+  `Image` loads from a file path, scales into its box and silently draws
   nothing when the renderer cannot decode the file; `withFit("contain")` and
   `withFit("cover")` preserve the source ratio once the renderer knows the
   decoded dimensions. `Scroll` scrolls vertically by default and horizontally
@@ -554,7 +603,7 @@ build.
 | `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
-| `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout` measures and places rows, columns, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

@@ -38,8 +38,9 @@
 //   }
 //
 // Layout is deliberately small: a column stacks its children, a row places
-// them side by side, padding insets one child, and a panel paints a surface
-// around one child. `layout` measures text with a fixed 0.6 advance per
+// them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
+// and overlay composition, padding insets one child, and a panel paints a
+// surface around one child. `layout` measures text with a fixed 0.6 advance per
 // character and a 1.4 line height, which keeps a headless layout
 // deterministic. A renderer that owns a real font passes its own measurer to
 // `layoutWith`; the tree itself never calls a graphics API.
@@ -110,6 +111,8 @@ let Rating = RatingClass;
 let Card = CardClass;
 let FormField = FormFieldClass;
 let FlexLayout = layoutModule.FlexLayout;
+let GridLayout = layoutModule.GridLayout;
+let StackLayout = layoutModule.StackLayout;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
