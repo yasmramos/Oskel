@@ -202,6 +202,10 @@ struct AsmFunction {
   std::string name;
   std::vector<ffi::TypeSpec> paramTypes;
   ffi::TypeSpec returnType;
+  // A C variadic (`asm fn f(a: int64, ...): int64`). The fixed prefix uses the
+  // ordinary register contract; the body reads the trailing arguments from the
+  // frame the AOT thunk builds (see `native/asm.h`).
+  bool variadic = false;
   std::vector<AsmInstruction> body;
 };
 

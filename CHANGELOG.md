@@ -40,6 +40,20 @@ may change between minor versions.
   parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
   `shutdown` and `exit`. See `docs/oskel-lsp.md`.
 
+- **`asm fn` aggregate and variadic parameters (PHASE 13.8).** A struct
+  parameter now arrives as a pointer to a private frame copy and a struct
+  return is written through `r10` (or the hidden `sret` pointer), so a body can
+  use the aggregate classes the AOT thunk already marshals. A callback
+  parameter is a C function pointer in a GPR and the new `call <reg>` mnemonic
+  invokes it. A C variadic exposes its promoted tail as 8-byte slots through
+  `r11`, with the element count in `r12`; the fixed prefix keeps the ordinary
+  body contract. The `.oskc` image carries the variadic flag, the body frame is
+  aligned before a callback call, and a freestanding image builds callback
+  stubs with the Linux `mmap`/`mprotect` syscalls instead of unresolved libc
+  calls. `tests/native_build_asm_aggregates.oskl` pins the register and
+  class-MEMORY structs, both struct-return paths, a callback and the integer
+  and double tails, from source and through `.oskc`.
+
 - **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
   container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and
   `AlignContent` are enums, so a direction or a distribution mode cannot be
