@@ -674,7 +674,11 @@ inline std::string canonicalSignature(const std::vector<TypeSpec>& params,
 // `variadic` is true for a C variadic (`fn printf(fmt: cstring, ...): int`).
 // Such a declaration goes through the descriptor stub (the register thunks
 // cannot express a variable argument list), so it needs `caps.variadic` and is
-// not bound by the register budget below; its return must be a scalar.
+// not bound by the register budget below; its return must be a scalar. A struct
+// in the fixed prefix is allowed and classified exactly as it is in a fixed
+// signature, because both marshallers walk the prefix through their ordinary
+// path and only the tail is special; a callback there stays refused, because a
+// generated function pointer in the prefix would have to outlive the tail walk.
 //
 // `caps` is the ABI this check is asked about; the default is this build. Pass
 // `kFullAbiCapabilities` to ask whether the vocabulary can express the
@@ -711,7 +715,7 @@ inline std::string validateSignature(const std::vector<TypeSpec>& params,
              "argument list per call, on the x86-64 ABI, which this destination does not have";
     }
     for (const TypeSpec& spec : params) {
-      if (spec.isStruct || spec.isCallback) {
+      if (spec.isCallback) {
         return "a variadic 'extern \"C\"' function takes only scalar parameters before the '...'";
       }
     }

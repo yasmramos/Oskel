@@ -26,7 +26,7 @@ a section is a closed item.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 6 | 1 | 4 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 10 | 4 | 8 | 14 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 10 | 4 | 9 | 13 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 3 | 0 | 0 | 3 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 4 | 1 | 2 | 3 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **13** | **61** | **34** | **20** | **88** |
+| | **Total** | **0** | **13** | **61** | **34** | **21** | **87** |
 
 <!-- backlog-dashboard:end -->
 
@@ -739,23 +739,27 @@ a section is a closed item.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-45. **[P3]** A struct in the fixed prefix of a C variadic is unimplemented
-    (PHASE 7f.14). `validateSignature` rejects it with `a variadic 'extern "C"'
-    function takes only scalar parameters before the '...'` on both engines, so
-    nothing is mis-compiled, but the shape `void f(struct P p, ...)` cannot be
-    declared. The fixed prefix is marshalled by the ordinary register path in
-    both marshallers (the VM's descriptor stub and the AOT thunk's prefix
-    writer), which places scalars; a struct would need the eightbyte
-    classification there, plus the `sret` shift when the struct is class MEMORY,
-    before the tail walker continues the register allocation. No C library in
-    the standard library takes that shape -- a printf-style API takes scalars --
-    so the priority is low. `tests/errors/variadic_struct_prefix.oskl` pins the
-    refusal -- with the host-ABI clause left open, because an ABI without
-    struct-by-value reports that limitation before the variadic rule, while
-    `oskel.build_variadic_struct_prefix_error` pins the variadic wording against
-    the x86-64 AOT ABI on every host; a slice that lifts the gap must flip the
-    fixture into a hosted parity run with a helper that reads both the struct and
-    the tail.
+45. **[P3] [done]** A struct in the fixed prefix of a C variadic. The note
+    assumed both marshallers would need the eightbyte classification there, and
+    that the `sret` shift would have to be folded in before the tail walker
+    continues. They did not: `callDynamic` (the VM) and `collectExternThunks`
+    (the AOT backend) already place a struct through their ordinary path, one
+    `AotThunkParam` per eightbyte -- so the tail's `fixedGpr`/`fixedSse` counts
+    were already counting eightbytes -- with a class-MEMORY one in `stackArgs`,
+    and a variadic return is a scalar, so there is no `sret`. Lifting the rule in
+    `validateSignature` was the whole fix. The real limit is different and older:
+    the fixed prefix must stay in the registers, because the tail's outgoing area
+    is reserved below the fixed frame, so a prefix that spills is refused. That
+    applies to scalars too and now names the rule instead of the generic "cannot
+    be resolved by the AOT backend".
+    `tests/native_build_variadic_prefix.oskl` covers a one-eightbyte struct, a
+    class-MEMORY struct and a scalar-then-struct prefix with an int/double tail,
+    all compared with the VM through the preloaded helper
+    (`oskel.build_hosted_variadic_struct_prefix`);
+    `tests/errors/variadic_prefix_spill.oskl` pins the spill message as a
+    build-only test, and `tests/errors/variadic_struct_prefix.oskl` is gone
+    because the shape it refused now compiles. A callback in the prefix stays
+    refused.
 
 46. **[P1] (increment 1 landed) The dynamic-FFI builtins are no longer
     VM-only.** `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on
