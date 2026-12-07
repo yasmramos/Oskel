@@ -38,6 +38,17 @@ may change between minor versions.
   agree; `tests/native_build_ui_tree.oskl`, `oskel.build_binary_ui_tree` and
   `oskel.build_wasm_ui_tree` pin them.
 
+- **`std.ui.Breadcrumb`.** The widget layer gains a horizontal navigation
+  trail over string labels. A click selects a label and calls `onSelect(index)`,
+  Left/Right move the selection while focused, Home/End jump to the ends, and
+  `select`, `selectFirst`, `selectLast` and `isItemDisabled` are the
+  programmatic surface. `withSize`/`withGap`/`withSeparator`/
+  `withSeparatorColor`/`withStyle`/`withDisabledItem`/`withDisabledItems`/
+  `withDisabled` configure it. It is pure Oskel over the portable surface, so
+  the VM, `oskel build` and WebAssembly agree;
+  `tests/native_build_ui_breadcrumb.oskl`, `oskel.build_binary_ui_breadcrumb`
+  and `oskel.build_wasm_ui_breadcrumb` pin them.
+
 - **`std.ui.layout.GridLayout` and `StackLayout`.** The layout layer gains a
   fixed-column grid and an overlay stack over a shared `Layout` base.
   `GridLayout(columns, children)` shares the inner width across the columns,

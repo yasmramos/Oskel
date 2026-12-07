@@ -1,0 +1,185 @@
+// Horizontal breadcrumb trail: layout, display list, pointer, keyboard,
+// callback and disabled behaviour must agree on the VM, under `oskel build`
+// and on WebAssembly.
+import std.ui as ui;
+
+fn checkEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn check(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn countText(commands: array, text: string): int {
+  var count = 0;
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+fn findColor(commands: array, color: int): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "rect" && commands[i].color == color) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findCommand(commands: array, kind: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == kind) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+var picked = -1;
+var changes = 0;
+fn onPick(index: int): void {
+  picked = index;
+  changes = changes + 1;
+}
+
+let crumb = ui.Breadcrumb(["Home", "Library", "Data"], 2, onPick)
+.withSize(10, 6, 14)
+.withGap(4)
+.withSeparator("/");
+checkEq(type(crumb), "Breadcrumb");
+checkEq(crumb.selected, 2);
+let measured = crumb.measure(400, (text: any, size: any) => len(text) * size);
+checkEq(measured[0], 334);
+checkEq(measured[1], 31);
+
+let root = ui.Window("Breadcrumb", 400, 31, crumb);
+ui.layout(root, 400, 31);
+let commands = ui.commands(crumb);
+check(findText(commands, "Home") != nil);
+check(findText(commands, "Library") != nil);
+check(findText(commands, "Data") != nil);
+checkEq(countText(commands, "/"), 2);
+check(findColor(commands, 0xFFDBEAFE) != nil);
+check(findColor(commands, 0xFFF3F4F6) == nil);
+
+let home = findText(ui.commands(crumb), "Home");
+let library = findText(ui.commands(crumb), "Library");
+let data = findText(ui.commands(crumb), "Data");
+let homeX = home.x + int(home.w / 2);
+let libraryX = library.x + int(library.w / 2);
+let dataX = data.x + int(data.w / 2);
+checkEq(type(ui.hitTest(root, homeX, 15)), "Breadcrumb");
+checkEq(type(ui.hitTest(root, libraryX, 15)), "Breadcrumb");
+
+check(ui.click(root, homeX, 15));
+checkEq(crumb.selected, 0);
+checkEq(picked, 0);
+checkEq(changes, 1);
+checkEq(ui.click(root, homeX, 15), false);
+checkEq(changes, 1);
+check(findColor(ui.commands(crumb), 0xFFDBEAFE) != nil);
+
+check(ui.pointerMove(root, libraryX, 15));
+checkEq(crumb.hoverIndex, 1);
+check(findColor(ui.commands(crumb), 0xFFF3F4F6) != nil);
+check(ui.pointerMove(root, -1, -1));
+checkEq(crumb.hoverIndex, -1);
+check(!crumb.hover);
+
+_ = crumb.withDisabledItem(1, true);
+check(crumb.isItemDisabled(1));
+check(ui.pointerMove(root, libraryX, 15));
+checkEq(crumb.hoverIndex, -1);
+checkEq(ui.click(root, libraryX, 15), false);
+checkEq(crumb.selected, 0);
+checkEq(changes, 1);
+check(findColor(ui.commands(crumb), 0xFFF3F4F6) == nil);
+
+checkEq(type(ui.focusNext(root)), "Breadcrumb");
+check(crumb.focus);
+check(findCommand(ui.commands(crumb), "focus") != nil);
+check(ui.adjustFocused(root, 1));
+checkEq(crumb.selected, 2);
+checkEq(picked, 2);
+checkEq(changes, 2);
+checkEq(ui.adjustFocused(root, 1), false);
+checkEq(changes, 2);
+check(ui.homeFocused(root));
+checkEq(crumb.selected, 0);
+checkEq(changes, 3);
+check(ui.endFocused(root));
+checkEq(crumb.selected, 2);
+checkEq(changes, 4);
+check(ui.adjustFocused(root, -1));
+checkEq(crumb.selected, 0);
+checkEq(changes, 5);
+
+check(ui.click(root, dataX, 15));
+checkEq(crumb.selected, 2);
+checkEq(picked, 2);
+checkEq(changes, 6);
+
+_ = crumb.withDisabled(true);
+checkEq(ui.hitTest(root, homeX, 15), nil);
+checkEq(ui.adjustFocused(root, 1), false);
+checkEq(ui.click(root, homeX, 15), false);
+checkEq(crumb.selected, 2);
+check(findColor(ui.commands(crumb), 0xFFF9FAFB) != nil);
+check(findCommand(ui.commands(crumb), "focus") == nil);
+_ = crumb.withDisabled(false);
+checkEq(type(ui.hitTest(root, homeX, 15)), "Breadcrumb");
+
+let clamped = ui.Breadcrumb(["A", "B"], 9, nil);
+checkEq(clamped.selected, 1);
+let clampedNegative = ui.Breadcrumb(["A", "B"], -4, nil);
+checkEq(clampedNegative.selected, -1);
+let empty = ui.Breadcrumb([], -1, nil);
+checkEq(empty.selected, -1);
+checkEq(empty.adjust(1), false);
+checkEq(empty.select(0), false);
+checkEq(empty.selectFirst(), false);
+checkEq(empty.selectLast(), false);
+let emptyRoot = ui.Window("Empty breadcrumb", 120, 31, empty);
+ui.layout(emptyRoot, 120, 31);
+checkEq(len(ui.commands(empty)), 1);
+checkEq(ui.hitTest(emptyRoot, 10, 15), empty);
+
+let separator = ui.Breadcrumb(["A", "B"], 0, nil).withSeparator(">");
+let separatorRoot = ui.Window("Separator", 120, 31, separator);
+ui.layout(separatorRoot, 120, 31);
+checkEq(countText(ui.commands(separator), ">"), 1);
+
+let styled = ui.Breadcrumb(["A", "B", "C"], 1, nil)
+.withStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404, 0xFF050505)
+.withSeparator(">")
+.withSeparatorColor(0xFF060606)
+.withDisabledItems([2]);
+let styledRoot = ui.Window("Styled", 240, 31, styled);
+ui.layout(styledRoot, 240, 31);
+check(findColor(ui.commands(styled), 0xFF030303) != nil);
+checkEq(findText(ui.commands(styled), ">").color, 0xFF060606);
+checkEq(findText(ui.commands(styled), "C").color, 0xFF9CA3AF);
+check(styled.selectFirst());
+checkEq(styled.selected, 0);
+check(styled.selectLast());
+checkEq(styled.selected, 1);
+checkEq(styled.select(2), false);
+
+print("ui breadcrumb ok");

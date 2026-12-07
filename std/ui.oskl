@@ -62,6 +62,7 @@ import std.ui.widgets.DoubleSlider as DoubleSliderClass;
 import std.ui.widgets.List as ListClass;
 import std.ui.widgets.Table as TableClass;
 import std.ui.widgets.TreeView as TreeViewClass;
+import std.ui.widgets.Breadcrumb as BreadcrumbClass;
 import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
@@ -97,6 +98,7 @@ let DoubleSlider = DoubleSliderClass;
 let List = ListClass;
 let Table = TableClass;
 let TreeView = TreeViewClass;
+let Breadcrumb = BreadcrumbClass;
 let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
@@ -405,7 +407,8 @@ fn homeFocused(root: any): bool {
     return node.home();
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-      kind == "Menu" || kind == "Tabs" || kind == "Rating") {
+      kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "Rating") {
     return node.selectFirst();
   }
   return false;
@@ -422,7 +425,8 @@ fn endFocused(root: any): bool {
     return node.end();
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-      kind == "Menu" || kind == "Tabs" || kind == "Rating") {
+      kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "Rating") {
     return node.selectLast();
   }
   return false;
@@ -528,9 +532,10 @@ fn adjustFocused(root: any, delta: int): bool {
   }
   let kind = type(node);
   if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
-      kind != "Table" && kind != "TreeView" && kind != "Menu" &&
-      kind != "Input" && kind != "MenuBar" && kind != "Switch" &&
-      kind != "Radio" && kind != "Tabs" && kind != "Rating") {
+      kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
+      kind != "Menu" && kind != "Input" && kind != "MenuBar" &&
+      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+      kind != "Rating") {
     return false;
   }
   return node.adjust(delta);
