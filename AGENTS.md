@@ -980,6 +980,35 @@ what is not true rather than reporting it as a caveat:
   a value that would differ under a naive cast (`0.0` instead of the real
   number); otherwise the regression the test exists to catch goes unnoticed.
 
+## Classes in the AOT backend (shared method tables)
+
+- A `class` is parser sugar (DEVELOPMENT.md PHASE 6.8), and the AOT backend
+  builds the method table **once** for a class it can prove is uniform: the
+  constructor body is exactly the desugared shape (`NEWTABLE` entries,
+  `NEWTABLE` methods, one `SETTABLE self.<name> = CLOSURE` per method, return),
+  every method body's only upvalue is `self`, and no method name is read as a
+  **value**
+  (`let f = obj.name`) or reached through `super`. A class with `init`,
+  inheritance or such a read keeps the per-instance table. The full rules and the measurement are in DEVELOPMENT.md.
+- The shared table stores the method bodies tagged `AotTag::Unbound`, not
+  `Func`. `bound_call` that finds one appends the receiver to a fresh argument
+  window and calls the body directly (no closure, no cell, no `oskel_call`);
+  the body reads its receiver from a hidden local slot. The tag must never
+  reach a program value: the sharing analysis is what guarantees it, so a
+  change to the detection that lets an `Unbound` escape is a mis-compile.
+- Do **not** mark an unbound body by tagging its code pointer. Code addresses
+  are not aligned: bit 0 is set on roughly half of ordinary closures, so every
+  per-instance method was called with an extra receiver argument and a method
+  that read `self.x` segfaulted. A separate value tag is the marker.
+- A method reassignment (`obj.name = fn ...`) copies the table before writing
+  (copy-on-write), so the write stays on that instance; the copy is
+  unconditional because a reassignment is rare. `map.clone()` copies the table
+  pointer too, so a clone shares the table until it is written.
+- Fixture: `tests/native_build_shared_methods.oskl`
+  (`oskel.build_binary_shared_methods`), which covers a method that reads and
+  mutates `self`, parameters, a method calling a method, a nested closure
+  capturing `self`, a `length` method, a reassignment and the non-shared path.
+
 ## The type system: strong typing, `any` as the only dynamic type
 
 Oskel is dynamically typed today and is migrating to a **strongly typed** model
