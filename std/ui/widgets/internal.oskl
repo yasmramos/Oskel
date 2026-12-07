@@ -89,6 +89,27 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
   };
 }
 
+// Container kinds that hold an array of children. `RadioGroup` and `FormField`
+// extend `Column`, so they walk like one.
+fn isColumnLike(kind: string): bool {
+  return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
+         kind == "FormField";
+}
+
+// Container kinds that hold one child. `Card` extends `Panel`; `Expander`
+// hides its child while collapsed, which `visibleChild` answers.
+fn isSingleChild(kind: string): bool {
+  return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
+         kind == "Card" || kind == "Expander";
+}
+
+fn visibleChild(node: any): any {
+  if (type(node) == "Expander" && !node.expanded) {
+    return nil;
+  }
+  return node.child;
+}
+
 // Interactive widgets in tree order. Focus traversal is deliberately a free
 // helper over the class names, so adding a widget does not widen `Widget` with
 // a method every container has to forward.
@@ -120,9 +141,20 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "Slider" || kind == "List") {
+      kind == "Input" || kind == "Slider" || kind == "List" ||
+      kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
+      kind == "Rating") {
     if (!node.disabled) {
       out[len(out)] = node;
+    }
+    return;
+  }
+  if (kind == "Expander") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+      if (node.expanded) {
+        collectFocusable(node.child, out);
+      }
     }
     return;
   }
@@ -136,11 +168,14 @@ fn collectFocusable(node: any, out: array): void {
     }
     return;
   }
-  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
-    collectFocusable(node.child, out);
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      collectFocusable(child, out);
+    }
     return;
   }
-  if (kind == "Column" || kind == "Row") {
+  if (isColumnLike(kind)) {
     for child in node.children {
       collectFocusable(child, out);
     }
@@ -183,7 +218,9 @@ fn focusHit(root: any, x: int, y: int): bool {
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
       kind != "Input" && kind != "Slider" && kind != "List" &&
-      kind != "Table" && kind != "Menu" && kind != "MenuBar") {
+      kind != "Table" && kind != "Menu" && kind != "MenuBar" &&
+      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+      kind != "Expander" && kind != "Rating") {
     return clearFocus(root);
   }
   let list = [];
@@ -280,10 +317,14 @@ fn draggingControl(node: any): any {
     }
     return nil;
   }
-  if (kind == "Padding" || kind == "Panel") {
-    return draggingControl(node.child);
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      return draggingControl(child);
+    }
+    return nil;
   }
-  if (kind == "Column" || kind == "Row") {
+  if (isColumnLike(kind)) {
     for child in node.children {
       let hit = draggingControl(child);
       if (hit != nil) {
@@ -311,10 +352,14 @@ fn containsNode(node: any, target: any): bool {
     }
     return false;
   }
-  if (kind == "Padding" || kind == "Scroll") {
-    return containsNode(node.child, target);
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      return containsNode(child, target);
+    }
+    return false;
   }
-  if (kind == "Column" || kind == "Row") {
+  if (isColumnLike(kind)) {
     for child in node.children {
       if (containsNode(child, target)) {
         return true;
@@ -355,10 +400,14 @@ fn scrollAncestor(node: any, target: any): any {
     }
     return nil;
   }
-  if (kind == "Padding") {
-    return scrollAncestor(node.child, target);
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      return scrollAncestor(child, target);
+    }
+    return nil;
   }
-  if (kind == "Column" || kind == "Row") {
+  if (isColumnLike(kind)) {
     for child in node.children {
       let hit = scrollAncestor(child, target);
       if (hit != nil) {
@@ -397,7 +446,7 @@ fn dismissPopups(node: any): bool {
     }
     return changed;
   }
-  if (kind == "Column" || kind == "Row") {
+  if (isColumnLike(kind)) {
     var changed = false;
     for child in node.children {
       if (dismissPopups(child)) {
@@ -406,8 +455,12 @@ fn dismissPopups(node: any): bool {
     }
     return changed;
   }
-  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
-    return dismissPopups(node.child);
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      return dismissPopups(child);
+    }
+    return false;
   }
   return false;
 }

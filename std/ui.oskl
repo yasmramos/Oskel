@@ -63,6 +63,17 @@ import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
 import std.ui.widgets.Input as InputClass;
+import std.ui.widgets.Divider as DividerClass;
+import std.ui.widgets.Badge as BadgeClass;
+import std.ui.widgets.ProgressBar as ProgressBarClass;
+import std.ui.widgets.Switch as SwitchClass;
+import std.ui.widgets.Radio as RadioClass;
+import std.ui.widgets.RadioGroup as RadioGroupClass;
+import std.ui.widgets.Tabs as TabsClass;
+import std.ui.widgets.Expander as ExpanderClass;
+import std.ui.widgets.Rating as RatingClass;
+import std.ui.widgets.Card as CardClass;
+import std.ui.widgets.FormField as FormFieldClass;
 import std.ui.widgets.internal as internal;
 
 let Component = ComponentClass;
@@ -84,6 +95,17 @@ let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
 let Input = InputClass;
+let Divider = DividerClass;
+let Badge = BadgeClass;
+let ProgressBar = ProgressBarClass;
+let Switch = SwitchClass;
+let Radio = RadioClass;
+let RadioGroup = RadioGroupClass;
+let Tabs = TabsClass;
+let Expander = ExpanderClass;
+let Rating = RatingClass;
+let Card = CardClass;
+let FormField = FormFieldClass;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
@@ -373,7 +395,8 @@ fn homeFocused(root: any): bool {
   if (internal.isTextInput(node)) {
     return node.home();
   }
-  if (kind == "List" || kind == "Table" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "Menu" ||
+      kind == "Tabs" || kind == "Rating") {
     return node.selectFirst();
   }
   return false;
@@ -389,7 +412,8 @@ fn endFocused(root: any): bool {
   if (internal.isTextInput(node)) {
     return node.end();
   }
-  if (kind == "List" || kind == "Table" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "Menu" ||
+      kind == "Tabs" || kind == "Rating") {
     return node.selectLast();
   }
   return false;
@@ -494,7 +518,9 @@ fn adjustFocused(root: any, delta: int): bool {
   }
   let kind = type(node);
   if (kind != "Slider" && kind != "List" && kind != "Table" &&
-      kind != "Menu" && kind != "Input" && kind != "MenuBar") {
+      kind != "Menu" && kind != "Input" && kind != "MenuBar" &&
+      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+      kind != "Rating") {
     return false;
   }
   return node.adjust(delta);
@@ -505,7 +531,14 @@ fn adjustFocused(root: any, delta: int): bool {
 @MustUse
 fn expandFocused(root: any): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || (type(node) != "Menu" && type(node) != "MenuBar")) {
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "Expander") {
+    return node.expand();
+  }
+  if (kind != "Menu" && kind != "MenuBar") {
     return false;
   }
   return node.expand();
@@ -514,7 +547,14 @@ fn expandFocused(root: any): bool {
 @MustUse
 fn collapseFocused(root: any): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || (type(node) != "Menu" && type(node) != "MenuBar")) {
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "Expander") {
+    return node.collapse();
+  }
+  if (kind != "Menu" && kind != "MenuBar") {
     return false;
   }
   return node.collapse();

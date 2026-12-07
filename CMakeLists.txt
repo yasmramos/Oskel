@@ -2561,6 +2561,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The classic widget layer (`Divider`, `Badge`, `ProgressBar`, `Switch`,
+    # `Radio`, `RadioGroup`, `Tabs`, `Expander`, `Rating`, `Card` and
+    # `FormField`) is plain Oskel over the same portable surface, so the VM and
+    # `oskel build` must agree on layout, display list and interaction.
+    add_test(NAME oskel.build_binary_ui_widgets
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_widgets"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_widgets.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `std.path` is plain Oskel over the portable primitive surface, so it must
     # build to a native binary and agree with the VM. The fixture is the guard
     # that keeps the module on the portable primitive surface.

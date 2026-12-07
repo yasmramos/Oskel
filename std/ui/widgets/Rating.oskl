@@ -1,0 +1,168 @@
+// `std.ui.widgets.Rating` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A star rating. `value` is the number of filled stars and `max` the number
+// of stars; a click sets the value, clicking the current value clears it to
+// zero, and Left/Right (Home/End) move it while focused. `onChange(value)`
+// runs on every change. `withGlyphs` replaces the filled and empty marks.
+class Rating extends Component implements contracts.Interactive {
+  value: int;
+  max: int;
+  onChange: function;
+  size: int = 20;
+  gap: int = 2;
+  color: int = 0xFFF59E0B;
+  emptyColor: int = 0xFFD1D5DB;
+  hoverColor: int = 0xFFFBBF24;
+  disabledColor: int = 0xFFE5E7EB;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  star: string = "★";
+  emptyStar: string = "☆";
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+
+  fn init(value: int, max: int, onChange: function) {
+    self.value = value;
+    self.max = max > 0 ? max : 5;
+    self.onChange = onChange;
+  }
+
+  fn withStyle(color: int, emptyColor: int, hoverColor: int) {
+    self.color = color;
+    self.emptyColor = emptyColor;
+    self.hoverColor = hoverColor;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 20;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withGlyphs(filled: string, empty: string) {
+    self.star = filled;
+    self.emptyStar = empty;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let width = self.max * self.size + (self.max - 1) * self.gap;
+    return [width, int(self.size * 1.4)];
+  }
+
+  fn collect(out: array) {
+    var i = 0;
+    while (i < self.max) {
+      let filled = i < self.value;
+      let hovered = self.hoverIndex >= 0 && i <= self.hoverIndex;
+      let glyph = filled || hovered ? self.star : self.emptyStar;
+      var textColor = filled ? self.color : self.emptyColor;
+      if (hovered && !self.disabled) {
+        textColor = self.hoverColor;
+      }
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      }
+      let x = self.x + i * (self.size + self.gap);
+      internal.push(out, "text", x, self.y + self.size, self.size, self.size,
+            textColor, glyph, self.size);
+      i = i + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor,
+            "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn _indexAt(x: int): int {
+    var i = 0;
+    while (i < self.max) {
+      let left = self.x + i * (self.size + self.gap);
+      if (x >= left && x < left + self.size) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled || index < 0) {
+      return false;
+    }
+    var next = index + 1;
+    if (next == self.value) {
+      next = 0;
+    }
+    return self._set(next);
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    return self._set(self.value + delta);
+  }
+
+  fn selectFirst(): bool {
+    return self._set(0);
+  }
+
+  fn selectLast(): bool {
+    return self._set(self.max);
+  }
+
+  fn _set(value: int): bool {
+    var next = value;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > self.max) {
+      next = self.max;
+    }
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+}

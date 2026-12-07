@@ -1,0 +1,54 @@
+// `std.ui.widgets.Divider` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A thin rule between two regions. A horizontal divider fills the width it is
+// given and a vertical one fills the height; `withThickness` and `withColor`
+// adjust it. It never takes focus or pointer events.
+class Divider extends Component {
+  vertical: bool = false;
+  thickness: int = 1;
+  color: int = 0xFFE5E7EB;
+
+  fn init() {}
+
+  fn withVertical(enabled: bool) {
+    self.vertical = enabled;
+    return self;
+  }
+
+  fn withThickness(thickness: int) {
+    self.thickness = thickness > 0 ? thickness : 1;
+    return self;
+  }
+
+  fn withColor(color: int) {
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    if (self.vertical) {
+      return [self.thickness, 0];
+    }
+    return [0, self.thickness];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    if (self.vertical) {
+      super.place(x, y, self.thickness, h, measure);
+    } else {
+      super.place(x, y, w, self.thickness, measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.color, "", 0);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

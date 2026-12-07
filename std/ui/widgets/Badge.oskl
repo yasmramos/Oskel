@@ -1,0 +1,52 @@
+// `std.ui.widgets.Badge` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A small coloured label for a count or a state. It is display-only and takes
+// no focus; `withStyle` and `withSize` adjust the colours and the text size.
+class Badge extends Component {
+  label: string;
+  size: int = 12;
+  background: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  paddingX: int = 8;
+  paddingY: int = 3;
+
+  fn init(label: string) {
+    self.label = label;
+  }
+
+  fn withStyle(background: int, color: int) {
+    self.background = background;
+    self.color = color;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 12;
+    return self;
+  }
+
+  fn withPadding(paddingX: int, paddingY: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [measure(self.label, self.size) + self.paddingX * 2,
+            int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    internal.push(out, "text", self.x + self.paddingX,
+          self.y + int((self.h + self.size) / 2), self.w - self.paddingX * 2,
+          self.size, self.color, self.label, self.size);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}
