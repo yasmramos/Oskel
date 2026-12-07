@@ -1082,6 +1082,12 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- A local cell is recycled, not freed, when its frame returns: `leaveFrame` and
+  `unwindFramesTo` hand the cells of `locals_[localBase..]` to `cellPool_` when
+  `Ref::unique()` says nothing else holds them, and `DECLLOCAL` takes one from
+  the pool (a captured cell belongs to its closure and must never be pooled).
+  The pool is bounded by `kMaxPooledCells` and clears each cell's value on the
+  way in.
 - The interpreter's dispatch loop caches the current frame: its chunk, its
   instruction count and the register/local windows are re-derived only when
   `frames_.size()` **or** a shared-stack `data()` pointer changes -- a nested

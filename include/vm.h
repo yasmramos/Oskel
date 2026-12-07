@@ -128,6 +128,11 @@ class VM : public Runtime {
   std::vector<Value> registers_;
   std::vector<CallFrame> frames_;
   std::vector<CellPtr> locals_;
+  // Local cells a finished frame left behind, ready for the next call. A cell
+  // no closure captured has the local stack as its only owner, so reusing it
+  // removes one allocation (and one GC registration) per parameter and local
+  // of every interpreted call.
+  std::vector<CellPtr> cellPool_;
   // Dedicated per-call return cells for the kNoResult protocol (PHASE 6b fix).
   // The scratch used to live one slot below the callee's local window inside
   // `locals_`, where a nested call could overwrite it while its own frame was
@@ -191,6 +196,10 @@ class VM : public Runtime {
   // compiler bug reaches them.
   [[noreturn]] void regFail(int index);
   [[noreturn]] void localFail(int index);
+
+  // Moves the uniquely-owned cells of `locals_[base..]` into `cellPool_`; a
+  // cell a closure captured stays with the closure.
+  void recycleLocalsFrom(std::size_t base);
 
   // Runs until HALT or until a RETURN drops below `stopDepth`; the latter
   // returns the value produced by the frame that crossed the boundary.

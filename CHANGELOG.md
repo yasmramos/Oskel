@@ -494,6 +494,12 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Recycled local cells.** Every parameter and local of an interpreted call
+  allocated a `Cell`. A finished frame now returns the cells no closure captured
+  to a pool that `DECLLOCAL` reuses. A call with no parameters 96 ns -> 79 ns, a
+  four-parameter call 332 ns -> 278 ns; `classes` 1026 ms -> 963 ms, `arrays`
+  121 ms -> 111 ms, `strings` 23 ms -> 22 ms, `fib` 572 ms -> 505 ms.
+
 - **The interpreter caches the current frame.** `runFrames` re-read the
   frame's chunk, its instruction count and its register window once per
   instruction, and every register access paid a bounds check that built its
