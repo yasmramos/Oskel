@@ -45,6 +45,7 @@ constexpr std::int64_t kTagFloat = static_cast<std::int64_t>(AotTag::Float);
 constexpr std::int64_t kTagDouble = static_cast<std::int64_t>(AotTag::Double);
 constexpr std::int64_t kTagStr = static_cast<std::int64_t>(AotTag::Str);
 constexpr std::int64_t kTagFunc = static_cast<std::int64_t>(AotTag::Func);
+constexpr std::int64_t kTagUnbound = static_cast<std::int64_t>(AotTag::Unbound);
 constexpr std::int64_t kTagArray = static_cast<std::int64_t>(AotTag::Array);
 constexpr std::int64_t kTagMap = static_cast<std::int64_t>(AotTag::Map);
 constexpr std::int64_t kTagRange = static_cast<std::int64_t>(AotTag::Range);
@@ -225,6 +226,7 @@ struct CollectionEnv {
   CodeGen::Label strEq;        // long oskel_str_eq(AotString* a, AotString* b)
   CodeGen::Label strHash;      // long oskel_str_hash(AotString* s)
   CodeGen::Label mapFind;      // long oskel_map_find(AotMap* m, AotString* k)
+  CodeGen::Label mapCopy;      // AotMap* oskel_map_copy(AotMap* src), null on OOM
   CodeGen::Label mapIndexBuild;   // void oskel_map_index_build(AotMap* m)
   CodeGen::Label mapIndexFill;    // void oskel_map_index_fill(AotMap* m)
   CodeGen::Label mapIndexInsert;  // void oskel_map_index_insert(AotMap* m, long i)
@@ -831,6 +833,8 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
   // Functions and collections are rendered by the recursive repr helper, which
   // quotes nested strings, prints arrays as `[a, b]` and maps as `{k: v}`.
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagFunc));
+  cg.jcc(Jcc::Eq, asRepr);
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagUnbound));
   cg.jcc(Jcc::Eq, asRepr);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagArray));
   cg.jcc(Jcc::Eq, asRepr);
@@ -7324,58 +7328,54 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
-// `clone()`: a fresh map with the receiver's entries, as a new value.
-void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                        const DataBlob& msgArgc) {
+// `AotMap* oskel_map_copy(AotMap* src)`: a fresh map with the source's entries
+// and class identity, or null when the arena is exhausted. The `clone` method
+// and the copy-on-write a shared class table needs share it.
+void emitMapCopy(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 48);
-  cg.testReg(Rsi);
-  cg.jcc(Jcc::Ne, badArgc);
-  emitLoadMapReceiver(cg, Rbx, Rdx);
-  // Allocate a fresh map header with the receiver's capacity, then copy every
-  // 24-byte entry.
-  cg.movFromMem(R12, Rbx, kTableLengthOffset);
-  cg.movToMem(Rbp, -40, R12);           // count
+  cg.subRegImm32(Rsp, 32);
+  cg.movReg(Rbx, Rdi);                          // src
+  cg.movFromMem(R12, Rbx, kTableLengthOffset);  // count
+  cg.movToMem(Rbp, -24, R12);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotMapHeaderSize));
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movToMem(Rbp, -48, Rax);           // new header
+  cg.movToMem(Rbp, -32, Rax);  // new header
   cg.movImmToMem(Rax, kTableLengthOffset, 0);
   cg.movImmToMem(Rax, kTableCapacityOffset, 0);
   cg.movImmToMem(Rax, kTableBlockOffset, 0);
   cg.movImmToMem(Rax, kTableHashCapacityOffset, 0);
   cg.movImmToMem(Rax, kTableHashBlockOffset, 0);
-  // A clone of a class instance keeps its class identity and method table.
+  // A copy of a class instance keeps its class identity and method table.
   cg.movFromMem(R8, Rbx, kTableClassNameOffset);
   cg.movToMem(Rax, kTableClassNameOffset, R8);
   cg.movFromMem(R8, Rbx, kTableMethodsOffset);
   cg.movToMem(Rax, kTableMethodsOffset, R8);
-  cg.movFromMem(Rdi, Rbp, -40);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.imulImm32(Rdi, Rdi, static_cast<std::int32_t>(kMapEntrySize));
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movToMem(Rbp, -56, Rax);           // new block
-  cg.movFromMem(R8, Rbp, -48);
-  cg.movFromMem(R9, Rbp, -40);
+  cg.movToMem(Rbp, -40, Rax);  // new block
+  cg.movFromMem(R8, Rbp, -32);
+  cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kTableLengthOffset, R9);
   cg.movToMem(R8, kTableCapacityOffset, R9);
   cg.movToMem(R8, kTableBlockOffset, Rax);
-  cg.movFromMem(R9, Rbp, -40);          // count
-  cg.movFromMem(R10, Rbx, kTableBlockOffset);   // src
-  cg.movFromMem(R11, Rbp, -56);                 // dst
-  cg.movImmToMem(Rbp, -64, 0);                  // index
+  cg.movFromMem(R9, Rbp, -24);  // count
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);
+  cg.movFromMem(R11, Rbp, -40);
+  cg.movImmToMem(Rbp, -48, 0);  // index
   cg.bind(loop);
-  cg.movFromMem(R8, Rbp, -64);
+  cg.movFromMem(R8, Rbp, -48);
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ae, done);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
@@ -7389,14 +7389,45 @@ void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.movToMem(Rdx, 8, Rcx);
   cg.movFromMem(Rcx, Rax, 16);
   cg.movToMem(Rdx, 16, Rcx);
-  cg.movFromMem(R8, Rbp, -64);
+  cg.movFromMem(R8, Rbp, -48);
   cg.addImm32(R8, 1);
-  cg.movToMem(Rbp, -64, R8);
+  cg.movToMem(Rbp, -48, R8);
   cg.jmp(loop);
   cg.bind(done);
-  cg.movFromMem(Rdx, Rbp, -48);
+  cg.movFromMem(Rax, Rbp, -32);
+  cg.addImm32(Rsp, 32);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+  cg.bind(oom);
+  cg.xorReg(Rax, Rax);
+  cg.addImm32(Rsp, 32);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `clone()`: a fresh map with the receiver's entries, as a new value.
+void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                        const DataBlob& msgArgc) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Ne, badArgc);
+  emitLoadMapReceiver(cg, Rbx, Rdx);
+  cg.movReg(Rdi, Rbx);
+  cg.callLabel(env.mapCopy);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rdx, Rax);
   cg.movImm(Rax, kTagMap);
-  cg.addImm32(Rsp, 48);
+  cg.addImm32(Rsp, 16);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -7408,7 +7439,17 @@ void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
 
 // `oskel_member_get`'s map branch: the constant name has missed the entry
 // lookup, so it is `.length`, one of the ten bound methods, or no member.
-void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memberDone) {
+// How the member-resolution body below is used (BACKLOG §6 item 35).
+enum class MemberUse {
+  Value,  // `obj.name`: return the member; a bound method becomes a closure
+  Call,   // `obj.name(...)`: call a method's body directly, binding nothing
+};
+
+void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memberDone,
+                      CodeGen::Label returnLabel, MemberUse use, std::int64_t argcSlot,
+                      std::int64_t argsSlot) {
+  constexpr std::int64_t kCellTag = -72;
+  constexpr std::int64_t kCellPayload = -64;
   CodeGen::Label bind = cg.newLabel();
   CodeGen::Label b0 = cg.newLabel();
   CodeGen::Label b1 = cg.newLabel();
@@ -7440,6 +7481,64 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   cg.addReg(R10, Rax);
   cg.movFromMem(Rax, R10, kMapEntryValueOffset);
   cg.movFromMem(Rdx, R10, kMapEntryValueOffset + 8);
+  if (use == MemberUse::Call) {
+    // A shared class table stores its method bodies unbound: the value is an
+    // `Unbound` closure whose receiver is not captured. Call it with the
+    // receiver appended to the argument window. A per-instance closure (a
+    // class whose table is not shared, or a reassigned method) keeps the plain
+    // `oskel_call` path.
+    CodeGen::Label plain = cg.newLabel();
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
+    cg.jcc(Jcc::Ne, plain);
+    // Stash the closure; `Rbx`/`R12` hold the receiver throughout.
+    cg.movToMem(Rbp, kCellPayload, Rdx);
+    cg.movFromMem(R8, Rbp, argcSlot);  // argc
+    cg.movFromMem(R9, Rbp, argsSlot);  // args
+    cg.movReg(R11, R8);
+    cg.addImm32(R11, 1);
+    cg.shlImm8(R11, 4);  // bytes = (argc + 1) * 16
+    cg.movToMem(Rbp, kCellTag, R11);
+    cg.subReg(Rsp, R11);
+    cg.movReg(R10, Rsp);
+    cg.addReg(R10, R11);
+    cg.subRegImm32(R10, 16);  // args[0] sits at the window's top
+    CodeGen::Label copyLoop = cg.newLabel();
+    CodeGen::Label copyDone = cg.newLabel();
+    cg.xorReg(Rcx, Rcx);
+    cg.bind(copyLoop);
+    cg.movReg(Rdx, R8);
+    cg.shlImm8(Rdx, 4);
+    cg.cmpReg(Rcx, Rdx);
+    cg.jcc(Jcc::Ae, copyDone);
+    cg.movReg(Rax, R9);
+    cg.subReg(Rax, Rcx);
+    cg.movReg(Rdx, R10);
+    cg.subReg(Rdx, Rcx);
+    cg.movFromMem(R11, Rax, 0);
+    cg.movToMem(Rdx, 0, R11);
+    cg.movFromMem(R11, Rax, 8);
+    cg.movToMem(Rdx, 8, R11);
+    cg.addImm32(Rcx, 16);
+    cg.jmp(copyLoop);
+    cg.bind(copyDone);
+    // The receiver is the trailing argument.
+    cg.movReg(Rdx, R8);
+    cg.shlImm8(Rdx, 4);
+    cg.movReg(Rax, R10);
+    cg.subReg(Rax, Rdx);
+    cg.movToMem(Rax, 0, Rbx);
+    cg.movToMem(Rax, 8, R12);
+    cg.movReg(Rdi, R10);
+    cg.movReg(Rsi, R8);
+    cg.addImm32(Rsi, 1);
+    cg.movFromMem(Rdx, Rbp, kCellPayload);
+    cg.movFromMem(R11, Rdx, 0);
+    cg.callReg(R11);
+    cg.movFromMem(R11, Rbp, kCellTag);
+    cg.addReg(Rsp, R11);
+    cg.jmp(returnLabel);
+    cg.bind(plain);
+  }
   cg.jmp(memberDone);
   cg.bind(noMethods);
 
@@ -7463,16 +7562,35 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   nameIs(env.cloneConst, b9);
   nameIs(env.lengthConst, len);
   cg.jmp(fail);
-  cg.bind(b0); cg.movImm(Rdx, 0); cg.jmp(bind);
-  cg.bind(b1); cg.movImm(Rdx, 1); cg.jmp(bind);
-  cg.bind(b2); cg.movImm(Rdx, 2); cg.jmp(bind);
-  cg.bind(b3); cg.movImm(Rdx, 3); cg.jmp(bind);
-  cg.bind(b4); cg.movImm(Rdx, 4); cg.jmp(bind);
-  cg.bind(b5); cg.movImm(Rdx, 5); cg.jmp(bind);
-  cg.bind(b6); cg.movImm(Rdx, 6); cg.jmp(bind);
-  cg.bind(b7); cg.movImm(Rdx, 7); cg.jmp(bind);
-  cg.bind(b8); cg.movImm(Rdx, 8); cg.jmp(bind);
-  cg.bind(b9); cg.movImm(Rdx, 9);
+  cg.bind(b0);
+  cg.movImm(Rdx, 0);
+  cg.jmp(bind);
+  cg.bind(b1);
+  cg.movImm(Rdx, 1);
+  cg.jmp(bind);
+  cg.bind(b2);
+  cg.movImm(Rdx, 2);
+  cg.jmp(bind);
+  cg.bind(b3);
+  cg.movImm(Rdx, 3);
+  cg.jmp(bind);
+  cg.bind(b4);
+  cg.movImm(Rdx, 4);
+  cg.jmp(bind);
+  cg.bind(b5);
+  cg.movImm(Rdx, 5);
+  cg.jmp(bind);
+  cg.bind(b6);
+  cg.movImm(Rdx, 6);
+  cg.jmp(bind);
+  cg.bind(b7);
+  cg.movImm(Rdx, 7);
+  cg.jmp(bind);
+  cg.bind(b8);
+  cg.movImm(Rdx, 8);
+  cg.jmp(bind);
+  cg.bind(b9);
+  cg.movImm(Rdx, 9);
   cg.bind(bind);
   cg.movImm(Rdi, kTagMap);
   cg.movReg(Rsi, R12);
@@ -7489,12 +7607,6 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   cg.xorReg(Rax, Rax);
   cg.xorReg(Rdx, Rdx);
 }
-
-// How the member-resolution body below is used (BACKLOG §6 item 35).
-enum class MemberUse {
-  Value,  // `obj.name`: return the member; a bound method becomes a closure
-  Call,   // `obj.name(...)`: call a method's body directly, binding nothing
-};
 
 // The constant-name form `obj.name`. Arrays, maps, strings, ranges and errors
 // each answer their own members; anything else is "type has no member".
@@ -7663,7 +7775,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.movFromMem(Rdx, R10, kMapEntryValueOffset + 8);
   cg.jmp(valueDone);
   cg.bind(mapMiss);
-  emitMapMemberGet(cg, env, valueDone);
+  emitMapMemberGet(cg, env, valueDone, done, use, kArgc, kArgs);
   cg.jmp(valueDone);
 
   cg.bind(arr);
@@ -8919,14 +9031,29 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.jmp(failField);
 
   cg.bind(map);
-  // Reassigning a method updates the method table, not a new field.
+  // Reassigning a method updates the method table, not a new field. The table
+  // can be shared by every instance of the class, so the instance gets its own
+  // copy before the write; a field write never touches the table.
   cg.movFromMem(Rdi, R12, kTableMethodsOffset);
   cg.testReg(Rdi);
   cg.jcc(Jcc::Eq, noMethod);
   cg.movFromMem(Rsi, Rbp, -24);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
-  cg.jcc(Jcc::Ge, methodStore);
+  cg.jcc(Jcc::Lt, noMethod);
+  // The name is a method: copy the table and write into the copy. The copy is
+  // cheap and a method reassignment is rare, so it is unconditional.
+  cg.movFromMem(Rdi, R12, kTableMethodsOffset);
+  cg.callLabel(env.mapCopy);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(R12, kTableMethodsOffset, Rax);
+  cg.movReg(Rdi, Rax);
+  cg.movFromMem(Rsi, Rbp, -24);
+  cg.callLabel(env.mapFind);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, noMethod);
+  cg.jmp(methodStore);
   cg.bind(noMethod);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, Rbp, -24);
@@ -9741,6 +9868,8 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.jcc(Jcc::Eq, asRepr);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagFunc));
   cg.jcc(Jcc::Eq, asRepr);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
+  cg.jcc(Jcc::Eq, asRepr);
   // An error renders as its message alone (the hosted display form).
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagError));
   cg.jcc(Jcc::Eq, asError);
@@ -10527,6 +10656,8 @@ void emitTypeBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.jcc(Jcc::Eq, asMap);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagFunc));
   cg.jcc(Jcc::Eq, asFunc);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
+  cg.jcc(Jcc::Eq, asFunc);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagRange));
   cg.jcc(Jcc::Eq, asRange);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagError));
@@ -10936,6 +11067,7 @@ void emitTypeNameOfTag(CodeGen& cg, const TypeNameBlobs& names) {
       {kTagArray, names.array},
       {kTagMap, names.map},
       {kTagFunc, names.func},
+      {kTagUnbound, names.func},
       {kTagRange, names.range},
       {kTagError, names.error},
   };
@@ -11208,11 +11340,17 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
   };
   const TypeNameBlobs& names = *gMsgText.names;
   const Case cases[] = {
-      {kTagNil, names.nil},         {kTagBool, names.boolValue},
-      {kTagInt, names.intValue},    {kTagFloat, names.floatValue},
-      {kTagDouble, names.doubleValue}, {kTagStr, names.str},
-      {kTagArray, names.array},     {kTagMap, names.map},
-      {kTagFunc, names.func},       {kTagRange, names.range},
+      {kTagNil, names.nil},
+      {kTagBool, names.boolValue},
+      {kTagInt, names.intValue},
+      {kTagFloat, names.floatValue},
+      {kTagDouble, names.doubleValue},
+      {kTagStr, names.str},
+      {kTagArray, names.array},
+      {kTagMap, names.map},
+      {kTagFunc, names.func},
+      {kTagUnbound, names.func},
+      {kTagRange, names.range},
       {kTagError, names.error},
   };
 
@@ -14475,6 +14613,8 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagDouble));
   cg.jcc(Jcc::Eq, asNum);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagFunc));
+  cg.jcc(Jcc::Eq, asFunc);
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagUnbound));
   cg.jcc(Jcc::Eq, asFunc);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagArray));
   cg.jcc(Jcc::Eq, asArray);
@@ -21326,6 +21466,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.strEq = handles.strEq;
   env.strHash = cg.newLabel();
   env.mapFind = cg.newLabel();
+  env.mapCopy = cg.newLabel();
   env.mapIndexBuild = cg.newLabel();
   env.mapIndexFill = cg.newLabel();
   env.mapIndexInsert = cg.newLabel();
@@ -21917,6 +22058,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitCompare(cg, handles.compareValues, msgCompare, env.mapFind);
   emitStrEq(cg, handles.strEq);
   emitMapFind(cg, env.mapFind, env);
+  emitMapCopy(cg, env.mapCopy, env);
   emitBlockEnsure(cg, env.blockEnsure, env);
   emitUtf8Len(cg, env.utf8Len);
   emitUtf8CharAt(cg, env.utf8CharAt);

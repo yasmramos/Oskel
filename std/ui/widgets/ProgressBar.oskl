@@ -1,0 +1,101 @@
+// `std.ui.widgets.ProgressBar` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A determinate progress bar. `value` is clamped to `0..max`; the fill width
+// is the same ratio and `withLabel(true)` draws the percentage below the bar.
+// It is display-only and takes no focus.
+class ProgressBar extends Component {
+  value: int;
+  max: int;
+  width: int = 160;
+  height: int = 8;
+  track: int = 0xFFE5E7EB;
+  fill: int = 0xFF2563EB;
+  color: int = 0xFF111827;
+  labelSize: int = 12;
+  showLabel: bool = false;
+
+  fn init(value: int, max: int) {
+    self.value = value;
+    self.max = max;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width > 0 ? width : 160;
+    self.height = height > 0 ? height : 8;
+    return self;
+  }
+
+  fn withHeight(height: int) {
+    self.height = height > 0 ? height : 8;
+    return self;
+  }
+
+  fn withLabel(enabled: bool) {
+    self.showLabel = enabled;
+    return self;
+  }
+
+  fn withStyle(track: int, fill: int, color: int) {
+    self.track = track;
+    self.fill = fill;
+    self.color = color;
+    return self;
+  }
+
+  fn setValue(value: int): bool {
+    var next = value;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > self.max) {
+      next = self.max;
+    }
+    if (self.value == next) {
+      return false;
+    }
+    self.value = next;
+    return true;
+  }
+
+  fn percent(): int {
+    if (self.max <= 0) {
+      return 0;
+    }
+    var value = self.value;
+    if (value < 0) {
+      value = 0;
+    }
+    if (value > self.max) {
+      value = self.max;
+    }
+    return int(value * 100 / self.max);
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var height = self.height;
+    if (self.showLabel) {
+      height = height + self.labelSize + 6;
+    }
+    return [self.width, height];
+  }
+
+  fn collect(out: array) {
+    let percent = self.percent();
+    internal.push(out, "rect", self.x, self.y, self.w, self.height, self.track, "", 0);
+    let filled = int(self.w * percent / 100);
+    if (filled > 0) {
+      internal.push(out, "rect", self.x, self.y, filled, self.height, self.fill, "", 0);
+    }
+    if (self.showLabel) {
+      internal.push(out, "text", self.x, self.y + self.height + self.labelSize + 2,
+            self.w, self.labelSize, self.color, str(percent) + "%", self.labelSize);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

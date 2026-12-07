@@ -1,0 +1,124 @@
+// `std.ui.widgets.RadioGroup` is a class module: one file, one public class.
+
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Radio as Radio;
+
+// A vertical group of `Radio` options that keeps exactly one selected. A click
+// selects an option and calls `onChange(index)`; Left/Right (or Up/Down) on a
+// focused radio move to the next enabled option. `withDisabledItem` disables
+// one row and `select` changes the selection directly.
+class RadioGroup extends Column {
+  labels: array;
+  radios: array;
+  selected: int;
+  onChange: function;
+  groupGap: int = 6;
+
+  fn init(labels: array, selected: int, onChange: function) {
+    self.labels = labels;
+    self.selected = selected;
+    self.onChange = onChange;
+    self.radios = [];
+    var i = 0;
+    while (i < len(labels)) {
+      self.radios[len(self.radios)] = self._makeRadio(i);
+      i = i + 1;
+    }
+    super(self.groupGap, self.radios);
+  }
+
+  fn _makeRadio(index: int): any {
+    let radio = Radio(self.labels[index], index == self.selected,
+                      (checked: bool) => self._choose(index));
+    radio.group = self;
+    return radio;
+  }
+
+  fn _choose(index: int) {
+    if (self.disabled || index < 0 || index >= len(self.radios)) {
+      return;
+    }
+    if (index == self.selected) {
+      return;
+    }
+    self.selected = index;
+    var i = 0;
+    while (i < len(self.radios)) {
+      self.radios[i].selected = i == index;
+      i = i + 1;
+    }
+    self.onChange(index);
+  }
+
+  fn _moveFrom(radio: any, delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    var index = -1;
+    var i = 0;
+    while (i < len(self.radios)) {
+      if (self.radios[i] == radio) {
+        index = i;
+      }
+      i = i + 1;
+    }
+    if (index < 0) {
+      return false;
+    }
+    var next = index + delta;
+    while (next >= 0 && next < len(self.radios) && self.radios[next].disabled) {
+      next = next + delta;
+    }
+    if (next < 0 || next >= len(self.radios)) {
+      return false;
+    }
+    self.radios[index].focus = false;
+    self.radios[next].focus = true;
+    self._choose(next);
+    return true;
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || index == self.selected) {
+      return false;
+    }
+    if (index < 0 || index >= len(self.radios) || self.radios[index].disabled) {
+      return false;
+    }
+    self._choose(index);
+    return true;
+  }
+
+  fn withGap(gap: int) {
+    self.groupGap = gap > 0 ? gap : 0;
+    self.gap = self.groupGap;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, selectedColor: int,
+               color: int) {
+    var i = 0;
+    while (i < len(self.radios)) {
+      _ = self.radios[i].withStyle(background, borderColor, selectedColor, color);
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    var i = 0;
+    while (i < len(self.radios)) {
+      _ = self.radios[i].withDisabled(enabled);
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn withDisabledItem(index: int, disabled: bool) {
+    if (index >= 0 && index < len(self.radios)) {
+      _ = self.radios[index].withDisabled(self.disabled ? true : disabled);
+    }
+    return self;
+  }
+}

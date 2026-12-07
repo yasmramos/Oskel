@@ -1,0 +1,122 @@
+// A class is a map plus a method table (PHASE 6.8). The AOT backend builds a
+// class's method table once and shares it across every instance (BACKLOG §6
+// item 47), so an instance carries its fields and a pointer to the shared
+// table, not a copy of every closure. The VM is the reference: this fixture
+// pins that the sharing is invisible -- a method call, a method that reads or
+// mutates `self`, a nested closure that captures `self`, a method that shadows
+// a built-in map member, a method reassignment (copy-on-write) and a class
+// whose method is read as a value (not shared at all).
+
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+
+  fn scaled(k: int): int {
+    return self.sum() * k;
+  }
+
+  fn label(): string {
+    return "(" + str(self.x) + ", " + str(self.y) + ")";
+  }
+}
+
+class Counter {
+  count: int;
+
+  fn init() {
+    self.count = 0;
+  }
+
+  fn bump(): int {
+    self.count = self.count + 1;
+    return self.count;
+  }
+
+  // A nested closure that captures `self`: the shared body's hidden receiver
+  // has to live in a cell.
+  fn adder(): int {
+    let add = (n: int) => self.count + n;
+    return add(10);
+  }
+}
+
+// A method named after a built-in map member: the method table wins.
+class Shadow {
+  items: int;
+
+  fn init() {
+    self.items = 3;
+  }
+
+  fn length(): int {
+    return 42;
+  }
+}
+
+// A class whose method is read as a value is not shared (the read needs a
+// bound closure), so the per-instance path has to keep working.
+class Valued {
+  n: int;
+
+  fn init() {
+    self.n = 7;
+  }
+
+  fn get(): int {
+    return self.n;
+  }
+}
+
+fn main(): void {
+  let a = Point(1, 2);
+  let b = Point(10, 20);
+  print(a.sum());
+  print(b.sum());
+  print(a.scaled(5));
+  print(b.label());
+  print(a.label());
+
+  // A field write on one instance leaves the other alone.
+  a.x = 100;
+  print(a.sum());
+  print(b.sum());
+
+  // A method that mutates `self` keeps per-instance state.
+  let c = Counter();
+  print(c.bump());
+  print(c.bump());
+  print(c.adder());
+  let d = Counter();
+  print(d.bump());
+  print(d.adder());
+
+  // A method whose name is also a built-in map member.
+  let s = Shadow();
+  print(s.length());
+  print(s.items);
+
+  // Reassigning a method is local to the instance (copy-on-write over the
+  // shared table).
+  let e = Point(1, 1);
+  let f = Point(2, 2);
+  e.sum = () => 999;
+  print(e.sum());
+  print(f.sum());
+  print(e.label());
+
+  // A method read as a value: the class is not shared.
+  let v = Valued();
+  let m = v.get;
+  print(m());
+  print(v.get());
+}
+main();

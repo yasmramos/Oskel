@@ -25,6 +25,16 @@ may change between minor versions.
   not the VM, because the tiered JIT compiles a called proto and the top-level
   chunk runs once.
 
+- **Classic widgets in `std.ui`.** `Divider`, `Badge`, `ProgressBar`, `Switch`,
+  `Radio`, `RadioGroup`, `Tabs`, `Expander`, `Rating`, `Card` and `FormField`
+  join the widget layer as class modules under `std/ui/widgets/` and are
+  re-exported by `std.ui`. They are pure Oskel over the portable surface, so the
+  VM, `oskel build` and WebAssembly agree. Pointer, focus, Home/End, disabled
+  state and the container traversal (`Card`/`FormField` inside focus, scrolling
+  and popup dismissal) are wired into the shared layer, and
+  `tests/native_build_ui_widgets.oskl` with `oskel.build_binary_ui_widgets`
+  pins the behaviour.
+
 - **Chunked HTTP bodies are decoded, and socket text is UTF-8.** `std.http`
   decodes a `Transfer-Encoding` whose final coding is `chunked` while it parses
   a message: the hexadecimal byte-counted chunks, the `;extension`, the trailers

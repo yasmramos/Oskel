@@ -1,0 +1,99 @@
+// `std.ui.widgets.Switch` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// An on/off switch with a sliding thumb. A click or Space toggles `checked`
+// and calls `onChange(checked)`; Left/Right while focused turn it off/on.
+// `withStyle` replaces the track, on and thumb colours.
+class Switch extends Component implements contracts.Interactive {
+  label: string;
+  checked: bool;
+  onChange: function;
+  size: int = 14;
+  trackWidth: int = 36;
+  trackHeight: int = 20;
+  gap: int = 8;
+  trackColor: int = 0xFFD1D5DB;
+  onColor: int = 0xFF2563EB;
+  thumbColor: int = 0xFFFFFFFF;
+  color: int = 0xFF000000;
+  disabledTrack: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(label: string, checked: bool, onChange: function) {
+    self.label = label;
+    self.checked = checked;
+    self.onChange = onChange;
+  }
+
+  fn withStyle(trackColor: int, onColor: int, thumbColor: int) {
+    self.trackColor = trackColor;
+    self.onColor = onColor;
+    self.thumbColor = thumbColor;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 14;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = self.trackWidth;
+    if (self.label != "") {
+      width = width + self.gap + measure(self.label, self.size);
+    }
+    return [width, internal.max(self.trackHeight, int(self.size * 1.4))];
+  }
+
+  fn collect(out: array) {
+    let top = self.y + int((self.h - self.trackHeight) / 2);
+    var fill = self.checked ? self.onColor : self.trackColor;
+    if (self.disabled) {
+      fill = self.disabledTrack;
+    }
+    internal.push(out, "rect", self.x, top, self.trackWidth, self.trackHeight,
+          fill, "", 0);
+    let thumbSize = self.trackHeight - 4;
+    let thumbX = self.checked ? self.x + self.trackWidth - thumbSize - 2 : self.x + 2;
+    internal.push(out, "rect", thumbX, top + 2, thumbSize, thumbSize,
+          self.thumbColor, "", 0);
+    if (self.label != "") {
+      internal.push(out, "text", self.x + self.trackWidth + self.gap,
+            self.y + int((self.h + self.size) / 2),
+            self.w - self.trackWidth - self.gap, self.size,
+            self.disabled ? self.disabledColor : self.color, self.label,
+            self.size);
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor,
+            "", self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.checked = !self.checked;
+    self.onChange(self.checked);
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    let next = delta > 0;
+    if (next == self.checked) {
+      return false;
+    }
+    self.checked = next;
+    self.onChange(self.checked);
+    return true;
+  }
+}

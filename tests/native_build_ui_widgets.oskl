@@ -1,0 +1,513 @@
+// The classic widgets added on top of the base layer: layout, display list,
+// pointer, focus and disabled behaviour must agree on the VM and under
+// `oskel build`.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn countText(commands: array, text: string): int {
+  var n = 0;
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      n = n + 1;
+    }
+  }
+  return n;
+}
+
+fn findColor(commands: array, color: int): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "rect" && commands[i].color == color) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+// Divider -------------------------------------------------------------------
+
+let divider = ui.Divider();
+let dividerRoot = ui.Window("d", 120, 40,
+  ui.Column(0, [ui.Text("Top", 12), divider]));
+ui.layout(dividerRoot, 120, 40);
+assertEq(divider.w, 120);
+assertEq(divider.h, 1);
+assertEq(findColor(ui.commands(dividerRoot), 0xFFE5E7EB).h, 1);
+assert(divider.hitTest(10, 10) == nil);
+
+let vdivider = ui.Divider().withVertical(true).withThickness(2)
+  .withColor(0xFF000000);
+let vdividerRoot = ui.Window("v", 120, 40,
+  ui.Row(0, [ui.Text("A", 12), vdivider]));
+ui.layout(vdividerRoot, 120, 40);
+assertEq(vdivider.w, 2);
+assertEq(vdivider.h, 40);
+assertEq(findColor(ui.commands(vdividerRoot), 0xFF000000).w, 2);
+
+// Badge ---------------------------------------------------------------------
+
+let badge = ui.Badge("NEW").withStyle(0xFF000000, 0xFFFFFFFF).withSize(12)
+  .withPadding(6, 2);
+let badgeRoot = ui.Window("b", 120, 40, ui.Row(0, [badge]));
+ui.layout(badgeRoot, 120, 40);
+assertEq(badge.w, 33);
+assertEq(findText(ui.commands(badgeRoot), "NEW").color, 0xFFFFFFFF);
+assert(badge.hitTest(0, 0) == nil);
+
+// ProgressBar ---------------------------------------------------------------
+
+let bar = ui.ProgressBar(50, 100);
+let barRoot = ui.Window("p", 200, 40, ui.Column(0, [bar]));
+ui.layout(barRoot, 200, 40);
+assertEq(bar.w, 200);
+assertEq(bar.h, 8);
+assertEq(bar.percent(), 50);
+let barCommands = ui.commands(barRoot);
+assertEq(findColor(barCommands, 0xFFE5E7EB).w, 200);
+assertEq(findColor(barCommands, 0xFF2563EB).w, 100);
+
+assert(bar.setValue(150));
+assertEq(bar.percent(), 100);
+assert(!bar.setValue(150));
+ui.layout(barRoot, 200, 40);
+assertEq(findColor(ui.commands(barRoot), 0xFF2563EB).w, 200);
+
+_ = bar.setValue(-10);
+assertEq(bar.percent(), 0);
+ui.layout(barRoot, 200, 40);
+assert(findColor(ui.commands(barRoot), 0xFF2563EB) == nil);
+
+let labelled = ui.ProgressBar(50, 100).withLabel(true);
+let labelledRoot = ui.Window("pl", 200, 60, ui.Column(0, [labelled]));
+ui.layout(labelledRoot, 200, 60);
+assertEq(labelled.h, 26);
+assert(findText(ui.commands(labelledRoot), "50%") != nil);
+
+let tallBar = ui.ProgressBar(50, 100).withHeight(12);
+let tallRoot = ui.Window("ph", 200, 40, ui.Column(0, [tallBar]));
+ui.layout(tallRoot, 200, 40);
+assertEq(tallBar.h, 12);
+assert(bar.hitTest(0, 0) == nil);
+
+// Switch --------------------------------------------------------------------
+
+var switched = false;
+let sw = ui.Switch("Wi-Fi", false, (checked: bool) => { switched = checked; });
+let swRoot = ui.Window("s", 200, 60, ui.Column(0, [sw]));
+ui.layout(swRoot, 200, 60);
+assertEq(sw.h, 20);
+assertEq(type(ui.hitTest(swRoot, sw.x + 5, sw.y + 5)), "Switch");
+assert(ui.click(swRoot, sw.x + 5, sw.y + 5));
+assert(sw.checked);
+assert(switched);
+assertEq(findColor(ui.commands(swRoot), 0xFF2563EB).w, 36);
+assert(ui.click(swRoot, sw.x + 5, sw.y + 5));
+assert(!sw.checked);
+assert(!switched);
+assertEq(findColor(ui.commands(swRoot), 0xFFD1D5DB).w, 36);
+
+let keys = ui.Switch("K", false, (checked: bool) => nil);
+let keysRoot = ui.Window("k", 200, 60, keys);
+ui.layout(keysRoot, 200, 60);
+assert(ui.focusNext(keysRoot) == keys);
+assert(ui.activateFocused(keysRoot));
+assert(keys.checked);
+assert(ui.adjustFocused(keysRoot, -1));
+assert(!keys.checked);
+assert(ui.adjustFocused(keysRoot, 1));
+assert(keys.checked);
+assert(!ui.adjustFocused(keysRoot, 1));
+
+let disabledSwitch = ui.Switch("D", false, (checked: bool) => nil)
+  .withDisabled(true);
+let disabledSwitchRoot = ui.Window("ds", 200, 60, disabledSwitch);
+ui.layout(disabledSwitchRoot, 200, 60);
+assert(disabledSwitch.hitTest(disabledSwitch.x + 5,
+      disabledSwitch.y + 5) == nil);
+assert(!ui.click(disabledSwitchRoot, disabledSwitch.x + 5,
+      disabledSwitch.y + 5));
+assert(ui.focusNext(disabledSwitchRoot) == nil);
+
+// Radio ---------------------------------------------------------------------
+
+var radioChanged = false;
+let radio = ui.Radio("A", false,
+  (checked: bool) => { radioChanged = checked; });
+let radioRoot = ui.Window("r", 200, 60, ui.Column(0, [radio]));
+ui.layout(radioRoot, 200, 60);
+assertEq(radio.h, 19);
+assert(ui.click(radioRoot, radio.x + 5, radio.y + 5));
+assert(radio.selected);
+assert(radioChanged);
+assertEq(findColor(ui.commands(radioRoot), 0xFF2563EB).w, 8);
+assert(!ui.click(radioRoot, radio.x + 5, radio.y + 5));
+assert(radioChanged);
+
+let disabledRadio = ui.Radio("D", false, (checked: bool) => nil)
+  .withDisabled(true);
+let disabledRadioRoot = ui.Window("dr", 200, 60, disabledRadio);
+ui.layout(disabledRadioRoot, 200, 60);
+assert(disabledRadio.hitTest(disabledRadio.x + 5,
+      disabledRadio.y + 5) == nil);
+assert(!ui.click(disabledRadioRoot, disabledRadio.x + 5,
+      disabledRadio.y + 5));
+assert(!disabledRadio.selected);
+
+// RadioGroup ----------------------------------------------------------------
+
+var picked = -1;
+let group = ui.RadioGroup(["One", "Two", "Three"], 0,
+  (index: int) => { picked = index; });
+let groupRoot = ui.Window("g", 200, 140, ui.Column(0, [group]));
+ui.layout(groupRoot, 200, 140);
+assertEq(len(group.radios), 3);
+assert(group.radios[0].selected);
+assert(!group.radios[1].selected);
+assertEq(group.selected, 0);
+
+assert(ui.click(groupRoot, group.radios[1].x + 5,
+      group.radios[1].y + 5));
+assertEq(group.selected, 1);
+assert(!group.radios[0].selected);
+assert(group.radios[1].selected);
+assertEq(picked, 1);
+assert(!ui.click(groupRoot, group.radios[1].x + 5,
+      group.radios[1].y + 5));
+assertEq(picked, 1);
+
+assert(ui.adjustFocused(groupRoot, 1));
+assertEq(group.selected, 2);
+assertEq(picked, 2);
+assert(group.radios[2].focus);
+assert(!group.radios[1].focus);
+assert(!ui.adjustFocused(groupRoot, 1));
+assertEq(group.selected, 2);
+
+assert(group.select(0));
+assertEq(group.selected, 0);
+assert(!group.select(0));
+group.withStyle(0xFF010101, 0xFF020202, 0xFF030303, 0xFF040404);
+assertEq(group.radios[0].background, 0xFF010101);
+assertEq(group.radios[0].borderColor, 0xFF020202);
+assertEq(group.radios[0].selectedColor, 0xFF030303);
+assertEq(group.radios[0].color, 0xFF040404);
+
+var skipped = -1;
+let skipGroup = ui.RadioGroup(["A", "B", "C"], 0,
+  (index: int) => { skipped = index; }).withDisabledItem(1, true);
+let skipRoot = ui.Window("g2", 200, 140, ui.Column(0, [skipGroup]));
+ui.layout(skipRoot, 200, 140);
+assert(ui.focusNext(skipRoot) == skipGroup.radios[0]);
+assert(ui.adjustFocused(skipRoot, 1));
+assertEq(skipGroup.selected, 2);
+assertEq(skipped, 2);
+assert(skipGroup.radios[2].focus);
+
+var offPicked = -1;
+let offGroup = ui.RadioGroup(["A", "B"], 0,
+  (index: int) => { offPicked = index; }).withDisabled(true);
+let offRoot = ui.Window("g3", 200, 100, offGroup);
+ui.layout(offRoot, 200, 100);
+assert(offGroup.radios[0].hitTest(0, 0) == nil);
+assert(!ui.click(offRoot, offGroup.radios[1].x + 5,
+      offGroup.radios[1].y + 5));
+assertEq(offGroup.selected, 0);
+assertEq(offPicked, -1);
+assert(ui.focusNext(offRoot) == nil);
+
+let spaced = ui.RadioGroup(["A", "B"], 0, (index: int) => nil).withGap(10);
+assertEq(spaced.gap, 10);
+
+// Tabs ----------------------------------------------------------------------
+
+var tab = -1;
+let tabs = ui.Tabs(["A", "B", "C"], 0, (index: int) => { tab = index; });
+let tabsRoot = ui.Window("t", 200, 80, ui.Column(0, [tabs]));
+ui.layout(tabsRoot, 200, 80);
+assertEq(len(tabs.widths), 3);
+assertEq(tabs.widths[0], 32);
+assertEq(tabs.h, 37);
+assertEq(tabs.selected, 0);
+
+assert(ui.click(tabsRoot, tabs.x + tabs.widths[0] + tabs.gap + 5,
+      tabs.y + 5));
+assertEq(tabs.selected, 1);
+assertEq(tab, 1);
+assert(!ui.click(tabsRoot, tabs.x + tabs.widths[0] + tabs.gap + 5,
+      tabs.y + 5));
+assertEq(tab, 1);
+
+assert(ui.adjustFocused(tabsRoot, 1));
+assertEq(tabs.selected, 2);
+assertEq(tab, 2);
+assert(!ui.adjustFocused(tabsRoot, 1));
+assert(ui.homeFocused(tabsRoot));
+assertEq(tabs.selected, 0);
+assert(ui.endFocused(tabsRoot));
+assertEq(tabs.selected, 2);
+
+assert(tabs.select(1));
+assertEq(tabs.selected, 1);
+assert(!tabs.select(1));
+assert(!tabs.select(5));
+
+tabs.withPadding(4).withUnderline(0xFFABCDEF, 3);
+ui.layout(tabsRoot, 200, 80);
+assertEq(tabs.widths[0], 16);
+assertEq(findColor(ui.commands(tabsRoot), 0xFFABCDEF).h, 3);
+
+_ = ui.pointerMove(tabsRoot, tabs.x + 5, tabs.y + 5);
+assertEq(tabs.hoverIndex, 0);
+_ = ui.pointerCancel(tabsRoot);
+assertEq(tabs.hoverIndex, -1);
+
+let styledTabs = ui.Tabs(["A", "B"], 0, (index: int) => nil)
+  .withStyle(0xFF000000, 0xFF111111, 0xFF222222, 0xFF333333, 0xFF444444);
+let styledRoot = ui.Window("st", 200, 80,
+  ui.Column(0, [styledTabs]));
+ui.layout(styledRoot, 200, 80);
+assertEq(findColor(ui.commands(styledRoot), 0xFF111111).w, 32);
+
+let disabledTabs = ui.Tabs(["A", "B"], 0, (index: int) => nil)
+  .withDisabled(true);
+let disabledTabsRoot = ui.Window("dt", 200, 40, disabledTabs);
+ui.layout(disabledTabsRoot, 200, 40);
+assert(disabledTabs.hitTest(disabledTabs.x + 5,
+      disabledTabs.y + 5) == nil);
+assert(!ui.click(disabledTabsRoot, disabledTabs.x + 5,
+      disabledTabs.y + 5));
+assertEq(disabledTabs.hoverIndex, -1);
+assert(ui.focusNext(disabledTabsRoot) == nil);
+
+// Expander ------------------------------------------------------------------
+
+let exp = ui.Expander("More", false, ui.Text("Body", 12));
+let expRoot = ui.Window("e", 200, 200, ui.Column(0, [exp]));
+ui.layout(expRoot, 200, 200);
+assert(!exp.expanded);
+assertEq(exp.h, 32);
+assert(findText(ui.commands(expRoot), "More") != nil);
+assert(findText(ui.commands(expRoot), "Body") == nil);
+
+assert(ui.click(expRoot, exp.x + 5, exp.y + 5));
+assert(exp.expanded);
+ui.layout(expRoot, 200, 200);
+assertEq(exp.h, 64);
+assert(findText(ui.commands(expRoot), "Body") != nil);
+assert(ui.click(expRoot, exp.x + 5, exp.y + 5));
+assert(!exp.expanded);
+ui.layout(expRoot, 200, 200);
+assertEq(exp.h, 32);
+assert(findText(ui.commands(expRoot), "Body") == nil);
+
+assert(ui.focusNext(expRoot) == exp);
+assert(ui.activateFocused(expRoot));
+assert(exp.expanded);
+assert(!ui.expandFocused(expRoot));
+assert(ui.collapseFocused(expRoot));
+assert(!exp.expanded);
+assert(!ui.collapseFocused(expRoot));
+assert(ui.expandFocused(expRoot));
+assert(exp.expanded);
+
+let inner = ui.Button("Inner", () => nil);
+let openExp = ui.Expander("E", true, inner);
+let openRoot = ui.Window("e2", 200, 200, ui.Column(0, [openExp]));
+ui.layout(openRoot, 200, 200);
+assert(ui.focusNext(openRoot) == openExp);
+assert(ui.focusNext(openRoot) == inner);
+
+let closedExp = ui.Expander("E", false, ui.Button("Hidden", () => nil));
+let closedRoot = ui.Window("e3", 200, 200, ui.Column(0, [closedExp]));
+ui.layout(closedRoot, 200, 200);
+assert(ui.focusNext(closedRoot) == closedExp);
+assert(ui.focusNext(closedRoot) == closedExp);
+
+let disabledExp = ui.Expander("E", true, ui.Button("Inner", () => nil))
+  .withDisabled(true);
+let disabledExpRoot = ui.Window("de", 200, 200,
+  ui.Column(0, [disabledExp]));
+ui.layout(disabledExpRoot, 200, 200);
+assert(disabledExp.hitTest(disabledExp.x + 5, disabledExp.y + 5) == nil);
+assert(!ui.click(disabledExpRoot, disabledExp.x + 5,
+      disabledExp.y + 5));
+assert(disabledExp.expanded);
+assert(ui.focusNext(disabledExpRoot) == nil);
+
+// Rating --------------------------------------------------------------------
+
+var stars = -1;
+let rating = ui.Rating(0, 5, (value: int) => { stars = value; });
+let ratingRoot = ui.Window("r", 200, 60, ui.Column(0, [rating]));
+ui.layout(ratingRoot, 200, 60);
+assertEq(rating.h, 28);
+assertEq(countText(ui.commands(ratingRoot), "☆"), 5);
+
+assert(ui.click(ratingRoot, rating.x + 2 * (rating.size + rating.gap) + 2,
+      rating.y + 5));
+assertEq(rating.value, 3);
+assertEq(stars, 3);
+assertEq(countText(ui.commands(ratingRoot), "★"), 3);
+assertEq(countText(ui.commands(ratingRoot), "☆"), 2);
+assert(ui.click(ratingRoot, rating.x + 2 * (rating.size + rating.gap) + 2,
+      rating.y + 5));
+assertEq(rating.value, 0);
+assertEq(stars, 0);
+_ = ui.pointerCancel(ratingRoot);
+assertEq(countText(ui.commands(ratingRoot), "☆"), 5);
+
+assert(ui.focusNext(ratingRoot) == rating);
+assert(ui.adjustFocused(ratingRoot, 1));
+assertEq(rating.value, 1);
+assertEq(stars, 1);
+assert(ui.adjustFocused(ratingRoot, 2));
+assertEq(rating.value, 3);
+assert(ui.homeFocused(ratingRoot));
+assertEq(rating.value, 0);
+assert(ui.endFocused(ratingRoot));
+assertEq(rating.value, 5);
+
+let styledRating = ui.Rating(0, 5, (value: int) => nil)
+  .withGap(4).withSize(10)
+  .withStyle(0xFF111111, 0xFF222222, 0xFF333333);
+let styledRatingRoot = ui.Window("sr", 200, 60,
+  ui.Column(0, [styledRating]));
+ui.layout(styledRatingRoot, 200, 60);
+assertEq(styledRating.h, 14);
+assertEq(styledRating.gap, 4);
+assertEq(findText(ui.commands(styledRatingRoot), "☆").color, 0xFF222222);
+
+let preview = ui.Rating(0, 5, (value: int) => nil);
+let previewRoot = ui.Window("pr", 200, 60, preview);
+ui.layout(previewRoot, 200, 60);
+_ = ui.pointerMove(previewRoot, preview.x + preview.size + preview.gap + 2,
+      preview.y + 5);
+assertEq(preview.hoverIndex, 1);
+assertEq(countText(ui.commands(previewRoot), "★"), 2);
+assertEq(preview.value, 0);
+_ = ui.pointerCancel(previewRoot);
+assertEq(preview.hoverIndex, -1);
+
+let glyphs = ui.Rating(2, 3, (value: int) => nil).withGlyphs("+", "-");
+let glyphsRoot = ui.Window("gr", 200, 60, glyphs);
+ui.layout(glyphsRoot, 200, 60);
+assertEq(countText(ui.commands(glyphsRoot), "+"), 2);
+assertEq(countText(ui.commands(glyphsRoot), "-"), 1);
+
+let disabledRating = ui.Rating(0, 5, (value: int) => nil)
+  .withDisabled(true);
+let disabledRatingRoot = ui.Window("dr2", 200, 40, disabledRating);
+ui.layout(disabledRatingRoot, 200, 40);
+assert(disabledRating.hitTest(disabledRating.x + 5,
+      disabledRating.y + 5) == nil);
+assert(!ui.click(disabledRatingRoot, disabledRating.x + 5,
+      disabledRating.y + 5));
+assert(ui.focusNext(disabledRatingRoot) == nil);
+
+// Card and FormField --------------------------------------------------------
+
+let cardButton = ui.Button("Go", () => nil);
+let card = ui.Card("Title", cardButton);
+let cardRoot = ui.Window("c", 200, 200, ui.Column(0, [card]));
+ui.layout(cardRoot, 200, 200);
+assert(findText(ui.commands(cardRoot), "Title") != nil);
+assert(findText(ui.commands(cardRoot), "Go") != nil);
+assert(card.h > 0);
+assertEq(type(card.child), "Column");
+assert(ui.focusNext(cardRoot) == cardButton);
+assertEq(type(ui.hitTest(cardRoot, cardButton.x + 5,
+      cardButton.y + 5)), "Button");
+card.withPadding(4);
+ui.layout(cardRoot, 200, 200);
+assertEq(card.padding, 4);
+assertEq(cardButton.x, card.x + 4);
+card.withStyle(0xFF101010, 0xFF202020, 0xFF303030, 0xFF404040);
+ui.layout(cardRoot, 200, 200);
+let cardCommands = ui.commands(cardRoot);
+assertEq(findColor(cardCommands, 0xFF202020).w, card.w);
+assertEq(findText(cardCommands, "Title").color, 0xFF303030);
+assertEq(findColor(cardCommands, 0xFF404040).h, card.titleHeight);
+
+let field = ui.TextField("", "Type", (value: string) => nil);
+let form = ui.FormField("Name", field);
+let formRoot = ui.Window("f", 200, 200, ui.Column(0, [form]));
+ui.layout(formRoot, 200, 200);
+assert(findText(ui.commands(formRoot), "Name") != nil);
+assertEq(type(form.children[0]), "Text");
+assertEq(type(form.children[1]), "TextField");
+assertEq(field.y, form.y + 16 + 6);
+assertEq(type(ui.hitTest(formRoot, field.x + 5, field.y + 5)), "TextField");
+assert(ui.focusNext(formRoot) == field);
+form.withGap(10);
+ui.layout(formRoot, 200, 200);
+assertEq(field.y, form.y + 16 + 10);
+form.withLabelSize(16).withLabelColor(0xFF123456);
+ui.layout(formRoot, 200, 200);
+assertEq(findText(ui.commands(formRoot), "Name").size, 16);
+assertEq(findText(ui.commands(formRoot), "Name").color, 0xFF123456);
+
+let rows = [];
+for i in 0..10 {
+  rows[len(rows)] = ui.Button("B" + str(i), () => nil);
+}
+let scroll = ui.Scroll(40, ui.Column(4, rows));
+let scrollingForm = ui.FormField("Rows", scroll);
+let scrollingRoot = ui.Window("f2", 200, 200,
+  ui.Column(0, [scrollingForm]));
+ui.layout(scrollingRoot, 200, 200);
+assert(ui.focusNext(scrollingRoot) == rows[0]);
+assert(ui.pageFocused(scrollingRoot, 1));
+assert(scroll.offset > 0);
+
+let cardRows = [];
+for i in 0..10 {
+  cardRows[len(cardRows)] = ui.Button("C" + str(i), () => nil);
+}
+let cardScroll = ui.Scroll(40, ui.Column(4, cardRows));
+let scrollingCard = ui.Card("Rows", cardScroll);
+let scrollingCardRoot = ui.Window("c2", 200, 200,
+  ui.Column(0, [scrollingCard]));
+ui.layout(scrollingCardRoot, 200, 200);
+assert(ui.focusNext(scrollingCardRoot) == cardRows[0]);
+assert(ui.pageFocused(scrollingCardRoot, 1));
+assert(cardScroll.offset > 0);
+
+// Focus order across the new widgets ---------------------------------------
+
+let orderSwitch = ui.Switch("S", false, (checked: bool) => nil);
+let orderGroup = ui.RadioGroup(["A", "B", "C"], 0, (index: int) => nil);
+let orderTabs = ui.Tabs(["X", "Y"], 0, (index: int) => nil);
+let orderExp = ui.Expander("E", false, ui.Text("Body", 12));
+let orderRating = ui.Rating(0, 5, (value: int) => nil);
+let orderRoot = ui.Window("o", 240, 400, ui.Column(4,
+  [orderSwitch, orderGroup, orderTabs, orderExp, orderRating]));
+ui.layout(orderRoot, 240, 400);
+assert(ui.focusNext(orderRoot) == orderSwitch);
+assert(ui.focusNext(orderRoot) == orderGroup.radios[0]);
+assert(ui.focusNext(orderRoot) == orderGroup.radios[1]);
+assert(ui.focusNext(orderRoot) == orderGroup.radios[2]);
+assert(ui.focusNext(orderRoot) == orderTabs);
+assert(ui.focusNext(orderRoot) == orderExp);
+assert(ui.focusNext(orderRoot) == orderRating);
+assert(ui.focusNext(orderRoot) == orderSwitch);
+
+print("classic widgets ok");

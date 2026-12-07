@@ -1356,6 +1356,15 @@ struct FrameInfo {
   // the prologue/epilogue save and restore them in the frame (PHASE 14.2).
   bool savesLoopRegs = false;
   std::unordered_set<int> capturedSlots;
+  // The shared class method table this proto builds, or -1. The builder returns
+  // the table cached in this hidden global and builds it only on the first
+  // call; its `CLOSURE`s create the unbound method bodies and tag them.
+  int sharedCacheSlot = -1;
+  // For an unbound method body: the local slot that holds `self` (the receiver
+  // the call prepends), or -1. `GETUPVAL 0`/`SETUPVAL 0` read and write that
+  // slot, and a nested closure that captured the parent's `self` upvalue
+  // captures this local instead.
+  int unboundSelfSlot = -1;
 };
 
 // The shadow call stack the runtime-error sink walks. Each active function
@@ -3009,6 +3018,21 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // it), so publish R[a] and run the root epilogue instead of the function
       // one. The process entry discards the chunk result and exits 0.
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+      if (frame.sharedCacheSlot >= 0) {
+        // The freshly built table is tagged and cached before it is returned,
+        // so every later construction gets the same table. The unreachable
+        // fallback `return nil` the compiler appends is skipped by the tag
+        // check, so it cannot overwrite the cache.
+        CodeGen::Label notTable = cg.newLabel();
+        cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Map));
+        cg.jcc(Jcc::Ne, notTable);
+        // The payload goes first and the tag last: a worker that reaches the
+        // constructor concurrently sees `Unset` until both words are in place,
+        // never a `Map` tag over a stale payload.
+        cg.movToMem(kAotGlobalBase, 16LL * frame.sharedCacheSlot + 8, X64Reg::Rdx);
+        cg.movToMem(kAotGlobalBase, 16LL * frame.sharedCacheSlot, X64Reg::Rax);
+        cg.bind(notTable);
+      }
       if (frame.hasSelf) {
         emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
                              frame.savesLoopRegs, frame.traceTopSlot);
@@ -3022,26 +3046,48 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                             " is out of range");
       }
       const Bytecode* child = proto.children[static_cast<std::size_t>(instr.b)].get();
+      const bool sharedEntry = frame.sharedCacheSlot >= 0;
       // oskel_closure(code, arity, upvalueCount, display) -> Func in rax:rdx.
       // `display` is the text `repr`/`str` render for the closure, matching the
-      // hosted engine's `<fn name>` for the same proto.
+      // hosted engine's `<fn name>` for the same proto. A shared table's entry
+      // is the unbound body: one extra parameter (the receiver) and no capture.
       cg.leaRipLabel(X64Reg::Rdi, protoEntry.at(child));
-      cg.movImm(X64Reg::Rsi, child->numParams);
-      cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(child->upvalues.size()));
+      cg.movImm(X64Reg::Rsi, child->numParams + (sharedEntry ? 1 : 0));
+      cg.movImm(X64Reg::Rdx, sharedEntry ? 0 : static_cast<std::int64_t>(child->upvalues.size()));
       cg.leaRipLabel(X64Reg::Rcx, displayOf.at(child));
       cg.callLabel(rt.closure);
+      if (sharedEntry) {
+        // The value is tagged `Unbound` instead of `Func`: `boundCall` prepends
+        // the receiver before the call, and a `Value` read never sees it (the
+        // sharing analysis refuses a class whose method is read as a value).
+        cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Unbound));
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       // The capture slots are the words after the header; the lowering fills
       // each with the cell pointer it resolved. The child's upvalue `i` points
       // either at a local slot of this frame or at one of this frame's own
       // upvalues (re-exported), exactly as `resolveFromFrame` decided.
       for (std::size_t i = 0; i < child->upvalues.size(); ++i) {
         const UpvalDesc& desc = child->upvalues[i];
+        bool inParentLocal = desc.inParentLocal;
+        int capturedIndex = desc.index;
+        if (!inParentLocal && frame.unboundSelfSlot >= 0) {
+          // In an unbound body `self` is the hidden local, not upvalue 0, so a
+          // nested closure captures that local's cell instead.
+          if (capturedIndex != 0) {
+            throw LoweringError(
+                "lowering: an unbound method re-exports an upvalue other than self");
+          }
+          inParentLocal = true;
+          capturedIndex = frame.unboundSelfSlot;
+        }
         const std::int64_t cellSlot =
             static_cast<std::int64_t>(kAotClosureHeaderSize) + static_cast<std::int64_t>(i) * 8;
-        if (desc.inParentLocal) {
+        if (inParentLocal) {
           // This frame's local slot holds the cell pointer (it is captured, so
           // it is a cell slot by construction).
-          cg.movFromMem(X64Reg::Rcx, kFileBase, localSlotOffset(fileRegisters, desc.index));
+          cg.movFromMem(X64Reg::Rcx, kFileBase, localSlotOffset(fileRegisters, capturedIndex));
         } else {
           if (!frame.hasSelf) {
             throw LoweringError(
@@ -3050,7 +3096,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
           cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
                         static_cast<std::int64_t>(kAotClosureHeaderSize) +
-                            static_cast<std::int64_t>(desc.index) * 8);
+                            static_cast<std::int64_t>(capturedIndex) * 8);
         }
         // The closure object is in rdx (the payload); store the cell pointer
         // into its slot `i`.
@@ -3060,6 +3106,24 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::GETUPVAL: {
+      if (frame.unboundSelfSlot >= 0) {
+        // In an unbound body `self` is the hidden local the call bound, not a
+        // captured cell.
+        if (instr.b != 0) {
+          throw LoweringError("lowering: an unbound method reads an upvalue other than self");
+        }
+        const std::int64_t off = localSlotOffset(fileRegisters, frame.unboundSelfSlot);
+        if (frame.capturedSlots.count(frame.unboundSelfSlot) != 0) {
+          cg.movFromMem(X64Reg::Rcx, kFileBase, off);
+          cg.movFromMem(X64Reg::Rax, X64Reg::Rcx, 0);
+          cg.movFromMem(X64Reg::Rdx, X64Reg::Rcx, 8);
+        } else {
+          cg.movFromMem(X64Reg::Rax, kFileBase, off);
+          cg.movFromMem(X64Reg::Rdx, kFileBase, off + 8);
+        }
+        storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        break;
+      }
       // Load the captured cell from self, then the value it holds.
       cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
       cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
@@ -3071,6 +3135,22 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::SETUPVAL: {
+      if (frame.unboundSelfSlot >= 0) {
+        if (instr.b != 0) {
+          throw LoweringError("lowering: an unbound method writes an upvalue other than self");
+        }
+        loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+        const std::int64_t off = localSlotOffset(fileRegisters, frame.unboundSelfSlot);
+        if (frame.capturedSlots.count(frame.unboundSelfSlot) != 0) {
+          cg.movFromMem(X64Reg::Rcx, kFileBase, off);
+          cg.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+          cg.movToMem(X64Reg::Rcx, 8, X64Reg::Rdx);
+        } else {
+          cg.movToMem(kFileBase, off, X64Reg::Rax);
+          cg.movToMem(kFileBase, off + 8, X64Reg::Rdx);
+        }
+        break;
+      }
       loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
       cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
@@ -3249,6 +3329,158 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
   }
 }
 
+// A class whose method table the AOT backend shares across every instance
+// (DEVELOPMENT.md PHASE 6.8). The builder `$class$methods$Name` still runs once
+// per construction, but it builds the table on the first call and returns the
+// cached one afterwards; the entries are the method bodies tagged `Unbound`
+// with `self` as a hidden trailing parameter, so the table is class-wide and
+// the receiver travels at each call. A `bound_call` that finds an `Unbound`
+// entry prepends the receiver; a method reassignment copies the table first
+// (copy-on-write). The VM, the WASM backend and the frontend are unchanged: a
+// class that cannot be shared keeps the per-instance representation.
+struct SharedMethodTable {
+  const Bytecode* builder = nullptr;
+  std::string className;
+  int cacheSlot = -1;
+  std::vector<const Bytecode*> methods;
+};
+
+bool isMethodBuilder(const Bytecode& proto) { return proto.name.rfind("$class$methods$", 0) == 0; }
+
+// Recognizes the builders whose table can be shared and records the hidden
+// `self` slot of each method body. The shape is the simple one the parser
+// generates for a class with no parent and no child: `self` in, a fresh map,
+// one `CLOSURE` + `SETTABLE` pair per method, and the map back. Anything else
+// (a parent call, a `$super$Parent` entry, an async method's factory/step pair)
+// stays on the per-instance path. A method name read as a value anywhere also
+// keeps its class on that path: the read must answer a bound closure, and a
+// shared table stores unbound bodies.
+void detectSharedMethodTables(const std::vector<const Bytecode*>& protos,
+                              std::vector<SharedMethodTable>& tables,
+                              std::unordered_map<const Bytecode*, std::size_t>& tableOf,
+                              std::unordered_map<const Bytecode*, int>& unboundSelfSlots) {
+  const std::string prefix = "$class$methods$";
+
+  std::unordered_set<std::string> readAsValue;
+  for (const Bytecode* p : protos) {
+    const std::unordered_set<std::size_t> targets = jumpTargetIndices(*p);
+    const std::vector<int> fused = fusedMemberCalls(*p, targets);
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& in = p->code[i];
+      if (in.op != OpCode::GETTABLE || in.c >= 0 || fused[i] != 0) continue;
+      const Value& key = p->constants.at(static_cast<std::size_t>(-in.c - 1));
+      if (key.isStr()) readAsValue.insert(key.asStr());
+    }
+  }
+
+  // A builder that another builder calls is a parent: its table is cloned and
+  // reached through `$super$Parent`, which needs a per-instance table.
+  std::unordered_set<std::string> hasChild;
+  for (const Bytecode* p : protos) {
+    if (!isMethodBuilder(*p)) continue;
+    for (const Instruction& in : p->code) {
+      std::string name;
+      if (in.op == OpCode::GETGLOBAL && in.b >= 0 &&
+          static_cast<std::size_t>(in.b) < p->constants.size()) {
+        const Value& v = p->constants[static_cast<std::size_t>(in.b)];
+        if (v.isStr()) name = v.asStr();
+      } else if (in.op == OpCode::GETTABLE && in.c < 0) {
+        const Value& v = p->constants.at(static_cast<std::size_t>(-in.c - 1));
+        if (v.isStr()) name = v.asStr();
+      }
+      if (name.rfind(prefix, 0) == 0 && name != p->name) hasChild.insert(name);
+    }
+  }
+
+  for (const Bytecode* p : protos) {
+    if (!isMethodBuilder(*p)) continue;
+    if (hasChild.count(p->name) != 0) continue;
+    if (p->numParams != 1 || p->variadic || !p->upvalues.empty()) continue;
+    int tableReg = -1;
+    std::vector<const Bytecode*> methods;
+    bool ok = true;
+    for (std::size_t i = 0; i < p->code.size() && ok; ++i) {
+      const Instruction& in = p->code[i];
+      switch (in.op) {
+        case OpCode::NEWTABLE:
+          if (tableReg != -1 || in.c != 1) {
+            ok = false;
+            break;
+          }
+          tableReg = in.a;
+          break;
+        case OpCode::CALL:
+        case OpCode::GETGLOBAL:
+        case OpCode::GETTABLE:
+        case OpCode::SETGLOBAL:
+        case OpCode::GETUPVAL:
+        case OpCode::SETUPVAL:
+          ok = false;
+          break;
+        case OpCode::CLOSURE: {
+          if (i + 1 >= p->code.size() || tableReg == -1) {
+            ok = false;
+            break;
+          }
+          const Instruction& store = p->code[i + 1];
+          if (store.op != OpCode::SETTABLE || store.a != in.a || store.b != tableReg ||
+              store.c >= 0) {
+            ok = false;
+            break;
+          }
+          if (in.b < 0 || static_cast<std::size_t>(in.b) >= p->children.size()) {
+            ok = false;
+            break;
+          }
+          const Bytecode* method = p->children[static_cast<std::size_t>(in.b)].get();
+          if (method == nullptr || method->variadic || method->upvalues.size() != 1 ||
+              !method->upvalues[0].inParentLocal || method->upvalues[0].index != 0) {
+            ok = false;
+            break;
+          }
+          const Value& key = p->constants.at(static_cast<std::size_t>(-store.c - 1));
+          if (!key.isStr() || key.asStr().rfind("$", 0) == 0 ||
+              readAsValue.count(key.asStr()) != 0) {
+            ok = false;
+            break;
+          }
+          methods.push_back(method);
+          ++i;  // the paired SETTABLE
+          break;
+        }
+        case OpCode::DECLLOCAL:
+        case OpCode::SETLOCAL:
+        case OpCode::GETLOCAL:
+        case OpCode::MOVE:
+        case OpCode::LOADK:
+        case OpCode::RETURN:
+        case OpCode::HALT:
+          break;
+        default:
+          ok = false;
+          break;
+      }
+    }
+    if (!ok || tableReg == -1 || methods.size() != p->children.size()) continue;
+    for (const Bytecode* method : methods) {
+      for (const std::shared_ptr<Bytecode>& child : method->children) {
+        if (!child) continue;
+        for (const UpvalDesc& desc : child->upvalues) {
+          if (!desc.inParentLocal && desc.index > 0) ok = false;
+        }
+      }
+    }
+    if (!ok) continue;
+    SharedMethodTable table;
+    table.builder = p;
+    table.className = p->name.substr(prefix.size());
+    const std::size_t index = tables.size();
+    tables.push_back(std::move(table));
+    tableOf[p] = index;
+    for (const Bytecode* method : methods) unboundSelfSlots[method] = method->numLocals;
+  }
+}
+
 }  // namespace
 
 LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& /*codegen*/,
@@ -3299,13 +3531,26 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // child's code before that child's body is emitted.
   std::vector<const Bytecode*> protos;
   collectProtos(proto, protos);
+  // The class method tables the AOT backend can share, and the hidden `self`
+  // slot of each unbound method body. Computed before the globals because each
+  // table needs a cache slot.
+  std::vector<SharedMethodTable> sharedTables;
+  std::unordered_map<const Bytecode*, std::size_t> sharedTableOf;
+  std::unordered_map<const Bytecode*, int> unboundSelfSlots;
+  detectSharedMethodTables(protos, sharedTables, sharedTableOf, unboundSelfSlots);
   std::unordered_map<const Bytecode*, CodeGen::Label> protoEntry;
   // A proto whose signature is all `int` also gets an entry that takes its
   // arguments in registers (PHASE 14.5). The chunk root is never called.
   std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
   for (const Bytecode* p : protos) {
     protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
-    if (p != &proto && scalarSignature(*p)) protoScalarEntry[p] = cg.newLabel();
+    // A shared table builder and an unbound method body are never called
+    // directly: the table path supplies their arguments, and the scalar entry
+    // would skip the hidden receiver binding.
+    if (p != &proto && sharedTableOf.count(p) == 0 && unboundSelfSlots.count(p) == 0 &&
+        scalarSignature(*p)) {
+      protoScalarEntry[p] = cg.newLabel();
+    }
   }
 
   // Top-level functions the chunk assigns exactly once, so a `CALL` through
@@ -3739,6 +3984,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
 
   GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns);
+  // One hidden global per shared class table: the builder stores the table
+  // there on its first call and returns the cached value afterwards. The slot
+  // starts `Unset`, so no program can observe it.
+  for (SharedMethodTable& table : sharedTables) {
+    table.cacheSlot = globals.count++;
+    globals.slotOfName[table.builder->name + "$cache"] = table.cacheSlot;
+  }
   // An export's closure is read from the global the module body stored it in, so
   // the slot is resolved here, where the table exists. The signatures were
   // appended in declaration order after `librarySigBase`.
@@ -4090,8 +4342,13 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
 
     cg.bind(protoEntry[p]);
+    const auto sharedIt = sharedTableOf.find(p);
+    const int sharedCacheSlot =
+        sharedIt != sharedTableOf.end() ? sharedTables[sharedIt->second].cacheSlot : -1;
+    const auto hiddenIt = unboundSelfSlots.find(p);
+    const int unboundSelfSlot = hiddenIt != unboundSelfSlots.end() ? hiddenIt->second : -1;
     const int fnRegisters = fn.numRegisters > 0 ? fn.numRegisters : 1;
-    const int fnLocals = fn.numLocals > 0 ? fn.numLocals : 0;
+    const int fnLocals = (fn.numLocals > 0 ? fn.numLocals : 0) + (unboundSelfSlot >= 0 ? 1 : 0);
     const std::int64_t arenaMark =
         protoReleasesArena(fn) ? arenaMarkOffset(fnRegisters, fnLocals) : 0;
     const std::size_t fnStart = cg.code().size();
@@ -4107,7 +4364,19 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.traceRingSlot = traceRingSlot;
     frame.traceFramesSlot = traceFramesSlot;
     if (!debug.path.empty()) frame.traceName = traceNameOf.at(p);
+    frame.sharedCacheSlot = sharedCacheSlot;
+    frame.unboundSelfSlot = unboundSelfSlot;
     frame.capturedSlots = capturedLocalSlots(fn);
+    if (unboundSelfSlot >= 0) {
+      // A nested closure that captured the parent's `self` upvalue captures the
+      // hidden local instead, so the local must live in a cell.
+      for (const std::shared_ptr<Bytecode>& child : fn.children) {
+        if (!child) continue;
+        for (const UpvalDesc& desc : child->upvalues) {
+          if (!desc.inParentLocal && desc.index == 0) frame.capturedSlots.insert(unboundSelfSlot);
+        }
+      }
+    }
     const std::vector<PromotedLoop> promoted = promotedLoops(fn, frame, jumpTargets);
     frame.savesLoopRegs = !promoted.empty();
     emitFunctionPrologue(cg, fnRegisters, fnLocals, arenaMark, frame.savesLoopRegs);
@@ -4130,7 +4399,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         cg.cmpImm32(X64Reg::Rsi, fixedParams);
         cg.jcc(Jcc::Ge, arityOk);
       } else {
-        cg.cmpImm32(X64Reg::Rsi, fn.numParams);
+        // An unbound method takes the receiver as one extra trailing argument;
+        // the message still names the count the program wrote.
+        const int expectedCount = fn.numParams + (unboundSelfSlot >= 0 ? 1 : 0);
+        cg.cmpImm32(X64Reg::Rsi, expectedCount);
         cg.jcc(Jcc::Eq, arityOk);
       }
       // The message names the function and its expected count, both known here;
@@ -4151,6 +4423,20 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.bind(arityOk);
     }
 
+    // A shared class method table is built once: the first construction fills
+    // the hidden cache, every later one returns it without allocating.
+    if (sharedCacheSlot >= 0) {
+      CodeGen::Label build = cg.newLabel();
+      cg.movFromMem(X64Reg::Rax, kAotGlobalBase, 16LL * sharedCacheSlot);
+      cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Unset));
+      cg.jcc(Jcc::Eq, build);
+      cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, 16LL * sharedCacheSlot + 8);
+      cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Map));
+      emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs,
+                           frame.traceTopSlot);
+      cg.bind(build);
+    }
+
     // Copy the fixed arguments into the register file. `args` points at the
     // caller's R[a+1]; the file grows *down*, so consecutive registers sit 16
     // bytes *below* each other, and args[i] is at `args - 16*i`. Copying rather
@@ -4160,6 +4446,26 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
       cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + 8);
       storeValue(cg, i, X64Reg::Rax, X64Reg::Rdx);
+    }
+
+    // An unbound method body receives its receiver as the trailing argument the
+    // call appended, and keeps it in the hidden local slot the body's `self`
+    // reads resolve to. A nested closure that captures `self` needs a cell, so
+    // the slot goes through `cellNew` exactly like a declared captured local.
+    if (unboundSelfSlot >= 0) {
+      const std::int64_t off = -16LL * fn.numParams;
+      const std::int64_t slot = localSlotOffset(fnRegisters, unboundSelfSlot);
+      cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
+      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + 8);
+      if (frame.capturedSlots.count(unboundSelfSlot) != 0) {
+        cg.movReg(X64Reg::Rdi, X64Reg::Rax);
+        cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+        cg.callLabel(rt.cellNew);
+        cg.movToMem(kFileBase, slot, X64Reg::Rax);
+      } else {
+        cg.movToMem(kFileBase, slot, X64Reg::Rax);
+        cg.movToMem(kFileBase, slot + 8, X64Reg::Rdx);
+      }
     }
 
     // A variadic function packs its extras into an array and binds it to the

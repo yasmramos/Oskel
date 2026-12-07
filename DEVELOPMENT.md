@@ -995,13 +995,61 @@ Consequences of the desugaring, documented so they are not surprises:
   statically.
 - `class` is a **reserved word** from 0.1.0 on.
 
+**Shared method tables (AOT only).** The VM and WebAssembly run the desugared
+program literally: every instance allocates its own method table and one closure
+per method. The AOT backend builds a class's method table **once** and points
+every instance at it. The table lives in the instance's methods field, not in
+the entries, so `type`, `len`, `in` and `for ... in` see exactly the same
+instance as before; only the allocation disappears.
+
+The sharing is decided statically, and conservatively. A class qualifies when:
+
+- its constructor body is exactly the desugared shape -- `NEWTABLE` (entries),
+  `NEWTABLE` (methods), `SETTABLE self.<name> = CLOSURE` for each method, and
+  the return -- so a class with an `init` (which adds calls and field writes),
+  `extends`/`super` or any other body keeps the per-instance path;
+- every method body's only upvalue is `self`, captured from the builder's
+  local 0 (a nested closure inside a method may also capture `self`, but
+  nothing further out, because the receiver travels in the hidden slot);
+- no method name is read as a **value** anywhere. A fused `obj.name(...)` is the
+  only use the sharing can serve: `let f = obj.name`, `super.name` and a
+  reassignment all need the bound closure the per-instance table stores, so any
+  such use excludes the class.
+
+The table's entries are the method bodies tagged `AotTag::Unbound` rather than
+`AotTag::Func`. A `bound_call` that finds an `Unbound` entry appends the
+receiver to the argument window (a fresh stack window, the original is not
+modified), calls the body directly, and returns its result -- no closure, no
+cell, no `oskel_call`. The body receives its receiver as the trailing argument
+and keeps it in a hidden local slot (a cell when a nested closure captures
+`self`), so `GETUPVAL 0` reads it exactly as the per-instance body's upvalue did.
+
+A method **reassignment** (`obj.name = fn ...`) copies the table and writes into
+the copy, so the write stays on that instance; the copy is unconditional because
+a reassignment is rare and the cost is one table per written instance. The table
+is also copied by `map.clone()`, so a clone shares the table until it is
+written.
+
+Measured on a million instances: an empty class went from 109 MB to 55 MB (the
+same as an empty map), and a class with two fields and two methods from 578 MB
+to 242 MB. A class that does not qualify keeps the per-instance table and its observable behaviour.
+
+The VM and the WebAssembly backend still allocate per instance; a shared table
+is an AOT image property, not a runtime type, and the two engines agree because
+the sharing is invisible.
+
 Tested by `tests/58_classes.oskl` (VM), the `tests/errors/class_*.oskl` cases
 (parse-time rejections), `tests/60_class_hardening.oskl` and
 `tests/61_class_field_typo.oskl` (the PHASE 6.8.1 surface, registered as
 `oskel.build_binary_class_hardening` for the AOT parity check) and
 `tests/native_build_classes.oskl` (the AOT parity
 fixture, registered as `oskel.build_binary_classes`, which asserts the native
-binary prints byte for byte what the VM prints).
+binary prints byte for byte what the VM prints). The shared-table optimization
+is pinned by `tests/native_build_shared_methods.oskl`
+(`oskel.build_binary_shared_methods`), which exercises a method that reads and
+mutates `self`, a method with parameters, a method that calls another method, a
+nested closure that captures `self`, a method that shadows `length`, a method
+reassignment and a class whose method is read as a value (not shared).
 
 ### PHASE 6.9 — `enum` (compile-time integer constants) ✅
 - `enum Name { A, B = 5, C }` declares a scoped set of integer constants. The

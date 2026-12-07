@@ -1,0 +1,200 @@
+// `std.ui.widgets.Expander` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A disclosure section: a clickable header with a child that shows while
+// `expanded` is true. A click or Space toggles it and the measured height
+// follows the state. `withStyle` and `withPadding` adjust the look.
+class Expander extends Component implements contracts.Interactive {
+  title: string;
+  expanded: bool;
+  child;
+  size: int = 14;
+  padding: int = 8;
+  headerHeight: int = 32;
+  background: int = 0xFFF9FAFB;
+  hoverBackground: int = 0xFFF3F4F6;
+  pressedBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  markerColor: int = 0xFF6B7280;
+  disabledBackground: int = 0xFFF3F4F6;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(title: string, expanded: bool, child) {
+    self.title = title;
+    self.expanded = expanded;
+    self.child = child;
+  }
+
+  fn withStyle(background: int, hoverBackground: int, pressedBackground: int,
+               color: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.pressedBackground = pressedBackground;
+    self.color = color;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withHeaderHeight(height: int) {
+    self.headerHeight = height > 0 ? height : 32;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = measure(self.title, self.size) + self.padding * 2 + self.size + 6;
+    var height = self.headerHeight;
+    if (self.expanded) {
+      var innerWidth = maxWidth - self.padding * 2;
+      if (innerWidth < 0) {
+        innerWidth = 0;
+      }
+      let inner = self.child.measure(innerWidth, measure);
+      width = internal.max(width, inner[0] + self.padding * 2);
+      height = height + self.padding + inner[1] + self.padding;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (self.expanded) {
+      var innerWidth = w - self.padding * 2;
+      var innerHeight = h - self.headerHeight - self.padding * 2;
+      if (innerWidth < 0) {
+        innerWidth = 0;
+      }
+      if (innerHeight < 0) {
+        innerHeight = 0;
+      }
+      self.child.place(x + self.padding, y + self.headerHeight + self.padding,
+                       innerWidth, innerHeight, measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
+          "", 0);
+    let marker = self.expanded ? "v" : ">";
+    let baseline = self.y + int((self.headerHeight + self.size) / 2);
+    internal.push(out, "text", self.x + self.padding, baseline, self.size,
+          self.size, self.disabled ? self.disabledColor : self.markerColor,
+          marker, self.size);
+    internal.push(out, "text", self.x + self.padding + self.size + 6, baseline,
+          self.w - self.padding * 2 - self.size - 6, self.size,
+          self.disabled ? self.disabledColor : self.color, self.title,
+          self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.headerHeight,
+            self.focusColor, "", self.focusWidth);
+    }
+    if (self.expanded) {
+      self.child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    if (self.expanded && y >= self.y + self.headerHeight) {
+      let hit = self.child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    if (y < self.y + self.headerHeight) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    if (self.disabled) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.expanded) {
+      if (self.child.setHover(x, y)) {
+        changed = true;
+      }
+    } else if (self.child.setHover(-1, -1)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    if (self.disabled) {
+      if (self.child.setPressed(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.expanded) {
+      if (self.child.setPressed(x, y)) {
+        changed = true;
+      }
+    } else if (self.child.setPressed(-1, -1)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn expand(): bool {
+    if (self.disabled || self.expanded) {
+      return false;
+    }
+    self.expanded = true;
+    return true;
+  }
+
+  fn collapse(): bool {
+    if (self.disabled || !self.expanded) {
+      return false;
+    }
+    self.expanded = false;
+    return true;
+  }
+
+  fn toggle(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.expanded = !self.expanded;
+    return true;
+  }
+
+  fn activate(): bool {
+    return self.toggle();
+  }
+}
