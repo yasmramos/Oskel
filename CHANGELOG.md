@@ -19,7 +19,9 @@ may change between minor versions.
   state and the container traversal (`Card`/`FormField` inside focus, scrolling
   and popup dismissal) are wired into the shared layer, and
   `tests/native_build_ui_widgets.oskl` with `oskel.build_binary_ui_widgets`
-  pins the behaviour.
+  pins the behaviour. `RadioGroup` and `Tabs` expose the per-item disabled API
+  (`withDisabledItem`, `withDisabledItems` and `isItemDisabled`), and a disabled
+  tab is skipped by clicks, hover, selection and arrow movement.
 
 - **Chunked HTTP bodies are decoded, and socket text is UTF-8.** `std.http`
   decodes a `Transfer-Encoding` whose final coding is `chunked` while it parses
@@ -422,9 +424,8 @@ may change between minor versions.
 ### Fixed
 
 - **Disabling a container disables its contents.** `Expander.withDisabled(true)`
-  now disables its child, so the whole section is inert; `RadioGroup` exposes
-  `isItemDisabled(index)`, and a disabled `Rating` no longer previews a hovered
-  star.
+  now disables its child, so the whole section is inert, and a disabled
+  `Rating` no longer previews a hovered star.
 
 - **`std.http.client.open` releases a failed connection portably.** The error
   path called the POSIX-only `close`, so a Windows connect failure tried to call

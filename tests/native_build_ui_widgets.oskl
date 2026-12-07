@@ -304,6 +304,47 @@ assert(!ui.click(disabledTabsRoot, disabledTabs.x + 5,
 assertEq(disabledTabs.hoverIndex, -1);
 assert(ui.focusNext(disabledTabsRoot) == nil);
 
+var skipTab = -1;
+let skipTabs = ui.Tabs(["A", "B", "C"], 0,
+  (index: int) => { skipTab = index; }).withDisabledItem(1, true);
+let skipTabsRoot = ui.Window("st", 200, 60, ui.Column(0, [skipTabs]));
+ui.layout(skipTabsRoot, 200, 60);
+assert(skipTabs.isItemDisabled(1));
+assert(!skipTabs.isItemDisabled(0));
+assert(!skipTabs.isItemDisabled(-1));
+assert(!skipTabs.isItemDisabled(99));
+assert(!ui.click(skipTabsRoot, skipTabs.x + skipTabs.widths[0] +
+      skipTabs.gap + 5, skipTabs.y + 5));
+assertEq(skipTabs.selected, 0);
+assertEq(skipTab, -1);
+assert(ui.focusNext(skipTabsRoot) == skipTabs);
+assert(ui.adjustFocused(skipTabsRoot, 1));
+assertEq(skipTabs.selected, 2);
+assertEq(skipTab, 2);
+assert(ui.adjustFocused(skipTabsRoot, -1));
+assertEq(skipTabs.selected, 0);
+assert(!skipTabs.select(1));
+assertEq(skipTabs.selected, 0);
+assert(skipTabs.selectLast());
+assertEq(skipTabs.selected, 2);
+assert(skipTabs.selectFirst());
+assertEq(skipTabs.selected, 0);
+
+let allTabs = ui.Tabs(["A", "B", "C"], 0,
+  (index: int) => nil).withDisabledItems([0, 1, 2]);
+let allTabsRoot = ui.Window("at", 200, 60, ui.Column(0, [allTabs]));
+ui.layout(allTabsRoot, 200, 60);
+assert(!allTabs.selectFirst());
+assert(!allTabs.selectLast());
+assert(!allTabs.adjust(1));
+
+let selectedOff = ui.Tabs(["A", "B"], 0, (index: int) => nil)
+  .withDisabledItem(0, true);
+let selectedOffRoot = ui.Window("so", 200, 40,
+  ui.Column(0, [selectedOff]));
+ui.layout(selectedOffRoot, 200, 40);
+assertEq(findColor(ui.commands(selectedOffRoot), 0xFF2563EB), nil);
+
 // Expander ------------------------------------------------------------------
 
 let exp = ui.Expander("More", false, ui.Text("Body", 12));

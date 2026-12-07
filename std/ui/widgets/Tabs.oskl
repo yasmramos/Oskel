@@ -30,6 +30,7 @@ class Tabs extends Component implements contracts.Interactive {
   widths: array = [];
   hoverIndex: int = -1;
   pressedIndex: int = -1;
+  disabledItems: map = {};
 
   fn init(labels: array, selected: int, onChange: function) {
     self.labels = labels;
@@ -70,6 +71,36 @@ class Tabs extends Component implements contracts.Interactive {
     return self;
   }
 
+  fn withDisabledItem(index: int, disabled: bool) {
+    if (index < 0 || index >= len(self.labels)) {
+      return self;
+    }
+    self.disabledItems[str(index)] = disabled;
+    if (disabled) {
+      if (self.hoverIndex == index) {
+        self.hoverIndex = -1;
+      }
+      if (self.pressedIndex == index) {
+        self.pressedIndex = -1;
+      }
+    }
+    return self;
+  }
+
+  fn withDisabledItems(indexes: array) {
+    for index in indexes {
+      _ = self.withDisabledItem(index, true);
+    }
+    return self;
+  }
+
+  fn isItemDisabled(index: int): bool {
+    if (index < 0 || index >= len(self.labels)) {
+      return false;
+    }
+    return self.disabledItems[str(index)] == true;
+  }
+
   fn _measureTabs(measure: function): array {
     let widths = [];
     var i = 0;
@@ -106,25 +137,26 @@ class Tabs extends Component implements contracts.Interactive {
     var i = 0;
     while (i < len(self.widths)) {
       let width = self.widths[i];
+      let itemDisabled = self.isItemDisabled(i);
       var fill = self.background;
       if (self.disabled) {
         fill = self.disabledBackground;
-      } else if (i == self.selected) {
+      } else if (i == self.selected && !itemDisabled) {
         fill = self.activeBackground;
-      } else if (i == self.hoverIndex) {
+      } else if (i == self.hoverIndex && !itemDisabled) {
         fill = self.hoverBackground;
       }
       internal.push(out, "rect", x, self.y, width, self.h - self.underlineHeight,
             fill, "", 0);
       var textColor = i == self.selected ? self.activeColor : self.color;
-      if (self.disabled) {
+      if (self.disabled || itemDisabled) {
         textColor = self.disabledColor;
       }
       internal.push(out, "text", x + self.paddingX,
             self.y + int((self.h - self.underlineHeight + self.size) / 2),
             width - self.paddingX * 2, self.size, textColor, self.labels[i],
             self.size);
-      if (i == self.selected && !self.disabled) {
+      if (i == self.selected && !self.disabled && !itemDisabled) {
         internal.push(out, "rect", x, self.y + self.h - self.underlineHeight,
               width, self.underlineHeight, self.underlineColor, "", 0);
       }
@@ -132,7 +164,8 @@ class Tabs extends Component implements contracts.Interactive {
       i = i + 1;
     }
     if (self.focus && !self.disabled && self.selected >= 0 &&
-        self.selected < len(self.widths)) {
+        self.selected < len(self.widths) &&
+        !self.isItemDisabled(self.selected)) {
       var fx = self.x;
       var j = 0;
       while (j < self.selected) {
@@ -166,7 +199,10 @@ class Tabs extends Component implements contracts.Interactive {
 
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
-    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (next >= 0 && self.isItemDisabled(next)) {
+      next = -1;
+    }
     if (self.hoverIndex != next) {
       self.hoverIndex = next;
       changed = true;
@@ -176,7 +212,10 @@ class Tabs extends Component implements contracts.Interactive {
 
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
-    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (next >= 0 && self.isItemDisabled(next)) {
+      next = -1;
+    }
     if (self.pressedIndex != next) {
       self.pressedIndex = next;
       changed = true;
@@ -188,7 +227,7 @@ class Tabs extends Component implements contracts.Interactive {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
     if (self.disabled || index < 0 || index >= len(self.labels) ||
-        index == self.selected) {
+        index == self.selected || self.isItemDisabled(index)) {
       return false;
     }
     self.selected = index;
@@ -198,7 +237,7 @@ class Tabs extends Component implements contracts.Interactive {
 
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.labels) ||
-        index == self.selected) {
+        index == self.selected || self.isItemDisabled(index)) {
       return false;
     }
     self.selected = index;
@@ -217,14 +256,36 @@ class Tabs extends Component implements contracts.Interactive {
     if (next >= len(self.labels)) {
       next = len(self.labels) - 1;
     }
+    let direction = delta < 0 ? -1 : 1;
+    while (next >= 0 && next < len(self.labels) &&
+           self.isItemDisabled(next)) {
+      next = next + direction;
+    }
+    if (next < 0 || next >= len(self.labels)) {
+      return false;
+    }
     return self.select(next);
   }
 
   fn selectFirst(): bool {
-    return self.select(0);
+    var index = 0;
+    while (index < len(self.labels) && self.isItemDisabled(index)) {
+      index = index + 1;
+    }
+    if (index >= len(self.labels)) {
+      return false;
+    }
+    return self.select(index);
   }
 
   fn selectLast(): bool {
-    return self.select(len(self.labels) - 1);
+    var index = len(self.labels) - 1;
+    while (index >= 0 && self.isItemDisabled(index)) {
+      index = index - 1;
+    }
+    if (index < 0) {
+      return false;
+    }
+    return self.select(index);
   }
 }
