@@ -80,12 +80,14 @@ int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
               bool useJit, TypeRule typeRule) {
   CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+  // Parse warnings come before a compile error, as the CLI has always printed
+  // them: the parser produced them before the compiler rejected the program.
+  for (const Warning& warning : checked.warnings) {
+    printCompileWarning(name, source, warning, platformPosix());
+  }
   if (!checked.ok) {
     printCompileError(name, source, checked.error, platformPosix());
     return 65;
-  }
-  for (const Warning& warning : checked.warnings) {
-    printCompileWarning(name, source, warning, platformPosix());
   }
 
   if (checkOnly) return 0;
