@@ -421,6 +421,11 @@ may change between minor versions.
 
 ### Fixed
 
+- **Disabling a container disables its contents.** `Expander.withDisabled(true)`
+  now disables its child, so the whole section is inert; `RadioGroup` exposes
+  `isItemDisabled(index)`, and a disabled `Rating` no longer previews a hovered
+  star.
+
 - **`std.http.client.open` releases a failed connection portably.** The error
   path called the POSIX-only `close`, so a Windows connect failure tried to call
   `nil` instead of returning `{fd: -1, error: ...}`. It now uses `closeSocket`,

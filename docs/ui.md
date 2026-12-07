@@ -205,22 +205,26 @@ outside the base. `type(node)` reports the concrete class name, so a `Checkbox`
 is a `Checkbox`, not a map with a `kind`. Oskel erases classes to maps with a
 method table, so the VM and `oskel build` run the same code.
 
-`withDisabled(true)` is meaningful on the eight interactive widgets (`Button`,
-`Checkbox`, `Slider`, `List`, `Table`, `Menu`, `MenuBar` and `TextField`). It clears hover, pressed
-and focus, makes `hitTest` return `nil`, removes the widget from focus traversal,
-and turns every pointer, keyboard, drag and IME handler into a no-op. The
-display list still contains the widget, but it paints `disabledBackground` and
-`disabledColor` and never appends a `focus` command. `withDisabled(false)`
-restores the normal behaviour without moving the widget in the layout.
+`withDisabled(true)` is meaningful on the interactive widgets (`Button`,
+`Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Input`, `Slider`,
+`List`, `Table`, `Menu`, `MenuBar`, `Tabs`, `Expander` and `Rating`). It clears
+hover, pressed and focus, makes `hitTest` return `nil`, removes the widget from
+focus traversal, and turns every pointer, keyboard, drag and IME handler into a
+no-op. Disabling an `Expander` disables its child too, so the whole section is
+inert. The display list still contains the widget, but it paints
+`disabledBackground` and `disabledColor` and never appends a `focus` command.
+`withDisabled(false)` restores the normal behaviour without moving the widget in
+the layout.
 
-`List`, `Table` and `Menu` can also disable individual rows. `withDisabledItem(index,
-disabled)` toggles one row, `withDisabledItems(indexes)` disables a set and
-`isItemDisabled(index)` reports the state. A disabled row paints `disabledColor`,
-receives no hover or selected background, and is skipped by pointer selection,
-the arrow keys, Home/End/PageUp/PageDown and `selectFirst`/`selectLast`. A
-disabled `Menu` row cannot be highlighted and `activate` ignores it; disabling
-the active row clears the highlight. A whole widget disabled with
-`withDisabled(true)` still makes every row inert.
+`List`, `Table`, `Menu` and `RadioGroup` can also disable individual items.
+`withDisabledItem(index, disabled)` toggles one item, `withDisabledItems(indexes)`
+disables a set on `List`, `Table` and `Menu`, and `isItemDisabled(index)` reports
+the state. A disabled item paints `disabledColor`, receives no hover or selected
+background, and is skipped by pointer selection, the arrow keys,
+Home/End/PageUp/PageDown and `selectFirst`/`selectLast`. A disabled `Menu` item
+cannot be highlighted and `activate` ignores it; disabling the active item
+clears the highlight. A whole widget disabled with `withDisabled(true)` still
+makes every item inert.
 
 `Table` stays display-only until `withSelectable(onSelect)` installs a callback;
 a selectable table then shares the `List` selection and keyboard behaviour, and
@@ -274,10 +278,11 @@ flattened rows are the top-level rows because the child rows live in the popup.
 `layout` mutates the tree and attaches the frame (`x`, `y`, `w`, `h`);
 `commands` reads the frames and returns new maps, so drawing never mutates the
 tree. Every `Component` carries `hover`, `pressed`, `focus` and `disabled`, which
-the pointer and keyboard primitives mutate; only `Button`, `Checkbox`,
-`TextField`, `Input`, `Slider`, `List`, `Table`, `Menu` and `MenuBar` use them for
-colour and focus. A widget that is not interactive overrides `hitTest` to return `nil`,
-which also keeps the inherited pointer helpers inert. A button or checkbox
+the pointer and keyboard primitives mutate; `Button`, `Checkbox`, `Switch`,
+`Radio`, `TextField`, `Input`, `Slider`, `List`, `Table`, `Menu`, `MenuBar`,
+`Tabs`, `Expander` and `Rating` use them for colour and focus. A leaf widget
+that is not interactive overrides `hitTest` to return `nil`, which also keeps
+the inherited pointer helpers inert. A button or checkbox
 fill comes from `background`, `hoverBackground` or `pressedBackground` in that
 precedence, and a focused widget emits a `focus` command. A disabled widget uses
 `disabledBackground`/`disabledColor` instead and emits no `focus` command. A

@@ -63,7 +63,7 @@ class Rating extends Component implements contracts.Interactive {
     var i = 0;
     while (i < self.max) {
       let filled = i < self.value;
-      let hovered = self.hoverIndex >= 0 && i <= self.hoverIndex;
+      let hovered = !self.disabled && self.hoverIndex >= 0 && i <= self.hoverIndex;
       let glyph = filled || hovered ? self.star : self.emptyStar;
       var textColor = filled ? self.color : self.emptyColor;
       if (hovered && !self.disabled) {
