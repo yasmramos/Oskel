@@ -3772,6 +3772,19 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # Class equality is structural over the declared fields, with the class
+    # name as the identity and the method table ignored. The module must agree
+    # with the VM byte for byte.
+    add_test(NAME oskel.build_wasm_classes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_classes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_classes.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # The transcendental builtins are `oskel.*` imports in the WASM backend.
     add_test(NAME oskel.build_wasm_math_builtins
       COMMAND ${CMAKE_COMMAND}

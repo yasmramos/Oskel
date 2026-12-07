@@ -112,11 +112,27 @@ assertEq(type(modules.classes.Point), "function");
 assertEq(modules.classes.Point(3, 4).lenSquared(), 25);
 assertEq(modules.classes.diagonal(5).lenSquared(), 50);
 
-// An instance is a map whose method values are closures, and two closures are
-// only equal by identity. Two instances therefore compare unequal even when
-// their fields match: the methods are distinct function values. (Their printed
-// form is identical, which is why the inequality is pinned explicitly.)
-assert(Point(1, 2) != Point(1, 2));
+// Two instances of the same class compare structurally over their declared
+// fields: the method table lives outside the map entries, so the per-instance
+// method closures never take part in `==`. The class name is part of the
+// identity, so an instance is never equal to a plain map or to an instance of
+// another class, and a class of the same name declared in another module is
+// the same class.
+assert(Point(1, 2) == Point(1, 2));
+assert(Point(1, 2) != Point(1, 3));
+assert(Point(1, 2) != {"x": 1, "y": 2});
+assert({"x": 1, "y": 2} != Point(1, 2));
+assert(Point(1, 2) == modules.classes.Point(1, 2));
+
+// `contains`, `in` and a nested map use the same equality, and replacing a
+// method does not change the field comparison.
+assert([Point(1, 2)].contains(Point(1, 2)));
+assert(Point(1, 2) in [Point(1, 2)]);
+assert({p: Point(1, 2)} == {p: Point(1, 2)});
+let replaced = Point(1, 2);
+replaced.lenSquared = () => 99;
+assertEq(replaced.lenSquared(), 99);
+assert(replaced == Point(1, 2));
 
 // A field annotation is enforced on assignment, exactly like a `struct`
 // literal's field: the compiler checks `self.field = value` inside a method

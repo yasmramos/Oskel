@@ -367,6 +367,16 @@ may change between minor versions.
   through the facade is a value, not a parser-visible class; `ui.Component()`
   still constructs one.
 
+- **Class instances compare structurally.** `Point(1, 2) == Point(1, 2)` is now
+  `true`: `==` compares the declared fields and ignores the method table, which
+  lives outside the map entries. The class name remains part of the identity, so
+  an instance never equals a plain map (the `struct Point` distinction) or an
+  instance of another class, including a subclass instance against its parent.
+  The VM, the AOT backend and WebAssembly implement the same rule;
+  `tests/58_classes.oskl`, `tests/84_class_inheritance.oskl`,
+  `tests/43_cyclic_equality.oskl` and the new `tests/native_build_wasm_classes.oskl`
+  pin it.
+
 - **The UI stack is fully typed.** `std.ui`, `std.internal.skia_ui`,
   `std.internal.skia_window` and the three UI examples drop the
   `// oskel: loose-types` marker, so every top-level `fn` and lambda spells out

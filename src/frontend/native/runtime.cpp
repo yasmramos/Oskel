@@ -1704,6 +1704,7 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   CodeGen::Label eqMapScan = cg.newLabel();
   CodeGen::Label eqMapScanNext = cg.newLabel();
   CodeGen::Label eqMapScanDone = cg.newLabel();
+  CodeGen::Label eqMapStructural = cg.newLabel();
   CodeGen::Label strEquals = cg.newLabel();
   CodeGen::Label strEqualsLoop = cg.newLabel();
   CodeGen::Label strEqualsSame = cg.newLabel();
@@ -2008,8 +2009,12 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   // value (the same rule as the hosted `Value::equals`, which looks up each of
   // A's keys in B). ---
   cg.bind(eqMap);
-  // A class instance compares by identity, never structurally. The class-name
-  // islands are shared per class, so a pointer comparison is enough.
+  // A class instance compares structurally over its declared fields: the
+  // method table is a separate header field, so `entries` holds fields only.
+  // The class name is part of the identity, so an instance is never equal to a
+  // plain map or to an instance of a different class. Two modules may declare
+  // a class with the same name, so equal text (not a shared island pointer) is
+  // what makes two class names the same.
   cg.movFromMem(Rax, Rsi, kTableClassNameOffset);
   cg.movFromMem(Rdx, Rcx, kTableClassNameOffset);
   cg.testReg(Rax);
@@ -2017,13 +2022,24 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   cg.testReg(Rdx);
   cg.jcc(Jcc::Eq, eqRetFalse);
   cg.cmpReg(Rax, Rdx);
-  cg.jcc(Jcc::Ne, eqRetFalse);
-  cg.cmpReg(Rsi, Rcx);
-  cg.jcc(Jcc::Eq, eqRetTrue);
-  cg.jmp(eqRetFalse);
+  cg.jcc(Jcc::Eq, eqMapStructural);
+  // Distinct islands with the same text: stash the map headers, compare the
+  // names, then reload. `strEquals` leaves rsi/rcx alone but uses them for the
+  // two strings, so the headers cannot stay there.
+  cg.movToMem(Rbp, -56, Rsi);
+  cg.movToMem(Rbp, -88, Rcx);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rcx, Rdx);
+  cg.callLabel(strEquals);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, eqRetFalse);
+  cg.movFromMem(Rsi, Rbp, -56);
+  cg.movFromMem(Rcx, Rbp, -88);
+  cg.jmp(eqMapStructural);
   cg.bind(eqMapClassB);
   cg.testReg(Rdx);
   cg.jcc(Jcc::Ne, eqRetFalse);
+  cg.bind(eqMapStructural);
   cg.movFromMem(Rbx, Rsi, kTableLengthOffset);
   cg.movFromMem(R9, Rcx, kTableLengthOffset);
   cg.cmpReg(Rbx, R9);

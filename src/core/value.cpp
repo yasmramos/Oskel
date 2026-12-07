@@ -92,11 +92,14 @@ bool Value::equalsImpl(
     case VType::Map: {
       const RefCounted* self = data.map.get();
       const RefCounted* that = other.data.map.get();
-      // A class instance is an object: equality is identity, never structural.
       const Map& a = map();
       const Map& b = other.map();
+      // A class instance compares structurally over its declared fields: the
+      // method table lives outside `entries`, so the method closures never take
+      // part in `==`. The class name is part of the identity, so an instance is
+      // never equal to a plain map or to an instance of a different class.
       if (!a.className.empty() || !b.className.empty()) {
-        return a.className == b.className && self == that;
+        if (a.className != b.className) return false;
       }
       for (const auto& pair : visited) {
         if (pair.first == self && pair.second == that) return true;

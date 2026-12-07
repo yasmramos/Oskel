@@ -1,0 +1,70 @@
+// Fixture for `tests/wasm_case.cmake`: class equality under the WebAssembly
+// backend. The VM's output is the reference, so the module must agree byte for
+// byte.
+//
+// A class instance compares structurally over its declared fields; the method
+// table is a separate header field and never takes part in `==`. The class name
+// is part of the identity, so an instance is never equal to a plain map or to
+// an instance of another class, and cycles through fields terminate.
+
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int): void {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn norm(): int {
+    return self.x * self.x + self.y * self.y;
+  }
+}
+
+class Other {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int): void {
+    self.x = x;
+    self.y = y;
+  }
+}
+
+struct SPoint {
+  x: int;
+  y: int;
+}
+
+class Node {
+  next: any;
+}
+
+print("same", Point(1, 2) == Point(1, 2));
+print("diff", Point(1, 2) == Point(1, 3));
+print("class-vs-map", Point(1, 2) == {"x": 1, "y": 2});
+print("map-vs-class", {"x": 1, "y": 2} == Point(1, 2));
+print("other-class", Point(1, 2) == Other(1, 2));
+print("struct", Point(1, 2) == SPoint { x: 1, y: 2 });
+
+let a = Point(1, 2);
+print("self", a == a);
+print("method-identity", a.norm == a.norm);
+a.x = 3;
+print("mutated", a == Point(3, 2), a == Point(1, 2));
+
+print("contains", [Point(1, 2)].contains(Point(1, 2)));
+print("in", Point(1, 2) in [Point(1, 2)]);
+print("nested", {p: Point(1, 2)} == {p: Point(1, 2)});
+let replaced = Point(1, 2);
+replaced.norm = () => 99;
+print("replaced", replaced.norm(), replaced == Point(1, 2));
+
+let n1 = Node();
+n1.next = n1;
+let n2 = Node();
+n2.next = n2;
+print("cycle", n1 == n2);
+let n3 = Node();
+n3.next = 5;
+print("cycle-diff", n1 == n3);
