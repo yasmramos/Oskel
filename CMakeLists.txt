@@ -1224,10 +1224,9 @@ if(BUILD_TESTING)
     endif()
   endif()
 
-  # --- Hosted POSIX TCP sockets (`std/internal/net.oskl`) ---
-  # The binding is `extern "C"` over libc, so the hosted AOT image needs a C
+  # --- Hosted TCP sockets (`std/internal/net.oskl` / `net.windows.oskl`) ---
+  # The binding is `extern "C"` over the host, so the hosted AOT image needs a C
   # toolchain. The loopback fixture needs no external network and no thread.
-  # Windows has no binding yet; the VM fixture skips there.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"
       OR CMAKE_SYSTEM_NAME STREQUAL "Windows") AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
@@ -1238,7 +1237,11 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_net_sockets.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
-
+  endif()
+  # The asynchronous half is still the POSIX `poll` surface; a Windows
+  # destination refuses it by name (`build_net_async_windows_error`).
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME oskel.build_hosted_net_async
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_hosted_net_async"
@@ -1251,7 +1254,8 @@ if(BUILD_TESTING)
   # --- `std.http.client`: the transport half over `std.internal.net` ---
   # Same hosted requirement and the same C toolchain; the fixture plays both
   # ends of a loopback connection, so it needs no external server.
-  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"
+      OR CMAKE_SYSTEM_NAME STREQUAL "Windows") AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME oskel.build_hosted_http_client
       COMMAND ${CMAKE_COMMAND}
@@ -3235,16 +3239,6 @@ if(BUILD_TESTING)
         "-DOSKEL_TARGET=wasm32-freestanding-wasm"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    if(WIN32)
-      add_test(NAME oskel.build_http_client_windows_error
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_http_client_windows_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
-          "-DOSKEL_BUILD_MODE=hosted"
-          "-DEXPECTED_MESSAGE=std\\.internal\\.net has no Windows binding yet"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    endif()
 
     # `--link-lib` without `--mode hosted`, and a name that is not a library
     # name, are usage errors (exit 64), not silently accepted flags.
@@ -4533,11 +4527,10 @@ endif()
     if(name STREQUAL "native_build_extern_variadic_mixed")
       continue()
     endif()
-    # `std.internal.net_async` is still the POSIX `poll` surface, and the HTTP
-    # client/roundtrip fixtures build on it; the blocking `71_net_sockets` has
-    # a Winsock variant now and runs on Windows too.
-    if((name STREQUAL "72_net_async" OR name STREQUAL "72_http_client"
-        OR name STREQUAL "72_http_client_roundtrip") AND WIN32)
+    # `std.internal.net_async` is still the POSIX `poll` surface. The blocking
+    # `71_net_sockets`, `72_http_client` and the thread-based roundtrip run on
+    # Windows now (the HTTP client imports only the blocking binding).
+    if(name STREQUAL "72_net_async" AND WIN32)
       continue()
     endif()
     # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it
