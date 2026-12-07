@@ -87,10 +87,29 @@ fn checkOpenFailure(): void {
   assertEq(opened.error, "std.http.client.open: cannot connect to 127.0.0.1:" + str(port));
 }
 
+fn checkResolve(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened = client.open("localhost", server.port);
+  assertEq(opened.fd >= 0, true);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+  assertEq(net.closeSocket(peer), 0);
+  assertEq(client.close(opened.fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+fn checkResolveFailure(): void {
+  let opened = client.open("256.256.256.256", 80);
+  assertEq(opened.fd, -1);
+  assertEq(opened.error, "std.http.client.open: cannot resolve 256.256.256.256");
+}
+
 fn main(): void {
   checkExchange();
   checkSplitReply();
   checkOpenFailure();
+  checkResolve();
+  checkResolveFailure();
   print("http client ok");
 }
 

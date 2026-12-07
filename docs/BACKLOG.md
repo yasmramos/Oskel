@@ -532,9 +532,11 @@ a section is a closed item.
     Winsock landed: `net.windows.oskl` starts Winsock, uses the 64-bit `SOCKET`
     and `closesocket`, and the hosted/own links reach `ws2_32`. The async half
     parks in `WSAPoll` on Windows through the same `entry.wait` hook, so
-    `std.internal.net_async` runs on all three hosted platforms. Still open: DNS
-    (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
-    chunked decoding and TLS (a crypto library the project does not vendor).
+    `std.internal.net_async` runs on all three hosted platforms. DNS landed:
+    `std.internal.net.resolveIPv4`/`connectHost` call `getaddrinfo` and read the
+    `addrinfo`/`sockaddr_in` bytes through a buffer, so `std.http.client`
+    accepts a name. Still open: chunked decoding and TLS (a crypto library the
+    project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.

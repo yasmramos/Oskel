@@ -14,12 +14,12 @@
 // by name instead of failing on an unresolved libc symbol.
 //
 // The transport is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
-// Winsock on Windows). It is plain `Connection: close`: the reply is read until the peer
-// closes, which is what makes the framing unambiguous without chunked
+// Winsock on Windows). It is plain `Connection: close`: the reply is read until
+// the peer closes, which is what makes the framing unambiguous without chunked
 // encoding. A `Transfer-Encoding: chunked` body therefore arrives as it came,
-// undecoded; decoding it is a separate job. DNS and TLS are not here either
-// (BACKLOG §6 item 40), so `host` is the dotted-quad text `std.net.parseIPv4`
-// accepts.
+// undecoded; decoding it is a separate job. `host` is a name or a dotted quad:
+// `std.internal.net.resolveIPv4` asks the host resolver. TLS is not here
+// (BACKLOG §6 item 40).
 //
 // The building blocks (`open`, `sendRequest`, `receive`, `readResponse`,
 // `close`) are what `request` composes. A caller that already has the two ends
@@ -45,7 +45,12 @@ fn open(host: string, port: int): map {
   if (fd < 0) {
     return {fd: -1, error: "std.http.client.open: cannot create a TCP socket"};
   }
-  if (_net.connectIPv4(fd, host, port) != 0) {
+  let address = _net.resolveIPv4(host);
+  if (address < 0) {
+    _net.closeSocket(fd);
+    return {fd: -1, error: "std.http.client.open: cannot resolve " + host};
+  }
+  if (_net.connectAddress(fd, address, port) != 0) {
     _net.closeSocket(fd);
     return {fd: -1, error: "std.http.client.open: cannot connect to " + host + ":" + str(port)};
   }

@@ -2659,8 +2659,8 @@ and a feature that works only in AOT is a bug. Concretely:
   play both ends, so `tests/72_http_client.oskl` interleaves the server side
   (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
   the server in a `std.thread` worker and covers the composed path (VM only,
-  because `std.thread` is). No DNS and no TLS: `host` is dotted-quad text and
-  the scheme is `http`.
+  because `std.thread` is). `host` is resolved with `getaddrinfo`
+  (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes
