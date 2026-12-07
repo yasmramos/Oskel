@@ -5789,7 +5789,9 @@ int Compiler::compileArray(const ArrayExpr& array) {
 
 int Compiler::compileMap(const MapExpr& map) {
   int table = allocReg();
-  emit(OpCode::NEWTABLE, table, 0, 1);
+  // `b` is the entry count: a capacity hint the VM and WebAssembly ignore and
+  // the AOT backend uses to allocate the entry block once.
+  emit(OpCode::NEWTABLE, table, static_cast<int>(map.entries.size()), 1);
   for (const MapEntry& entry : map.entries) {
     int key;
     if (entry.keyExpr) {
@@ -5890,7 +5892,7 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
   // shape. Each value is checked against its field's annotation when it has
   // one.
   int table = allocReg();
-  emit(OpCode::NEWTABLE, table, 0, 1);
+  emit(OpCode::NEWTABLE, table, static_cast<int>(fields.size()), 1);
   for (const StructField& field : fields) {
     const StructLitEntry& entry = *provided[field.name];
     // The key is interned before the value, matching `compileMap`, so a struct

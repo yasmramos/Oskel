@@ -3161,9 +3161,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::NEWTABLE:
-      // R[a] = a fresh array (`c == 0`) or map (`c == 1`); `b` is a capacity
-      // hint the runtime ignores, exactly like the VM (PHASE 6c).
+      // R[a] = a fresh array (`c == 0`) or map (`c == 1`). `b` is the element
+      // or entry count of a literal; the runtime pre-sizes the block with it,
+      // which is only a capacity (the VM ignores it too).
       cg.movImm(X64Reg::Rdi, instr.c);
+      cg.movImm(X64Reg::Rsi, instr.b);
       cg.callLabel(rt.tableNew);
       storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       break;

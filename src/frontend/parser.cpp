@@ -2602,16 +2602,27 @@ static StmtPtr makeFieldBuilder(const ClassInfo& own, const std::string& parent,
                                 const std::string& builderName, int line, int col) {
   std::vector<StmtPtr> body;
   if (parent.empty()) {
-    body.push_back(makeClassLet("$fields", makeExpr(MapExpr{}, line, col), line, col));
+    // The instance map is a literal with one entry per field, so the compiler
+    // passes its size to NEWTABLE and the map allocates its block once instead
+    // of growing on the first insert. The count is a capacity hint: the VM
+    // ignores it and the length still starts at zero.
+    MapExpr fields;
+    for (const StructField& field : own.fields) {
+      MapEntry entry;
+      entry.literalKey = field.name;
+      entry.value = field.initializer ? field.initializer : classNil(field.line, field.col);
+      fields.entries.push_back(std::move(entry));
+    }
+    body.push_back(makeClassLet("$fields", makeExpr(std::move(fields), line, col), line, col));
   } else {
     CallExpr call;
     call.callee = classBuilderExpr(parent, "fields", line, col);
     body.push_back(makeClassLet("$fields", makeExpr(std::move(call), line, col), line, col));
-  }
-  for (const StructField& field : own.fields) {
-    body.push_back(makeClassAssign("$fields", field.name,
-                                   field.initializer ? field.initializer : classNil(line, col),
-                                   field.line, field.col));
+    for (const StructField& field : own.fields) {
+      body.push_back(makeClassAssign("$fields", field.name,
+                                     field.initializer ? field.initializer : classNil(line, col),
+                                     field.line, field.col));
+    }
   }
   body.push_back(makeClassReturn("$fields", line, col));
   FnDeclStmt fn;
