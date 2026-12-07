@@ -181,8 +181,16 @@ a section is a closed item.
     now spells `cg.ucomisd(Xmm1, Xmm0)`. The arguments are the same integers, so
     the emitted encoding is unchanged.
 
-15. **[P2]** `emitStrBuiltin` for `Float`/`Double` allocates ~1KB of stack per
-    interpolation; in a loop that is 1KB per iteration.
+15. **[P2] [done]** The measurement was worse than the note: `sizeof(dtoa::Scratch)`
+    is 2960 bytes and the caller's text buffer adds 400, so every Float/Double
+    interpolation reserved 3360 bytes of stack at its call site -- and `print`
+    and the repr builder did the same. The block is now one arena allocation
+    (`oskel_dtoa_block`, cached in the hidden global `$dtoaBlock` and created
+    the first time a float is formatted), so a conversion costs no stack at
+    all; the slot is 16 bytes and a program that never formats a float never
+    allocates the block. `tests/native_build_double_format.oskl` formats 500
+    values in a loop, and `tests/freestanding_test.cpp` drives the boxed
+    printer directly.
 
 16. **[P2] [done]** A range renders as its bounds -- `5..1`, `1..=5` -- in
     interpolation, `str` and `repr`, so a descending range has nothing to
@@ -778,11 +786,9 @@ a section is a closed item.
     - RIP-relative operands and a symbol operand (`call printf`). Indexed
       memory operands (`[rax+rbx*8+16]`) now work in `mov` and `lea`; the
       scale is 1/2/4/8 and `rsp`/`r12` cannot be an index.
-    - A struct parameter/return, a callback parameter and a C variadic. The
-      compiler rejects them because the asm prologue has no aggregate or
-      variadic marshalling. A `float`/`double` parameter or return now travels
-      in the XMM registers (`xmm0`, `xmm1`, ... in declaration order) and a
-      Win64 build remaps the positional argument registers into that contract.
+    - A floating-point or struct parameter/return, a callback parameter and a
+      C variadic. The compiler rejects them because the body's ABI is the
+      scalar GPR path; supporting them needs an XMM/stack-argument prologue.
     - The VM seeds a trap (exit 70) and WebAssembly rejects a used declaration
       (exit 65). A body is x86-64 machine code, so the VM can only grow an
       interpreter for the same instruction list; that interpreter, with a
