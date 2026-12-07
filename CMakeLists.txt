@@ -690,6 +690,16 @@ target_compile_options(oskelint PRIVATE ${OSKEL_WARNINGS})
 
 install(TARGETS oskelint RUNTIME DESTINATION bin)
 
+# --------------------------------------------------------------------------- oskel-fmt
+# The formatter. Its layout (`src/frontend/format.cpp`) is part of the front
+# end, because it consumes the compiler's own token stream; this executable is
+# only the command line. It links no VM and no AOT backend.
+add_executable(oskel-fmt "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskel_fmt_main.cpp")
+target_link_libraries(oskel-fmt PRIVATE oskel_frontend)
+target_compile_options(oskel-fmt PRIVATE ${OSKEL_WARNINGS})
+
+install(TARGETS oskel-fmt RUNTIME DESTINATION bin)
+
 # The standard library ships next to the binary: `standardLibraryDir` looks for
 # `../share/oskel/std` relative to the executable, so `import std.math` resolves
 # after `make install` and not only when running from the source tree.
@@ -710,7 +720,7 @@ if(WIN32)
   # resource would keep the previous image after the generator re-rendered it.
   set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/oskel.rc" PROPERTIES
                               OBJECT_DEPENDS "${OSKEL_ICON_PATH}")
-  foreach(_oskel_icon_target oskel oskelc oskelld oskelp bindgen oskelint)
+  foreach(_oskel_icon_target oskel oskelc oskelld oskelp bindgen oskelint oskel-fmt)
     if(TARGET ${_oskel_icon_target})
       target_sources(${_oskel_icon_target} PRIVATE
                      "${CMAKE_CURRENT_BINARY_DIR}/oskel.rc")
@@ -768,6 +778,13 @@ if(BUILD_TESTING)
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
+  oskel_add_cpp_test(format_test)
+  add_test(NAME oskel.fmt_cli
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_FMT=$<TARGET_FILE:oskel-fmt>"
+      "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fmt"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/fmt_case"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fmt_case.cmake")
   oskel_add_cpp_test(module_test)
   oskel_add_cpp_test(vm_test)
   oskel_add_cpp_test(jit_test)

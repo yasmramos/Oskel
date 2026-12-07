@@ -102,4 +102,16 @@ if errorlevel 1 (
 )
 
 echo Built build\oskelint.exe
+
+rem The formatter. It shares the compiler's token stream and links the front end
+rem only, so it carries no VM.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskel-fmt.exe tools\oskel_fmt_main.cpp !FRONTEND_SOURCES!
+
+if errorlevel 1 (
+    echo.
+    echo Build failed.
+    exit /b 1
+)
+
+echo Built build\oskel-fmt.exe
 endlocal

@@ -56,6 +56,10 @@ if [ ! -x "$stage/bin/oskelint" ]; then
   echo "package-macos: $stage/bin/oskelint not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskel-fmt" ]; then
+  echo "package-macos: $stage/bin/oskel-fmt not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -x "$stage/bin/oskelp" ]; then
   echo "package-macos: $stage/bin/oskelp not found; did the install step run?" >&2
   exit 1
@@ -92,6 +96,7 @@ install -m 0755 "$stage/bin/oskelld" "$payload/usr/local/bin/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$payload/usr/local/bin/oskelp"
 install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$payload/usr/local/bin/oskelint"
+install -m 0755 "$stage/bin/oskel-fmt" "$payload/usr/local/bin/oskel-fmt"
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
@@ -145,6 +150,7 @@ install -m 0755 "$stage/bin/oskelld" "$dmg_src/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$dmg_src/oskelp"
 install -m 0755 "$stage/bin/bindgen" "$dmg_src/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$dmg_src/oskelint"
+install -m 0755 "$stage/bin/oskel-fmt" "$dmg_src/oskel-fmt"
 cp -a "$stage/share" "$dmg_src/share"
 cp -a "$stage/lib" "$dmg_src/lib"
 install -m 0644 "$repo_root/assets/oskel.icns" "$dmg_src/share/oskel/oskel.icns"

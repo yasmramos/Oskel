@@ -8,6 +8,7 @@
 ;   stage\bin\oskelc.exe    the host compiler (AOT, no interpreter)
 ;   stage\bin\oskelld.exe   the project's own linker
 ;   stage\bin\oskelp.exe    the project and package manager
+;   stage\bin\oskel-fmt.exe the formatter
 ;   stage\bin\oskel.ico     the language icon (also embedded in every .exe)
 ;   stage\share\oskel\std\*.oskl
 ;   stage\share\oskelp\src\oskelp\*.oskl   (the Oskel oskelp implementation)

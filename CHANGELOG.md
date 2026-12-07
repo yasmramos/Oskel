@@ -11,6 +11,22 @@ may change between minor versions.
 
 ### Added
 
+- **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
+  into a canonical layout: two-space indentation, one space around the
+  unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,
+  collapsed blank lines and a single trailing newline. It consumes the
+  compiler's own token stream (`lexWithTrivia`, which now carries each token's
+  leading trivia and raw byte range), re-emits every token from its source
+  range, and therefore changes whitespace only: strings, escapes,
+  interpolations, numbers and comments survive byte for byte, and
+  `lex(output)` equals `lex(input)` token for token. Spacing around `<`/`>` and
+  `?`/`:` is preserved, because only a parser can tell a generic call from a
+  comparison and a ternary from an optional type. `oskel-fmt --check` exits 1
+  on a file that would change. The layout is idempotent; `tests/format_test.cpp`
+  and `tests/run_fmt_case.cmake` pin the rules and the CLI, and the corpus
+  (`tests/*.oskl`, `examples/*.oskl`, `std/**` and `tools/oskelp/src/**`) was
+  formatted and recompiled with zero divergences. See `docs/oskel-fmt.md`.
+
 - **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
   container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and
   `AlignContent` are enums, so a direction or a distribution mode cannot be

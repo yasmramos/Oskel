@@ -1,0 +1,45 @@
+# Drives `oskel-fmt` end to end: a messy file must be reported by --check, then
+# formatted to the expected bytes, then reported clean, and a second run must be
+# a no-op. The C++ `format_test` covers the layout rules; this covers the CLI
+# contract (exit codes, in-place write, idempotence).
+
+if(NOT DEFINED OSKEL_FMT OR NOT DEFINED SOURCE_DIR OR NOT DEFINED WORK_DIR)
+  message(FATAL_ERROR "run_fmt_case.cmake: OSKEL_FMT, SOURCE_DIR and WORK_DIR are required")
+endif()
+
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(target "${WORK_DIR}/messy.oskl")
+configure_file("${SOURCE_DIR}/messy.oskl" "${target}" COPYONLY)
+
+execute_process(COMMAND "${OSKEL_FMT}" --check "${target}" RESULT_VARIABLE before)
+if(NOT before EQUAL 1)
+  message(FATAL_ERROR "oskel-fmt --check on a messy file exited ${before}, expected 1")
+endif()
+
+execute_process(COMMAND "${OSKEL_FMT}" "${target}" RESULT_VARIABLE formatted)
+if(NOT formatted EQUAL 0)
+  message(FATAL_ERROR "oskel-fmt exited ${formatted}, expected 0")
+endif()
+
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${target}" "${SOURCE_DIR}/expected.oskl" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+  message(FATAL_ERROR "oskel-fmt output differs from tests/fmt/expected.oskl")
+endif()
+
+execute_process(COMMAND "${OSKEL_FMT}" --check "${target}" RESULT_VARIABLE after)
+if(NOT after EQUAL 0)
+  message(FATAL_ERROR "oskel-fmt --check after formatting exited ${after}, expected 0")
+endif()
+
+file(READ "${target}" once)
+execute_process(COMMAND "${OSKEL_FMT}" "${target}" RESULT_VARIABLE second)
+if(NOT second EQUAL 0)
+  message(FATAL_ERROR "second oskel-fmt run exited ${second}, expected 0")
+endif()
+file(READ "${target}" twice)
+if(NOT once STREQUAL twice)
+  message(FATAL_ERROR "oskel-fmt is not idempotent")
+endif()
+
+message(STATUS "oskel-fmt: --check, rewrite and idempotence are correct")

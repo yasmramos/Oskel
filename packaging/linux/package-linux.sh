@@ -123,6 +123,7 @@ install -m 0755 "$stage/bin/oskelld" "$root/usr/bin/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$root/usr/bin/oskelp"
 install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$root/usr/bin/oskelint"
+install -m 0755 "$stage/bin/oskel-fmt" "$root/usr/bin/oskel-fmt"
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
@@ -207,6 +208,7 @@ install -m 0755 "$stage/bin/oskelld" %{buildroot}/usr/bin/oskelld
 install -m 0755 "$stage/bin/oskelp" %{buildroot}/usr/bin/oskelp
 install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
 install -m 0755 "$stage/bin/oskelint" %{buildroot}/usr/bin/oskelint
+install -m 0755 "$stage/bin/oskel-fmt" %{buildroot}/usr/bin/oskel-fmt
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
@@ -219,6 +221,7 @@ $(cat "$rpm_icon_lines")
 /usr/bin/oskelp
 /usr/bin/bindgen
 /usr/bin/oskelint
+/usr/bin/oskel-fmt
 /usr/share/oskel/std
 /usr/share/oskelp/src
 /usr/lib/oskel/ui

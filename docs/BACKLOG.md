@@ -36,8 +36,8 @@ a section is a closed item.
 | 15 | Codegen (`src/frontend/native/codegen.cpp`) | 0 | 0 | 1 | 2 | 0 | 3 |
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
-| 20 | Tooling and project | 0 | 1 | 7 | 2 | 0 | 10 |
-| | **Total** | **0** | **13** | **60** | **34** | **19** | **88** |
+| 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
+| | **Total** | **0** | **13** | **61** | **34** | **19** | **89** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1123,11 +1123,15 @@ a section is a closed item.
     reports a discarded call, and a second copy could disagree with it.
 
 17. **[P2]** `oskel fmt` is the highest-ROI tooling gap before 1.0. The
-    formatter can reuse the rewrite infrastructure `oskelint --fix` already has:
-    parse, render a canonical layout, write only when the text changes. Closure:
-    `oskel fmt [--check] <path>` is idempotent on `std`, `examples` and
-    `tools/oskelp/src`, and `oskel fmt --check` gates the suite. Without it,
-    style wars start with the second contributor.
+    formatter core landed as the `oskel-fmt` executable: it consumes the
+    compiler's own token stream (`lexWithTrivia`), changes whitespace only, is
+    idempotent and preserves the ambiguous spellings (`<`/`>` generics against
+    comparisons, `?`/`:` ternary against optional type, inline `{`/`}` map
+    against block). Remaining: forward `oskel fmt` to it (or make `oskel-fmt`
+    the documented entry point), add `oskel fmt --check` to CI over `std`,
+    `examples` and `tools/oskelp/src`, and reformat the tree once. The
+    corpus was formatted and recompiled with zero divergences, so the gate is
+    a policy decision, not a correctness one.
 
 18. **[P2]** `oskel check --json` for editors. Emit
     `{file, line, column, severity, code, message}` once `CompileError` and
@@ -1157,6 +1161,16 @@ a section is a closed item.
     atomic, tagged items with closure criteria. Until that split lands, keep an
     "atomic follow-ups" list at the top of each essay so a contributor can act
     without reading the whole history.
+
+22. **[P2]** `oskel-lsp` is the editor server. It shares the formatter's token
+    stream and the front-end compiler, so `textDocument/formatting` and the
+    diagnostics come from the same code the CLI uses, not from a second parser.
+    The scope is `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/
+    `didSave`/`didClose`, `publishDiagnostics` (compile errors and warnings)
+    and `textDocument/formatting`; completion, hover, go-to-definition and
+    rename are later slices. Closure: the server answers a scripted session
+    over stdin/stdout, the VS Code extension can point at it, and a fixture
+    proves a parse error, a compile error, a warning and a formatting edit.
 
 ---
 

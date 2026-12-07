@@ -197,10 +197,15 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
 # the project and package manager (a launcher for the Oskel implementation)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
     tools/oskelp_launcher.cpp
+
+# the formatter (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
+    tools/oskel_fmt_main.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
-builds the same six targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`, `oskelint`).
+builds the same seven targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
+`oskelint`, `oskel-fmt`).
 
 ### oskelc (the host compiler)
 
@@ -337,6 +342,24 @@ A lint warning exits 0; it never fails a build. See
 [docs/oskelint.md](docs/oskelint.md) for the rule and where the builtin names
 come from.
 
+### oskel-fmt (the formatter)
+
+`oskel-fmt` rewrites a source into one canonical layout. It uses the
+compiler's own token stream, so it changes whitespace only: strings, escapes,
+interpolations and comments survive byte for byte, and the formatted file
+compiles to the same token stream as the original:
+
+```sh
+./build/oskel-fmt mylib.oskl          # rewrite in place
+./build/oskel-fmt --check mylib.oskl  # report the files that would change
+./build/oskel-fmt - < mylib.oskl      # standard input to standard output
+```
+
+`--check` exits `1` when a file would change, so it can gate a CI job. The
+layout is idempotent; spacing around `<`/`>` and `?`/`:` is preserved because
+only a parser can tell a generic call from a comparison and a ternary from an
+optional type. See [docs/oskel-fmt.md](docs/oskel-fmt.md).
+
 ## Usage
 
 ```text
@@ -347,6 +370,8 @@ oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
+oskel-fmt <file.oskl>      rewrites the file into the canonical layout
+oskel-fmt --check <file>   reports the files that would change (exit 1)
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
