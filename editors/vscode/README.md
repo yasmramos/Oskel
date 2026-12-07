@@ -71,8 +71,9 @@ and go-to-definition are not provided.
 
 ### What the compiler cannot tell you
 
-`oskelc` is **not** usable here: its `-c` is not implemented, and it exits 64
-with "not implemented yet". The extension runs `oskel`, the development engine.
+The check runs `oskel`, the development engine. `oskelc -c` is not a check: it
+compiles the file to a `.oskc` image beside the source, so a save would write
+into your tree. `oskel -c` runs the same front end and writes nothing.
 
 An error inside an imported module is reported by the compiler under the *root*
 file's name with the module's line and column, so the position can point past

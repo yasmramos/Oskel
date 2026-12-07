@@ -10,8 +10,9 @@
 // second vocabulary without adding a single diagnostic. A check costs about
 // 2 ms, so one per save is free.
 //
-// `oskelc` cannot be used: its `-c` is not implemented (it exits 64 with "not
-// implemented yet"), so the binary must be `oskel`, the development engine.
+// The binary is `oskel`, the development engine: `oskelc -c` is not a check but
+// a compile to a `.oskc` image beside the source, and a check must not write into
+// the user's tree. `oskel -c` runs the same front end and emits nothing.
 
 const vscode = require('vscode');
 const path = require('path');
