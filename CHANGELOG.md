@@ -307,6 +307,8 @@ may change between minor versions.
 
 ### Fixed
 
+- `measureText` on Windows falls back to the GDI font manager when
+  DirectWrite is unavailable, so text advances are no longer zero.
 - The hosted thread records are 16-byte aligned: Darwin clears a
   `pthread_mutex_t`/`pthread_cond_t` with aligned stores, and the 8-byte-aligned
   storage made the macOS x86-64 thread fixtures die with `SIGBUS` at exit.

@@ -1326,15 +1326,15 @@ git history. Item numbers are stable and never reused.
   read the faulting frame, which the CI log cannot show. `build_hosted_thread`
   (start/join only, no primitive to create or destroy) passes, so the search
   starts at what the failing fixtures do on top of it.
-- #32 — **Windows**: `cxxbind.skia` fails `measureText` (the assertion reads 0)
-  while drawing works, which is the signature of a null platform font manager:
-  `SkFontMgr_New_DirectWrite()` returns nothing, `SkTypeface::MakeEmpty()` takes
-  over and every advance reads 0. The facade already initializes COM before
-  asking DirectWrite and the shim links `ole32`, so the apartment is not the
-  only variable. The fixture now names the advance it measured instead of
-  failing a bare `assert`, so the next Windows run reports the value; if it is
-  still 0 the manager itself is empty and the vcpkg Skia build's font-manager
-  options are the thing to check. Linux and macOS measure text correctly.
+- #32 — **Windows**: `cxxbind.skia` failed `measureText` (the assertion read 0)
+  while drawing worked, the signature of a null platform font manager:
+  `SkFontMgr_New_DirectWrite()` returned nothing, `SkTypeface::MakeEmpty()`
+  took over and every advance read 0. The vcpkg port is built with its `core`
+  feature, which drops the port's defaults, so the DirectWrite manager can be
+  absent even though COM is initialized. The shim now falls back to
+  `SkFontMgr_New_GDI()` (compiled on every Windows target) when DirectWrite
+  returns null, and the fixture names the advance it measured. Linux and macOS
+  measure text correctly. (closed).
 
 - #48 — The Oskel `oskelp` matches the reference on the command line and on the
   manifest surface. `arguments.parse` takes the valued options and the flags a
