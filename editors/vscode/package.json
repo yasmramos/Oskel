@@ -109,7 +109,7 @@
         "oskel.check.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. 'oskelc' has no check mode."
+          "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. ('oskelc -c' writes a .oskc image, so the check runs the engine.)"
         }
       }
     },

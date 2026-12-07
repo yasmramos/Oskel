@@ -124,11 +124,8 @@ test('treats a runtime error as an error', () => {
 });
 
 test('a failed run with output reports the first line', () => {
-  const output = "oskelc: '-c' is not implemented yet; this compiler emits native binaries\n";
-  assert.strictEqual(
-    messageForFailure(output, 64),
-    "oskelc: '-c' is not implemented yet; this compiler emits native binaries"
-  );
+  const output = "oskel: cannot read file 'missing.oskl'\n";
+  assert.strictEqual(messageForFailure(output, 66), "oskel: cannot read file 'missing.oskl'");
 });
 
 test('a failed run with no output still says something', () => {
