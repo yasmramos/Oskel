@@ -1,0 +1,193 @@
+// Hierarchical tree: layout, display list, pointer, keyboard, callbacks,
+// expansion and disabled behaviour must agree on the VM, under `oskel build`
+// and on WebAssembly.
+import std.ui as ui;
+
+fn checkEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn check(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findColor(commands: array, color: int): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "rect" && commands[i].color == color) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn countText(commands: array, text: string): int {
+  var count = 0;
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+var picks = [];
+fn onPick(node: any): void {
+  picks.push(str(node["label"]));
+}
+
+let nodes = [
+{ label: "src", children: [
+  { label: "main.oskl" },
+  { label: "ui", children: [
+    { label: "Button.oskl" },
+    ]},
+  ]},
+{ label: "README.md" },
+];
+
+let tree = ui.TreeView(nodes, onPick)
+.withRowHeight(20)
+.withIndent(12)
+.withSize(12)
+.withPreferredWidth(180)
+.withStyle(0xFFFFFFFF, 0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827, 0xFF1D4ED8);
+let root = ui.Window("Tree", 240, 200, tree);
+ui.layout(root, 240, 200);
+
+checkEq(type(tree), "TreeView");
+checkEq(tree.visibleCount(), 2);
+checkEq(tree.measure(240, (text: any, size: any) => len(text) * size)[0], 180);
+checkEq(tree.measure(240, (text: any, size: any) => len(text) * size)[1], 56);
+checkEq(tree.selected, -1);
+checkEq(tree.selectedNode(), nil);
+checkEq(type(ui.hitTest(root, 30, 12)), "TreeView");
+checkEq(type(ui.focusNext(root)), "TreeView");
+check(tree.focus);
+check(findText(ui.commands(tree), "+") != nil);
+check(findText(ui.commands(tree), "src") != nil);
+check(findText(ui.commands(tree), "README.md") != nil);
+checkEq(countText(ui.commands(tree), "+"), 1);
+
+// A label click selects the row and reports its node.
+check(ui.pointerDown(root, 30, 12));
+_ = ui.pointerUp(root, 30, 12);
+checkEq(tree.selected, 0);
+checkEq(picks[0], "src");
+checkEq(tree.selectedNode()["label"], "src");
+check(findColor(ui.commands(tree), 0xFFDBEAFE) != nil);
+
+// Hover paints the hovered row and clears outside the tree.
+checkEq(tree.hoverIndex, 0);
+_ = ui.pointerMove(root, -5, -5);
+checkEq(tree.hoverIndex, -1);
+check(ui.pointerMove(root, 30, 32));
+checkEq(tree.hoverIndex, 1);
+check(findColor(ui.commands(tree), 0xFFF3F4F6) != nil);
+
+// The arrow toggles the branch and resets the selection.
+check(ui.pointerDown(root, 10, 12));
+_ = ui.pointerUp(root, 10, 12);
+checkEq(tree.visibleCount(), 4);
+checkEq(tree.selected, -1);
+checkEq(countText(ui.commands(tree), "-"), 1);
+check(findText(ui.commands(tree), "main.oskl") != nil);
+check(findText(ui.commands(tree), "ui") != nil);
+
+// A child label click selects it; the nested branch expands from the keyboard.
+check(ui.pointerDown(root, 40, 32));
+_ = ui.pointerUp(root, 40, 32);
+checkEq(tree.selected, 1);
+checkEq(picks[1], "main.oskl");
+check(ui.adjustFocused(root, 1));
+checkEq(tree.selected, 2);
+check(ui.expandFocused(root));
+checkEq(tree.visibleCount(), 5);
+check(findText(ui.commands(tree), "Button.oskl") != nil);
+check(ui.adjustFocused(root, 1));
+checkEq(tree.selected, 3);
+checkEq(tree.selectedNode()["label"], "Button.oskl");
+check(!ui.expandFocused(root));
+
+// Home/End and PageDown clamp to the visible rows.
+check(ui.homeFocused(root));
+checkEq(tree.selected, 0);
+check(ui.endFocused(root));
+checkEq(tree.selected, 4);
+check(ui.pageFocused(root, -1));
+checkEq(tree.selected, 0);
+
+// Collapsing the selected parent hides its descendants.
+check(ui.collapseFocused(root));
+checkEq(tree.visibleCount(), 2);
+checkEq(tree.selected, 0);
+checkEq(countText(ui.commands(tree), "+"), 1);
+check(ui.expandFocused(root));
+checkEq(tree.visibleCount(), 5);
+check(!ui.expandFocused(root));
+check(ui.collapseFocused(root));
+checkEq(tree.visibleCount(), 2);
+
+// Direct selection clamps and reports the node; an empty tree is inert.
+check(tree.select(99));
+checkEq(tree.selected, 1);
+checkEq(tree.selectedNode()["label"], "README.md");
+check(tree.select(-5));
+checkEq(tree.selected, 0);
+check(!tree.select(0));
+check(!tree.selectFirst());
+check(tree.selectLast());
+checkEq(tree.selected, 1);
+check(tree.selectFirst());
+checkEq(tree.selected, 0);
+
+let empty = ui.TreeView([], nil);
+let emptyRoot = ui.Window("Empty tree", 120, 80, empty);
+ui.layout(emptyRoot, 120, 80);
+checkEq(empty.visibleCount(), 0);
+checkEq(empty.measure(120, (text: any, size: any) => len(text) * size)[1], 16);
+checkEq(empty.selectFirst(), false);
+checkEq(empty.selectLast(), false);
+checkEq(empty.adjust(1), false);
+check(empty.hitTest(10, 10) != nil);
+
+// A node can start expanded, and a leaf has no arrow.
+let open = ui.TreeView([
+{ label: "root", expanded: true, children: [
+  { label: "leaf" },
+  ]},
+], nil);
+let openRoot = ui.Window("Open tree", 160, 100, open);
+ui.layout(openRoot, 160, 100);
+checkEq(open.visibleCount(), 2);
+checkEq(countText(ui.commands(open), "+"), 0);
+checkEq(countText(ui.commands(open), "-"), 1);
+checkEq(open.select(1), true);
+checkEq(open.selectedNode()["label"], "leaf");
+checkEq(open.collapse(), false);
+
+// A disabled tree ignores pointer and keyboard input and paints disabled text.
+_ = tree.withDisabled(true);
+checkEq(ui.click(root, 30, 12), false);
+checkEq(tree.selected, 0);
+checkEq(ui.hitTest(root, 30, 12), nil);
+checkEq(tree.adjust(1), false);
+checkEq(tree.expand(), false);
+checkEq(tree.visibleCount(), 2);
+check(findColor(ui.commands(tree), 0xFFF9FAFB) != nil);
+_ = tree.withDisabled(false);
+check(ui.hitTest(root, 30, 12) != nil);
+
+print("ui tree ok");
