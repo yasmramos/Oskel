@@ -1306,7 +1306,9 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
-    set_tests_properties(oskel.build_hosted_http_client PROPERTIES TIMEOUT 60)
+    # The ASan build compiles the fixture and runs both engines; measured at
+    # about 50 s on a warm local cache, so 60 s is too close to the wall.
+    set_tests_properties(oskel.build_hosted_http_client PROPERTIES TIMEOUT 180)
   endif()
 
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
