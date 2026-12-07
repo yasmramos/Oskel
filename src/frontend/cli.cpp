@@ -149,13 +149,14 @@ std::string packagesDir() {
 // `src/`, so `import pkg.mod` resolves to `<project>/src/pkg/mod.oskl` even
 // though the entry point lives in `src/pkg/`. Both engines go through this
 // function, so the VM and the AOT backend resolve imports identically.
-ModuleResolver resolverFor(const std::string &name, const std::string &argv0) {
+ModuleResolver resolverFor(const std::string &name, const std::string &argv0,
+                           const std::string &platform) {
   bool isFile = !name.empty() && name[0] != '<';
   const char *moduleRoot = std::getenv("OSKEL_MODULE_ROOT");
   std::string projectDir = (moduleRoot != nullptr && *moduleRoot != '\0')
                                ? std::string(moduleRoot)
                                : (isFile ? directoryOf(name) : std::string("."));
-  return ModuleResolver(projectDir, standardLibraryDir(argv0), packagesDir());
+  return ModuleResolver(projectDir, standardLibraryDir(argv0), packagesDir(), platform);
 }
 
 namespace {
@@ -652,6 +653,7 @@ struct HostRequirements {
   bool sdl = false;
   bool skia = false;
   bool sockets = false;
+  bool netAsync = false;
   bool clib = false;
   bool process = false;
 
@@ -664,6 +666,7 @@ struct HostRequirements {
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
+    if (netAsync) value |= kOskcNeedsNetAsync;
     if (clib) value |= kOskcNeedsClib;
     if (process) value |= kOskcNeedsProcess;
     return value;
@@ -674,6 +677,7 @@ struct HostRequirements {
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
+    needs.netAsync = (value & kOskcNeedsNetAsync) != 0;
     needs.clib = (value & kOskcNeedsClib) != 0;
     needs.process = (value & kOskcNeedsProcess) != 0;
     return needs;
@@ -700,6 +704,7 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
                              suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
+    if (isModule("std.internal.net_async")) needs.netAsync = true;
     if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.os.process")) needs.process = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
@@ -730,19 +735,16 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
 }
 
 // Empty when `target`/`mode` can host `std.internal.net`, otherwise the
-// diagnostic. The module binds the POSIX socket surface, so the hosted Linux
-// and macOS images are the only destinations: Windows needs Winsock
-// (`WSAStartup`, `closesocket`, a 64-bit `SOCKET`), which is BACKLOG §6 item
-// 40, and WebAssembly has no socket import at all.
+// diagnostic. The module binds the host socket surface -- POSIX on Linux and
+// macOS, Winsock on Windows (the resolver picks `net.windows.oskl`) -- so every
+// hosted x86-64 destination carries it; WebAssembly has no socket import and a
+// freestanding image has no host.
 std::string socketSupportError(const Target& target, LinkMode mode) {
   if (isWasmTarget(target)) {
     return "std.internal.net is unavailable on WebAssembly; sockets need a host";
   }
   if (mode != LinkMode::Hosted) {
     return "std.internal.net requires a hosted binary; add '--mode hosted'";
-  }
-  if (target.os == Os::Windows) {
-    return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
   }
   return {};
 }
@@ -850,7 +852,8 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
     }
     command += " /Fe:" + shellQuote(output) +
                " /link /SUBSYSTEM:CONSOLE"
-               " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib";
+               " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib"
+               " ws2_32.lib";
     for (const std::string &dir : libraryPaths) {
       command += " /LIBPATH:" + shellQuote(dir);
     }
@@ -869,6 +872,7 @@ int linkHostedObject(const std::string &objectPath, const std::string &output,
     command += " -o " + shellQuote(output);
     if (target.os == Os::Linux) command += " -no-pie";
     if (target.os == Os::MacOs) command += " -arch x86_64";
+    if (target.os == Os::Windows) command += " -lws2_32";
     // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
     // prelude. glibc before 2.34 keeps them in libpthread, so name the flag on
     // every POSIX hosted link; macOS accepts it through libSystem.
@@ -964,6 +968,14 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     if (host.sockets) {
       const std::string reason = socketSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
+    }
+    // The asynchronous binding is still the POSIX `poll` surface. Refuse it by
+    // name on Windows instead of lowering a `poll` symbol the destination has
+    // no import for; `std.internal.net` (the blocking half) is the Windows path.
+    if (host.netAsync && target.os == Os::Windows) {
+      throw LoweringError(
+          "std.internal.net_async has no Windows binding yet; use the blocking "
+          "std.internal.net");
     }
     if (host.clib) {
       const std::string reason = clibSupportError(target, mode);
@@ -1138,6 +1150,25 @@ bool strictForSource(const std::string& source, TypeRule rule) {
 // binary built from a chunk is the same binary the source would have produced.
 //
 // Returns 0 on success, 65 for compile errors and 74 for a write failure.
+// The OS name a module variant targets, matching `hostPlatformName()` for the
+// development engine. `oskel build --target` resolves imports for the target,
+// so `import std.internal.net` picks `net.windows.oskl` even when the build
+// runs on Linux.
+std::string platformNameForTarget(const Target& target) {
+  if (isWasmTarget(target)) return "wasm";
+  switch (target.os) {
+    case Os::Windows:
+      return "windows";
+    case Os::MacOs:
+      return "macos";
+    case Os::Linux:
+      return "linux";
+    case Os::Freestanding:
+      return "freestanding";
+  }
+  return "unknown";
+}
+
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
                 bool emitObject, bool autoHostedForUi, bool sourcePositions,
@@ -1155,7 +1186,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
 
   StmtPtr program;
   std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
+  ModuleResolver resolver = resolverFor(name, argv0, platformNameForTarget(target));
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);

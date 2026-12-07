@@ -566,7 +566,16 @@ const char* dllForImport(const std::string& name) {
   // The UCRT does not export the legacy `__getmainargs`; the compatibility
   // `msvcrt.dll` does, and it parses the process command line the same way.
   static const std::unordered_set<std::string> msvcrt = {"__getmainargs"};
+  // `std.internal.net` on Windows binds the Winsock entry points by their
+  // plain names. `socket`, `bind`, `listen`, `accept`, `connect`, `send`,
+  // `recv`, `getsockname` and `shutdown` collide with the POSIX spellings a
+  // user binding may also declare, but on this destination the only provider
+  // is `ws2_32.dll`.
+  static const std::unordered_set<std::string> winsock = {
+      "WSAStartup", "socket",   "bind",   "listen",      "accept",    "connect",
+      "send",       "recv",     "getsockname", "shutdown", "closesocket"};
   if (kernel.count(name) != 0) return "kernel32.dll";
+  if (winsock.count(name) != 0) return "ws2_32.dll";
   if (msvcrt.count(name) != 0) return "msvcrt.dll";
   if (ucrt.count(name) != 0) return "ucrtbase.dll";
   if (!name.empty() && name[0] == '_') return "ucrtbase.dll";

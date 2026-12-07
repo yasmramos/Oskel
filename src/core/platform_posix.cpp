@@ -312,6 +312,16 @@ void* PlatformPosix::lookupSymbol(const char* name) {
         }
       }
     }
+    // Winsock is not loaded until a program asks for it, and the first name
+    // `std.internal.net` resolves is `WSAStartup` -- before any socket call
+    // could load the DLL. Load it here so the module walk below can find it.
+    HMODULE winsock = GetModuleHandleA("ws2_32.dll");
+    if (winsock == nullptr) winsock = LoadLibraryA("ws2_32.dll");
+    if (winsock != nullptr) {
+      if (FARPROC found = GetProcAddress(winsock, symbol)) {
+        return reinterpret_cast<void*>(found);
+      }
+    }
     // A third-party library the host loaded (`SDL3.dll`, a plugin, ...) is not
     // one of the modules above. Walk every module the process has loaded; the
     // snapshot is kernel32's own, so no extra library is needed. The fast paths

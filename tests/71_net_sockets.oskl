@@ -1,4 +1,4 @@
-// PHASE 11.2.6b foundation: the hosted POSIX TCP binding.
+// PHASE 11.2.6b foundation: the hosted TCP binding (POSIX and Winsock).
 //
 // The fixture uses one loopback listener and one client in the same process,
 // so it needs no external server and no thread. `connect` completes against
@@ -75,8 +75,4 @@ fn main(): void {
   print("net sockets ok");
 }
 
-if (platform() == "windows") {
-  print("net sockets skipped: the POSIX binding is not available on Windows");
-} else {
-  main();
-}
+main();

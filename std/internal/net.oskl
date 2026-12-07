@@ -10,8 +10,10 @@
 //     modules share one parser.
 //   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
 //     through libc; `oskel build --mode hosted` links them through the host C
-//     library. Freestanding, WebAssembly and Windows have no binding yet, so a
-//     program that imports this module there is a hosted-only program.
+//     library. A Windows destination loads `net.windows.oskl` instead (the
+//     resolver's platform variant), so this file stays the POSIX binding.
+//     Freestanding and WebAssembly have no binding, so a program that imports
+//     the module there is a hosted-only program.
 //   - The functions are the thin C surface, not a connection object. A caller
 //     owns the descriptor and closes it with `close`.
 //

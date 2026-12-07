@@ -4810,14 +4810,16 @@ strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 
 ### 12.28.1 Hosted POSIX TCP sockets
 
-`std.internal.net` is the first socket slice. It is internal, hosted and
-POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
-`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close` through libc, and
-`oskel build --mode hosted` links them through the host C library. Freestanding,
-WebAssembly and Windows are not supported yet; importing the module there is a
-hosted-only program. The text parser stays in `std.net`, so the two modules do
-not duplicate the IPv4 grammar. `ipv4Address` emits the Linux layout, or the
-BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
+`std.internal.net` is the first socket slice. It is internal and hosted: the
+development VM resolves the host socket surface through libc on Linux and macOS,
+or Winsock on Windows, and `oskel build --mode hosted` links it through the host
+C library. The resolver picks `std/internal/net.windows.oskl` for a Windows
+destination and the POSIX `net.oskl` otherwise; the public module name and
+surface are the same. Freestanding and WebAssembly are not supported; importing
+the module there is a hosted-only program. The text parser stays in `std.net`,
+so the two modules do not duplicate the IPv4 grammar. `ipv4Address` emits the
+Linux layout (also the Windows one), or the BSD/macOS `sin_len`/`sin_family`
+layout when `platform()` is `"macos"`.
 
 | Function | Description |
 | --- | --- |
@@ -4854,8 +4856,10 @@ is deterministic.
 ### 12.28.2 Asynchronous socket reads
 
 `std.internal.net_async` is the asynchronous half of the socket binding. It is
-internal and hosted POSIX-only, like `std.internal.net`: `recvSome` and
-`recvExact` are `async fn`s, so a read parks the task in the event loop
+internal and hosted POSIX-only (the blocking `std.internal.net` has a Winsock
+variant, this one does not yet; a Windows destination refuses it by name):
+`recvSome` and `recvExact` are `async fn`s, so a read parks the task in the
+event loop
 (PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
 blocking the process. The scheduler is single-threaded, so no other task can
 consume the socket between the wake-up and `recv`.
@@ -5063,11 +5067,10 @@ if (response.isSuccess()) {
 ```
 
 The module is IPv4 TCP over `std.internal.net`, so it is a **hosted** module:
-`--mode hosted` on Linux and macOS. Importing it loads the socket binding, and
-the compiler records that as a host requirement, so a freestanding,
-WebAssembly or Windows destination refuses the build by module name (exit 65,
-no binary) instead of failing on an unresolved libc symbol. Windows needs the
-Winsock binding first (BACKLOG §6 item 40).
+`--mode hosted` on Linux, macOS and Windows. Importing it loads the socket
+binding, and the compiler records that as a host requirement, so a freestanding
+or WebAssembly destination refuses the build by module name (exit 65, no
+binary) instead of failing on an unresolved libc symbol.
 
 | Function | Description |
 | --- | --- |

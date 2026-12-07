@@ -128,6 +128,10 @@ constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
 // also declare). A freestanding or WebAssembly image is refused by name rather
 // than by whichever symbol the lowerer reaches first.
 constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
+// A program that imports `std.internal.net_async`. The asynchronous binding is
+// the POSIX `poll` surface; Windows has `WSAPoll` but the module has not been
+// ported, so the destination refuses it by name instead of failing on `poll`.
+constexpr std::uint32_t kOskcNeedsNetAsync = 1u << 5;
 // A program that imports `std.os.process`. It declares `getenv` and `system`
 // and runs the host shell, so the image can only be a hosted one; the module
 // name cannot be recovered later (both symbols are plain libc names a user

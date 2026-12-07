@@ -25,10 +25,12 @@ class ModuleResolver {
   // `stdlibDir` holds the standard library; `packagesDir` is the install root
   // for user packages (usually `<home>/.oskel/packages`). Empty roots disable
   // that lookup step.
-  ModuleResolver(std::string projectDir, std::string stdlibDir, std::string packagesDir)
+  ModuleResolver(std::string projectDir, std::string stdlibDir, std::string packagesDir,
+                 std::string platform = {})
       : projectDir_(std::move(projectDir)),
         stdlibDir_(std::move(stdlibDir)),
-        packagesDir_(std::move(packagesDir)) {}
+        packagesDir_(std::move(packagesDir)),
+        platform_(std::move(platform)) {}
 
   // Resolves `path` (a dotted module path) to an absolute or relative file
   // path. On failure returns false and sets `message` to the exact compile
@@ -43,6 +45,9 @@ class ModuleResolver {
   std::string projectDir_;
   std::string stdlibDir_;
   std::string packagesDir_;
+  // The OS name a module variant may target (`linux`, `macos`, `windows`,
+  // `wasm`). Empty disables the variant probe.
+  std::string platform_;
 };
 
 // Turns a dotted module path into a relative file path: "myapp.utils" ->

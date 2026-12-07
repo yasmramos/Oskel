@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- `std.internal.net` works on Windows: the module resolver selects a
+  `<module>.<platform>.oskl` variant (the host for the VM, the target for
+  `oskel build`), `net.windows.oskl` starts Winsock and uses the 64-bit
+  `SOCKET`, and the hosted/own links reach `ws2_32`. `std.internal.net_async`
+  stays POSIX and a Windows destination refuses it by name.
+
 - **`float` and `double` in the development JIT.** A leaf proto may now take
   `float`/`double` parameters and lower `ADD`/`SUB`/`MUL`/`DIV` to
   `addsd`/`subsd`/`mulsd`/`divsd`, widening an integer operand and rounding a

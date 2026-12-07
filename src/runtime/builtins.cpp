@@ -26,21 +26,6 @@ void trackNativeCapture(const Value& fn, const Ref<T>& capture) {
   fn.func().capturedGcNodes.push_back(pinGcNode(capture));
 }
 
-// The host names `platform()` and `arch()` report. They describe the engine
-// that is running the program, not the target a native build would emit; the
-// AOT backend supplies its own compile-time `Target` names.
-const char* hostPlatformName() {
-#if defined(_WIN32)
-  return "windows";
-#elif defined(__APPLE__)
-  return "macos";
-#elif defined(__linux__)
-  return "linux";
-#else
-  return "unknown";
-#endif
-}
-
 const char* hostArchName() {
 #if defined(__x86_64__) || defined(_M_X64)
   return "x86_64";
