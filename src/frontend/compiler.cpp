@@ -4218,43 +4218,40 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
 // registers the signature for call-site checking. The VM and WebAssembly never
 // execute the body: the VM seeds a trap and WebAssembly rejects a used one.
 //
-// The body is straight-line and scalar, so a struct, a callback or a variadic
-// parameter is rejected here instead of being silently marshalled into the
-// wrong register. Integer/pointer parameters use the GPRs; float/double
-// parameters use the SSE registers, which the AOT prologue exposes in the same
-// ordinal position on both x86-64 ABIs.
+// The AOT prologue normalizes the target ABI into a target-neutral body
+// contract: integer/pointer/callback parameters use the GPRs, float/double
+// parameters use the SSE registers, a struct parameter arrives as a pointer to
+// a private copy in the next GPR, a struct return uses `r10` as its buffer
+// pointer, and a C variadic exposes its tail through `r11` (frame) and `r12`
+// (count). The compiler only rejects shapes the FFI vocabulary cannot describe;
+// the register budget and the aggregate layout are checked while lowering.
 void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   std::vector<ffi::TypeSpec> paramTypes;
   paramTypes.reserve(fn.params.size());
   for (const Param& param : fn.params) {
     if (param.variadic) {
-      fail("asm function '" + fn.name + "' cannot be variadic", line, col);
+      fail("asm function '" + fn.name +
+               "' cannot use a rest parameter; use a bare '...' for a C variadic",
+           line, col);
     }
     rejectUnionForFfi(param.type, "parameter of asm function '" + fn.name + "'", line, col);
     ffi::TypeSpec spec = resolveTypeSpec(param.type);
-    if (spec.isStruct || spec.isCallback) {
-      fail("asm function '" + fn.name +
-               "': only scalar integer, pointer and floating-point parameters are supported by "
-               "the x86-64 backend",
-           line, col);
-    }
-    if (ffi::ParamClass ignored = ffi::ParamClass::Int;
-        !ffi::classifyParam(spec.scalarType, ignored)) {
-      fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
-           line, col);
+    if (!spec.isStruct && !spec.isCallback) {
+      if (ffi::ParamClass ignored = ffi::ParamClass::Int;
+          !ffi::classifyParam(spec.scalarType, ignored)) {
+        fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
+             line, col);
+      }
     }
     paramTypes.push_back(std::move(spec));
   }
   rejectUnionForFfi(fn.returnType, "return type of asm function '" + fn.name + "'", line, col);
   ffi::TypeSpec returnType = resolveTypeSpec(fn.returnType);
-  if (returnType.isStruct || returnType.isCallback) {
-    fail("asm function '" + fn.name +
-             "': only scalar integer, pointer and floating-point returns are supported by the "
-             "x86-64 backend",
-         line, col);
+  if (returnType.isCallback) {
+    fail("asm function '" + fn.name + "': a callback cannot be a return type", line, col);
   }
-  ffi::ReturnClass ret = ffi::ReturnClass::Int;
-  if (!returnType.scalarType.empty() && returnType.scalarType != "void") {
+  if (!returnType.isStruct && !returnType.scalarType.empty() && returnType.scalarType != "void") {
+    ffi::ReturnClass ret = ffi::ReturnClass::Int;
     if (!ffi::classifyReturn(returnType.scalarType, ret)) {
       fail(
           "asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType + "'",
@@ -4262,12 +4259,12 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
     }
   }
   const std::string problem =
-      ffi::validateSignature(paramTypes, returnType, /*cVariadic=*/false, abiCapabilities_);
+      ffi::validateSignature(paramTypes, returnType, fn.cVariadic, abiCapabilities_);
   if (!problem.empty()) fail("asm function '" + fn.name + "': " + problem, line, col);
   // An `asm fn` and an `extern "C"` symbol share one name space: the engine and
   // the AOT backend bind a name once, so two declarations with different
   // signatures would silently use the wrong one.
-  const std::string signature = ffi::canonicalSignature(paramTypes, returnType, false);
+  const std::string signature = ffi::canonicalSignature(paramTypes, returnType, fn.cVariadic);
   auto previous = externSignatures_.find(fn.name);
   if (previous != externSignatures_.end() && previous->second != signature) {
     fail("asm function '" + fn.name + "' conflicts with another declaration of the same name (" +
@@ -4276,7 +4273,7 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   }
   externSignatures_[fn.name] = signature;
   bc_.asmFns.push_back(
-      AsmFunction{fn.name, std::move(paramTypes), std::move(returnType), fn.asmBody});
+      AsmFunction{fn.name, std::move(paramTypes), std::move(returnType), fn.cVariadic, fn.asmBody});
 }
 
 // An `extern "C" { ... }` block emits no bytecode of its own: each declaration

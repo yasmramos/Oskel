@@ -1,10 +1,12 @@
 #include "native/asm.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "native/lower.h"
 
@@ -829,6 +831,15 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
     }
     return;
   }
+  if (op == "call") {
+    requireOperands(fn, instruction, 1);
+    const AsmRegister target = registerOperand(fn, instruction, 0);
+    if (target.width != RegWidth::Qword) {
+      reject(fn, instruction, "'call' takes a 64-bit register holding the target address");
+    }
+    cg.callReg(target.reg);
+    return;
+  }
   if (op == "syscall") {
     requireOperands(fn, instruction, 0);
     cg.syscallInsn();
@@ -911,9 +922,424 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
   reject(fn, instruction, "unknown mnemonic '" + op + "'");
 }
 
+// Where the target ABI delivers one declared parameter. The normalized body
+// contract is described in `native/asm.h`; this table is the translation from
+// that contract to the registers/stack the thunk actually filled.
+struct AsmParamSource {
+  enum class Kind { Gpr, Xmm, Stack, StructReg, StructStack, Win64Inline, Win64ByRef };
+  Kind kind = Kind::Gpr;
+  int gpr = -1;            // index into the saved GPR slots (not an X64Reg)
+  int xmm = -1;            // index into the saved XMM slots
+  std::int64_t stack = 0;  // rbp-relative for a stack value
+  std::vector<int> eightbyteGpr;
+  std::vector<int> eightbyteXmm;
+  int pointerGpr = -1;  // Win64 by-reference source pointer
+  std::int64_t pointerStack = 0;
+  ffi::StructLayout layout;
+};
+
+std::int64_t roundUp(std::int64_t value, std::int64_t alignment) {
+  return (value + alignment - 1) / alignment * alignment;
+}
+
+void copyFrameBytes(CodeGen& cg, std::int64_t dstDisp, std::int64_t srcDisp, std::int64_t size) {
+  cg.cld();
+  cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, dstDisp);
+  cg.leaMem(X64Reg::Rsi, X64Reg::Rbp, srcDisp);
+  cg.movImm(X64Reg::Rcx, size);
+  cg.repMovsb();
+}
+
+void copyPointerBytes(CodeGen& cg, std::int64_t dstDisp, X64Reg src, std::int64_t size) {
+  cg.cld();
+  cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, dstDisp);
+  cg.movReg(X64Reg::Rsi, src);
+  cg.movImm(X64Reg::Rcx, size);
+  cg.repMovsb();
+}
+
+void zeroFrameBytes(CodeGen& cg, std::int64_t disp, std::int64_t bytes) {
+  cg.xorReg(X64Reg::R11, X64Reg::R11);
+  for (std::int64_t offset = 0; offset < bytes; offset += 8) {
+    cg.movToMem(X64Reg::Rbp, disp + offset, X64Reg::R11);
+  }
+}
+
+// `asm fn` bodies with a struct/callback parameter, a struct return or a C
+// variadic. The thunk has already marshalled the call into the target ABI; this
+// prologue stages those values, rebuilds each struct into a private frame copy,
+// loads the target-neutral body registers, and after the body converts a struct
+// result back into the target's return registers (or its hidden `sret` buffer).
+void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi) {
+  const bool win64 = abi == Abi::Win64;
+  static constexpr X64Reg kSysVArgGprs[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
+                                             X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
+  static constexpr X64Reg kWin64ArgGprs[4] = {X64Reg::Rcx, X64Reg::Rdx, X64Reg::R8, X64Reg::R9};
+  static constexpr X64Reg kBodyGprs[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
+                                          X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
+  const X64Reg* argGprs = win64 ? kWin64ArgGprs : kSysVArgGprs;
+  const int argGprCount = win64 ? 4 : 6;
+  const int argXmmCount = win64 ? 4 : 8;
+  const int gprLimit = win64 ? 4 : 6;
+  const int sseLimit = win64 ? 4 : 8;
+
+  ffi::StructLayout returnLayout;
+  const bool returnStruct = fn.returnType.isStruct;
+  bool returnMemory = false;
+  if (returnStruct) {
+    std::string reason;
+    if (!ffi::buildStructLayout(fn.returnType.fields, returnLayout, reason)) {
+      throw LoweringError("lowering: asm function '" + fn.name + "': " + reason);
+    }
+    returnMemory = win64 ? !ffi::win64StructInRegister(returnLayout) : returnLayout.isMemory;
+  }
+
+  // Frame layout: metadata (`r11`/`r12` for a variadic tail), the saved incoming
+  // argument registers, one private buffer per struct parameter, and the struct
+  // return buffer when the result comes back in registers.
+  constexpr std::int64_t kMetaBytes = 16;
+  constexpr std::int64_t kSavedGprBytes = 6 * 8;
+  constexpr std::int64_t kSavedXmmBytes = 8 * 8;
+  constexpr std::int64_t kMetaR11 = 0;
+  constexpr std::int64_t kMetaR12 = 8;
+  constexpr std::int64_t kSavedGpr = kMetaBytes;
+  constexpr std::int64_t kSavedXmm = kSavedGpr + kSavedGprBytes;
+  std::int64_t cursor = kSavedXmm + kSavedXmmBytes;
+  std::vector<std::int64_t> structBufOffsets(fn.paramTypes.size(), -1);
+  std::vector<ffi::StructLayout> structLayouts(fn.paramTypes.size());
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    if (!fn.paramTypes[i].isStruct) continue;
+    std::string reason;
+    if (!ffi::buildStructLayout(fn.paramTypes[i].fields, structLayouts[i], reason)) {
+      throw LoweringError("lowering: asm function '" + fn.name + "': " + reason);
+    }
+    cursor = roundUp(cursor, 8);
+    structBufOffsets[i] = cursor;
+    cursor +=
+        roundUp(std::max<std::int64_t>(8, static_cast<std::int64_t>(structLayouts[i].size)), 8);
+  }
+  std::int64_t returnBufOffset = -1;
+  if (returnStruct && !returnMemory) {
+    cursor = roundUp(cursor, 16);
+    returnBufOffset = cursor;
+    cursor += roundUp(std::max<std::int64_t>(16, static_cast<std::int64_t>(returnLayout.size)), 16);
+  }
+  const std::int64_t frameBytes = roundUp(cursor, 16);
+  // The nine callee-saved pushes sit between `rbp` and the local area, so the
+  // local offsets are measured past both.
+  constexpr std::int64_t kSavedPushBytes = 72;
+  const std::int64_t localBase = -(kSavedPushBytes + frameBytes);
+  auto asmLocalOffset = [localBase](std::int64_t offset) { return localBase + offset; };
+
+  // Save every incoming argument register before any copy uses a scratch
+  // register. The body contract is target-neutral, so the copies read only this
+  // frame, never a live argument register.
+  cg.push(X64Reg::Rbp);
+  cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  cg.push(X64Reg::Rbx);
+  cg.push(X64Reg::Rdi);
+  cg.push(X64Reg::Rsi);
+  cg.push(X64Reg::R11);
+  cg.push(X64Reg::R12);
+  cg.push(X64Reg::R13);
+  cg.push(X64Reg::R14);
+  cg.push(X64Reg::R15);
+  // Entry rsp is 8 mod 16; `rbp` plus the nine pushes leave it 8 mod 16
+  // again, so the frame adds one more eight-byte slot to restore the alignment
+  // a body's `call` (a callback) requires.
+  cg.push(X64Reg::R10);
+  cg.subRegImm32(X64Reg::Rsp, 8);
+  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes));
+  if (fn.variadic) {
+    cg.movToMem(X64Reg::Rbp, asmLocalOffset(kMetaR11), X64Reg::R11);
+    cg.movToMem(X64Reg::Rbp, asmLocalOffset(kMetaR12), X64Reg::R12);
+  }
+  for (int i = 0; i < argGprCount; ++i) {
+    cg.movToMem(X64Reg::Rbp, asmLocalOffset(kSavedGpr + 8LL * i), argGprs[i]);
+  }
+  for (int i = 0; i < argXmmCount; ++i) {
+    cg.movqFromXmm(X64Reg::R11, kXmmBase + i);
+    cg.movToMem(X64Reg::Rbp, asmLocalOffset(kSavedXmm + 8LL * i), X64Reg::R11);
+  }
+
+  // Classify each parameter against the target ABI. The System V counters are
+  // independent per register class; Win64 assigns by argument position and
+  // shifts everything by one for a hidden `sret` pointer.
+  std::vector<AsmParamSource> sources(fn.paramTypes.size());
+  if (win64) {
+    int position = returnMemory ? 1 : 0;
+    for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+      const ffi::TypeSpec& spec = fn.paramTypes[i];
+      AsmParamSource& source = sources[i];
+      if (spec.isStruct) {
+        source.layout = structLayouts[i];
+        const bool inRegister = ffi::win64StructInRegister(source.layout);
+        source.kind =
+            inRegister ? AsmParamSource::Kind::Win64Inline : AsmParamSource::Kind::Win64ByRef;
+        if (position < 4) {
+          if (inRegister) {
+            source.gpr = position;
+          } else {
+            source.pointerGpr = position;
+          }
+        } else if (inRegister) {
+          source.stack = 48 + 8LL * (position - 4);
+        } else {
+          source.pointerStack = 48 + 8LL * (position - 4);
+        }
+        ++position;
+        continue;
+      }
+      const bool floating =
+          !spec.isCallback && (spec.scalarType == "float" || spec.scalarType == "double");
+      if (position < 4) {
+        if (floating) {
+          source.kind = AsmParamSource::Kind::Xmm;
+          source.xmm = position;
+        } else {
+          source.kind = AsmParamSource::Kind::Gpr;
+          source.gpr = position;
+        }
+      } else {
+        source.kind = AsmParamSource::Kind::Stack;
+        source.stack = 48 + 8LL * (position - 4);
+      }
+      ++position;
+    }
+  } else {
+    int gpr = returnMemory ? 1 : 0;
+    int sse = 0;
+    std::int64_t stack = 0;
+    for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+      const ffi::TypeSpec& spec = fn.paramTypes[i];
+      AsmParamSource& source = sources[i];
+      if (spec.isStruct) {
+        source.layout = structLayouts[i];
+        const int count = source.layout.eightbyteCount;
+        int needGpr = 0;
+        int needSse = 0;
+        for (int e = 0; e < count; ++e) {
+          if (source.layout.eightbyte[e] == 'S') {
+            ++needSse;
+          } else {
+            ++needGpr;
+          }
+        }
+        if (source.layout.isMemory || gpr + needGpr > gprLimit || sse + needSse > sseLimit) {
+          source.kind = AsmParamSource::Kind::StructStack;
+          source.stack = 16 + stack;
+          stack += roundUp(static_cast<std::int64_t>(source.layout.size), 8);
+        } else {
+          source.kind = AsmParamSource::Kind::StructReg;
+          source.eightbyteGpr.assign(static_cast<std::size_t>(count), -1);
+          source.eightbyteXmm.assign(static_cast<std::size_t>(count), -1);
+          for (int e = 0; e < count; ++e) {
+            if (source.layout.eightbyte[e] == 'S') {
+              source.eightbyteXmm[static_cast<std::size_t>(e)] = sse++;
+            } else {
+              source.eightbyteGpr[static_cast<std::size_t>(e)] = gpr++;
+            }
+          }
+        }
+        continue;
+      }
+      const bool floating =
+          !spec.isCallback && (spec.scalarType == "float" || spec.scalarType == "double");
+      if (floating && sse < sseLimit) {
+        source.kind = AsmParamSource::Kind::Xmm;
+        source.xmm = sse++;
+      } else if (!floating && gpr < gprLimit) {
+        source.kind = AsmParamSource::Kind::Gpr;
+        source.gpr = gpr++;
+      } else {
+        source.kind = AsmParamSource::Kind::Stack;
+        source.stack = 16 + stack;
+        stack += 8;
+      }
+    }
+  }
+
+  // Rebuild each struct parameter in its private frame copy.
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    if (!fn.paramTypes[i].isStruct) continue;
+    const AsmParamSource& source = sources[i];
+    const std::int64_t dst = asmLocalOffset(structBufOffsets[i]);
+    const std::int64_t bytes =
+        roundUp(std::max<std::int64_t>(8, static_cast<std::int64_t>(source.layout.size)), 8);
+    zeroFrameBytes(cg, dst, bytes);
+    switch (source.kind) {
+      case AsmParamSource::Kind::StructReg:
+        for (int e = 0; e < source.layout.eightbyteCount; ++e) {
+          const int gprIndex = source.eightbyteGpr[static_cast<std::size_t>(e)];
+          const int xmmIndex = source.eightbyteXmm[static_cast<std::size_t>(e)];
+          const std::int64_t slot =
+              gprIndex >= 0 ? kSavedGpr + 8LL * gprIndex : kSavedXmm + 8LL * xmmIndex;
+          cg.movFromMem(X64Reg::R11, X64Reg::Rbp, asmLocalOffset(slot));
+          cg.movToMem(X64Reg::Rbp, dst + 8LL * e, X64Reg::R11);
+        }
+        break;
+      case AsmParamSource::Kind::StructStack:
+        copyFrameBytes(cg, dst, source.stack, source.layout.size);
+        break;
+      case AsmParamSource::Kind::Win64Inline:
+        if (source.gpr >= 0) {
+          cg.movFromMem(X64Reg::R11, X64Reg::Rbp, asmLocalOffset(kSavedGpr + 8LL * source.gpr));
+        } else {
+          cg.movFromMem(X64Reg::R11, X64Reg::Rbp, source.stack);
+        }
+        cg.movToMem(X64Reg::Rbp, dst, X64Reg::R11);
+        break;
+      case AsmParamSource::Kind::Win64ByRef:
+        if (source.pointerGpr >= 0) {
+          cg.movFromMem(X64Reg::Rsi, X64Reg::Rbp,
+                        asmLocalOffset(kSavedGpr + 8LL * source.pointerGpr));
+        } else {
+          cg.movFromMem(X64Reg::Rsi, X64Reg::Rbp, source.pointerStack);
+        }
+        copyPointerBytes(cg, dst, X64Reg::Rsi, source.layout.size);
+        break;
+      default:
+        throw LoweringError("lowering: asm function '" + fn.name +
+                            "': internal error classifying a struct parameter");
+    }
+  }
+
+  if (returnStruct && !returnMemory) {
+    zeroFrameBytes(
+        cg, asmLocalOffset(returnBufOffset),
+        roundUp(std::max<std::int64_t>(16, static_cast<std::int64_t>(returnLayout.size)), 16));
+  }
+
+  // Load the normalized body registers. Every source is the frame, so a
+  // destination may reuse an argument register without losing a later value.
+  int bodyGpr = 0;
+  int bodySse = 0;
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    const ffi::TypeSpec& spec = fn.paramTypes[i];
+    const AsmParamSource& source = sources[i];
+    if (spec.isStruct) {
+      if (bodyGpr >= 6) {
+        throw LoweringError("lowering: asm function '" + fn.name +
+                            "': too many integer/pointer/struct parameters for the body "
+                            "contract (at most six)");
+      }
+      cg.leaMem(kBodyGprs[bodyGpr++], X64Reg::Rbp, asmLocalOffset(structBufOffsets[i]));
+      continue;
+    }
+    const bool floating =
+        !spec.isCallback && (spec.scalarType == "float" || spec.scalarType == "double");
+    if (floating) {
+      if (bodySse >= 8) {
+        throw LoweringError("lowering: asm function '" + fn.name +
+                            "': too many floating-point parameters for the body contract "
+                            "(at most eight)");
+      }
+      if (source.kind == AsmParamSource::Kind::Xmm) {
+        cg.movFromMem(X64Reg::R11, X64Reg::Rbp, asmLocalOffset(kSavedXmm + 8LL * source.xmm));
+      } else {
+        cg.movFromMem(X64Reg::R11, X64Reg::Rbp, source.stack);
+      }
+      cg.movqToXmm(kXmmBase + bodySse++, X64Reg::R11);
+      continue;
+    }
+    if (bodyGpr >= 6) {
+      throw LoweringError("lowering: asm function '" + fn.name +
+                          "': too many integer/pointer/callback parameters for the body "
+                          "contract (at most six)");
+    }
+    if (source.kind == AsmParamSource::Kind::Gpr) {
+      cg.movFromMem(kBodyGprs[bodyGpr], X64Reg::Rbp, asmLocalOffset(kSavedGpr + 8LL * source.gpr));
+    } else {
+      cg.movFromMem(kBodyGprs[bodyGpr], X64Reg::Rbp, source.stack);
+    }
+    ++bodyGpr;
+  }
+
+  if (returnStruct) {
+    if (returnMemory) {
+      cg.movFromMem(X64Reg::R10, X64Reg::Rbp, asmLocalOffset(kSavedGpr));
+    } else {
+      cg.leaMem(X64Reg::R10, X64Reg::Rbp, asmLocalOffset(returnBufOffset));
+    }
+  } else {
+    cg.xorReg(X64Reg::R10, X64Reg::R10);
+  }
+  if (fn.variadic) {
+    cg.movFromMem(X64Reg::R11, X64Reg::Rbp, asmLocalOffset(kMetaR11));
+    cg.movFromMem(X64Reg::R12, X64Reg::Rbp, asmLocalOffset(kMetaR12));
+  } else {
+    cg.xorReg(X64Reg::R11, X64Reg::R11);
+    cg.xorReg(X64Reg::R12, X64Reg::R12);
+  }
+
+  LabelMap labels;
+  for (const AsmInstruction& instruction : fn.body) {
+    if (instruction.label.empty()) continue;
+    const auto [it, inserted] = labels.try_emplace(instruction.label, cg.newLabel());
+    if (!inserted) reject(fn, instruction, "duplicate label '@" + instruction.label + "'");
+  }
+  for (const AsmInstruction& instruction : fn.body) {
+    if (!instruction.label.empty()) {
+      cg.bind(labels.at(instruction.label));
+      continue;
+    }
+    emitInstruction(cg, fn, instruction, labels);
+  }
+
+  if (returnStruct && !returnMemory) {
+    const std::int64_t base = asmLocalOffset(returnBufOffset);
+    if (win64) {
+      if (returnLayout.size == 1) {
+        cg.movzxFromMem(X64Reg::Rax, X64Reg::Rbp, base);
+      } else if (returnLayout.size == 2) {
+        cg.movFromMem32(X64Reg::Rax, X64Reg::Rbp, base);
+        cg.andImm32(X64Reg::Rax, 0xffff);
+      } else if (returnLayout.size == 4) {
+        cg.movFromMem32(X64Reg::Rax, X64Reg::Rbp, base);
+      } else {
+        cg.movFromMem(X64Reg::Rax, X64Reg::Rbp, base);
+      }
+    } else {
+      int intReg = 0;
+      int sseReg = 0;
+      for (int e = 0; e < returnLayout.eightbyteCount; ++e) {
+        const std::int64_t offset = base + 8LL * e;
+        if (returnLayout.eightbyte[e] == 'S') {
+          cg.movFromMem(X64Reg::R11, X64Reg::Rbp, offset);
+          cg.movqToXmm(kXmmBase + sseReg++, X64Reg::R11);
+        } else {
+          cg.movFromMem(intReg == 0 ? X64Reg::Rax : X64Reg::Rdx, X64Reg::Rbp, offset);
+          ++intReg;
+        }
+      }
+    }
+  }
+
+  cg.addImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes + 8));
+  cg.pop(X64Reg::R10);
+  cg.pop(X64Reg::R15);
+  cg.pop(X64Reg::R14);
+  cg.pop(X64Reg::R13);
+  cg.pop(X64Reg::R12);
+  cg.pop(X64Reg::R11);
+  cg.pop(X64Reg::Rsi);
+  cg.pop(X64Reg::Rdi);
+  cg.pop(X64Reg::Rbx);
+  cg.pop(X64Reg::Rbp);
+  cg.retInsn();
+}
+
 }  // namespace
 
 void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
+  bool aggregates = fn.returnType.isStruct || fn.variadic;
+  for (const ffi::TypeSpec& spec : fn.paramTypes) {
+    if (spec.isStruct || spec.isCallback) aggregates = true;
+  }
+  if (aggregates) {
+    emitAsmFunctionWithAggregates(cg, fn, abi);
+    return;
+  }
   // The prologue saves every callee-saved register of both x86-64 ABIs and
   // keeps the stack 16-byte aligned at a `call` (entry rsp % 16 == 8; nine
   // pushes bring it back to 0). `r11` is caller-saved on both, but is pushed as

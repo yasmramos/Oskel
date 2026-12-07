@@ -24,6 +24,49 @@ may change between minor versions.
   WebAssembly agree; `tests/native_build_ui_layout.oskl`,
   `oskel.build_binary_ui_layout` and `oskel.build_wasm_ui_layout` pin them.
 
+- **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
+  into a canonical layout: two-space indentation, one space around the
+  unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,
+  collapsed blank lines and a single trailing newline. It consumes the
+  compiler's own token stream (`lexWithTrivia`, which now carries each token's
+  leading trivia and raw byte range), re-emits every token from its source
+  range, and therefore changes whitespace only: strings, escapes,
+  interpolations, numbers and comments survive byte for byte, and
+  `lex(output)` equals `lex(input)` token for token. Spacing around `<`/`>` and
+  `?`/`:` is preserved, because only a parser can tell a generic call from a
+  comparison and a ternary from an optional type. `oskel-fmt --check` exits 1
+  on a file that would change, and the same command line is reachable as
+  `oskel fmt`. The layout is idempotent; `tests/format_test.cpp`
+  and `tests/run_fmt_case.cmake` pin the rules and the CLI, and the corpus
+  (`tests/*.oskl`, `examples/*.oskl`, `std/**` and `tools/oskelp/src/**`) was
+  formatted and recompiled with zero divergences. See `docs/oskel-fmt.md`.
+
+- **`oskel-lsp`, the language server.** A front-end executable that speaks
+  JSON-RPC/LSP over stdin/stdout. It publishes the compiler's parse errors,
+  compile errors and warnings (`checkProgram`, the same compile half
+  `oskel --check` now uses) and answers `textDocument/formatting` with the
+  `oskel-fmt` core, so the editor and the CLI cannot disagree. Diagnostics
+  convert the compiler's UTF-8 byte column to LSP's UTF-16 code units, and a
+  module error whose line falls past the open buffer is clamped to its last
+  line. `tests/lsp_json_test.cpp` covers the JSON reader/writer and
+  `tests/lsp_session.py` drives the real executable through `initialize`, a
+  parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
+  `shutdown` and `exit`. See `docs/oskel-lsp.md`.
+
+- **`asm fn` aggregate and variadic parameters (PHASE 13.8).** A struct
+  parameter now arrives as a pointer to a private frame copy and a struct
+  return is written through `r10` (or the hidden `sret` pointer), so a body can
+  use the aggregate classes the AOT thunk already marshals. A callback
+  parameter is a C function pointer in a GPR and the new `call <reg>` mnemonic
+  invokes it. A C variadic exposes its promoted tail as 8-byte slots through
+  `r11`, with the element count in `r12`; the fixed prefix keeps the ordinary
+  body contract. The `.oskc` image carries the variadic flag, the body frame is
+  aligned before a callback call, and a freestanding image builds callback
+  stubs with the Linux `mmap`/`mprotect` syscalls instead of unresolved libc
+  calls. `tests/native_build_asm_aggregates.oskl` pins the register and
+  class-MEMORY structs, both struct-return paths, a callback and the integer
+  and double tails, from source and through `.oskc`.
+
 - **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
   container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and
   `AlignContent` are enums, so a direction or a distribution mode cannot be

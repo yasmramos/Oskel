@@ -79,6 +79,11 @@
         "command": "oskel.clearDiagnostics",
         "title": "Clear diagnostics",
         "category": "Oskel"
+      },
+      {
+        "command": "oskel.startLanguageServer",
+        "title": "Start Language Server",
+        "category": "Oskel"
       }
     ],
     "menus": {
@@ -89,6 +94,10 @@
         },
         {
           "command": "oskel.clearDiagnostics",
+          "when": "editorLangId == oskel"
+        },
+        {
+          "command": "oskel.startLanguageServer",
           "when": "editorLangId == oskel"
         }
       ]
@@ -110,6 +119,11 @@
           "type": "string",
           "default": "",
           "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. ('oskelc -c' writes a .oskc image, so the check runs the engine.)"
+        },
+        "oskel.lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to 'oskel-lsp'. Empty looks beside 'oskel.check.path' and then on PATH."
         }
       }
     },

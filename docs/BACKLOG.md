@@ -36,8 +36,8 @@ a section is a closed item.
 | 15 | Codegen (`src/frontend/native/codegen.cpp`) | 0 | 0 | 1 | 2 | 0 | 3 |
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
-| 20 | Tooling and project | 0 | 1 | 7 | 2 | 0 | 10 |
-| | **Total** | **0** | **13** | **60** | **34** | **19** | **88** |
+| 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
+| | **Total** | **0** | **13** | **61** | **34** | **19** | **89** |
 
 <!-- backlog-dashboard:end -->
 
@@ -225,8 +225,16 @@ a section is a closed item.
     now spells `cg.ucomisd(Xmm1, Xmm0)`. The arguments are the same integers, so
     the emitted encoding is unchanged.
 
-15. **[P2]** `emitStrBuiltin` for `Float`/`Double` allocates ~1KB of stack per
-    interpolation; in a loop that is 1KB per iteration.
+15. **[P2] [done]** The measurement was worse than the note: `sizeof(dtoa::Scratch)`
+    is 2960 bytes and the caller's text buffer adds 400, so every Float/Double
+    interpolation reserved 3360 bytes of stack at its call site -- and `print`
+    and the repr builder did the same. The block is now one arena allocation
+    (`oskel_dtoa_block`, cached in the hidden global `$dtoaBlock` and created
+    the first time a float is formatted), so a conversion costs no stack at
+    all; the slot is 16 bytes and a program that never formats a float never
+    allocates the block. `tests/native_build_double_format.oskl` formats 500
+    values in a loop, and `tests/freestanding_test.cpp` drives the boxed
+    printer directly.
 
 16. **[P2] [done]** A range renders as its bounds -- `5..1`, `1..=5` -- in
     interpolation, `str` and `repr`, so a descending range has nothing to
@@ -822,11 +830,9 @@ a section is a closed item.
     - RIP-relative operands and a symbol operand (`call printf`). Indexed
       memory operands (`[rax+rbx*8+16]`) now work in `mov` and `lea`; the
       scale is 1/2/4/8 and `rsp`/`r12` cannot be an index.
-    - A struct parameter/return, a callback parameter and a C variadic. The
-      compiler rejects them because the asm prologue has no aggregate or
-      variadic marshalling. A `float`/`double` parameter or return now travels
-      in the XMM registers (`xmm0`, `xmm1`, ... in declaration order) and a
-      Win64 build remaps the positional argument registers into that contract.
+    - A floating-point or struct parameter/return, a callback parameter and a
+      C variadic. The compiler rejects them because the body's ABI is the
+      scalar GPR path; supporting them needs an XMM/stack-argument prologue.
     - The VM seeds a trap (exit 70) and WebAssembly rejects a used declaration
       (exit 65). A body is x86-64 machine code, so the VM can only grow an
       interpreter for the same instruction list; that interpreter, with a
@@ -1123,11 +1129,15 @@ a section is a closed item.
     reports a discarded call, and a second copy could disagree with it.
 
 17. **[P2]** `oskel fmt` is the highest-ROI tooling gap before 1.0. The
-    formatter can reuse the rewrite infrastructure `oskelint --fix` already has:
-    parse, render a canonical layout, write only when the text changes. Closure:
-    `oskel fmt [--check] <path>` is idempotent on `std`, `examples` and
-    `tools/oskelp/src`, and `oskel fmt --check` gates the suite. Without it,
-    style wars start with the second contributor.
+    formatter core landed as the `oskel-fmt` executable: it consumes the
+    compiler's own token stream (`lexWithTrivia`), changes whitespace only, is
+    idempotent and preserves the ambiguous spellings (`<`/`>` generics against
+    comparisons, `?`/`:` ternary against optional type, inline `{`/`}` map
+    against block). Remaining: forward `oskel fmt` to it (or make `oskel-fmt`
+    the documented entry point), add `oskel fmt --check` to CI over `std`,
+    `examples` and `tools/oskelp/src`, and reformat the tree once. The
+    corpus was formatted and recompiled with zero divergences, so the gate is
+    a policy decision, not a correctness one.
 
 18. **[P2]** `oskel check --json` for editors. Emit
     `{file, line, column, severity, code, message}` once `CompileError` and
@@ -1157,6 +1167,17 @@ a section is a closed item.
     atomic, tagged items with closure criteria. Until that split lands, keep an
     "atomic follow-ups" list at the top of each essay so a contributor can act
     without reading the whole history.
+
+22. **[P2]** `oskel-lsp` is the editor server. It shares the formatter's token
+    stream and the front-end compiler, so `textDocument/formatting` and the
+    diagnostics come from the same code the CLI uses, not from a second parser.
+    Landed: `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/`didSave`/
+    `didClose`, `publishDiagnostics` (errors and warnings) and
+    `textDocument/formatting`, tested by `tests/lsp_session.py`; the JSON-RPC
+    framing and JSON value live in `tools/lsp_json.cpp`. Remaining: completion,
+    hover, go-to-definition and rename, which need the parser's symbol table
+    exposed; incremental sync (the server asks for full documents today); and
+    workspace configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
 
 ---
 
