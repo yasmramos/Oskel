@@ -767,6 +767,7 @@ if(BUILD_TESTING)
 
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
+  oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(module_test)
   oskel_add_cpp_test(vm_test)
   oskel_add_cpp_test(jit_test)
@@ -2572,6 +2573,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_widgets.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.ui.layout.FlexLayout` is plain Oskel over the same portable surface:
+    # its measured sizes, placed frames and interaction surface must agree on
+    # the VM and under `oskel build`.
+    add_test(NAME oskel.build_binary_ui_layout
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_layout"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_layout.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `std.path` is plain Oskel over the portable primitive surface, so it must
     # build to a native binary and agree with the VM. The fixture is the guard
     # that keeps the module on the portable primitive surface.
@@ -4301,6 +4312,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_decimal"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_decimal.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # `std.ui` and `std.ui.layout` are pure Oskel over the portable surface, so
+    # the FlexLayout fixture must also match the VM on the module.
+    add_test(NAME oskel.build_wasm_ui_layout
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_layout"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_layout.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

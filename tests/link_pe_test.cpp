@@ -689,7 +689,7 @@ void testAotUnwind() {
       {32, 48, 0, 4, false, {}, {}},     // the main wrapper: push + mov, no sub
       {48, 64, 16, 9, false, {3}, {5}},  // push rbx after the mov, then sub rsp, 16
   };
-  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
+  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, 0, functions);
   const std::size_t oh = 0x44 + 20;
   const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
   const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);

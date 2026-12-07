@@ -65,7 +65,7 @@ static constexpr std::size_t kSh = kOh + 240;   // first section header offset
 static bool throwsWith(const char* needle, const Target& target,
                        const std::vector<std::uint8_t>& text, std::uint64_t entryOffset) {
   try {
-    buildStaticPe(target, text, {}, entryOffset);
+    buildStaticPe(target, text, entryOffset);
   } catch (const std::runtime_error& error) {
     return std::string(error.what()).find(needle) != std::string::npos;
   }
@@ -97,7 +97,7 @@ int main() {
   const Target target = Target::winX64();
 
   std::vector<std::uint8_t> text = exitProgram();
-  std::vector<std::uint8_t> pe = buildStaticPe(target, text, {}, 0);
+  std::vector<std::uint8_t> pe = buildStaticPe(target, text, 0);
 
   // --- DOS header and PE signature ---
   check(pe.size() >= 0x200, "PE has at least 512 bytes");

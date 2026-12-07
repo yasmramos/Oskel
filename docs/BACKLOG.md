@@ -94,6 +94,19 @@ a section is a closed item.
     `let`/`fn`; the statement/expression split relies on the heuristic
     `isStatementStart`.
 
+18. **[P2] Unions have no consumer.** A union (`int | error`, `int | string`)
+    constrains what may be stored, but nothing consumes it: there is no `match`
+    and no flow-sensitive narrowing, so `if (type(x) == "int")` does not make
+    `x` an `int` for the checker and a union member cannot be used where the
+    narrower type is required. `docs/language.md` §4.5 now says so explicitly
+    and points at this item. Closing it means designing a narrowing form (a
+    `match` over the alternatives, or narrowing on `isError`/`type` in an `if`)
+    with the same VM/AOT/WASM parity every other construct has; until then a
+    union stays an assignment-and-documentation aid, which is a deliberate
+    decision, not an oversight. The alternative closure — declaring unions
+    documentation-only in `DEVELOPMENT.md` and removing this item — is equally
+    acceptable and cheaper.
+
 ---
 
 ## 4. AST (`src/frontend/ast.h`)
@@ -907,9 +920,11 @@ a section is a closed item.
 1. **[P2]** `RuntimeError::stack` is a `vector<Frame>` copied on every raise; a
    deep stack trace copies O(n) per error.
 
-2. **[P2]** `printSnippet` computes `displayColumns` in bytes while `col` is in
-   bytes; for UTF-8 lines the caret can point wrong. The existing test is
-   ASCII-only, so it does not catch it.
+2. **[P2] [done]** `printSnippet` counts the caret column from the **code
+   points** of the prefix (`displayColumns` counts non-continuation bytes) while
+   `col` is in bytes, so a multibyte character before the token lands the caret
+   on the right column. `testDiagnosticSnippetUtf8Caret` pins a two-byte `é`
+   before the offending `;`: the caret sits one byte before it, not two past it.
 
 3. **[P2]** `Warning` has no code/id, so warnings cannot be suppressed
    selectively.
@@ -917,19 +932,27 @@ a section is a closed item.
 4. **[P2]** `CompileError` has no code, so callers must match strings to
    classify errors.
 
-5. **[P3]** `printRuntimeError` elides frames after 10+10; a 20-frame stack is
-   not elided — verify the boundary.
+5. **[P3] [done]** `printRuntimeError` elides frames after 10+10; the boundary
+   is verified: a 20-frame stack prints whole and a 21-frame stack reports
+   `... 1 more ...` with the same 20 frame lines.
+   `testRuntimeTraceElision` pins both sides of it.
 
 ---
 
 ## 11. Lexer (`src/frontend/lexer.cpp`)
 
-2. **[P2]** `skipQuoted` for an interpolated string is fragile when a `${...}`
-   contains another string with `${...}`.
+2. **[P2] [done]** `skipQuoted` for an interpolated string is not fragile: a
+   `${...}` calls `scanInterpolation`, which calls `skipQuoted` again on a
+   nested `"`, so a string inside an interpolation that itself contains `${...}`
+   stays balanced. `testNestedInterpolation` in `lexer_test` pins it.
 
 4. **[P2]** `readEscape` for `\xHH` does not validate the byte in UTF-8.
 
-5. **[P2]** `lex` does not validate that the source is UTF-8.
+5. **[P2] [done]** `lex` validates that the source is UTF-8 before lexing:
+   an invalid lead byte, an overlong form, a surrogate half, a code point above
+   U+10FFFF or a truncated sequence is `source is not valid UTF-8` at the byte's
+   line and column. `tests/lexer_test.cpp` pins every shape and the position;
+   an escaped `\xFF` stays valid because it is not a source byte.
 
 6. **[P3]** `Token::intNeedsNegation` exists on every token; an
    `std::optional<int64_t>` would be cleaner.
@@ -976,7 +999,11 @@ a section is a closed item.
 
 ## 16. ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`)
 
-4. **[P2]** `buildStaticPe` ignores `rdata`; either use it or drop it.
+4. **[P2] [done]** `buildStaticPe` took an `rdata` block it never used (the
+   backend emits its data islands inside `.text`); the parameter is gone and
+   every caller is updated, so the signature no longer promises a section the
+   emitter cannot produce. `.pdata`/`.xdata` are still generated from
+   `FunctionUnwind`.
 
 5. **[P3]** `writeProgramHeader` hardcodes `p_align = 0x1000`; make it a
    parameter for other page sizes.

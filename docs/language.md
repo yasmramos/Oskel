@@ -475,13 +475,24 @@ reachable after a later reassignment.
 Assignment looks the variable up in the current scope and, if it does not exist, in the parent scopes. It does not create new variables:
 
 ```oskel
-let x = 1;
+var x = 1;
 {
   x = 2; // modifies the outer x
 }
 print(x); // 2
 
 y = 3; // error: undefined variable 'y'
+```
+
+Only a `var` can be assigned after its declaration. Assigning to a `let` or a
+`const` is a compile error (§4.1), even from an inner block: shadowing creates a
+new binding, it does not make the outer one mutable.
+
+```oskel
+let x = 1;
+{
+  x = 2; // error: cannot assign to immutable variable 'x'
+}
 ```
 
 ### 4.4 Function declarations
@@ -975,9 +986,12 @@ annotation is checked like every other type and then erased, so it adds no
 opcode.
 
 ```oskel
-let value: int | string = 1;
+var value: int | string = 1;
 value = "text";                 // the other alternative is accepted too
-let result: int | error = try parse(input);
+
+fn load(input: string): int | error {
+  return parse(input);          // `parse` already returns the same union
+}
 ```
 
 `nil` is not written as a union member: `int | nil` is the same type as `int?`,
@@ -1018,6 +1032,33 @@ type-check without a cast.
 fn parse(s: string): int | error { ... }
 let recovered = parse(input) catch 0;    // int
 ```
+
+**Consuming a union.** A union constrains what may be *stored*, not how the
+value is *used*: annotations are erased, so after the assignment the value keeps
+its runtime type and there is no compile-time narrowing. The language has no
+`match` and no flow-sensitive narrowing — an `if (type(x) == "int")` branch
+does not make `x` an `int` for the checker. A union is therefore a
+documentation-and-assignment aid, not a closed sum type; consume the value with
+the ordinary dynamic checks:
+
+```oskel
+let r: int | error = parse(input);
+if (isError(r)) {
+  print("failed:", r.message);
+} else {
+  print(r + 1);          // still checked at run time, not narrowed by the compiler
+}
+
+let v: int | string = pick();
+if (type(v) == "string") {
+  print(v.upper());      // the call is a run-time dispatch, as for any `any`
+}
+```
+
+Use a union when the two alternatives share the operations the caller performs;
+when the caller must branch on the alternative, model it as an `error` result
+(the `isError` pair above) or keep the alternatives in separate variables. A
+dedicated `match` with narrowing is tracked in `docs/BACKLOG.md` §3 item 18.
 
 ---
 
@@ -5990,7 +6031,9 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   collapsible inline submenus, a clipped `Scroll` with
   vertical and opt-in horizontal scrolling, disabled states for the interactive
   widgets and an `Image` widget, all
-  plain Oskel over the portable primitive surface. Skia renders it through
+  plain Oskel over the portable primitive surface. `std.ui.layout` adds
+  `FlexLayout` (rows and columns with typed `Direction`/`Justify`/`Align`/
+  `AlignContent`, wrapping and per-child grow/shrink/basis). Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
@@ -6164,7 +6207,8 @@ modules add the direct form of §18.6.
 `std.ui` (widgets) is split the same way: each widget is a class module under
 `std.ui.widgets` (`std.ui.widgets.Component`, `std.ui.widgets.Button`, ...),
 the contracts live in `std.ui.widgets.contracts` and the shared primitives and
-tree traversal in `std.ui.widgets.internal`; `std.ui` is the facade.
+tree traversal in `std.ui.widgets.internal`; `std.ui.layout` holds the layout
+containers and their enums, and `std.ui` is the facade.
 `std.ui.window` is the SDL3 window and event loop (`docs/ui.md`).
 
 Modules under `std.internal/` are implementation details of a public module

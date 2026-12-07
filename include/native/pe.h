@@ -102,6 +102,5 @@ struct FunctionUnwind {
 };
 
 std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,
-                                        const std::vector<std::uint8_t>& rdata,
                                         std::uint64_t entryOffset,
                                         const std::vector<FunctionUnwind>& functions = {});

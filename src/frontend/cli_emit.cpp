@@ -641,7 +641,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         return linkStatus;
       }
     } else if (target.os == Os::Windows) {
-      image = buildStaticPe(target, chunk.code, {}, chunk.processEntry, chunk.functions);
+      image = buildStaticPe(target, chunk.code, chunk.processEntry, chunk.functions);
     } else if (target.os == Os::Freestanding) {
       image = buildBareMetalElf(target, chunk.code, chunk.processEntry);
     } else {
