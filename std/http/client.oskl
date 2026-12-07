@@ -10,11 +10,11 @@
 // only builds or parses messages still runs on the VM, under `oskel build` and
 // on WebAssembly. Importing *this* module is what makes a program a host
 // program: it loads `std.internal.net`, and the compiler records that as a host
-// requirement, so a freestanding, WebAssembly or Windows destination refuses
-// the build by name instead of failing on an unresolved libc symbol.
+// requirement, so a freestanding or WebAssembly destination refuses the build
+// by name instead of failing on an unresolved libc symbol.
 //
-// The transport is IPv4 TCP over `std.internal.net` (POSIX, hosted Linux and
-// macOS). It is plain `Connection: close`: the reply is read until the peer
+// The transport is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
+// Winsock on Windows). It is plain `Connection: close`: the reply is read until the peer
 // closes, which is what makes the framing unambiguous without chunked
 // encoding. A `Transfer-Encoding: chunked` body therefore arrives as it came,
 // undecoded; decoding it is a separate job. DNS and TLS are not here either
