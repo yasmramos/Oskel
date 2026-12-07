@@ -802,6 +802,7 @@ if(BUILD_TESTING)
   add_test(NAME oskel.fmt_cli
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_FMT=$<TARGET_FILE:oskel-fmt>"
+      "-DOSKEL=$<TARGET_FILE:oskel>"
       "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fmt"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/fmt_case"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fmt_case.cmake")

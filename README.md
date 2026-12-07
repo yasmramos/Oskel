@@ -352,12 +352,14 @@ come from.
 `oskel-fmt` rewrites a source into one canonical layout. It uses the
 compiler's own token stream, so it changes whitespace only: strings, escapes,
 interpolations and comments survive byte for byte, and the formatted file
-compiles to the same token stream as the original:
+compiles to the same token stream as the original. The same command line is
+reachable as `oskel fmt`:
 
 ```sh
 ./build/oskel-fmt mylib.oskl          # rewrite in place
 ./build/oskel-fmt --check mylib.oskl  # report the files that would change
 ./build/oskel-fmt - < mylib.oskl      # standard input to standard output
+./build/oskel fmt mylib.oskl          # the same through the engine
 ```
 
 `--check` exits `1` when a file would change, so it can gate a CI job. The
@@ -392,6 +394,7 @@ oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
 oskel-fmt <file.oskl>      rewrites the file into the canonical layout
 oskel-fmt --check <file>   reports the files that would change (exit 1)
+oskel fmt <file.oskl>      the same formatter through the engine
 oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml

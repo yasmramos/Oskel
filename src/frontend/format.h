@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace oskel_fmt {
 
@@ -13,5 +14,12 @@ namespace oskel_fmt {
 // It throws `CompileError` when the source does not lex. A caller that formats
 // a buffer it did not write (an editor) must catch it and leave the text alone.
 std::string formatSource(const std::string& source);
+
+// The command line behind `oskel-fmt` and `oskel fmt`. `args` are the arguments
+// after the program (or the subcommand) name, and `program` is what the
+// diagnostics call themselves (`oskel-fmt`, `oskel fmt`). Returns the process
+// exit code: 0 clean, 1 `--check` found a difference, 2 usage or I/O, 65 the
+// source does not lex, 74 the rewrite failed.
+int runCommand(const std::vector<std::string>& args, const std::string& program);
 
 }  // namespace oskel_fmt

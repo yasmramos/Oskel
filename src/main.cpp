@@ -25,6 +25,7 @@
 #include "frontend/check.h"
 #include "frontend/cli_internal.h"
 #include "frontend/diagnostic.h"
+#include "frontend/format.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "jit/jit.h"
@@ -41,6 +42,8 @@ const char* kUsage =
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
+    "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
+    "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
     "                            to `oskelc` (`oskelc --help` lists them)\n"
     "\n"
@@ -500,6 +503,13 @@ int main(int argc, char **argv) {
 #endif
 
   std::vector<std::string> arguments(argv + 1, argv + argc);
+
+  // `oskel fmt <file.oskl> ...`: the formatter. The executable `oskel-fmt`
+  // hands the same arguments to the same function, so the two cannot drift.
+  if (!arguments.empty() && arguments[0] == "fmt") {
+    return oskel_fmt::runCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 "oskel fmt");
+  }
 
   // `oskel --list-tests <file.oskl> [-o <out>]`: front-end-only discovery for
   // `oskelp test`, sharing `runListTestsCommand` with `oskelc` so both report

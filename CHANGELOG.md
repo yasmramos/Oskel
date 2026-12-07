@@ -22,7 +22,8 @@ may change between minor versions.
   `lex(output)` equals `lex(input)` token for token. Spacing around `<`/`>` and
   `?`/`:` is preserved, because only a parser can tell a generic call from a
   comparison and a ternary from an optional type. `oskel-fmt --check` exits 1
-  on a file that would change. The layout is idempotent; `tests/format_test.cpp`
+  on a file that would change, and the same command line is reachable as
+  `oskel fmt`. The layout is idempotent; `tests/format_test.cpp`
   and `tests/run_fmt_case.cmake` pin the rules and the CLI, and the corpus
   (`tests/*.oskl`, `examples/*.oskl`, `std/**` and `tools/oskelp/src/**`) was
   formatted and recompiled with zero divergences. See `docs/oskel-fmt.md`.

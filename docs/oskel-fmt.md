@@ -1,13 +1,15 @@
 # `oskel-fmt` — the Oskel formatter
 
-`oskel-fmt` rewrites an Oskel source into one canonical layout. It is a
-separate executable, like `oskelc`, `oskelp` and `bindgen`; `oskel` does not
-grow a subcommand and the formatter links no VM.
+`oskel-fmt` rewrites an Oskel source into one canonical layout. It is available
+both as the standalone executable `oskel-fmt` (like `oskelc`, `oskelp` and
+`bindgen`) and as `oskel fmt`; both hand their arguments to the same command
+line, so they cannot drift. The formatter links no VM.
 
 ## Usage
 
 ```sh
 oskel-fmt [--check] <file.oskl>...
+oskel fmt [--check] <file.oskl>...
 oskel-fmt -                 # read standard input, write standard output
 oskel-fmt --check src/      # not yet: directories are not walked
 ```
