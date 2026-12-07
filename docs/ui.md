@@ -507,8 +507,11 @@ build.
   Up/Down preserve the caret's horizontal offset as closely as the target row
   allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
   viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
-- There is no alignment, border or animation beyond the window's per-frame
-  redraw. `Image` loads from a file path, scales into its box and silently draws
+- There is no border or animation beyond the window's per-frame redraw.
+  Alignment is available through `StackLayout` (and `FlexLayout`'s
+  cross-axis `Align`); a single child can be aligned by putting it in a
+  one-child `StackLayout`.
+  `Image` loads from a file path, scales into its box and silently draws
   nothing when the renderer cannot decode the file; `withFit("contain")` and
   `withFit("cover")` preserve the source ratio once the renderer knows the
   decoded dimensions. `Scroll` scrolls vertically by default and horizontally
