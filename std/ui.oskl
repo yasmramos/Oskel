@@ -3,8 +3,8 @@
 // Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
 // `import std.ui.*;`, or with a selective import. The widget classes live in
 // their own class modules under `std/ui/widgets/`, and the primitives and
-// tree traversal they share in `std/ui/widgets/internal.oskl`; this file is
-// the facade.
+// tree traversal they share in `std/ui/widgets/internal.oskl`; the layout
+// containers live in `std/ui/layout.oskl`; this file is the facade.
 // It re-exports the constructors and keeps the layout, display-list, focus
 // and pointer entry points.
 //
@@ -75,6 +75,7 @@ import std.ui.widgets.Rating as RatingClass;
 import std.ui.widgets.Card as CardClass;
 import std.ui.widgets.FormField as FormFieldClass;
 import std.ui.widgets.internal as internal;
+import std.ui.layout as layoutModule;
 
 let Component = ComponentClass;
 let Window = WindowClass;
@@ -106,6 +107,7 @@ let Expander = ExpanderClass;
 let Rating = RatingClass;
 let Card = CardClass;
 let FormField = FormFieldClass;
+let FlexLayout = layoutModule.FlexLayout;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and

@@ -93,7 +93,7 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
 // extend `Column`, so they walk like one.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField";
+         kind == "FormField" || kind == "FlexLayout";
 }
 
 // Container kinds that hold one child. `Card` extends `Panel`; `Expander`
@@ -273,7 +273,7 @@ fn scrollHit(node: any, x: int, y: int): any {
   if (kind == "Padding" || kind == "Panel") {
     return scrollHit(node.child, x, y);
   }
-  if (kind == "Column" || kind == "Row") {
+  if (kind == "Column" || kind == "Row" || kind == "FlexLayout") {
     for child in node.children {
       let hit = scrollHit(child, x, y);
       if (hit != nil) {
