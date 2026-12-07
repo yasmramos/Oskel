@@ -126,8 +126,11 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
 // freestanding runtime already holds `CreateFileA` handles. The timer is
 // `Sleep`, not a spin.
 void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
-  constexpr std::int64_t kFrameBytes = 1088;  // shadow space + 64 handles + locals
+  const std::int64_t kFrameBytes = hosted ? 1664 : 1088;  // hosted adds 64 WSAPOLLFDs
   constexpr std::int64_t kHandlesOffset = 32;
+  constexpr std::int64_t kPollOffset = 544;
+  constexpr std::int64_t kPollEntry = 16;   // WSAPOLLFD: SOCKET, events, revents, padding
+  constexpr std::int64_t kPollReadNormal = 0x0100;  // POLLRDNORM
   constexpr std::int64_t kTimeout = -24;
   constexpr std::int64_t kWaiting = -32;
   constexpr std::int64_t kReady = -40;
@@ -140,6 +143,11 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   constexpr std::int64_t kMaxSleep = 0x7FFFFFFF;    // Sleep takes a DWORD
 
   CodeGen::Label loop = code.newLabel();
+  CodeGen::Label pollBuild = code.newLabel();
+  CodeGen::Label pollReady = code.newLabel();
+  CodeGen::Label pollLoop = code.newLabel();
+  CodeGen::Label pollNext = code.newLabel();
+  CodeGen::Label fileStart = code.newLabel();
   CodeGen::Label mapped = code.newLabel();
   CodeGen::Label disk = code.newLabel();
   CodeGen::Label next = code.newLabel();
@@ -167,6 +175,52 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   code.movToMem(X64Reg::Rbp, kCursor, X64Reg::Rax);
   code.testReg(X64Reg::R12);
   code.jcc(Jcc::Eq, timer);
+
+  if (hosted) {
+    // `std.internal.net` passes a Winsock `SOCKET`, which is not a CRT
+    // descriptor. Try `WSAPoll` first; a CRT descriptor set fails and the
+    // file-handle path below answers it. A socket never reaches
+    // `_get_osfhandle`, which would refuse it.
+    code.leaMem(X64Reg::R8, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::R10, X64Reg::Rbx);
+    code.movReg(X64Reg::R11, X64Reg::R12);
+    code.bind(pollBuild);
+    code.movFromMem(X64Reg::R9, X64Reg::R10, 0);
+    code.movToMem(X64Reg::R8, 0, X64Reg::R9);
+    code.movImmToMem32(X64Reg::R8, 8, kPollReadNormal);
+    code.addImm32(X64Reg::R10, 8);
+    code.addImm32(X64Reg::R8, static_cast<std::int32_t>(kPollEntry));
+    code.subRegImm32(X64Reg::R11, 1);
+    code.jcc(Jcc::Ne, pollBuild);
+    code.leaMem(X64Reg::Rcx, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::Rdx, X64Reg::R12);
+    code.movFromMem(X64Reg::R8, X64Reg::Rbp, kTimeout);
+    code.callExternal("WSAPoll");
+    code.movReg32(X64Reg::Rax, X64Reg::Rax);
+    code.cmpImm32(X64Reg::Rax, 0);
+    code.jcc(Jcc::Gt, pollReady);
+    code.jcc(Jcc::Eq, zeroReturn);
+    code.jmp(fileStart);
+    code.bind(pollReady);
+    code.xorReg(X64Reg::R9, X64Reg::R9);
+    code.leaMem(X64Reg::R8, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::R10, X64Reg::R12);
+    code.bind(pollLoop);
+    // `revents` is the high half of the 32-bit pair at +8; a closed peer
+    // reports POLLHUP/POLLERR, which a read sees as end of input.
+    code.movFromMem32(X64Reg::R11, X64Reg::R8, 8);
+    code.shift32(X64Reg::R11, false, false, 16);
+    code.testReg(X64Reg::R11);
+    code.jcc(Jcc::Eq, pollNext);
+    code.addImm32(X64Reg::R9, 1);
+    code.bind(pollNext);
+    code.addImm32(X64Reg::R8, static_cast<std::int32_t>(kPollEntry));
+    code.subRegImm32(X64Reg::R10, 1);
+    code.jcc(Jcc::Ne, pollLoop);
+    code.movReg(X64Reg::Rax, X64Reg::R9);
+    code.jmp(done);
+    code.bind(fileStart);
+  }
 
   code.bind(loop);
   code.movFromMem(X64Reg::R10, X64Reg::Rbx, 0);

@@ -1859,13 +1859,14 @@ void registerBuiltins(Runtime& in) {
     if (items.size() > kMaxWaitDescriptors) {
       in.fail("wait() cannot wait on more than 64 descriptors");
     }
-    std::vector<int> fds;
+    std::vector<std::int64_t> fds;
     fds.reserve(items.size());
     for (const auto& item : items) {
       // A file handle wraps a descriptor; a socket binding already has the
       // raw descriptor and passes the int directly.
       if (item.isInt()) {
-        fds.push_back(static_cast<int>(item.asInt()));
+        // A socket handle is a 64-bit SOCKET on Windows; keep the full value.
+        fds.push_back(item.asInt());
       } else {
         fds.push_back(wantFileHandle(in, "$wait", item).address);
       }
@@ -1873,7 +1874,7 @@ void registerBuiltins(Runtime& in) {
     // The platform writes one entry per ready descriptor, so the buffer is
     // sized for the whole set even though the answer only reports whether any
     // of them became ready.
-    std::vector<int> ready(fds.size() + 1);
+    std::vector<std::int64_t> ready(fds.size() + 1);
     const int clamped = timeout < 0 ? -1 : static_cast<int>(std::min<int64_t>(timeout, INT_MAX));
     const int count = in.platform().waitReadable(fds.empty() ? nullptr : fds.data(), fds.size(),
                                                  clamped, ready.data());

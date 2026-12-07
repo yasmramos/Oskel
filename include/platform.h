@@ -109,8 +109,8 @@ class Platform {
   // caller turns that into a runtime error instead of pretending every
   // descriptor is ready. The base implementation is that "no descriptor set"
   // case; the dev engine's platform overrides it with a real poll.
-  virtual int waitReadable(const int* /*fds*/, std::size_t count, int /*timeoutMs*/,
-                           int* /*ready*/) {
+  virtual int waitReadable(const std::int64_t* /*fds*/, std::size_t count, int /*timeoutMs*/,
+                           std::int64_t* /*ready*/) {
     return count == 0 ? 0 : -1;
   }
 

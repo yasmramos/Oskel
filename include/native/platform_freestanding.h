@@ -34,7 +34,8 @@ class PlatformFreestanding final : public Platform {
   void close(int fd) override;
   bool seek(int fd, std::int64_t offset, SeekOrigin origin) override;
   std::int64_t tell(int fd) override;
-  int waitReadable(const int* fds, std::size_t count, int timeoutMs, int* ready) override;
+  int waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                     std::int64_t* ready) override;
 
   bool remove(const char* path) override;
   bool rename(const char* from, const char* to) override;

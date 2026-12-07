@@ -149,8 +149,8 @@ std::int64_t PlatformFreestanding::tell(int fd) {
 // bytes) and a timespec is {long sec, long nsec}. The kernel does not write
 // past `count` entries, so the caller's `ready` array only needs room for the
 // descriptors it asked about.
-int PlatformFreestanding::waitReadable(const int* fds, std::size_t count, int timeoutMs,
-                                       int* ready) {
+int PlatformFreestanding::waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                                       std::int64_t* ready) {
   struct PollFd {
     int fd;
     short events;
@@ -342,7 +342,8 @@ int PlatformFreestanding::open(const char*, OpenMode, unsigned) { unsupported();
 void PlatformFreestanding::close(int) { unsupported(); }
 bool PlatformFreestanding::seek(int, std::int64_t, SeekOrigin) { unsupported(); }
 std::int64_t PlatformFreestanding::tell(int) { unsupported(); }
-int PlatformFreestanding::waitReadable(const int*, std::size_t, int, int*) { unsupported(); }
+int PlatformFreestanding::waitReadable(const std::int64_t*, std::size_t, int,
+                                          std::int64_t*) { unsupported(); }
 bool PlatformFreestanding::remove(const char*) { unsupported(); }
 bool PlatformFreestanding::rename(const char*, const char*) { unsupported(); }
 bool PlatformFreestanding::makeDirectory(const char*) { unsupported(); }

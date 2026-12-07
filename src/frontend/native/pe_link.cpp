@@ -573,7 +573,7 @@ const char* dllForImport(const std::string& name) {
   // is `ws2_32.dll`.
   static const std::unordered_set<std::string> winsock = {
       "WSAStartup", "socket",   "bind",   "listen",      "accept",    "connect",
-      "send",       "recv",     "getsockname", "shutdown", "closesocket"};
+      "send",       "recv",     "getsockname", "shutdown", "closesocket", "WSAPoll"};
   if (kernel.count(name) != 0) return "kernel32.dll";
   if (winsock.count(name) != 0) return "ws2_32.dll";
   if (msvcrt.count(name) != 0) return "msvcrt.dll";

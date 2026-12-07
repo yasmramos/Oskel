@@ -13,6 +13,7 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
@@ -456,7 +457,8 @@ std::uint64_t PlatformPosix::physicalMemory() const {
 // waits on the set with `WaitForMultipleObjects`, which caps the set at
 // MAXIMUM_WAIT_OBJECTS. A regular file is always ready in both worlds, so the
 // interesting descriptors are the ones a pipe, a socket or a terminal backs.
-int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs, int* ready) {
+int PlatformPosix::waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                                std::int64_t* ready) {
   if (count == 0) {
     if (timeoutMs > 0) {
 #ifdef _WIN32
@@ -472,16 +474,43 @@ int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs
   }
 
 #ifdef _WIN32
+  // `std.internal.net` hands the wait hook a Winsock `SOCKET`, which is not a
+  // CRT descriptor: `_get_osfhandle` refuses it. Try `WSAPoll` first; a CRT
+  // descriptor set answers `WSAENOTSOCK` and falls through to the file path.
+  using WsaPollFn = int (*)(WSAPOLLFD*, ULONG, INT);
+  static WsaPollFn wsaPoll = [] {
+    HMODULE ws2 = ::LoadLibraryA("ws2_32.dll");
+    return ws2 != nullptr ? reinterpret_cast<WsaPollFn>(::GetProcAddress(ws2, "WSAPoll"))
+                          : nullptr;
+  }();
+  if (wsaPoll != nullptr) {
+    std::vector<WSAPOLLFD> set(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      set[i].fd = static_cast<SOCKET>(fds[i]);
+      set[i].events = POLLRDNORM;
+      set[i].revents = 0;
+    }
+    const int result = wsaPoll(set.data(), static_cast<ULONG>(count), timeoutMs);
+    if (result > 0) {
+      int readyCount = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        // A closed peer reports POLLHUP/POLLERR; the read observes end of
+        // input, so both count as readable, exactly like the POSIX branch.
+        if (set[i].revents != 0) ready[readyCount++] = fds[i];
+      }
+      return readyCount;
+    }
+    if (result == 0) return 0;
+  }
   // A disk handle is always readable and `WaitForMultipleObjects` refuses one,
   // so the regular files are answered here and only the waitable handles (a
-  // pipe, a console, an event) reach the wait. A socket would need `WSAPoll`;
-  // the socket bindings are hosted POSIX only today (BACKLOG §6 item 40).
+  // pipe, a console, an event) reach the wait.
   HANDLE handles[MAXIMUM_WAIT_OBJECTS];
-  int handleFds[MAXIMUM_WAIT_OBJECTS];
+  std::int64_t handleFds[MAXIMUM_WAIT_OBJECTS];
   std::size_t waiting = 0;
   int readyCount = 0;
   for (std::size_t i = 0; i < count; ++i) {
-    const intptr_t raw = ::_get_osfhandle(fds[i]);
+    const intptr_t raw = ::_get_osfhandle(static_cast<int>(fds[i]));
     if (raw == -1) return -1;
     HANDLE handle = reinterpret_cast<HANDLE>(raw);
     if (::GetFileType(handle) == FILE_TYPE_DISK) {
@@ -502,7 +531,7 @@ int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs
 #else
   std::vector<struct pollfd> set(count);
   for (std::size_t i = 0; i < count; ++i) {
-    set[i].fd = fds[i];
+    set[i].fd = static_cast<int>(fds[i]);
     set[i].events = POLLIN;
     set[i].revents = 0;
   }
