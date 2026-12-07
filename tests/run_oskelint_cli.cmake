@@ -116,7 +116,7 @@ if(NOT rules_exit EQUAL 0)
 endif()
 string(REPLACE "\n" ";" rules_list "${rules_stdout}")
 list(REMOVE_ITEM rules_list "")
-set(expected_rules builtin-shadow unused-declaration var-never-reassigned)
+set(expected_rules builtin-shadow unused-declaration var-never-reassigned truthy-condition)
 if(NOT rules_list STREQUAL expected_rules)
   message(FATAL_ERROR
     "oskelint --list-rules printed ${rules_list}, expected ${expected_rules}")
@@ -347,6 +347,78 @@ if(NOT bad_shape_exit EQUAL 64)
   message(FATAL_ERROR
     "oskelint exited ${bad_shape_exit} on a malformed [lint], expected 64\n"
     "--- stderr ---\n${bad_shape_stderr}")
+endif()
+# `truthy-condition` is opt-in: silent by default, `--enable` turns it on for
+# one run, `[lint] enabled` turns it on for the project, and `--disable`
+# overrides the manifest again. The previous case left a malformed manifest, so
+# start from an empty `[lint]` table.
+file(WRITE "${config_dir}/oskel.toml" "[lint]\n")
+file(WRITE "${config_dir}/src/truthy.oskl"
+  "fn check(xs: array): void {\n"
+  "  if (xs) {\n"
+  "    print(\"yes\");\n"
+  "  }\n"
+  "}\n"
+  "check([]);\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/truthy.oskl"
+  RESULT_VARIABLE truthy_default_exit
+  OUTPUT_VARIABLE truthy_default_stdout
+  ERROR_VARIABLE truthy_default_stderr)
+if(NOT truthy_default_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint exited ${truthy_default_exit} on the opt-in fixture, expected 0")
+endif()
+if(NOT truthy_default_stdout STREQUAL "")
+  message(FATAL_ERROR
+    "oskelint reported the opt-in truthy-condition rule without being asked\n"
+    "--- stdout ---\n${truthy_default_stdout}")
+endif()
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --enable truthy-condition "${config_dir}/src/truthy.oskl"
+  RESULT_VARIABLE truthy_enabled_exit
+  OUTPUT_VARIABLE truthy_enabled_stdout
+  ERROR_VARIABLE truthy_enabled_stderr)
+if(NOT truthy_enabled_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --enable truthy-condition exited ${truthy_enabled_exit}, expected 0")
+endif()
+if(NOT truthy_enabled_stdout MATCHES "\\[truthy-condition\\]")
+  message(FATAL_ERROR
+    "oskelint --enable truthy-condition did not report the condition\n"
+    "--- stdout ---\n${truthy_enabled_stdout}")
+endif()
+if(NOT truthy_enabled_stdout MATCHES "always truthy in Oskel")
+  message(FATAL_ERROR
+    "oskelint did not explain why the condition is always truthy\n"
+    "--- stdout ---\n${truthy_enabled_stdout}")
+endif()
+file(WRITE "${config_dir}/oskel.toml"
+  "[lint]\n"
+  "enabled = [\"truthy-condition\"]\n")
+execute_process(
+  COMMAND "${OSKELINT_EXE}" "${config_dir}/src/truthy.oskl"
+  RESULT_VARIABLE truthy_manifest_exit
+  OUTPUT_VARIABLE truthy_manifest_stdout
+  ERROR_VARIABLE truthy_manifest_stderr)
+if(NOT truthy_manifest_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint exited ${truthy_manifest_exit} with [lint] enabled, expected 0")
+endif()
+if(NOT truthy_manifest_stdout MATCHES "\\[truthy-condition\\]")
+  message(FATAL_ERROR
+    "oskelint ignored [lint] enabled = [\"truthy-condition\"]\n"
+    "--- stdout ---\n${truthy_manifest_stdout}")
+endif()
+execute_process(
+  COMMAND "${OSKELINT_EXE}" --disable truthy-condition "${config_dir}/src/truthy.oskl"
+  RESULT_VARIABLE truthy_disabled_exit
+  OUTPUT_VARIABLE truthy_disabled_stdout
+  ERROR_VARIABLE truthy_disabled_stderr)
+if(NOT truthy_disabled_exit EQUAL 0)
+  message(FATAL_ERROR "oskelint --disable truthy-condition exited ${truthy_disabled_exit}, expected 0")
+endif()
+if(NOT truthy_disabled_stdout STREQUAL "")
+  message(FATAL_ERROR
+    "oskelint --disable did not override [lint] enabled\n"
+    "--- stdout ---\n${truthy_disabled_stdout}")
 endif()
 file(REMOVE_RECURSE "${config_dir}")
 

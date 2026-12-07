@@ -340,6 +340,15 @@ if (0) {
 }
 ```
 
+`??` is not truthiness: it falls back only on `nil`, so `0 ?? 5` is `0` and
+`"" ?? "x"` is `""`. `0 == false` is `false`; `==` does not coerce.
+
+This is deliberate: `if (x)` is a nil check and never an emptiness or zero
+test. `if (items)` is always true, so write `if (len(items) > 0)` when you
+mean "not empty". The opt-in `truthy-condition` lint
+(`oskelint --enable truthy-condition`) reports a condition that tests a known
+non-bool; see [oskelint](oskelint.md#truthy-condition-opt-in).
+
 ### 3.2 Equality
 
 - `int`, `float` and `double` are compared numerically: `1 == 1.0` and `1.5f == 1.5` are `true`.

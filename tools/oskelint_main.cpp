@@ -42,14 +42,16 @@ const char* kUsage =
     "                    becomes `let`; a provably unused declaration is\n"
     "                    removed)\n"
     "  --disable <rule>  turn a rule off for this run\n"
-    "  --enable <rule>   turn a rule on, overriding the project config\n"
+    "  --enable <rule>   turn a rule on (including an opt-in rule), overriding\n"
+    "                    the project config\n"
     "  -h, --help        show this help\n"
     "  -v, --version     show the version\n"
     "\n"
-    "a project turns rules off in its oskel.toml:\n"
+    "a project turns rules off in its oskel.toml, and an opt-in rule on:\n"
     "\n"
     "  [lint]\n"
-    "  disabled = [\"var-never-reassigned\"]\n";
+    "  disabled = [\"var-never-reassigned\"]\n"
+    "  enabled = [\"truthy-condition\"]\n";
 
 bool readText(const std::string& path, std::string& out) {
   std::ifstream file(path, std::ios::binary);
@@ -215,24 +217,27 @@ bool loadLintConfig(const std::string& manifest, oskelint::Config& config, std::
     error = "[lint] must be a table";
     return false;
   }
-  const auto disabled = lint->second.table.find("disabled");
-  if (disabled == lint->second.table.end()) return true;
-  if (!disabled->second.isArray()) {
-    error = "[lint] disabled must be an array of rule names";
-    return false;
-  }
-  for (const toml::TomlValue& entry : disabled->second.array) {
-    if (!entry.isString()) {
-      error = "[lint] disabled must contain only rule names";
+  auto readRules = [&](const char* key, std::unordered_set<std::string>& target) -> bool {
+    const auto entry = lint->second.table.find(key);
+    if (entry == lint->second.table.end()) return true;
+    if (!entry->second.isArray()) {
+      error = std::string("[lint] ") + key + " must be an array of rule names";
       return false;
     }
-    if (!isRule(entry.text)) {
-      error = "unknown rule '" + entry.text + "' (known: " + knownRules() + ")";
-      return false;
+    for (const toml::TomlValue& value : entry->second.array) {
+      if (!value.isString()) {
+        error = std::string("[lint] ") + key + " must contain only rule names";
+        return false;
+      }
+      if (!isRule(value.text)) {
+        error = "unknown rule '" + value.text + "' (known: " + knownRules() + ")";
+        return false;
+      }
+      target.insert(value.text);
     }
-    config.disabled.insert(entry.text);
-  }
-  return true;
+    return true;
+  };
+  return readRules("disabled", config.disabled) && readRules("enabled", config.enabled);
 }
 
 }  // namespace
@@ -304,6 +309,7 @@ int main(int argc, char** argv) {
     const ModuleScanners scanners = makeModuleScanners(resolver);
     oskelint::Config config;
     config.disabled = disabled;
+    config.enabled = enabled;
     const std::string manifest = nearestManifest(path);
     if (!manifest.empty()) {
       std::string configError;

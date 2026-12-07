@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **`truthy-condition` lint and a "Coming from Python" guide.** Oskel's
+  truthiness (`0`, `""`, `[]` and `{}` are truthy; only `false` and `nil` are
+  falsy) is deliberate but surprising, and `if (items)` is not an emptiness
+  test. The README now opens with a "Coming from Python, Lua or JavaScript"
+  section that spells the decision out, `docs/language.md` §3.1 covers the
+  `??`/`==` interaction, and the new **opt-in** `truthy-condition` lint reports
+  an `if`/`while`/`for`/ternary/`!` condition whose value is a known non-bool
+  (`if (items)` → use `len(items) > 0`, `if (n)` → use `n != 0`,
+  `if (e)` → use `isError(e)`). It is silent unless named in
+  `[lint] enabled = ["truthy-condition"]` or on `--enable truthy-condition`, so
+  the idiomatic `if (x)` nil check stays quiet.
+
 - **`std.internal.net_async` on Windows.** The async wait hook parks in
   `WSAPoll` when the descriptor set is sockets and falls back to
   `WaitForMultipleObjects` for CRT files; the descriptor interface now carries

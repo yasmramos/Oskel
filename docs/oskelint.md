@@ -10,7 +10,7 @@ front end from reaching `runtime/builtins.h`). A tool can hold both facts.
 oskelint <file.oskl>...                          # report the diagnostics
 oskelint --fix <file.oskl>...                    # rewrite the safe fixes, report the rest
 oskelint --disable <rule> <file.oskl>...         # turn a rule off for this run
-oskelint --enable <rule> <file.oskl>...          # override the project config
+oskelint --enable <rule> <file.oskl>...          # turn a rule on, including an opt-in one
 oskelint --list-rules                            # print the rule names
 ```
 
@@ -26,7 +26,12 @@ The rules are independent and advisory. `--list-rules` prints:
 builtin-shadow
 unused-declaration
 var-never-reassigned
+truthy-condition
 ```
+
+Every rule but `truthy-condition` runs by default; that one is **opt-in**
+because Oskel's truthiness is a deliberate language decision. `--enable` turns
+it on for one run and `[lint] enabled` turns it on for a project.
 
 ## `builtin-shadow`
 
@@ -103,28 +108,60 @@ no initializer and is assigned later, and when it is never read at all —
 `unused-declaration` is the useful diagnostic then. Module globals are left
 alone, for the same reason as above.
 
+## `truthy-condition` (opt-in)
+
+Only `false` and `nil` are falsy in Oskel: `0`, `0.0`, `""`, `[]` and `{}` are
+truthy. `if (items)` is therefore always true, which surprises a reader coming
+from Python, Lua or JavaScript. This rule reports a condition (`if`, `while`,
+`do ... while`, a `for` condition, a ternary or `!`) whose value is a known
+non-bool:
+
+```oskel
+fn check(items: array): void {
+  if (items) {          // warning: always truthy; use `len(items) > 0`
+    print("non-empty");
+  }
+}
+```
+
+The rule is **opt-in** because Oskel's truthiness is deliberate and `if (x)` is
+the idiomatic nil check; it stays silent unless named in `[lint] enabled` or on
+`--enable truthy-condition`. It knows a parameter's annotation, a literal, an
+array/map/range/lambda, `.length`, `len()` and the result of a comparison or
+`!`; a call to an unknown function, an index and an `any` or nullable
+annotation are left alone, so the rule never guesses.
+
+```sh
+oskelint --enable truthy-condition src/*.oskl
+```
+
 ## Configuration
 
-A project turns rules off in the `[lint]` table of its `oskel.toml`:
+A project turns rules off in the `[lint]` table of its `oskel.toml`, and an
+opt-in rule on:
 
 ```toml
 [lint]
 disabled = ["var-never-reassigned"]
+enabled = ["truthy-condition"]
 ```
 
 The linter uses the **nearest** `oskel.toml` at or above each file's directory,
 so a nested package can differ from its parent. A file outside a project has no
-manifest and every rule stays on. The table is read with the same TOML subset
-`oskelp` uses; a malformed manifest, an unknown rule name or a `disabled` that
-is not an array of strings is a configuration error (exit 64), never a silent
-run with the default rules.
+manifest: every default rule stays on and `truthy-condition` stays off. The
+table is read with the same TOML subset
+`oskelp` uses; a malformed manifest, an unknown rule name or a `disabled` or
+`enabled` that is not an array of strings is a configuration error (exit 64),
+never a silent run with the default rules.
 
 `--disable <rule>` adds to the disabled set for one run, and `--enable <rule>`
-removes a rule the manifest disabled:
+turns a rule on for one run, including an opt-in rule, overriding a manifest
+that disabled it:
 
 ```sh
 oskelint --disable var-never-reassigned src/*.oskl
 oskelint --enable var-never-reassigned src/*.oskl
+oskelint --enable truthy-condition src/*.oskl*.oskl
 ```
 
 ## `--fix`
