@@ -810,7 +810,8 @@ Value VM::runFrames(std::size_t stopDepth) {
       case OpCode::SETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
         const auto mode = static_cast<GlobalWrite>(instruction.c);
-        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        std::unique_lock<std::recursive_mutex> lock(shared_->mutex, std::defer_lock);
+        if (runtimeThreadCount() > 0) lock.lock();
         if (mode == GlobalWrite::Assign &&
             shared_->immutableGlobals.find(name) != shared_->immutableGlobals.end()) {
           fail("cannot assign to immutable variable '" + name + "'", line, col);
@@ -826,7 +827,8 @@ Value VM::runFrames(std::size_t stopDepth) {
 
       case OpCode::GETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
-        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        std::unique_lock<std::recursive_mutex> lock(shared_->mutex, std::defer_lock);
+        if (runtimeThreadCount() > 0) lock.lock();
         auto it = shared_->globals.find(name);
         if (it == shared_->globals.end()) {
           std::string hint = namespaceHint(name);

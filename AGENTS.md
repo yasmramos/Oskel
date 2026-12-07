@@ -1088,6 +1088,11 @@ corpus are clean.
   the pool (a captured cell belongs to its closure and must never be pooled).
   The pool is bounded by `kMaxPooledCells` and clears each cell's value on the
   way in.
+- The globals table is locked only while `runtimeThreadCount() > 0`. That is sound because `runtimeThreadStarted()`
+  runs before the worker's `std::thread` exists and `runtimeThreadFinished()`
+  runs after the worker has stopped touching the runtime, so a zero count means
+  the main thread is the only reachable writer. Do not extend the pattern to a
+  table a worker can reach without the counter being up.
 - The interpreter's dispatch loop caches the current frame: its chunk, its
   instruction count and the register/local windows are re-derived only when
   `frames_.size()` **or** a shared-stack `data()` pointer changes -- a nested
