@@ -5990,7 +5990,9 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   collapsible inline submenus, a clipped `Scroll` with
   vertical and opt-in horizontal scrolling, disabled states for the interactive
   widgets and an `Image` widget, all
-  plain Oskel over the portable primitive surface. Skia renders it through
+  plain Oskel over the portable primitive surface. `std.ui.layout` adds
+  `FlexLayout` (rows and columns with typed `Direction`/`Justify`/`Align`/
+  `AlignContent`, wrapping and per-child grow/shrink/basis). Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
@@ -6164,7 +6166,8 @@ modules add the direct form of §18.6.
 `std.ui` (widgets) is split the same way: each widget is a class module under
 `std.ui.widgets` (`std.ui.widgets.Component`, `std.ui.widgets.Button`, ...),
 the contracts live in `std.ui.widgets.contracts` and the shared primitives and
-tree traversal in `std.ui.widgets.internal`; `std.ui` is the facade.
+tree traversal in `std.ui.widgets.internal`; `std.ui.layout` holds the layout
+containers and their enums, and `std.ui` is the facade.
 `std.ui.window` is the SDL3 window and event loop (`docs/ui.md`).
 
 Modules under `std.internal/` are implementation details of a public module

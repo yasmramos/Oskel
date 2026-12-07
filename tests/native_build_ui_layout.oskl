@@ -1,0 +1,303 @@
+// `std.ui.layout.FlexLayout`: the VM and `oskel build` must agree on the
+// measured sizes, the placed frames and the interaction surface.
+import std.ui as ui;
+import std.ui.layout as layout;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn text(value: string): any {
+  return ui.Text(value, 10);
+}
+
+fn fixedMeasure(content: string, size: int): int {
+  return int(len(content) * size * 0.6);
+}
+
+// Row: measured children keep their width, stretch to the cross axis and sit
+// after the gap and the padding.
+let a = text("A");
+let b = text("B");
+let row = layout.FlexLayout(layout.Direction.ROW, [a, b])
+  .withGap(10)
+  .withPadding(5);
+let rowRoot = ui.Window("row", 300, 100, row);
+ui.layout(rowRoot, 300, 100);
+assertEq(a.x, 5);
+assertEq(a.y, 5);
+assertEq(a.w, 6);
+assertEq(a.h, 90);
+assertEq(b.x, 21);
+assertEq(b.y, 5);
+assertEq(b.w, 6);
+assertEq(b.h, 90);
+let rowSize = row.measure(300, fixedMeasure);
+assertEq(rowSize[0], 32);
+assertEq(rowSize[1], 24);
+
+// Grow shares the leftover main-axis space in proportion to the weights.
+let ga = text("A");
+let gb = text("B");
+let grow = layout.FlexLayout(layout.Direction.ROW, [
+  ga.withFlex(1, 1, -1),
+  gb.withFlex(2, 1, -1),
+]).withGap(10);
+let growRoot = ui.Window("grow", 300, 40, grow);
+ui.layout(growRoot, 300, 40);
+assertEq(ga.w, 98);
+assertEq(gb.w, 192);
+assertEq(ga.w + gb.w + 10, 300);
+
+// Column: children stack vertically and stretch to the width by default.
+let ca = text("A");
+let cb = text("B");
+let column = layout.FlexLayout(layout.Direction.COLUMN, [ca, cb])
+  .withGap(4)
+  .withPadding(2);
+let columnRoot = ui.Window("column", 100, 200, column);
+ui.layout(columnRoot, 100, 200);
+assertEq(ca.x, 2);
+assertEq(ca.y, 2);
+assertEq(ca.w, 96);
+assertEq(ca.h, 14);
+assertEq(cb.x, 2);
+assertEq(cb.y, 20);
+assertEq(cb.w, 96);
+assertEq(cb.h, 14);
+
+// Column justify distributes the free vertical space.
+let jca = text("A");
+let jcb = text("B");
+let columnJustify = layout.FlexLayout(layout.Direction.COLUMN, [jca, jcb])
+  .withJustify(layout.Justify.CENTER);
+let columnJustifyRoot = ui.Window("column-justify", 100, 100, columnJustify);
+ui.layout(columnJustifyRoot, 100, 100);
+assertEq(jca.y, 36);
+assertEq(jcb.y, 50);
+
+// Column wrap uses the fixed height as the main axis.
+let wca = text("A");
+let wcb = text("B");
+let wcc = text("C");
+let columnWrap = layout.FlexLayout(layout.Direction.COLUMN, [
+  wca.withFlex(0, 1, 40),
+  wcb.withFlex(0, 1, 40),
+  wcc.withFlex(0, 1, 40),
+]).withGap(5).withWrap(true);
+let columnWrapRoot = ui.Window("column-wrap", 100, 100, columnWrap);
+ui.layout(columnWrapRoot, 100, 100);
+assertEq(wca.y, 0);
+assertEq(wcb.y, 45);
+assertEq(wcc.y, 0);
+assertEq(wca.x, 0);
+assertEq(wcb.x, 0);
+assertEq(wcc.x, 11);
+assertEq(wca.w, 6);
+assertEq(wcb.w, 6);
+assertEq(wcc.w, 6);
+
+// `withDirection` changes the axis without rebuilding the tree.
+let directionA = text("A");
+let directionB = text("B");
+let direction = layout.FlexLayout(layout.Direction.ROW, [directionA, directionB])
+  .withDirection(layout.Direction.COLUMN);
+let directionRoot = ui.Window("direction", 100, 100, direction);
+ui.layout(directionRoot, 100, 100);
+assertEq(directionA.x, 0);
+assertEq(directionA.y, 0);
+assertEq(directionB.x, 0);
+assertEq(directionB.y, 14);
+assertEq(directionA.w, 100);
+
+// Fixed basis replaces the measured main size; shrink removes an overflow.
+let sa = text("A");
+let sb = text("B");
+let shrink = layout.FlexLayout(layout.Direction.ROW, [
+  sa.withFlex(0, 1, 20),
+  sb.withFlex(0, 1, 20),
+]);
+let shrinkRoot = ui.Window("shrink", 20, 20, shrink);
+ui.layout(shrinkRoot, 20, 20);
+assertEq(sa.w, 10);
+assertEq(sb.w, 10);
+assertEq(sa.x, 0);
+assertEq(sb.x, 10);
+
+// Justify modes on a 100 px row with three 6 px children and no gap.
+let ja = text("A");
+let jb = text("B");
+let jc = text("C");
+let justify = layout.FlexLayout(layout.Direction.ROW, [ja, jb, jc])
+  .withJustify(layout.Justify.CENTER);
+let justifyRoot = ui.Window("justify", 100, 20, justify);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 41);
+assertEq(jb.x, 47);
+assertEq(jc.x, 53);
+_ = justify.withJustify(layout.Justify.END);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 82);
+assertEq(jb.x, 88);
+assertEq(jc.x, 94);
+_ = justify.withJustify(layout.Justify.SPACE_BETWEEN);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 0);
+assertEq(jb.x, 47);
+assertEq(jc.x, 94);
+_ = justify.withJustify(layout.Justify.SPACE_AROUND);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 13);
+assertEq(jb.x, 46);
+assertEq(jc.x, 79);
+_ = justify.withJustify(layout.Justify.SPACE_EVENLY);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 20);
+assertEq(jb.x, 46);
+assertEq(jc.x, 72);
+_ = justify.withJustify(layout.Justify.START);
+ui.layout(justifyRoot, 100, 20);
+assertEq(ja.x, 0);
+assertEq(jb.x, 6);
+assertEq(jc.x, 12);
+
+// Align modes on a 100 px tall row with 14 px text.
+let aa = text("A");
+let ab = text("B");
+let align = layout.FlexLayout(layout.Direction.ROW, [aa, ab])
+  .withAlign(layout.Align.CENTER);
+let alignRoot = ui.Window("align", 100, 100, align);
+ui.layout(alignRoot, 100, 100);
+assertEq(aa.y, 43);
+assertEq(aa.h, 14);
+assertEq(ab.y, 43);
+_ = align.withAlign(layout.Align.END);
+ui.layout(alignRoot, 100, 100);
+assertEq(aa.y, 86);
+_ = align.withAlign(layout.Align.START);
+ui.layout(alignRoot, 100, 100);
+assertEq(aa.y, 0);
+assertEq(aa.h, 14);
+_ = align.withAlign(layout.Align.STRETCH);
+ui.layout(alignRoot, 100, 100);
+assertEq(aa.y, 0);
+assertEq(aa.h, 100);
+
+// Wrap: 40 px bases in a 100 px row split into two lines with a 5 px gap.
+let wa = text("A");
+let wb = text("B");
+let wc = text("C");
+let wrap = layout.FlexLayout(layout.Direction.ROW, [
+  wa.withFlex(0, 1, 40),
+  wb.withFlex(0, 1, 40),
+  wc.withFlex(0, 1, 40),
+]).withGap(5).withWrap(true);
+let wrapRoot = ui.Window("wrap", 100, 100, wrap);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.x, 0);
+assertEq(wb.x, 45);
+assertEq(wc.x, 0);
+assertEq(wa.y, 0);
+assertEq(wb.y, 0);
+assertEq(wc.y, 19);
+assertEq(wa.w, 40);
+assertEq(wb.w, 40);
+assertEq(wc.w, 40);
+
+// alignContent center pushes both 14 px lines down by 33 px.
+_ = wrap.withAlignContent(layout.AlignContent.CENTER);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 33);
+assertEq(wc.y, 52);
+
+// alignContent stretch grows the lines to fill the cross axis and stretches
+// their items.
+_ = wrap.withAlignContent(layout.AlignContent.STRETCH);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 0);
+assertEq(wa.h, 47);
+assertEq(wc.y, 52);
+assertEq(wc.h, 48);
+
+// alignContent space-between puts the second line at the bottom.
+_ = wrap.withAlignContent(layout.AlignContent.SPACE_BETWEEN);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 0);
+assertEq(wc.y, 86);
+
+_ = wrap.withAlignContent(layout.AlignContent.END);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 67);
+assertEq(wc.y, 86);
+
+_ = wrap.withAlignContent(layout.AlignContent.SPACE_AROUND);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 16);
+assertEq(wc.y, 68);
+
+_ = wrap.withAlignContent(layout.AlignContent.SPACE_EVENLY);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 22);
+assertEq(wc.y, 63);
+
+// Turning wrapping off puts the three bases on one line and shrinks them.
+_ = wrap.withWrap(false);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 0);
+assertEq(wc.y, 0);
+assertEq(wa.w, 30);
+assertEq(wb.w, 30);
+assertEq(wc.w, 30);
+assertEq(wa.h, 100);
+_ = wrap.withWrap(true);
+ui.layout(wrapRoot, 100, 100);
+
+let wrapSize = wrap.measure(100, fixedMeasure);
+assertEq(wrapSize[0], 85);
+assertEq(wrapSize[1], 33);
+
+// A FlexLayout measures like any other child when it sits in a Column.
+let nestedA = text("A");
+let nestedB = text("B");
+let nested = layout.FlexLayout(layout.Direction.ROW, [nestedA, nestedB])
+  .withGap(4);
+let nestedRoot = ui.Window("nested", 100, 100, ui.Column(0, [nested]));
+ui.layout(nestedRoot, 100, 100);
+assertEq(nested.w, 100);
+assertEq(nested.h, 14);
+assertEq(nestedA.x, 0);
+assertEq(nestedB.x, 10);
+
+// A disabled FlexLayout disables its children; re-enabling restores them.
+let disabledChild = ui.Button("Inner", () => nil);
+let disabledFlex = layout.FlexLayout(layout.Direction.ROW, [disabledChild])
+  .withDisabled(true);
+assert(disabledChild.disabled);
+_ = disabledFlex.withDisabled(false);
+assert(!disabledChild.disabled);
+
+// Focus, hit testing and scrolling walk a FlexLayout like a Column.
+let focusButton = ui.Button("Focus", () => nil);
+let focusFlex = layout.FlexLayout(layout.Direction.ROW, [focusButton]);
+let focusRoot = ui.Window("focus", 100, 40, focusFlex);
+ui.layout(focusRoot, 100, 40);
+assert(ui.focusNext(focusRoot) == focusButton);
+assert(ui.hitTest(focusRoot, focusButton.x + 2, focusButton.y + 2) == focusButton);
+
+let scrollButton = ui.Button("Scroll", () => nil);
+let scrollFlex = layout.FlexLayout(layout.Direction.COLUMN, [scrollButton])
+  .withPadding(4);
+let scroll = ui.Scroll(20, scrollFlex);
+let scrollRoot = ui.Window("scroll", 100, 20, scroll);
+ui.layout(scrollRoot, 100, 20);
+assert(ui.scrollAt(scrollRoot, scroll.x + 2, scroll.y + 2) == scroll);
+
+print("ui layout ok");
