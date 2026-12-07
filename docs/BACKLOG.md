@@ -513,7 +513,7 @@ a section is a closed item.
     agree byte for byte. The HTTP *message* half landed as `std.http`
     (request/response classes, the wire form and a parser), which is pure Oskel
     and runs on all three engines. The first socket slice is now
-    `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
+    `std.internal.net`: a hosted IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
     `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The

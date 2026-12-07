@@ -4751,7 +4751,7 @@ See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
 does no DNS lookup. The socket binding is the internal `std.internal.net`
-module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+module, a hosted TCP layer over `extern "C"` (POSIX and Winsock; BACKLOG §6 item 40); the
 text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
