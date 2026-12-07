@@ -1020,8 +1020,13 @@ corpus are clean.
 
 ## Benchmarks
 
-- `benchmarks/` holds the suite: `startup`, `fib`, `arrays` and `strings`,
-  each written once per language, all printing the same checksum.
+- `benchmarks/` holds the suite: `startup`, `fib`, `arith`, `arrays`,
+  `strings` and `classes`, each written once per language, all printing the
+  same checksum. `classes` is the row that measures the class representation
+  (construction, method dispatch, field access) and `cpp` is its zero-overhead
+  reference column; `arith` measures a top-level integer loop, which the AOT
+  register allocator wins by 350x because the tiered JIT compiles a *called*
+  proto and the root chunk runs once.
   `python3 benchmarks/run.py` runs what is installed and prints a Markdown
   table; `--output docs/benchmarks.md` regenerates the checked-in one. It is
   not in CI: it needs `cc`, `node`, `lua` and `luajit`, and a timing test on a
