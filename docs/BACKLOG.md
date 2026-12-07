@@ -170,24 +170,37 @@ a section is a closed item.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-13. **[P2]** `emitArith`'s float path depends on `emitToDouble` not clobbering
-    `Rdi`/`Rdx`; a change there breaks it. Document the invariant and assert.
+13. **[P2] [done]** `emitArith`'s float path depends on `emitToDouble` not
+    clobbering `Rdi`/`Rdx`. The invariant is stated at the call site, together
+    with what the helper may touch (its own tag/payload pair and its xmm
+    target), which is what a change to it has to keep. There is nothing to
+    assert at run time: the dependency is between emitted instructions, not
+    between the emitter's own registers.
 
-14. **[P2]** `emitCompare`'s `orderMixed` uses `cg.ucomisd(1, 0)` with magic
-    numbers; use named constants.
+14. **[P2] [done]** `emitCompare`'s `orderMixed` used `cg.ucomisd(1, 0)`; it
+    now spells `cg.ucomisd(Xmm1, Xmm0)`. The arguments are the same integers, so
+    the emitted encoding is unchanged.
 
 15. **[P2]** `emitStrBuiltin` for `Float`/`Double` allocates ~1KB of stack per
     interpolation; in a loop that is 1KB per iteration.
 
-16. **[P2]** `emitStrBuiltin` for a range does not handle `start > end`; a
-    descending range is not tested.
+16. **[P2] [done]** A range renders as its bounds -- `5..1`, `1..=5` -- in
+    interpolation, `str` and `repr`, so a descending range has nothing to
+    enumerate and both engines agree on every form.
+    `tests/native_build_range_methods.oskl` now pins those three renderings
+    ascending, descending, half-open and closed; the descending `toArray`,
+    `contains` and `for` cases were already covered there and in
+    `tests/05_collections.oskl`.
 
-17. **[P3]** `emitRootPrologue` reserves `frameBytes + 8` for `rsp` alignment,
-    and `emitFunctionPrologue` reserves `fileLocals + 1` for `self`; document
-    the extra slot at the site.
+17. **[P3] [done]** Both slots are documented where they are reserved: the
+    `+ 8` alignment word above `frameBytes`, and the `self` slot (plus the mark
+    slot) in `emitFunctionPrologue`.
 
-18. **[P3]** `emitArith` handles `INT64_MIN / -1` on the int path but not on the
-    float path; consistent semantics, inconsistent code.
+18. **[P3] [done]** Not a divergence. The int path special-cases the value
+    because `idiv` faults on it, and it reproduces the hosted engine's answer
+    (`a` for `/`, 0 for `%`), which the comment at `intDivCommon` records. A
+    float division cannot fault on that operand, so the float path needs no
+    guard.
 
 26. **[P1]** WebAssembly backend gaps (PHASE 9). The backend behind
     `Target::wasm32()` (`src/frontend/native/wasm.cpp`) covers the scalar core,
