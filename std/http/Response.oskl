@@ -10,8 +10,9 @@
 //   r.text()
 //
 // `text()` is the wire form: the status line, the header block with
-// `Content-Length` added when the message has no explicit one, and the body. A
-// field the caller set is never rewritten.
+// `Content-Length` added from the body's byte length when the message has no
+// explicit one, and the body. A field the caller set is never rewritten.
+import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.status as _status;
 
@@ -96,7 +97,7 @@ class Response {
     out = out + _headers.text(self.headers);
     if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
         !_headers.has(self.headers, "Transfer-Encoding")) {
-      out = out + "Content-Length: " + str(len(self.body)) + "\r\n";
+      out = out + "Content-Length: " + str(_bytes.byteLength(self.body)) + "\r\n";
     }
     return out + "\r\n" + self.body;
   }

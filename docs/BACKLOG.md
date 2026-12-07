@@ -548,8 +548,15 @@ a section is a closed item.
     `std.internal.net_async` runs on all three hosted platforms. DNS landed:
     `std.internal.net.resolveIPv4`/`connectHost` call `getaddrinfo` and read the
     `addrinfo`/`sockaddr_in` bytes through a buffer, so `std.http.client`
-    accepts a name. Still open: chunked decoding and TLS (a crypto library the
-    project does not vendor).
+    accepts a name. Chunked decoding landed in `std.http.message`: a
+    `Transfer-Encoding` whose final coding is `chunked` is decoded while the
+    message is parsed (hexadecimal byte-counted chunks, `;extension` ignored,
+    trailers folded into the fields, `Trailer`/`Content-Length` dropped), and
+    the socket helpers count UTF-8 bytes, so a multibyte body round-trips. Still
+    open: TLS (a crypto library the project does not vendor), and the async
+    `std.internal.net_async.recvExact` still compares `len` (code points) with a
+    byte count and decodes each read, so a multibyte stream split across reads
+    is a follow-up there (the sync client does not have that gap).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.

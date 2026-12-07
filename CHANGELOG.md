@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **Chunked HTTP bodies are decoded, and socket text is UTF-8.** `std.http`
+  decodes a `Transfer-Encoding` whose final coding is `chunked` while it parses
+  a message: the hexadecimal byte-counted chunks, the `;extension`, the trailers
+  (folded into the ordinary fields) and the removal of `Trailer` and any
+  `Content-Length`; a `gzip, chunked` body is de-chunked and still
+  gzip-encoded, and a malformed size, a truncated chunk, a missing CRLF or an
+  invalid trailer is an error the `try` forms return. `Request.text()` and
+  `Response.text()` now frame a body from its **byte** length
+  (`std.bytes.byteLength`) instead of its code-point count. `std.internal.net`
+  works in bytes too: `sendAll` walks a `std.mem.Buffer` and the receive
+  helpers decode the bytes as UTF-8, so a multibyte payload round-trips through
+  `std.http.client` (the old `chr`-per-byte build turned `C3 A9` into `"Ã©"`).
+
 - **`truthy-condition` lint and a "Coming from Python" guide.** Oskel's
   truthiness (`0`, `""`, `[]` and `{}` are truthy; only `false` and `nil` are
   falsy) is deliberate but surprising, and `if (items)` is not an emptiness

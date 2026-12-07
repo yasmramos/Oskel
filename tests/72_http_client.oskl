@@ -7,6 +7,7 @@
 // output is only the final line, because descriptors and ephemeral ports differ
 // per run and per engine.
 
+import std.bytes as bytes;
 import std.internal.net as net;
 import std.http.client as client;
 import std.http.Request as Request;
@@ -75,6 +76,55 @@ fn checkSplitReply(): void {
   assertEq(net.closeSocket(server.fd), 0);
 }
 
+// A chunked reply is decoded by the message parser: the client sees the
+// payload, not the chunk framing, the trailers become ordinary fields and the
+// wire form it builds back carries `Content-Length` instead.
+fn checkChunked(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let request = Request("GET", "/chunked");
+  let wire = request.text();
+  let opened = client.open("127.0.0.1", server.port);
+  assertEq(opened.fd >= 0, true);
+  assertEq(client.sendRequest(opened.fd, request), len(wire));
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+  assertEq(net.recvExact(peer, len(wire)), wire);
+
+  let reply = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\n" +
+    "5\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: yes\r\n\r\n";
+  assertEq(net.sendAll(peer, reply), len(reply));
+  assertEq(net.closeSocket(peer), 0);
+
+  let result = client.readResponse(opened.fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.status, 200);
+  assertEq(result.value.body, "hello world");
+  assertEq(result.value.getHeader("Transfer-Encoding"), nil);
+  assertEq(result.value.getHeader("Content-Length"), nil);
+  assertEq(result.value.getHeader("X-Trailer"), "yes");
+  assertEq(result.value.text().contains("Content-Length: 11"), true);
+  assertEq(result.value.text().contains("Transfer-Encoding"), false);
+  assertEq(client.close(opened.fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+
+  // The chunk sizes count bytes, not code points: "hé" is three bytes across
+  // two chunks, and the decoded message re-frames it as `Content-Length: 3`.
+  let server2 = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened2 = client.open("127.0.0.1", server2.port);
+  assertEq(opened2.fd >= 0, true);
+  let peer2 = net.accept(server2.fd, nil, nil);
+  assertEq(peer2 >= 0, true);
+  let reply2 = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n2\r\né\r\n0\r\n\r\n";
+  assertEq(net.sendAll(peer2, reply2), bytes.byteLength(reply2));
+  assertEq(net.closeSocket(peer2), 0);
+  let result2 = client.readResponse(opened2.fd, 65536);
+  assertEq(result2.ok, true);
+  assertEq(result2.value.body, "hé");
+  assertEq(result2.value.text().contains("Content-Length: 3"), true);
+  assertEq(client.close(opened2.fd), 0);
+  assertEq(net.closeSocket(server2.fd), 0);
+}
+
 // "The server is not up" is a value, not a panic, and the descriptor it would
 // have used is not leaked. The port is free because its listener was closed.
 fn checkOpenFailure(): void {
@@ -107,6 +157,7 @@ fn checkResolveFailure(): void {
 fn main(): void {
   checkExchange();
   checkSplitReply();
+  checkChunked();
   checkOpenFailure();
   checkResolve();
   checkResolveFailure();

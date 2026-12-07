@@ -2618,13 +2618,22 @@ and a feature that works only in AOT is a bug. Concretely:
   the parser need it: the builder panics with the message the parser returns as
   `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
   never leak a panic out of a `try` call. `text()` frames the body it carries --
-  it adds `Content-Length` when the block declares neither it nor
+  it adds `Content-Length` from the body's **byte** length (`std.bytes.byteLength`,
+  never `len`, which counts code points) when the block declares neither it nor
   `Transfer-Encoding` -- so a message that arrived without framing gains one
-  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  when it is written back; `parseRequest` itself never adds a field of its own
+  (the trailers a chunked peer sent are fields of the message and are kept).
+  A `Transfer-Encoding` whose final coding is `chunked` is decoded inside
+  `tryParseRequest`/`tryParseResponse`: the chunk sizes are hexadecimal **byte**
+  counts walked over `std.bytes.fromString`, an `;extension` is ignored, the
+  trailers become ordinary fields, `Trailer` and any `Content-Length` are
+  dropped, and the `Transfer-Encoding` keeps the codings in front of `chunked`
+  (`gzip, chunked` leaves `gzip`). A malformed size, a truncated chunk, a
+  missing CRLF or an invalid trailer is an error the `try` forms return. An IPv6
   authority is bracketed even without a port (`Host: [::1]`), which is why
   `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
   brackets only the form carrying a port). Like `std.net` it opens no socket,
-  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  and the TLS half stays BACKLOG §6 item 40; the fixture
   (`tests/native_build_http.oskl`) is registered through the same `std_module`
   foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
 - `std.internal.net` is the socket binding: `extern "C"` over the host surface
@@ -2633,7 +2642,13 @@ and a feature that works only in AOT is a bug. Concretely:
   `socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
   `shutdown`/`close`); a Windows destination loads `net.windows.oskl`, the
   Winsock variant (`WSAStartup` at module load, a 64-bit `SOCKET`, `int`
-  lengths and `closesocket`). The resolver chooses it by target, not by a
+  lengths and `closesocket`). The helpers work in **bytes**: `sendAll` walks a
+  `std.mem.Buffer` and counts UTF-8 bytes, and `recvExact`/`recvSome`/
+  `recvUntilClose` collect the byte values and decode them with
+  `std.bytes.toString`, so a multibyte payload round-trips; a stream that is
+  not valid UTF-8 is a runtime error naming the helper. The old `chr`-per-byte
+  build re-encoded `C3 A9` as `"Ã©"` and made every non-ASCII body wrong. The
+  resolver chooses it by target, not by a
   symbol name, so the compiler still says *by module* what the destination
   needs: `std.internal.net` is recorded as a host requirement in `cli.cpp`
   (and as `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or
@@ -2668,8 +2683,10 @@ and a feature that works only in AOT is a bug. Concretely:
   who)` in the binding take the caller's name: its diagnostics say
   `std.http.client.receive: the reply exceeds N bytes`, not the binding's. A
   failed `recv` is a panic there rather than a short read, because a caller that
-  framed the message by EOF cannot tell a truncated body from a complete one.
-  The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
+  framed the message by EOF cannot tell a truncated body from a complete one. A
+  chunked reply is decoded by `tryParseResponse`, so the `Response` body is the
+  payload and the trailers are ordinary fields; `receive` returns UTF-8 text,
+  not raw bytes. The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
   exist because `request`/`get` block until the peer answers: one thread cannot
   play both ends, so `tests/72_http_client.oskl` interleaves the server side
   (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts

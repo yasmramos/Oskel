@@ -94,6 +94,34 @@ print("noreason =", bare.status, repr(bare.reason));
 let reason = parseResponse("HTTP/1.1 404 Not Found Today\r\n\r\n");
 print("reason =", repr(reason.reason));
 
+let chunkedReply = parseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: yes\r\n\r\n");
+print("chunkedBody =", repr(chunkedReply.body));
+print("chunkedFields =", repr(chunkedReply.getHeader("Transfer-Encoding")), repr(chunkedReply.getHeader("Content-Length")), repr(chunkedReply.getHeader("X-Trailer")), repr(chunkedReply.getHeader("Trailer")));
+print("chunkedText =", repr(chunkedReply.text()));
+
+let chunkedExt = parseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;name=value\r\nhello\r\n0\r\n\r\n");
+print("chunkedExt =", repr(chunkedExt.body));
+
+let chunkedMulti = parseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n");
+print("chunkedMulti =", repr(chunkedMulti.body), repr(chunkedMulti.getHeader("Transfer-Encoding")), repr(chunkedMulti.text()));
+
+let chunkedUtf8 = parseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n2\r\né\r\n0\r\n\r\n");
+print("chunkedUtf8 =", repr(chunkedUtf8.body), repr(chunkedUtf8.text()));
+
+let chunkedRequest = parseRequest("POST /up HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n");
+print("chunkedRequest =", repr(chunkedRequest.body), repr(chunkedRequest.getHeader("Transfer-Encoding")), repr(chunkedRequest.text()));
+
+let utf8Response = Response(200, "hé");
+print("utf8Response =", repr(utf8Response.text()));
+let utf8Request = Request("POST", "https://h/p");
+utf8Request.body = "hé";
+print("utf8Request =", repr(utf8Request.text()));
+
+print("chunkBad1 =", tryParseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n").error);
+print("chunkBad2 =", tryParseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhi").error);
+print("chunkBad3 =", tryParseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX").error);
+print("chunkBad4 =", tryParseResponse("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBadTrailer\r\n\r\n").error);
+
 print("bad1 =", tryParseRequest("GET / HTTP/1.1\r\nHost: a").error);
 print("bad2 =", tryParseRequest("GET  / HTTP/1.1\r\n\r\n").error);
 print("bad3 =", tryParseRequest("GET / HTTP/9.9\r\n\r\n").error);

@@ -5033,10 +5033,20 @@ table; `setStatus(code)` refreshes both. It carries the same header members,
 `parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
 `tryParseResponse` return `{ok, value, error}` so a server can answer 400
 instead of aborting. A message is split at the first blank line -- CRLF and a
-bare LF both end a line -- and the body is never rewritten. A parsed request
+bare LF both end a line -- and the body is kept byte for byte. A parsed request
 takes `host`/`port` from the `Host` field when the target has no authority, and
 a `Host` field whose shape is not an authority (a space, or more than one colon
 without being IPv6) is an error.
+
+A `Transfer-Encoding` whose final coding is `chunked` is decoded while the
+message is parsed: the chunk sizes (hexadecimal byte counts, with an
+`;extension` ignored), the chunk data and the trailers are consumed, the trailer
+fields become ordinary fields, `Trailer` and any `Content-Length` are dropped,
+and the `Transfer-Encoding` keeps only the codings in front of `chunked` (a
+`gzip, chunked` body is de-chunked and still gzip-encoded). A malformed chunk
+size, a truncated chunk, a missing CRLF or an invalid trailer is an error the
+`try` forms return. The decoded body is counted in **bytes** by `text()`, so a
+multibyte payload re-frames with the right `Content-Length`.
 
 | Function | Description |
 | --- | --- |
@@ -5064,8 +5074,9 @@ print(res.isClientError(), res.reason);                  // true Not Found
 
 A message that arrived without `Content-Length` gains one when it is written
 back with a body, because `text()` frames the body it carries; `parseRequest`
-alone never adds a field. Chunked decoding, multipart and cookies are not part
-of this module (BACKLOG §6 item 40).
+alone never adds a field of its own (the trailers a chunked peer sent are fields
+of the message and are kept). Multipart and cookies are not part of this module
+(BACKLOG §6 item 40).
 
 ### 12.31 HTTP client
 
@@ -5093,7 +5104,7 @@ binary) instead of failing on an unresolved libc symbol.
 | --- | --- |
 | `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
 | `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
-| `receive(fd, limit)` | Read the raw reply until the peer closes, at most `limit` bytes. More than `limit` is a panic, never a truncated body. |
+| `receive(fd, limit)` | Read the reply until the peer closes, at most `limit` bytes, decoded as UTF-8. More than `limit` is a panic, never a truncated body. |
 | `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
 | `close(fd)` | Half-close and release the descriptor. |
 | `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
@@ -5102,10 +5113,12 @@ binary) instead of failing on an unresolved libc symbol.
 
 Framing is `Connection: close`: the reply is read until the peer closes, so a
 body needs no length the client has to guess. A `Transfer-Encoding: chunked`
-body arrives as it came and is not decoded. `host` is a name or a dotted quad:
-`std.internal.net.resolveIPv4` asks the host resolver, and a name that does not
-resolve is the value `{fd: -1, error: "std.http.client.open: cannot resolve ..."}`.
-TLS is not implemented, so this speaks `http://`, not `https://`.
+body is decoded by the message parser before the `Response` is returned (see
+§12.30), so `body` is the payload and the trailers are ordinary fields. `host`
+is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
+resolver, and a name that does not resolve is the value
+`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. TLS is not
+implemented, so this speaks `http://`, not `https://`.
 
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection

@@ -15,11 +15,11 @@
 //
 // The transport is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
 // Winsock on Windows). It is plain `Connection: close`: the reply is read until
-// the peer closes, which is what makes the framing unambiguous without chunked
-// encoding. A `Transfer-Encoding: chunked` body therefore arrives as it came,
-// undecoded; decoding it is a separate job. `host` is a name or a dotted quad:
-// `std.internal.net.resolveIPv4` asks the host resolver. TLS is not here
-// (BACKLOG §6 item 40).
+// the peer closes. The message parser decodes a `Transfer-Encoding: chunked`
+// body (the chunks, the extensions and the trailers) before the `Response` is
+// returned, so a caller never sees the chunk framing. `host` is a name or a
+// dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
+// not here (BACKLOG §6 item 40).
 //
 // The building blocks (`open`, `sendRequest`, `receive`, `readResponse`,
 // `close`) are what `request` composes. A caller that already has the two ends
@@ -80,7 +80,7 @@ fn close(fd: int): int {
 
 // Read and parse one reply, as `{ok, value, error}`. A reply that is not a
 // well-formed message is an error value, so a caller can report it without the
-// process dying.
+// process dying. A chunked body is decoded by the parser.
 fn readResponse(fd: int, limit: int): map {
   return _message.tryParseResponse(receive(fd, limit));
 }

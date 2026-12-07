@@ -9,12 +9,18 @@
 //   r.host      // "example.com"
 //
 // A message is read as a head and a body, split at the first blank line: CRLF
-// and a bare LF both end a line, and the body is never rewritten. `parseRequest`
+// and a bare LF both end a line, and the body is kept byte for byte. A
+// `Transfer-Encoding` whose final coding is `chunked` is decoded here: the
+// chunk sizes, the extensions and the trailers are consumed, the trailers
+// become ordinary fields, `Content-Length` and `Trailer` are dropped, and the
+// `Transfer-Encoding` keeps only the codings in front of `chunked` (a
+// `gzip, chunked` body is de-chunked and still gzip-encoded). `parseRequest`
 // and `parseResponse` raise on a malformed message; the `try` forms return
 // `{ok, value, error}` so a server can answer 400 instead of aborting.
 //
-// This is plain Oskel over strings, arrays and `std.url`, so the VM,
-// `oskel build` and WebAssembly agree.
+// This is plain Oskel over strings, arrays, `std.bytes` and `std.url`, so the
+// VM, `oskel build` and WebAssembly agree.
+import std.bytes as _bytes;
 import std.http.Request as Request;
 import std.http.Response as Response;
 import std.http.headers as _headers;
@@ -66,6 +72,10 @@ fn tryParseRequest(text: any): map {
       r.host = derived.host;
       r.port = derived.port;
     }
+  }
+  let decoded = _decodeChunkedBody(r, "std.http.parseRequest");
+  if (!decoded.ok) {
+    return {ok: false, value: nil, error: decoded.error};
   }
   return {ok: true, value: r, error: nil};
 }
@@ -122,6 +132,10 @@ fn tryParseResponse(text: any): map {
   r.headers = headers.value;
   if (reason != "") {
     r.reason = reason;
+  }
+  let decoded = _decodeChunkedBody(r, "std.http.parseResponse");
+  if (!decoded.ok) {
+    return {ok: false, value: nil, error: decoded.error};
   }
   return {ok: true, value: r, error: nil};
 }
@@ -238,3 +252,172 @@ fn _hostFromField(value: string, who: string): map {
   }
   return {ok: true, host: u.host, port: u.port, error: nil};
 }
+
+// Decodes the body of a message whose `Transfer-Encoding` ends in `chunked`,
+// in place. A message with no such coding is left exactly as it arrived.
+fn _decodeChunkedBody(r: any, who: string): map {
+  let coding = _headers.get(r.headers, "Transfer-Encoding");
+  if (coding == nil) {
+    return {ok: true, error: nil};
+  }
+  let parts = _splitCoding(coding);
+  if (len(parts) == 0 || parts[len(parts) - 1].lower() != "chunked") {
+    return {ok: true, error: nil};
+  }
+  let decoded = _decodeChunked(r.body, who);
+  if (!decoded.ok) {
+    return {ok: false, error: decoded.error};
+  }
+  r.body = decoded.body;
+  _headers.remove(r.headers, "Content-Length");
+  _headers.remove(r.headers, "Trailer");
+  let rest = parts[0:len(parts) - 1];
+  if (len(rest) == 0) {
+    _headers.remove(r.headers, "Transfer-Encoding");
+  } else {
+    _headers.set(r.headers, "Transfer-Encoding", rest.join(", "));
+  }
+  for trailer in decoded.trailers {
+    _headers.append(r.headers, trailer.name, trailer.value);
+  }
+  return {ok: true, error: nil};
+}
+
+// The codings of a `Transfer-Encoding` value, trimmed and without empties.
+fn _splitCoding(value: string): array {
+  let out = [];
+  for part in value.split(",") {
+    let trimmed = part.trim();
+    if (trimmed != "") {
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+// The chunked transfer coding, decoded. The sizes are hexadecimal byte counts,
+// so the walk is over the body's bytes and not its code points; the
+// `;extension` on a size line is ignored and the trailer fields are returned
+// for the caller to append.
+fn _decodeChunked(body: string, who: string): map {
+  let bytes = _bytes.fromString(body);
+  let out = [];
+  let trailers = [];
+  var at = 0;
+  while (true) {
+    let end = _byteLineEnd(bytes, at);
+    if (end < 0) {
+      return {ok: false, body: nil, trailers: nil, error: who + ": truncated chunk size"};
+    }
+    let line = _byteLine(bytes, at, end);
+    at = end + 1;
+    let semi = line.indexOf(";");
+    let sizeText = (semi >= 0 ? line[0:semi] : line).trim();
+    let size = _parseHex(sizeText);
+    if (size < 0) {
+      return {ok: false, body: nil, trailers: nil,
+        error: who + ": invalid chunk size '" + sizeText + "'"};
+    }
+    if (size == 0) {
+      while (true) {
+        let trailerEnd = _byteLineEnd(bytes, at);
+        if (trailerEnd < 0) {
+          return {ok: false, body: nil, trailers: nil, error: who + ": truncated trailer"};
+        }
+        let trailer = _byteLine(bytes, at, trailerEnd);
+        at = trailerEnd + 1;
+        if (trailer == "") {
+          break;
+        }
+        let colon = trailer.indexOf(":");
+        if (colon <= 0) {
+          return {ok: false, body: nil, trailers: nil,
+            error: who + ": invalid trailer '" + trailer + "'"};
+        }
+        let name = trailer[0:colon].trim();
+        let value = trailer[colon + 1:len(trailer)].trim();
+        if (!_headers.isValidName(name)) {
+          return {ok: false, body: nil, trailers: nil,
+            error: who + ": invalid trailer name '" + name + "'"};
+        }
+        trailers.push({name: name, value: value});
+      }
+      break;
+    }
+    if (size > len(bytes) - at) {
+      return {ok: false, body: nil, trailers: nil, error: who + ": truncated chunk"};
+    }
+    var i = 0;
+    while (i < size) {
+      out.push(bytes[at + i]);
+      i = i + 1;
+    }
+    at = at + size;
+    if (at < len(bytes) && bytes[at] == 13) {
+      at = at + 1;
+    }
+    if (at < len(bytes) && bytes[at] == 10) {
+      at = at + 1;
+    } else {
+      return {ok: false, body: nil, trailers: nil,
+        error: who + ": expected CRLF after a chunk"};
+    }
+  }
+  let attempt = pcall(() => _bytes.toString(out));
+  if (!attempt.ok) {
+    return {ok: false, body: nil, trailers: nil,
+      error: who + ": invalid UTF-8 in the chunked body"};
+  }
+  return {ok: true, body: attempt.value, trailers: trailers, error: nil};
+}
+
+// The index of the next LF in `bytes`, or -1.
+fn _byteLineEnd(bytes: array, start: int): int {
+  var i = start;
+  while (i < len(bytes)) {
+    if (bytes[i] == 10) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// One CRLF/LF-terminated line of an ASCII protocol element, as a string.
+fn _byteLine(bytes: array, start: int, end: int): string {
+  var stop = end;
+  if (stop > start && bytes[stop - 1] == 13) {
+    stop = stop - 1;
+  }
+  var out = "";
+  var i = start;
+  while (i < stop) {
+    out = out + chr(bytes[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+// A chunk size in hexadecimal, or -1 for anything that is not one.
+fn _parseHex(text: string): int {
+  if (len(text) == 0) {
+    return -1;
+  }
+  var value = 0;
+  for c in text {
+    let code = ord(c);
+    var digit = -1;
+    if (code >= 48 && code <= 57) {
+      digit = code - 48;
+    } else if (code >= 65 && code <= 70) {
+      digit = code - 55;
+    } else if (code >= 97 && code <= 102) {
+      digit = code - 87;
+    } else {
+      return -1;
+    }
+    value = value * 16 + digit;
+  }
+  return value;
+}
+
