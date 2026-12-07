@@ -77,10 +77,74 @@ std::string normalizeNewlines(const std::string& source) {
   return normalized;
 }
 
+// Returns the byte offset of the first byte that does not begin a valid UTF-8
+// sequence, or `npos` when the whole string is valid. Source text is UTF-8, so
+// an overlong form, a surrogate half or a code point above U+10FFFF is rejected
+// here instead of reaching a string literal as a stray byte and splitting into
+// non-characters later.
+size_t firstInvalidUtf8(const std::string& s) {
+  size_t i = 0;
+  while (i < s.size()) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    size_t length = 0;
+    unsigned char lo = 0x80;
+    unsigned char hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) {
+      length = 2;
+    } else if (c == 0xE0) {
+      length = 3;
+      lo = 0xA0;  // overlong
+    } else if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
+      length = 3;
+    } else if (c == 0xED) {
+      length = 3;
+      hi = 0x9F;  // UTF-16 surrogate halves
+    } else if (c == 0xF0) {
+      length = 4;
+      lo = 0x90;  // overlong
+    } else if (c >= 0xF1 && c <= 0xF3) {
+      length = 4;
+    } else if (c == 0xF4) {
+      length = 4;
+      hi = 0x8F;  // above U+10FFFF
+    } else {
+      return i;
+    }
+    if (i + length > s.size()) return i;
+    const unsigned char second = static_cast<unsigned char>(s[i + 1]);
+    if (second < lo || second > hi) return i;
+    for (size_t k = 2; k < length; ++k) {
+      const unsigned char cont = static_cast<unsigned char>(s[i + k]);
+      if (cont < 0x80 || cont > 0xBF) return i;
+    }
+    i += length;
+  }
+  return std::string::npos;
+}
+
 class Lexer {
  public:
   Lexer(const std::string& source, int startLine, int startCol, bool internal = false)
-      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {}
+      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {
+    const size_t invalid = firstInvalidUtf8(src_);
+    if (invalid != std::string::npos) {
+      int line = startLine;
+      int col = startCol;
+      for (size_t i = 0; i < invalid; ++i) {
+        if (src_[i] == '\n') {
+          ++line;
+          col = 1;
+        } else {
+          ++col;
+        }
+      }
+      throw CompileError{"source is not valid UTF-8", line, col};
+    }
+  }
 
   std::vector<Token> run() {
     std::vector<Token> tokens;

@@ -767,6 +767,7 @@ if(BUILD_TESTING)
 
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
+  oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(module_test)
   oskel_add_cpp_test(vm_test)
   oskel_add_cpp_test(jit_test)

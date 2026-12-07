@@ -437,6 +437,14 @@ may change between minor versions.
 
 ### Fixed
 
+- **Invalid UTF-8 source is rejected at the first bad byte.** The lexer
+  validates the whole source before tokenizing, so an invalid lead byte, an
+  overlong form, a surrogate half, a code point above U+10FFFF or a truncated
+  sequence reports `source is not valid UTF-8` with the byte's line and column
+  instead of reaching a string literal and splitting into non-characters later.
+  An escaped `\xFF` stays valid, because it is not a source byte.
+  `tests/lexer_test.cpp` pins every shape and the reported position.
+
 - **Disabling a container disables its contents.** `Expander.withDisabled(true)`
   now disables its child, so the whole section is inert, and a disabled
   `Rating` no longer previews a hovered star.
