@@ -17,6 +17,29 @@ for language in languages {
 }
 ```
 
+## Coming from Python, Lua or JavaScript
+
+The syntax is familiar, but truthiness is not Python's. **Only `false` and
+`nil` are falsy**: `0`, `0.0`, `""`, `[]` and `{}` are truthy. `0 == false` is
+`false` (there is no coercion), and `??` falls back only on `nil`, never on a
+falsy value, so `0 ?? 5` is `0`.
+
+That means `if (items)` is **not** "if `items` is non-empty" -- it is always
+true. Write `if (len(items) > 0)` or `if (items != nil)` when that is what you
+mean.
+
+This is deliberate: it keeps `if (x)` a nil check and avoids turning every
+value into a boolean. The opt-in `truthy-condition` lint reports a condition
+that tests a known non-bool:
+
+```sh
+oskelint --enable truthy-condition src/*.oskl
+```
+
+A project can make it permanent with `[lint] enabled = ["truthy-condition"]`
+in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
+[oskelint](docs/oskelint.md#truthy-condition-opt-in).
+
 ## Features
 
 - Dynamic types: `nil`, `bool`, `int` (64-bit), `float` (binary32), `double` (binary64), `string`, `error`, `array`, `map`, `function` and `range`.

@@ -72,6 +72,27 @@ static void expectSilent(const std::string& what, const std::string& source) {
   expectDiagnostics(what, source, {});
 }
 
+// Counts the `truthy-condition` diagnostics under a configuration, so a case
+// says how many reports a shape produces without spelling the long message.
+static void expectTruthy(const std::string& what, const std::string& source,
+                         const oskelint::Config& config, size_t expected) {
+  const std::vector<std::string> actual = lintMessages(source, config);
+  size_t found = 0;
+  for (const std::string& message : actual) {
+    if (message.compare(0, std::string("truthy-condition: ").size(), "truthy-condition: ") == 0) {
+      ++found;
+    }
+  }
+  if (found != expected) {
+    std::printf("FAIL: %s (expected %zu truthy-condition, got %zu)\n", what.c_str(), expected,
+                found);
+    for (const std::string& message : actual) std::printf("    actual: %s\n", message.c_str());
+    ++g_failures;
+    return;
+  }
+  std::printf("ok: %s\n", what.c_str());
+}
+
 int main() {
   // The engine's own list is the source of truth: a name the rule claims is a
   // builtin must be one `registerBuiltins` installs, and a name that is not
@@ -243,8 +264,57 @@ int main() {
   {
     const std::vector<std::string>& rules = oskelint::ruleNames();
     check(rules == std::vector<std::string>{"builtin-shadow", "unused-declaration",
-                                            "var-never-reassigned"},
+                                            "var-never-reassigned", "truthy-condition"},
           "ruleNames lists every rule in --list-rules order");
+  }
+
+  // `truthy-condition` is opt-in: it must be named in `[lint] enabled` or on
+  // `--enable`, so Oskel's deliberate truthiness and the `if (x)` nil check do
+  // not turn into a warning by default.
+  {
+    const std::string arrayCondition = "fn f(xs: array): void { if (xs) { print(1); } }";
+    expectSilent("truthy-condition is silent by default", arrayCondition);
+    oskelint::Config config;
+    config.enabled.insert("truthy-condition");
+    expectTruthy("truthy-condition reports an array parameter", arrayCondition, config, 1);
+    expectTruthy("truthy-condition reports a string parameter",
+                 "fn f(s: string): void { while (s) { break; } }", config, 1);
+    expectTruthy("truthy-condition reports a number parameter",
+                 "fn f(n: int): void { if (n) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports a numeric literal",
+                 "fn f(): void { if (0) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports an empty array literal",
+                 "fn f(): void { if ([]) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports a map literal", "fn f(): void { if ({}) { print(1); } }",
+                 config, 1);
+    expectTruthy("truthy-condition reports a range literal",
+                 "fn f(): void { if (1..2) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports an error value",
+                 "fn f(): void { let e = error(\"x\"); if (e) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports .length",
+                 "fn f(xs: array): void { if (xs.length) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports len()",
+                 "fn f(xs: array): void { if (len(xs)) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports a ternary condition",
+                 "fn f(xs: array): void { if ((xs ? 1 : 2) == 1) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports a negated value",
+                 "fn f(xs: array): void { if (!xs) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition reports a local with an array initializer",
+                 "fn f(): void { let xs = []; if (xs) { print(1); } }", config, 1);
+    expectTruthy("truthy-condition stays silent on a bool parameter",
+                 "fn f(b: bool): void { if (b) { print(1); } }", config, 0);
+    expectTruthy("truthy-condition stays silent on an any parameter",
+                 "fn f(x: any): void { if (x) { print(1); } }", config, 0);
+    expectTruthy("truthy-condition stays silent on a nullable parameter",
+                 "fn f(s: string?): void { if (s) { print(1); } }", config, 0);
+    expectTruthy("truthy-condition stays silent on nil",
+                 "fn f(): void { let x = nil; if (x) { print(1); } }", config, 0);
+    expectTruthy("truthy-condition stays silent on a comparison",
+                 "fn f(s: string): void { if (s == \"\") { print(1); } }", config, 0);
+    expectTruthy("truthy-condition stays silent on an unknown call",
+                 "fn f(): void { if (maybe()) { print(1); } }", config, 0);
+    config.disabled.insert("truthy-condition");
+    expectTruthy("truthy-condition can still be disabled", arrayCondition, config, 0);
   }
 
   // `fixable` is what `--fix` acts on: an unused declaration is removable only

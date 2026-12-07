@@ -14,6 +14,12 @@
 namespace oskelint {
 namespace {
 
+// What a binding is known to hold, for the opt-in truthiness rule. Only the
+// shapes the parser or a literal make certain are tracked: a call, an index or
+// an `any` annotation is Unknown, and a nullable annotation is Unknown too
+// because `if (s)` on `string?` is a legitimate nil check.
+enum class ValueKind { Unknown, Bool, Nil, Number, String, Array, Map, Range, Function, Error };
+
 // One name a scope binds. `reportable` marks a local `let`/`var`/`const`: the
 // only declarations the unused and reassignment rules speak about. Parameters,
 // loop variables and module globals are tracked (so a read resolves to them and
@@ -29,6 +35,7 @@ struct Binding {
   // The declaration can be deleted without changing behaviour: its initializer
   // has no observable effect. Only consulted for an unused local.
   bool removable = false;
+  ValueKind kind = ValueKind::Unknown;
 };
 
 // A name that starts with `_` is the language's way of saying "intentionally
@@ -100,12 +107,215 @@ class LintWalker {
   // Declares `name` in the current scope and reports a builtin shadow unless
   // the caller already decided the declaration is the re-export idiom.
   void declare(const std::string& name, int line, int col, bool isVar, bool reportable,
-               bool checkShadow = true, bool removable = false) {
+               bool checkShadow = true, bool removable = false,
+               ValueKind kind = ValueKind::Unknown) {
     if (name.empty() || scopes_.empty()) return;
     if (checkShadow && builtins_.find(name) != builtins_.end()) {
       add("builtin-shadow", "'" + name + "' shadows the builtin '" + name + "'", line, col);
     }
-    scopes_.back().push_back(Binding{name, line, col, isVar, reportable, false, false, removable});
+    scopes_.back().push_back(
+        Binding{name, line, col, isVar, reportable, false, false, removable, kind});
+  }
+
+  static ValueKind kindOfType(const TypeRef& type) {
+    if (type.name.empty() || type.nullable || !type.alternatives.empty()) {
+      return ValueKind::Unknown;
+    }
+    if (type.name == "bool") return ValueKind::Bool;
+    if (type.name == "nil") return ValueKind::Nil;
+    if (type.name == "int" || type.name == "double" || type.name == "float") {
+      return ValueKind::Number;
+    }
+    if (type.name == "string" || type.name == "cstring") return ValueKind::String;
+    if (type.name == "array") return ValueKind::Array;
+    if (type.name == "map") return ValueKind::Map;
+    if (type.name == "range") return ValueKind::Range;
+    if (type.name == "fn" || type.name == "function") return ValueKind::Function;
+    if (type.name == "error") return ValueKind::Error;
+    return ValueKind::Unknown;
+  }
+
+  static const char* kindName(ValueKind kind) {
+    switch (kind) {
+      case ValueKind::Bool:
+        return "bool";
+      case ValueKind::Nil:
+        return "nil";
+      case ValueKind::Number:
+        return "number";
+      case ValueKind::String:
+        return "string";
+      case ValueKind::Array:
+        return "array";
+      case ValueKind::Map:
+        return "map";
+      case ValueKind::Range:
+        return "range";
+      case ValueKind::Function:
+        return "function";
+      case ValueKind::Error:
+        return "error";
+      default:
+        return "value";
+    }
+  }
+
+  static std::string kindHint(ValueKind kind) {
+    switch (kind) {
+      case ValueKind::Array:
+      case ValueKind::Map:
+        return "use `len(x) > 0` to test emptiness";
+      case ValueKind::String:
+        return "use `len(s) > 0` or `s != nil`";
+      case ValueKind::Number:
+        return "use `n != 0`";
+      case ValueKind::Range:
+        return "use `.length > 0`";
+      case ValueKind::Function:
+        return "use `f != nil`";
+      case ValueKind::Error:
+        return "use `isError(e)`";
+      default:
+        return "";
+    }
+  }
+
+  // The kind of an expression when the parser or a literal makes it certain.
+  // A call to an unknown function, an index or an `any` is Unknown on purpose:
+  // the rule must not guess.
+  ValueKind kindOf(const ExprPtr& expr) {
+    if (!expr) return ValueKind::Unknown;
+    return std::visit(
+        [&](const auto& node) -> ValueKind {
+          using T = std::decay_t<decltype(node)>;
+          if constexpr (std::is_same_v<T, LiteralExpr>) {
+            if (node.value.isNil()) return ValueKind::Nil;
+            if (node.value.isBool()) return ValueKind::Bool;
+            if (node.value.isNumber()) return ValueKind::Number;
+            if (node.value.isStr()) return ValueKind::String;
+            if (node.value.isError()) return ValueKind::Error;
+            if (node.value.isArray()) return ValueKind::Array;
+            if (node.value.isMap()) return ValueKind::Map;
+            if (node.value.isRange()) return ValueKind::Range;
+            return ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, InterpExpr>) {
+            return ValueKind::String;
+          } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+            return ValueKind::Array;
+          } else if constexpr (std::is_same_v<T, MapExpr>) {
+            return ValueKind::Map;
+          } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+            return ValueKind::Map;
+          } else if constexpr (std::is_same_v<T, RangeExpr>) {
+            return ValueKind::Range;
+          } else if constexpr (std::is_same_v<T, LambdaExpr>) {
+            return ValueKind::Function;
+          } else if constexpr (std::is_same_v<T, VariableExpr>) {
+            const Binding* binding = resolve(node.name);
+            return binding != nullptr ? binding->kind : ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, NonNullExpr>) {
+            return kindOf(node.operand);
+          } else if constexpr (std::is_same_v<T, TryExpr>) {
+            return kindOf(node.operand);
+          } else if constexpr (std::is_same_v<T, CatchExpr>) {
+            const ValueKind operand = kindOf(node.operand);
+            const ValueKind fallback = kindOf(node.fallback);
+            return operand == fallback ? operand : ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, SliceExpr>) {
+            return kindOf(node.object);
+          } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+            if (node.op == Tok::Bang) return ValueKind::Bool;
+            if (node.op == Tok::Minus || node.op == Tok::Plus || node.op == Tok::Tilde) {
+              return kindOf(node.operand) == ValueKind::Number ? ValueKind::Number
+                                                               : ValueKind::Unknown;
+            }
+            return ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+            switch (node.op) {
+              case Tok::EqEq:
+              case Tok::BangEq:
+              case Tok::Lt:
+              case Tok::LtEq:
+              case Tok::Gt:
+              case Tok::GtEq:
+              case Tok::In:
+                return ValueKind::Bool;
+              case Tok::Plus: {
+                const ValueKind left = kindOf(node.lhs);
+                const ValueKind right = kindOf(node.rhs);
+                if (left == ValueKind::Number && right == ValueKind::Number) {
+                  return ValueKind::Number;
+                }
+                if (left == ValueKind::String && right == ValueKind::String) {
+                  return ValueKind::String;
+                }
+                if (left == ValueKind::Array && right == ValueKind::Array) {
+                  return ValueKind::Array;
+                }
+                return ValueKind::Unknown;
+              }
+              case Tok::Minus:
+              case Tok::Star:
+              case Tok::Slash:
+              case Tok::Percent:
+              case Tok::StarStar:
+              case Tok::Amp:
+              case Tok::Pipe:
+              case Tok::Caret:
+              case Tok::Shl:
+              case Tok::Shr:
+                return kindOf(node.lhs) == ValueKind::Number &&
+                               kindOf(node.rhs) == ValueKind::Number
+                           ? ValueKind::Number
+                           : ValueKind::Unknown;
+              default:
+                return ValueKind::Unknown;
+            }
+          } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+            const ValueKind thenKind = kindOf(node.thenExpr);
+            const ValueKind elseKind = kindOf(node.elseExpr);
+            return thenKind == elseKind ? thenKind : ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, MemberExpr>) {
+            if (node.name == "length") return ValueKind::Number;
+            return ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, CallExpr>) {
+            const auto* callee = std::get_if<VariableExpr>(&node.callee->node);
+            if (callee == nullptr || builtins_.count(callee->name) == 0) {
+              return ValueKind::Unknown;
+            }
+            const std::string& name = callee->name;
+            if (name == "len" || name == "ord" || name == "int" || name == "float" ||
+                name == "double" || name == "time" || name == "clock" || name == "random") {
+              return ValueKind::Number;
+            }
+            if (name == "str" || name == "repr" || name == "chr" || name == "type") {
+              return ValueKind::String;
+            }
+            if (name == "bool" || name == "isError") return ValueKind::Bool;
+            if (name == "error") return ValueKind::Error;
+            if (name == "args") return ValueKind::Array;
+            return ValueKind::Unknown;
+          }
+          return ValueKind::Unknown;
+        },
+        expr->node);
+  }
+
+  // The opt-in rule: a condition whose value is known to be a non-bool is
+  // always truthy in Oskel, so `if (items)` is not the emptiness test another
+  // language taught. Nil is excluded: `if (x)` is the idiomatic nil check.
+  void checkTruthy(const ExprPtr& expr, const std::string& context) {
+    if (!expr) return;
+    const ValueKind kind = kindOf(expr);
+    if (kind == ValueKind::Unknown || kind == ValueKind::Bool || kind == ValueKind::Nil) return;
+    std::string subject = "a value";
+    if (const auto* variable = std::get_if<VariableExpr>(&expr->node)) {
+      subject = "'" + variable->name + "'";
+    }
+    add("truthy-condition",
+        "the " + context + " condition tests " + subject + " of type '" + kindName(kind) +
+            "', which is always truthy in Oskel (only false and nil are falsy); " + kindHint(kind),
+        expr->line, expr->col);
   }
 
   // A declaration is the re-export idiom when its initializer is exactly a read
@@ -164,16 +374,20 @@ class LintWalker {
             // (`var x = x;`) resolves to the outer binding.
             walkExpr(node.init);
             const bool local = scopes_.size() > 1;
+            const ValueKind kind =
+                node.type.name.empty() ? kindOf(node.init) : kindOfType(node.type);
             declare(node.name, stmt->line, stmt->col, node.kind == Tok::Var, local,
-                    !isReexport(node.name, node.init), isPureInitializer(node.init));
+                    !isReexport(node.name, node.init), isPureInitializer(node.init), kind);
           } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
-            declare(node.name, stmt->line, stmt->col, false, false);
+            declare(node.name, stmt->line, stmt->col, false, false, true, false,
+                    ValueKind::Function);
             // A bodyless declaration (`native fn`, `extern "C"`) names a
             // parameter for the signature only; nothing is bound.
             if (node.body) {
               pushScope();
               for (const Param& param : node.params) {
-                declare(param.name, stmt->line, stmt->col, false, false);
+                declare(param.name, stmt->line, stmt->col, false, false, true, false,
+                        kindOfType(param.type));
               }
               walkStmt(node.body);
               popScope();
@@ -189,20 +403,24 @@ class LintWalker {
             popScope();
           } else if constexpr (std::is_same_v<T, IfStmt>) {
             walkExpr(node.condition);
+            checkTruthy(node.condition, "if");
             walkStmt(node.thenBranch);
             walkStmt(node.elseBranch);
           } else if constexpr (std::is_same_v<T, WhileStmt>) {
             walkExpr(node.condition);
+            checkTruthy(node.condition, "while");
             walkStmt(node.body);
           } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
             walkStmt(node.body);
             walkExpr(node.condition);
+            checkTruthy(node.condition, "do-while");
           } else if constexpr (std::is_same_v<T, ForStmt>) {
             // The init declaration belongs to the loop, not the enclosing
             // block, so `for (var i = ...)` does not leak `i`.
             pushScope();
             walkStmt(node.init);
             walkExpr(node.condition);
+            checkTruthy(node.condition, "for");
             walkExpr(node.step);
             walkStmt(node.body);
             popScope();
@@ -230,7 +448,8 @@ class LintWalker {
             // Each declaration binds the C symbol's Oskel name; its parameters
             // are the C side's, not names this program can refer to.
             for (const FnDeclStmt& decl : node.decls) {
-              declare(decl.name, stmt->line, stmt->col, false, false);
+              declare(decl.name, stmt->line, stmt->col, false, false, true, false,
+                      ValueKind::Function);
             }
           }
           // AnnotationDeclStmt lives in the `@` namespace, and BreakStmt,
@@ -254,6 +473,7 @@ class LintWalker {
               if (Binding* binding = resolve(target->name)) {
                 binding->assigned = true;
                 if (node.op != Tok::Eq) binding->used = true;
+                binding->kind = kindOf(node.value);
               }
             } else {
               walkExpr(node.target);
@@ -273,12 +493,14 @@ class LintWalker {
           } else if constexpr (std::is_same_v<T, StructLitExpr>) {
             for (const StructLitEntry& entry : node.entries) walkExpr(entry.value);
           } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+            if (node.op == Tok::Bang) checkTruthy(node.operand, "negation");
             walkExpr(node.operand);
           } else if constexpr (std::is_same_v<T, BinaryExpr>) {
             walkExpr(node.lhs);
             walkExpr(node.rhs);
           } else if constexpr (std::is_same_v<T, TernaryExpr>) {
             walkExpr(node.condition);
+            checkTruthy(node.condition, "ternary");
             walkExpr(node.thenExpr);
             walkExpr(node.elseExpr);
           } else if constexpr (std::is_same_v<T, CallExpr>) {
@@ -311,7 +533,8 @@ class LintWalker {
           } else if constexpr (std::is_same_v<T, LambdaExpr>) {
             pushScope();
             for (const Param& param : node.params) {
-              declare(param.name, expr->line, expr->col, false, false);
+              declare(param.name, expr->line, expr->col, false, false, true, false,
+                      kindOfType(param.type));
             }
             walkStmt(node.body);
             popScope();
@@ -342,7 +565,7 @@ const std::unordered_set<std::string>& builtinNames() {
 
 const std::vector<std::string>& ruleNames() {
   static const std::vector<std::string> names = {"builtin-shadow", "unused-declaration",
-                                                 "var-never-reassigned"};
+                                                 "var-never-reassigned", "truthy-condition"};
   return names;
 }
 
@@ -373,13 +596,18 @@ std::vector<Diagnostic> lint(const std::string& source, const std::string& where
                      if (left.col != right.col) return left.col < right.col;
                      return left.rule < right.rule;
                    });
-  if (!config.disabled.empty()) {
-    diagnostics.erase(std::remove_if(diagnostics.begin(), diagnostics.end(),
-                                     [&config](const Diagnostic& diagnostic) {
-                                       return config.disabled.count(diagnostic.rule) != 0;
-                                     }),
-                      diagnostics.end());
-  }
+  diagnostics.erase(std::remove_if(diagnostics.begin(), diagnostics.end(),
+                                   [&config](const Diagnostic& diagnostic) {
+                                     if (config.disabled.count(diagnostic.rule) != 0) return true;
+                                     // `truthy-condition` is opt-in: it must be named in
+                                     // `[lint] enabled` or on `--enable` to run.
+                                     if (diagnostic.rule == "truthy-condition" &&
+                                         config.enabled.count(diagnostic.rule) == 0) {
+                                       return true;
+                                     }
+                                     return false;
+                                   }),
+                    diagnostics.end());
   return diagnostics;
 }
 
