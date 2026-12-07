@@ -127,13 +127,42 @@ def main():
         )
         check(published["params"]["diagnostics"] == [], "valid document has no diagnostics")
 
-        messy = "fn main( ) : void{\nlet  x=1;\nprint( x ) ;\n}\n"
+        warning = (
+            "@MustUse\n"
+            "fn f(): int {\n"
+            "  return 1;\n"
+            "}\n"
+            "\n"
+            "fn main(): void {\n"
+            "  f();\n"
+            "}\n"
+        )
         client.send(
             {
                 "jsonrpc": "2.0",
                 "method": "textDocument/didChange",
                 "params": {
                     "textDocument": {"uri": uri, "version": 3},
+                    "contentChanges": [{"text": warning}],
+                },
+            }
+        )
+        published = client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics", "warning diagnostics"
+        )
+        diagnostics = published["params"]["diagnostics"]
+        check(len(diagnostics) == 1, "one warning")
+        if diagnostics:
+            check(diagnostics[0]["severity"] == 2, "warning severity")
+            check("@MustUse" in diagnostics[0]["message"], "warning message")
+
+        messy = "fn main( ) : void{\nlet  x=1;\nprint( x ) ;\n}\n"
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 4},
                     "contentChanges": [{"text": messy}],
                 },
             }

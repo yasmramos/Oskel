@@ -36,8 +36,8 @@ may change between minor versions.
   module error whose line falls past the open buffer is clamped to its last
   line. `tests/lsp_json_test.cpp` covers the JSON reader/writer and
   `tests/lsp_session.py` drives the real executable through `initialize`, a
-  parse error, a clean buffer, a formatting edit, `shutdown` and `exit`. See
-  `docs/oskel-lsp.md`.
+  parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
+  `shutdown` and `exit`. See `docs/oskel-lsp.md`.
 
 - **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
   container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and

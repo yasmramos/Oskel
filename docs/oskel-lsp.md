@@ -71,6 +71,6 @@ as the fallback when the server is not installed.
   writer: integers, doubles, escapes, surrogate pairs, duplicate keys and the
   rejection paths.
 - `tests/lsp_session.py` (CTest `oskel.lsp_cli`) drives the real executable:
-  `initialize`, a parse error, a clean buffer, a formatting edit, `shutdown`
-  and `exit`. It is skipped where Python 3 is absent, the same policy as the
-  icon check.
+  `initialize`, a parse error, a clean buffer, a `@MustUse` warning, a
+  formatting edit, `shutdown` and `exit`. It is skipped where Python 3 is
+  absent, the same policy as the icon check.
