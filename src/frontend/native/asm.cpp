@@ -933,16 +933,67 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
   cg.push(X64Reg::R14);
   cg.push(X64Reg::R15);
 
-  // A body names its arguments with the System V registers. Microsoft x64
-  // passes the first four in rcx/rdx/r8/r9, so move them across; each source is
-  // read before it is overwritten, which is why rdi/rsi come before rdx/rcx.
-  // A fifth argument and later sit at [rbp+48] there, not at [rbp+16]: the
-  // 32-byte shadow space separates the return address from the stack arguments.
+  // A body names its integer/pointer arguments with the System V GPRs and its
+  // float/double arguments with the XMM registers in declaration order. The
+  // System V ABI already delivers them that way. Microsoft x64 numbers its
+  // argument registers by position instead, so remap both classes. The values
+  // are staged on the stack and restored in reverse: an argument's source may
+  // be another argument's destination, and a direct move would clobber it.
+  int sseOrdinal = 0;
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    ffi::ParamClass cls = ffi::ParamClass::Int;
+    if (!ffi::classifyParam(fn.paramTypes[i].scalarType, cls)) continue;
+    const bool floating = cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double;
+    if (!floating) continue;
+    const bool stack = abi == Abi::Win64 ? i >= 4 : sseOrdinal >= 8;
+    if (stack) {
+      throw LoweringError("lowering: asm function '" + fn.name + "': floating-point argument " +
+                          std::to_string(i + 1) +
+                          " is passed on the stack, which the asm prologue does not expose");
+    }
+    ++sseOrdinal;
+  }
+
   if (abi == Abi::Win64) {
-    cg.movReg(X64Reg::Rdi, X64Reg::Rcx);
-    cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
-    cg.movReg(X64Reg::Rdx, X64Reg::R8);
-    cg.movReg(X64Reg::Rcx, X64Reg::R9);
+    static constexpr X64Reg kWin64Gprs[4] = {X64Reg::Rcx, X64Reg::Rdx, X64Reg::R8, X64Reg::R9};
+    static constexpr X64Reg kSysVGprs[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
+                                            X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
+    struct Move {
+      bool floating;
+      X64Reg gpr;
+      int xmm;
+    };
+    std::vector<Move> moves;
+    int gprOrdinal = 0;
+    int xmmOrdinal = 0;
+    for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+      ffi::ParamClass cls = ffi::ParamClass::Int;
+      if (!ffi::classifyParam(fn.paramTypes[i].scalarType, cls)) continue;
+      const bool floating = cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double;
+      if (i < 4) {
+        if (floating) {
+          cg.movqFromXmm(X64Reg::R11, static_cast<int>(i));
+          cg.push(X64Reg::R11);
+          moves.push_back({true, X64Reg::Rax, xmmOrdinal});
+        } else {
+          cg.push(kWin64Gprs[i]);
+          moves.push_back({false, kSysVGprs[gprOrdinal], -1});
+        }
+      }
+      if (floating) {
+        ++xmmOrdinal;
+      } else {
+        ++gprOrdinal;
+      }
+    }
+    for (auto it = moves.rbegin(); it != moves.rend(); ++it) {
+      if (it->floating) {
+        cg.pop(X64Reg::R11);
+        cg.movqToXmm(it->xmm, X64Reg::R11);
+      } else {
+        cg.pop(it->gpr);
+      }
+    }
   }
 
   // Every label is bound to a `CodeGen::Label` before the first instruction is

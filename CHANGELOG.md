@@ -23,6 +23,15 @@ may change between minor versions.
   works in bytes too: `sendAll` walks a `std.mem.Buffer` and the receive
   helpers decode the bytes as UTF-8, so a multibyte payload round-trips through
   `std.http.client` (the old `chr`-per-byte build turned `C3 A9` into `"Ã©"`).
+- **`asm fn` floating-point parameters and returns.** A `float`/`double`
+  parameter now arrives in `xmm0`, `xmm1`, ... in declaration order and a
+  `float`/`double` result returns in `xmm0`; integer and pointer parameters
+  keep the System V GPRs. A Microsoft x64 build remaps its positional GPR and
+  XMM argument registers into the same contract, so one body is correct on
+  Linux, macOS and Windows. A floating-point argument the target passes on the
+  stack (the fifth Win64 argument or the ninth System V SSE argument) is a
+  lowering error rather than a silent misread. Struct/callback parameters and a
+  C variadic remain rejected.
 
 - **`truthy-condition` lint and a "Coming from Python" guide.** Oskel's
   truthiness (`0`, `""`, `[]` and `{}` are truthy; only `false` and `nil` are

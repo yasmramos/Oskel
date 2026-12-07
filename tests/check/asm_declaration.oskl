@@ -16,3 +16,7 @@ asm fn add8(a: int64, b: int64): int64 {
     mov al, dil;
     add al, sil;
 }
+
+asm fn scale(x: double, factor: double): double {
+    mulsd xmm0, xmm1;
+}

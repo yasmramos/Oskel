@@ -4218,9 +4218,11 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
 // registers the signature for call-site checking. The VM and WebAssembly never
 // execute the body: the VM seeds a trap and WebAssembly rejects a used one.
 //
-// This slice keeps the body straight-line and GPR-only, so a struct, a
-// callback, a variadic parameter or a floating-point parameter/return is
-// rejected here instead of being silently marshalled into the wrong register.
+// The body is straight-line and scalar, so a struct, a callback or a variadic
+// parameter is rejected here instead of being silently marshalled into the
+// wrong register. Integer/pointer parameters use the GPRs; float/double
+// parameters use the SSE registers, which the AOT prologue exposes in the same
+// ordinal position on both x86-64 ABIs.
 void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   std::vector<ffi::TypeSpec> paramTypes;
   paramTypes.reserve(fn.params.size());
@@ -4232,18 +4234,13 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
     ffi::TypeSpec spec = resolveTypeSpec(param.type);
     if (spec.isStruct || spec.isCallback) {
       fail("asm function '" + fn.name +
-               "': only scalar integer and pointer parameters are supported by the x86-64 "
-               "backend",
+               "': only scalar integer, pointer and floating-point parameters are supported by "
+               "the x86-64 backend",
            line, col);
     }
-    ffi::ParamClass cls = ffi::ParamClass::Int;
-    if (!ffi::classifyParam(spec.scalarType, cls)) {
+    if (ffi::ParamClass ignored = ffi::ParamClass::Int;
+        !ffi::classifyParam(spec.scalarType, ignored)) {
       fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
-           line, col);
-    }
-    if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
-      fail("asm function '" + fn.name +
-               "': floating-point parameters are not supported yet (the body is GPR-only)",
            line, col);
     }
     paramTypes.push_back(std::move(spec));
@@ -4252,7 +4249,8 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   ffi::TypeSpec returnType = resolveTypeSpec(fn.returnType);
   if (returnType.isStruct || returnType.isCallback) {
     fail("asm function '" + fn.name +
-             "': only scalar integer and pointer returns are supported by the x86-64 backend",
+             "': only scalar integer, pointer and floating-point returns are supported by the "
+             "x86-64 backend",
          line, col);
   }
   ffi::ReturnClass ret = ffi::ReturnClass::Int;
@@ -4261,11 +4259,6 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
       fail(
           "asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType + "'",
           line, col);
-    }
-    if (ret == ffi::ReturnClass::Float || ret == ffi::ReturnClass::Double) {
-      fail("asm function '" + fn.name +
-               "': floating-point returns are not supported yet (the body is GPR-only)",
-           line, col);
     }
   }
   const std::string problem =

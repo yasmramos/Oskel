@@ -2,7 +2,7 @@
 // `tests/asm_case.cmake`; it is not a VM test because the VM cannot execute
 // x86-64 assembly (it seeds a trap and reports the limitation).
 //
-// The bodies are straight-line and GPR-only, the surface this slice supports.
+// The bodies are straight-line, GPR plus scalar SSE, the surface this slice supports.
 // `getpid`, `cpuid` and `rdtsc` are nondeterministic, so the fixture asserts
 // only that they return a positive value; every other line is deterministic
 // and the golden file pins it byte for byte.
@@ -408,6 +408,32 @@ asm fn storeIndexedSized(): int64 {
     mov rax, [rsp+rsi*2-25];
 }
 
+asm fn doubleSumArgs(a: double, b: double): double {
+    addsd xmm0, xmm1;
+}
+
+asm fn doubleScaleArgs(a: double, factor: double): double {
+    mulsd xmm0, xmm1;
+}
+
+asm fn floatSumArgs(a: float, b: float): float {
+    cvtss2sd xmm0, xmm0;
+    cvtss2sd xmm1, xmm1;
+    addsd xmm0, xmm1;
+    cvtsd2ss xmm0, xmm0;
+}
+
+asm fn mixedDoubleInt(a: double, b: int64): double {
+    cvtsi2sd xmm1, rdi;
+    addsd xmm0, xmm1;
+}
+
+asm fn mixedIntDouble(a: int64, b: double): double {
+    cvtsi2sd xmm1, rdi;
+    addsd xmm1, xmm0;
+    movsd xmm0, xmm1;
+}
+
 asm fn doubleCopy(a: int64, b: int64): int64 {
     movq xmm0, rdi;
     movq xmm1, rsi;
@@ -617,3 +643,8 @@ print(doubleNarrow(4609434218613702656));
 print(doubleAddExt(4609434218613702656, 4612248968380809216));
 print(doubleUnordered(4609434218613702656));
 print(doubleUnordered(9221120237041090560));
+print(doubleSumArgs(1.5, 2.25));
+print(doubleScaleArgs(3.0, 4.0));
+print(floatSumArgs(1.25f, 2.5f));
+print(mixedDoubleInt(2.5, 3));
+print(mixedIntDouble(3, 2.5));
