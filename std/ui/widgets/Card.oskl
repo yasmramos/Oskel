@@ -1,0 +1,53 @@
+// `std.ui.widgets.Card` is a class module: one file, one public class.
+
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Panel as Panel;
+import std.ui.widgets.Text as Text;
+import std.ui.widgets.internal as internal;
+
+// A bordered panel with a title strip above its child. The title is a 16 px
+// heading and the child sits below it with an 8 px gap; `withPadding` and
+// `withSize` are the Panel methods, and `withStyle` replaces the surface, the
+// border, the title colour and the title strip.
+class Card extends Panel {
+  title: string;
+  content;
+  borderColor: int = 0xFFE5E7EB;
+  borderWidth: int = 1;
+  titleColor: int = 0xFF111827;
+  titleBackground: int = 0xFFFFFFFF;
+  titleHeight: int = 28;
+
+  fn init(title: string, child) {
+    self.title = title;
+    self.content = child;
+    let column = Column(8, [Text(title, 16).withColor(self.titleColor), child]);
+    super(0xFFFFFFFF, 12, column);
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, titleColor: int,
+               titleBackground: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.titleColor = titleColor;
+    self.titleBackground = titleBackground;
+    _ = self.child.children[0].withColor(titleColor);
+    return self;
+  }
+
+  fn collect(out: array) {
+    let width = self.borderWidth;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h,
+          self.borderColor, "", 0);
+    internal.push(out, "rect", self.x + width, self.y + width,
+          self.w - width * 2, self.h - width * 2, self.background, "", 0);
+    internal.push(out, "rect", self.x + width, self.y + width,
+          self.w - width * 2, self.titleHeight, self.titleBackground, "", 0);
+    self.child.collect(out);
+  }
+}

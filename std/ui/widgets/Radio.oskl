@@ -1,0 +1,83 @@
+// `std.ui.widgets.Radio` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// One radio option. A click or Space selects it and calls `onChange(true)`;
+// clicking an already selected radio does nothing. A `RadioGroup` sets the
+// `group` field and routes Left/Right through it, so the arrows move inside
+// the group. `withStyle` replaces the colours.
+class Radio extends Component implements contracts.Interactive {
+  label: string;
+  selected: bool;
+  onChange: function;
+  group: any = nil;
+  size: int = 14;
+  box: int = 16;
+  gap: int = 8;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFF9CA3AF;
+  selectedColor: int = 0xFF2563EB;
+  color: int = 0xFF000000;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(label: string, selected: bool, onChange: function) {
+    self.label = label;
+    self.selected = selected;
+    self.onChange = onChange;
+  }
+
+  fn withStyle(background: int, borderColor: int, selectedColor: int, color: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.selectedColor = selectedColor;
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.box + self.gap + measure(self.label, self.size),
+            internal.max(self.box, int(self.size * 1.4))];
+  }
+
+  fn collect(out: array) {
+    let top = self.y + int((self.h - self.box) / 2);
+    let border = self.disabled ? self.disabledColor : self.borderColor;
+    internal.push(out, "rect", self.x, top, self.box, self.box, border, "", 0);
+    internal.push(out, "rect", self.x + 2, top + 2, self.box - 4, self.box - 4,
+          self.background, "", 0);
+    if (self.selected) {
+      let inset = int(self.box / 4);
+      internal.push(out, "rect", self.x + inset, top + inset,
+            self.box - inset * 2, self.box - inset * 2,
+            self.disabled ? self.disabledColor : self.selectedColor, "", 0);
+    }
+    internal.push(out, "text", self.x + self.box + self.gap,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.box - self.gap, self.size,
+          self.disabled ? self.disabledColor : self.color, self.label, self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor,
+            "", self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled || self.selected) {
+      return false;
+    }
+    self.selected = true;
+    self.onChange(true);
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.group == nil) {
+      return false;
+    }
+    return self.group._moveFrom(self, delta);
+  }
+}

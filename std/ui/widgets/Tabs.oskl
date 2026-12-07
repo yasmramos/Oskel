@@ -1,0 +1,230 @@
+// `std.ui.widgets.Tabs` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A horizontal tab header. `selected` is the active tab index; a click selects
+// the tab under the pointer, Left/Right move the selection while focused and
+// Home/End jump to the first or last tab. `onChange(index)` runs on every
+// change. The widget draws only the header: the caller swaps the content.
+class Tabs extends Component implements contracts.Interactive {
+  labels: array;
+  selected: int;
+  onChange: function;
+  size: int = 14;
+  paddingX: int = 12;
+  paddingY: int = 8;
+  gap: int = 4;
+  background: int = 0xFFF3F4F6;
+  activeBackground: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF6B7280;
+  activeColor: int = 0xFF111827;
+  underlineColor: int = 0xFF2563EB;
+  underlineHeight: int = 2;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  disabledBackground: int = 0xFFF3F4F6;
+  disabledColor: int = 0xFF9CA3AF;
+  widths: array = [];
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+
+  fn init(labels: array, selected: int, onChange: function) {
+    self.labels = labels;
+    self.selected = selected;
+    self.onChange = onChange;
+  }
+
+  fn withStyle(background: int, activeBackground: int, hoverBackground: int,
+               color: int, activeColor: int) {
+    self.background = background;
+    self.activeBackground = activeBackground;
+    self.hoverBackground = hoverBackground;
+    self.color = color;
+    self.activeColor = activeColor;
+    return self;
+  }
+
+  fn withSize(paddingX: int, paddingY: int, size: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    self.size = size > 0 ? size : 14;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withPadding(paddingX: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    return self;
+  }
+
+  fn withUnderline(color: int, height: int) {
+    self.underlineColor = color;
+    self.underlineHeight = height > 0 ? height : 0;
+    return self;
+  }
+
+  fn _measureTabs(measure: function): array {
+    let widths = [];
+    var i = 0;
+    while (i < len(self.labels)) {
+      widths[len(widths)] = measure(self.labels[i], self.size) + self.paddingX * 2;
+      i = i + 1;
+    }
+    self.widths = widths;
+    return widths;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let widths = self._measureTabs(measure);
+    var width = 0;
+    var i = 0;
+    while (i < len(widths)) {
+      if (i > 0) {
+        width = width + self.gap;
+      }
+      width = width + widths[i];
+      i = i + 1;
+    }
+    return [width, int(self.size * 1.4) + self.paddingY * 2 + self.underlineHeight];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self._measureTabs(measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    var x = self.x;
+    var i = 0;
+    while (i < len(self.widths)) {
+      let width = self.widths[i];
+      var fill = self.background;
+      if (self.disabled) {
+        fill = self.disabledBackground;
+      } else if (i == self.selected) {
+        fill = self.activeBackground;
+      } else if (i == self.hoverIndex) {
+        fill = self.hoverBackground;
+      }
+      internal.push(out, "rect", x, self.y, width, self.h - self.underlineHeight,
+            fill, "", 0);
+      var textColor = i == self.selected ? self.activeColor : self.color;
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      }
+      internal.push(out, "text", x + self.paddingX,
+            self.y + int((self.h - self.underlineHeight + self.size) / 2),
+            width - self.paddingX * 2, self.size, textColor, self.labels[i],
+            self.size);
+      if (i == self.selected && !self.disabled) {
+        internal.push(out, "rect", x, self.y + self.h - self.underlineHeight,
+              width, self.underlineHeight, self.underlineColor, "", 0);
+      }
+      x = x + width + self.gap;
+      i = i + 1;
+    }
+    if (self.focus && !self.disabled && self.selected >= 0 &&
+        self.selected < len(self.widths)) {
+      var fx = self.x;
+      var j = 0;
+      while (j < self.selected) {
+        fx = fx + self.widths[j] + self.gap;
+        j = j + 1;
+      }
+      internal.push(out, "focus", fx, self.y, self.widths[self.selected], self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn _indexAt(x: int): int {
+    var cursor = self.x;
+    var i = 0;
+    while (i < len(self.widths)) {
+      if (x >= cursor && x < cursor + self.widths[i]) {
+        return i;
+      }
+      cursor = cursor + self.widths[i] + self.gap;
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled || index < 0 || index >= len(self.labels) ||
+        index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    self.onChange(index);
+    return true;
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || index < 0 || index >= len(self.labels) ||
+        index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    self.onChange(index);
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    var next = self.selected + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= len(self.labels)) {
+      next = len(self.labels) - 1;
+    }
+    return self.select(next);
+  }
+
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.labels) - 1);
+  }
+}
