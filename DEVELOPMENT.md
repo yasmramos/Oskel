@@ -3164,7 +3164,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic and 13.6 explicit memory widths; labels/branches and indexed memory operands landed, so floating-point parameters are later)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths and 13.7 floating-point parameters/returns; labels/branches and indexed memory operands landed; struct/callback parameters and a C variadic remain)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
@@ -3331,6 +3331,16 @@ machine code. The VM and WebAssembly never execute a body.
   out-of-range immediate, a width that disagrees with the register, or a width
   on `lea` is rejected with the instruction's position. The width travels
   through `.oskc` (format version 9).
+- **13.7 (done) — floating-point parameters and returns.** A `float`/`double`
+  parameter travels in the XMM registers by its ordinal among floating-point
+  parameters, and a `float`/`double` return comes back in `xmm0`; the AOT thunk
+  already marshals those classes. The body keeps naming integer/pointer
+  arguments with the System V GPRs on both targets; a Win64 build remaps the
+  positional GPR and XMM argument registers into that contract through a
+  stack-staged exchange. A floating-point argument that the target passes on
+  the stack (the fifth Win64 argument, the ninth System V SSE argument) is
+  rejected with a lowering error instead of reading the wrong slot.
+
 - The supported surface is straight-line, GPR plus scalar SSE double: `mov`
   (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and
   `byte`/`word`/`dword`/`qword [mem], imm`),
@@ -3354,7 +3364,9 @@ machine code. The VM and WebAssembly never execute a body.
   `asm function '<name>' is only available for x86-64 native targets` and exit
   65; an unused one binds `nil` and builds. Both match the rule that a
   target-specific feature must fail cleanly rather than emit a binary that
-  diverges.
+  diverges. A struct or callback parameter/return and a C variadic remain
+  rejected: they need the aggregate and variadic marshalling paths, which the
+  asm prologue does not expose.
 
 Testing: `tests/native_build_asm.oskl` is built and run by
 `tests/asm_case.cmake` (CTest `oskel.build_asm`), which compares a golden

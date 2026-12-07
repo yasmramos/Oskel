@@ -14,7 +14,7 @@
 // same `CodeGen` primitives the rest of the AOT backend uses, so the assembly
 // shares the emitter's encoding rules and label fixups.
 //
-// The supported surface is straight-line and GPR-only: no SSE. A form outside
+// The supported surface is straight-line, GPR plus scalar SSE. A form outside
 // that surface is a `LoweringError` with the instruction's source position,
 // never a silently mis-encoded instruction. The 32-bit (`eax`..`r15d`),
 // 16-bit (`ax`..`r15w`) and 8-bit (`al`..`r15b`, `spl`/`bpl`/`sil`/`dil` and
@@ -29,13 +29,14 @@
 namespace native_asm {
 
 // Emits `fn`'s prologue, body and epilogue at the current position. The caller
-// binds the function's label first. The body sees the target's argument
-// registers -- System V AMD64 (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) or
-// Win64 (`rcx`, `rdx`, `r8`, `r9`) -- and returns in `rax`; the compiler emits
-// the epilogue, so a body must not `ret`, `leave` or write `rbp`/`rsp`.
-// `abi` decides how the incoming arguments are normalized: a body names its
-// arguments with the System V registers, so a Microsoft x64 target copies
-// rcx/rdx/r8/r9 into rdi/rsi/rdx/rcx before the body runs.
+// binds the function's label first. The body names integer/pointer arguments
+// with the System V GPRs (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) and
+// float/double arguments with the XMM registers in declaration order; an
+// integer/pointer result returns in `rax` and a floating-point result in
+// `xmm0`. The compiler emits the epilogue, so a body must not `ret`, `leave` or
+// write `rbp`/`rsp`. `abi` decides how the incoming arguments are normalized:
+// a Microsoft x64 target remaps its positional GPR and XMM registers into that
+// contract before the body runs.
 void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi);
 
 }  // namespace native_asm

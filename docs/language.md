@@ -2723,10 +2723,12 @@ register (`xmm0`..`xmm15`), an integer literal, or a memory operand
 may carry an explicit width before the bracket (`byte`, `word`, `dword` or
 `qword`), which a memory-immediate `mov` needs because the immediate alone
 does not name a width; only `mov` accepts the width, and on a register form it
-must match the register. The body sees the target's argument registers
-(System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; Win64: `rcx`, `rdx`, `r8`,
-`r9`) and returns in `rax`; the compiler emits the prologue and the epilogue,
-so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+must match the register. The body names integer and pointer arguments with the
+System V GPRs (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) and `float`/`double`
+arguments with the XMM registers in their declaration order (`xmm0`, `xmm1`,
+...); an integer or pointer result comes back in `rax` and a floating-point
+result in `xmm0`. The compiler emits the prologue and the epilogue, so a body
+must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
 The GPR surface supports `mov`
 (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and a
@@ -2747,9 +2749,10 @@ the instruction's source position, not a mis-encoded instruction. A memory
 operand may carry an explicit `byte`/`word`/`dword`/`qword` width; a
 memory-immediate `mov` needs it, and a register form must match it. An indexed
 memory operand uses a 64-bit index and scale 1/2/4/8; `rsp`/`r12` cannot be the
-index. A floating-point, struct or callback parameter/return and a C variadic
-are rejected at compile time, because the body's ABI is the scalar integer
-path; a `ptr` or `cstring` parameter travels as the raw address.
+index. A `float`/`double` parameter or return is supported; a struct or
+callback parameter/return and a C variadic are rejected at compile time,
+because they need an aggregate or variadic marshalling the asm prologue does
+not expose. A `ptr` or `cstring` parameter travels as the raw address.
 
 The SSE surface adds `xmm0`..`xmm15` and scalar double operations. `movsd`
 moves an xmm register to or from another xmm register or `[base+disp]` (the
@@ -2760,8 +2763,9 @@ register and a GPR. The arithmetic mnemonics are `addsd`, `subsd`, `mulsd`,
 64-bit integer and a double, and `cvtsd2ss`/`cvtss2sd` narrow and widen. An
 xmm register in a GPR-only instruction, a GPR where an xmm operand is required,
 a GPR-to-GPR `movq` and an xmm memory base are compile errors. A `float` or
-`double` parameter or return is still rejected, so a body receives a double as
-a 64-bit payload (`movq xmm0, rdi`) and returns one the same way:
+`double` parameter arrives in `xmm0`, `xmm1`, ... and a result returns in
+`xmm0`, so the body can work on it directly. The bit-level form is still
+available when a caller wants to pass the payload through a GPR:
 
 ```oskel
 asm fn addDoubleBits(a: int64, b: int64): int64 {
@@ -2769,6 +2773,10 @@ asm fn addDoubleBits(a: int64, b: int64): int64 {
     movq xmm1, rsi;
     addsd xmm0, xmm1;
     movq rax, xmm0;
+}
+
+asm fn addDoubles(a: double, b: double): double {
+    addsd xmm0, xmm1;
 }
 ```
 
@@ -2786,11 +2794,15 @@ asm fn waitReady(): void {
 }
 ```
 
-A body names its arguments with the System V registers on both targets: a
-Microsoft x64 build copies `rcx`/`rdx`/`r8`/`r9` into `rdi`/`rsi`/`rdx`/`rcx`
-before the body runs, so one body is correct on Linux and Windows. A fifth
+A body uses the same argument contract on both targets: a
+Microsoft x64 build remaps the positional `rcx`/`rdx`/`r8`/`r9` GPRs and the
+XMM registers into `rdi`/`rsi`/`rdx`/`rcx` and `xmm0`, `xmm1`, ... before the
+body runs, so one body is correct on Linux and Windows. A fifth integer
 argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
-x64, where the 32-byte shadow space separates them from the return address.
+x64, where the 32-byte shadow space separates them from the return address. A
+floating-point argument that the target passes on the stack (the fifth Win64
+argument or the ninth System V SSE argument) is rejected with a lowering error,
+because the body has no stack-argument convention for it.
 
 The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
 `jbe`, `ja`, `jae`, `jp`/`jpe` and `jnp`/`jpo`, with the Intel alias spellings

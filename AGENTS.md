@@ -1900,9 +1900,10 @@ corpus are clean.
   unsupported scale, a 32-bit sub-register, an xmm register in a GPR-only
   instruction, a GPR where an xmm operand is required, or an xmm memory base
   is a clear build error (exit 65) with the instruction's line and column.
-  `float`/`double` parameters and returns remain rejected: a body exchanges a
-  double as a 64-bit payload with `movq`, because the thunk is still the scalar
-  GPR path.
+  `float`/`double` parameters arrive in `xmm0`, `xmm1`, ... and a floating-point
+  result returns in `xmm0`; integer/pointer arguments keep the System V GPRs,
+  and a Win64 build remaps its positional GPR/XMM registers into that contract.
+  A struct or callback parameter/return and a C variadic remain rejected.
 - A memory operand may carry `byte`/`word`/`dword`/`qword` before the bracket.
   `mov [mem], imm` needs it because the immediate alone has no width; on a
   register form the width must match the register. The parser stores it in

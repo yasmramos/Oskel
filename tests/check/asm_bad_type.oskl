@@ -1,6 +1,9 @@
 // expect-exit: 65
-// This slice's body is GPR-only, so a floating-point parameter is rejected at
-// compile time rather than marshalled into the wrong register.
-asm fn bad(x: double): int64 {
+// A struct parameter needs the aggregate marshalling path, which the asm
+// prologue does not expose; reject it at compile time instead of passing a
+// pointer where the body expects the value.
+struct Pair { first: int64; second: int64; }
+
+asm fn bad(x: Pair): int64 {
     mov rax, 1;
 }
