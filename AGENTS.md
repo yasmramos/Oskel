@@ -1050,12 +1050,16 @@ corpus are clean.
 ## Benchmarks
 
 - `benchmarks/` holds the suite: `startup`, `fib`, `arith`, `arrays`,
-  `strings` and `classes`, each written once per language, all printing the
-  same checksum. `classes` is the row that measures the class representation
-  (construction, method dispatch, field access) and `cpp` is its zero-overhead
-  reference column; `arith` measures a top-level integer loop, which the AOT
-  register allocator wins by 350x because the tiered JIT compiles a *called*
-  proto and the root chunk runs once.
+  `strings`, `classes` and `classes-shared`, each written once per language
+  where the shape exists, all printing the same checksum. `classes` is the row
+  that measures the class representation (construction, method dispatch, field
+  access) and `cpp` is its zero-overhead reference column; `classes-shared` is
+  the same workload over a class with no `init`, the only shape the AOT backend
+  gives a shared method table, so it is **Oskel-only** and every other column
+  reports `n/a` with the missing file named (an `Unavailable`, not a `fail`).
+  `arith` measures a loop inside a leaf function, which the JIT now compiles on
+  its first call (`Jit::getHot` compiles a proto that has a backward branch
+  immediately) and the AOT register allocator still wins.
   `python3 benchmarks/run.py` runs what is installed and prints a Markdown
   table; `--output docs/benchmarks.md` regenerates the checked-in one. It is
   not in CI: it needs `cc`, `node`, `lua` and `luajit`, and a timing test on a

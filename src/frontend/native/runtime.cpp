@@ -8614,6 +8614,9 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label arrayHeader = cg.newLabel();
   CodeGen::Label allocHeader = cg.newLabel();
+  CodeGen::Label arrayItem = cg.newLabel();
+  CodeGen::Label sized = cg.newLabel();
+  CodeGen::Label noBlock = cg.newLabel();
   CodeGen::Label arrayDone = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
@@ -8621,7 +8624,9 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.movReg(Rbx, Rdi);  // kind
+  cg.subRegImm32(Rsp, 16);
+  cg.movReg(Rbx, Rdi);         // kind
+  cg.movToMem(Rbp, -24, Rsi);  // capacity hint
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayHeader);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotMapHeaderSize));
@@ -8632,22 +8637,46 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movImmToMem(Rax, kTableLengthOffset, 0);
-  cg.movImmToMem(Rax, kTableCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableBlockOffset, 0);
+  cg.movReg(R12, Rax);  // the header, kept across the block allocation
+  cg.movImmToMem(R12, kTableLengthOffset, 0);
+  cg.movImmToMem(R12, kTableCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableBlockOffset, 0);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayDone);
-  cg.movImmToMem(Rax, kTableHashCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableHashBlockOffset, 0);
-  cg.movImmToMem(Rax, kTableClassNameOffset, 0);
-  cg.movImmToMem(Rax, kTableMethodsOffset, 0);
+  cg.movImmToMem(R12, kTableHashCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableHashBlockOffset, 0);
+  cg.movImmToMem(R12, kTableClassNameOffset, 0);
+  cg.movImmToMem(R12, kTableMethodsOffset, 0);
   cg.bind(arrayDone);
-  cg.movReg(Rdx, Rax);
+  // A literal knows how many slots it will store, so its block is allocated
+  // once instead of grown on the first insert. The count is a capacity only:
+  // the length stays 0 and the VM/WebAssembly ignore the hint entirely.
+  cg.movFromMem(R8, Rbp, -24);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noBlock);
+  cg.testReg(Rbx);
+  cg.jcc(Jcc::Eq, arrayItem);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kMapEntrySize));
+  cg.jmp(sized);
+  cg.bind(arrayItem);
+  cg.movImm(Rdx, 16);  // one AotValue per array slot
+  cg.bind(sized);
+  cg.movReg(Rdi, R8);
+  cg.imulReg(Rdi, Rdx);
+  cg.callLabel(env.alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(R12, kTableBlockOffset, Rax);
+  cg.movFromMem(R9, Rbp, -24);
+  cg.movToMem(R12, kTableCapacityOffset, R9);
+  cg.bind(noBlock);
+  cg.movReg(Rdx, R12);
   cg.movImm(Rax, kTagArray);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, done);
   cg.movImm(Rax, kTagMap);
   cg.bind(done);
+  cg.addImm32(Rsp, 16);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -9060,6 +9089,7 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   CodeGen::Label noMethod = cg.newLabel();
   CodeGen::Label methodStore = cg.newLabel();
   CodeGen::Label append = cg.newLabel();
+  CodeGen::Label haveBlock = cg.newLabel();
   CodeGen::Label store = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -9132,16 +9162,25 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassField);
+  // The block usually has room (a literal is pre-sized and growth doubles), so
+  // the capacity check is inline and the helper is reached only on growth.
+  cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableCapacityOffset);
+  cg.movReg(R10, R8);
+  cg.addImm32(R10, 1);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Ae, haveBlock);
   cg.movReg(Rdi, R12);
-  cg.movFromMem(Rsi, R12, kTableLengthOffset);
-  cg.addImm32(Rsi, 1);
+  cg.movReg(Rsi, R10);
   cg.movImm(Rdx, kMapEntrySize);
   cg.callLabel(env.blockEnsure);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
+  cg.bind(haveBlock);
   cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableBlockOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
-  cg.addReg(R8, Rax);
+  cg.addReg(R8, R9);
   cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
@@ -9153,6 +9192,11 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R11, Rbp, -48);
   cg.movToMem(R10, 0, R9);
   cg.movToMem(R10, 8, R11);
+  // A map has no hash index until it grows past the threshold, and the helper
+  // returns immediately when there is none; skip the call instead.
+  cg.movFromMem(R10, R12, kTableHashCapacityOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, next);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, R12, kTableLengthOffset);
   cg.subRegImm32(Rsi, 1);
@@ -13092,6 +13136,7 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
     }
   }
   cg.movImm(Rdi, 1);            // kind 1 = map
+  cg.xorReg(Rsi, Rsi);          // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);          // r12 = the result map
 
@@ -15529,6 +15574,7 @@ void emitStructMapFromBytes(CodeGen& cg, const AotStructLayout& ret, std::int64_
                             int depth = 0) {
   const ffi::StructLayout& layout = ret.layout;
   cg.movImm(Rdi, 1);  // a map, not an array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);  // the AotMap*, kept across the memberSet calls
 
@@ -19115,6 +19161,7 @@ void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   emitPathCopy(cg, R12, env.alloc, env.fail, *env.msgOom, msgNul);
   cg.movToMem(Rbp, kPath, Rax);
   cg.xorReg(Rdi, Rdi);  // kind 0: array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kArray, Rdx);
   cg.movImmToMem(Rbp, kIndex, 0);
@@ -19200,6 +19247,7 @@ void emitFsStatBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.bind(done);
   cg.movImm(Rdi, 1);  // kind 1: map
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kMap, Rdx);
   const auto setField = [&](CodeGen::Label key, std::int64_t tag, std::int32_t value) {

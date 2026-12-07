@@ -1,0 +1,47 @@
+// Benchmark: the `classes` workload over a class *without* `init`.
+//
+// The arithmetic, the checksum and the loop are those of `classes.oskl`; only
+// the construction shape differs. A class with no `init` lets the AOT backend
+// share one method table per class (PHASE 6.8) instead of building a table and
+// a closure per method for every instance, so the two rows together say what
+// the per-instance representation costs in time, not only in memory.
+//
+// The other languages have no such switch -- a constructor is a constructor --
+// so the row is Oskel-only and every other column reports `n/a`.
+class Point {
+  x: int;
+  y: int;
+
+  fn add(o: Point): Point {
+    var r = Point();
+    r.x = self.x + o.x;
+    r.y = self.y + o.y;
+    return r;
+  }
+
+  fn dot(o: Point): int {
+    return self.x * o.x + self.y * o.y;
+  }
+
+  fn shift(dx: int): Point {
+    self.x = self.x + dx;
+    return self;
+  }
+}
+
+var n = 200000;
+var p = Point();
+p.x = 1;
+p.y = 2;
+var q = Point();
+q.x = 3;
+q.y = 5;
+var acc = 0;
+var i = 0;
+while (i < n) {
+  var r = p.add(q);
+  acc = acc + r.dot(p);
+  p = p.shift(1);
+  i = i + 1;
+}
+print("classes ${acc} ${n}");
