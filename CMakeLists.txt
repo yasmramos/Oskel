@@ -1017,6 +1017,11 @@ if(BUILD_TESTING)
   add_test(NAME oskelp.oskl_suite
     COMMAND "$<TARGET_FILE:oskelp>" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp")
+  # `oskelp test` writes its per-test runner under `<package>/target/tests` and
+  # removes it again, so two runs of the suite in one tree delete each other's
+  # files: the loser reports `oskel: cannot read file` and then a failing
+  # `remove`. The two suites share the directory, so they must not overlap.
+  set_tests_properties(oskelp.oskl_suite PROPERTIES RESOURCE_LOCK oskelp_target)
 
   # The same suite through a hosted AOT image, so the implementation stays
   # buildable by the compiler it drives. Skipped where the x86-64 image cannot
@@ -1030,6 +1035,7 @@ if(BUILD_TESTING)
       "-DAOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-native"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_oskl.cmake")
+  set_tests_properties(oskelp.oskl_native PROPERTIES RESOURCE_LOCK oskelp_target)
 
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
