@@ -334,6 +334,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **`std.http.client.open` releases a failed connection portably.** The error
+  path called the POSIX-only `close`, so a Windows connect failure tried to call
+  `nil` instead of returning `{fd: -1, error: ...}`. It now uses `closeSocket`,
+  which both bindings provide.
+
+- **`PlatformFreestanding::waitReadable` compiles under stricter narrowing
+  diagnostics.** The descriptor is cast to `int` explicitly when the `pollfd`
+  is built, so a compiler that widens the element before the aggregate
+  initialization does not reject the conversion.
+
 - `measureText` on Windows falls back to the GDI font manager when
   DirectWrite is unavailable, so text advances are no longer zero.
 - The hosted thread records are 16-byte aligned: Darwin clears a
