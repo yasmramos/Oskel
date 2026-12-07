@@ -37,6 +37,12 @@ may change between minor versions.
   `oskel build` and WebAssembly agree; `tests/native_build_ui_layout.oskl` and
   `oskel.build_binary_ui_layout` pin the behaviour.
 
+- **A generated priority dashboard opens `docs/BACKLOG.md`.**
+  `tools/backlog_dashboard.py` counts the active items per priority and per area
+  from the file itself, and `tests/check_backlog_dashboard.cmake` fails the
+  suite when the table is stale or an active item carries no `[P0]`..`[P3]` tag,
+  so the counts cannot drift from the list they describe.
+
 - **A `classes` benchmark and a C++ column.** `benchmarks/classes.oskl` builds a
   `Point`, adds it to another and accumulates the sum's dot product over
   200 000 iterations -- the first row that measures what a class costs
@@ -462,6 +468,14 @@ may change between minor versions.
   iterative path.
 
 ### Fixed
+
+- **The reference and the development notes no longer contradict the
+  compiler on `let` and class equality.** `docs/language.md` §4.3 assigned to a
+  `let` binding and §4.5 used `try` at the top level, both of which the compiler
+  rejects; the examples now use `var` and a function body. `DEVELOPMENT.md`
+  PHASE 6.8 said two class instances compare unequal, while the implemented rule
+  (and §3.2) is structural over the declared fields with the class name in the
+  identity; the note is corrected and the decision is recorded there.
 
 - **Invalid UTF-8 source is rejected at the first bad byte.** The lexer
   validates the whole source before tokenizing, so an invalid lead byte, an

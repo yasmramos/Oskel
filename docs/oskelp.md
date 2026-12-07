@@ -818,7 +818,11 @@ identically.
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
-- No build profiles. `target/<name>` is the only output.
+- No build profiles and no debug/release distinction: `target/<name>` is the
+  only output and `oskelp build` always emits the same image. The AOT backend
+  has no optimization level to select, so a `--release` flag would change
+  nothing; adding one before it does something would be a cosmetic lie. Read
+  this as "there is one profile", not "the release profile is missing".
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
 
