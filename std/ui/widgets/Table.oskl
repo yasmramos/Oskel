@@ -89,6 +89,19 @@ class Table extends List {
     if (!self.selectable && !self.sortable) {
       return false;
     }
+    if (!self.selectable) {
+      let over = self.contains(x, y) && self._inHeader(y);
+      var changed = false;
+      if (self.hover != over) {
+        self.hover = over;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
     return super.setHover(x, y);
   }
 
