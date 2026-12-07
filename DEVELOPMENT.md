@@ -972,8 +972,17 @@ Consequences of the desugaring, documented so they are not surprises:
 
 - An instance **is a map at runtime** (`type(p)` is `"map"`), so the map surface
   applies (`in`, `len`, `for ... in`, indexing, nesting, collections).
-- Two instances compare **unequal** even with identical fields, because their
-  method entries are distinct closures and closures compare by identity (§3.2).
+- Two instances of the same class compare **structurally over their declared
+  fields** (§3.2): the method table lives outside the map entries, so the
+  per-instance method closures never take part in `==`. The class **name** is
+  part of the identity, so an instance is never equal to a plain map or to an
+  instance of another class, including a subclass instance against its parent.
+  A class of the same name declared in another module is the same class. This
+  is deliberate: two `Point(1, 2)` values are the same point, while a class
+  instance and a plain map with the same keys stay distinct. The VM, the AOT
+  backend and WebAssembly implement the same rule; `tests/58_classes.oskl`,
+  `tests/84_class_inheritance.oskl`, `tests/43_cyclic_equality.oskl` and
+  `tests/native_build_wasm_classes.oskl` pin it.
 - A class name **is** a module's public name, because a class desugars to a
   top-level constructor `fn`: `geom.Point(3, 4)` reaches it through the qualified
   form and the value is a `function`. (A `struct` name, by contrast, is not a
@@ -3519,9 +3528,16 @@ the heap and the global table, with no GIL.
 - **15.1 (done) — OS threads, shared heap, `Mutex` and `Channel`.** The VM
   forks itself per worker (`VM::fork`): the child owns its registers, frames,
   locals and debug stack, while the globals, values and thread manager are
-  shared. Reference counts are atomic and deferred destruction is thread-local.
-  The cycle collector stays quiescent while `runtimeThreadCount() > 0`; it
-  reclaims worker-created cycles at the first safe point after the last join.
+  shared. The value graph is safe to move between threads by construction:
+  `RefCounted::refs` is a `std::atomic<std::uint32_t>` (increment `relaxed`,
+  the decrement that reaches zero `acq_rel`), and `destroyRefCounted` drains a
+  `thread_local` intrusive list, so a value can be released on whichever worker
+  last held it without a global lock. The cycle collector stays quiescent while
+  `runtimeThreadCount() > 0`; its registry is guarded by a recursive mutex for
+  `link`/`unlink`, and it reclaims worker-created cycles at the first safe point
+  after the last join. This is ownership transfer and a safe collector, not
+  synchronization of shared writes: two workers mutating one array or map
+  without a `Mutex` is a data race, as in Java.
   `src/runtime/threading.{h,cpp}` owns the thread records, the mutex registry and
   the channel queues. `std/thread.oskl` is a thin Oskel layer over the
   `threadStart`/`threadJoin`/`mutex*`/`channel*` builtins. Data races on a

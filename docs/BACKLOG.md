@@ -179,6 +179,12 @@ a section is a closed item.
     never a refcount; `copySlotValueAt` now asserts the source kind is scalar so
     a refcounted value cannot silently reach it.
 
+13. **[P2]** The 1.0 performance bar is not recorded. The measurements live in
+    §6 (PHASE 14): `fib` 22 ms, `arith` 8 ms, a call ~8.4 ns fixed plus
+    3.3 ns/arg. Either commit to a target (for example `fib` under 15 ms) and
+    close it before 1.0, or record it as post-1.0 in `DEVELOPMENT.md`. Today
+    neither document says which, so the plan cannot be called done or deferred.
+
 ---
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
@@ -867,7 +873,19 @@ a section is a closed item.
     engines uses a failure that exists at run time: a division by zero, an
     out-of-range index or `panic`, which is what the thirty
     `native_build_*.oskl` fixtures that call `pcall` do.
+
+48. **[P2]** `asm fn` is x86-64-AOT-only, so a program that uses it is not
+    portable across the three engines: the VM traps a call and WebAssembly
+    refuses the declaration. The surface is large (GPR, SSE, 32/16/8-bit and
+    high-byte sub-registers, indexed memory, explicit widths, labels and
+    branches, `syscall`, `in`/`out`, `cpuid`, `rdtsc`), and PHASE 16.5 would
+    have to interpret all of it. `docs/language.md` §7.6.1 now states that a
+    program using `asm fn` is native-only. The remaining decision is whether it
+    stays a language-level escape hatch or moves to a standard-library/native
+    build surface; this item tracks that decision, not a missing port.
+
 ---
+
 ## 7. FFI (`src/runtime/ffi.cpp`)
 
 ---
@@ -878,6 +896,16 @@ a section is a closed item.
    point but is not exercised by any test.
 
 6. **[P2]** `threshold` grows with `trackedCount` without bound.
+
+7. **[P2]** No test drives allocation and release from several workers at once.
+    `tests/87_std_thread.oskl` and `tests/88_std_thread_sync.oskl` are
+    deterministic by design: they share globals and pass values through a
+    `Channel`, but they do not build and drop many values on many threads. The
+    atomic reference count and the thread-local deferred-destruction list are
+    therefore exercised serially, and the quiescent collector only after the
+    joins. Add a stress fixture (workers allocate, publish through a `Channel`
+    and release, run under `-DOSKEL_GC_STRESS`) so the contract
+    `DEVELOPMENT.md` PHASE 15.1 states is tested, not only written down.
 
 ---
 
@@ -1068,6 +1096,42 @@ a section is a closed item.
     the debt cannot come back.
     `@MustUse` stays a compiler warning, not a lint rule: `oskel` already
     reports a discarded call, and a second copy could disagree with it.
+
+17. **[P2]** `oskel fmt` is the highest-ROI tooling gap before 1.0. The
+    formatter can reuse the rewrite infrastructure `oskelint --fix` already has:
+    parse, render a canonical layout, write only when the text changes. Closure:
+    `oskel fmt [--check] <path>` is idempotent on `std`, `examples` and
+    `tools/oskelp/src`, and `oskel fmt --check` gates the suite. Without it,
+    style wars start with the second contributor.
+
+18. **[P2]** `oskel check --json` for editors. Emit
+    `{file, line, column, severity, code, message}` once `CompileError` and
+    `Warning` carry a stable code (§10 #3/#4). The VS Code extension already
+    parses stderr on save (`editors/vscode/src/diagnostics.js`); a JSON mode
+    removes the string matching and is the prerequisite for an LSP. Closure:
+    `--json` reports a parse error, a compile error and a warning, and the
+    extension consumes it in a test.
+
+19. **[P2]** Decide whether `oskelp` has a public registry. If it does, the
+    lockfile must record a content hash per package before `oskelp` is called
+    stable, or two builds of one lockfile can resolve to different bytes. If it
+    does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
+    local. The local registry already publishes and yanks; the missing decision
+    is the trust model, not the code.
+
+20. **[P3]** `oskelp build` has no debug/release distinction because the AOT
+    backend has no optimization level (item 13), and a `--release` that changed
+    nothing would be a cosmetic lie. State it prominently in `docs/oskelp.md`: a
+    Cargo user expects `--release`, and an absent flag is better than a silent
+    no-op one, but only if the absence is documented.
+
+21. **[P2]** The §6 async, JIT (PHASE 14) and own-linker (PHASE 10.3) items are
+    design diaries -- measurements, reverted experiments, traps and future work
+    -- not actionable backlog entries. Move the narrative to `docs/` (the
+    `phase10-arm64-design.md`/`phase11-async-design.md` pattern) and leave
+    atomic, tagged items with closure criteria. Until that split lands, keep an
+    "atomic follow-ups" list at the top of each essay so a contributor can act
+    without reading the whole history.
 
 ---
 
@@ -1415,3 +1479,18 @@ git history. Item numbers are stable and never reused.
   launcher that runs it on the VM, the installed package ships the source under
   `share/oskelp/src`, and `oskelp.oskl_suite`, `oskelp.oskl_native` and
   `oskelp.end_to_end` replace `oskelp.oskl_parity` and `tests/oskelp_test.cpp`.
+
+### Documentation
+
+These were spec/compiler contradictions rather than numbered backlog items, so
+they have no `§N #M` reference; they are recorded here so the close is
+traceable.
+
+- `docs/language.md` §4.3 assigned `2` to a `let` binding, which the compiler
+  rejects (`cannot assign to immutable variable 'x'`), and §4.5's union example
+  used `try` at the top level, where it is also rejected. Both examples now use
+  `var` and a function body, and §4.5 states that a union is not narrowed.
+- `DEVELOPMENT.md` PHASE 6.8 said two instances compare unequal; the
+  implemented rule (and `docs/language.md` §3.2) is structural over the declared
+  fields, with the class name in the identity. The development note is corrected
+  and the decision is recorded there.

@@ -437,6 +437,14 @@ may change between minor versions.
 
 ### Fixed
 
+- **The reference and the development notes no longer contradict the
+  compiler on `let` and class equality.** `docs/language.md` §4.3 assigned to a
+  `let` binding and §4.5 used `try` at the top level, both of which the compiler
+  rejects; the examples now use `var` and a function body. `DEVELOPMENT.md`
+  PHASE 6.8 said two class instances compare unequal, while the implemented rule
+  (and §3.2) is structural over the declared fields with the class name in the
+  identity; the note is corrected and the decision is recorded there.
+
 - **Invalid UTF-8 source is rejected at the first bad byte.** The lexer
   validates the whole source before tokenizing, so an invalid lead byte, an
   overlong form, a surrogate half, a code point above U+10FFFF or a truncated

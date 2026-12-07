@@ -2751,7 +2751,11 @@ Oskel source, without a macro layer (there is no `asm!`). The declaration is
 module-level metadata, like `native fn` and `extern "C"`; the body is a
 target-neutral list of instructions that the AOT backend assembles. The
 development VM cannot execute the body and the WebAssembly backend has no
-inline assembly, so a call is a trap on the VM and a build error on WASM.
+inline assembly, so a call is a trap on the VM and a build error on WASM. Treat
+an `asm fn` as **native-only**: a program that calls one is not portable across
+the three engines. For portable code use a plain `fn` over the standard library
+(and `extern "C"` for hosted code); `asm fn` is the escape hatch for the bare
+metal and freestanding targets that need it.
 
 ```oskel
 asm fn add(a: int64, b: int64): int64 {
