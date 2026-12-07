@@ -23,9 +23,7 @@ bool isIdentChar(char c) {
   return std::isalnum(value) != 0 || c == '_';
 }
 
-char lowerAscii(char c) {
-  return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
+char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
 bool startsWithIgnoreCase(const std::string& text, const std::string& prefix) {
   if (text.size() < prefix.size()) return false;
@@ -201,18 +199,17 @@ std::vector<Item> methods(std::initializer_list<const char*> names) {
 }
 
 std::vector<Item> arrayMethods() {
-  return methods({"push",    "pop",     "shift",    "unshift",  "insert",   "removeAt",
-                  "slice",   "concat",  "join",     "contains", "indexOf",  "map",
-                  "filter",  "each",    "find",     "any",      "all",      "reduce",
-                  "sum",     "reversed", "clone",   "clear",    "sort",     "sorted",
-                  "length"});
+  return methods({"push",   "pop",  "shift",    "unshift", "insert", "removeAt", "slice",
+                  "concat", "join", "contains", "indexOf", "map",    "filter",   "each",
+                  "find",   "any",  "all",      "reduce",  "sum",    "reversed", "clone",
+                  "clear",  "sort", "sorted",   "length"});
 }
 
 std::vector<Item> stringMethods() {
-  return methods({"upper",        "lower",   "trim",      "trimStart", "trimEnd",
-                  "contains",     "startsWith", "endsWith", "indexOf", "substr",
-                  "reversed",     "repeat",  "split",     "lines",     "chars",
-                  "replace",      "replaceFirst", "padStart", "padEnd", "length"});
+  return methods({"upper",    "lower",        "trim",     "trimStart", "trimEnd",
+                  "contains", "startsWith",   "endsWith", "indexOf",   "substr",
+                  "reversed", "repeat",       "split",    "lines",     "chars",
+                  "replace",  "replaceFirst", "padStart", "padEnd",    "length"});
 }
 
 std::vector<Item> mapMethods() {
@@ -336,8 +333,8 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       symbol.detail = typeSpelling(binding->type);
       symbol.kind = binding->kind == Tok::Const ? Constant : Variable;
       if (symbol.detail.empty()) {
-        symbol.detail = binding->kind == Tok::Const ? "const" : (binding->kind == Tok::Let ? "let"
-                                                                                          : "var");
+        symbol.detail =
+            binding->kind == Tok::Const ? "const" : (binding->kind == Tok::Let ? "let" : "var");
       }
       symbol.line = child->line;
       if (context.cursorLine >= child->line && !binding->type.name.empty()) {
@@ -454,16 +451,15 @@ std::string receiverBefore(const std::string& head) {
 
 std::vector<Item> builtinItems() {
   static const char* const names[] = {
-      "print",      "len",        "str",        "repr",       "int",        "float",
-      "double",     "bool",       "type",       "ord",        "chr",        "panic",
-      "error",      "isError",    "pcall",      "range",      "input",      "args",
-      "time",       "clock",      "sleep",      "random",     "seed",       "cstring",
-      "buffer",     "cstr",       "byteLen",    "loadByte",   "storeByte",  "intToPtr",
-      "ptrToInt",   "free",       "floatBits",  "bitsFloat",  "doubleBits", "bitsDouble",
-      "cErrno",     "cSetErrno",  "env",        "exec",       "fsOpen",     "fsRead",
-      "fsWrite",    "fsSeek",     "fsClose",    "readFile",   "writeFile",  "fileExists",
-      "fsRemove",   "fsRename",   "fsMkdir",    "fsRmdir",    "fsList",     "fsStat",
-      "fsCwd",      "fsChdir",    "memSize",    "dlopen",     "dlsym",      "cfn"};
+      "print",      "len",      "str",       "repr",     "int",       "float",      "double",
+      "bool",       "type",     "ord",       "chr",      "panic",     "error",      "isError",
+      "pcall",      "range",    "input",     "args",     "time",      "clock",      "sleep",
+      "random",     "seed",     "cstring",   "buffer",   "cstr",      "byteLen",    "loadByte",
+      "storeByte",  "intToPtr", "ptrToInt",  "free",     "floatBits", "bitsFloat",  "doubleBits",
+      "bitsDouble", "cErrno",   "cSetErrno", "env",      "exec",      "fsOpen",     "fsRead",
+      "fsWrite",    "fsSeek",   "fsClose",   "readFile", "writeFile", "fileExists", "fsRemove",
+      "fsRename",   "fsMkdir",  "fsRmdir",   "fsList",   "fsStat",    "fsCwd",      "fsChdir",
+      "memSize",    "dlopen",   "dlsym",     "cfn"};
   std::vector<Item> items;
   items.reserve(sizeof(names) / sizeof(names[0]));
   for (const char* name : names) items.push_back({name, "builtin", Function});
