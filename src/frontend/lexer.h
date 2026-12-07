@@ -126,6 +126,18 @@ struct TokenPart {
   int col = 1;
 };
 
+// A piece of source the parser discards but a formatter must preserve: the
+// whitespace, comments and shebang line between two tokens. `offset` and
+// `length` index the newline-normalized source `LexedSource::source`.
+struct Trivia {
+  enum class Kind { Whitespace, LineComment, BlockComment, Shebang };
+  Kind kind = Kind::Whitespace;
+  size_t offset = 0;
+  size_t length = 0;
+  int line = 1;
+  int col = 1;
+};
+
 struct Token {
   Tok type = Tok::Eof;
   std::string lexeme;
@@ -139,8 +151,25 @@ struct Token {
   bool intNeedsNegation = false;
   double floatValue = 0;
   std::vector<TokenPart> parts;
+  // Byte range in `LexedSource::source`; `lex()` leaves both zero. A string
+  // literal's range covers its quotes, so a formatter re-emits it verbatim
+  // instead of rebuilding it from the decoded `parts`.
+  size_t offset = 0;
+  size_t length = 0;
+  // Only `lexWithTrivia` fills this: the trivia between the previous token and
+  // this one. `lex()` keeps it empty, so the parser is unchanged.
+  std::vector<Trivia> leading;
 
   bool is(Tok t) const { return type == t; }
+};
+
+struct LexedSource {
+  // The newline-normalized text every `offset` refers to. Formatting writes
+  // this text, so CRLF and lone CR input become LF output.
+  std::string source;
+  std::vector<Token> tokens;
+  // Trivia after the last token (comments and blank lines at end of file).
+  std::vector<Trivia> trailing;
 };
 
 // `internal` lets a source the compiler generates spell the `$`-prefixed
@@ -148,3 +177,9 @@ struct Token {
 // `$slice` in a program is still "unexpected character '$'".
 std::vector<Token> lex(const std::string& source, int startLine = 1, int startCol = 1,
                        bool internal = false);
+
+// The formatter's entry point: the same tokens, each carrying its leading
+// trivia and its raw byte range. The token stream itself is identical to
+// `lex()`, so a new token cannot be seen by one and missed by the other.
+LexedSource lexWithTrivia(const std::string& source, int startLine = 1, int startCol = 1,
+                          bool internal = false);

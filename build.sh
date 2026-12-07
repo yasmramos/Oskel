@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Builds the development engine into build/oskel, the host compiler into
-# build/oskelc, the binding generator into build/bindgen and the linter into
-# build/oskelint.
+# build/oskelc, the binding generator into build/bindgen, the linter into
+# build/oskelint, the formatter into build/oskel-fmt and the language server
+# into build/oskel-lsp.
 # Usage: ./build.sh
 #   CXX=clang++ ./build.sh
 #   CXXFLAGS="-O0 -g" ./build.sh
@@ -95,3 +96,17 @@ echo "Built build/oskelp"
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelint \
     tools/oskelint.cpp tools/oskelint_main.cpp $FRONTEND_SOURCES $RUNTIME_SOURCES $SDL3_LIBS
 echo "Built build/oskelint"
+
+# The formatter. It shares the compiler's token stream (`lexWithTrivia`) and
+# links the front end only, so it carries no VM.
+# shellcheck disable=SC2086
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
+    tools/oskel_fmt_main.cpp $FRONTEND_SOURCES
+echo "Built build/oskel-fmt"
+
+# The language server. It shares the front end with the compiler and the
+# formatter, so an editor sees the same diagnostics and the same layout.
+# shellcheck disable=SC2086
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp $FRONTEND_SOURCES
+echo "Built build/oskel-lsp"

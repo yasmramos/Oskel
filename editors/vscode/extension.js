@@ -4,11 +4,11 @@
 // editor diagnostics, so a type error shows on the line that caused it instead
 // of in a terminal the author has to switch to.
 //
-// There is no language server here on purpose. The compiler already prints
+// The save-time check is the default because the compiler already prints
 // `file:line:col: error: message` and exits 65, which is everything a
-// `DiagnosticCollection` needs; a protocol would add a second process and a
-// second vocabulary without adding a single diagnostic. A check costs about
-// 2 ms, so one per save is free.
+// `DiagnosticCollection` needs. `oskel-lsp` adds live diagnostics and
+// formatting through the same front end; it is started by an explicit command
+// so a user without the server installed keeps the save-time path unchanged.
 //
 // The binary is `oskel`, the development engine: `oskelc -c` is not a check but
 // a compile to a `.oskc` image beside the source, and a check must not write into
@@ -19,6 +19,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { parseDiagnostics, messageForFailure } = require('./src/diagnostics.js');
 const { SaveGuard } = require('./src/save-guard.js');
+const { LspClient, resolveLspBinary } = require('./src/lsp-client.js');
 
 const LANGUAGE = 'oskel';
 const CONFIG = 'oskel.check';
@@ -40,6 +41,7 @@ const saveGuard = new SaveGuard();
 
 let collection = null;
 let warnedMissingBinary = false;
+let lspClient = null;
 
 function config() {
   const settings = vscode.workspace.getConfiguration(CONFIG);
@@ -226,14 +228,38 @@ function activate(context) {
     }),
 
     vscode.commands.registerCommand('oskel.checkFile', checkActiveFile),
-    vscode.commands.registerCommand('oskel.clearDiagnostics', () => collection.clear())
+    vscode.commands.registerCommand('oskel.clearDiagnostics', () => collection.clear()),
+    vscode.commands.registerCommand('oskel.startLanguageServer', startLanguageServer)
   );
+}
+
+async function startLanguageServer() {
+  if (lspClient) {
+    vscode.window.showInformationMessage('Oskel: the language server is already running.');
+    return;
+  }
+  const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  const client = new LspClient(vscode, resolveLspBinary(vscode), folder);
+  try {
+    await client.start();
+    lspClient = client;
+    vscode.window.showInformationMessage('Oskel: language server started.');
+  } catch (error) {
+    client.stop();
+    vscode.window.showErrorMessage(
+      `Oskel: cannot start oskel-lsp (${error.message}). Install Oskel or set "oskel.lsp.path".`
+    );
+  }
 }
 
 function deactivate() {
   for (const token of inFlight.values()) if (token.kill) token.kill();
   inFlight.clear();
   if (collection) collection.dispose();
+  if (lspClient) {
+    lspClient.stop();
+    lspClient = null;
+  }
 }
 
 module.exports = { activate, deactivate };

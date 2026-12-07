@@ -197,10 +197,20 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
 # the project and package manager (a launcher for the Oskel implementation)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
     tools/oskelp_launcher.cpp
+
+# the formatter (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
+    tools/oskel_fmt_main.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
+
+# the language server (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp \
+    src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
-builds the same six targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`, `oskelint`).
+builds the same eight targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
+`oskelint`, `oskel-fmt`, `oskel-lsp`).
 
 ### oskelc (the host compiler)
 
@@ -337,6 +347,41 @@ A lint warning exits 0; it never fails a build. See
 [docs/oskelint.md](docs/oskelint.md) for the rule and where the builtin names
 come from.
 
+### oskel-fmt (the formatter)
+
+`oskel-fmt` rewrites a source into one canonical layout. It uses the
+compiler's own token stream, so it changes whitespace only: strings, escapes,
+interpolations and comments survive byte for byte, and the formatted file
+compiles to the same token stream as the original. The same command line is
+reachable as `oskel fmt`:
+
+```sh
+./build/oskel-fmt mylib.oskl          # rewrite in place
+./build/oskel-fmt --check mylib.oskl  # report the files that would change
+./build/oskel-fmt - < mylib.oskl      # standard input to standard output
+./build/oskel fmt mylib.oskl          # the same through the engine
+```
+
+`--check` exits `1` when a file would change, so it can gate a CI job. The
+layout is idempotent; spacing around `<`/`>` and `?`/`:` is preserved because
+only a parser can tell a generic call from a comparison and a ternary from an
+optional type. See [docs/oskel-fmt.md](docs/oskel-fmt.md).
+
+### oskel-lsp (the language server)
+
+`oskel-lsp` speaks the Language Server Protocol over stdin/stdout. It publishes
+the front-end compiler's parse errors, compile errors and warnings, and formats
+through the same core as `oskel-fmt`, so an editor sees what the CLI sees:
+
+```sh
+oskel-lsp --stdio
+```
+
+It links no VM, no JIT and no AOT backend. Completion, hover and go-to-definition
+are not implemented yet; the lifecycle, diagnostics and formatting are. See
+[docs/oskel-lsp.md](docs/oskel-lsp.md) for the capability table and the Neovim
+and VS Code setup.
+
 ## Usage
 
 ```text
@@ -347,6 +392,10 @@ oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
+oskel-fmt <file.oskl>      rewrites the file into the canonical layout
+oskel-fmt --check <file>   reports the files that would change (exit 1)
+oskel fmt <file.oskl>      the same formatter through the engine
+oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
@@ -753,7 +802,7 @@ Ideas for future versions:
   the portable language and library surface already compiles to native code.
 - User-defined methods on structs.
 - Better Unicode support (grapheme clusters and locale-aware case mapping).
-- More tooling: formatter and debugger.
+- More tooling: a debugger.
 
 Editor support: a VS Code syntax-highlighting extension lives in
 [`editors/vscode`](editors/vscode).
