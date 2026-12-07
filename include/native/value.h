@@ -50,6 +50,13 @@ enum class AotTag : std::uint64_t {
   // `oskel_init_globals` seeds every slot with this tag and `GETGLOBAL` fails
   // on it with the hosted engine's "undefined variable '<name>'" (exit 70).
   Unset = 12,
+  // A method body stored in a shared class method table (DEVELOPMENT.md PHASE
+  // 6.8). It is a `Func` value in every respect except that its receiver is not
+  // captured: a `bound_call` hands it the receiver as one trailing argument.
+  // The tag never reaches the program -- a shared table is only ever read by
+  // the fused `obj.name(...)` call -- but it is a distinct tag so `bound_call`
+  // can tell the two apart without aligning code addresses.
+  Unbound = 13,
 };
 
 // On-image layout of a string: an 8-byte length followed by the bytes. The
