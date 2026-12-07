@@ -141,8 +141,8 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "Slider" || kind == "List" ||
-      kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
+      kind == "Input" || kind == "Slider" || kind == "DoubleSlider" ||
+      kind == "List" || kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
       kind == "Rating") {
     if (!node.disabled) {
       out[len(out)] = node;
@@ -217,10 +217,10 @@ fn focusHit(root: any, x: int, y: int): bool {
     return false;
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Input" && kind != "Slider" && kind != "List" &&
-      kind != "Table" && kind != "Menu" && kind != "MenuBar" &&
-      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-      kind != "Expander" && kind != "Rating") {
+      kind != "Input" && kind != "Slider" && kind != "DoubleSlider" &&
+      kind != "List" && kind != "Table" && kind != "Menu" &&
+      kind != "MenuBar" && kind != "Switch" && kind != "Radio" &&
+      kind != "Tabs" && kind != "Expander" && kind != "Rating") {
     return clearFocus(root);
   }
   let list = [];
@@ -295,7 +295,8 @@ fn draggingControl(node: any): any {
     }
     return draggingControl(node.child);
   }
-  if (kind == "Slider" || kind == "TextField" || kind == "Input") {
+  if (kind == "Slider" || kind == "DoubleSlider" || kind == "TextField" ||
+      kind == "Input") {
     if (node.dragging) {
       return node;
     }

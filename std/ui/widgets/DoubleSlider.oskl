@@ -1,0 +1,228 @@
+// `std.ui.widgets.DoubleSlider` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.Slider as Slider;
+import std.ui.widgets.contracts as contracts;
+
+// A horizontal floating-point slider. It owns a `Slider` over a fixed integer
+// grid and maps that grid to `[min, max]`, so the drawing, pointer hit testing
+// and focus ring stay the same code path as the integer widget. `onChange`
+// receives the snapped `double` value after a pointer press, a drag or an
+// arrow key. `withStep` snaps to a grid, `withTicks` draws marks and
+// `withVertical` swaps the axes.
+class DoubleSlider extends Component implements contracts.Interactive {
+  min: double;
+  max: double;
+  value: double;
+  step: double = 0.01;
+  onChange: function;
+  inner: Slider;
+  dragging: bool = false;
+  resolution: int = 100000;
+
+  fn init(min: double, max: double, value: double, onChange: function) {
+    self.min = min;
+    self.max = max;
+    if (self.max < self.min) {
+      self.max = self.min;
+    }
+    self.value = self._clamp(value);
+    self.onChange = onChange;
+    self.inner = Slider(0, self.resolution, self._toRaw(self.value),
+      (raw: int) => {
+        let previous = self.value;
+        self.value = self._snap(self._fromRaw(raw));
+        self.inner.value = self._toRaw(self.value);
+        if (self.value != previous && self.onChange != nil) {
+          self.onChange(self.value);
+        }
+      });
+    self.inner.step = self._stepToRaw(self.step);
+  }
+
+  fn withStep(step: double) {
+    self.step = step > 0.0 ? step : 0.0;
+    self.value = self._snap(self.value);
+    self.inner.value = self._toRaw(self.value);
+    self.inner.step = self._stepToRaw(self.step);
+    return self;
+  }
+
+  fn withVertical(enabled: bool) {
+    self.inner.withVertical(enabled);
+    return self;
+  }
+
+  fn withTicks(step: double) {
+    self.inner.withTicks(self._ticksToRaw(step));
+    return self;
+  }
+
+  fn withTickColor(color: int) {
+    self.inner.withTickColor(color);
+    return self;
+  }
+
+  fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
+    self.inner.withStyle(trackColor, fillColor, thumbColor);
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    self.inner.disabled = enabled;
+    if (enabled) {
+      self.inner.clearPressed();
+      self.pressed = false;
+      self.dragging = false;
+    }
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return self.inner.measure(maxWidth, measure);
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self.inner.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    self.inner.x = self.x;
+    self.inner.y = self.y;
+    self.inner.w = self.w;
+    self.inner.h = self.h;
+    self.inner.disabled = self.disabled;
+    self.inner.focus = self.focus;
+    self.inner.hover = self.hover;
+    self.inner.pressed = self.pressed;
+    self.inner.collect(out);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    self.inner.disabled = self.disabled;
+    let changed = self.inner.setHover(x, y);
+    self.hover = self.inner.hover;
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    self.inner.disabled = self.disabled;
+    let changed = self.inner.setPressed(x, y);
+    self.hover = self.inner.hover;
+    self.pressed = self.inner.pressed;
+    self.dragging = self.inner.dragging;
+    return changed;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    self.inner.disabled = self.disabled;
+    let changed = self.inner.dragTo(x, y);
+    self.hover = self.inner.hover;
+    self.pressed = self.inner.pressed;
+    self.dragging = self.inner.dragging;
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    let changed = self.inner.clearPressed();
+    self.hover = self.inner.hover;
+    self.pressed = self.inner.pressed;
+    self.dragging = self.inner.dragging;
+    return changed;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    var steps = delta;
+    if (self.inner.vertical) {
+      steps = -steps;
+    }
+    let next = self._snap(self.value + double(steps) * self.step);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.inner.value = self._toRaw(next);
+    if (self.onChange != nil) {
+      self.onChange(next);
+    }
+    return true;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+
+  fn _clamp(value: double): double {
+    if (value < self.min) {
+      return self.min;
+    }
+    if (value > self.max) {
+      return self.max;
+    }
+    return value;
+  }
+
+  fn _snap(value: double): double {
+    var next = self._clamp(value);
+    if (self.step > 0.0) {
+      let steps = int((next - self.min) / self.step + 0.5);
+      next = self.min + double(steps) * self.step;
+      next = self._clamp(next);
+    }
+    return self._round(next);
+  }
+
+  // Binary floating point turns `0.3` into `0.30000000000000004`; nine decimal
+  // places are well below the internal grid and keep a reported value readable.
+  fn _round(value: double): double {
+    if (value > 1000000000.0 || value < -1000000000.0) {
+      return value;
+    }
+    return double(int(value * 1000000000.0 +
+      (value >= 0.0 ? 0.5 : -0.5))) / 1000000000.0;
+  }
+
+  fn _toRaw(value: double): int {
+    if (self.max <= self.min) {
+      return 0;
+    }
+    var ratio = (value - self.min) / (self.max - self.min);
+    if (ratio < 0.0) {
+      ratio = 0.0;
+    }
+    if (ratio > 1.0) {
+      ratio = 1.0;
+    }
+    return int(ratio * double(self.resolution) + 0.5);
+  }
+
+  fn _fromRaw(raw: int): double {
+    if (self.max <= self.min) {
+      return self.min;
+    }
+    return self._round(self.min + (self.max - self.min) * double(raw) /
+           double(self.resolution));
+  }
+
+  fn _stepToRaw(step: double): int {
+    if (step <= 0.0 || self.max <= self.min) {
+      return 1;
+    }
+    let raw = int(step / (self.max - self.min) * double(self.resolution) + 0.5);
+    return raw > 0 ? raw : 1;
+  }
+
+  fn _ticksToRaw(step: double): int {
+    if (step <= 0.0 || self.max <= self.min) {
+      return 0;
+    }
+    let raw = int(step / (self.max - self.min) * double(self.resolution) + 0.5);
+    return raw > 0 ? raw : 1;
+  }
+}

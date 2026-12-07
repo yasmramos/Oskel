@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
+  floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,
+  value, onChange)` maps a fixed internal grid to the requested range, so it
+  reuses the integer `Slider` drawing, pointer hit testing and focus ring while
+  exposing `double` values; `withStep` snaps to a decimal grid, `withVertical`
+  swaps the axes, and `withTicks`/`withTickColor`/`withStyle` configure the
+  track. `Table.withSortable(onSort)` sorts on a header click, flips the
+  direction on a second click and marks the active header with `^`/`v`;
+  `withSortColumn(column, ascending)` and `sortBy(column, ascending)` sort
+  directly, and sorting resets the row selection. Both are pure Oskel over the
+  portable surface, so the VM, `oskel build` and WebAssembly agree;
+  `tests/native_build_ui_controls.oskl`,
+  `oskel.build_binary_ui_controls` and `oskel.build_wasm_ui_controls` pin them.
+
 - **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
   into a canonical layout: two-space indentation, one space around the
   unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,

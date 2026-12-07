@@ -57,6 +57,7 @@ import std.ui.widgets.Text as TextClass;
 import std.ui.widgets.Button as ButtonClass;
 import std.ui.widgets.Checkbox as CheckboxClass;
 import std.ui.widgets.Slider as SliderClass;
+import std.ui.widgets.DoubleSlider as DoubleSliderClass;
 import std.ui.widgets.List as ListClass;
 import std.ui.widgets.Table as TableClass;
 import std.ui.widgets.Menu as MenuClass;
@@ -90,6 +91,7 @@ let Text = TextClass;
 let Button = ButtonClass;
 let Checkbox = CheckboxClass;
 let Slider = SliderClass;
+let DoubleSlider = DoubleSliderClass;
 let List = ListClass;
 let Table = TableClass;
 let Menu = MenuClass;
@@ -519,10 +521,10 @@ fn adjustFocused(root: any, delta: int): bool {
     return false;
   }
   let kind = type(node);
-  if (kind != "Slider" && kind != "List" && kind != "Table" &&
-      kind != "Menu" && kind != "Input" && kind != "MenuBar" &&
-      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-      kind != "Rating") {
+  if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
+      kind != "Table" && kind != "Menu" && kind != "Input" &&
+      kind != "MenuBar" && kind != "Switch" && kind != "Radio" &&
+      kind != "Tabs" && kind != "Rating") {
     return false;
   }
   return node.adjust(delta);
