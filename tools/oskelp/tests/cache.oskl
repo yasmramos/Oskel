@@ -1,0 +1,140 @@
+// The build cache: the entry that describes a build and what invalidates it.
+//
+// The end-to-end test drives the real `oskelp build`; this one pins the rules
+// the cache relies on, in particular that the comparison is on contents rather
+// than on modification times.
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+import oskelp.cache;
+import oskelp.files;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+let _root = "target/tests/cache";
+
+fn _write(target: string, text: string): void {
+  files.makeDirs(path.dirname(target));
+  fs.writeText(target, text);
+}
+
+fn _context(entry: string, output: string, target: string): map {
+  return {
+    compiler: "/usr/bin/oskelc",
+    "compiler-size": "100",
+    "compiler-modified": "200",
+    target: target,
+    mode: "",
+    entry: entry,
+    output: output
+  };
+}
+
+// A project layout with one dependency and a stand-in binary.
+fn _project(name: string): map {
+  let root = path.join(_root, name);
+  files.removeTree(root);
+  let entry = path.join(root, "src/app/main.oskl");
+  let dependency = path.join(root, "src/app/greeting.oskl");
+  _write(entry, "import { message } from app.greeting;\nprint(message(\"x\"));\n");
+  _write(dependency, "fn message(n: string): string { return n; }\n");
+  let binary = path.join(root, "target/app");
+  _write(binary, "binary");
+  let depsFile = path.join(root, "deps.txt");
+  fs.writeText(depsFile, entry + "\n" + dependency + "\n");
+  return {root: root, entry: entry, dependency: dependency, binary: binary, depsFile: depsFile};
+}
+
+@Test
+fn entryLivesUnderTarget(): void {
+  let expected = path.join(path.join(path.join("project", "target"), ".oskelp"), "app");
+  expect(cache.directory("project", "app") == expected,
+         "expected the cache under target/.oskelp, got ${cache.directory("project", "app")}");
+}
+
+@Test
+fn aMissingEntryIsNotUpToDate(): void {
+  let project = _project("missing");
+  let context = _context(project.entry, project.binary, "");
+  expect(!cache.upToDate(cache.directory(project.root, "app"), context, project.binary),
+         "expected no entry to mean a rebuild");
+}
+
+@Test
+fn aStoredBuildIsUpToDate(): void {
+  let project = _project("stored");
+  let cacheDir = cache.directory(project.root, "app");
+  let context = _context(project.entry, project.binary, "");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  expect(cache.upToDate(cacheDir, context, project.binary),
+         "expected a stored build to be up to date");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  expect(cache.upToDate(cacheDir, context, project.binary),
+         "expected a second store to keep the entry valid");
+}
+
+@Test
+fn aSameSizeEditIsNoticed(): void {
+  let project = _project("same-size");
+  let cacheDir = cache.directory(project.root, "app");
+  let context = _context(project.entry, project.binary, "");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  fs.writeText(project.dependency, "fn message(n: string): string { return n; }\n");
+  expect(cache.upToDate(cacheDir, context, project.binary),
+         "expected identical contents to stay up to date");
+  // Same length, one different character: a timestamp cache would miss it.
+  fs.writeText(project.dependency, "fn message(n: string): string { return m; }\n");
+  expect(!cache.upToDate(cacheDir, context, project.binary),
+         "expected a same-size edit to invalidate the entry");
+}
+
+@Test
+fn aMissingInputIsNotUpToDate(): void {
+  let project = _project("missing-input");
+  let cacheDir = cache.directory(project.root, "app");
+  let context = _context(project.entry, project.binary, "");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  dirs.remove(project.dependency);
+  expect(!cache.upToDate(cacheDir, context, project.binary),
+         "expected a deleted input to invalidate the entry");
+}
+
+@Test
+fn aMissingBinaryIsNotUpToDate(): void {
+  let project = _project("missing-binary");
+  let cacheDir = cache.directory(project.root, "app");
+  let context = _context(project.entry, project.binary, "");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  dirs.remove(project.binary);
+  expect(!cache.upToDate(cacheDir, context, project.binary),
+         "expected a deleted binary to invalidate the entry");
+}
+
+@Test
+fn aDifferentContextIsNotUpToDate(): void {
+  let project = _project("context");
+  let cacheDir = cache.directory(project.root, "app");
+  cache.store(cacheDir, _context(project.entry, project.binary, ""), project.depsFile,
+              project.binary);
+  expect(!cache.upToDate(cacheDir, _context(project.entry, project.binary, "x86_64-linux-sysv"),
+                         project.binary),
+         "expected another target to invalidate the entry");
+  expect(cache.upToDate(cacheDir, _context(project.entry, project.binary, ""), project.binary),
+         "expected the recorded target to stay valid");
+}
+
+@Test
+fn aMalformedEntryIsNotUpToDate(): void {
+  let project = _project("malformed");
+  let cacheDir = cache.directory(project.root, "app");
+  let context = _context(project.entry, project.binary, "");
+  cache.store(cacheDir, context, project.depsFile, project.binary);
+  fs.writeText(path.join(cacheDir, "manifest"), "nonsense\n");
+  expect(!cache.upToDate(cacheDir, context, project.binary),
+         "expected a malformed entry to mean a rebuild");
+}

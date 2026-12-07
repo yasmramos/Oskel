@@ -1013,7 +1013,7 @@ if(BUILD_TESTING)
   # The Oskel implementation's own suite, run through the bootstrap launcher.
   # `run_oskelp_case` exercises the same binary end to end; this test keeps the
   # module-level suite (`manifest`, `arguments`, `lockfile`, `registry`,
-  # `workspace`) in the main run.
+  # `workspace`, `cache`) in the main run.
   add_test(NAME oskelp.oskl_suite
     COMMAND "$<TARGET_FILE:oskelp>" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp")
@@ -1499,6 +1499,14 @@ if(BUILD_TESTING)
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelc_parity.cmake")
+
+    # `--deps-file` is what a build cache watches: the root source first, then
+    # every module the program read, standard library modules included.
+    add_test(NAME oskelc.deps_file
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelc_deps_file"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskelc_deps_file.cmake")
 
     # The `.oskc` image is lossless: a program written to an image, run on the
     # VM and lowered to a binary must agree with the source on both. The two

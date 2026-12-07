@@ -287,6 +287,50 @@ missing entry, a version drift, a moved path, a changed registry source or an
 entry the manifest no longer needs fails with the exact reason. `--locked`
 never writes the lockfile.
 
+## The build cache
+
+`oskelp build` (and `run --native`) does not recompile a program that has not
+changed. The compiler writes the files it read (`oskelc --deps-file`): the root
+source, every module the program imports and every standard library module those
+pull in. `oskelp` keeps a copy of each of them beside the binary, in
+`target/.oskelp/<name>/`, together with the entry that describes the build:
+the compiler binary, its size and modification time, the target, the mode, the
+entry path, the output path and the size of the binary it wrote.
+
+A build is skipped when all of that still matches. It prints
+
+```text
+up to date target/hello
+```
+
+instead of `built target/hello`. Anything else rebuilds: an edited source, an
+edited dependency, an edited `std` module, a different `--target` or `--mode`,
+a newer compiler, or a missing binary. `oskelp clean` removes `target/`, and the
+cache with it, so it is the way to force a rebuild.
+
+The comparison is on **contents**, not on modification times. An Oskel source is
+small enough to compare byte for byte, and a timestamp has one-second
+granularity: an edit that keeps the file's size and lands in the same second as
+the previous build would pass a timestamp check and leave a stale binary. Two
+consequences are worth knowing:
+
+- touching a file without changing it is a cache hit, not a rebuild;
+- a `git checkout` that rewrites the same contents keeps the cache valid.
+
+The standard library is covered like any other input, because the compiler lists
+the `std` modules it loaded. Rebuilding the engine itself invalidates the cache
+too: the compiler's size and modification time are part of the entry.
+
+The cache never decides whether a build succeeds: a program that does not
+compile has no entry, so the next build compiles it again and reports the error.
+
+`--deps-file` is part of the compiler's command line, so the `oskelc` (or
+`oskel`) that `oskelp` drives has to accept it. Against an older engine the
+build answers a usage error, and `oskelp` builds once without the list instead
+of failing; no entry is kept, so such a project always rebuilds. The compiler
+and the project manager ship together, so this only affects a hand-installed
+engine.
+
 ## Commands
 
 Every project command -- `build`, `run`, `check`, `test`, `bench`, `metadata`,
@@ -401,6 +445,10 @@ Resolves the graph, writes or checks the lockfile, materialises
 If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which is
 the same pipeline. At a virtual workspace root it builds every member into the
 shared `target/`; `--package` narrows it to one.
+
+A build whose inputs did not change is not run again: it prints
+`up to date target/<name>` instead of `built target/<name>`. See
+[the build cache](#the-build-cache).
 
 ### `oskelp run [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>] [-- <args>...]`
 
@@ -605,6 +653,8 @@ value is a usage error (`64`). A manifest or lockfile that cannot be read is
 ### `oskelp clean`
 
 Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
+`target/` holds the build cache as well, so a `clean` is also the way to force
+a rebuild.
 
 ### `oskelp tree [--package <name>]`
 
@@ -698,11 +748,18 @@ loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
 and runs the suite through that image where the AOT backend can run; and
 `oskelp.end_to_end` drives the launcher through the whole user workflow -- a
 path dependency, a published registry dependency, `--locked`, `update`,
-`update --precise`, `yank`, `outdated`, `metadata`, `bench`, a two-member
-workspace with its error paths, `-p` and `--help`. The native test keeps the
+`update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
+two-member workspace with its error paths, `-p` and `--help`. The native test keeps the
 tool a VM/AOT fixture for the engine: `std.toml`, `std.semver`, `std.fs`,
 `std.fs.dir`, `std.os.process`, `std.path` and the process helpers all have to
 behave identically for it to pass.
+
+The build cache is `cache.oskl`: it keeps the entry under
+`target/.oskelp/<name>/` and answers whether a build can be skipped. Its unit
+tests live in `tests/cache.oskl`; they pin the rules the end-to-end case cannot
+state directly -- an identical rewrite stays valid, a same-size edit does not,
+a deleted input or binary does not, and a malformed entry is a rebuild rather
+than a crash.
 
 Two details are visible in the source and worth knowing:
 

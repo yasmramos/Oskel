@@ -38,7 +38,9 @@ ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
                            const std::string& platform = hostPlatformName());
 
 // The module loader the compiler uses for `import` declarations.
-Compiler::ImportLoader makeImportLoader(ModuleResolver resolver);
+// `deps`, when not null, collects the file of every module the loader reads.
+Compiler::ImportLoader makeImportLoader(ModuleResolver resolver,
+                                        std::vector<std::string>* deps = nullptr);
 
 struct ModuleScanners {
   Parser::EnumScanner enums;
@@ -113,15 +115,15 @@ int linkHostedObject(const std::string& objectPath, const std::string& output,
 // reach the hosted linker; both are empty in freestanding mode. When
 // `autoHostedForUi` is set, a program that imports a native UI backend selects
 // the hosted mode and the bundled libraries itself; an explicit mode still
-// wins.
-int buildBinary(const std::string& source, const std::string& name,
-                const std::string& output, const std::string& argv0,
-                const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi,
+// wins. `deps`, when not null, receives the file of every module the program
+// read, so the caller can write the list `--deps-file` asks for.
+int buildBinary(const std::string& source, const std::string& name, const std::string& output,
+                const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
+                bool emitObject, bool autoHostedForUi, bool sourcePositions,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects,
-                const std::string& tool);
+                const std::vector<std::string>& linkObjects, const std::string& tool,
+                TypeRule typeRule, std::vector<std::string>* deps = nullptr);
 
 // Compiles a `.oskc` file (the already-compiled form of a program) to a native
 // binary. The file carries the FFI capabilities it was validated against, and

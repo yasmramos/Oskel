@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **`oskelp build` is cached.** A build whose inputs did not change is not run
+  again: it prints `up to date target/<name>` instead of `built target/<name>`.
+  The compiler now writes the files it read (`oskelc --deps-file <file>`, one
+  absolute path per line, the root source first, `std` modules included) and
+  `oskelp` keeps a copy of each of them under `target/.oskelp/<name>/`
+  alongside the entry that describes the build: the compiler, its size and
+  modification time, the target, the mode, the entry and output paths and the
+  size of the binary. An edit to any of those files, a different target or
+  mode, a newer compiler, a missing binary or an `oskelp clean` rebuilds. The
+  comparison is on contents rather than timestamps, so an edit that keeps a
+  file's size and lands in the same second is still noticed, while a touch or a
+  checkout that rewrites the same bytes stays a cache hit. `run --native` goes
+  through the same path.
+
 - `std.internal.net` works on Windows: the module resolver selects a
   `<module>.<platform>.oskl` variant (the host for the VM, the target for
   `oskel build`), `net.windows.oskl` starts Winsock and uses the 64-bit

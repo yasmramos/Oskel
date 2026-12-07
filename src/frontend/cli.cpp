@@ -419,19 +419,21 @@ void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
 // program. A path that cannot be resolved becomes the compile error
 // "module 'X' not found"; a parse error inside the module is reported with the
 // module's own file name in the message.
-Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
+Compiler::ImportLoader makeImportLoader(ModuleResolver resolver, std::vector<std::string>* deps) {
   // The loader owns its resolver: it outlives the statement that built it. The
   // same resolver backs the parser's scanners, so a module's own imports make
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
   return
-      [resolver, scanners](const std::string& path, int line, int col) -> Compiler::ImportedSource {
+      [resolver, scanners, deps](const std::string& path, int line,
+                                 int col) -> Compiler::ImportedSource {
         std::string file;
         std::string message;
         if (!resolver.resolve(path, file, message)) {
           throw CompileError{message, line, col};
         }
+        if (deps) deps->push_back(file);
         std::string moduleSource;
         if (!readSourceFile(file, moduleSource)) {
           throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
@@ -1175,7 +1177,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
-                TypeRule typeRule) {
+                TypeRule typeRule, std::vector<std::string>* deps) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1212,7 +1214,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   try {
-    compiler.setImportLoader(makeImportLoader(resolver));
+    compiler.setImportLoader(makeImportLoader(resolver, deps));
     bytecode = compiler.compile(program);
     // The chunk remembers where it came from: a runtime error in a generated
     // binary names this path, and the `.oskc` image carries it so building from
@@ -1530,6 +1532,38 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
   return 0;
 }
 
+// Writes the list `--deps-file` asks for: one absolute path per line, the root
+// source first, then every module the program loaded, standard library modules
+// included -- they are read from disk like any other, so a build cache has to
+// see them. Duplicates are dropped and the order is the load order, which keeps
+// the file stable for a program whose imports did not change.
+//
+// Returns false when the file cannot be written. The caller warns and keeps the
+// build's own exit code: the binary is already correct, and a missing list only
+// costs the caller its cache.
+bool writeDepsFile(const std::string& path, const std::vector<std::string>& deps) {
+  std::ofstream out(path, std::ios::binary);
+  if (!out) return false;
+  std::vector<std::string> written;
+  for (const std::string& dep : deps) {
+    std::error_code error;
+    std::string absolute = std::filesystem::absolute(dep, error).lexically_normal().string();
+    if (error) absolute = dep;
+    bool seen = false;
+    for (const std::string& previous : written) {
+      if (previous == absolute) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) continue;
+    written.push_back(absolute);
+    out << absolute << '\n';
+  }
+  out.flush();
+  return static_cast<bool>(out);
+}
+
 // Parses `<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]` and
 // writes the binary. Both entry points call this, so `oskel build` and
 // `oskelc` cannot drift apart in their flags, their defaults or their exit
@@ -1549,6 +1583,8 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   std::vector<std::string> buildLinkLibs;
   std::vector<std::string> buildLibraryPaths;
   std::vector<std::string> buildLinkObjects;
+  std::string buildDepsFile;
+  std::vector<std::string> buildDeps;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
     if (arg == "-o" || arg == "--output") {
@@ -1557,6 +1593,14 @@ int runBuildCommand(const std::vector<std::string> &arguments,
         return 64;
       }
       buildOutput = arguments[++i];
+      continue;
+    }
+    if (arg == "--deps-file") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      buildDepsFile = arguments[++i];
       continue;
     }
     if (arg == "--target") {
@@ -1744,16 +1788,30 @@ int runBuildCommand(const std::vector<std::string> &arguments,
   // exactly as the source would have been lowered. This is the "compile once,
   // use anywhere" path -- the file written on one machine builds on another.
   if (isBytecodeImagePath(buildFile)) {
-    return buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode, buildLinker,
-                                   buildEmitObject, buildSourcePositions, buildLinkLibs,
-                                   buildLibraryPaths, buildLinkObjects, tool);
+    const int code = buildBinaryFromBytecode(
+        buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
+        buildSourcePositions, buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
+    // An image carries its own modules, so the list is the image alone.
+    if (code == 0 && !buildDepsFile.empty()) {
+      buildDeps.push_back(buildFile);
+      if (!writeDepsFile(buildDepsFile, buildDeps)) {
+        std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
+      }
+    }
+    return code;
   }
   std::string buildSource;
   if (!readSourceFile(buildFile, buildSource)) {
     std::cerr << tool << ": cannot read file '" << buildFile << "'\n";
     return 66;
   }
-  return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
-                     buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool, buildTypeRule);
+  buildDeps.push_back(buildFile);
+  const int code =
+      buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
+                  buildEmitObject, !buildModeExplicit, buildSourcePositions, buildLinkLibs,
+                  buildLibraryPaths, buildLinkObjects, tool, buildTypeRule, &buildDeps);
+  if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
+    std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
+  }
+  return code;
 }

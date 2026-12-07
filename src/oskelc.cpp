@@ -43,6 +43,7 @@ const char* kUsage =
     "  --linker <name>           how a hosted build is closed: host (default, $CC)\n"
     "                            or own (the project's linker, x86_64-linux-sysv)\n"
     "  --emit-object             write the hosted relocatable object (input of oskelld)\n"
+    "  --deps-file <file>        write the files the build read, one per line\n"
     "\n"
     "`oskel <file.oskl>` is the development engine that runs the same sources\n"
     "on the VM.\n";
