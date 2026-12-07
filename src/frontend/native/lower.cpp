@@ -351,6 +351,8 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
                           std::int64_t markOffset = 0, bool savesLoopRegs = false) {
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  // `+1` is the `self` slot every function reserves; a frame that saves an arena
+  // mark reserves a slot for it as well.
   const int slots = fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
   cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
   if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);

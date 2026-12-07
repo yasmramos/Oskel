@@ -339,6 +339,15 @@ may change between minor versions.
 
 ### Changed
 
+- **The UI stack is fully typed.** `std.ui`, `std.internal.skia_ui`,
+  `std.internal.skia_window` and the three UI examples drop the
+  `// oskel: loose-types` marker, so every top-level `fn` and lambda spells out
+  its parameter and return types. The widget tree, display list and pointer
+  helpers use `any` where a node or an optional widget is dynamic, and the Skia
+  helpers name the generated `skia.Canvas`/`skia.Paint` classes.
+  `oskel --strict-types` compiles the whole UI stack, and the VM/AOT parity
+  fixture and `oskel.build_examples` are unchanged.
+
 - **`std.clib` constants follow the target's C library.** `EAGAIN`, the socket
   errors and the name errors used to keep the Linux numbers on every platform,
   so a macOS or Windows program that compared `errno()` against them could be
