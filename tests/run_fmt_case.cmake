@@ -21,9 +21,13 @@ if(NOT formatted EQUAL 0)
   message(FATAL_ERROR "oskel-fmt exited ${formatted}, expected 0")
 endif()
 
-execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
-                        "${target}" "${SOURCE_DIR}/expected.oskl" RESULT_VARIABLE same)
-if(NOT same EQUAL 0)
+# `oskel-fmt` always writes LF, while a Windows checkout may materialize the
+# fixtures with CRLF; compare the line content, not the checkout's endings.
+file(READ "${target}" actual)
+file(READ "${SOURCE_DIR}/expected.oskl" expected)
+string(REPLACE "\r\n" "\n" actual "${actual}")
+string(REPLACE "\r\n" "\n" expected "${expected}")
+if(NOT actual STREQUAL expected)
   message(FATAL_ERROR "oskel-fmt output differs from tests/fmt/expected.oskl")
 endif()
 
