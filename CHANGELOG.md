@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **A `classes` benchmark and a C++ column.** `benchmarks/classes.oskl` builds a
+  `Point`, adds it to another and accumulates the sum's dot product over
+  200 000 iterations -- the first row that measures what a class costs
+  (construction, method dispatch, field access) rather than arrays or strings.
+  `benchmarks/classes.cpp` is its zero-overhead reference, and the runner grows
+  a `cpp` column (`$CXX`, `-O2 -std=c++17`) with a `.cpp` per benchmark, so
+  every row is read against a class-based compiled language. On the recorded
+  machine the AOT image takes 87.9 ms against 0.6 ms in C++, 78.8 ms in Java
+  and 105.9 ms in CPython; the README explains the gap (a map plus a
+  per-instance method table, a call through `oskel_bound_call`, an arena that
+  never reclaims) and the `arith` bullet is corrected: the 12.7 ms is the AOT,
+  not the VM, because the tiered JIT compiles a called proto and the top-level
+  chunk runs once.
+
 - **Classic widgets in `std.ui`.** `Divider`, `Badge`, `ProgressBar`, `Switch`,
   `Radio`, `RadioGroup`, `Tabs`, `Expander`, `Rating`, `Card` and `FormField`
   join the widget layer as class modules under `std/ui/widgets/` and are

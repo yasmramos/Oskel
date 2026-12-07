@@ -41,7 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WASM_RUNNER = REPO / "tests" / "run_wasm.cjs"
-BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings")
+BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes")
 DEFAULT_BASELINE = "oskel-aot"
 TIMEOUT = 300.0
 
@@ -159,6 +159,26 @@ def cc_impls():
     return [Implementation("c", prepare_c,
                            lambda stem, workdir: [str(workdir / f"{stem}_c")],
                            [cc, "--version"])]
+
+
+def cpp_impls():
+    """The C++ reference point: a class with methods, the same shape Oskel
+    lowers a class to, built by a GCC/Clang-style C++ driver (`$CXX`)."""
+    cxx = os.environ.get("CXX") or which("c++", "g++", "clang++")
+    if not cxx:
+        return []
+
+    def prepare_cpp(stem, workdir):
+        proc = subprocess.run([cxx, "-O2", "-std=c++17", "-o", str(workdir / f"{stem}_cpp"),
+                               str(HERE / f"{stem}.cpp")],
+                              capture_output=True, text=True, timeout=TIMEOUT)
+        if proc.returncode != 0:
+            detail = proc.stderr.strip().splitlines()
+            raise Broken(detail[-1] if detail else "c++ failed")
+
+    return [Implementation("cpp", prepare_cpp,
+                           lambda stem, workdir: [str(workdir / f"{stem}_cpp")],
+                           [cxx, "--version"])]
 
 
 def toolchain_impls():
@@ -366,7 +386,7 @@ def main():
     args.oskel = find_oskel()
 
     impls = (oskel_impls(args.oskel, bool(which("node")), not args.no_wasm)
-             + cc_impls() + toolchain_impls() + interpreter_impls())
+             + cc_impls() + cpp_impls() + toolchain_impls() + interpreter_impls())
     if args.list:
         for impl in impls:
             print(impl.name)

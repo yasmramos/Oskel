@@ -1,0 +1,44 @@
+// Benchmark: build and use objects with methods.
+//
+// A `Point` is constructed, added to another, and the sum's dot product is
+// accumulated; every iteration allocates one instance and makes three method
+// calls. This is the row that measures what a class costs: the construction,
+// the dispatch and the field access, none of which the other rows exercise.
+// The AOT backend represents a class as a map plus a method table (PHASE 6.8),
+// so an instance with an `init` keeps a per-instance table; the sizes stay
+// small enough that allocation is not the whole measurement.
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn add(o: Point): Point {
+    return Point(self.x + o.x, self.y + o.y);
+  }
+
+  fn dot(o: Point): int {
+    return self.x * o.x + self.y * o.y;
+  }
+
+  fn shift(dx: int): Point {
+    self.x = self.x + dx;
+    return self;
+  }
+}
+
+var n = 200000;
+var p = Point(1, 2);
+var q = Point(3, 5);
+var acc = 0;
+var i = 0;
+while (i < n) {
+  var r = p.add(q);
+  acc = acc + r.dot(p);
+  p = p.shift(1);
+  i = i + 1;
+}
+print("classes ${acc} ${n}");

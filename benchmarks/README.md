@@ -1,6 +1,6 @@
 # Benchmarks
 
-Four small programs, written once per language, that do the same work and print
+Six small programs, written once per language, that do the same work and print
 the same checksum. The point is not to win a shoot-out but to have a number to
 regress against, and to catch the kind of bug a micro-test misses: the arena
 limit that killed `oskel build` on arrays (`docs/BACKLOG.md` §6 item 33) and the
@@ -26,12 +26,13 @@ WebAssembly column.
 | `arith` | a 20 000 000-iteration integer loop, no allocation | `arith 399999980000000` |
 | `arrays` | append 200 000 integers, then sum them | `arrays 19999900000 200000` |
 | `strings` | build 20 000 short strings, join with `,`, split, sum lengths | `strings 208889 20000 188890` |
+| `classes` | 200 000 iterations of construct, `add`, `dot` and `shift` on a `Point` | `classes 2666746669800000 200000` |
 
 Oskel appears four times: `oskel-vm` (the development VM, JIT on),
 `oskel-nojit` (`--no-jit`), `oskel-aot` (`oskel build`, the freestanding image)
 and `oskel-wasm` (`--target wasm32-freestanding-wasm` under `tests/run_wasm.cjs`).
-The other columns are reference points: C (`-O2`), Rust (`rustc -O`), Go, Java,
-CPython, Node, Lua 5.4 and LuaJIT. A column whose toolchain is not installed is
+The other columns are reference points: C (`-O2`), C++ (`-O2 -std=c++17`), Rust
+(`rustc -O`), Go, Java, CPython, Node, Lua 5.4 and LuaJIT. A column whose toolchain is not installed is
 absent from the table, exactly like a missing `lua`.
 
 The algorithm is the same everywhere and so are the sizes; where a language has
@@ -81,19 +82,28 @@ Two things in it are expected and worth knowing before they look like bugs:
   (`docs/BACKLOG.md` §6 item 35). Caching it (`var p = xs.push;`) makes the
   binary faster; the suite measures the code a user writes instead.
 
-- **`arith` is the one row where the JIT beats the binary, by 12x.** Twenty
-  million iterations of `s = s + i * 2` take 13.9 ms in the VM with the JIT,
-  173.8 ms in the freestanding image and 47.8 ms on Node. `emitIntArith`
-  inlines the `int op int` case, so the helper call is not the cost: the AOT
-  register file lives in the frame, and every operand is reloaded and stored
-  per operation, while the JIT keeps the locals in registers for the whole
-  loop (`docs/BACKLOG.md` §6 item 42). The other rows hide this because a call
-  or an allocation dominates their per-item cost.
+- **`classes` is where the map-plus-closures representation shows.** The AOT
+  binary takes 87.9 ms for 200 000 constructions and 600 000 method calls
+  against 0.6 ms in C++ and 0.9 ms in Rust: an instance is a map with a
+  per-instance method table (an `init` keeps the table off the shared path,
+  PHASE 6.8), every method call goes through `oskel_bound_call`, and the arena
+  never reclaims the instances the loop drops. It is still faster than Java
+  (78.8 ms) and CPython (105.9 ms) on the same work, and 2.4x slower than Node
+  (36.4 ms). Read this row as the cost of the representation, not as a
+  regression: it is the first row that measures it.
+- **`arith` is the row where the AOT beats the VM, by 350x.** Twenty million
+  iterations of `s = s + i * 2` take 12.7 ms in the freestanding image against
+  4445 ms in the VM (with or without the JIT) and 433 ms in the module.
+  PHASE 14.2's register allocator keeps the whole canonical integer loop in
+  physical registers (`docs/BACKLOG.md` §6 item 42). The VM does not JIT it:
+  compilation is tiered on a proto's *calls* (`Jit::getHot`), and the top-level
+  chunk runs once, so the loop is interpreted. The other rows hide the same
+  gap because a call or an allocation dominates their per-item cost.
 
 ## Adding a benchmark
 
-Add `<name>.oskl`, `.c`, `.rs`, `.go`, `.java`, `.py`, `.js` and `.lua` beside
-the others, print one line whose values are computed from the same algorithm in
+Add `<name>.oskl`, `.c`, `.cpp`, `.rs`, `.go`, `.java`, `.py`, `.js` and `.lua`
+beside the others, print one line whose values are computed from the same algorithm in
 every language, and list the name in `BENCHMARKS` in `run.py`. Keep the sizes small enough that the
 whole suite finishes in seconds: the runner multiplies every row by
 `--reps + --warmup`, and `oskel-vm` is 350x slower than C on `fib`. A size that
