@@ -747,6 +747,11 @@ struct AotExternThunk {
   // passes its normalized tail frame to the body in `r11` and its element count
   // in `r12`; the body's prologue normalizes the fixed prefix.
   bool asmBody = false;
+  // The callee's address arrives at run time in the closure's first upvalue
+  // cell instead of a link-time symbol: the `cfn()` shape (BACKLOG §6 item 46).
+  // The address is the cell's payload, so `cfn(addr, "...")` can bind any
+  // address a `dlsym` produced without the image carrying a relocation.
+  bool indirect = false;
   std::vector<AotThunkParam> params;   // flattened to eightbytes, in ABI order
   ffi::ReturnClass returns = ffi::ReturnClass::Int;
   // The declared spellings, read only to truncate the returned integer to its

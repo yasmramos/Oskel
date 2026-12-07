@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1042,236 +1043,250 @@ std::vector<AotExternThunk> collectExternThunks(
     callbacks.push_back(std::move(signature));
     return static_cast<int>(callbacks.size() - 1);
   };
-  for (const Bytecode* proto : protos) {
-    for (const ExternSymbol& symbol : proto->externs) {
-      if (!seen.insert(symbol.name).second) continue;
-      AotExternThunk thunk;
-      thunk.symbol = symbol.name;
-      thunk.arity = symbol.paramTypes.size();
-      thunk.variadic = symbol.variadic;
-      // A class-MEMORY return reserves `rdi` for the hidden `sret` pointer, so
-      // the integer argument registers start one later. Compute it before the
-      // parameters because their register/stack assignment depends on it. On
-      // Win64 a 1/2/4/8-byte struct returns in `rax`; every other size uses a
-      // hidden pointer in `rcx`, which shifts every argument one position.
-      bool returnMemory = false;
-      bool win64ReturnByRef = false;
-      if (symbol.returnType.isStruct) {
-        ffi::StructLayout layout;
-        std::string reason;
-        if (ffi::buildStructLayout(symbol.returnType.fields, layout, reason)) {
-          returnMemory = layout.isMemory;
-          win64ReturnByRef = win64 && !ffi::win64StructInRegister(layout);
-        }
+  // Builds one thunk from a signature the compiler already knows: an
+  // `extern "C"` declaration, or the literal prototype a `cfn()` call names
+  // (BACKLOG §6 item 46). `indirect` marks the `cfn` shape -- the callee's
+  // address arrives at run time in the closure's first upvalue cell instead of
+  // a link-time symbol -- so one body serves both.
+  auto buildThunk = [&](const std::vector<ffi::TypeSpec>& paramTypes,
+                        const ffi::TypeSpec& returnType, bool variadic, const std::string& name,
+                        bool indirect) -> std::optional<AotExternThunk> {
+    AotExternThunk thunk;
+    thunk.symbol = name;
+    thunk.arity = paramTypes.size();
+    thunk.variadic = variadic;
+    thunk.indirect = indirect;
+    // A class-MEMORY return reserves `rdi` for the hidden `sret` pointer, so
+    // the integer argument registers start one later. Compute it before the
+    // parameters because their register/stack assignment depends on it. On
+    // Win64 a 1/2/4/8-byte struct returns in `rax`; every other size uses a
+    // hidden pointer in `rcx`, which shifts every argument one position.
+    bool returnMemory = false;
+    bool win64ReturnByRef = false;
+    if (returnType.isStruct) {
+      ffi::StructLayout layout;
+      std::string reason;
+      if (ffi::buildStructLayout(returnType.fields, layout, reason)) {
+        returnMemory = layout.isMemory;
+        win64ReturnByRef = win64 && !ffi::win64StructInRegister(layout);
       }
-      const int win64Shift = win64ReturnByRef ? 1 : 0;
-      // A hidden `sret` pointer consumes the first integer register in both
-      // ABIs: rdi on System V, rcx on Win64.
-      int gpr = (returnMemory || win64ReturnByRef) ? 1 : 0;
-      int sse = 0;                     // the SSE argument registers
-      int nextBufSlot = 0;             // register-class struct staging buffers
-      std::int64_t nextBufOffset = 0;  // Win64 struct staging buffers
-      // The Microsoft ABI reserves 32 bytes of shadow space below the outgoing
-      // stack arguments, so a Win64 stack argument starts at offset 32. A
-      // variadic Win64 thunk reserves the whole outgoing area at run time
-      // (shadow space plus the fixed and variable stack arguments), so its
-      // fixed frame carries none of it.
-      thunk.stackArgBytes = win64 && !symbol.variadic ? 32 : 0;
-      auto addStackStruct = [&](int index, int arg, int size) {
-        thunk.stackArgBytes = (thunk.stackArgBytes + 7) / 8 * 8;
-        AotStackArg stacked;
-        stacked.structIndex = index;
-        stacked.argIndex = arg;
-        stacked.offset = thunk.stackArgBytes;
-        thunk.stackArgBytes += static_cast<std::int64_t>(size);
-        thunk.stackArgs.push_back(stacked);
-      };
-      bool supported = true;
-      const int argCount = static_cast<int>(symbol.paramTypes.size());
-      for (int arg = 0; arg < argCount; ++arg) {
-        const ffi::TypeSpec& param = symbol.paramTypes[static_cast<std::size_t>(arg)];
-        if (param.isCallback) {
-          AotThunkParam flat;
-          flat.cls = ffi::ParamClass::Pointer;
-          flat.argIndex = arg;
-          flat.callbackSignature = callbackIndex(param);
-          flat.win64Position = win64 ? arg + win64Shift : -1;
-          if (gpr < gprLimit) {
-            ++gpr;
-          } else {
-            flat.stackOffset = (thunk.stackArgBytes + 7) / 8 * 8;
-            thunk.stackArgBytes = flat.stackOffset + 8;
-          }
-          thunk.params.push_back(flat);
-          continue;
-        }
-        if (param.isStruct) {
-          ffi::StructLayout layout;
-          std::string reason;
-          if (!ffi::buildStructLayout(param.fields, layout, reason)) {
-            supported = false;
-            break;
-          }
-          const int index = static_cast<int>(thunk.structs.size());
-          AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
-          if (win64) {
-            // Microsoft x64: a 1/2/4/8-byte struct is one integer argument; a
-            // larger one (16 bytes included) is a pointer to a caller-owned
-            // copy. Either way it occupies one argument position.
-            entry.bufOffset = nextBufOffset;
-            nextBufOffset +=
-                std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
-            AotThunkParam flat;
-            flat.cls = ffi::ParamClass::Int;
-            flat.argIndex = arg;
-            flat.structIndex = index;
-            flat.win64Position = arg + win64Shift;
-            if (ffi::win64StructInRegister(layout)) {
-              flat.win64StructBytes = static_cast<int>(layout.size);
-            } else {
-              flat.structByRef = true;
-            }
-            if (flat.win64Position >= 4) {
-              flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
-              if (!symbol.variadic) thunk.stackArgBytes = flat.stackOffset + 8;
-            }
-            thunk.params.push_back(flat);
-            thunk.structs.push_back(std::move(entry));
-            continue;
-          }
-          if (layout.isMemory) {
-            // Class MEMORY: the whole struct travels in the outgoing stack
-            // argument area, 8-byte aligned, after every earlier stack argument.
-            addStackStruct(index, arg, static_cast<int>(layout.size));
-          } else {
-            // A register-class struct is passed wholly in registers when its
-            // eightbytes fit the remaining GPR/SSE registers, and wholly on the
-            // stack otherwise (the System V rule for a partly-registered
-            // aggregate). A variadic tail cannot carry a stack-passed fixed
-            // prefix, so that shape stays unsupported there.
-            int needGpr = 0;
-            int needSse = 0;
-            for (int e = 0; e < layout.eightbyteCount; ++e) {
-              if (layout.eightbyte[e] == 'S')
-                ++needSse;
-              else
-                ++needGpr;
-            }
-            if (gpr + needGpr <= gprLimit && sse + needSse <= sseLimit) {
-              entry.bufSlot = nextBufSlot++;
-              entry.bufOffset = 16LL * entry.bufSlot;
-              for (int e = 0; e < layout.eightbyteCount; ++e) {
-                AotThunkParam flat;
-                flat.cls =
-                    layout.eightbyte[e] == 'S' ? ffi::ParamClass::Double : ffi::ParamClass::Int;
-                flat.argIndex = arg;
-                flat.eightbyte = e;
-                flat.structIndex = index;
-                thunk.params.push_back(flat);
-              }
-              gpr += needGpr;
-              sse += needSse;
-            } else if (symbol.variadic) {
-              if (rejected != nullptr) {
-                (*rejected)[symbol.name] =
-                    "a variadic 'extern \"C\"' function must keep its fixed prefix in the "
-                    "integer and SSE registers, and this struct does not fit the ones left";
-              }
-              supported = false;
-              break;
-            } else {
-              addStackStruct(index, arg, static_cast<int>(layout.size));
-            }
-          }
-          thunk.structs.push_back(std::move(entry));
-          continue;
-        }
-        ffi::ParamClass cls = ffi::ParamClass::Int;
-        if (!ffi::classifyParam(param.scalarType, cls)) {
-          supported = false;
-          break;
-        }
+    }
+    const int win64Shift = win64ReturnByRef ? 1 : 0;
+    // A hidden `sret` pointer consumes the first integer register in both
+    // ABIs: rdi on System V, rcx on Win64.
+    int gpr = (returnMemory || win64ReturnByRef) ? 1 : 0;
+    int sse = 0;                     // the SSE argument registers
+    int nextBufSlot = 0;             // register-class struct staging buffers
+    std::int64_t nextBufOffset = 0;  // Win64 struct staging buffers
+    // The Microsoft ABI reserves 32 bytes of shadow space below the outgoing
+    // stack arguments, so a Win64 stack argument starts at offset 32. A
+    // variadic Win64 thunk reserves the whole outgoing area at run time
+    // (shadow space plus the fixed and variable stack arguments), so its
+    // fixed frame carries none of it.
+    thunk.stackArgBytes = win64 && !variadic ? 32 : 0;
+    auto addStackStruct = [&](int index, int arg, int size) {
+      thunk.stackArgBytes = (thunk.stackArgBytes + 7) / 8 * 8;
+      AotStackArg stacked;
+      stacked.structIndex = index;
+      stacked.argIndex = arg;
+      stacked.offset = thunk.stackArgBytes;
+      thunk.stackArgBytes += static_cast<std::int64_t>(size);
+      thunk.stackArgs.push_back(stacked);
+    };
+    bool supported = true;
+    const int argCount = static_cast<int>(paramTypes.size());
+    for (int arg = 0; arg < argCount; ++arg) {
+      const ffi::TypeSpec& param = paramTypes[static_cast<std::size_t>(arg)];
+      if (param.isCallback) {
         AotThunkParam flat;
-        flat.cls = cls;
+        flat.cls = ffi::ParamClass::Pointer;
         flat.argIndex = arg;
-        if (win64) {
-          // The Microsoft x64 ABI assigns the register by argument position,
-          // not by class: argument i uses the i-th integer or SSE register,
-          // and every argument from the fifth onward travels on the stack. A
-          // hidden `sret` pointer occupies position zero, so every declared
-          // argument shifts one position.
-          flat.win64Position = arg + win64Shift;
-          if (flat.win64Position >= 4) {
-            flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
-            if (!symbol.variadic) thunk.stackArgBytes = flat.stackOffset + 8;
-          }
-        } else if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
-          if (sse < sseLimit) {
-            ++sse;
-          } else {
-            // The eightbyte bound keeps every System V SSE value in xmm0-xmm7,
-            // so an SSE spill is unreachable; reject rather than emit an
-            // unhandled shape.
-            supported = false;
-            break;
-          }
-        } else if (gpr < gprLimit) {
+        flat.callbackSignature = callbackIndex(param);
+        flat.win64Position = win64 ? arg + win64Shift : -1;
+        if (gpr < gprLimit) {
           ++gpr;
-        } else if (symbol.variadic) {
-          // The variadic tail's stack area is allocated below the fixed frame,
-          // so the fixed prefix must stay in registers.
-          if (rejected != nullptr) {
-            (*rejected)[symbol.name] =
-                "a variadic 'extern \"C\"' function must keep its fixed prefix in the integer "
-                "and SSE registers, and this prefix needs more than the six integer ones";
-          }
-          supported = false;
-          break;
         } else {
-          // A later GPR eightbyte travels in the outgoing stack argument area,
-          // at `[rsp + stackOffset]` before the call.
           flat.stackOffset = (thunk.stackArgBytes + 7) / 8 * 8;
           thunk.stackArgBytes = flat.stackOffset + 8;
         }
         thunk.params.push_back(flat);
+        continue;
       }
-      if (!supported) continue;
-      if (symbol.returnType.isStruct) {
+      if (param.isStruct) {
         ffi::StructLayout layout;
         std::string reason;
-        if (!ffi::buildStructLayout(symbol.returnType.fields, layout, reason)) {
-          continue;
+        if (!ffi::buildStructLayout(param.fields, layout, reason)) {
+          supported = false;
+          break;
         }
         const int index = static_cast<int>(thunk.structs.size());
         AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
-        thunk.structs.push_back(std::move(entry));
-        thunk.returnStructIndex = index;
-        thunk.returns = ffi::ReturnClass::Struct;
-        thunk.returnType = "";
-        // A class-MEMORY return goes through a hidden `sret` buffer instead of
-        // the return registers. On Win64 that is every struct except the
-        // 1/2/4/8-byte integer-shaped ones.
         if (win64) {
-          if (win64ReturnByRef) {
-            thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+          // Microsoft x64: a 1/2/4/8-byte struct is one integer argument; a
+          // larger one (16 bytes included) is a pointer to a caller-owned
+          // copy. Either way it occupies one argument position.
+          entry.bufOffset = nextBufOffset;
+          nextBufOffset +=
+              std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+          AotThunkParam flat;
+          flat.cls = ffi::ParamClass::Int;
+          flat.argIndex = arg;
+          flat.structIndex = index;
+          flat.win64Position = arg + win64Shift;
+          if (ffi::win64StructInRegister(layout)) {
+            flat.win64StructBytes = static_cast<int>(layout.size);
+          } else {
+            flat.structByRef = true;
           }
-        } else if (layout.isMemory) {
-          thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
-        }
-      } else {
-        ffi::ReturnClass ret = ffi::ReturnClass::Int;
-        // `Ptr` is supported: the thunk boxes the returned address as a `Void`
-        // handle (or nil for NULL). Only a by-value `struct` needs the layout
-        // path above, so a bare `Struct` here means the layout was missing.
-        if (!ffi::classifyReturn(symbol.returnType.scalarType, ret) ||
-            ret == ffi::ReturnClass::Struct) {
+          if (flat.win64Position >= 4) {
+            flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
+            if (!variadic) thunk.stackArgBytes = flat.stackOffset + 8;
+          }
+          thunk.params.push_back(flat);
+          thunk.structs.push_back(std::move(entry));
           continue;
         }
-        thunk.returns = ret;
-        thunk.returnType = symbol.returnType.scalarType;
+        if (layout.isMemory) {
+          // Class MEMORY: the whole struct travels in the outgoing stack
+          // argument area, 8-byte aligned, after every earlier stack argument.
+          addStackStruct(index, arg, static_cast<int>(layout.size));
+        } else {
+          // A register-class struct is passed wholly in registers when its
+          // eightbytes fit the remaining GPR/SSE registers, and wholly on the
+          // stack otherwise (the System V rule for a partly-registered
+          // aggregate). A variadic tail cannot carry a stack-passed fixed
+          // prefix, so that shape stays unsupported there.
+          int needGpr = 0;
+          int needSse = 0;
+          for (int e = 0; e < layout.eightbyteCount; ++e) {
+            if (layout.eightbyte[e] == 'S')
+              ++needSse;
+            else
+              ++needGpr;
+          }
+          if (gpr + needGpr <= gprLimit && sse + needSse <= sseLimit) {
+            entry.bufSlot = nextBufSlot++;
+            entry.bufOffset = 16LL * entry.bufSlot;
+            for (int e = 0; e < layout.eightbyteCount; ++e) {
+              AotThunkParam flat;
+              flat.cls =
+                  layout.eightbyte[e] == 'S' ? ffi::ParamClass::Double : ffi::ParamClass::Int;
+              flat.argIndex = arg;
+              flat.eightbyte = e;
+              flat.structIndex = index;
+              thunk.params.push_back(flat);
+            }
+            gpr += needGpr;
+            sse += needSse;
+          } else if (variadic) {
+            if (rejected != nullptr) {
+              (*rejected)[name] =
+                  "a variadic 'extern \"C\"' function must keep its fixed prefix in the "
+                  "integer and SSE registers, and this struct does not fit the ones left";
+            }
+            supported = false;
+            break;
+          } else {
+            addStackStruct(index, arg, static_cast<int>(layout.size));
+          }
+        }
+        thunk.structs.push_back(std::move(entry));
+        continue;
       }
+      ffi::ParamClass cls = ffi::ParamClass::Int;
+      if (!ffi::classifyParam(param.scalarType, cls)) {
+        supported = false;
+        break;
+      }
+      AotThunkParam flat;
+      flat.cls = cls;
+      flat.argIndex = arg;
+      if (win64) {
+        // The Microsoft x64 ABI assigns the register by argument position,
+        // not by class: argument i uses the i-th integer or SSE register,
+        // and every argument from the fifth onward travels on the stack. A
+        // hidden `sret` pointer occupies position zero, so every declared
+        // argument shifts one position.
+        flat.win64Position = arg + win64Shift;
+        if (flat.win64Position >= 4) {
+          flat.stackOffset = 32 + 8LL * (flat.win64Position - 4);
+          if (!variadic) thunk.stackArgBytes = flat.stackOffset + 8;
+        }
+      } else if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
+        if (sse < sseLimit) {
+          ++sse;
+        } else {
+          // The eightbyte bound keeps every System V SSE value in xmm0-xmm7,
+          // so an SSE spill is unreachable; reject rather than emit an
+          // unhandled shape.
+          supported = false;
+          break;
+        }
+      } else if (gpr < gprLimit) {
+        ++gpr;
+      } else if (variadic) {
+        // The variadic tail's stack area is allocated below the fixed frame,
+        // so the fixed prefix must stay in registers.
+        if (rejected != nullptr) {
+          (*rejected)[name] =
+              "a variadic 'extern \"C\"' function must keep its fixed prefix in the integer "
+              "and SSE registers, and this prefix needs more than the six integer ones";
+        }
+        supported = false;
+        break;
+      } else {
+        // A later GPR eightbyte travels in the outgoing stack argument area,
+        // at `[rsp + stackOffset]` before the call.
+        flat.stackOffset = (thunk.stackArgBytes + 7) / 8 * 8;
+        thunk.stackArgBytes = flat.stackOffset + 8;
+      }
+      thunk.params.push_back(flat);
+    }
+    if (!supported) return std::nullopt;
+    if (returnType.isStruct) {
+      ffi::StructLayout layout;
+      std::string reason;
+      if (!ffi::buildStructLayout(returnType.fields, layout, reason)) {
+        return std::nullopt;
+      }
+      const int index = static_cast<int>(thunk.structs.size());
+      AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
+      thunk.structs.push_back(std::move(entry));
+      thunk.returnStructIndex = index;
+      thunk.returns = ffi::ReturnClass::Struct;
+      thunk.returnType = "";
+      // A class-MEMORY return goes through a hidden `sret` buffer instead of
+      // the return registers. On Win64 that is every struct except the
+      // 1/2/4/8-byte integer-shaped ones.
+      if (win64) {
+        if (win64ReturnByRef) {
+          thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+        }
+      } else if (layout.isMemory) {
+        thunk.returnMemoryBytes = static_cast<std::int64_t>(layout.size);
+      }
+    } else {
+      ffi::ReturnClass ret = ffi::ReturnClass::Int;
+      // `Ptr` is supported: the thunk boxes the returned address as a `Void`
+      // handle (or nil for NULL). Only a by-value `struct` needs the layout
+      // path above, so a bare `Struct` here means the layout was missing.
+      if (!ffi::classifyReturn(returnType.scalarType, ret) ||
+          ret == ffi::ReturnClass::Struct) {
+        return std::nullopt;
+      }
+      thunk.returns = ret;
+      thunk.returnType = returnType.scalarType;
+    }
+    return thunk;
+  };
+  for (const Bytecode* proto : protos) {
+    for (const ExternSymbol& symbol : proto->externs) {
+      if (!seen.insert(symbol.name).second) continue;
+      std::optional<AotExternThunk> thunk =
+          buildThunk(symbol.paramTypes, symbol.returnType, symbol.variadic, symbol.name, false);
+      if (!thunk) continue;
       resolved.insert(symbol.name);
-      thunks.push_back(std::move(thunk));
+      thunks.push_back(std::move(*thunk));
     }
   }
   return thunks;
