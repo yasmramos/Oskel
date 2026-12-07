@@ -1213,6 +1213,36 @@ void testDiagnosticSnippetLineEndings() {
   assert(cr[3].find('^') == cr[2].find('|') + 2 + 8);
 }
 
+// The compiler counts a column in UTF-8 bytes while the terminal prints a
+// multi-byte character as one column, so the caret must be built from the
+// code-point count of the prefix, not from its byte length.
+void testDiagnosticSnippetUtf8Caret() {
+  // `;` sits at byte column 13 (the `é` is two bytes) but at code-point column
+  // 12, which is where the caret must land.
+  const std::string source = "let s = \"\xC3\xA9\";\n";
+  CapturingPlatform platform;
+  printCompileError("<test>", source, CompileError{"boom", 1, 13}, platform);
+
+  std::vector<std::string> lines;
+  std::string current;
+  for (char c : platform.out) {
+    if (c == '\n') {
+      lines.push_back(current);
+      current.clear();
+    } else {
+      current += c;
+    }
+  }
+  assert(lines.size() == 4);
+  const std::size_t bar = lines[2].find('|');
+  const std::size_t semicolon = lines[2].find(';');
+  assert(semicolon != std::string::npos);
+  // The caret is one byte before the `;` because the two-byte `é` occupies one
+  // column; comparing byte offsets would put it two bytes past the token.
+  assert(lines[3].find('^') == semicolon - 1);
+  assert(lines[3].find('^') == bar + 2 + 11);
+}
+
 // The runtime stack trace must stay bounded: a deep (often infinite) recursion
 // builds thousands of frames, and printing them all buries the error. The
 // printer keeps the first and last ten frames and elides the middle.
@@ -1247,6 +1277,14 @@ void testRuntimeTraceElision() {
   const std::string shallow = traceFor(5);
   assert(shallow.find("...") == std::string::npos);
   assert(countLines(shallow, "  at f") == 5);
+
+  // The boundary is exactly 10 + 10: 20 frames still print whole, 21 elide one.
+  const std::string twenty = traceFor(20);
+  assert(twenty.find("...") == std::string::npos);
+  assert(countLines(twenty, "  at f") == 20);
+  const std::string twentyOne = traceFor(21);
+  assert(twentyOne.find("... 1 more ...") != std::string::npos);
+  assert(countLines(twentyOne, "  at f") == 20);
 
   // A deep trace keeps 10 + 10 frames and reports the number elided.
   const std::string deep = traceFor(2000);
@@ -2229,6 +2267,7 @@ int main() {
   testUnionTypes();
   testDiagnosticSnippetAlignment();
   testDiagnosticSnippetLineEndings();
+  testDiagnosticSnippetUtf8Caret();
   testRuntimeTraceElision();
   testMustUse();
   testAnnotations();

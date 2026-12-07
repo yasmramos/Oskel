@@ -60,7 +60,7 @@ bytecode that later turns out to be impossible to compile efficiently).
 | `frontend/native/runtime.cpp` | boxed values | runtime helpers as machine code | ✅ PHASE 7c.3 |
 | `frontend/native/dtoa.cpp` | float/double | shortest round-trip text | ✅ PHASE 7c.1b |
 | `frontend/native/elf.cpp` | text + rodata | static ELF64 bytes | ✅ |
-| `frontend/native/pe.cpp` | text + rdata | static PE32+ bytes (imports) | ✅ PHASE 7e |
+| `frontend/native/pe.cpp` | text + unwind records | static PE32+ bytes (imports) | ✅ PHASE 7e |
 | `frontend/native/arena.cpp` | block + size | aligned allocations | ✅ PHASE 7c.0 |
 | `frontend/native/platform_freestanding.cpp` | `Platform` ops | direct Linux syscalls | ✅ PHASE 7c.0 |
 | `frontend/native/entry.cpp` | program entry label | `_start`/entry + prelude (Linux syscalls, Windows kernel32, hosted libc, Mach-O) | ✅ PHASE 7c.0/7e |
