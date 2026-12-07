@@ -225,11 +225,8 @@ std::uint32_t importIatRva(PeImport import) {
 }
 
 std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,
-                                        const std::vector<std::uint8_t>& rdata,
                                         std::uint64_t entryOffset,
                                         const std::vector<FunctionUnwind>& functions) {
-  (void)rdata;  // The backend emits its data islands inside .text; no .rdata.
-
   if (target.arch != Arch::X86_64 || target.os != Os::Windows ||
       target.abi != Abi::Win64) {
     throw std::runtime_error("native/pe: only x86_64-windows-win64 is supported");
