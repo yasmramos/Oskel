@@ -61,6 +61,22 @@ let root = ui.Window("Demo", 200, 120,
   ]));
 ui.layout(root, 200, 120);
 
+// A responsive window follows the viewport; a plain window keeps the size it
+// was built with.
+let responsive = ui.Window("Responsive", 200, 120,
+  ui.Text("R", 10)).withResponsive();
+ui.layout(responsive, 120, 80);
+assertEq(responsive.width, 120);
+assertEq(responsive.height, 80);
+assertEq(responsive.child.w, 120);
+ui.layout(responsive, 300, 160);
+assertEq(responsive.width, 300);
+assertEq(responsive.height, 160);
+let fixed = ui.Window("Fixed", 200, 120, ui.Text("F", 10));
+ui.layout(fixed, 300, 160);
+assertEq(fixed.width, 200);
+assertEq(fixed.height, 120);
+
 // Widgets are class instances, so `type` reports the class name.
 assertEq(type(root), "Window");
 assertEq(type(root.child), "Column");
@@ -2113,6 +2129,27 @@ assertEq(scroll.offset, 9);
 assertEq(ui.pageFocused(scrollRoot, -1), true);
 assertEq(scroll.offset, 0);
 assertEq(ui.pageFocused(scrollRoot, -1), false);
+
+// An auto-viewport Scroll takes the height its parent assigns, so a resize
+// changes the visible rows without rebuilding the tree.
+let autoScroll = ui.Scroll(0,
+  ui.Column(0, [
+    ui.Text("A", 10), ui.Text("B", 10), ui.Text("C", 10),
+    ui.Text("D", 10), ui.Text("E", 10),
+  ])).withAutoViewport();
+let autoRoot = ui.Window("Auto", 100, 30, autoScroll).withResponsive();
+ui.layout(autoRoot, 100, 30);
+assertEq(autoScroll.h, 30);
+assertEq(autoScroll.contentHeight, 70);
+assertEq(autoScroll.maxOffset(), 40);
+ui.layout(autoRoot, 100, 20);
+assertEq(autoScroll.h, 20);
+assertEq(autoScroll.maxOffset(), 50);
+assertEq(autoScroll.scrollTo(10), true);
+ui.layout(autoRoot, 100, 60);
+assertEq(autoScroll.h, 60);
+assertEq(autoScroll.maxOffset(), 10);
+assertEq(autoScroll.offset, 10);
 
 // A scrollbar press keeps the keyboard focus where it was.
 assert(ui.pointerDown(scrollRoot, 95, 5));

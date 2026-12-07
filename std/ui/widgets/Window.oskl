@@ -14,12 +14,20 @@ class Window extends Component {
   overlayX: int = 0;
   overlayY: int = 0;
   background: int = 0xFFFFFFFF;
+  responsive: bool = false;
 
   fn init(title: string, width: int, height: int, child) {
     self.title = title;
     self.width = width;
     self.height = height;
     self.child = child;
+  }
+
+  // Follow the viewport passed to `ui.layoutWith` instead of the constructor
+  // size. A resizable host window uses this so a resize reflows the tree.
+  fn withResponsive() {
+    self.responsive = true;
+    return self;
   }
 
   // A second layer drawn above `child` and hit-tested first, for popups and

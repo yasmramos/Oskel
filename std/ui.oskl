@@ -149,10 +149,15 @@ fn layout(root: any, width: int, height: int): void {
 }
 
 // Measures and places the tree with a renderer-supplied `measure(text, size)`
-// that returns the advance width in pixels. A window uses its own size; any
-// other root uses the viewport passed here.
+// that returns the advance width in pixels. A window uses its own size unless
+// it opted into `withResponsive()`; any other root uses the viewport passed
+// here.
 fn layoutWith(root: any, width: int, height: int, measure: function): void {
   if (type(root) == "Window") {
+    if (root.responsive && width > 0 && height > 0) {
+      root.width = width;
+      root.height = height;
+    }
     root.place(0, 0, root.width, root.height, measure);
     return;
   }

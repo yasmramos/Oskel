@@ -162,7 +162,7 @@ they are not part of the public API and are not documented for users.
 | --- | --- |
 | `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state, flex item properties (`withFlex(grow, shrink, basis)`) and no-op defaults; not drawn on its own |
 | `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
-| `Window(title, width, height, child)` | top-level frame and background; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree |
+| `Window(title, width, height, child)` | top-level frame and background; `withResponsive()` makes it follow the viewport passed to `layout`/`layoutWith` instead of its constructor size, so a resizable host window reflows; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `FlexLayout(direction, children)` | flex container; `direction` is `layout.Direction.ROW` or `layout.Direction.COLUMN`. `withGap(px)`, `withJustify(justify)`, `withAlign(align)`, `withWrap(bool)`, `withAlignContent(alignContent)` and `withPadding(px)` configure it. Children opt into growing, shrinking and a fixed basis with `withFlex(grow, shrink, basis)`; a negative basis keeps the measured main size. See [FlexLayout](#flexlayout) |
@@ -195,7 +195,7 @@ they are not part of the public API and are not documented for users.
 | `Input(value, placeholder, onChange)` | multi-line input; explicit newlines split hard rows, `withRows(n)` sets the visible height, the field scrolls vertically to keep the caret visible and the focused row scrolls horizontally. A click places the caret, a drag selects across rows, Home/End move to the row's ends, Up/Down move by row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
 | `Tabs(labels, selected, onChange)` | horizontal tab strip; a click, Left/Right while focused or `select(index)` changes the active tab and calls `onChange(index)`, and Home/End jump to the ends. `withStyle(background, activeBackground, hoverBackground, color, activeColor)`, `withUnderline(color, height)`, `withSize(paddingX, paddingY, size)`, `withPadding(x)`, `withGap(px)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it |
 | `FormField(label, child)` | vertical label above one child, the usual wrapper for an `Input` or `TextField`; `withGap(px)`, `withLabelSize(px)` and `withLabelColor(color)` adjust it. It lays out and focus-walks like a column |
-| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
+| `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). `withAutoViewport()` takes the height the parent assigns instead of `viewport`, which lets a `FlexLayout` column resize the visible area; give it `withFlex(1, 1, 0)`. When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Expander(title, expanded, child)` | collapsible section: a header toggles `expanded` on a click or Space and the child is laid out only while expanded. `withHeaderHeight(px)`, `withPadding(px)`, `withStyle(background, hoverBackground, pressedBackground, color)` and `withDisabled(true)` adjust it; disabling it also disables its child |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
@@ -343,8 +343,10 @@ Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
   `measure(text, size)` that returns the advance width in pixels. The Skia
   window backend passes `skia_ui.measure`, which asks the same font it draws
   with, so layout and drawing share one metric.
-- A window uses its own `width`/`height`; any other root uses the viewport passed
-  to `layout`/`layoutWith`.
+- A window uses its own `width`/`height`; a window built with
+  `withResponsive()` follows the viewport instead, which is how a resizable
+  host window reflows. Any other root uses the viewport passed to
+  `layout`/`layoutWith`.
 
 ### FlexLayout
 
@@ -391,6 +393,14 @@ distributes those lines, and `withPadding` insets the content on every side.
 line by the stacked line heights); `place` resolves the actual frame. A
 `FlexLayout` paints nothing, and disabling it disables its children. It walks
 like a `Column` for focus, hit testing, pointer state and scrolling.
+
+A responsive page combines these pieces: build the root with
+`Window.withResponsive()`, let the shell row give the sidebar a basis and the
+content `withFlex(1, 1, -1)`, wrap card rows with `withWrap(true)`, and put the
+page body in a `Scroll` built with `withAutoViewport()` and
+`withFlex(1, 1, 0)`. A resize then reflows the cards and changes the visible
+page height without rebuilding the tree. `examples/ledger/src/ledger/ui.oskl`
+is the reference.
 
 ### GridLayout
 
@@ -614,7 +624,7 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, auto-viewport scrolling, scrollbar dragging and paging, wheel and keyboard scrolling, responsive windows, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |

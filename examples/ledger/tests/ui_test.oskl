@@ -31,6 +31,24 @@ while (page < 4) {
   page = page + 1;
 }
 
+// A resized window reflows every page inside the viewport. The content scrolls
+// vertically when a narrow window makes a page taller than the viewport.
+let narrow = ledger.ui.build(book, 0);
+ui.layout(narrow, 480, 640);
+assertEq(narrow.width, 480);
+assertEq(narrow.height, 640);
+for command in ui.commands(narrow) {
+  assert(command.x + command.w <= 480);
+}
+let wide = ledger.ui.build(book, 3);
+ui.layout(wide, 1440, 900);
+assertEq(wide.width, 1440);
+assertEq(wide.height, 900);
+for command in ui.commands(wide) {
+  assert(command.x + command.w <= 1440);
+  assert(command.y + command.h <= 900);
+}
+
 // The sidebar selection follows the page passed to `build`.
 let reports = ledger.ui.build(book, 3);
 let sidebar = reports.child.children[0];
