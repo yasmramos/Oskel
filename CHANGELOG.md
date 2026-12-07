@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **A generated priority dashboard opens `docs/BACKLOG.md`.**
+  `tools/backlog_dashboard.py` counts the active items per priority and per area
+  from the file itself, and `tests/check_backlog_dashboard.cmake` fails the
+  suite when the table is stale or an active item carries no `[P0]`..`[P3]` tag,
+  so the counts cannot drift from the list they describe.
+
 - **A `classes` benchmark and a C++ column.** `benchmarks/classes.oskl` builds a
   `Point`, adds it to another and accumulates the sum's dot product over
   200 000 iterations -- the first row that measures what a class costs

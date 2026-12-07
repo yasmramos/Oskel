@@ -1137,6 +1137,17 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_icons.cmake")
 
+  # --- The backlog dashboard matches its generator ---
+  # `docs/BACKLOG.md` opens with the count of active items per priority and per
+  # area. It is rendered by `tools/backlog_dashboard.py`; a hand edit or a new
+  # item that was not re-rendered makes the table lie about where the work is,
+  # so the check regenerates it and compares. It also fails on an active item
+  # without a `[P0]`..`[P3]` tag, which the backlog header promises.
+  add_test(NAME backlog_dashboard
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_backlog_dashboard.cmake")
+
   # --- `oskelc` links no interpreter ---
   # The include graph is checked above; this one checks the *archive* `oskelc`
   # links, not the linked binary: an unreferenced runtime object sitting in
