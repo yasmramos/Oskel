@@ -1251,6 +1251,18 @@ if(BUILD_TESTING)
     set_tests_properties(oskel.build_hosted_net_async PROPERTIES TIMEOUT 60)
   endif()
 
+  # --- Hosted link: probe the host toolchain instead of hardcoding one ---
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.hosted_compiler_detection
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.hosted_compiler_detection"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_REAL_CC=${OSKEL_HOSTED_CC}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted_compiler_detection.cmake")
+    set_tests_properties(oskel.hosted_compiler_detection PROPERTIES TIMEOUT 60)
+  endif()
+
   # --- `std.http.client`: the transport half over `std.internal.net` ---
   # Same hosted requirement and the same C toolchain; the fixture plays both
   # ends of a loopback connection, so it needs no external server.

@@ -5804,8 +5804,10 @@ compiles either way):
   `extern "C"` symbol resolves to the real C function at link time. This is the
   mode that makes FFI work, and the mode `oskelc` emits. It needs a C toolchain at build time and produces a binary
   that *does* depend on libc, so it is not freestanding. The emitter wraps the
-  program in a relocatable object and the host C compiler (`$CC`, default `cc`)
-  links it against libc; the entry prelude reaches the system through libc
+  program in a relocatable object and the host C compiler (`$CC`; without it,
+  the first available of `cc`, `clang`, `gcc` on POSIX and `clang-cl`, `cl`,
+  `clang`, `gcc`, `cc` on Windows) links it against libc; the entry prelude
+  reaches the system through libc
   (`write`/`exit`/`malloc`) and the program's entry is exported as the C `main`.
   When `$CC` is a wrapper (for example a batch file that calls `vcvarsall.bat`
   before `cl`), set `$OSKEL_CC_KIND=msvc` so the link builder uses the MSVC
