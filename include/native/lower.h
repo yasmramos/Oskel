@@ -137,4 +137,5 @@ struct DebugSource {
 // diagnostics gets the byte-identical image the freestanding contract promises.
 LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& codegen,
                         LinkMode mode = LinkMode::Freestanding,
-                        const DebugSource& debug = DebugSource{});
+                        const DebugSource& debug = DebugSource{},
+                        bool waitSockets = false);

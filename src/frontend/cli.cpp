@@ -1027,7 +1027,8 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     if (sourcePositions && !bytecode.sourcePath.empty()) readSourceFile(origin, sourceText);
     LoweredChunk chunk =
         lowerToX64(target, bytecode, CodeGen{}, mode,
-                   DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText)});
+                   DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText)},
+                   host.sockets);
     if (mode == LinkMode::Hosted) {
       // The hosted image is an object a linker closes against libc (PHASE 7f.4).
       // The object emitter turns the code buffer's external references into
