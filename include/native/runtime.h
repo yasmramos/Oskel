@@ -165,6 +165,11 @@ struct AotRuntimeHandles {
   // `$str` (string interpolation and computed keys): renders the operand to a
   // string, byte-identical to the hosted `Value::toString`.
   CodeGen::Label strBuiltin;       // AotValue oskel_builtin_str(AotValue* args, long argc, AotClosure* self)
+  // `void* oskel_dtoa_block(long slot)`: the arena block the Float/Double
+  // formatters share (the dtoa `Scratch` plus its text buffer), allocated on
+  // first use and cached in the hidden global `slot`. It lives off the stack so
+  // an interpolation costs no stack at all (BACKLOG §6 item 15).
+  CodeGen::Label dtoaBlock;  // void* oskel_dtoa_block(long slot)
   // `$range` (`a..b` / `a..=b`): allocates a `Range` value from two integer
   // bounds and an inclusive flag.
   CodeGen::Label rangeBuiltin;     // AotValue oskel_builtin_range(AotValue* args, long argc, AotClosure* self)
@@ -840,7 +845,7 @@ void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles, const Runti
                     bool hasInput = false, bool bareMetal = false, int randomStateSlot = -1,
                     int pcallHandlerSlot = -1, const AotRuntimeExtras& extras = AotRuntimeExtras{},
                     const std::vector<AotCallbackSignature>* callbacks = nullptr,
-                    int pcallKeySlot = -1);
+                    int pcallKeySlot = -1, int dtoaSlot = -1);
 
 // Records every runtime helper that uses the shared `prologue`/`epilogue`
 // into `unwind` (the Windows `.pdata`/`.xdata`), or stops recording with null.
