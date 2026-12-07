@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
+  container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and
+  `AlignContent` are enums, so a direction or a distribution mode cannot be
+  misspelled; children opt into `withFlex(grow, shrink, basis)`, and
+  `withGap`, `withJustify`, `withAlign`, `withWrap`, `withAlignContent` and
+  `withPadding` configure the container. Rows and columns share the same
+  measure/place contract, wrapping packs children into lines by their base
+  sizes, grow and shrink resolve the free space with exact integer remainders,
+  and the container walks like a `Column` for focus, hit testing, pointer
+  state and scrolling. It is pure Oskel over the portable surface, so the VM,
+  `oskel build` and WebAssembly agree; `tests/native_build_ui_layout.oskl` and
+  `oskel.build_binary_ui_layout` pin the behaviour.
+
 - **A generated priority dashboard opens `docs/BACKLOG.md`.**
   `tools/backlog_dashboard.py` counts the active items per priority and per area
   from the file itself, and `tests/check_backlog_dashboard.cmake` fails the

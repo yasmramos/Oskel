@@ -16,6 +16,9 @@ class Component implements contracts.Widget {
   pressed: bool = false;
   focus: bool = false;
   disabled: bool = false;
+  flexGrow: int = 0;
+  flexShrink: int = 1;
+  flexBasis: int = -1;
   viewX: int = 0;
   viewY: int = 0;
   viewW: int = 0;
@@ -41,6 +44,16 @@ class Component implements contracts.Widget {
       self.focus = false;
       _ = self.clearPressed();
     }
+    return self;
+  }
+
+  // Flex item properties read by `std.ui.layout.FlexLayout`: `grow` shares
+  // leftover main-axis space, `shrink` removes overflow, and a non-negative
+  // `basis` replaces the measured main size. A negative basis means automatic.
+  fn withFlex(grow: int, shrink: int, basis: int) {
+    self.flexGrow = grow > 0 ? grow : 0;
+    self.flexShrink = shrink > 0 ? shrink : 0;
+    self.flexBasis = basis;
     return self;
   }
 

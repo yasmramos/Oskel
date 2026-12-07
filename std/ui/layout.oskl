@@ -1,0 +1,525 @@
+// Standard library: layout containers.
+//
+// A layout is a `Component` that positions its children; it paints nothing
+// itself. `FlexLayout` is the first one: a row or a column with optional
+// wrapping, main-axis distribution and cross-axis alignment. The enums below
+// keep the configuration typed; a string cannot be passed by mistake.
+//
+//   import std.ui as ui;
+//   import std.ui.layout as layout;
+//
+//   let row = layout.FlexLayout(layout.Direction.ROW, [
+//     ui.Text("A", 14).withFlex(1, 1, -1),
+//     ui.Text("B", 14).withFlex(2, 1, -1),
+//   ])
+//     .withGap(8)
+//     .withJustify(layout.Justify.SPACE_BETWEEN)
+//     .withAlign(layout.Align.CENTER);
+//
+// The module is pure Oskel over the portable primitive surface, so the VM,
+// `oskel build` and WebAssembly agree by construction.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+enum Direction {
+  ROW,
+  COLUMN,
+}
+
+enum Justify {
+  START,
+  CENTER,
+  END,
+  SPACE_BETWEEN,
+  SPACE_AROUND,
+  SPACE_EVENLY,
+}
+
+enum Align {
+  START,
+  CENTER,
+  END,
+  STRETCH,
+}
+
+enum AlignContent {
+  START,
+  CENTER,
+  END,
+  STRETCH,
+  SPACE_BETWEEN,
+  SPACE_AROUND,
+  SPACE_EVENLY,
+}
+
+fn _isRow(direction: Direction): bool {
+  return direction == Direction.ROW;
+}
+
+fn _mainOf(size: array, row: bool): int {
+  if (row) {
+    return size[0];
+  }
+  return size[1];
+}
+
+fn _crossOf(size: array, row: bool): int {
+  if (row) {
+    return size[1];
+  }
+  return size[0];
+}
+
+fn _basisOf(child: any, intrinsic: int): int {
+  if (child.flexBasis >= 0) {
+    return child.flexBasis;
+  }
+  return intrinsic;
+}
+
+fn _allIndices(count: int): array {
+  let indexes = [];
+  for i in 0..count {
+    indexes[len(indexes)] = i;
+  }
+  return indexes;
+}
+
+// Packs child indices into lines whose base sizes fit `available`. A child
+// wider than the line gets a line of its own and is shrunk later.
+fn _packLines(bases: array, available: int, gap: int): array {
+  let lines = [];
+  var line = [];
+  var used = 0;
+  for i in 0..len(bases) {
+    let base = bases[i];
+    if (len(line) == 0) {
+      line[len(line)] = i;
+      used = base;
+    } else if (available > 0 && used + gap + base > available) {
+      lines[len(lines)] = line;
+      line = [];
+      line[len(line)] = i;
+      used = base;
+    } else {
+      line[len(line)] = i;
+      used = used + gap + base;
+    }
+  }
+  if (len(line) > 0) {
+    lines[len(lines)] = line;
+  }
+  return lines;
+}
+
+fn _lineMain(values: array, line: array, gap: int): int {
+  var total = 0;
+  for i in 0..len(line) {
+    if (i > 0) {
+      total = total + gap;
+    }
+    total = total + values[line[i]];
+  }
+  return total;
+}
+
+fn _lineMax(values: array, line: array): int {
+  var result = 0;
+  for i in 0..len(line) {
+    if (values[line[i]] > result) {
+      result = values[line[i]];
+    }
+  }
+  return result;
+}
+
+// Resolves the main-axis sizes of one line. `grow` shares the free space and
+// `shrink` removes the overflow; the last participant takes the rounding
+// remainder so the sizes add up exactly.
+fn _resolveMain(bases: array, grows: array, shrinks: array,
+                line: array, available: int, gap: int): array {
+  let mains = [];
+  for i in 0..len(bases) {
+    mains[i] = bases[i];
+  }
+  let free = available - _lineMain(bases, line, gap);
+  if (free > 0) {
+    var totalGrow = 0;
+    for i in line {
+      totalGrow = totalGrow + grows[i];
+    }
+    if (totalGrow > 0) {
+      var remaining = free;
+      var remainingGrow = totalGrow;
+      for i in line {
+        if (grows[i] > 0) {
+          var share = 0;
+          if (remainingGrow == grows[i]) {
+            share = remaining;
+          } else {
+            share = remaining * grows[i] / remainingGrow;
+          }
+          mains[i] = bases[i] + share;
+          remaining = remaining - share;
+          remainingGrow = remainingGrow - grows[i];
+        }
+      }
+    }
+  } else if (free < 0) {
+    var totalWeight = 0;
+    for i in line {
+      totalWeight = totalWeight + shrinks[i] * bases[i];
+    }
+    if (totalWeight > 0) {
+      var remaining = -free;
+      var remainingWeight = totalWeight;
+      for i in line {
+        let weight = shrinks[i] * bases[i];
+        if (weight > 0) {
+          var share = 0;
+          if (remainingWeight == weight) {
+            share = remaining;
+          } else {
+            share = remaining * weight / remainingWeight;
+          }
+          var next = bases[i] - share;
+          if (next < 0) {
+            next = 0;
+          }
+          mains[i] = next;
+          remaining = remaining - share;
+          remainingWeight = remainingWeight - weight;
+        }
+      }
+    }
+  }
+  return mains;
+}
+
+// Start offset and gap between items for the main axis.
+fn _justifyDist(mode: Justify, free: int, count: int, gap: int): array {
+  var space = free;
+  if (space < 0) {
+    space = 0;
+  }
+  if (mode == Justify.CENTER) {
+    return [space / 2, gap];
+  }
+  if (mode == Justify.END) {
+    return [space, gap];
+  }
+  if (mode == Justify.SPACE_BETWEEN) {
+    var between = gap;
+    if (count > 1) {
+      between = gap + space / (count - 1);
+    }
+    return [0, between];
+  }
+  if (mode == Justify.SPACE_AROUND) {
+    if (count <= 0) {
+      return [0, gap];
+    }
+    let unit = space / count;
+    return [unit / 2, gap + unit];
+  }
+  if (mode == Justify.SPACE_EVENLY) {
+    let unit = space / (count + 1);
+    return [unit, gap + unit];
+  }
+  return [0, gap];
+}
+
+// Start offset and gap between wrapped lines for the cross axis. `STRETCH`
+// grows the line sizes before this is called, so it only needs the base gap.
+fn _lineDist(mode: AlignContent, free: int, count: int, gap: int): array {
+  var space = free;
+  if (space < 0) {
+    space = 0;
+  }
+  if (mode == AlignContent.CENTER) {
+    return [space / 2, gap];
+  }
+  if (mode == AlignContent.END) {
+    return [space, gap];
+  }
+  if (mode == AlignContent.SPACE_BETWEEN) {
+    var between = gap;
+    if (count > 1) {
+      between = gap + space / (count - 1);
+    }
+    return [0, between];
+  }
+  if (mode == AlignContent.SPACE_AROUND) {
+    if (count <= 0) {
+      return [0, gap];
+    }
+    let unit = space / count;
+    return [unit / 2, gap + unit];
+  }
+  if (mode == AlignContent.SPACE_EVENLY) {
+    let unit = space / (count + 1);
+    return [unit, gap + unit];
+  }
+  return [0, gap];
+}
+
+fn _alignOffset(mode: Align, lineCross: int, itemCross: int): int {
+  if (mode == Align.CENTER) {
+    return (lineCross - itemCross) / 2;
+  }
+  if (mode == Align.END) {
+    return lineCross - itemCross;
+  }
+  return 0;
+}
+
+class FlexLayout extends Component {
+  direction: Direction;
+  children: array;
+  gap: int = 0;
+  justify: Justify = Justify.START;
+  align: Align = Align.STRETCH;
+  wrap: bool = false;
+  alignContent: AlignContent = AlignContent.START;
+  padding: int = 0;
+
+  fn init(direction: Direction, children: array) {
+    self.direction = direction;
+    self.children = children;
+  }
+
+  fn withDirection(direction: Direction) {
+    self.direction = direction;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withJustify(justify: Justify) {
+    self.justify = justify;
+    return self;
+  }
+
+  fn withAlign(align: Align) {
+    self.align = align;
+    return self;
+  }
+
+  fn withWrap(enabled: bool) {
+    self.wrap = enabled;
+    return self;
+  }
+
+  fn withAlignContent(alignContent: AlignContent) {
+    self.alignContent = alignContent;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    for child in self.children {
+      _ = child.withDisabled(enabled);
+    }
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let row = _isRow(self.direction);
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    let bases = [];
+    let crosses = [];
+    for child in self.children {
+      let size = child.measure(innerMax, measure);
+      bases[len(bases)] = _basisOf(child, _mainOf(size, row));
+      crosses[len(crosses)] = _crossOf(size, row);
+    }
+    if (!self.wrap || !row || innerMax <= 0) {
+      let main = _lineMain(bases, _allIndices(len(bases)), self.gap);
+      let cross = _lineMax(crosses, _allIndices(len(crosses)));
+      if (row) {
+        return [main + self.padding * 2, cross + self.padding * 2];
+      }
+      return [cross + self.padding * 2, main + self.padding * 2];
+    }
+    let lines = _packLines(bases, innerMax, self.gap);
+    var mainMax = 0;
+    var crossTotal = 0;
+    for line in lines {
+      let main = _lineMain(bases, line, self.gap);
+      if (main > mainMax) {
+        mainMax = main;
+      }
+      crossTotal = crossTotal + _lineMax(crosses, line);
+    }
+    crossTotal = crossTotal + self.gap * (len(lines) - 1);
+    return [mainMax + self.padding * 2, crossTotal + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let row = _isRow(self.direction);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let count = len(self.children);
+    if (count == 0) {
+      return self;
+    }
+    let mainAvail = row ? innerW : innerH;
+    let crossAvail = row ? innerH : innerW;
+    let bases = [];
+    let crosses = [];
+    let grows = [];
+    let shrinks = [];
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      bases[len(bases)] = _basisOf(child, _mainOf(size, row));
+      crosses[len(crosses)] = _crossOf(size, row);
+      grows[len(grows)] = child.flexGrow;
+      shrinks[len(shrinks)] = child.flexShrink;
+    }
+    var lines = [];
+    if (self.wrap) {
+      lines = _packLines(bases, mainAvail, self.gap);
+    } else {
+      lines[0] = _allIndices(count);
+    }
+    let lineCrosses = [];
+    for line in lines {
+      lineCrosses[len(lineCrosses)] = _lineMax(crosses, line);
+    }
+    if (!self.wrap) {
+      lineCrosses[0] = crossAvail;
+    } else if (self.alignContent == AlignContent.STRETCH) {
+      var used = self.gap * (len(lines) - 1);
+      for value in lineCrosses {
+        used = used + value;
+      }
+      let free = crossAvail - used;
+      if (free > 0) {
+        var remaining = free;
+        var left = len(lines);
+        for i in 0..len(lines) {
+          let share = remaining / left;
+          lineCrosses[i] = lineCrosses[i] + share;
+          remaining = remaining - share;
+          left = left - 1;
+        }
+      }
+    }
+    var lineUsed = self.gap * (len(lines) - 1);
+    for value in lineCrosses {
+      lineUsed = lineUsed + value;
+    }
+    let lineDist = _lineDist(self.alignContent, crossAvail - lineUsed,
+                             len(lines), self.gap);
+    var lineStart = lineDist[0];
+    let lineY = [];
+    for i in 0..len(lines) {
+      lineY[i] = lineStart;
+      lineStart = lineStart + lineCrosses[i] + lineDist[1];
+    }
+    for li in 0..len(lines) {
+      let line = lines[li];
+      let mains = _resolveMain(bases, grows, shrinks, line, mainAvail, self.gap);
+      let used = _lineMain(mains, line, self.gap);
+      let dist = _justifyDist(self.justify, mainAvail - used, len(line), self.gap);
+      var cursor = (row ? innerX : innerY) + dist[0];
+      let crossBase = row ? innerY : innerX;
+      for j in 0..len(line) {
+        if (j > 0) {
+          cursor = cursor + dist[1];
+        }
+        let index = line[j];
+        var itemCross = crosses[index];
+        if (self.align == Align.STRETCH) {
+          itemCross = lineCrosses[li];
+        } else if (itemCross > lineCrosses[li]) {
+          itemCross = lineCrosses[li];
+        }
+        let crossPos = crossBase + lineY[li] +
+                       _alignOffset(self.align, lineCrosses[li], itemCross);
+        if (row) {
+          self.children[index].place(cursor, crossPos, mains[index],
+                                     itemCross, measure);
+        } else {
+          self.children[index].place(crossPos, cursor, itemCross,
+                                     mains[index], measure);
+        }
+        cursor = cursor + mains[index];
+      }
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    for child in self.children {
+      let hit = child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}

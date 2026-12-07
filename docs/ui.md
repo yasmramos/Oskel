@@ -19,7 +19,8 @@ VM and under `oskel build` (`tests/native_build_ui.oskl`).
 the layout, display-list, focus and pointer entry points. Each widget is its
 own class module under `std/ui/widgets/`, the two contracts live in
 `std/ui/widgets/contracts.oskl`, and the primitives and tree traversal they
-share live in `std/ui/widgets/internal.oskl`. `import std.ui as ui;` and
+share live in `std/ui/widgets/internal.oskl`. Layout containers live in
+`std/ui/layout.oskl`; `FlexLayout` is the first one. `import std.ui as ui;` and
 `import std.ui.*;` keep working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
@@ -158,11 +159,12 @@ they are not part of the public API and are not documented for users.
 
 | Class | Meaning |
 | --- | --- |
-| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state and no-op defaults; not drawn on its own |
+| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state, flex item properties (`withFlex(grow, shrink, basis)`) and no-op defaults; not drawn on its own |
 | `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
 | `Window(title, width, height, child)` | top-level frame and background; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
+| `FlexLayout(direction, children)` | flex container; `direction` is `layout.Direction.ROW` or `layout.Direction.COLUMN`. `withGap(px)`, `withJustify(justify)`, `withAlign(align)`, `withWrap(bool)`, `withAlignContent(alignContent)` and `withPadding(px)` configure it. Children opt into growing, shrinking and a fixed basis with `withFlex(grow, shrink, basis)`; a negative basis keeps the measured main size. See [FlexLayout](#flexlayout) |
 | `Padding(all, child)` | inset one child |
 | `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px and the child fills the rest |
@@ -197,7 +199,8 @@ contract. The base lives in `std/ui/widgets/Component.oskl`; import it
 directly to extend it (`import std.ui.widgets.Component as Component;`), while
 `ui.Component()` through the facade still constructs one. `Component` owns the
 frame (`x`, `y`, `w`, `h`), the pointer/focus
-state (`hover`, `pressed`, `focus`, `disabled`) and the no-op defaults for
+state (`hover`, `pressed`, `focus`, `disabled`), the flex item properties
+(`flexGrow`, `flexShrink`, `flexBasis`) and the no-op defaults for
 `measure`, `place`, `collect`, `hitTest`, `setHover`, `setPressed` and
 `clearPressed`; a subclass overrides only what it needs. It never paints,
 listens for events or knows a backend: the display list and the window loop stay
@@ -333,6 +336,52 @@ Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
   with, so layout and drawing share one metric.
 - A window uses its own `width`/`height`; any other root uses the viewport passed
   to `layout`/`layoutWith`.
+
+### FlexLayout
+
+`std.ui.layout.FlexLayout` is the general-purpose container; `Column` and `Row`
+remain the short forms. Its configuration is typed by four enums declared in
+the same module:
+
+```oskel
+import std.ui as ui;
+import std.ui.layout as layout;
+
+let row = layout.FlexLayout(layout.Direction.ROW, [
+  ui.Text("A", 14).withFlex(1, 1, -1),
+  ui.Text("B", 14).withFlex(2, 1, -1),
+])
+  .withGap(8)
+  .withJustify(layout.Justify.SPACE_BETWEEN)
+  .withAlign(layout.Align.CENTER)
+  .withPadding(12);
+```
+
+- `Direction`: `ROW` or `COLUMN`.
+- `Justify`: `START`, `CENTER`, `END`, `SPACE_BETWEEN`, `SPACE_AROUND` or
+  `SPACE_EVENLY`; it distributes the free main-axis space.
+- `Align`: `START`, `CENTER`, `END` or `STRETCH`; it places each item on the
+  cross axis. `STRETCH` is the default and fills the line.
+- `AlignContent`: `START`, `CENTER`, `END`, `STRETCH`, `SPACE_BETWEEN`,
+  `SPACE_AROUND` or `SPACE_EVENLY`; it distributes wrapped lines on the cross
+  axis.
+
+A child's `withFlex(grow, shrink, basis)` sets its flex item properties.
+`grow` shares leftover main-axis space, `shrink` removes overflow in
+proportion to `shrink * basis`, and a non-negative `basis` replaces the
+measured main size. `basis = -1` means automatic. When no child grows, the
+leftover space goes to `justify`; when no child shrinks, the items overflow
+and the container does not clip them.
+
+`withWrap(true)` packs children into lines by their base sizes; a child larger
+than the line gets its own line and is shrunk there. A row wraps against its
+available width, while a column wraps against its placed height, so give a
+wrapping column a fixed height. `withAlignContent`
+distributes those lines, and `withPadding` insets the content on every side.
+`measure` reports the intrinsic content size (for a wrapping row, the widest
+line by the stacked line heights); `place` resolves the actual frame. A
+`FlexLayout` paints nothing, and disabling it disables its children. It walks
+like a `Column` for focus, hit testing, pointer state and scrolling.
 
 ## Display list
 
@@ -497,5 +546,6 @@ build.
 | `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, scrollbar dragging and paging, wheel and keyboard scrolling, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
+| `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout` measures and places rows, columns, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
