@@ -1,14 +1,25 @@
-// Fixture for the `oskel build` rejection of `std.ffi` (BACKLOG §6 item 46).
+// Fixture for `std.ffi` across the two link modes (BACKLOG §6 item 46).
 //
 // The module wraps `dlopen`, `dlsym` and `cfn`, which bind a C symbol at run
-// time and need a host loader. A native image has none: its C symbols are
-// link-time relocations, which is what an `extern "C"` block produces. The
-// build must fail with the dedicated message on every target, hosted included,
-// and a WebAssembly module has no loader to ask either.
+// time and need a host loader. A **hosted** image has one, so the whole surface
+// -- including `resolve`, whose `cfn` call receives the signature as a
+// parameter -- must answer exactly what the VM answers. A **freestanding** image
+// has none: its C symbols are link-time relocations, which is what an
+// `extern "C"` block produces, so the build fails there with the dedicated
+// message (`oskel.build_std_ffi_error`). WebAssembly has no loader either
+// (`oskel.build_std_ffi_wasm_error`).
 //
 // The development engine runs the same file as an ordinary program, so the VM
-// half of the same shape is exercised here too.
+// half of the shape is exercised here too.
 import std.ffi;
 
 let self = ffi.process();
 print(ffi.has(self, "strlen"));
+
+// `resolve` hands the literal prototype to `cfn` as a variable, which the
+// hosted backend still resolves: the text is in the image's constant pool.
+let absFn = ffi.resolve(self, "abs", "int(int)");
+print(absFn(-9));
+
+// A probe that misses is an answer, not an error, in either engine.
+print(ffi.symbolOrNil(self, "oskel_no_such_symbol") == nil);

@@ -772,6 +772,28 @@ constexpr const char* kAotPcallKeyGlobal = "$pcallKey";
 constexpr const char* kAotClockOriginGlobal = "$clockOrigin";
 constexpr const char* kAotArgsGlobal = "$args";
 
+// The literal C prototypes a `cfn()` call can name, one per distinct text. How
+// an argument travels is an ABI decision, so it is made when the image is
+// built: the prototype has to be a literal in the constant pool, and every
+// string that parses as one is offered, because which call site passes it is a
+// run-time decision (a program may keep the text in a variable).
+std::vector<std::string> collectCfnSignatureTexts(const std::vector<const Bytecode*>& protos) {
+  std::vector<std::string> texts;
+  std::unordered_set<std::string> seen;
+  for (const Bytecode* proto : protos) {
+    for (const Value& constant : proto->constants) {
+      if (!constant.isStr()) continue;
+      const std::string& text = constant.asStr();
+      if (text.empty()) continue;
+      ffi::DynamicSignature parsed;
+      std::string problem;
+      if (!ffi::parseSignature(text, parsed, problem)) continue;
+      if (seen.insert(text).second) texts.push_back(text);
+    }
+  }
+  return texts;
+}
+
 // Narrows the compiler's `extern "C"` declarations to the thunks the hosted
 // backend resolves through the system linker (PHASE 7f.5, structs in 7f.7).
 //
@@ -800,7 +822,9 @@ constexpr const char* kAotArgsGlobal = "$args";
 std::vector<AotExternThunk> collectExternThunks(
     CodeGen& cg, const std::vector<const Bytecode*>& protos,
     std::unordered_set<std::string>& resolved, std::vector<AotCallbackSignature>& callbacks,
-    Abi abi, std::unordered_map<std::string, std::string>* rejected = nullptr) {
+    Abi abi, std::unordered_map<std::string, std::string>* rejected = nullptr,
+    const std::vector<std::string>& cfnTexts = {},
+    std::vector<std::size_t>* cfnThunkIndex = nullptr) {
   std::vector<AotExternThunk> thunks;
   std::unordered_set<std::string> seen;
   // The Microsoft x64 ABI uses four integer and four SSE argument registers,
@@ -1287,6 +1311,28 @@ std::vector<AotExternThunk> collectExternThunks(
       if (!thunk) continue;
       resolved.insert(symbol.name);
       thunks.push_back(std::move(*thunk));
+    }
+  }
+  // The literal prototypes a `cfn()` call names: the same builder, marked
+  // indirect, so the thunk reads the address from the closure instead of a
+  // link-time symbol (BACKLOG §6 item 46). A prototype the ABI cannot marshal
+  // is left without a thunk and keeps the run-time message, because the text
+  // may be an ordinary string constant the program never passes to `cfn`.
+  if (cfnThunkIndex != nullptr) {
+    for (const std::string& text : cfnTexts) {
+      std::size_t index = static_cast<std::size_t>(-1);
+      ffi::DynamicSignature parsed;
+      std::string problem;
+      if (ffi::parseSignature(text, parsed, problem) &&
+          ffi::validateSignature(parsed.params, parsed.returnType, parsed.variadic).empty()) {
+        std::optional<AotExternThunk> thunk =
+            buildThunk(parsed.params, parsed.returnType, parsed.variadic, "$cfn", true);
+        if (thunk) {
+          index = thunks.size();
+          thunks.push_back(std::move(*thunk));
+        }
+      }
+      cfnThunkIndex->push_back(index);
     }
   }
   return thunks;
@@ -4273,23 +4319,19 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // freestanding image has none -- its C symbols are link-time relocations,
   // which is what an `extern "C"` declaration produces -- so the two names are
   // rejected with a message that points at the missing feature instead of the
-  // generic "read but never assigned" a typo produces. `cfn` needs a call thunk
-  // the backend can only emit for a signature known at compile time, so it
-  // stays rejected on every target.
+  // generic "read but never assigned" a typo produces. `cfn` is seeded with
+  // them: the prototype it names has to be a literal the compiler saw, and the
+  // thunk for that literal is built below, so only the address has to be
+  // matched to it at run time.
   if (mode == LinkMode::Hosted) {
     builtins.emplace("dlopen", rt.dlopenBuiltin);
     builtins.emplace("dlsym", rt.dlsymBuiltin);
+    builtins.emplace("cfn", rt.cfnBuiltin);
   } else {
-    for (const char* name : {"dlopen", "dlsym"}) {
+    for (const char* name : {"dlopen", "dlsym", "cfn"}) {
       if (!unassignedRead(name)) continue;
       throw LoweringError(dynamicFfiRefusal(name));
     }
-  }
-  if (unassignedRead("cfn")) {
-    throw LoweringError(
-        "lowering: cfn() binds an address to a C prototype at run time; a native build needs "
-        "the prototype at link time, so declare the function in an 'extern \"C\"' block "
-        "instead (BACKLOG §6 item 46)");
   }
 
   // The scalar `extern "C"` surface, hosted only (PHASE 7f.5): each symbol gets
@@ -4303,10 +4345,35 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   std::vector<AotCallbackSignature> callbackSignatures;
   std::unordered_set<std::string> resolvedExterns;
   std::unordered_map<std::string, std::string> rejectedExterns;
+  std::vector<AotCfnSignature> cfnSignatures;
+  const bool hasCfn = mode == LinkMode::Hosted && unassignedRead("cfn");
   if (mode == LinkMode::Hosted) {
+    // `cfn()` binds an address to a C prototype. The ABI decides how the
+    // arguments travel, so the prototype must be a literal the compiler saw;
+    // each distinct one gets a thunk marked indirect (BACKLOG §6 item 46).
+    std::vector<std::string> cfnTexts;
+    std::vector<std::size_t> cfnThunkIndex;
+    if (hasCfn) {
+      cfnTexts = collectCfnSignatureTexts(protos);
+      cfnThunkIndex.reserve(cfnTexts.size());
+    }
     externThunks = collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi,
-                                       &rejectedExterns);
+                                       &rejectedExterns, cfnTexts,
+                                       hasCfn ? &cfnThunkIndex : nullptr);
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
+    for (std::size_t i = 0; i < cfnTexts.size(); ++i) {
+      const std::size_t index = cfnThunkIndex[i];
+      if (index == static_cast<std::size_t>(-1)) continue;
+      AotCfnSignature entry;
+      entry.text = cg.newLabel();
+      entry.body = externThunks[index].label;
+      ffi::DynamicSignature parsed;
+      std::string problem;
+      ffi::parseSignature(cfnTexts[i], parsed, problem);
+      entry.arity = parsed.params.size();
+      stringConstants.push_back(StringConstant{entry.text, cfnTexts[i]});
+      cfnSignatures.push_back(entry);
+    }
   }
 
   const std::size_t librarySigBase = callbackSignatures.size();
@@ -4438,7 +4505,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // one of these never observes `Unset`, so the unset check skips it.
   for (const auto& builtin : builtins) globals.seeded.insert(builtin.first);
   for (const std::string& name : resolvedExterns) globals.seeded.insert(name);
-  for (const AotExternThunk& thunk : externThunks) globals.seeded.insert(thunk.symbol);
+  // An indirect `cfn` thunk has no symbol to seed: its address comes from the
+  // closure, and no global is named after it.
+  for (const AotExternThunk& thunk : externThunks) {
+    if (!thunk.indirect) globals.seeded.insert(thunk.symbol);
+  }
   // A host binding with no stub is never seeded, so a read of one stays a
   // candidate: `collectGlobals` already rejected the used ones, and a later read
   // of a *declared but unused* one still fails cleanly at run time rather than
@@ -5097,6 +5168,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // names, so a program that does not keeps its byte-for-byte image.
   extras.dynamicLoader =
       mode == LinkMode::Hosted && (unassignedRead("dlopen") || unassignedRead("dlsym"));
+  // `cfn` needs a body wherever the program reads it: with no literal prototype
+  // in the image every call must fail at run time, not leave the label unbound.
+  extras.hasCfn = hasCfn;
+  extras.cfnSignatures = cfnSignatures;
   extras.clockOriginSlot = clockOriginSlot;
   extras.argsSlot = argsSlot;
   extras.hasArgv = hasArgv;

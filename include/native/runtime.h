@@ -445,6 +445,11 @@ struct AotRuntimeHandles {
   // names instead of emitting a body that has nothing to call.
   CodeGen::Label dlopenBuiltin;  // AotValue oskel_builtin_dlopen(...)
   CodeGen::Label dlsymBuiltin;   // AotValue oskel_builtin_dlsym(...)
+  // `cfn(address, "signature")`: the prototype is a literal the compiler saw,
+  // so the marshalling thunk already exists and this builtin only matches the
+  // incoming text against those literals and builds the closure. A prototype
+  // computed at run time has no thunk, which is the one shape it reports.
+  CodeGen::Label cfnBuiltin;     // AotValue oskel_builtin_cfn(...)
   // The file builtins (BACKLOG §6 item 25): `readFile`, `writeFile` and
   // `fileExists`, written against the `entry.open`/`readFd`/`writeFd`/`close`
   // handles so the syscall/API difference stays in the prelude. Only the targets
@@ -772,6 +777,16 @@ struct AotExternThunk {
   std::int64_t returnMemoryBytes = 0;
 };
 
+// One literal C prototype a `cfn()` call names (BACKLOG §6 item 46). `text`
+// labels the signature's `AotString` in the data island, so the builtin can
+// compare the program's string with it; `body` is the marshalling thunk built
+// for that prototype, entered with the address in the closure's first upvalue.
+struct AotCfnSignature {
+  CodeGen::Label text;
+  CodeGen::Label body;
+  std::size_t arity = 0;
+};
+
 // Appends every runtime helper to `code` and binds `handles`. `entry` comes
 // from `entry.h`: the runtime prints through `oskel_write` and reports a fatal
 // error through `oskel_exit`, so the caller must emit the entry prelude into
@@ -837,6 +852,13 @@ struct AotRuntimeExtras {
   // host's loader. A freestanding target never sets it: the lowerer rejects
   // the two names there instead.
   bool dynamicLoader = false;
+  // The program reads `cfn`, which needs a body even when no literal prototype
+  // is in the image: such a call must fail at run time with the dedicated
+  // message, not leave the builtin's label unbound.
+  bool hasCfn = false;
+  // The literal prototypes `cfn()` names, one per distinct signature. Empty
+  // unless the program reads `cfn`, so every other image is unchanged.
+  std::vector<AotCfnSignature> cfnSignatures;
   // The hidden global that points at the shared arena state across a C
   // callback, or -1 when the program passes no callback. The callback body
   // parks r13/r14/r15 there because a C caller expects them preserved.

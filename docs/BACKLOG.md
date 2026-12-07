@@ -627,16 +627,28 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
 
-46. **[P1] (increment 1 landed) The dynamic-FFI builtins are no longer
-    VM-only.** `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on
-    Linux, macOS x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin` in
-    `src/frontend/native/runtime.cpp`, seeded by `lower.cpp` under
-    `extras.dynamicLoader`); `tests/native_build_dyn_ffi_loader.oskl` is the
-    VM/AOT parity fixture. Only `cfn` keeps the dedicated refusal, on every
-    target — increment 2 (a thunk per literal signature) is still open.
-    The original reasoning follows.
+46. **[P1] [done]** The dynamic-FFI builtins are no longer VM-only.
+    `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on Linux, macOS
+    x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin`, seeded by
+    `lower.cpp` under `extras.dynamicLoader`), and `cfn` binds an address to a
+    **literal** prototype there: the lowering collects every string constant
+    that parses as a signature, builds the same marshalling thunk `extern "C"`
+    uses with `AotExternThunk::indirect` set, and the builtin matches the text
+    at run time and hands the address to the closure's first upvalue cell, which
+    the thunk reads back into `r11` and calls. `r11`, never `rax`: a variadic
+    call keeps its vector count in `al`. A prototype computed at run time has no
+    thunk and keeps a dedicated message pointing at `extern "C"`; the null
+    address keeps the engine's `cannot bind` error. Freestanding (Linux,
+    Windows, bare metal) and WebAssembly keep the `dynamicFfiRefusal` message,
+    because neither has a loader. Fixtures: `tests/native_build_dyn_ffi_loader.oskl`
+    and `tests/native_build_cfn.oskl` (VM/AOT parity; two prototypes, a reuse of
+    one, a callable stored in an array and a C variadic),
+    `oskel.build_dyn_ffi_cfn_error` (the freestanding refusal). `std.ffi`
+    inherits the limit by construction, because it captures the three names when
+    it loads (`tests/native_build_std_ffi.oskl`). The original reasoning
+    follows.
 
-    The dynamic-FFI builtins were VM-only, and
+    **The dynamic-FFI builtins were VM-only, and
     that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
     §20 item 10) ask the host for a loader at run time, and a freestanding image
     has none — its C symbols are link-time relocations, which is what an
@@ -652,21 +664,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
     the refusal: neither has a loader to ask.
 
-    1. **The loader.** `dlopen`/`dlsym` become AOT builtins in the hosted mode
-       on Linux, macOS x86-64 and Windows (`dlopen`/`dlsym` from libc,
-       `LoadLibraryA`/`GetProcAddress` on Windows; `dlopen(nil)` is the process).
-       The failure text stays the VM's (`cannot open '<path>'`,
-       `cannot resolve '<name>'`), so `pcall` and the parity fixtures see the
-       same thing. `cfn` keeps a refusal of its own that says why.
-
-    2. **`cfn` with a literal signature.** `cfn(addr, "double(double)")` names
-       its prototype in a constant, so the lowering can emit the same thunk
-       `extern "C"` uses and hand it the address through the closure's upvalue
-       (`call rax` instead of a link-time relocation). A signature computed at
-       run time stays rejected, with the message pointing at `extern "C"`.
-
-    Both increments are the AOT backend's work alone: the bytecode, the VM and
-    `std.ffi`'s source do not change.
+    Both halves were the AOT backend's work alone: the bytecode, the VM and
+    `std.ffi`'s source did not change.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line, GPR plus scalar SSE double: `mov`
