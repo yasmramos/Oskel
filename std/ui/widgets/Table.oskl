@@ -8,7 +8,9 @@ import std.ui.widgets.internal as internal;
 // is clipped to its column and is never wrapped or edited. The table is
 // display-only until `withSelectable` installs a callback; then a click and
 // the keyboard select a row, and without it a click falls through to the
-// widget behind it. Wrap it in a `Scroll` when the rows overflow.
+// widget behind it. `withSortable` makes a header click sort the rows by that
+// column; the header shows `^` or `v` for the active column. Wrap it in a
+// `Scroll` when the rows overflow.
 class Table extends List {
   columns: array;
   rows: array;
@@ -16,6 +18,10 @@ class Table extends List {
   headerBackground: int = 0xFFE5E7EB;
   headerColor: int = 0xFF374151;
   selectable: bool = false;
+  sortable: bool = false;
+  sortColumn: int = -1;
+  sortAscending: bool = true;
+  onSort: function = nil;
   _widths: array = [];
 
   fn init(columns: array, rows: array) {
@@ -40,6 +46,38 @@ class Table extends List {
     return self;
   }
 
+  // A header click sorts by that column and reports the new order to
+  // `onSort(column, ascending)`. Passing nil keeps the sort internal.
+  fn withSortable(onSort: function) {
+    self.onSort = onSort;
+    self.sortable = true;
+    return self;
+  }
+
+  fn withSortColumn(column: int, ascending: bool) {
+    _ = self.sortBy(column, ascending);
+    return self;
+  }
+
+  fn sortBy(column: int, ascending: bool): bool {
+    if (column < 0 || column >= len(self.columns)) {
+      return false;
+    }
+    self.sortColumn = column;
+    self.sortAscending = ascending;
+    if (len(self.rows) > 1) {
+      let direction = ascending;
+      _ = self.rows.sort((a: array, b: array) =>
+        self._compareRows(a, b, column, direction));
+    }
+    self.selected = -1;
+    self.hoverIndex = -1;
+    if (self.onSort != nil) {
+      self.onSort(column, ascending);
+    }
+    return true;
+  }
+
   fn select(index: int): bool {
     if (!self.selectable) {
       return false;
@@ -48,13 +86,37 @@ class Table extends List {
   }
 
   fn setHover(x: int, y: int): bool {
-    if (!self.selectable) {
+    if (!self.selectable && !self.sortable) {
       return false;
+    }
+    if (!self.selectable) {
+      let over = self.contains(x, y) && self._inHeader(y);
+      var changed = false;
+      if (self.hover != over) {
+        self.hover = over;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
     }
     return super.setHover(x, y);
   }
 
   fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.sortable && self._inHeader(y)) {
+      let column = self._headerColumnAt(x);
+      if (column >= 0) {
+        self.pressed = true;
+        _ = self._toggleSort(column);
+        return true;
+      }
+    }
     if (!self.selectable) {
       return false;
     }
@@ -62,7 +124,7 @@ class Table extends List {
   }
 
   fn clearPressed(): bool {
-    if (!self.selectable) {
+    if (!self.selectable && !self.sortable) {
       return false;
     }
     return super.clearPressed();
@@ -101,6 +163,53 @@ class Table extends List {
       index = index + 1;
     }
     return widths;
+  }
+
+  fn _inHeader(y: int): bool {
+    let headerSize = self._headerSize();
+    if (headerSize <= 0) {
+      return false;
+    }
+    let top = self.y + self.padding;
+    return y >= top && y < top + headerSize;
+  }
+
+  fn _headerColumnAt(x: int): int {
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    var left = self.x + self.padding;
+    var column = 0;
+    while (column < len(widths)) {
+      let width = widths[column];
+      if (x >= left && x < left + width) {
+        return column;
+      }
+      left = left + width;
+      column = column + 1;
+    }
+    return -1;
+  }
+
+  fn _compareRows(a: array, b: array, column: int, ascending: bool): bool {
+    var left = "";
+    var right = "";
+    if (column < len(a)) {
+      left = a[column];
+    }
+    if (column < len(b)) {
+      right = b[column];
+    }
+    return ascending ? left < right : left > right;
+  }
+
+  fn _toggleSort(column: int): bool {
+    var ascending = true;
+    if (self.sortColumn == column) {
+      ascending = !self.sortAscending;
+    }
+    return self.sortBy(column, ascending);
   }
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
@@ -161,11 +270,15 @@ class Table extends List {
         if (innerW > 0) {
           let headerColor = self.disabled ? self.disabledColor
                                           : self.headerColor;
+          var label = self.columns[column];
+          if (self.sortable && self.sortColumn == column) {
+            label = label + (self.sortAscending ? " ^" : " v");
+          }
           internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
           internal.push(out, "text", headerX + self.padding,
                 headerY + int((headerSize + self.size) / 2),
                 innerW, self.size, headerColor,
-                self.columns[column], self.size);
+                label, self.size);
           internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
                 0);
         }
@@ -218,10 +331,10 @@ class Table extends List {
   }
 
   fn hitTest(x: int, y: int) {
-    if (!self.selectable || self.disabled) {
+    if (self.disabled) {
       return nil;
     }
-    if (self.contains(x, y)) {
+    if (self.contains(x, y) && (self.selectable || self.sortable)) {
       return self;
     }
     return nil;

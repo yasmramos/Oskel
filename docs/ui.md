@@ -129,7 +129,7 @@ a headless test can drive the same state:
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox or switch only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
-| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `List`, `Tabs`, `Expander`, `Rating`, `Menu` and `MenuBar` in tree order |
+| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `Tabs`, `Expander`, `Rating`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
 | `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch or radio, expand the focused expander, or no-op on a text field, slider, list, tabs or rating |
 | `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; every other widget behaves like `activateFocused` |
@@ -183,10 +183,11 @@ they are not part of the public API and are not documented for users.
 | `Radio(label, checked, onChange)` | round selector; a click selects it and calls `onChange(true)`. A click on an already-selected radio is inert, so a `RadioGroup` owns the mutual exclusion. `withStyle(background, borderColor, selectedColor, color)` and `withDisabled(true)` adjust it |
 | `RadioGroup(labels, selected, onChange)` | vertical group of `Radio`s with exactly one selected; clicking a radio, Left/Right/Up/Down while focused or `select(index)` changes the selection and calls `onChange(index)`. Arrow movement skips disabled items. `withGap(px)`, `withStyle(background, borderColor, selectedColor, color)`, `withDisabledItem(index, disabled)`, `isItemDisabled(index)` and `withDisabled(true)` adjust it. `radios` exposes the child widgets and `selected` the index |
 | `Slider(min, max, value, onChange)` | integer slider, horizontal by default; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withVertical(true)` makes it vertical, fills upward from the bottom and swaps its preferred dimensions (24 × 160 by default); Up increases and Down decreases. `withStep(step)` snaps to a grid, `withTicks(step)` draws a mark every `step` values (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
+| `DoubleSlider(min, max, value, onChange)` | floating-point slider, horizontal by default; it maps a fixed internal grid to `[min, max]`, so the drawing, pointer hit testing and focus ring are the same path as `Slider`. A click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a decimal grid, `withVertical(true)` swaps the axes, `withTicks(step)` draws marks (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
 | `ProgressBar(value, max)` | horizontal track with a fill; `setValue(value)` clamps to `0..max` and `percent()` reports the rounded percentage. `withStyle(trackColor, fillColor, color)`, `withLabel(true)` and `withHeight(px)` adjust it. Display-only |
 | `Rating(value, max, onChange)` | row of stars; a click sets the value, clicking the same star clears it to zero, and Left/Right while focused adjust it, Home/End jump to the ends. `withGlyphs(filled, empty)`, `withSize(px)`, `withGap(px)`, `withStyle(color, emptyColor, hoverColor)` and `withDisabled(true)` adjust it. Hovering previews the value without changing it |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
-| `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. Put it inside a `Scroll` when the rows overflow |
+| `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. `withSortable(onSort)` sorts on a header click, flips the direction on a second click and shows `^`/`v` on the active column; `withSortColumn(column, ascending)` and `sortBy(column, ascending)` sort directly and report `onSort(column, ascending)`. Sorting resets the selection. Put it inside a `Scroll` when the rows overflow |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Input(value, placeholder, onChange)` | multi-line input; explicit newlines split hard rows, `withRows(n)` sets the visible height, the field scrolls vertically to keep the caret visible and the focused row scrolls horizontally. A click places the caret, a drag selects across rows, Home/End move to the row's ends, Up/Down move by row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
@@ -213,7 +214,8 @@ method table, so the VM and `oskel build` run the same code.
 
 `withDisabled(true)` is meaningful on the interactive widgets (`Button`,
 `Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Input`, `Slider`,
-`List`, `Table`, `Menu`, `MenuBar`, `Tabs`, `Expander` and `Rating`). It clears
+`DoubleSlider`, `List`, `Table`, `Menu`, `MenuBar`, `Tabs`, `Expander` and
+`Rating`). It clears
 hover, pressed and focus, makes `hitTest` return `nil`, removes the widget from
 focus traversal, and turns every pointer, keyboard, drag and IME handler into a
 no-op. Disabling an `Expander` disables its child too, so the whole section is
@@ -520,8 +522,9 @@ build.
   `Scroll` vertically when a descendant has focus, while a focused `List`,
   `Table`, `Menu` or `Input` pages its own selection first.
   `Slider` is integer-only; `withVertical(true)` makes it vertical and
-  `withTicks(step)` draws marks on the track, while floating-point values are
-  not implemented.
+  `withTicks(step)` draws marks on the track. `DoubleSlider` is the
+  floating-point form: it maps a fixed internal grid to `[min, max]`, snaps to
+  `withStep`, and keeps the same drawing and interaction surface.
   `List` holds strings, selects one row at a time and does not scroll by itself;
   wrap it in a `Scroll`, and use a custom widget for rows with more than text.
   A row can be disabled with `withDisabledItem(index, true)` or a set with
@@ -530,8 +533,11 @@ build.
   `Table` is display-only by default: `columns` are header strings, `rows` are
   arrays of strings, columns share the available width equally, and each cell
   is clipped to its column. It takes no focus until `withSelectable(onSelect)`
-  installs a callback, which enables row selection; it does not sort, resize or
-  edit. Wrap it in a `Scroll` when the rows overflow.
+  installs a callback, which enables row selection. `withSortable(onSort)`
+  makes a header click sort by that column, toggles the direction on a second
+  click, and shows `^`/`v` on the active header; `withSortColumn` and `sortBy`
+  sort directly. Sorting resets the selection. It does not resize or edit.
+  Wrap it in a `Scroll` when the rows overflow.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
@@ -547,7 +553,9 @@ build.
   `onClick`, `hover`, `pressed`, `focus` and `disabled`; a `Checkbox` stores
   `checked`, `onChange`, `hover`, `pressed`, `focus` and `disabled`; a `Slider`
   stores `min`, `max`, `value`, `step`, `vertical`, `tickStep`, `tickColor`,
-  `onChange`, `dragging`, `hover`, `pressed`, `focus` and `disabled`; a `List`
+  `onChange`, `dragging`, `hover`, `pressed`, `focus` and `disabled`; a
+  `DoubleSlider` stores the same fields plus the `double` `min`/`max`/`value`/
+  `step` and its inner `Slider`; a `List`
   stores `items`, `selected`,
   `onSelect`, `rowHeight`, `padding`, `hoverIndex`, `disabledItems`, `hover`,
   `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
@@ -596,5 +604,6 @@ build.
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |
