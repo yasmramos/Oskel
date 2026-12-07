@@ -2569,6 +2569,23 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   return cg.code();
 }
 
+// A proto whose body contains a backward branch has a loop, so one call can run
+// it for a long time. The tiered entry compiles such a proto on its first call:
+// a call-count threshold never fires for a function called once, and the loop
+// repays the compilation immediately. A leaf without a loop (a getter, an
+// arithmetic helper) is cheap to interpret and waits for `kHotThreshold`.
+bool protoHasLoop(const Bytecode& proto) {
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    const Instruction& instruction = proto.code[i];
+    if (instruction.op != OpCode::JMP && instruction.op != OpCode::JMP_IF_FALSE &&
+        instruction.op != OpCode::JMP_IF_TRUE) {
+      continue;
+    }
+    if (instruction.jump >= 0 && static_cast<std::size_t>(instruction.jump) <= i) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 // --------------------------------------------------------------- executable memory
@@ -2732,11 +2749,17 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
     return entry.function.get();
   }
 
-  // First eligible call: remember the proto but interpret it. This also caches
-  // a proto outside the subset after the threshold, so it is analyzed once.
+  // First eligible call: a proto with a loop is compiled now, everything else
+  // is remembered and interpreted until the threshold. Either way the entry is
+  // cached, so a proto outside the subset is analyzed once.
   Entry entry;
   entry.proto = proto;
   entry.calls = 1;
+  if (protoHasLoop(*proto)) {
+    entry.function = jitCompile(*proto);
+    entry.attempted = true;
+  }
+  JitFunction* result = entry.function.get();
   functions_.emplace(key, std::move(entry));
   order_.push_back(key);
   while (functions_.size() > kMaxEntries && !order_.empty()) {
@@ -2744,5 +2767,5 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
     order_.pop_front();
     functions_.erase(oldest);
   }
-  return nullptr;
+  return result;
 }

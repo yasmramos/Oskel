@@ -41,7 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WASM_RUNNER = REPO / "tests" / "run_wasm.cjs"
-BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes")
+BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes", "classes-shared")
 DEFAULT_BASELINE = "oskel-aot"
 TIMEOUT = 300.0
 
@@ -57,11 +57,12 @@ class Broken(Exception):
 class Implementation:
     """One column of the table: how to build the program and how to run it."""
 
-    def __init__(self, name, prepare, argv_for, version):
+    def __init__(self, name, prepare, argv_for, version, source):
         self.name = name
         self.prepare = prepare    # (stem, workdir) -> None, may raise
         self.argv_for = argv_for  # (stem, workdir) -> list[str], may raise
         self.version = version    # command whose first line names the runtime
+        self.source = source      # the file suffix this column needs
 
 
 def which(*names):
@@ -129,16 +130,16 @@ def oskel_impls(oskel, have_node, want_wasm):
     return [
         Implementation("oskel-vm", prepare_nothing,
                        lambda stem, workdir: [str(oskel), str(HERE / f"{stem}.oskl")],
-                       [str(oskel), "--version"]),
+                       [str(oskel), "--version"], ".oskl"),
         Implementation("oskel-nojit", prepare_nothing,
                        lambda stem, workdir: [str(oskel), "--no-jit", str(HERE / f"{stem}.oskl")],
-                       None),
+                       None, ".oskl"),
         Implementation("oskel-aot", prepare_binary,
-                       lambda stem, workdir: [str(workdir / stem)], None),
+                       lambda stem, workdir: [str(workdir / stem)], None, ".oskl"),
         Implementation("oskel-wasm", prepare_wasm,
                        lambda stem, workdir: [which("node"), str(WASM_RUNNER),
                                               str(workdir / f"{stem}.wasm")],
-                       None),
+                       None, ".oskl"),
     ]
 
 
@@ -158,7 +159,7 @@ def cc_impls():
 
     return [Implementation("c", prepare_c,
                            lambda stem, workdir: [str(workdir / f"{stem}_c")],
-                           [cc, "--version"])]
+                           [cc, "--version"], ".c")]
 
 
 def cpp_impls():
@@ -178,7 +179,7 @@ def cpp_impls():
 
     return [Implementation("cpp", prepare_cpp,
                            lambda stem, workdir: [str(workdir / f"{stem}_cpp")],
-                           [cxx, "--version"])]
+                           [cxx, "--version"], ".cpp")]
 
 
 def toolchain_impls():
@@ -197,7 +198,7 @@ def toolchain_impls():
 
         impls.append(Implementation("rust", prepare_rust,
                                     lambda stem, workdir: [str(workdir / f"{stem}_rs")],
-                                    [rustc, "--version"]))
+                                    [rustc, "--version"], ".rs"))
 
     go = which("go")
     if go:
@@ -213,7 +214,7 @@ def toolchain_impls():
 
         impls.append(Implementation("go", prepare_go,
                                     lambda stem, workdir: [str(workdir / f"{stem}_go")],
-                                    [go, "version"]))
+                                    [go, "version"], ".go"))
 
     javac, java = which("javac"), which("java")
     if javac and java:
@@ -229,7 +230,7 @@ def toolchain_impls():
         impls.append(Implementation("java", prepare_java,
                                     lambda stem, workdir: [java, "-cp",
                                                            str(workdir / f"{stem}_java"), stem],
-                                    [java, "-version"]))
+                                    [java, "-version"], ".java"))
 
     return impls
 
@@ -237,22 +238,22 @@ def toolchain_impls():
 def interpreter_impls():
     impls = [Implementation("python", lambda stem, workdir: None,
                             lambda stem, workdir: [sys.executable, str(HERE / f"{stem}.py")],
-                            [sys.executable, "--version"])]
+                            [sys.executable, "--version"], ".py")]
     node = which("node")
     if node:
         impls.append(Implementation("node", lambda stem, workdir: None,
                                     lambda stem, workdir: [node, str(HERE / f"{stem}.js")],
-                                    [node, "--version"]))
+                                    [node, "--version"], ".js"))
     lua = which("lua5.4", "lua5.3", "lua")
     if lua:
         impls.append(Implementation("lua", lambda stem, workdir: None,
                                     lambda stem, workdir: [lua, str(HERE / f"{stem}.lua")],
-                                    [lua, "-v"]))
+                                    [lua, "-v"], ".lua"))
     luajit = which("luajit")
     if luajit:
         impls.append(Implementation("luajit", lambda stem, workdir: None,
                                     lambda stem, workdir: [luajit, str(HERE / f"{stem}.lua")],
-                                    [luajit, "-v"]))
+                                    [luajit, "-v"], ".lua"))
     return impls
 
 
@@ -284,6 +285,11 @@ def measure(args, impls):
         times[bench] = {}
         for impl in impls:
             try:
+                # A benchmark may exist in one language only (an engine-specific
+                # shape has no counterpart elsewhere); its column is then `n/a`
+                # with the missing file named, never a `fail`.
+                if not (HERE / f"{bench}{impl.source}").exists():
+                    raise Unavailable(f"no {bench}{impl.source}")
                 impl.prepare(bench, args.workdir)
                 argv = impl.argv_for(bench, args.workdir)
                 proc, _ = run_once(argv)
@@ -295,7 +301,9 @@ def measure(args, impls):
                 samples = [run_once(argv)[1] for _ in range(args.warmup + args.reps)]
                 times[bench][impl.name] = statistics.median(samples[args.warmup:])
             except (Unavailable, Broken) as error:
-                failures[(bench, impl.name)] = str(error)
+                # `Unavailable` is a missing piece (a runtime, a source file), so
+                # the cell reads `n/a`; `Broken` means it ran and disagreed.
+                failures[(bench, impl.name)] = (str(error), isinstance(error, Unavailable))
                 print(f"run.py: {bench}/{impl.name}: {error}", file=sys.stderr)
     return times, failures
 
@@ -323,7 +331,7 @@ def markdown(args, impls, times, failures):
             if name in times[bench]:
                 cells.append(f"{times[bench][name]:.1f}")
             elif (bench, name) in failures:
-                cells.append("fail")
+                cells.append("n/a" if failures[(bench, name)][1] else "fail")
             else:
                 cells.append("n/a")
         lines.append(f"| {bench} | " + " | ".join(cells) + " |")
@@ -341,7 +349,7 @@ def markdown(args, impls, times, failures):
                 if value is not None and base:
                     cells.append(f"x{value / base:.2f}")
                 elif (bench, name) in failures:
-                    cells.append("fail")
+                    cells.append("n/a" if failures[(bench, name)][1] else "fail")
                 else:
                     cells.append("n/a")
             lines.append(f"| {bench} | " + " | ".join(cells) + " |")
@@ -355,7 +363,8 @@ def markdown(args, impls, times, failures):
         sample = sample.replace(str(args.workdir), "<build>")
         lines.append(f"- `{impl.name}`: `{sample}`")
 
-    notes = [f"- `{bench}/{name}`: {reason}" for (bench, name), reason in sorted(failures.items())]
+    notes = [f"- `{bench}/{name}`: {reason}"
+             for (bench, name), (reason, _) in sorted(failures.items())]
     if notes:
         lines += ["", "Not measured:", ""] + notes
     versions = [f"- `{impl.name}`: {first_line(impl.version)}" for impl in impls if impl.version]
