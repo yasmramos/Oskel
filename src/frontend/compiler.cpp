@@ -5403,6 +5403,17 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   int callee = compileExpr(*call.callee);
   callCalleeMember_ = savedCalleeMember;
   callCalleeArgs_ = std::move(savedCalleeArgs);
+  // A member callee (`xs.push(i)`) reads the method only to call it, so the
+  // access is marked and the VM resolves it through its bound-method cache
+  // instead of allocating a closure per call. The marked value never escapes,
+  // so `xs.push == xs.push` still compares two fresh closures.
+  std::size_t memberAccessAt = 0;
+  bool memberCallee = false;
+  if (!bc_.code.empty() && bc_.code.back().op == OpCode::GETTABLE && bc_.code.back().a == callee &&
+      bc_.code.back().c < 0) {
+    memberAccessAt = bc_.code.size() - 1;
+    memberCallee = true;
+  }
   for (const auto& arg : call.args) {
     int expected = nextReg_;
     int reg = compileExpr(*arg);
@@ -5414,6 +5425,7 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
   emit(OpCode::CALL, callee, static_cast<int>(call.args.size()));
+  if (memberCallee) bc_.code[memberAccessAt].e = 1;
   freeReg(static_cast<int>(call.args.size()));
   return callee;
 }
