@@ -1,0 +1,381 @@
+// `std.ui.widgets.TreeView` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A hierarchical list. Each node is a map with a `label` string, an optional
+// `children` array and an optional `expanded` flag; a node with children shows
+// a `+`/`-` arrow that toggles its branch. A click selects a row and the arrow
+// keys move the selection while the tree has focus; Right expands the selected
+// branch and Left collapses it. `onSelect` receives the selected node map.
+// Selected and hovered rows paint a background rectangle, and the rows are text
+// commands, so a tree works inside a `Scroll` without a backend change.
+class TreeView extends Component implements contracts.Interactive {
+  nodes: array;
+  selected: int = -1;
+  onSelect: function;
+  rowHeight: int = 24;
+  padding: int = 8;
+  indent: int = 16;
+  size: int = 14;
+  preferredWidth: int = 220;
+  background: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF111827;
+  selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+
+  fn init(nodes: array, onSelect: function) {
+    self.nodes = nodes;
+    self.onSelect = onSelect;
+    if (self._rowCount() == 0) {
+      self.selected = -1;
+    }
+  }
+
+  fn withRowHeight(rowHeight: int) {
+    self.rowHeight = rowHeight;
+    if (self.rowHeight < 1) {
+      self.rowHeight = 1;
+    }
+    return self;
+  }
+
+  fn withIndent(indent: int) {
+    self.indent = indent > 0 ? indent : 0;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size;
+    return self;
+  }
+
+  fn withPreferredWidth(width: int) {
+    self.preferredWidth = width > 0 ? width : 0;
+    return self;
+  }
+
+  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
+               color: int, selectedColor: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.selectedBackground = selectedBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+    }
+    return self;
+  }
+
+  fn _visible(): array {
+    let out = [];
+    self._flatten(self.nodes, 0, out);
+    return out;
+  }
+
+  fn _flatten(nodes: array, depth: int, out: array) {
+    for node in nodes {
+      let children = node["children"];
+      var hasChildren = false;
+      if (children != nil && len(children) > 0) {
+        hasChildren = true;
+      }
+      let expanded = node["expanded"] == true;
+      out[len(out)] = {
+        node: node,
+        depth: depth,
+        hasChildren: hasChildren,
+        expanded: expanded,
+        label: str(node["label"]),
+      };
+      if (hasChildren && expanded) {
+        self._flatten(children, depth + 1, out);
+      }
+    }
+  }
+
+  fn _rowCount(): int {
+    return len(self._visible());
+  }
+
+  fn visibleCount(): int {
+    return self._rowCount();
+  }
+
+  fn selectedNode(): any {
+    let rows = self._visible();
+    if (self.selected < 0 || self.selected >= len(rows)) {
+      return nil;
+    }
+    return rows[self.selected].node;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
+    let rows = self._visible();
+    var rowY = self.y + self.padding;
+    var index = 0;
+    for row in rows {
+      if (!self.disabled) {
+        if (index == self.selected) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
+      }
+      var textColor = self.color;
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      } else if (index == self.selected) {
+        textColor = self.selectedColor;
+      }
+      let textX = self.x + self.padding + row.depth * self.indent + self.indent;
+      if (row.hasChildren) {
+        let arrow = row.expanded ? "-" : "+";
+        internal.push(out, "text", textX - self.indent,
+              rowY + int((self.rowHeight + self.size) / 2),
+              self.indent, self.size, textColor, arrow, self.size);
+      }
+      var textWidth = self.w - (textX - self.x) - self.padding;
+      if (textWidth < 0) {
+        textWidth = 0;
+      }
+      internal.push(out, "text", textX,
+            rowY + int((self.rowHeight + self.size) / 2),
+            textWidth, self.size, textColor, row.label, self.size);
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = false;
+      if (self.hover) {
+        self.hover = false;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
+    let index = self._rowAt(x, y);
+    var changed = false;
+    if (self.hoverIndex != index) {
+      self.hoverIndex = index;
+      changed = true;
+    }
+    let over = self.contains(x, y);
+    if (self.hover != over) {
+      self.hover = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      if (self.pressed) {
+        self.pressed = false;
+        return true;
+      }
+      return false;
+    }
+    var changed = false;
+    let row = self._rowAt(x, y);
+    if (row < 0) {
+      if (self.pressed) {
+        self.pressed = false;
+        changed = true;
+      }
+      return changed;
+    }
+    if (!self.pressed) {
+      self.pressed = true;
+      changed = true;
+    }
+    let rows = self._visible();
+    let entry = rows[row];
+    if (entry.hasChildren && self._arrowAt(entry, x)) {
+      if (self._toggle(row)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.select(row)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _arrowAt(entry: any, x: int): bool {
+    let left = self.x + self.padding + entry.depth * self.indent;
+    return x >= left && x < left + self.indent;
+  }
+
+  fn _toggle(row: int): bool {
+    let rows = self._visible();
+    if (row < 0 || row >= len(rows)) {
+      return false;
+    }
+    let entry = rows[row];
+    if (!entry.hasChildren) {
+      return false;
+    }
+    entry.node["expanded"] = !entry.expanded;
+    self.selected = -1;
+    self.hoverIndex = -1;
+    self.hover = false;
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    let count = self._rowCount();
+    if (self.disabled || count == 0 || delta == 0) {
+      return false;
+    }
+    var target = self.selected;
+    if (target < 0) {
+      target = delta < 0 ? count - 1 : 0;
+    } else {
+      target = target + delta;
+      if (target < 0) {
+        target = 0;
+      }
+      if (target >= count) {
+        target = count - 1;
+      }
+    }
+    return self.select(target);
+  }
+
+  fn selectFirst(): bool {
+    if (self._rowCount() == 0) {
+      return false;
+    }
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    let count = self._rowCount();
+    if (count == 0) {
+      return false;
+    }
+    return self.select(count - 1);
+  }
+
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
+  fn select(index: int): bool {
+    let rows = self._visible();
+    if (self.disabled || len(rows) == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= len(rows)) {
+      next = len(rows) - 1;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    self.selected = next;
+    if (self.onSelect != nil) {
+      self.onSelect(rows[next].node);
+    }
+    return true;
+  }
+
+  fn expand(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let rows = self._visible();
+    if (self.selected < 0 || self.selected >= len(rows)) {
+      return false;
+    }
+    let entry = rows[self.selected];
+    if (!entry.hasChildren || entry.expanded) {
+      return false;
+    }
+    entry.node["expanded"] = true;
+    return true;
+  }
+
+  fn collapse(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let rows = self._visible();
+    if (self.selected < 0 || self.selected >= len(rows)) {
+      return false;
+    }
+    let entry = rows[self.selected];
+    if (!entry.hasChildren || !entry.expanded) {
+      return false;
+    }
+    entry.node["expanded"] = false;
+    return true;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+}

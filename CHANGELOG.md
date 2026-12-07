@@ -25,6 +25,19 @@ may change between minor versions.
   `tests/native_build_ui_controls.oskl`,
   `oskel.build_binary_ui_controls` and `oskel.build_wasm_ui_controls` pin them.
 
+- **`std.ui.TreeView`.** The widget layer gains a hierarchical list over nested
+  node maps with a `label`, an optional `children` array and an optional
+  `expanded` flag. A branch shows a `+`/`-` arrow, a label click selects the
+  row and calls `onSelect(node)`, and the arrow keys move the selection; Right
+  expands the selected branch and Left collapses it, while Home/End and
+  PageUp/PageDown page the visible rows. `select`, `expand`, `collapse`,
+  `selectFirst`, `selectLast`, `visibleCount` and `selectedNode` are the
+  programmatic surface, and `withRowHeight`/`withIndent`/`withSize`/
+  `withPreferredWidth`/`withStyle`/`withDisabled` configure it. It is pure
+  Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
+  agree; `tests/native_build_ui_tree.oskl`, `oskel.build_binary_ui_tree` and
+  `oskel.build_wasm_ui_tree` pin them.
+
 - **`std.ui.layout.GridLayout` and `StackLayout`.** The layout layer gains a
   fixed-column grid and an overlay stack over a shared `Layout` base.
   `GridLayout(columns, children)` shares the inner width across the columns,
