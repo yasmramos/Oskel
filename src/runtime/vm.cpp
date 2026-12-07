@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "ffi_marshal.h"
+#include "runtime/builtins.h"
 #include "runtime/ops.h"
 #include "runtime/threading.h"
 
@@ -176,6 +177,54 @@ void VM::recycleLocalsFrom(std::size_t base) {
     cell->value = Value();
     cellPool_.push_back(std::move(cell));
   }
+}
+
+bool VM::boundMethodFor(const Value& receiver, const std::string& name, Value& out) {
+  const void* identity = nullptr;
+  if (receiver.isArray()) {
+    identity = &receiver.arr();
+  } else if (receiver.isStr()) {
+    identity = &receiver.asStr();
+  } else if (receiver.isMap()) {
+    // A stored field or a class method wins over a bound builtin, exactly as
+    // `memberGet` orders them, so the fused path must leave those alone.
+    if (receiver.map().get(name) || (receiver.map().methods && receiver.map().methods->get(name))) {
+      return false;
+    }
+    identity = &receiver.map();
+  } else if (receiver.isRange()) {
+    identity = &receiver.range();
+  } else {
+    return false;
+  }
+  if (lastBoundIdentity_ == identity && lastBoundName_ == name) {
+    out = lastBoundMethod_;
+    return true;
+  }
+  if (boundMethods_.empty()) boundMethods_.resize(kBoundMethodSlots);
+  const std::size_t slot =
+      (std::hash<const void*>{}(identity) ^ std::hash<std::string>{}(name)) % kBoundMethodSlots;
+  BoundMethod& entry = boundMethods_[slot];
+  if (entry.identity == identity && entry.name == name) {
+    lastBoundReceiver_ = entry.receiver;
+    lastBoundIdentity_ = identity;
+    lastBoundName_ = name;
+    lastBoundMethod_ = entry.method;
+    out = entry.method;
+    return true;
+  }
+  Value method;
+  if (!bindMethod(*this, receiver, name, method)) return false;
+  entry.receiver = receiver;
+  entry.identity = identity;
+  entry.name = name;
+  entry.method = method;
+  lastBoundReceiver_ = receiver;
+  lastBoundIdentity_ = identity;
+  lastBoundName_ = name;
+  lastBoundMethod_ = method;
+  out = std::move(method);
+  return true;
 }
 
 void VM::unwindFramesTo(std::size_t stopDepth) {
@@ -1028,6 +1077,18 @@ Value VM::runFrames(std::size_t stopDepth) {
           setReg(instruction.a, ops::indexGet(*this, object, index, line, col));
         } else {
           const std::string& name = nameAt(chunk, -instruction.c - 1);
+          // The compiler marks a member access that is only a call callee
+          // (`xs.push(i)`): its value never escapes, so the bound method comes
+          // from the cache and no closure is allocated per call. A member that
+          // is not a builtin method (a field, a class method, `length`) falls
+          // through to the ordinary read.
+          if (instruction.e != 0) {
+            Value method;
+            if (boundMethodFor(object, name, method)) {
+              setReg(instruction.a, std::move(method));
+              break;
+            }
+          }
           setReg(instruction.a, ops::memberGet(*this, object, name, line, col));
         }
         break;

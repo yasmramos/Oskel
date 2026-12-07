@@ -1,0 +1,70 @@
+// The VM resolves a member access that is only a call callee through its
+// bound-method cache, so `xs.push(i)` in a loop does not allocate a closure
+// per call. The optimisation must be invisible: a method read as a value still
+// binds a fresh closure, and every family keeps its own dispatch.
+
+var xs = [1, 2, 3];
+
+// A member read as a value is not marked, so two reads are two closures.
+print(xs.push == xs.push);
+var bound = xs.push;
+print(bound == xs.push);
+bound(4);
+print(len(xs));
+
+// The marked call path: the receiver, the method and the arguments all work.
+xs.push(5);
+print(xs);
+print(xs.pop());
+print(xs);
+
+// A method call whose argument is itself a method call on the same receiver.
+xs.push(xs.pop());
+print(xs);
+
+// A method on a temporary, and a chained call.
+print([1, 2].concat([3, 4]));
+print("  hi  ".trim().upper());
+
+// A map method, and a map field that shadows nothing.
+var m = { a: 1 };
+m.set("b", 2);
+print(m.keys());
+print(m.length);
+
+// A map field holding a callable wins over the builtin of the same name.
+var table = {};
+table.get = (x: any) => x + 10;
+print(table.get(1));
+
+// A class method keeps the instance binding.
+class Counter {
+  total: int;
+  fn init(start: int) { self.total = start; }
+  fn add(n: int): int {
+    self.total = self.total + n;
+    return self.total;
+  }
+}
+var counter = Counter(0);
+print(counter.add(2));
+print(counter.add(3));
+print(counter.add == counter.add);
+
+// Two receivers alternating through the cache keep their own methods.
+var other = [9];
+var i = 0;
+while (i < 3) {
+  xs.push(i);
+  other.push(i * 10);
+  i = i + 1;
+}
+print(xs);
+print(other);
+
+// A range method.
+print((1..4).toArray());
+
+// A string method with an argument, called on a variable.
+var text = "a,b,c";
+print(text.split(","));

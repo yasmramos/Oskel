@@ -21,7 +21,7 @@ a section is a closed item.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 3 | 4 | 2 | 4 | 5 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 4 | 4 | 2 | 5 | 5 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 2 | 4 | 1 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **16** | **61** | **34** | **25** | **86** |
+| | **Total** | **0** | **17** | **61** | **34** | **26** | **86** |
 
 <!-- backlog-dashboard:end -->
 
@@ -108,6 +108,22 @@ a section is a closed item.
     dropped after it stops, so a zero count means the main thread is the only
     one that can reach the table. A global read+write pair costs ~104 -> ~67 ns
     per iteration.
+
+12. **[P1] [done]** `xs.push(i)` allocated a `Function` per call: the member
+    read bound a fresh closure (`makeNative` + `trackNativeCapture`), so 300 ns
+    of a 300 ns call was the binding.
+
+    The compiler now marks a member access that is only a call callee (the
+    `GETTABLE` right before the argument list), and the VM resolves a marked one
+    through a small cache keyed by receiver identity and member name; a member
+    read as a value is not marked and still binds a fresh closure, which keeps
+    `xs.push == xs.push` false, as the AOT backend already does. The cache holds
+    the receiver strongly and not just its address: a string's bound method
+    *copies* the text, so an entry keyed by address alone outlived the string
+    and answered a later string allocated at the same address (which broke
+    `padEnd`, `std.toml` and every other text module). A push costs ~296 -> ~69
+    ns, a for-in loop over a built array ~120 -> ~75 ns per step, `arrays` 122
+    -> 85 ms and `strings` 24 -> 20 ms.
 
 ---
 

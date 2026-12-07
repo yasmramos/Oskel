@@ -505,6 +505,13 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Bound collection methods without a per-call allocation.** `xs.push(i)`
+  bound a fresh `Function` on every call, so the binding was most of the call.
+  The compiler marks a member access that is only a call callee, and the VM
+  answers a marked one from a small cache keyed by receiver and method name; a
+  member read as a value still binds a fresh closure, so `xs.push == xs.push`
+  stays `false`. A push costs ~296 ns -> ~69 ns, a `for-in` step over a built
+  array ~120 ns -> ~75 ns; `arrays` 122 ms -> 85 ms, `strings` 24 ms -> 20 ms.
 - **Recycled local cells.** Every parameter and local of an interpreted call
   allocated a `Cell`. A finished frame now returns the cells no closure captured
   to a pool that `DECLLOCAL` reuses. A call with no parameters ~96 ns -> ~80 ns,

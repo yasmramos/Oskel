@@ -1088,6 +1088,17 @@ corpus are clean.
   the pool (a captured cell belongs to its closure and must never be pooled).
   The pool is bounded by `kMaxPooledCells` and clears each cell's value on the
   way in.
+- A member access that is only a call callee (`xs.push(i)`) is marked by the
+  compiler (`Instruction::e` on the `GETTABLE`) and the VM answers it from
+  `VM::boundMethods_`, a 32-slot cache keyed by receiver identity and method
+  name, instead of binding a closure per call. A member *read* as a value is
+  not marked, so `xs.push == xs.push` stays `false` — the property the AOT
+  backend's own fusion preserves. The cache must hold the **receiver**, not
+  just its address: a string's bound method copies the text, so an
+  address-keyed entry outlived the string and answered a later string allocated
+  at the same address, which silently corrupted `padEnd` and every text module.
+  `length`, a map field, a class method and anything `bindMethod` does not
+  recognise fall through to `memberGet`.
 - The globals table is locked only while `runtimeThreadCount() > 0`. That is sound because `runtimeThreadStarted()`
   runs before the worker's `std::thread` exists and `runtimeThreadFinished()`
   runs after the worker has stopped touching the runtime, so a zero count means

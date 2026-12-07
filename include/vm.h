@@ -201,6 +201,31 @@ class VM : public Runtime {
   // cell a closure captured stays with the closure.
   void recycleLocalsFrom(std::size_t base);
 
+  // Bound builtin methods the compiler marks as a call callee, keyed by
+  // receiver identity and member name. Binding allocates a Function, so
+  // `xs.push(i)` in a loop would allocate per call; the cache turns the
+  // repeated access into a lookup. A member read as a value is not marked and
+  // still binds a fresh closure, which keeps `xs.push == xs.push` false.
+  struct BoundMethod {
+    // The receiver is held strongly: it is what the identity below points at,
+    // and a string's bound method copies the text instead of owning the string.
+    Value receiver;
+    const void* identity = nullptr;
+    std::string name;
+    Value method;
+  };
+  static constexpr std::size_t kBoundMethodSlots = 32;
+  std::vector<BoundMethod> boundMethods_;
+  // The previous hit, checked before the table: a loop over one receiver asks
+  // for the same method on every turn.
+  Value lastBoundReceiver_;
+  const void* lastBoundIdentity_ = nullptr;
+  std::string lastBoundName_;
+  Value lastBoundMethod_;
+  // Fills `out` with the bound method for `receiver.name` and returns true, or
+  // returns false when the member is not a builtin method of that receiver.
+  bool boundMethodFor(const Value& receiver, const std::string& name, Value& out);
+
   // Runs until HALT or until a RETURN drops below `stopDepth`; the latter
   // returns the value produced by the frame that crossed the boundary.
   Value runFrames(std::size_t stopDepth);
