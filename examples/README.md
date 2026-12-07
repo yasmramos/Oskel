@@ -140,12 +140,15 @@ release SDK bundles both; a source build fetches the same pair with
 `OSKEL_UI_LIBDIR`). The widget layer itself is pure Oskel and stays testable
 without a display; only the presentation path needs the libraries.
 
-### `ui/todo.oskl` — a task list with buttons
+### `ui/todo.oskl` — a task list with checkboxes and an input
 
 The flagship desktop demo: `std.ui` builds the widget tree and
-`std.ui.window` runs the event loop. Each row has a `Toggle` and a `Remove`
-button, and the toolbar adds a sample task or clears the finished ones. The
-tree is rebuilt in place, so the window reflects every click.
+`std.ui.window` runs the event loop. Each row is a checkbox plus a compact
+remove button; the input adds a task and Return submits it, and the summary row
+clears the finished or all tasks. The tree is rebuilt in place, so the window
+reflects every click.
+
+![Oskel Todo](ui/screenshots/todo.png)
 
 ```sh
 # after `python3 tools/prepare_ui_deps.py` and a CMake build
