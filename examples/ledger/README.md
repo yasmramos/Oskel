@@ -71,9 +71,11 @@ The widget tree is pure `std.ui`, and `std.ui.window` adds the SDL3/Skia loop.
 The four pages are an overview with KPI cards, a trial balance, recent entries
 and the balance sheet; the journal; the chart of accounts with a zero-balance
 toggle; and the three text reports. A sidebar selects the page and keeps the
-active row highlighted. The window is 1180 by 860 pixels, and the display list
-is deterministic, so the screenshots are reproducible from the same widget
-tree.
+active row highlighted. The window opens at 1180 by 860 pixels and is
+resizable: the card rows wrap, the sidebar keeps its basis while the content
+takes the remaining width, and a page taller than the viewport scrolls. The
+display list is deterministic, so the screenshots are reproducible from the
+same widget tree.
 
 Run it from the project directory:
 

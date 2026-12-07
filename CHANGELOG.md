@@ -515,7 +515,16 @@ may change between minor versions.
   `runtimeThreadCount() > 0`, which is the only case in which another thread can
   reach the table. A global read and write pair costs ~104 ns -> ~67 ns per
   iteration.
-
+- **The ledger dashboard reflows on resize.** `Window.withResponsive()` makes a
+  top-level window follow the viewport passed to `ui.layoutWith`, and
+  `Scroll.withAutoViewport()` takes the height its parent assigns, so a
+  `FlexLayout` column can resize the visible page. The ledger shell uses a flex
+  row for the sidebar and content, wraps its KPI, balance-sheet and report
+  cards, gives the page body an auto-viewport `Scroll`, and resets the scroll
+  when the page changes. `tests/native_build_ui.oskl` pins the responsive
+  window and auto scroll on the VM and under `oskel build`;
+  `examples/ledger/tests/ui_test.oskl` lays out every page at 480 and 1440
+  pixels wide.
 - **The interpreter caches the current frame.** `runFrames` re-read the
   frame's chunk, its instruction count and its register window once per
   instruction, and every register access paid a bounds check that built its
@@ -530,7 +539,6 @@ may change between minor versions.
   loop, which the JIT rejects, 4573 ms -> 2429 ms.
 
 
-<<<<<<< HEAD
 - **`CALL` no longer allocates an argument vector per call.** The arguments
   travel as the caller's own register window `R[a+1 .. a+argc]`:
   `pushOskelFrameFromWindow` copies them into the callee's window and the JIT
@@ -539,7 +547,6 @@ may change between minor versions.
   847 ms to 771 ms and `classes` (600k interpreted calls) from 1261 ms to
   1249 ms. The arguments are still copied, so a string or array argument stays
   valid in the caller after the call.
-=======
 - **The tiered JIT compiles a proto that contains a loop on its first call.**
   Compilation was tiered on a proto's *calls*, so a leaf function called once
   that loops for millions of iterations -- `fn arith()` in the benchmark suite
@@ -559,7 +566,6 @@ may change between minor versions.
   when they have work. The `classes` benchmark's AOT image goes from 87.9 ms to
   70.8 ms and a two-entry map literal from 37 ms to 18 ms per 200 000, with the
   same checksum on all three engines.
->>>>>>> origin/main
 
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),

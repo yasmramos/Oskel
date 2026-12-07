@@ -10,6 +10,7 @@ import std.ui.widgets.internal as internal;
 // scrollbar is drawn over its edge; `withScrollbar(false)` hides both.
 class Scroll extends Component {
   viewport: int;
+  autoViewport: bool = false;
   step: int = 40;
   offset: int = 0;
   offsetX: int = 0;
@@ -43,6 +44,14 @@ class Scroll extends Component {
     return self;
   }
 
+  // Fill the height assigned by the parent instead of the constructor
+  // viewport. The parent must give the scroll a height, usually through
+  // `withFlex(1, 1, 0)` in a `FlexLayout` column.
+  fn withAutoViewport() {
+    self.autoViewport = true;
+    return self;
+  }
+
   fn withScrollbar(enabled: bool) {
     self.scrollbar = enabled;
     return self;
@@ -57,11 +66,21 @@ class Scroll extends Component {
 
   fn measure(maxWidth: int, measure: function): array {
     let inner = self.child.measure(maxWidth, measure);
+    if (self.autoViewport) {
+      return [inner[0], 0];
+    }
     return [inner[0], self.viewport];
   }
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, self.viewport, measure);
+    var viewport = self.viewport;
+    if (self.autoViewport) {
+      viewport = h;
+    }
+    if (viewport < 0) {
+      viewport = 0;
+    }
+    super.place(x, y, w, viewport, measure);
     let inner = self.child.measure(w, measure);
     self.contentWidth = inner[0];
     self.contentHeight = inner[1];

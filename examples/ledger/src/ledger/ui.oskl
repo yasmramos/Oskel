@@ -10,6 +10,7 @@
 // text reports. `Panel` supplies the cards and the page background.
 
 import std.ui as ui;
+import std.ui.layout as layout;
 import ledger.money;
 import ledger.account;
 import ledger.core;
@@ -39,6 +40,7 @@ var _book;
 var _page = 0;
 var _root;
 var _content;
+var _contentScroll;
 var _status;
 var _nav;
 var _showZero = false;
@@ -56,7 +58,7 @@ fn _card(title: string, value: string, note: string, color: int): any {
     _muted(title, 12),
     ui.Text(value, 26).withColor(color),
     _muted(note, 11),
-  ])).withSize(214, 112);
+  ])).withSize(0, 112).withFlex(1, 1, 200);
 }
 
 fn _metric(label: string, amount: any): any {
@@ -85,7 +87,7 @@ fn _trialPanel(): any {
     ui.Text("Debits " + money.formatGrouped(trial.debitTotal)
       + "   Credits " + money.formatGrouped(trial.creditTotal), 11)
       .withColor(MUTED),
-  ])).withSize(444, 0);
+  ])).withFlex(1, 1, 420);
 }
 
 fn _recentPanel(): any {
@@ -103,21 +105,21 @@ fn _recentPanel(): any {
     ui.List(items, -1, (index: int) => nil)
       .withRowHeight(24).withSize(12)
       .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
-  ])).withSize(444, 0);
+  ])).withFlex(1, 1, 420);
 }
 
 fn _sheetPanel(sheet: any): any {
   return ui.Panel(WHITE, 18, ui.Column(10, [
     _section("Balance sheet"),
-    ui.Row(40, [
-      _metric("Total assets", sheet.totalAssets),
-      _metric("Total liabilities", sheet.totalLiabilities),
-      _metric("Total equity", sheet.totalEquity),
-    ]),
+    ui.FlexLayout(layout.Direction.ROW, [
+      _metric("Total assets", sheet.totalAssets).withFlex(1, 1, 120),
+      _metric("Total liabilities", sheet.totalLiabilities).withFlex(1, 1, 120),
+      _metric("Total equity", sheet.totalEquity).withFlex(1, 1, 120),
+    ]).withGap(40).withWrap(true),
     ui.Text("Assets = liabilities + equity  ·  "
       + (sheet.balanced ? "balanced" : "out of balance"), 11)
       .withColor(sheet.balanced ? GREEN : ORANGE),
-  ])).withSize(904, 0);
+  ])).withFlex(1, 1, -1);
 }
 
 fn _overviewPage(): array {
@@ -125,7 +127,7 @@ fn _overviewPage(): array {
   let sheet = core.balanceSheet(_book);
   let cash = core.balance(_book, "1000");
   return [
-    ui.Row(16, [
+    ui.FlexLayout(layout.Direction.ROW, [
       _card("CASH", money.formatGrouped(cash), "Account 1000", BLUE),
       _card("REVENUE", money.formatGrouped(income.totalRevenue),
             "January 2026", GREEN),
@@ -133,8 +135,9 @@ fn _overviewPage(): array {
             "Four accounts", ORANGE),
       _card("NET INCOME", money.formatGrouped(income.netIncome),
             "Revenue - expenses", INK),
-    ]),
-    ui.Row(16, [_trialPanel(), _recentPanel()]),
+    ]).withGap(16).withWrap(true),
+    ui.FlexLayout(layout.Direction.ROW, [_trialPanel(), _recentPanel()])
+      .withGap(16).withWrap(true),
     _sheetPanel(sheet),
   ];
 }
@@ -155,7 +158,7 @@ fn _journalPage(): array {
       ui.List(items, -1, (index: int) => nil)
         .withRowHeight(26).withSize(13)
         .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
-    ])).withSize(904, 0),
+    ])).withFlex(1, 1, -1),
   ];
 }
 
@@ -183,7 +186,7 @@ fn _accountsPage(): array {
       ui.List(items, -1, (index: int) => nil)
         .withRowHeight(24).withSize(12)
         .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
-    ])).withSize(904, 0),
+    ])).withFlex(1, 1, -1),
   ];
 }
 
@@ -191,18 +194,18 @@ fn _reportCard(title: string, text: string): any {
   return ui.Panel(WHITE, 14, ui.Column(6, [
     ui.Text(title, 15).withColor(INK),
     ui.Text(text, 10).withWrap().withColor(MUTED),
-  ])).withSize(290, 0);
+  ])).withFlex(1, 1, 280);
 }
 
 fn _reportsPage(): array {
   return [
     _section("Reports"),
     _muted("Plain-text reports, ready to print or export.", 12),
-    ui.Row(16, [
+    ui.FlexLayout(layout.Direction.ROW, [
       _reportCard("Trial balance", reports.trialBalance(_book, false)),
       _reportCard("Income statement", reports.incomeStatement(_book, false)),
       _reportCard("Balance sheet", reports.balanceSheet(_book, false)),
-    ]),
+    ]).withGap(16).withWrap(true),
   ];
 }
 
@@ -228,13 +231,24 @@ fn _refresh(): void {
   _status.content = str(len(_book.chart)) + " accounts  ·  "
     + str(core.entryCount(_book)) + " entries  ·  "
     + (trial.balanced ? "balanced" : "out of balance");
-  ui.layout(_root, WIDTH, HEIGHT);
+  var width = _root.width;
+  var height = _root.height;
+  if (width <= 0) {
+    width = WIDTH;
+  }
+  if (height <= 0) {
+    height = HEIGHT;
+  }
+  ui.layout(_root, width, height);
 }
 
 fn _show(index: int): void {
   _page = index;
   if (_nav != nil) {
     _nav.selected = index;
+  }
+  if (_contentScroll != nil) {
+    _ = _contentScroll.scrollTo(0);
   }
   _refresh();
 }
@@ -264,19 +278,24 @@ fn build(book: any, initialPage: int): any {
     .withRowHeight(42).withSize(14)
     .withStyle(NAVY, NAVY_HOVER, 0xFF1E3A8A, NAVY_TEXT, WHITE);
 
-  _content = ui.Column(18, []);
-  _status = ui.Text("", 12).withColor(MUTED);
+  _content = ui.FlexLayout(layout.Direction.COLUMN, []).withGap(18);
+  _contentScroll = ui.Scroll(0, _content).withAutoViewport();
+  _status = ui.Text("", 12).withColor(MUTED).withWrap();
 
   let heading = ui.Column(4, [
     ui.Text("Ledger", 30).withColor(INK),
-    _muted("Double-entry accounting · Consulting Co. · January 2026", 13),
-  ]);
-  let toolbar = ui.Row(8, [
+    _muted("Double-entry accounting · Consulting Co. · January 2026", 13)
+      .withWrap(),
+  ]).withFlex(1, 1, -1);
+  let toolbar = ui.FlexLayout(layout.Direction.ROW, [
     ui.Button("Add sample", () => _addSample())
       .withStyle(NAVY, WHITE),
     ui.Button("Reset demo", () => _resetDemo())
       .withStyle(0xFFE5E7EB, INK),
-  ]);
+  ]).withGap(8).withWrap(true);
+
+  let header = ui.FlexLayout(layout.Direction.ROW, [heading, toolbar])
+    .withGap(16).withWrap(true).withAlign(layout.Align.CENTER);
 
   let sidebar = ui.Panel(NAVY, 0, ui.Column(0, [
     ui.Panel(NAVY, 24, ui.Column(6, [
@@ -289,19 +308,22 @@ fn build(book: any, initialPage: int): any {
       _muted("Demo data", 12),
       _muted("January 2026", 12),
     ])),
-  ])).withSize(SIDEBAR, HEIGHT);
+  ])).withFlex(0, 1, SIDEBAR);
 
-  let contentPanel = ui.Panel(CANVAS, 0, _content)
-    .withSize(WIDTH - SIDEBAR - 56, 660);
-  let main = ui.Panel(CANVAS, 28, ui.Column(18, [
-    ui.Row(16, [heading, toolbar]),
-    contentPanel,
-    ui.Spacer(4),
-    _status,
-  ])).withSize(WIDTH - SIDEBAR, HEIGHT);
+  let contentPanel = ui.Panel(CANVAS, 0, _contentScroll)
+    .withFlex(1, 1, -1);
+  let main = ui.Panel(CANVAS, 28,
+    ui.FlexLayout(layout.Direction.COLUMN, [
+      header,
+      contentPanel,
+      ui.Spacer(4),
+      _status,
+    ]).withGap(18)).withFlex(1, 1, -1);
 
   _root = ui.Window("Ledger — Consulting Co.", WIDTH, HEIGHT,
-                    ui.Row(0, [sidebar, main]));
+                    ui.FlexLayout(layout.Direction.ROW, [sidebar, main])
+                      .withAlign(layout.Align.STRETCH))
+    .withResponsive();
   _refresh();
   return _root;
 }
