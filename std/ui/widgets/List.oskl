@@ -1,0 +1,326 @@
+// `std.ui.widgets.List` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A vertical list of strings. A click selects a row, and the arrow keys move
+// the selection while the list has focus; `onSelect` sees the new index.
+// Selected and hovered rows paint a background rectangle, and the rows are text
+// commands, so a list works inside a `Scroll` without a backend change.
+class List extends Component implements contracts.Interactive {
+  items: array;
+  selected: int;
+  onSelect: function;
+  rowHeight: int = 24;
+  padding: int = 8;
+  size: int = 14;
+  preferredWidth: int = 160;
+  background: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF111827;
+  selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  disabledItems: map = {};
+
+  fn init(items: array, selected: int, onSelect: function) {
+    self.items = items;
+    self.selected = selected;
+    self.onSelect = onSelect;
+    if (len(self.items) == 0) {
+      self.selected = -1;
+    } else if (self.selected >= len(self.items)) {
+      self.selected = len(self.items) - 1;
+    }
+  }
+
+  fn withRowHeight(rowHeight: int) {
+    self.rowHeight = rowHeight;
+    if (self.rowHeight < 1) {
+      self.rowHeight = 1;
+    }
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size;
+    return self;
+  }
+
+  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
+               color: int, selectedColor: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.selectedBackground = selectedBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+    }
+    return self;
+  }
+
+  fn withDisabledItem(index: int, disabled: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.disabledItems[str(index)] = disabled;
+    if (disabled && self.hoverIndex == index) {
+      self.hoverIndex = -1;
+    }
+    return self;
+  }
+
+  fn withDisabledItems(indexes: array) {
+    for index in indexes {
+      _ = self.withDisabledItem(index, true);
+    }
+    return self;
+  }
+
+  fn isItemDisabled(index: int): bool {
+    if (index < 0 || index >= len(self.items)) {
+      return false;
+    }
+    return self.disabledItems[str(index)] == true;
+  }
+
+  fn _rowCount(): int {
+    return len(self.items);
+  }
+
+  fn _rowDisabled(index: int): bool {
+    return self.isItemDisabled(index);
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
+    var textWidth = self.w - self.padding * 2;
+    if (textWidth < 0) {
+      textWidth = 0;
+    }
+    var rowY = self.y + self.padding;
+    var index = 0;
+    for item in self.items {
+      let itemDisabled = self.isItemDisabled(index);
+      if (!self.disabled && !itemDisabled) {
+        if (index == self.selected) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
+      }
+      var textColor = self.color;
+      if (self.disabled || itemDisabled) {
+        textColor = self.disabledColor;
+      } else if (index == self.selected) {
+        textColor = self.selectedColor;
+      }
+      internal.push(out, "text", self.x + self.padding,
+            rowY + int((self.rowHeight + self.size) / 2),
+            textWidth, self.size, textColor, item, self.size);
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = false;
+      if (self.hover) {
+        self.hover = false;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
+    var index = self._rowAt(x, y);
+    if (index >= 0 && self._rowDisabled(index)) {
+      index = -1;
+    }
+    var changed = false;
+    if (self.hoverIndex != index) {
+      self.hoverIndex = index;
+      changed = true;
+    }
+    let over = self.contains(x, y);
+    if (self.hover != over) {
+      self.hover = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      if (self.pressed) {
+        self.pressed = false;
+        return true;
+      }
+      return false;
+    }
+    var changed = false;
+    let row = self._rowAt(x, y);
+    if (row < 0 || self._rowDisabled(row)) {
+      if (self.pressed) {
+        self.pressed = false;
+        changed = true;
+      }
+      return changed;
+    }
+    if (!self.pressed) {
+      self.pressed = true;
+      changed = true;
+    }
+    if (self.select(row)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _enabledFrom(start: int, delta: int): int {
+    var index = start + delta;
+    while (index >= 0 && index < self._rowCount()) {
+      if (!self._rowDisabled(index)) {
+        return index;
+      }
+      index = index + delta;
+    }
+    return -1;
+  }
+
+  // Moves the selection by `delta` rows; the window loop maps the arrow keys to
+  // this through `adjustFocused`.
+  fn adjust(delta: int): bool {
+    if (self.disabled || self._rowCount() == 0 || delta == 0) {
+      return false;
+    }
+    var target = self.selected;
+    if (target < 0) {
+      if (delta < 0) {
+        target = self._rowCount() - 1;
+      } else {
+        target = 0;
+      }
+    } else {
+      target = target + delta;
+      if (target < 0) {
+        target = 0;
+      }
+      if (target >= self._rowCount()) {
+        target = self._rowCount() - 1;
+      }
+    }
+    let direction = delta < 0 ? -1 : 1;
+    var next = self._enabledFrom(target - direction, direction);
+    if (next < 0) {
+      next = self._enabledFrom(target, -direction);
+    }
+    if (next < 0) {
+      return false;
+    }
+    return self.select(next);
+  }
+
+  fn selectFirst(): bool {
+    let index = self._enabledFrom(-1, 1);
+    if (index < 0) {
+      return false;
+    }
+    return self.select(index);
+  }
+
+  fn selectLast(): bool {
+    let index = self._enabledFrom(self._rowCount(), -1);
+    if (index < 0) {
+      return false;
+    }
+    return self.select(index);
+  }
+
+  // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
+  // a standalone list pages by what is visible; an empty frame falls back to
+  // one row.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || self._rowCount() == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= self._rowCount()) {
+      next = self._rowCount() - 1;
+    }
+    if (self._rowDisabled(next)) {
+      return false;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    self.selected = next;
+    if (self.onSelect != nil) {
+      self.onSelect(next);
+    }
+    return true;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+}

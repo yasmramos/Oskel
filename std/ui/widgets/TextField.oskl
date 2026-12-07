@@ -1,0 +1,553 @@
+// `std.ui.widgets.TextField` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A single-line text input. The value is edited at `caret`; `onChange` sees the
+// new value after every edit and `onSubmit` runs on Return. A TextField takes
+// focus from Tab or a click, and the window loop feeds it SDL text input.
+// `Input` extends it with multiple hard lines and vertical scrolling.
+class TextField extends Component {
+  value: string;
+  placeholder: string;
+  onChange: function;
+  onSubmit: function = nil;
+  size: int = 14;
+  padding: int = 12;
+  background: int = 0xFFFFFFFF;
+  focusBackground: int = 0xFFF9FAFB;
+  hoverBackground: int = 0xFFF3F4F6;
+  pressedBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  placeholderColor: int = 0xFF9CA3AF;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  caret: int = 0;
+  caretX: int = 0;
+  anchor: int = 0;
+  selectionX: int = 0;
+  selectionW: int = 0;
+  selectionColor: int = 0xFFDBEAFE;
+  composition: string = "";
+  compositionStart: int = 0;
+  compositionLength: int = 0;
+  compositionX: int = 0;
+  compositionW: int = 0;
+  scrollX: int = 0;
+  dragging: bool = false;
+  charX: array;
+
+  fn init(value: string, placeholder: string, onChange: function) {
+    self.value = value;
+    self.placeholder = placeholder;
+    self.onChange = onChange;
+    self.caret = len(value);
+    self.anchor = self.caret;
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
+    self.charX = [];
+  }
+
+  fn withSubmit(callback: function) {
+    self.onSubmit = callback;
+    return self;
+  }
+
+  fn withStyle(background: int, focusBackground: int, color: int,
+               placeholderColor: int) {
+    self.background = background;
+    self.focusBackground = focusBackground;
+    self.color = color;
+    self.placeholderColor = placeholderColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      _ = self.clearComposition();
+    }
+    return self;
+  }
+
+  fn composing(): bool {
+    return self.composition != "";
+  }
+
+  fn displayText(): string {
+    if (!self.composing()) {
+      return self.value;
+    }
+    let start = self.selectionStart();
+    let end = self.selectionEnd();
+    return self.value[0:start] + self.composition + self.value[end:len(self.value)];
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var shown = self.displayText();
+    if (shown == "") {
+      shown = self.placeholder;
+    }
+    return [measure(shown, self.size) + self.padding * 2,
+            int(self.size * 1.4) + 16];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self.charX = [];
+    var i = 0;
+    while (i <= len(self.value)) {
+      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
+      i = i + 1;
+    }
+    let shown = self.displayText();
+    let minX = x + self.padding;
+    let maxX = x + w - self.padding;
+    var innerWidth = w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    var caretIndex = self.caret;
+    self.compositionW = 0;
+    if (self.composing()) {
+      let start = self.selectionStart();
+      caretIndex = start + self.compositionStart + self.compositionLength;
+      self.compositionX = minX + measure(self.value[0:start], self.size);
+      self.compositionW = measure(self.composition, self.size);
+    }
+    let caretOffset = measure(shown[0:caretIndex], self.size);
+    let textWidth = measure(shown, self.size);
+    if (caretOffset - self.scrollX > innerWidth) {
+      self.scrollX = caretOffset - innerWidth;
+    }
+    if (caretOffset - self.scrollX < 0) {
+      self.scrollX = caretOffset;
+    }
+    var maxScroll = textWidth - innerWidth;
+    if (maxScroll < 0) {
+      maxScroll = 0;
+    }
+    if (self.scrollX > maxScroll) {
+      self.scrollX = maxScroll;
+    }
+    if (self.scrollX < 0) {
+      self.scrollX = 0;
+    }
+    if (self.composing()) {
+      self.compositionX = self.compositionX - self.scrollX;
+    }
+    self.caretX = minX + caretOffset - self.scrollX;
+    if (self.caretX > maxX) {
+      self.caretX = maxX;
+    }
+    if (self.caretX < minX) {
+      self.caretX = minX;
+    }
+    self.selectionW = 0;
+    if (self.composing()) {
+      if (self.compositionLength > 0) {
+        let start = self.selectionStart();
+        var left = minX + measure(shown[0:start + self.compositionStart],
+                                  self.size) - self.scrollX;
+        var right = minX + measure(
+          shown[0:start + self.compositionStart + self.compositionLength],
+          self.size) - self.scrollX;
+        if (left < minX) {
+          left = minX;
+        }
+        if (right > maxX) {
+          right = maxX;
+        }
+        if (right > left) {
+          self.selectionX = left;
+          self.selectionW = right - left;
+        }
+      }
+    } else if (self.hasSelection()) {
+      var left = self.charX[self.selectionStart()] - self.scrollX;
+      var right = self.charX[self.selectionEnd()] - self.scrollX;
+      if (left < minX) {
+        left = minX;
+      }
+      if (right > maxX) {
+        right = maxX;
+      }
+      if (right > left) {
+        self.selectionX = left;
+        self.selectionW = right - left;
+      }
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.focus) {
+      fill = self.focusBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    var innerWidth = self.w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerWidth > 0) {
+      internal.push(out, "clip", self.x + self.padding, self.y, innerWidth, self.h, 0,
+            "", 0);
+    }
+    if (!self.disabled && self.selectionW > 0) {
+      internal.push(out, "rect", self.selectionX,
+            self.y + int((self.h - self.size) / 2), self.selectionW,
+            self.size, self.selectionColor, "", 0);
+    }
+    var shown = self.disabled ? self.value : self.displayText();
+    let placeholderShown = shown == "";
+    if (placeholderShown) {
+      shown = self.placeholder;
+    }
+    var shownColor = placeholderShown ? self.placeholderColor : self.color;
+    if (self.disabled) {
+      shownColor = self.disabledColor;
+    }
+    internal.push(out, "text", self.x + self.padding - self.scrollX,
+          self.y + int((self.h + self.size) / 2),
+          innerWidth, self.size, shownColor, shown, self.size);
+    if (!self.disabled && self.compositionW > 0) {
+      internal.push(out, "rect", self.compositionX,
+            self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
+            self.color, "", 0);
+    }
+    if (!self.disabled && self.focus) {
+      internal.push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
+            self.size, self.color, "", 0);
+    }
+    if (innerWidth > 0) {
+      internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
+    }
+    if (!self.disabled && self.focus) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  // A TextField does not activate on Space; the text input event inserts the
+  // space. Return is routed through `submit`.
+  fn activate(): bool {
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let over = self.contains(x, y);
+    var changed = self.clearComposition();
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    if (!over) {
+      if (self.dragging) {
+        self.dragging = false;
+        changed = true;
+      }
+      return changed;
+    }
+    self.dragging = true;
+    if (self.caretTo(self._indexAt(x))) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (self.disabled || !self.dragging) {
+      return false;
+    }
+    return self.selectTo(self._indexAt(x));
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The character boundary nearest to `x`, clamped to the field's text area.
+  fn _indexAt(x: int): int {
+    if (len(self.charX) == 0) {
+      return self.caret;
+    }
+    let left = self.x + self.padding;
+    let right = self.x + self.w - self.padding;
+    var target = x;
+    if (target < left) {
+      target = left;
+    }
+    if (target > right) {
+      target = right;
+    }
+    target = target + self.scrollX;
+    var best = 0;
+    var bestDistance = self.charX[0] - target;
+    if (bestDistance < 0) {
+      bestDistance = -bestDistance;
+    }
+    var i = 1;
+    while (i < len(self.charX)) {
+      var distance = self.charX[i] - target;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return best;
+  }
+
+  fn selectionStart(): int {
+    if (self.anchor < self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn selectionEnd(): int {
+    if (self.anchor > self.caret) {
+      return self.anchor;
+    }
+    return self.caret;
+  }
+
+  fn hasSelection(): bool {
+    return self.anchor != self.caret;
+  }
+
+  // `text` is SDL's composing string; `start`/`length` select the part the IME
+  // will replace. SDL uses -1 for "not set", so both map to a caret at the end
+  // of the composition.
+  fn setComposition(text: string, start: int, length: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (text == "") {
+      return self.clearComposition();
+    }
+    var nextStart = start;
+    var nextLength = length;
+    if (nextStart < 0) {
+      nextStart = len(text);
+    }
+    if (nextLength < 0) {
+      nextLength = 0;
+    }
+    if (nextStart > len(text)) {
+      nextStart = len(text);
+    }
+    if (nextStart + nextLength > len(text)) {
+      nextLength = len(text) - nextStart;
+    }
+    if (self.composition == text && self.compositionStart == nextStart &&
+        self.compositionLength == nextLength) {
+      return false;
+    }
+    self.composition = text;
+    self.compositionStart = nextStart;
+    self.compositionLength = nextLength;
+    return true;
+  }
+
+  fn clearComposition(): bool {
+    if (!self.composing() && self.compositionStart == 0 &&
+        self.compositionLength == 0) {
+      return false;
+    }
+    self.composition = "";
+    self.compositionStart = 0;
+    self.compositionLength = 0;
+    self.compositionW = 0;
+    return true;
+  }
+
+  fn selectedText(): string {
+    if (!self.hasSelection()) {
+      return "";
+    }
+    return self.value[self.selectionStart():self.selectionEnd()];
+  }
+
+  fn _replaceRange(start: int, end: int, text: string): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let changed = self.clearComposition();
+    if (start == end && text == "") {
+      return changed;
+    }
+    self.value = self.value[0:start] + text + self.value[end:len(self.value)];
+    self.caret = start + len(text);
+    self.anchor = self.caret;
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+    return true;
+  }
+
+  fn insert(text: string): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (text == "") {
+      return self.clearComposition();
+    }
+    return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
+  }
+
+  fn backspace(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    if (self.caret <= 0) {
+      return false;
+    }
+    return self._replaceRange(self.caret - 1, self.caret, "");
+  }
+
+  fn deleteForward(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    if (self.caret >= len(self.value)) {
+      return false;
+    }
+    return self._replaceRange(self.caret, self.caret + 1, "");
+  }
+
+  fn setCaret(index: int, extend: bool): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let changed = self.clearComposition();
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > len(self.value)) {
+      next = len(self.value);
+    }
+    if (!extend) {
+      if (next == self.caret && self.anchor == next) {
+        return changed;
+      }
+      self.caret = next;
+      self.anchor = next;
+      return true;
+    }
+    if (next == self.caret) {
+      return changed;
+    }
+    self.caret = next;
+    return true;
+  }
+
+  fn caretTo(index: int): bool {
+    return self.setCaret(index, false);
+  }
+
+  fn selectTo(index: int): bool {
+    return self.setCaret(index, true);
+  }
+
+  fn moveCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, false);
+  }
+
+  fn extendCaret(delta: int): bool {
+    return self.setCaret(self.caret + delta, true);
+  }
+
+  fn selectAll(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let changed = self.clearComposition();
+    if (len(self.value) == 0) {
+      return changed;
+    }
+    if (self.anchor == 0 && self.caret == len(self.value)) {
+      return changed;
+    }
+    self.anchor = 0;
+    self.caret = len(self.value);
+    return true;
+  }
+
+  fn copy(): string {
+    return self.selectedText();
+  }
+
+  fn cut(): string {
+    if (self.disabled) {
+      return "";
+    }
+    let text = self.selectedText();
+    if (text == "") {
+      _ = self.clearComposition();
+      return "";
+    }
+    _ = self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    return text;
+  }
+
+  fn paste(text: string): bool {
+    return self.insert(text);
+  }
+
+  fn home(): bool {
+    return self.caretTo(0);
+  }
+
+  fn end(): bool {
+    return self.caretTo(len(self.value));
+  }
+
+  fn selectHome(): bool {
+    return self.selectTo(0);
+  }
+
+  fn selectEnd(): bool {
+    return self.selectTo(len(self.value));
+  }
+
+  fn submit(): bool {
+    if (self.disabled || self.onSubmit == nil) {
+      return false;
+    }
+    self.onSubmit(self.value);
+    return true;
+  }
+}

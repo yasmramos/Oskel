@@ -1,0 +1,101 @@
+// `std.ui.widgets.Component` is a class module: one file, one public class.
+
+import std.ui.widgets.contracts as contracts;
+
+// The common base for every widget. It owns bounds and pointer/focus state and
+// supplies the no-op defaults a subclass inherits; it deliberately stops at
+// the display list, so it never paints, listens for events or knows a backend.
+// A non-interactive widget overrides `hitTest` to return nil, which also keeps
+// the inherited pointer helpers inert.
+class Component implements contracts.Widget {
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  disabled: bool = false;
+  viewX: int = 0;
+  viewY: int = 0;
+  viewW: int = 0;
+  viewH: int = 0;
+
+  fn init() {}
+
+  // The rectangle a floating child must stay inside. Zero width or height
+  // means unbounded, which keeps a standalone widget layout unchanged.
+  fn withViewport(x: int, y: int, w: int, h: int) {
+    self.viewX = x;
+    self.viewY = y;
+    self.viewW = w;
+    self.viewH = h;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    self.disabled = enabled;
+    if (enabled) {
+      self.hover = false;
+      self.pressed = false;
+      self.focus = false;
+      _ = self.clearPressed();
+    }
+    return self;
+  }
+
+  fn contains(x: int, y: int): bool {
+    return x >= self.x && x < self.x + self.w &&
+           y >= self.y && y < self.y + self.h;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [0, 0];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    return self;
+  }
+
+  fn collect(out: array) {}
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    let next = self.hitTest(x, y) == self;
+    if (self.hover != next) {
+      self.hover = next;
+      return true;
+    }
+    return false;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    let next = self.hitTest(x, y) == self;
+    if (self.pressed != next) {
+      self.pressed = next;
+      return true;
+    }
+    return false;
+  }
+
+  fn clearPressed(): bool {
+    if (self.pressed) {
+      self.pressed = false;
+      return true;
+    }
+    return false;
+  }
+}

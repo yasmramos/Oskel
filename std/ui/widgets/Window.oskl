@@ -1,0 +1,197 @@
+// `std.ui.widgets.Window` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A top-level window. `child` is usually a column or a row.
+class Window extends Component {
+  title: string;
+  width: int;
+  height: int;
+  child;
+  overlay;
+  menuBar;
+  overlayX: int = 0;
+  overlayY: int = 0;
+  background: int = 0xFFFFFFFF;
+
+  fn init(title: string, width: int, height: int, child) {
+    self.title = title;
+    self.width = width;
+    self.height = height;
+    self.child = child;
+  }
+
+  // A second layer drawn above `child` and hit-tested first, for popups and
+  // menus that must escape the content tree. It is clipped to the window.
+  fn withOverlay(child, x: int, y: int) {
+    self.overlay = child;
+    self.overlayX = x;
+    self.overlayY = y;
+    return self;
+  }
+
+  // A horizontal menu bar. It takes the top `height` pixels of the window and
+  // its popup is painted after both the content and the overlay, so it never
+  // disappears behind them.
+  fn withMenuBar(bar) {
+    self.menuBar = bar;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, self.width, self.height, measure);
+    var childY = y;
+    var childH = self.height;
+    if (self.menuBar != nil) {
+      let barSize = self.menuBar.measure(self.width, measure);
+      if (type(self.menuBar) == "MenuBar") {
+        self.menuBar._setPopupBounds(self.x, self.y, self.w, self.h);
+      }
+      self.menuBar.place(x, y, self.width, barSize[1], measure);
+      childY = y + barSize[1];
+      childH = self.height - barSize[1];
+      if (childH < 0) {
+        childH = 0;
+      }
+    }
+    self.child.place(x, childY, self.width, childH, measure);
+    if (self.overlay != nil) {
+      let size = self.overlay.measure(self.width, measure);
+      _ = self.overlay.withViewport(x, y, self.width, self.height);
+      self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
+                         measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    self.child.collect(out);
+    if (self.overlay != nil) {
+      internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+      self.overlay.collect(out);
+      internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+    }
+    if (self.menuBar != nil) {
+      internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+      self.menuBar.collect(out);
+      internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    if (self.menuBar != nil) {
+      let hit = self.menuBar.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    if (self.overlay != nil) {
+      let hit = self.overlay.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    if (self.menuBar != nil) {
+      if (self.menuBar.hitTest(x, y) != nil) {
+        if (self.menuBar.setHover(x, y)) {
+          changed = true;
+        }
+        if (self.overlay != nil && self.overlay.setHover(-1, -1)) {
+          changed = true;
+        }
+        if (self.child.setHover(-1, -1)) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.menuBar.setHover(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.overlay != nil) {
+      if (self.overlay.hitTest(x, y) != nil) {
+        if (self.overlay.setHover(x, y)) {
+          changed = true;
+        }
+        if (self.child.setHover(-1, -1)) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.overlay.setHover(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.child.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    if (self.menuBar != nil) {
+      if (self.menuBar.hitTest(x, y) != nil) {
+        if (self.menuBar.setPressed(x, y)) {
+          changed = true;
+        }
+        if (self.overlay != nil && self.overlay.clearPressed()) {
+          changed = true;
+        }
+        if (self.child.clearPressed()) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.menuBar.setPressed(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.overlay != nil) {
+      if (self.overlay.hitTest(x, y) != nil) {
+        if (self.overlay.setPressed(x, y)) {
+          changed = true;
+        }
+        if (self.child.clearPressed()) {
+          changed = true;
+        }
+        return changed;
+      }
+      if (self.overlay.setPressed(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (self.child.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.menuBar != nil && self.menuBar.clearPressed()) {
+      changed = true;
+    }
+    if (self.overlay != nil && self.overlay.clearPressed()) {
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+}

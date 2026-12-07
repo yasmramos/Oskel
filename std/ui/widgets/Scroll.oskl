@@ -1,0 +1,554 @@
+// `std.ui.widgets.Scroll` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A fixed-size viewport over one child. `viewport` is the visible height;
+// the child keeps its measured size and is translated by `offset` (and
+// `offsetX` when horizontal scrolling is enabled). Drawing is clipped to the
+// viewport, and both offsets clamp to the content. When an axis overflows, a
+// scrollbar is drawn over its edge; `withScrollbar(false)` hides both.
+class Scroll extends Component {
+  viewport: int;
+  step: int = 40;
+  offset: int = 0;
+  offsetX: int = 0;
+  contentHeight: int = 0;
+  contentWidth: int = 0;
+  horizontal: bool = false;
+  scrollbar: bool = true;
+  barWidth: int = 6;
+  barMargin: int = 2;
+  minThumbHeight: int = 16;
+  minThumbWidth: int = 16;
+  barColor: int = 0xFFE5E7EB;
+  thumbColor: int = 0xFF9CA3AF;
+  thumbHoverColor: int = 0xFF6B7280;
+  thumbPressedColor: int = 0xFF4B5563;
+  dragging: bool = false;
+  draggingX: bool = false;
+  dragOffset: int = 0;
+  dragOffsetX: int = 0;
+  hoverX: bool = false;
+  pressedX: bool = false;
+  child;
+
+  fn init(viewport: int, child) {
+    self.viewport = viewport;
+    self.child = child;
+  }
+
+  fn withStep(step: int) {
+    self.step = step;
+    return self;
+  }
+
+  fn withScrollbar(enabled: bool) {
+    self.scrollbar = enabled;
+    return self;
+  }
+
+  // Opt in to horizontal overflow. A vertical-only Scroll keeps giving its
+  // child the viewport width, so existing layouts do not change.
+  fn withHorizontal(enabled: bool) {
+    self.horizontal = enabled;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth, measure);
+    return [inner[0], self.viewport];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, self.viewport, measure);
+    let inner = self.child.measure(w, measure);
+    self.contentWidth = inner[0];
+    self.contentHeight = inner[1];
+    self._clamp();
+    var childWidth = w;
+    if (self.horizontal && self.contentWidth > childWidth) {
+      childWidth = self.contentWidth;
+    }
+    self.child.place(x - self.offsetX, y - self.offset, childWidth,
+                     self.contentHeight, measure);
+    return self;
+  }
+
+  fn maxOffset(): int {
+    let limit = self.contentHeight - self.h;
+    if (limit < 0) {
+      return 0;
+    }
+    return limit;
+  }
+
+  fn maxOffsetX(): int {
+    if (!self.horizontal) {
+      return 0;
+    }
+    let limit = self.contentWidth - self.w;
+    if (limit < 0) {
+      return 0;
+    }
+    return limit;
+  }
+
+  fn hasScrollbar(): bool {
+    if (!self.scrollbar) {
+      return false;
+    }
+    return self.maxOffset() > 0 && self._trackHeight() > 0;
+  }
+
+  fn hasScrollbarX(): bool {
+    if (!self.horizontal || !self.scrollbar) {
+      return false;
+    }
+    return self.maxOffsetX() > 0 && self._trackWidth() > 0;
+  }
+
+  fn _clamp() {
+    let limit = self.maxOffset();
+    if (self.offset > limit) {
+      self.offset = limit;
+    }
+    if (self.offset < 0) {
+      self.offset = 0;
+    }
+    let limitX = self.maxOffsetX();
+    if (self.offsetX > limitX) {
+      self.offsetX = limitX;
+    }
+    if (self.offsetX < 0) {
+      self.offsetX = 0;
+    }
+  }
+
+  // Positive `delta` moves the content up (towards the end of the content).
+  fn scrollBy(delta: int): bool {
+    var next = self.offset + delta;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  // Positive `delta` moves the content left (towards the end of the content).
+  fn scrollByX(delta: int): bool {
+    var next = self.offsetX + delta;
+    let limit = self.maxOffsetX();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offsetX) {
+      return false;
+    }
+    self.offsetX = next;
+    return true;
+  }
+
+  fn scrollTo(value: int): bool {
+    var next = value;
+    let limit = self.maxOffset();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offset) {
+      return false;
+    }
+    self.offset = next;
+    return true;
+  }
+
+  fn scrollToX(value: int): bool {
+    var next = value;
+    let limit = self.maxOffsetX();
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > limit) {
+      next = limit;
+    }
+    if (next == self.offsetX) {
+      return false;
+    }
+    self.offsetX = next;
+    return true;
+  }
+
+  // Moves the content by one viewport. A zero-height frame falls back to one
+  // wheel step so a headless Scroll still pages.
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var step = self.h;
+    if (step <= 0) {
+      step = self.step;
+    }
+    return self.scrollBy(delta * step);
+  }
+
+  fn _trackX(): int {
+    return self.x + self.w - self.barWidth - self.barMargin;
+  }
+
+  fn _trackY(): int {
+    return self.y + self.barMargin;
+  }
+
+  fn _trackHeight(): int {
+    let height = self.h - self.barMargin * 2;
+    if (height < 0) {
+      return 0;
+    }
+    return height;
+  }
+
+  fn _thumbHeight(): int {
+    let track = self._trackHeight();
+    if (track <= 0) {
+      return 0;
+    }
+    if (self.contentHeight <= 0) {
+      return track;
+    }
+    var thumb = int(float(track) * float(self.h) / float(self.contentHeight));
+    var minimum = self.minThumbHeight;
+    if (minimum > track) {
+      minimum = track;
+    }
+    if (thumb < minimum) {
+      thumb = minimum;
+    }
+    if (thumb > track) {
+      thumb = track;
+    }
+    return thumb;
+  }
+
+  fn _thumbY(): int {
+    let limit = self.maxOffset();
+    if (limit <= 0) {
+      return self._trackY();
+    }
+    let span = self._trackHeight() - self._thumbHeight();
+    if (span <= 0) {
+      return self._trackY();
+    }
+    return self._trackY() + int(float(span) * float(self.offset) / float(limit));
+  }
+
+  fn trackRect(): array {
+    return [self._trackX(), self._trackY(), self.barWidth, self._trackHeight()];
+  }
+
+  fn thumbRect(): array {
+    return [self._trackX(), self._thumbY(), self.barWidth, self._thumbHeight()];
+  }
+
+  fn _hTrackX(): int {
+    return self.x + self.barMargin;
+  }
+
+  fn _hTrackY(): int {
+    return self.y + self.h - self.barWidth - self.barMargin;
+  }
+
+  // The horizontal track stops before the vertical bar when both are shown,
+  // so the two thumbs never share the bottom-right corner.
+  fn _trackWidth(): int {
+    var width = self.w - self.barMargin * 2;
+    if (self.hasScrollbar()) {
+      width = width - self.barWidth - self.barMargin;
+    }
+    if (width < 0) {
+      return 0;
+    }
+    return width;
+  }
+
+  fn _thumbWidth(): int {
+    let track = self._trackWidth();
+    if (track <= 0) {
+      return 0;
+    }
+    if (self.contentWidth <= 0) {
+      return track;
+    }
+    var thumb = int(float(track) * float(self.w) / float(self.contentWidth));
+    var minimum = self.minThumbWidth;
+    if (minimum > track) {
+      minimum = track;
+    }
+    if (thumb < minimum) {
+      thumb = minimum;
+    }
+    if (thumb > track) {
+      thumb = track;
+    }
+    return thumb;
+  }
+
+  fn _thumbX(): int {
+    let limit = self.maxOffsetX();
+    if (limit <= 0) {
+      return self._hTrackX();
+    }
+    let span = self._trackWidth() - self._thumbWidth();
+    if (span <= 0) {
+      return self._hTrackX();
+    }
+    return self._hTrackX() + int(float(span) * float(self.offsetX) / float(limit));
+  }
+
+  fn hTrackRect(): array {
+    return [self._hTrackX(), self._hTrackY(), self._trackWidth(), self.barWidth];
+  }
+
+  fn hThumbRect(): array {
+    return [self._thumbX(), self._hTrackY(), self._thumbWidth(), self.barWidth];
+  }
+
+  fn _overTrack(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let track = self.trackRect();
+    return x >= track[0] && x < track[0] + track[2] &&
+           y >= track[1] && y < track[1] + track[3];
+  }
+
+  fn _overThumb(x: int, y: int): bool {
+    if (!self.hasScrollbar()) {
+      return false;
+    }
+    let thumb = self.thumbRect();
+    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
+           y >= thumb[1] && y < thumb[1] + thumb[3];
+  }
+
+  fn _overTrackX(x: int, y: int): bool {
+    if (!self.hasScrollbarX()) {
+      return false;
+    }
+    let track = self.hTrackRect();
+    return x >= track[0] && x < track[0] + track[2] &&
+           y >= track[1] && y < track[1] + track[3];
+  }
+
+  fn _overThumbX(x: int, y: int): bool {
+    if (!self.hasScrollbarX()) {
+      return false;
+    }
+    let thumb = self.hThumbRect();
+    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
+           y >= thumb[1] && y < thumb[1] + thumb[3];
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
+    self.child.collect(out);
+    if (self.hasScrollbar()) {
+      internal.push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
+            self._trackHeight(), self.barColor, "", 0);
+      var fill = self.thumbColor;
+      if (self.dragging || self.pressed) {
+        fill = self.thumbPressedColor;
+      } else if (self.hover) {
+        fill = self.thumbHoverColor;
+      }
+      internal.push(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
+            self._thumbHeight(), fill, "", 0);
+    }
+    if (self.hasScrollbarX()) {
+      internal.push(out, "rect", self._hTrackX(), self._hTrackY(), self._trackWidth(),
+            self.barWidth, self.barColor, "", 0);
+      var fillX = self.thumbColor;
+      if (self.draggingX || self.pressedX) {
+        fillX = self.thumbPressedColor;
+      } else if (self.hoverX) {
+        fillX = self.thumbHoverColor;
+      }
+      internal.push(out, "rect", self._thumbX(), self._hTrackY(), self._thumbWidth(),
+            self.barWidth, fillX, "", 0);
+    }
+    internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    if (self._overTrack(x, y) || self._overTrackX(x, y)) {
+      return self;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    let overThumb = self._overThumb(x, y);
+    if (self.hover != overThumb) {
+      self.hover = overThumb;
+      changed = true;
+    }
+    let overThumbX = self._overThumbX(x, y);
+    if (self.hoverX != overThumbX) {
+      self.hoverX = overThumbX;
+      changed = true;
+    }
+    if (self.dragging || self.draggingX) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self._overTrack(x, y) || self._overTrackX(x, y)) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.child.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!internal.contains(self, x, y)) {
+      return self.child.setPressed(-1, -1);
+    }
+    if (self._overThumb(x, y)) {
+      self.dragging = true;
+      self.dragOffset = y - self._thumbY();
+      self.pressed = true;
+      self.pressedX = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    if (self._overThumbX(x, y)) {
+      self.draggingX = true;
+      self.dragOffsetX = x - self._thumbX();
+      self.pressedX = true;
+      self.pressed = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    if (self._overTrack(x, y)) {
+      var delta = self.h;
+      if (y < self._thumbY()) {
+        delta = -self.h;
+      }
+      _ = self.scrollBy(delta);
+      self.pressed = true;
+      self.pressedX = false;
+      self.dragging = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    if (self._overTrackX(x, y)) {
+      var delta = self.w;
+      if (delta <= 0) {
+        delta = self.step;
+      }
+      if (x < self._thumbX()) {
+        delta = -delta;
+      }
+      _ = self.scrollByX(delta);
+      self.pressedX = true;
+      self.pressed = false;
+      self.draggingX = false;
+      _ = self.child.clearPressed();
+      return true;
+    }
+    self.pressed = false;
+    self.pressedX = false;
+    self.dragging = false;
+    self.draggingX = false;
+    return self.child.setPressed(x, y);
+  }
+
+  // Moves the thumb with the pointer while a drag is active. The thumb start is
+  // clamped to the track, so dragging past either end lands on the limit.
+  fn dragTo(x: int, y: int): bool {
+    var changed = false;
+    if (self.dragging) {
+      let span = self._trackHeight() - self._thumbHeight();
+      if (span > 0) {
+        var thumbY = y - self.dragOffset - self._trackY();
+        if (thumbY < 0) {
+          thumbY = 0;
+        }
+        if (thumbY > span) {
+          thumbY = span;
+        }
+        let target = int(float(thumbY) * float(self.maxOffset()) / float(span) + 0.5);
+        if (self.scrollTo(target)) {
+          changed = true;
+        }
+      }
+    }
+    if (self.draggingX) {
+      let span = self._trackWidth() - self._thumbWidth();
+      if (span > 0) {
+        var thumbX = x - self.dragOffsetX - self._hTrackX();
+        if (thumbX < 0) {
+          thumbX = 0;
+        }
+        if (thumbX > span) {
+          thumbX = span;
+        }
+        let target = int(float(thumbX) * float(self.maxOffsetX()) / float(span) + 0.5);
+        if (self.scrollToX(target)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.pressedX) {
+      self.pressedX = false;
+      changed = true;
+    }
+    if (self.dragging) {
+      self.dragging = false;
+      changed = true;
+    }
+    if (self.draggingX) {
+      self.draggingX = false;
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    return false;
+  }
+}

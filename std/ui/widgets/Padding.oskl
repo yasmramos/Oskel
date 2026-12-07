@@ -1,0 +1,50 @@
+// `std.ui.widgets.Padding` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// Insets one child by `all` pixels on every side.
+class Padding extends Component {
+  all: int;
+  child;
+
+  fn init(all: int, child) {
+    self.all = all;
+    self.child = child;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth, measure);
+    return [inner[0] + self.all * 2, inner[1] + self.all * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self.child.place(x + self.all, y + self.all, w - self.all * 2,
+                     h - self.all * 2, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}

@@ -1,0 +1,57 @@
+// `std.ui.widgets.Image` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A bitmap loaded from `source` by the renderer and drawn into a `width` by
+// `height` box. The widget itself only carries the path, the box and the fit
+// mode, so it stays on the portable surface and a headless test can inspect the
+// command.
+class Image extends Component {
+  source: string;
+  width: int;
+  height: int;
+  fit: string = "fill";
+
+  fn init(source: string, width: int, height: int) {
+    self.source = source;
+    self.width = width;
+    self.height = height;
+  }
+
+  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
+  // source aspect ratio and centers it; `"cover"` fills the box and clips the
+  // overflow. An unknown mode behaves like `"fill"`.
+  fn withFit(fit: string) {
+    self.fit = fit;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, self.width, self.height, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
+          _imageFitCode(self.fit));
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}
+
+fn _imageFitCode(fit: string): int {
+  if (fit == "contain") {
+    return 1;
+  }
+  if (fit == "cover") {
+    return 2;
+  }
+  return 0;
+}

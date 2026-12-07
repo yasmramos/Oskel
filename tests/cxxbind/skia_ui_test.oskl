@@ -1,6 +1,7 @@
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
+import std.ui.widgets.Component as Component;
 
 fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
@@ -21,7 +22,7 @@ let root = ui.Window("Demo", 120, 80,
   ]));
 ui.layout(root, 120, 80);
 
-let button: ui.Component = root.child.children[1];
+let button: Component = root.child.children[1];
 assertEqStr(type(root), "Window");
 assertEqStr(type(button), "Button");
 
