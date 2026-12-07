@@ -11,6 +11,7 @@ line, so they cannot drift. The formatter links no VM.
 oskel-fmt [--check] <file.oskl>...
 oskel fmt [--check] <file.oskl>...
 oskel-fmt -                 # read standard input, write standard output
+oskel fmt -                 # the same, through the engine
 oskel-fmt --check src/      # not yet: directories are not walked
 ```
 
