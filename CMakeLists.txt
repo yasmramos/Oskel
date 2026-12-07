@@ -1143,6 +1143,18 @@ if(BUILD_TESTING)
       "-DFRONTEND_ARCHIVE=$<TARGET_FILE:oskel_frontend>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_oskelc_no_vm.cmake")
 
+  # --- `oskel` links no AOT backend ---
+  # The mirror of `oskelc_has_no_vm`: the development engine runs the VM, and
+  # `oskel build` starts `oskelc` instead of lowering bytecode itself. `CodeGen`
+  # stays out of the list on purpose -- the JIT and the FFI trampoline share the
+  # assembler -- but the lowering, the object writers and the linkers must not
+  # be linked in. `nm` is a POSIX tool, so the test is skipped where it is
+  # absent.
+  add_test(NAME oskel_has_no_aot_backend
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_oskel_no_aot.cmake")
+
   # --- Every builtin exists in both engines ---
   # A builtin registered by `registerBuiltins` but not seeded into the AOT chunk
   # runs in the VM and fails `oskel build`. Each engine is self-consistent, so
@@ -3246,6 +3258,14 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sdl_freestanding.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_usage_error.cmake")
+    # `oskel build` starts `oskelc`: a successful build produces a runnable
+    # binary, a compile error keeps the compiler's exit code, and a missing
+    # compiler is named instead of failing silently.
+    add_test(NAME oskel.build_forwards
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskel_build_forwards.cmake")
     # A `native fn` the AOT backend has no stub for fails the same way, with a
     # message that says `native fn` rather than `extern "C"` (PHASE 7f.1).
     add_test(NAME oskel.build_native_error

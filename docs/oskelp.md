@@ -442,9 +442,10 @@ Resolves the graph, writes or checks the lockfile, materialises
 `target/<name>` (`target/<name>.exe` for a Windows target). `--target` and
 `--mode` are passed through to the compiler; see `oskelc`'s flags.
 
-If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which is
-the same pipeline. At a virtual workspace root it builds every member into the
-shared `target/`; `--package` narrows it to one.
+If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which starts
+`oskelc` with the same arguments (so `$OSKELC` names the compiler either way).
+At a virtual workspace root it builds every member into the shared `target/`;
+`--package` narrows it to one.
 
 A build whose inputs did not change is not run again: it prints
 `up to date target/<name>` instead of `built target/<name>`. See

@@ -181,18 +181,19 @@ builds the same six targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`, 
 
 ### oskelc (the host compiler)
 
-`oskelc` is the same compiler as `oskel build`, with a shorter command line. It
-links the front end only, so the shipped compiler carries no VM, no JIT and no
-builtins:
+`oskelc` is the compiler. It links the front end only, so the shipped compiler
+carries no VM, no JIT and no builtins:
 
 ```sh
 ./build/oskelc examples/hello.oskl -o hello
 ./hello
 ```
 
-Both entry points call the same pipeline (`src/frontend/cli.cpp`), so the flags, the
-defaults, the diagnostics and the exit codes are identical and the emitted image
-is byte for byte the same. `oskelc -c` writes a portable `.oskc` image;
+`oskel build` is the same command through the engine: it starts `oskelc` with
+the arguments it was given and returns its exit status, so the flags, the
+defaults, the diagnostics and the codes are the compiler's and the emitted image
+is byte for byte the same. `$OSKELC` names the compiler when it is not the one
+installed beside `oskel`. `oskelc -c` writes a portable `.oskc` image;
 `oskelc app.oskc -o app` lowers it. `-pkg` (a `.oskpkg`) is still refused by
 name with exit 64.
 

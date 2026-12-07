@@ -28,6 +28,11 @@ extern const char *kVersion;
 // imports resolve here; `$OSKEL_STDLIB` overrides the search.
 std::string standardLibraryDir(const std::string& argv0);
 
+// Full path of `name` on `$PATH` (with the Windows extensions), or empty when
+// it is not there; and whether a path names a file that can be executed.
+std::string findExecutableInPath(const std::string& name);
+bool isExecutableFile(const std::string& path);
+
 // Installed-packages root: `$OSKEL_PACKAGES`, else `$HOME/.oskel/packages`.
 std::string packagesDir();
 
@@ -170,11 +175,14 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
 
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
-// the binary. Shared by `oskel build` and by `oskelc`, so the two cannot drift:
-// `oskel build` is a thin alias over this function.
+// the binary. `oskelc` drives it; `oskel` does not link it (see `cli_emit.cpp`).
 //
-// `tool` is the name used in diagnostics and in the usage line (`oskel build`
-// or `oskelc`).
+// `tool` is the name used in diagnostics and in the usage line.
 int runBuildCommand(const std::vector<std::string>& arguments,
                     const std::string& argv0, const std::string& tool,
                     const std::string& usage);
+
+// Runs `oskelc` with `arguments` and returns its exit status: what `oskel build`
+// does. The compiler is `$OSKELC`, else the `oskelc` installed beside this
+// executable, else the first one on `PATH`; 69 when none of them exists.
+int runCompiler(const std::vector<std::string>& arguments, const std::string& argv0);

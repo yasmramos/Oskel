@@ -40,7 +40,8 @@ const char* kUsage =
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
-    "  oskel build <file.oskl>    compile to a native binary (AOT)\n"
+    "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
+    "                            to `oskelc` (`oskelc --help` lists them)\n"
     "\n"
     "options:\n"
     "  -h, --help                show this help\n"
@@ -51,22 +52,10 @@ const char* kUsage =
     "  --strict-types            reject a signature without a type annotation,\n"
     "                            ignoring a '// oskel: loose-types' marker\n"
     "  --loose-types             accept unannotated signatures for this run\n"
-    "  -o, --output <file>       output path for `build` (default: the script's base name)\n"
-    "  --target <name>           build target for `build` (default: the host);\n"
-    "                            x86_64-linux-sysv, x86_64-windows-win64,\n"
-    "                            x86_64-freestanding-sysv (bare metal) or\n"
-    "                            wasm32-freestanding-wasm (WebAssembly)\n"
-    "  --mode <name>             link mode for `build` (default: freestanding);\n"
-    "                            freestanding (self-contained) or hosted (links libc)\n"
-    "  --no-source-positions     omit FILE:LINE from a runtime error (frozen\n"
-    "                            freestanding image)\n"
-    "  --link-lib <name>         library for the hosted link (repeatable), e.g. SDL3\n"
-    "  -L, --library-path <dir>  where the hosted link finds lib<name>.so (repeatable)\n"
-    "  --link-object <file>      extra object or ar archive for the hosted link (repeatable)\n"
-    "  --linker <name>           how a hosted build is closed: host (default, $CC)\n"
-    "                            or own (the project's linker, x86_64-linux-sysv)\n"
-    "  --emit-object             write the hosted relocatable object (input of oskelld)\n"
-    "  --deps-file <file>        write the files the build read, one per line\n"
+    "\n"
+    "`oskel` is the development engine: it runs the VM and nothing else. `build`\n"
+    "starts `oskelc`, the compiler, in a child process; set `$OSKELC` to name one\n"
+    "other than the binary installed beside this one.\n"
     "\n"
     "`oskelc <file.oskl> -o <out>` is the compiler without the interpreter.\n"
     "`oskelld <object.o>... [-o <out>]` links objects and ar archives;\n"
@@ -552,14 +541,12 @@ int main(int argc, char **argv) {
                                argv[0], "oskel", kUsage);
   }
 
-  // `oskel build <file.oskl> [-o <out>]`: the AOT backend. It is a subcommand,
-  // not a script, so it is intercepted before the ordinary argument parsing.
-  // The work is `runBuildCommand`, the same function `oskelc` drives, so the
-  // alias cannot drift from the compiler.
+  // `oskel build <file.oskl> ...`: the engine owns the VM and the compiler owns
+  // the artifact, so the subcommand starts `oskelc` with the same arguments and
+  // returns its exit status. Keeping the build in a child process is what lets
+  // this binary link without the AOT backend.
   if (!arguments.empty() && arguments[0] == "build") {
-    return runBuildCommand(
-        std::vector<std::string>(arguments.begin() + 1, arguments.end()),
-        argv[0], "oskel build", kUsage);
+    return runCompiler(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0]);
   }
 
   std::string file;
