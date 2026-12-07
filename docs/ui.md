@@ -374,7 +374,9 @@ leftover space goes to `justify`; when no child shrinks, the items overflow
 and the container does not clip them.
 
 `withWrap(true)` packs children into lines by their base sizes; a child larger
-than the line gets its own line and is shrunk there. `withAlignContent`
+than the line gets its own line and is shrunk there. A row wraps against its
+available width, while a column wraps against its placed height, so give a
+wrapping column a fixed height. `withAlignContent`
 distributes those lines, and `withPadding` insets the content on every side.
 `measure` reports the intrinsic content size (for a wrapping row, the widest
 line by the stacked line heights); `place` resolves the actual frame. A
