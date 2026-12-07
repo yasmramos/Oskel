@@ -696,6 +696,10 @@ struct AotExternThunk {
   // default promotions (`float`->`double`, `bool`/`int`->`int64`, a string to a
   // `const char *`), continuing the GPR/SSE allocation after the fixed prefix.
   bool variadic = false;
+  // The target is an `asm fn` body, not a C symbol. A variadic asm thunk also
+  // passes its normalized tail frame to the body in `r11` and its element count
+  // in `r12`; the body's prologue normalizes the fixed prefix.
+  bool asmBody = false;
   std::vector<AotThunkParam> params;   // flattened to eightbytes, in ABI order
   ffi::ReturnClass returns = ffi::ReturnClass::Int;
   // The declared spellings, read only to truncate the returned integer to its

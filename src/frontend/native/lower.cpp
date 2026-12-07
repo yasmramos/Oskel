@@ -3966,13 +3966,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     Bytecode asmProto;
     asmProto.externs.reserve(asmFunctions.size());
     for (const AsmFunction& fn : asmFunctions) {
-      asmProto.externs.push_back(ExternSymbol{fn.name, fn.paramTypes, fn.returnType});
+      asmProto.externs.push_back(ExternSymbol{fn.name, fn.paramTypes, fn.returnType, fn.variadic});
       resolvedExterns.insert(fn.name);
     }
     std::vector<AotExternThunk> asmThunks =
         collectExternThunks(cg, {&asmProto}, resolvedExterns, callbackSignatures, target.abi);
     for (AotExternThunk& thunk : asmThunks) {
       thunk.label = cg.newLabel();
+      thunk.asmBody = true;
       for (const AsmFunction& fn : asmFunctions) {
         if (fn.name != thunk.symbol) continue;
         thunk.target = cg.newLabel();

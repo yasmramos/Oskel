@@ -3451,6 +3451,27 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
           "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_expected.txt"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_oskc_roundtrip.cmake")
+
+      # PHASE 13.8: a struct parameter (register and class MEMORY), a struct
+      # return (register and hidden `sret`), a callback parameter and a C
+      # variadic. The `.oskc` round trip also pins the variadic flag the image
+      # now carries for an `asm fn`.
+      add_test(NAME oskel.build_asm_aggregates
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_aggregates"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_aggregates.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_aggregates_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+
+      add_test(NAME oskel.build_asm_aggregates_oskc
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_aggregates_oskc"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm_aggregates.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_aggregates_expected.txt"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_oskc_roundtrip.cmake")
     endif()
 
     add_test(NAME oskel.build_asm_privileged
@@ -4619,7 +4640,8 @@ endif()
     # `native_build_asm_branches` calls one too, and the three
     # `asm_label_*` fixtures are rejections. Every label case is therefore
     # driven by its own runner.
-    if(name STREQUAL "native_build_asm" OR name STREQUAL "asm_bad_mnemonic"
+    if(name STREQUAL "native_build_asm" OR name STREQUAL "native_build_asm_aggregates"
+       OR name STREQUAL "asm_bad_mnemonic"
        OR name STREQUAL "asm_frame" OR name STREQUAL "asm_frame32"
        OR name STREQUAL "asm_high_byte" OR name STREQUAL "asm_high_byte_spl"
        OR name STREQUAL "asm_high_byte_mem" OR name STREQUAL "asm_high_byte_mem_store"
