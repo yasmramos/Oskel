@@ -513,26 +513,27 @@ a section is a closed item.
     agree byte for byte. The HTTP *message* half landed as `std.http`
     (request/response classes, the wire form and a parser), which is pure Oskel
     and runs on all three engines. The first socket slice is now
-    `std.internal.net`: a hosted POSIX IPv4 TCP binding over `extern "C"`
+    `std.internal.net`: a hosted IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
     `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
     asynchronous half is `std.internal.net_async`: `recvSome`/`recvExact` await
     descriptor readiness through the event loop instead of blocking
     (`tests/72_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
-    `--mode freestanding`, WebAssembly and a Windows destination each report
+    `--mode freestanding` and WebAssembly each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
-    (`oskel.build_net_{freestanding,wasm,windows}_error`,
+    (`oskel.build_net_{freestanding,wasm}_error`,
     `oskelc.oskc_net_requirement`). The transport half landed as
     `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
     the binding, plus the composed `request`/`get`, framed by `Connection:
     close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
     `std.http` still opens no socket, and importing it inherits the refusal
-    above (`oskel.build_http_client_{freestanding,wasm,windows}_error`).
+    above (`oskel.build_http_client_{freestanding,wasm}_error`).
     Winsock landed: `net.windows.oskl` starts Winsock, uses the 64-bit `SOCKET`
-    and `closesocket`, and the hosted/own links reach `ws2_32`. Still open: DNS
+    and `closesocket`, and the hosted/own links reach `ws2_32`. The async half
+    parks in `WSAPoll` on Windows through the same `entry.wait` hook, so
+    `std.internal.net_async` runs on all three hosted platforms. Still open: DNS
     (`getaddrinfo` and a resolver, so `host` is still dotted-quad text),
-    non-blocking/async sockets (`WSAPoll` for `std.internal.net_async`),
     chunked decoding and TLS (a crypto library the project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text

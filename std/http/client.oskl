@@ -46,7 +46,7 @@ fn open(host: string, port: int): map {
     return {fd: -1, error: "std.http.client.open: cannot create a TCP socket"};
   }
   if (_net.connectIPv4(fd, host, port) != 0) {
-    _net.close(fd);
+    _net.closeSocket(fd);
     return {fd: -1, error: "std.http.client.open: cannot connect to " + host + ":" + str(port)};
   }
   return {fd: fd, error: nil};

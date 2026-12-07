@@ -3250,7 +3250,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
 }  // namespace
 
 LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& /*codegen*/,
-                        LinkMode mode, const DebugSource& debug) {
+                        LinkMode mode, const DebugSource& debug, bool waitSockets) {
   requireSupportedTarget(target);
   requireSupportedLinkMode(target, mode);
 
@@ -4289,7 +4289,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // already references (write/exit/init_arena).
   std::uint64_t startOffset = bareMetalEntry;
   if (mode == LinkMode::Hosted && target.os == Os::Windows) {
-    startOffset = emitWindowsHostedRuntime(cg, entry, mainEntry, !library);
+    startOffset = emitWindowsHostedRuntime(cg, entry, mainEntry, !library, waitSockets);
   } else if (mode == LinkMode::Hosted) {
     startOffset = emitHostedRuntime(cg, entry, mainEntry, target.os == Os::MacOs, !library);
   } else if (target.os == Os::Windows) {

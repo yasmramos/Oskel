@@ -2629,10 +2629,9 @@ and a feature that works only in AOT is a bug. Concretely:
   `oskel.build_net_{freestanding,wasm}_error`, with
   `oskelc.oskc_net_requirement` proving the image records and applies the bit.
   `tests/native_build_net_freestanding.oskl` is the shared input and stays out
-  of the script glob. `std.internal.net_async` is still the POSIX `poll`
-  surface: a Windows destination refuses it by name
-  (`oskel.build_net_async_windows_error`) rather than lowering an unresolved
-  `poll`.
+  of the script glob. `std.internal.net_async` parks in the same wait hook:
+  `poll(2)` on Linux/macOS and `WSAPoll` on Windows, so it runs on all three
+  hosted platforms; only freestanding and WebAssembly refuse it.
 - A module may carry **platform variants**: `ModuleResolver` tries
   `<stem>.<platform>.oskl` before `<stem>.oskl`, with the host name for the VM
   (`hostPlatformName()`, the same spelling `platform()` reports) and the target

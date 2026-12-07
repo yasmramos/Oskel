@@ -13,7 +13,7 @@ The language surface this reference documents is implemented on the development 
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
 | Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
 | Generic functions and structs (post-1.0, type erasure) | ✅ explicit and inferred type arguments, substituted signature checks | ✅ erased before lowering; no new opcode |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux/macOS, `WSAPoll` on Windows; `std.internal.net_async` is hosted) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only, because a freestanding image has no host to resolve a symbol against (§16); scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
@@ -4751,7 +4751,7 @@ See [SQLite](sqlite.md) for the binding, the build modes and the tests.
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
 does no DNS lookup. The socket binding is the internal `std.internal.net`
-module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+module, a hosted TCP layer over `extern "C"` (POSIX and Winsock; BACKLOG §6 item 40); the
 text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
@@ -4856,13 +4856,11 @@ is deterministic.
 ### 12.28.2 Asynchronous socket reads
 
 `std.internal.net_async` is the asynchronous half of the socket binding. It is
-internal and hosted POSIX-only (the blocking `std.internal.net` has a Winsock
-variant, this one does not yet; a Windows destination refuses it by name):
-`recvSome` and `recvExact` are `async fn`s, so a read parks the task in the
-event loop
-(PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
-blocking the process. The scheduler is single-threaded, so no other task can
-consume the socket between the wake-up and `recv`.
+internal and hosted: `recvSome` and `recvExact` are `async fn`s, so a read parks
+the task in the event loop (PHASE 11.2.6c) until `poll(2)` (Linux/macOS) or
+`WSAPoll` (Windows) reports the descriptor readable instead of blocking the
+process. The scheduler is single-threaded, so no other task can consume the
+socket between the wake-up and `recv`.
 
 | Function | Description |
 | --- | --- |
@@ -4904,8 +4902,8 @@ main();
 
 `tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
 spawned sender writes the reply in two pieces while `recvExact` awaits each
-piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary;
-Windows, freestanding and WebAssembly have no POSIX socket binding.
+piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary on
+all three platforms; freestanding and WebAssembly are refused by name.
 
 ### 12.29 Testing
 

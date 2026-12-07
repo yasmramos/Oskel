@@ -723,7 +723,6 @@ struct HostRequirements {
   bool sdl = false;
   bool skia = false;
   bool sockets = false;
-  bool netAsync = false;
   bool clib = false;
   bool process = false;
 
@@ -736,7 +735,6 @@ struct HostRequirements {
     if (sdl) value |= kOskcNeedsSdl;
     if (skia) value |= kOskcNeedsSkia;
     if (sockets) value |= kOskcNeedsSockets;
-    if (netAsync) value |= kOskcNeedsNetAsync;
     if (clib) value |= kOskcNeedsClib;
     if (process) value |= kOskcNeedsProcess;
     return value;
@@ -747,7 +745,6 @@ struct HostRequirements {
     needs.sdl = (value & kOskcNeedsSdl) != 0;
     needs.skia = (value & kOskcNeedsSkia) != 0;
     needs.sockets = (value & kOskcNeedsSockets) != 0;
-    needs.netAsync = (value & kOskcNeedsNetAsync) != 0;
     needs.clib = (value & kOskcNeedsClib) != 0;
     needs.process = (value & kOskcNeedsProcess) != 0;
     return needs;
@@ -774,7 +771,6 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
                              suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
-    if (isModule("std.internal.net_async")) needs.netAsync = true;
     if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.os.process")) needs.process = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
@@ -1039,14 +1035,6 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
       const std::string reason = socketSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
-    // The asynchronous binding is still the POSIX `poll` surface. Refuse it by
-    // name on Windows instead of lowering a `poll` symbol the destination has
-    // no import for; `std.internal.net` (the blocking half) is the Windows path.
-    if (host.netAsync && target.os == Os::Windows) {
-      throw LoweringError(
-          "std.internal.net_async has no Windows binding yet; use the blocking "
-          "std.internal.net");
-    }
     if (host.clib) {
       const std::string reason = clibSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
@@ -1105,9 +1093,9 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     // readable the position and trace still work and only the snippet is lost.
     std::string sourceText;
     if (sourcePositions && !bytecode.sourcePath.empty()) readSourceFile(origin, sourceText);
-    LoweredChunk chunk =
-        lowerToX64(target, bytecode, CodeGen{}, mode,
-                   DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText)});
+    LoweredChunk chunk = lowerToX64(
+        target, bytecode, CodeGen{}, mode,
+        DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText)}, host.sockets);
     if (mode == LinkMode::Hosted) {
       // The hosted image is an object a linker closes against libc (PHASE 7f.4).
       // The object emitter turns the code buffer's external references into

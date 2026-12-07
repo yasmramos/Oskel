@@ -1238,9 +1238,10 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
   endif()
-  # The asynchronous half is still the POSIX `poll` surface; a Windows
-  # destination refuses it by name (`build_net_async_windows_error`).
-  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+  # The asynchronous half parks in `entry.wait`: `poll(2)` on POSIX and
+  # `WSAPoll` on Windows, so the same fixture runs on all three platforms.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"
+      OR CMAKE_SYSTEM_NAME STREQUAL "Windows") AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME oskel.build_hosted_net_async
       COMMAND ${CMAKE_COMMAND}
@@ -1566,19 +1567,6 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
-
-    # The asynchronous binding records its own bit: a Windows destination must
-    # refuse it by name from the source and from the `.oskc` path, rather than
-    # lowering an unresolved `poll`.
-    add_test(NAME oskelc.oskc_net_async_requirement
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_net_async.oskl"
-        "-DOSKEL_TARGET=x86_64-windows-win64"
-        "-DOSKEL_BUILD_MODE=hosted"
-        "-DEXPECTED_MESSAGE=std\\.internal\\.net_async has no Windows binding yet"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
 
     # The same round trip through the public client module: the image must
@@ -3200,15 +3188,6 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    add_test(NAME oskel.build_net_async_windows_error
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskel.build_net_async_windows_error"
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_net_async.oskl"
-        "-DOSKEL_TARGET=x86_64-windows-win64"
-        "-DOSKEL_BUILD_MODE=hosted"
-        "-DEXPECTED_MESSAGE=std\\.internal\\.net_async has no Windows binding yet"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
     add_test(NAME oskel.build_net_wasm_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_net_wasm_error"
@@ -4545,12 +4524,6 @@ endif()
     # The mixed variadic fixture binds a helper the VM cannot resolve; its
     # hosted tests (`..._variadic_mixed` and the Windows twin) are the coverage.
     if(name STREQUAL "native_build_extern_variadic_mixed")
-      continue()
-    endif()
-    # `std.internal.net_async` is still the POSIX `poll` surface. The blocking
-    # `71_net_sockets`, `72_http_client` and the thread-based roundtrip run on
-    # Windows now (the HTTP client imports only the blocking binding).
-    if(name STREQUAL "72_net_async" AND WIN32)
       continue()
     endif()
     # `native_build_asm` calls an `asm fn`, which the VM cannot execute (it

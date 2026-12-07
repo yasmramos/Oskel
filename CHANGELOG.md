@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **`std.internal.net_async` on Windows.** The async wait hook parks in
+  `WSAPoll` when the descriptor set is sockets and falls back to
+  `WaitForMultipleObjects` for CRT files; the descriptor interface now carries
+  the 64-bit `SOCKET` handle instead of truncating it to `int`. The hosted AOT
+  image imports `WSAPoll` from `ws2_32.dll` (the own PE linker included), and
+  the async fixture runs on all three hosted platforms.
+
 - **`oskelp build` is cached.** A build whose inputs did not change is not run
   again: it prints `up to date target/<name>` instead of `built target/<name>`.
   The compiler now writes the files it read (`oskelc --deps-file <file>`, one

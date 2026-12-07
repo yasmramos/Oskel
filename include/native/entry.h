@@ -271,4 +271,5 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
 // counter (the CRT has no `clock_gettime`). The embedded runtime itself keeps
 // the lowering's System V convention; only these thunks cross the ABI.
 std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                       CodeGen::Label programEntry, bool exportMain = true);
+                                       CodeGen::Label programEntry, bool exportMain = true,
+                                       bool sockets = false);
