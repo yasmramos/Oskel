@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 #include <map>
 #include <string>
@@ -19,6 +20,7 @@
 #include "frontend/check.h"
 #include "frontend/cli_internal.h"
 #include "frontend/format.h"
+#include "lsp_completion.h"
 #include "lsp_json.h"
 
 namespace {
@@ -344,6 +346,13 @@ int main(int argc, char** argv) {
       lsp::Json capabilities = obj();
       capabilities.set("textDocumentSync", std::move(sync));
       capabilities.set("documentFormattingProvider", boolean(true));
+      lsp::Json triggers = arr();
+      triggers.array.push_back(str("."));
+      triggers.array.push_back(str("@"));
+      lsp::Json completion = obj();
+      completion.set("triggerCharacters", std::move(triggers));
+      completion.set("resolveProvider", boolean(false));
+      capabilities.set("completionProvider", std::move(completion));
 
       lsp::Json info = obj();
       info.set("name", str("oskel-lsp"));
@@ -429,6 +438,55 @@ int main(int argc, char** argv) {
       Document closed;
       closed.uri = uri->string;
       publishDiagnostics(closed);
+      continue;
+    }
+
+    if (name == "textDocument/completion") {
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (id == nullptr) continue;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, arr());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, arr());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      const lsp::Json* params = paramsOf(message);
+      const lsp::Json* cursor = params != nullptr ? params->find("position") : nullptr;
+      if (cursor != nullptr && cursor->isObject()) {
+        const lsp::Json* lineValue = cursor->find("line");
+        const lsp::Json* characterValue = cursor->find("character");
+        if (lineValue != nullptr && lineValue->isNumber()) {
+          line = static_cast<int>(lineValue->intValue);
+        }
+        if (characterValue != nullptr && characterValue->isNumber()) {
+          character = static_cast<int>(characterValue->intValue);
+        }
+      }
+      std::vector<lsp_completion::Item> candidates;
+      try {
+        candidates = lsp_completion::complete(found->second.text, uriToPath(found->second.uri),
+                                              line, character);
+      } catch (const std::exception&) {
+        candidates.clear();
+      }
+      lsp::Json items = arr();
+      for (const lsp_completion::Item& candidate : candidates) {
+        lsp::Json item = obj();
+        item.set("label", str(candidate.label));
+        item.set("kind", num(candidate.kind));
+        if (!candidate.detail.empty()) item.set("detail", str(candidate.detail));
+        items.array.push_back(std::move(item));
+      }
+      lsp::Json result = obj();
+      result.set("isIncomplete", boolean(false));
+      result.set("items", std::move(items));
+      sendResult(*id, result);
       continue;
     }
 

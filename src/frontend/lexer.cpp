@@ -744,6 +744,13 @@ class Lexer {
 
 }  // namespace
 
+std::vector<std::string> keywords() {
+  std::vector<std::string> names;
+  names.reserve(sizeof(kKeywords) / sizeof(kKeywords[0]));
+  for (const auto& keyword : kKeywords) names.emplace_back(keyword.name);
+  return names;
+}
+
 std::vector<Token> lex(const std::string& source, int startLine, int startCol, bool internal) {
   return Lexer(source, startLine, startCol, internal).run();
 }

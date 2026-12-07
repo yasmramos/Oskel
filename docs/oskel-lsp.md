@@ -19,10 +19,39 @@ the only transport; `--version` prints the version.
 | `textDocument/didOpen`, `didChange`, `didSave`, `didClose` | Full-document sync (`change: 1`). The last `contentChanges` entry is the new text. |
 | `textDocument/publishDiagnostics` | Parse errors, compile errors and compiler warnings, from the same `checkProgram` the `oskel --check` path uses. |
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
+| `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
 
-Completion, hover, go-to-definition, rename and signature help are not
-implemented yet; they need the parser's symbol table to be exposed, which is a
-later slice (BACKLOG §20 #22).
+Hover, go-to-definition, rename and signature help are not implemented yet;
+they need the parser's symbol table to be exposed more deeply, which is a later
+slice (BACKLOG §20 #22).
+
+## Completion
+
+Completion parses the buffer with the compiler's own `Parser`, so a name it
+offers is a name the compiler sees. It answers four shapes:
+
+- **General** (no trigger): the document's top-level functions, structs,
+  classes, enums, annotations, globals and imports; the locals and parameters
+  of the enclosing function; the lexer's keyword table (`keywords()` in
+  `src/frontend/lexer.cpp`, so a new keyword cannot be missed); and a curated
+  builtin list.
+- **Member** (`obj.`): the fields and methods of a struct, class or enum, or
+  the built-in methods of an `array`, `string`, `map` or `range`. The receiver
+  is resolved from its `let`/`var` annotation, a parameter type, a global type
+  or `self` inside a class body. A receiver of unknown type answers nothing
+  rather than guessing.
+- **Annotation** (`@`): `@MustUse`, `@Test` and the module's own
+  `@interface` declarations.
+- **Typing**: a buffer that does not parse yet still answers the keyword and
+  builtin lists, so completion works while an expression is half written.
+  Member completion needs a parse, because the receiver's type comes from the
+  syntax tree.
+
+The list is a hint, not a type check: it is filtered by the identifier prefix
+before the cursor, and the editor is free to re-rank it. The extension's client
+(`editors/vscode/src/lsp-client.js`) registers a completion provider with `.`
+and `@` triggers, and translates the LSP kinds (numbered from 1) to VS Code's
+(numbered from 0).
 
 ## Diagnostics
 
@@ -72,5 +101,10 @@ as the fallback when the server is not installed.
   rejection paths.
 - `tests/lsp_session.py` (CTest `oskel.lsp_cli`) drives the real executable:
   `initialize`, a parse error, a clean buffer, a `@MustUse` warning, a
-  formatting edit, `shutdown` and `exit`. It is skipped where Python 3 is
-  absent, the same policy as the icon check.
+  formatting edit, the four completion shapes (local, member, top-level,
+  annotation), completion on a buffer that does not parse, `shutdown` and
+  `exit`. It is skipped where Python 3 is absent, the same policy as the icon
+  check.
+- `editors/vscode/test/lsp-client.test.js` (part of CTest
+  `vscode_diagnostics`) checks the client half: the LSP-to-VS-Code kind
+  mapping, the `.`/`@` triggers and a reply with no items.

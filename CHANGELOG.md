@@ -49,6 +49,16 @@ may change between minor versions.
   parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
   `shutdown` and `exit`. See `docs/oskel-lsp.md`.
 
+- **`oskel-lsp` completion.** `textDocument/completion` offers the document's
+  top-level declarations, the locals and parameters in scope, the members of a
+  typed receiver after `.` (struct, class, enum, `array`, `string`, `map` and
+  `range`), the lexer's keyword table, a curated builtin list, and
+  `@MustUse`/`@Test` plus user annotations after `@`. It parses with the
+  compiler's own `Parser` and still answers keywords and builtins while the
+  buffer is half written. The keyword list comes from `keywords()` in the
+  lexer, so a new keyword reaches the editor without a second table. The VS
+  Code client registers the provider with the same two triggers.
+
 - **`asm fn` aggregate and variadic parameters (PHASE 13.8).** A struct
   parameter now arrives as a pointer to a private frame copy and a struct
   return is written through `r10` (or the hidden `sret` pointer), so a body can

@@ -178,6 +178,10 @@ struct LexedSource {
 std::vector<Token> lex(const std::string& source, int startLine = 1, int startCol = 1,
                        bool internal = false);
 
+// The keyword spellings the lexer recognizes, in the table's order. The
+// language server offers them as completions, so the two cannot drift.
+std::vector<std::string> keywords();
+
 // The formatter's entry point: the same tokens, each carrying its leading
 // trivia and its raw byte range. The token stream itself is identical to
 // `lex()`, so a new token cannot be seen by one and missed by the other.

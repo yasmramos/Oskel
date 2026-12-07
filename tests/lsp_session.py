@@ -82,6 +82,10 @@ def main():
         check(capabilities.get("documentFormattingProvider") is True, "formatting provider")
         check(capabilities.get("textDocumentSync", {}).get("change") == 1, "full sync")
         check(response["result"]["serverInfo"]["name"] == "oskel-lsp", "server name")
+        completion = capabilities.get("completionProvider", {})
+        triggers = completion.get("triggerCharacters", [])
+        check("." in triggers and "@" in triggers, "completion triggers")
+        check(completion.get("resolveProvider") is False, "completion resolve provider")
 
         client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
@@ -189,6 +193,82 @@ def main():
             formatted = edits[0]["newText"]
             check("fn main(): void {\n  let x = 1;\n  print(x);\n}" in formatted, "formatted text")
             check(edits[0]["range"]["start"] == {"line": 0, "character": 0}, "edit starts at 0:0")
+
+        completions = (
+            "struct Point {\n"
+            "  x: int;\n"
+            "  y: int;\n"
+            "}\n"
+            "\n"
+            "@MustUse\n"
+            "fn helper(value: int): int {\n"
+            "  return value;\n"
+            "}\n"
+            "\n"
+            "fn main(): void {\n"
+            "  let p: Point = Point { x: 1, y: 2 };\n"
+            "  let total: int = 0;\n"
+            "  print(helper(1));\n"
+            "  print(p.x);\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 5},
+                    "contentChanges": [{"text": completions}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "completion diagnostics",
+        )
+
+        def completion_labels(request_id, line, character):
+            client.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "textDocument/completion",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": line, "character": character},
+                    },
+                }
+            )
+            response = client.wait_for(lambda m: m.get("id") == request_id, "completion")
+            result = response.get("result", {})
+            return {item.get("label") for item in result.get("items", [])}
+
+        check("total" in completion_labels(10, 12, 9), "local completion")
+        check({"x", "y"}.issubset(completion_labels(11, 14, 10)), "member completion")
+        check("helper" in completion_labels(12, 13, 11), "function completion")
+        check("print" in completion_labels(13, 13, 5), "builtin completion")
+        check("Point" in completion_labels(14, 11, 12), "type completion")
+        check(
+            {"MustUse", "Test"}.issubset(completion_labels(15, 5, 1)),
+            "annotation completion",
+        )
+
+        broken_typing = "fn main(): void {\n  pri\n}\n"
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 6},
+                    "contentChanges": [{"text": broken_typing}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "broken typing diagnostics",
+        )
+        check("print" in completion_labels(16, 1, 5), "completion on a broken buffer")
 
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         response = client.wait_for(lambda m: m.get("id") == 3, "shutdown")
