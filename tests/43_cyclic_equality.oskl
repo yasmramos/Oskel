@@ -59,6 +59,20 @@ assertEq(holder1 == [a], true);
 assertEq(a in holder1, true);
 assertEq([1] in holder1, false);
 
+// A class instance is a map with a class identity; its fields follow the same
+// cycle rule.
+class Node {
+  next: any;
+}
+let n1 = Node();
+n1.next = n1;
+let n2 = Node();
+n2.next = n2;
+assertEq(n1 == n2, true);
+let n3 = Node();
+n3.next = 5;
+assertEq(n1 == n3, false);
+
 // Deeply nested (but acyclic) structures still compare correctly.
 fn chain(): array {
   let head = [1];

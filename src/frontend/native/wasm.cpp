@@ -11140,8 +11140,13 @@ std::uint32_t Runtime::emitEquals() {
   f.ret();
   f.end();
 
-  // A class instance compares by identity, never structurally. The class-name
-  // islands are shared per class, so a pointer comparison is enough.
+  // A class instance compares structurally over its declared fields: the
+  // method table is a separate header field, so the entries hold fields only.
+  // The class name is part of the identity, so an instance is never equal to a
+  // plain map or to an instance of a different class. Two modules may declare
+  // a class with the same name, so equal text (not a shared island pointer) is
+  // what makes two class names the same. A matching pair falls through to the
+  // container branch below.
   f.lget(0);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
@@ -11168,17 +11173,28 @@ std::uint32_t Runtime::emitEquals() {
   f.i32Ne();
   f.i32Or();
   f.if_();
+  // One class and one plain map is never equal.
+  f.lget(classA);
+  f.i32c(0);
+  f.i32Eq();
+  f.lget(classB);
+  f.i32c(0);
+  f.i32Eq();
+  f.i32Or();
+  f.if_();
+  f.i32c(0);
+  f.ret();
+  f.end();
+  // Different names (by text) are different classes.
   f.lget(classA);
   f.lget(classB);
+  f.call(strCmp);
+  f.i32c(0);
   f.i32Ne();
   f.if_();
   f.i32c(0);
   f.ret();
   f.end();
-  f.lget(addrA);
-  f.lget(addrB);
-  f.i32Eq();
-  f.ret();
   f.end();
   f.end();
 

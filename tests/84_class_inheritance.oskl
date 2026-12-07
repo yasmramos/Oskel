@@ -29,6 +29,13 @@ assertEq(Puppy("Bit").describe(), "Bit:yip");
 assertEq(Puppy("Bit").parentSpeak(), "woof");
 assertEq(type(Puppy("Bit")), "Puppy");
 
+// The class name is part of the identity: two instances of the same subclass
+// compare structurally over the inherited fields, but a subclass instance is
+// never equal to its parent or to a sibling subclass with the same fields.
+assertEq(Dog("Rex") == Dog("Rex"), true);
+assertEq(Dog("Rex") == Animal("Rex"), false);
+assertEq(Puppy("Bit") == Dog("Bit"), false);
+
 // Fields declared by the parent are built by the parent's builder, so a
 // default declared there is evaluated exactly once.
 class Defaults {
