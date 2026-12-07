@@ -652,18 +652,14 @@ a section is a closed item.
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- 4 of the 50
-    `std` modules carry one (46 are typed), and all four are the UI stack
-    (`std.ui`, `std.internal.skia`, `std.internal.skia_ui`,
-    `std.internal.skia_window`), which cannot be compiled without the native
-    SDL3/Skia runtime; 42 of the 591 `.oskl` files in the repo carry one. No
-    suite of the legacy corpus is left: the 500-odd suites and modules outside
-    `std` now spell out their signatures, including every `native_build_*`
-    parity fixture, the class/interface suites and the `tests/ns` and
-    `tests/packages` trees. The 45 are 34 `tests/errors` fixtures plus the three
-    `tests/check` fixtures and `strict_types`, which are loose on purpose, 4
-    `std` UI modules and 3 `examples` that need the SDL3/Skia runtime to compile
-    at all; (b) the same
+    count what is left. Still open: (a) remove the last markers -- done: none
+    of the 60 `std` modules carries one (the UI stack, `std.ui`,
+    `std.internal.skia_ui` and `std.internal.skia_window`, was the last), and
+    no runnable example does either. The 35 `.oskl` files that still carry one
+    are loose on purpose: 31 `tests/errors` fixtures, the three `tests/check`
+    fixtures and `strict_types`. The legacy corpus outside `std` spells out its
+    signatures, including every `native_build_*` parity fixture, the
+    class/interface suites and the `tests/ns` and `tests/packages` trees; (b) the same
     rule for *locals*, which needs the scope-aware slot table of item 42 first;
     (c) a mode that also rejects an implicit `any` where the checker can prove
     a narrower type (the "no silent dynamic" half); (d) decide whether `any`

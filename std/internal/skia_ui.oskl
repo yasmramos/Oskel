@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal Skia backend for the display list produced by `std.ui`.
 //
 // `std.ui.window` reaches this module through `std.internal.skia_window`; it
@@ -13,7 +12,7 @@ import std.ui as ui;
 // does not decode the file again. `clearCache` releases them at shutdown.
 let _images = {};
 
-fn clearCache() {
+fn clearCache(): void {
   for path in _images {
     let image = _images[path];
     if (image != nil) {
@@ -23,7 +22,7 @@ fn clearCache() {
   _images.clear();
 }
 
-fn _image(path) {
+fn _image(path: string): any {
   if (path == "") {
     return nil;
   }
@@ -40,17 +39,17 @@ fn _image(path) {
 
 // The advance width Skia uses for `text` at `size`. `std.ui.layoutWith` takes
 // this as its measurer, so layout and drawing share one font metric.
-fn measure(text, size): int {
+fn measure(text: string, size: int): int {
   return int(skia.measureText(text, size) + 0.5);
 }
 
-fn fillRect(canvas, paint, x, y, w, h) {
+fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: int): void {
   let rect = skia.Rects.make(x, y, x + w, y + h);
   canvas.drawRect(rect, paint);
   rect.close();
 }
 
-fn _drawCommand(cmd, canvas) {
+fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
   if (cmd.kind == "rect") {
     let paint = skia.Paint();
     paint.setAntiAlias(false);
@@ -118,13 +117,13 @@ fn _drawCommand(cmd, canvas) {
   }
 }
 
-fn render(commands, canvas) {
+fn render(commands: array, canvas: skia.Canvas): void {
   for cmd in commands {
     _drawCommand(cmd, canvas);
   }
 }
 
-fn renderClipped(commands, canvas, x, y, w, h) {
+fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h: int): void {
   for cmd in commands {
     var visible = cmd.kind == "clip" || cmd.kind == "clipEnd";
     if (!visible) {
@@ -143,7 +142,7 @@ fn renderClipped(commands, canvas, x, y, w, h) {
 
 // Repaint only `damage` (x, y, w, h): clear that rectangle to the window
 // background, then redraw every command that touches it, clipped to it.
-fn renderDamage(commands, canvas, damage) {
+fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
   if (len(damage) != 4) {
     return;
   }

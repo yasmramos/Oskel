@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Internal: present a `std.ui` tree through Skia and SDL3.
 //
 // `std.ui.window` is the public entry point. This module owns the SDL window,
@@ -18,7 +17,7 @@ import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
 
 // Skia's real font metric, shared by layout and drawing.
-fn measure(text, size): int {
+fn measure(text: string, size: int): int {
   return skia_ui.measure(text, size);
 }
 
@@ -132,11 +131,11 @@ class Target {
 // Dispatch a complete press/release at window coordinates to the deepest
 // interactive widget. Returns true when a handler ran, so the caller can lay
 // the tree out again.
-fn click(root, x, y): bool {
+fn click(root: any, x: int, y: int): bool {
   return ui.click(root, x, y);
 }
 
-fn run(title, root, width, height, maxFrames): int {
+fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   if (!sdl.initVideo()) {
     panic("SDL_Init: " + sdl.lastError());
   }
