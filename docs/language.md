@@ -4824,9 +4824,11 @@ layout when `platform()` is `"macos"`.
 | Function | Description |
 | --- | --- |
 | `tcpSocket()` | A new IPv4 TCP descriptor, or `SOCKET_ERROR`. |
-| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for `host:port`. |
+| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for a dotted-quad `host:port`. |
+| `resolveIPv4(host)` | Resolve a name or dotted quad to the `std.net` address, or `SOCKET_ERROR`. |
+| `connectAddress(fd, value, port)` / `connectHost(fd, host, port)` | Connect to a resolved address, or resolve and connect. |
 | `addressPort(addr)` / `localPort(fd)` | Port in host order, from an address or a bound descriptor. |
-| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
+| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect a dotted quad. Port 0 asks for an ephemeral port. |
 | `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
 | `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
 | `recvSome(fd, maxBytes)` | One `recv`: up to `maxBytes`, or `""` on EOF or a failed read. |
@@ -4848,10 +4850,18 @@ net.closeSocket(client);
 net.closeSocket(server.fd);
 ```
 
+`resolveIPv4` calls `getaddrinfo` and walks the result list for an `AF_INET`
+entry; the `addrinfo`/`sockaddr_in` bytes are copied into a `buffer` and read
+with the pointer builtins, so no C struct crosses the FFI boundary. The
+`ai_addr` offset is 24 on Linux and 32 on macOS and Windows, where
+`ai_canonname` comes before `ai_addr`. A name and a dotted quad both work;
+`std.net` stays the pure text module and does no DNS.
+
 `tests/71_net_sockets.oskl` drives a loopback server and client in one process
 on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
-is deterministic.
+is deterministic. It also resolves `localhost`, a dotted quad and an invalid
+name.
 
 ### 12.28.2 Asynchronous socket reads
 
@@ -5083,9 +5093,10 @@ binary) instead of failing on an unresolved libc symbol.
 
 Framing is `Connection: close`: the reply is read until the peer closes, so a
 body needs no length the client has to guess. A `Transfer-Encoding: chunked`
-body arrives as it came and is not decoded. `host` is the dotted-quad text
-`std.net.parseIPv4` accepts -- there is no DNS resolver yet -- and TLS is not
-implemented, so this speaks `http://`, not `https://`.
+body arrives as it came and is not decoded. `host` is a name or a dotted quad:
+`std.internal.net.resolveIPv4` asks the host resolver, and a name that does not
+resolve is the value `{fd: -1, error: "std.http.client.open: cannot resolve ..."}`.
+TLS is not implemented, so this speaks `http://`, not `https://`.
 
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection

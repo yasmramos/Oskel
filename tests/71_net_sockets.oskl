@@ -68,10 +68,18 @@ fn checkPartialRead(): void {
   net.closeSocket(server.fd);
 }
 
+fn checkResolve(): void {
+  assertEq(net.resolveIPv4("127.0.0.1"), 2130706433);
+  assertEq(net.resolveIPv4("localhost") >= 0, true);
+  assertEq(net.resolveIPv4("256.256.256.256"), net.SOCKET_ERROR);
+  print("resolve ok");
+}
+
 fn main(): void {
   checkAddressEncoding();
   checkLoopback();
   checkPartialRead();
+  checkResolve();
   print("net sockets ok");
 }
 

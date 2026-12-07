@@ -40,6 +40,9 @@ extern "C" {
   fn getsockname(s: int64, addr: ptr, len: ptr): int32;
   fn shutdown(s: int64, how: int32): int32;
   fn closesocket(s: int64): int32;
+  fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
+  fn freeaddrinfo(res: ptr): void;
+  fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
 }
 
 // `WSAStartup(MAKEWORD(2, 2), &data)` runs once, when the module loads, before
@@ -59,10 +62,15 @@ fn tcpSocket(): int {
 // The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
 // `bind` or `connect` and does not need to keep it afterwards.
 fn ipv4Address(host: string, port: int): ptr {
+  return ipv4AddressValue(address.parseIPv4(host), port);
+}
+
+// The `sockaddr_in` bytes for an address already parsed by `std.net` (or
+// returned by `resolveIPv4`).
+fn ipv4AddressValue(value: int, port: int): ptr {
   if (port < 0 || port > 65535) {
     panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
   }
-  let value = address.parseIPv4(host);
   let bytes = buffer(SOCKADDR_IN_BYTES);
   storeByte(bytes, 0, AF_INET & 255);
   storeByte(bytes, 1, (AF_INET >> 8) & 255);
@@ -96,9 +104,78 @@ fn bindIPv4(fd: int, host: string, port: int): int {
   return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
-// Connect `fd` to `host:port`.
+// Connect `fd` to `host:port`, which must be a dotted quad.
 fn connectIPv4(fd: int, host: string, port: int): int {
   return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+}
+
+// Connect `fd` to an address already parsed by `std.net` or `resolveIPv4`.
+fn connectAddress(fd: int, value: int, port: int): int {
+  return connect(fd, ipv4AddressValue(value, port), SOCKADDR_IN_BYTES);
+}
+
+// Resolve `host` (a name or a dotted quad) and connect `fd` to it. A host that
+// does not resolve is `SOCKET_ERROR`, before any connect is attempted.
+fn connectHost(fd: int, host: string, port: int): int {
+  let value = resolveIPv4(host);
+  if (value < 0) {
+    return SOCKET_ERROR;
+  }
+  return connectAddress(fd, value, port);
+}
+
+// One little-endian 32-bit field of a C struct, read byte by byte.
+fn _readInt32(p: ptr, at: int): int {
+  return loadByte(p, at) | (loadByte(p, at + 1) << 8) | (loadByte(p, at + 2) << 16) |
+         (loadByte(p, at + 3) << 24);
+}
+
+// One 64-bit pointer field of a C struct, read byte by byte. The Oskel `int`
+// is 64 bits, so the full handle survives.
+fn _readPtr(p: ptr, at: int): int {
+  var value = 0;
+  var shift = 0;
+  var i = 0;
+  while (i < 8) {
+    value = value | (loadByte(p, at + i) << shift);
+    shift = shift + 8;
+    i = i + 1;
+  }
+  return value;
+}
+
+// Resolve `host` to an IPv4 address in the `std.net` representation, or
+// `SOCKET_ERROR`. `getaddrinfo` may answer IPv6 entries first, so the list is
+// walked until an `AF_INET` entry is found. The `addrinfo` layout is read with
+// the pointer builtins: `ai_family` at 4, `ai_next` at 40 and `ai_addr` at 32
+// (Winsock orders `ai_canonname` before `ai_addr`).
+fn resolveIPv4(host: string): int {
+  let res = buffer(8);
+  for i in 0..8 {
+    storeByte(res, i, 0);
+  }
+  if (getaddrinfo(host, nil, nil, res) != 0) {
+    return SOCKET_ERROR;
+  }
+  let head = _readPtr(res, 0);
+  var current = head;
+  var value = SOCKET_ERROR;
+  let node = buffer(48);
+  let sockaddr = buffer(SOCKADDR_IN_BYTES);
+  while (current != 0) {
+    memcpy(node, intToPtr(current), 48);
+    if (_readInt32(node, 4) == AF_INET) {
+      memcpy(sockaddr, intToPtr(_readPtr(node, 32)), SOCKADDR_IN_BYTES);
+      value = (loadByte(sockaddr, 4) << 24) | (loadByte(sockaddr, 5) << 16) |
+              (loadByte(sockaddr, 6) << 8) | loadByte(sockaddr, 7);
+      break;
+    }
+    current = _readPtr(node, 40);
+  }
+  if (head != 0) {
+    freeaddrinfo(intToPtr(head));
+  }
+  return value;
 }
 
 // A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
