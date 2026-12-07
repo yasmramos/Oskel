@@ -11066,7 +11066,8 @@ void emitTypeNameOfTag(CodeGen& cg, const TypeNameBlobs& names) {
       {kTagStr, names.str},
       {kTagArray, names.array},
       {kTagMap, names.map},
-      {kTagFunc, names.func},      {kTagUnbound, names.func},
+      {kTagFunc, names.func},
+      {kTagUnbound, names.func},
       {kTagRange, names.range},
       {kTagError, names.error},
   };
@@ -11339,11 +11340,17 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
   };
   const TypeNameBlobs& names = *gMsgText.names;
   const Case cases[] = {
-      {kTagNil, names.nil},         {kTagBool, names.boolValue},
-      {kTagInt, names.intValue},    {kTagFloat, names.floatValue},
-      {kTagDouble, names.doubleValue}, {kTagStr, names.str},
-      {kTagArray, names.array},     {kTagMap, names.map},
-      {kTagFunc, names.func},      {kTagUnbound, names.func},       {kTagRange, names.range},
+      {kTagNil, names.nil},
+      {kTagBool, names.boolValue},
+      {kTagInt, names.intValue},
+      {kTagFloat, names.floatValue},
+      {kTagDouble, names.doubleValue},
+      {kTagStr, names.str},
+      {kTagArray, names.array},
+      {kTagMap, names.map},
+      {kTagFunc, names.func},
+      {kTagUnbound, names.func},
+      {kTagRange, names.range},
       {kTagError, names.error},
   };
 
