@@ -1,0 +1,32 @@
+// A struct in the fixed prefix of a C variadic (PHASE 7f.14, BACKLOG §6 item
+// 45). Both engines place the prefix through their ordinary struct path and
+// only the tail is walked at run time, so the three shapes below must agree
+// with the VM byte for byte.
+//
+// The prefix must stay in the registers: a shape that spills is refused by the
+// AOT backend with a dedicated message (`tests/errors/variadic_prefix_spill`).
+struct Pair {
+  a: int32;
+  b: int32;
+}
+struct Triple {
+  x: double;
+  y: double;
+  z: double;
+}
+extern "C" {
+  fn prefix_pair_sum(p: Pair, tailCount: int32, ...): int32;
+  fn prefix_triple_sum(t: Triple, tailCount: int32, ...): int32;
+  fn prefix_mixed(lead: int32, p: Pair, tailCount: int32, ...): int32;
+}
+
+// One eightbyte: the struct takes a GPR, so the tail starts one register later.
+print(prefix_pair_sum({a: 1, b: 2}, 2, 10, 20));
+
+// Class MEMORY: the struct travels on the stack and the tail keeps every GPR.
+print(prefix_triple_sum({x: 1.0, y: 2.0, z: 3.0}, 2, 5.0, 6.0));
+
+// A scalar before the struct, and a tail that alternates int and double.
+print(prefix_mixed(7, {a: 3, b: 4}, 4, 1, 2.5, 3, 4.5));
+
+print("variadic struct prefix ok");

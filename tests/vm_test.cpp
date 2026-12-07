@@ -2531,26 +2531,36 @@ void testExternVariadicAndFixedDeclarationsConflict() {
 #endif
 }
 
-void testExternVariadicRejectsStructPrefix() {
+void testExternVariadicStructPrefix() {
   TEST_SCOPE();
-  // A variadic's fixed prefix is limited to scalars: the per-call `cif` builds
-  // the prefix types with the descriptor stub, which cannot express a struct, so the
-  // declaration must be rejected up front. Where a struct cannot cross by value
-  // at all, the compiler rejects it earlier with the struct message, so the
-  // prefix rule is only observable where a struct is otherwise expressible.
+  // A struct in a variadic's fixed prefix is placed by the ordinary struct path
+  // on both engines, so the declaration compiles (BACKLOG §6 item 45). A
+  // callback there stays refused: the tail walker and the stub's argument
+  // staging cannot both own a generated function pointer. Where a struct cannot
+  // cross by value at all, the compiler rejects the first shape earlier with the
+  // struct message, so it is only observable where a struct is expressible.
 #if OSKEL_FFI_VARIADIC && OSKEL_FFI_STRUCT_BY_VALUE
-  bool threw = false;
-  try {
-    auto tokens = lex("struct P { x: int; y: int; }\n"
-                      "extern \"C\" { fn foo(p: P, ...): int; }");
+  {
+    auto tokens =
+        lex("struct P { x: int; y: int; }\n"
+            "extern \"C\" { fn foo(p: P, ...): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
     compileLoose(program);
-  } catch (const CompileError& error) {
-    threw = true;
-    assert(error.message.find("scalar parameters") != std::string::npos);
   }
-  assert(threw);
+  {
+    bool threw = false;
+    try {
+      auto tokens = lex("extern \"C\" { fn bar(cb: fn(): void, ...): int; }");
+      Parser parser(std::move(tokens), "<vm-test>");
+      auto program = parser.parseProgram();
+      compileLoose(program);
+    } catch (const CompileError& error) {
+      threw = true;
+      assert(error.message.find("scalar parameters") != std::string::npos);
+    }
+    assert(threw);
+  }
 #endif
 }
 
@@ -2917,7 +2927,7 @@ int main() {
   testExternVariadicAcceptsZeroTrailingArguments();
   testExternVariadicRejectsWrongFixedArity();
 #endif
-  testExternVariadicRejectsStructPrefix();
+  testExternVariadicStructPrefix();
   testExternRejectsOskelRestInExternDeclaration();
   testExternRejectsBareEllipsisNotLast();
   testExternVariadicAndFixedDeclarationsConflict();

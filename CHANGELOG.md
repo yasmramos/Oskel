@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **A `classes-shared` benchmark and per-language sources.** The `classes`
+  workload over a class with no `init` is the only shape the AOT backend gives
+  a shared method table (PHASE 6.8), so the pair of rows separates what the
+  per-instance table costs in time (about 10% on the recorded machine) from
+  what it costs in memory. The row is Oskel-only, and the runner now knows
+  which source suffix each column needs: a benchmark a language does not have
+  reports `n/a` with the missing file named, instead of the `fail` a missing
+  file used to produce. `docs/benchmarks.md` is regenerated.
+
 - **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
   into a canonical layout: two-space indentation, one space around the
   unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,
@@ -436,6 +445,7 @@ may change between minor versions.
 
 ### Changed
 
+<<<<<<< HEAD
 - **`CALL` no longer allocates an argument vector per call.** The arguments
   travel as the caller's own register window `R[a+1 .. a+argc]`:
   `pushOskelFrameFromWindow` copies them into the callee's window and the JIT
@@ -444,6 +454,27 @@ may change between minor versions.
   847 ms to 771 ms and `classes` (600k interpreted calls) from 1261 ms to
   1249 ms. The arguments are still copied, so a string or array argument stays
   valid in the caller after the call.
+=======
+- **The tiered JIT compiles a proto that contains a loop on its first call.**
+  Compilation was tiered on a proto's *calls*, so a leaf function called once
+  that loops for millions of iterations -- `fn arith()` in the benchmark suite
+  -- never reached the threshold and ran interpreted. `Jit::getHot` now checks
+  for a backward branch (`protoHasLoop`) and compiles immediately; a leaf
+  without a loop still waits for `kHotThreshold` calls. `arith` on the VM goes
+  from 4445 ms to 14.4 ms, and `jit_test` pins that a loop proto compiles on its
+  first call and computes the interpreter's result.
+
+- **Map literals and class instances allocate their entry block once.** The
+  compiler passes a map or struct literal's entry count as `NEWTABLE`'s `b`,
+  and the AOT runtime pre-sizes the block instead of growing it on the first
+  insert (the VM and WebAssembly keep ignoring the hint, so the bytecode and
+  the observable behaviour are unchanged). A class instance map is now a
+  literal with one entry per field, and the append path checks the capacity and
+  the hash index inline, so `blockEnsure` and `mapIndexInsert` are reached only
+  when they have work. The `classes` benchmark's AOT image goes from 87.9 ms to
+  70.8 ms and a two-entry map literal from 37 ms to 18 ms per 200 000, with the
+  same checksum on all three engines.
+>>>>>>> origin/main
 
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),
