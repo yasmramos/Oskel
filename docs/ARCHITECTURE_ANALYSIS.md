@@ -2,7 +2,7 @@
 
 Status: baseline analysis for a project that mirrors the Lua 5.4 + LuaJIT 2.x architecture.
 All code, comments and documentation in this repository must be written in English
-(see `CONVENTIONS.md`). Commits must follow Conventional Commits on the `develop` branch.
+(see `CONVENTIONS.md`). Commits must follow Conventional Commits on the `main` branch.
 
 ## 1. Reference architecture overview
 
@@ -51,7 +51,7 @@ All code, comments and documentation in this repository must be written in Engli
 - **Fuzzing**: grammar-based fuzzer for the parser (target: no crashes); structure-aware fuzzer for the IR→asm path (ASAN/UBSAN builds mandatory in CI).
 - **Regression gates**: perf budget per tier checked in CI on x64 and ARM64.
 
-## 5. Suggested roadmap slices (each = feature branch off `develop`)
+## 5. Suggested roadmap slices (each = feature branch off `main`)
 1. `feat(core): bytecode VM + register allocator baseline` (foundation, no JIT yet)
 2. `feat(jit): SSA IR builder from bytecode + trace recorder`
 3. `feat(jit): x64 backend with snapshot/deopt framework` (D before B/C)
