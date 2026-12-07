@@ -2273,18 +2273,32 @@ if(BUILD_TESTING)
             "-DOSKEL_LINKER=own"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       endif()
-      # The variadic surface is closed except for one shape: a struct in the
-      # fixed prefix. Both marshallers place the prefix from scalars and walk
-      # only the tail, so the compiler rejects the declaration by name instead
-      # of emitting a call that would pass the struct's first field.
-      add_test(NAME oskel.build_variadic_struct_prefix_error
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_variadic_struct_prefix_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/variadic_struct_prefix.oskl"
-          "-DOSKEL_BUILD_MODE=hosted"
-          "-DEXPECTED_MESSAGE=a variadic 'extern \"C\"' function takes only scalar parameters before the '\\.\\.\\.'"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+      # A struct in a C variadic's fixed prefix is placed by the ordinary struct
+      # path on both engines (PHASE 7f.14), and only the tail is walked at run
+      # time. The helper reads the struct and the tail, so a misplaced eightbyte
+      # is a wrong number rather than a silent pass.
+      if(NOT WIN32)
+        add_test(NAME oskel.build_hosted_variadic_struct_prefix
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_hosted_variadic_struct_prefix"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_variadic_prefix.oskl"
+            "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/variadic_prefix_helper.c"
+            "-DOSKEL_EXPECTED_OUTPUT=variadic struct prefix ok"
+            "-DOSKEL_VM_PRELOAD=ON"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+        # The prefix has to stay in the registers, because the tail's outgoing
+        # area is reserved below the fixed frame. A prefix that spills is a
+        # build error that names the rule, not the generic "no stub" message.
+        add_test(NAME oskel.build_variadic_prefix_spill_error
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_variadic_prefix_spill_error"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/variadic_prefix_spill.oskl"
+            "-DOSKEL_BUILD_MODE=hosted"
+            "-DEXPECTED_MESSAGE=must keep its fixed prefix in the integer and SSE registers"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+      endif()
       # A C variadic is walked at run time by the thunk (PHASE 7f.5): the tail
       # continues the GPR/SSE allocation after the fixed prefix, spills to the
       # outgoing stack area and sets `%al` to the vector-register count. The
@@ -4682,6 +4696,12 @@ endif()
     if(name STREQUAL "native_build_link_data")
       continue()
     endif()
+    # A struct in a C variadic's fixed prefix binds a helper the VM cannot
+    # resolve on its own; the hosted test runs both engines with the helper
+    # preloaded.
+    if(name STREQUAL "native_build_variadic_prefix")
+      continue()
+    endif()
     # The stored/many-args/returns/struct callback fixtures bind helpers the VM
     # cannot resolve on its own; their hosted tests are the coverage, and the
     # stored, exit and struct ones also run the VM with the helper preloaded.
@@ -4819,6 +4839,12 @@ endif()
     # which only holds where the descriptor stub is unavailable; where it is
     # available the declaration compiles and the rejection case is gone.
     if(name STREQUAL "extern_struct_too_large" AND OSKEL_FFI_MEMORY_STRUCTS)
+      continue()
+    endif()
+    # A variadic prefix that spills is a *build* limitation of the AOT backend;
+    # the VM marshals the shape, so it is registered as a build-only test
+    # instead of a script test.
+    if(name STREQUAL "variadic_prefix_spill")
       continue()
     endif()
     # The limit fixture opens a real loopback socket through `std.internal.net`,

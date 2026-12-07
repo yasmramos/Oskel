@@ -15746,9 +15746,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 
   // --- C variadic: reserve the tail and materialise its strings ---------------
   //
-  // The fixed prefix is marshalled below by the ordinary path (a variadic
-  // declaration is validated as scalars-only, so there are no structs and no
-  // `sret`). The tail is walked here, before any argument register is loaded,
+  // The fixed prefix is marshalled below by the ordinary path, a struct there
+  // included: a register-class struct contributes one `AotThunkParam` per
+  // eightbyte, so the `fixedGpr`/`fixedSse` counts below count eightbytes, and a
+  // class-MEMORY one travels in `stackArgs`, which the fixed frame already
+  // carries. A variadic return is always a scalar, so there is no `sret`. The
+  // tail is walked here, before any argument register is loaded,
   // for two reasons: the number of tail arguments is a run-time value, so the
   // outgoing stack area must be reserved dynamically, and a tail string calls
   // `alloc`, which clobbers the argument registers.
