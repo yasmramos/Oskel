@@ -1,0 +1,73 @@
+// `std.ui.widgets.Checkbox` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A checkbox with a label. A click toggles `checked` and calls
+// `onChange(checked)`; the callback sees the new state.
+class Checkbox extends Component implements contracts.Interactive {
+  label: string;
+  checked: bool;
+  onChange: function;
+  size: int = 14;
+  box: int = 16;
+  gap: int = 8;
+  background: int = 0xFFE5E7EB;
+  hoverBackground: int = 0xFFD1D5DB;
+  pressedBackground: int = 0xFF9CA3AF;
+  checkedColor: int = 0xFF2563EB;
+  color: int = 0xFF000000;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(label: string, checked: bool, onChange: function) {
+    self.label = label;
+    self.checked = checked;
+    self.onChange = onChange;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let labelWidth = measure(self.label, self.size);
+    return [self.box + self.gap + labelWidth,
+            internal.max(self.box, int(self.size * 1.4))];
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    internal.push(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0);
+    if (self.checked) {
+      let inset = int(self.box / 4);
+      let checkedFill = self.disabled ? self.disabledColor : self.checkedColor;
+      internal.push(out, "rect", self.x + inset, self.y + inset,
+            self.box - inset * 2, self.box - inset * 2, checkedFill, "", 0);
+    }
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    internal.push(out, "text", self.x + self.box + self.gap,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.box - self.gap, self.size, textColor, self.label,
+          self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.checked = !self.checked;
+    self.onChange(self.checked);
+    return true;
+  }
+}

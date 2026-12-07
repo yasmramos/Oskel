@@ -1,6 +1,7 @@
 // `std.ui` is pure Oskel over the portable primitive surface: layout, display
 // list and hit testing must agree on the VM and under `oskel build`.
 import std.ui as ui;
+import std.ui.widgets.Component as Component;
 
 fn assertEq(actual: any, expected: any): void {
   if (actual != expected) {
@@ -75,9 +76,9 @@ assert(!label.setPressed(10, 10));
 
 // Every widget extends the shared Component base, which owns bounds and
 // pointer state. A bare Component is a valid, invisible widget.
-let component: ui.Component = root.child.children[1];
+let component: Component = root.child.children[1];
 assertEq(type(component), "Button");
-let base = ui.Component();
+let base = Component();
 assertEq(type(base), "Component");
 assertEq(base.measure(10, (text: any, size: any) => len(text) * size)[0], 0);
 base.place(1, 2, 10, 20, (text: any, size: any) => len(text) * size);

@@ -1,0 +1,67 @@
+// `std.ui.widgets.Text` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// Black text at `size`. Use `withColor` for an explicit ARGB colour and
+// `withWrap` to break long lines at the available width.
+class Text extends Component {
+  content: string;
+  size: int;
+  color: int = 0xFF000000;
+  wrap: bool = false;
+  lines: array;
+  lineHeight: int;
+
+  fn init(content: string, size: int) {
+    self.content = content;
+    self.size = size;
+    self.lines = [content];
+    self.lineHeight = int(size * 1.4);
+  }
+
+  fn withColor(color: int) {
+    self.color = color;
+    return self;
+  }
+
+  fn withWrap() {
+    self.wrap = true;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.lineHeight = int(self.size * 1.4);
+    if (self.wrap && maxWidth > 0) {
+      self.lines = internal.wrapText(self.content, self.size, maxWidth, measure);
+    } else {
+      self.lines = [self.content];
+    }
+    var width = 0;
+    for line in self.lines {
+      width = internal.max(width, measure(line, self.size));
+    }
+    return [width, len(self.lines) * self.lineHeight];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (self.wrap && w > 0) {
+      self.lines = internal.wrapText(self.content, self.size, w, measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    var baseline = self.y + self.size;
+    for line in self.lines {
+      internal.push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
+            line, self.size);
+      baseline = baseline + self.lineHeight;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

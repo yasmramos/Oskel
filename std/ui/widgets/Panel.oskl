@@ -1,0 +1,83 @@
+// `std.ui.widgets.Panel` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A filled surface around one child. `padding` insets the child on every
+// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
+// so a row of cards can share one width.
+class Panel extends Component {
+  background: int;
+  padding: int;
+  width: int = 0;
+  height: int = 0;
+  child;
+
+  fn init(background: int, padding: int, child) {
+    self.background = background;
+    self.padding = padding;
+    self.child = child;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width;
+    self.height = height;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var available = maxWidth - self.padding * 2;
+    if (available < 0) {
+      available = 0;
+    }
+    let inner = self.child.measure(available, measure);
+    var width = inner[0] + self.padding * 2;
+    var height = inner[1] + self.padding * 2;
+    if (self.width > 0) {
+      width = self.width;
+    }
+    if (self.height > 0) {
+      height = self.height;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(x + self.padding, y + self.padding, innerWidth,
+                     innerHeight, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}

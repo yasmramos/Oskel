@@ -1,0 +1,70 @@
+// `std.ui.widgets.Button` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A blue button with white text and distinct hover/pressed shades.
+// `withStyle` and `withStates` replace the colours after construction.
+class Button extends Component implements contracts.Interactive {
+  label: string;
+  onClick: function;
+  size: int = 14;
+  background: int = 0xFF2563EB;
+  hoverBackground: int = 0xFF1D4ED8;
+  pressedBackground: int = 0xFF1E40AF;
+  color: int = 0xFFFFFFFF;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(label: string, onClick: function) {
+    self.label = label;
+    self.onClick = onClick;
+  }
+
+  fn withStyle(background: int, color: int) {
+    return self.withStates(background, background, background, color);
+  }
+
+  fn withStates(background: int, hoverBackground: int, pressedBackground: int,
+                color: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.pressedBackground = pressedBackground;
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [measure(self.label, self.size) + 24, int(self.size * 1.4) + 16];
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    internal.push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
+          self.w - 24, self.size, textColor, self.label, self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.onClick();
+    return true;
+  }
+}

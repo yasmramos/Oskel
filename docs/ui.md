@@ -13,6 +13,31 @@ The widget module is plain Oskel over the portable primitive surface, so the
 tree, layout, display list and hit testing behave identically on the development
 VM and under `oskel build` (`tests/native_build_ui.oskl`).
 
+## Module layout
+
+`std/ui.oskl` is the facade: it re-exports the widget constructors and keeps
+the layout, display-list, focus and pointer entry points. Each widget is its
+own class module under `std/ui/widgets/`, the two contracts live in
+`std/ui/widgets/contracts.oskl`, and the primitives and tree traversal they
+share live in `std/ui/widgets/internal.oskl`. `import std.ui as ui;` and
+`import std.ui.*;` keep working unchanged.
+
+The base class is a class module too. Extending it needs a direct import,
+because a class re-exported through the facade is a value, not a parser-visible
+class:
+
+```oskel
+import std.ui.widgets.Component as Component;
+
+class Badge extends Component {
+  fn measure(maxWidth: int, measure: function): array { return [24, 24]; }
+}
+```
+
+A type annotation that names a widget class follows the same rule: import the
+class module (`import std.ui.widgets.Button as Button;`) and spell the type as
+`Button`; `ui.Button(...)` through the facade remains a constructor value.
+
 ```oskel
 import std.ui as ui;
 
@@ -157,7 +182,10 @@ they are not part of the public API and are not documented for users.
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
 
 A widget is a class extending `Component`, which implements the `Widget`
-contract. `Component` owns the frame (`x`, `y`, `w`, `h`), the pointer/focus
+contract. The base lives in `std/ui/widgets/Component.oskl`; import it
+directly to extend it (`import std.ui.widgets.Component as Component;`), while
+`ui.Component()` through the facade still constructs one. `Component` owns the
+frame (`x`, `y`, `w`, `h`), the pointer/focus
 state (`hover`, `pressed`, `focus`, `disabled`) and the no-op defaults for
 `measure`, `place`, `collect`, `hitTest`, `setHover`, `setPressed` and
 `clearPressed`; a subclass overrides only what it needs. It never paints,

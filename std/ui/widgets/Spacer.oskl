@@ -1,0 +1,20 @@
+// `std.ui.widgets.Spacer` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+
+// Empty vertical space.
+class Spacer extends Component {
+  height: int;
+
+  fn init(height: int) {
+    self.height = height;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [0, self.height];
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

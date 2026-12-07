@@ -1,0 +1,20 @@
+// Widget contracts for `std.ui`.
+//
+// An interface is compile-time metadata: a widget names it in `implements`
+// and the compiler checks the method surface, but it emits no runtime table
+// entry. The contracts live in their own module so a widget class module can
+// implement one without importing the facade.
+
+interface Widget {
+  fn measure(maxWidth: int, measure: function): array;
+  fn place(x: int, y: int, w: int, h: int, measure: function);
+  fn collect(out: array);
+  fn hitTest(x: int, y: int);
+  fn setHover(x: int, y: int): bool;
+  fn setPressed(x: int, y: int): bool;
+  fn clearPressed(): bool;
+}
+
+interface Interactive {
+  fn activate(): bool;
+}

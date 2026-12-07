@@ -1,0 +1,899 @@
+// `std.ui.widgets.Menu` is a class module: one file, one public class.
+
+import std.ui.widgets.List as List;
+import std.ui.widgets.internal as internal;
+
+// A vertical action menu. Hovering or moving with the arrow keys highlights a
+// row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
+// `List`, the highlight is not a persistent selection: it follows the pointer
+// and the keyboard, and only activation calls back. A menu can also carry
+// separators, checked items and submenus, either inline or as a popup attached
+// to `Window.withOverlay`.
+class Menu extends List {
+  submenus: map = {};
+  expanded: map = {};
+  separators: map = {};
+  checkedItems: map = {};
+  popup: bool = false;
+  openIndex: int = -1;
+  popupFocus: bool = false;
+  separatorColor: int = 0xFFE5E7EB;
+  indentWidth: int = 12;
+  checkWidth: int = 24;
+  arrowWidth: int = 12;
+  pendingMenu: any = nil;
+  pendingIndex: int = -1;
+  pendingRow: int = -1;
+
+  fn init(items: array, onSelect: function) {
+    super(items, -1, onSelect);
+  }
+
+  fn withMenuStyle(background: int, activeBackground: int, color: int,
+                   activeColor: int) {
+    self.background = background;
+    self.selectedBackground = activeBackground;
+    self.hoverBackground = activeBackground;
+    self.color = color;
+    self.selectedColor = activeColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.selected = -1;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      _ = self.dismissPopups();
+    }
+    return self;
+  }
+
+  fn withDisabledItem(index: int, disabled: bool) {
+    super.withDisabledItem(index, disabled);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    if (self.openIndex == index) {
+      _ = self.closePopup();
+    }
+    self.selected = -1;
+    return self;
+  }
+
+  // A popup menu renders its submenus as floating panels instead of inline
+  // rows. Attach it to `Window.withOverlay` so the panel paints above the
+  // content tree.
+  fn withPopup(enabled: bool) {
+    _ = self.dismissPopups();
+    self.popup = enabled;
+    self.openIndex = -1;
+    self.popupFocus = false;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn isPopup(): bool {
+    return self.popup;
+  }
+
+  fn withSubmenu(index: int, menu: Menu) {
+    if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
+        menu == self) {
+      return self;
+    }
+    if (self.openIndex == index) {
+      _ = self.closePopup();
+    }
+    self.submenus[str(index)] = menu;
+    self.expanded[str(index)] = true;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn hasSubmenu(index: int): bool {
+    return self.submenus[str(index)] != nil;
+  }
+
+  fn submenuAt(index: int): any {
+    return self.submenus[str(index)];
+  }
+
+  fn popupChild(): any {
+    if (!self.popup || self.openIndex < 0) {
+      return nil;
+    }
+    return self.submenuAt(self.openIndex);
+  }
+
+  fn withSubmenuExpanded(index: int, expanded: bool) {
+    if (!self.hasSubmenu(index)) {
+      return self;
+    }
+    if (self.openIndex == index && !expanded) {
+      _ = self.closePopup();
+    }
+    self.expanded[str(index)] = expanded;
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSubmenuCollapsed(index: int) {
+    return self.withSubmenuExpanded(index, false);
+  }
+
+  fn isSubmenuExpanded(index: int): bool {
+    if (!self.hasSubmenu(index)) {
+      return false;
+    }
+    return self.expanded[str(index)] != false;
+  }
+
+  fn toggleSubmenu(index: int): bool {
+    if (self.disabled || self.isItemDisabled(index)) {
+      return false;
+    }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
+      return false;
+    }
+    if (self.popup) {
+      if (self.openIndex == index) {
+        return self.closePopup();
+      }
+      return self.openSubmenu(index);
+    }
+    self.expanded[str(index)] = !self.isSubmenuExpanded(index);
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return true;
+  }
+
+  fn openSubmenu(index: int): bool {
+    if (!self.popup || index < 0 || index >= len(self.items) ||
+        self.isSeparator(index) || !self.hasSubmenu(index) ||
+        self.isItemDisabled(index)) {
+      return false;
+    }
+    if (self.openIndex == index) {
+      return false;
+    }
+    let child = self.submenuAt(index);
+    if (child == nil || child.disabled) {
+      return false;
+    }
+    if (self.openIndex >= 0) {
+      let previous = self.submenuAt(self.openIndex);
+      if (previous != nil) {
+        previous.focus = false;
+        _ = previous.clearPressed();
+        _ = previous.dismissPopups();
+      }
+    }
+    self.openIndex = index;
+    _ = child.dismissPopups();
+    _ = child.selectFirst();
+    self.popupFocus = true;
+    let row = self._rowForItem(index);
+    self.selected = row >= 0 ? row : index;
+    return true;
+  }
+
+  fn closePopup(): bool {
+    if (self.openIndex < 0) {
+      return false;
+    }
+    let index = self.openIndex;
+    let child = self.submenuAt(index);
+    if (child != nil) {
+      child.focus = false;
+      _ = child.clearPressed();
+      _ = child.dismissPopups();
+    }
+    self.openIndex = -1;
+    self.popupFocus = false;
+    let row = self._rowForItem(index);
+    if (row >= 0) {
+      self.selected = row;
+    }
+    return true;
+  }
+
+  fn dismissPopups(): bool {
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.dismissPopups()) {
+        changed = true;
+      }
+      if (self.closePopup()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn withSeparator(index: int, separator: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.separators[str(index)] = separator;
+    if (separator && self.openIndex == index) {
+      _ = self.closePopup();
+    }
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn withSeparators(indexes: array) {
+    for index in indexes {
+      _ = self.withSeparator(index, true);
+    }
+    return self;
+  }
+
+  fn isSeparator(index: int): bool {
+    if (index < 0 || index >= len(self.items)) {
+      return false;
+    }
+    return self.separators[str(index)] == true;
+  }
+
+  fn withCheckedItem(index: int, checked: bool) {
+    if (index < 0 || index >= len(self.items)) {
+      return self;
+    }
+    self.checkedItems[str(index)] = checked;
+    return self;
+  }
+
+  fn withCheckedItems(indexes: array) {
+    for index in indexes {
+      _ = self.withCheckedItem(index, true);
+    }
+    return self;
+  }
+
+  fn isItemChecked(index: int): bool {
+    return self.checkedItems[str(index)] == true;
+  }
+
+  fn isItemCheckable(index: int): bool {
+    return self.checkedItems[str(index)] != nil;
+  }
+
+  fn _toggleChecked(index: int) {
+    if (self.isItemCheckable(index)) {
+      self.checkedItems[str(index)] = !self.isItemChecked(index);
+    }
+  }
+
+  fn _appendRows(out: array, depth: int, inheritedDisabled: bool) {
+    var index = 0;
+    for item in self.items {
+      if (self.isSeparator(index)) {
+        out[len(out)] = {kind: "separator", label: "", index: index,
+                         menu: self, depth: depth, disabled: inheritedDisabled,
+                         checkable: false, checked: false};
+      } else {
+        let itemDisabled = inheritedDisabled || self.isItemDisabled(index);
+        let child = self.submenuAt(index);
+        if (child != nil) {
+          out[len(out)] = {kind: "header", label: item, index: index,
+                           menu: self, depth: depth, disabled: itemDisabled,
+                           checkable: false, checked: false};
+          if (!self.popup && !itemDisabled && !child.disabled &&
+              self.isSubmenuExpanded(index)) {
+            child._appendRows(out, depth + 1, itemDisabled || child.disabled);
+          }
+        } else {
+          out[len(out)] = {kind: "item", label: item, index: index,
+                           menu: self, depth: depth, disabled: itemDisabled,
+                           checkable: self.isItemCheckable(index),
+                           checked: self.isItemChecked(index)};
+        }
+      }
+      index = index + 1;
+    }
+  }
+
+  fn _rows(): array {
+    let rows = [];
+    self._appendRows(rows, 0, self.disabled);
+    return rows;
+  }
+
+  fn _rowCount(): int {
+    return len(self._rows());
+  }
+
+  fn _rowDisabled(index: int): bool {
+    let rows = self._rows();
+    if (index < 0 || index >= len(rows)) {
+      return true;
+    }
+    let row = rows[index];
+    if (row.kind != "item") {
+      return true;
+    }
+    return self.disabled || row.disabled;
+  }
+
+  fn _headerForRow(row: int): int {
+    let rows = self._rows();
+    if (row < 0 || row >= len(rows)) {
+      return -1;
+    }
+    if (rows[row].kind == "header") {
+      return row;
+    }
+    let depth = rows[row].depth;
+    var i = row - 1;
+    while (i >= 0) {
+      if (rows[i].kind == "header" && rows[i].depth < depth) {
+        return i;
+      }
+      i = i - 1;
+    }
+    return -1;
+  }
+
+  fn _firstHeaderRow(): int {
+    let rows = self._rows();
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.kind == "header" && !row.disabled && !row.menu.disabled) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn _firstChildRowFor(owner: any, index: int): int {
+    let rows = self._rows();
+    var header = -1;
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.kind == "header" && row.menu == owner && row.index == index) {
+        header = i;
+        break;
+      }
+      i = i + 1;
+    }
+    if (header < 0) {
+      return -1;
+    }
+    let child = owner.submenuAt(index);
+    let depth = rows[header].depth;
+    i = header + 1;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.depth <= depth) {
+        return -1;
+      }
+      if (row.kind == "item" && row.menu == child && !row.disabled) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+            self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self._placePopup(measure);
+    return self;
+  }
+
+  fn _placePopup(measure: function) {
+    if (!self.popup || self.openIndex < 0) {
+      return;
+    }
+    let child = self.submenuAt(self.openIndex);
+    if (child == nil) {
+      return;
+    }
+    let size = child.measure(self.preferredWidth, measure);
+    let row = self._rowForItem(self.openIndex);
+    let rowIndex = row >= 0 ? row : self.openIndex;
+    let rowY = self.y + self.padding + rowIndex * self.rowHeight;
+    var popupX = self.x + self.w;
+    var popupY = rowY;
+    if (self.viewW > 0) {
+      let right = self.viewX + self.viewW;
+      if (popupX + size[0] > right) {
+        let flippedX = self.x - size[0];
+        if (flippedX >= self.viewX) {
+          popupX = flippedX;
+        } else {
+          popupX = right - size[0];
+        }
+      }
+      if (popupX < self.viewX) {
+        popupX = self.viewX;
+      }
+    }
+    if (self.viewH > 0) {
+      let bottom = self.viewY + self.viewH;
+      if (popupY + size[1] > bottom) {
+        popupY = bottom - size[1];
+      }
+      if (popupY < self.viewY) {
+        popupY = self.viewY;
+      }
+    }
+    _ = child.withViewport(self.viewX, self.viewY, self.viewW, self.viewH);
+    child.place(popupX, popupY, size[0], size[1], measure);
+  }
+
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
+    let rows = self._rows();
+    var rowY = self.y + self.padding;
+    var index = 0;
+    for row in rows {
+      if (row.kind == "separator") {
+        var lineColor = self.separatorColor;
+        if (self.disabled) {
+          lineColor = self.disabledColor;
+        }
+        var lineWidth = self.w - self.padding * 2;
+        if (lineWidth < 0) {
+          lineWidth = 0;
+        }
+        internal.push(out, "rect", self.x + self.padding,
+              rowY + int(self.rowHeight / 2),
+              lineWidth, 1, lineColor, "", 0);
+      } else {
+        let indent = row.depth * self.indentWidth;
+        let itemDisabled = self.disabled || row.disabled;
+        if (!itemDisabled && row.kind == "item" && index == self.selected) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.selectedBackground, "", 0);
+        } else if (!itemDisabled && row.kind == "item" &&
+                   index == self.hoverIndex) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+                self.hoverBackground, "", 0);
+        }
+        var textColor = self.color;
+        if (itemDisabled) {
+          textColor = self.disabledColor;
+        } else if (row.kind == "item" && index == self.selected) {
+          textColor = self.selectedColor;
+        }
+        var textX = self.x + self.padding + indent;
+        if (row.checkable) {
+          let mark = row.checked ? "[x]" : "[ ]";
+          internal.push(out, "text", textX,
+                rowY + int((self.rowHeight + self.size) / 2),
+                self.checkWidth, self.size, textColor, mark, self.size);
+          textX = textX + self.checkWidth;
+        }
+        var textWidth = self.w - self.padding * 2 - indent;
+        if (row.checkable) {
+          textWidth = textWidth - self.checkWidth;
+        }
+        if (row.kind == "header") {
+          textWidth = textWidth - self.arrowWidth;
+        }
+        if (textWidth < 0) {
+          textWidth = 0;
+        }
+        internal.push(out, "text", textX,
+              rowY + int((self.rowHeight + self.size) / 2),
+              textWidth, self.size, textColor, row.label, self.size);
+        if (row.kind == "header") {
+          var arrow = ">";
+          if (!self.popup && row.menu.isSubmenuExpanded(row.index)) {
+            arrow = "v";
+          }
+          internal.push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
+                rowY + int((self.rowHeight + self.size) / 2),
+                self.arrowWidth, self.size, textColor, arrow, self.size);
+        }
+      }
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+            self.focusWidth);
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        child.collect(out);
+      }
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        let hit = child.hitTest(x, y);
+        if (hit != nil) {
+          return hit;
+        }
+      }
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      return super.setHover(x, y);
+    }
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        let over = child.hitTest(x, y) != nil;
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+        if (over) {
+          if (self.hover || self.hoverIndex != -1) {
+            self.hover = false;
+            self.hoverIndex = -1;
+            changed = true;
+          }
+          let openRow = self._rowForItem(self.openIndex);
+          if (openRow >= 0 && self.selected != openRow) {
+            self.selected = openRow;
+            changed = true;
+          }
+          self.popupFocus = true;
+          return changed;
+        }
+        self.popupFocus = false;
+      }
+    }
+    if (super.setHover(x, y)) {
+      changed = true;
+    }
+    if (self.pendingMenu != nil && self._rowAt(x, y) != self.pendingRow) {
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      self.pressed = false;
+    }
+    let hoverRow = self._rowAt(x, y);
+    var overPopupHeader = false;
+    if (self.popup && self.openIndex >= 0 && hoverRow >= 0) {
+      let hovered = self._rows()[hoverRow];
+      overPopupHeader = hovered.kind == "header" && hovered.menu == self;
+    }
+    let index = self.hoverIndex;
+    if (!overPopupHeader && self.selected != index) {
+      self.selected = index;
+      changed = true;
+    }
+    // Moving across the headers of an open popup switches the open submenu,
+    // the way a menu bar behaves. The child path above already handled a
+    // pointer inside the popup itself; this runs after the generic row
+    // selection so the header stays highlighted.
+    if (overPopupHeader) {
+      let row = self._rows()[hoverRow];
+      if (row.index != self.openIndex && !row.disabled && !row.menu.disabled) {
+        if (self.openSubmenu(row.index)) {
+          changed = true;
+        }
+      } else if (row.index == self.openIndex) {
+        let openRow = self._rowForItem(self.openIndex);
+        if (openRow >= 0 && self.selected != openRow) {
+          self.selected = openRow;
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  fn _rowForItem(index: int): int {
+    let rows = self._rows();
+    var i = 0;
+    while (i < len(rows)) {
+      let row = rows[i];
+      if (row.menu == self && row.index == index && row.kind != "separator") {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+
+  // A header is not selectable, but pressing it arms the expand/collapse that
+  // `activate` performs on release. The pending pair survives `clearPressed`
+  // (the pointer-up path clears `pressed` before calling `activate`); moving
+  // outside the menu or pressing another row drops it.
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child.hitTest(x, y) != nil) {
+          self.popupFocus = true;
+          return child.setPressed(x, y);
+        }
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+        self.popupFocus = false;
+      }
+      if (self.contains(x, y)) {
+        let row = self._rowAt(x, y);
+        let openRow = self._rowForItem(self.openIndex);
+        if (row >= 0 && row != openRow) {
+          if (self.dismissPopups()) {
+            changed = true;
+          }
+        }
+      } else if (self.dismissPopups()) {
+        changed = true;
+      }
+    }
+    if (!self.disabled) {
+      let row = self._rowAt(x, y);
+      if (row >= 0) {
+        let info = self._rows()[row];
+        if (info.kind == "header" && !info.disabled && !info.menu.disabled) {
+          self.pendingMenu = info.menu;
+          self.pendingIndex = info.index;
+          self.pendingRow = row;
+          if (!self.pressed) {
+            self.pressed = true;
+            return true;
+          }
+          return changed;
+        }
+      }
+    }
+    self.pendingMenu = nil;
+    self.pendingIndex = -1;
+    self.pendingRow = -1;
+    if (super.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  // The highlight is the menu's active row; changing it never runs the action.
+  fn select(index: int): bool {
+    if (self.disabled || self._rowCount() == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= self._rowCount()) {
+      next = self._rowCount() - 1;
+    }
+    if (self._rowDisabled(next)) {
+      return false;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    self.selected = next;
+    return true;
+  }
+
+  fn selectFirst(): bool {
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selectFirst()) {
+        self.popupFocus = true;
+        return true;
+      }
+    }
+    return super.selectFirst();
+  }
+
+  fn selectLast(): bool {
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selectLast()) {
+        self.popupFocus = true;
+        return true;
+      }
+    }
+    return super.selectLast();
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child._enabledFrom(-1, 1) < 0) {
+          return self.closePopup();
+        }
+        if (child.adjust(delta)) {
+          self.popupFocus = true;
+          return true;
+        }
+        if (delta < 0) {
+          return self.closePopup();
+        }
+        return false;
+      }
+    }
+    return super.adjust(delta);
+  }
+
+  fn expand(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil) {
+        if (child.selected < 0 && child.selectFirst()) {
+          self.popupFocus = true;
+          return true;
+        }
+        if (!self.popupFocus) {
+          self.popupFocus = true;
+          return true;
+        }
+      }
+      return false;
+    }
+    var header = self._headerForRow(self.selected);
+    if (header < 0) {
+      header = self._firstHeaderRow();
+    }
+    if (header < 0) {
+      return false;
+    }
+    let row = self._rows()[header];
+    let owner = row.menu;
+    if (owner.popup) {
+      return owner.openSubmenu(row.index);
+    }
+    if (owner.isSubmenuExpanded(row.index)) {
+      let first = self._firstChildRowFor(owner, row.index);
+      if (first >= 0 && self.selected != first) {
+        self.selected = first;
+        return true;
+      }
+      return false;
+    }
+    owner.expanded[str(row.index)] = true;
+    let first = self._firstChildRowFor(owner, row.index);
+    if (first >= 0) {
+      self.selected = first;
+    }
+    return true;
+  }
+
+  fn collapse(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0) {
+      return self.closePopup();
+    }
+    let header = self._headerForRow(self.selected);
+    if (header < 0) {
+      return false;
+    }
+    let row = self._rows()[header];
+    let owner = row.menu;
+    if (owner.popup) {
+      if (owner.openIndex != row.index) {
+        return false;
+      }
+      return owner.closePopup();
+    }
+    if (!owner.isSubmenuExpanded(row.index)) {
+      return false;
+    }
+    owner.expanded[str(row.index)] = false;
+    self.selected = header;
+    return true;
+  }
+
+  fn activate(): bool {
+    if (self.pendingMenu != nil) {
+      let menu = self.pendingMenu;
+      let index = self.pendingIndex;
+      self.pendingMenu = nil;
+      self.pendingIndex = -1;
+      self.pendingRow = -1;
+      let changed = menu.toggleSubmenu(index);
+      self.selected = -1;
+      self.hoverIndex = -1;
+      return changed;
+    }
+    if (self.disabled) {
+      return false;
+    }
+    if (self.popup && self.openIndex >= 0 && self.popupFocus) {
+      let child = self.submenuAt(self.openIndex);
+      if (child != nil && child.selected >= 0) {
+        return child.activate();
+      }
+    }
+    if (self.selected < 0) {
+      return false;
+    }
+    let rows = self._rows();
+    if (self.selected >= len(rows)) {
+      return false;
+    }
+    let row = rows[self.selected];
+    if (row.kind != "item" || row.disabled) {
+      return false;
+    }
+    let owner = row.menu;
+    if (owner.disabled) {
+      return false;
+    }
+    owner._toggleChecked(row.index);
+    if (owner.onSelect != nil) {
+      owner.onSelect(row.index);
+    }
+    return true;
+  }
+}

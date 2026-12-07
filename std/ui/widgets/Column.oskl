@@ -1,0 +1,92 @@
+// `std.ui.widgets.Column` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A vertical stack. `gap` is the space between two children.
+class Column extends Component {
+  gap: int;
+  children: array;
+
+  fn init(gap: int, children: array) {
+    self.gap = gap;
+    self.children = children;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = 0;
+    var height = 0;
+    var first = true;
+    for child in self.children {
+      let size = child.measure(maxWidth, measure);
+      width = internal.max(width, size[0]);
+      if (first) {
+        height = size[1];
+        first = false;
+      } else {
+        height = height + self.gap + size[1];
+      }
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var cursor = y;
+    for child in self.children {
+      let size = child.measure(w, measure);
+      child.place(x, cursor, w, size[1], measure);
+      cursor = cursor + size[1] + self.gap;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    for child in self.children {
+      let hit = child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}

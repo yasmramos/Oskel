@@ -1,0 +1,454 @@
+// Shared primitives and tree traversal for `std.ui`.
+//
+// A class module exports only its class, so the helpers a widget and the
+// public entry points share live here. The names are public because a module
+// cannot import a `_`-prefixed name; this module is internal to `std.ui` and
+// the facade never re-exports it.
+
+fn isTextInput(node: any): bool {
+  let kind = type(node);
+  return kind == "TextField" || kind == "Input";
+}
+
+fn max(a: any, b: any): any {
+  if (a > b) {
+    return a;
+  }
+  return b;
+}
+
+// The default advance used when no renderer supplies a font metric.
+fn fixedAdvance(text: string, size: int): int {
+  return int(len(text) * size * 0.6);
+}
+
+// Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
+// hard breaks; a word wider than the line is split between characters so it
+// never overflows.
+fn wrapText(content: string, size: int, maxWidth: int, measure: function): array {
+  let lines = [];
+  for paragraph in content.split("\n") {
+    if (paragraph == "") {
+      lines[len(lines)] = "";
+      continue;
+    }
+    var current = "";
+    for word in paragraph.split(" ") {
+      if (word == "") {
+        continue;
+      }
+      let candidate = current == "" ? word : current + " " + word;
+      if (measure(candidate, size) <= maxWidth) {
+        current = candidate;
+        continue;
+      }
+      if (current != "") {
+        lines[len(lines)] = current;
+        current = "";
+      }
+      if (measure(word, size) <= maxWidth) {
+        current = word;
+        continue;
+      }
+      var piece = "";
+      for ch in word {
+        let next = piece + ch;
+        if (piece != "" && measure(next, size) > maxWidth) {
+          lines[len(lines)] = piece;
+          piece = ch;
+        } else {
+          piece = next;
+        }
+      }
+      current = piece;
+    }
+    if (current != "") {
+      lines[len(lines)] = current;
+    }
+  }
+  if (len(lines) == 0) {
+    lines[len(lines)] = "";
+  }
+  return lines;
+}
+
+fn contains(node: any, x: int, y: int): bool {
+  return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
+}
+
+fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void {
+  out[len(out)] = {
+    kind: kind,
+    x: x,
+    y: y,
+    w: w,
+    h: h,
+    color: color,
+    text: content,
+    size: size,
+  };
+}
+
+// Interactive widgets in tree order. Focus traversal is deliberately a free
+// helper over the class names, so adding a widget does not widen `Widget` with
+// a method every container has to forward.
+fn collectFocusable(node: any, out: array): void {
+  let kind = type(node);
+  if (kind == "Menu") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    let popup = node.popupChild();
+    if (popup != nil) {
+      collectFocusable(popup, out);
+    }
+    return;
+  }
+  if (kind == "MenuBar") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    if (node.openIndex >= 0 && node.openIndex < len(node.menus)) {
+      collectFocusable(node.menus[node.openIndex], out);
+    }
+    return;
+  }
+  if (kind == "Table") {
+    if (!node.disabled && node.selectable) {
+      out[len(out)] = node;
+    }
+    return;
+  }
+  if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
+      kind == "Input" || kind == "Slider" || kind == "List") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    return;
+  }
+  if (kind == "Window") {
+    if (node.menuBar != nil) {
+      collectFocusable(node.menuBar, out);
+    }
+    collectFocusable(node.child, out);
+    if (node.overlay != nil) {
+      collectFocusable(node.overlay, out);
+    }
+    return;
+  }
+  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
+    collectFocusable(node.child, out);
+    return;
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      collectFocusable(child, out);
+    }
+  }
+}
+
+fn focusAt(list: array, index: int): any {
+  var i = 0;
+  while (i < len(list)) {
+    if (i != index && list[i].focus && isTextInput(list[i])) {
+      _ = list[i].clearComposition();
+    }
+    list[i].focus = i == index;
+    i = i + 1;
+  }
+  return list[index];
+}
+
+fn focusedIndex(list: array): int {
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].focus) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Focus the interactive widget under the pointer, if there is one. Returns
+// whether the focused widget changed.
+fn focusHit(root: any, x: int, y: int): bool {
+  let hit = root.hitTest(x, y);
+  if (hit == nil) {
+    return clearFocus(root);
+  }
+  let kind = type(hit);
+  if (kind == "Scroll") {
+    return false;
+  }
+  if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
+      kind != "Input" && kind != "Slider" && kind != "List" &&
+      kind != "Table" && kind != "Menu" && kind != "MenuBar") {
+    return clearFocus(root);
+  }
+  let list = [];
+  collectFocusable(root, list);
+  let index = focusedIndex(list);
+  var next = -1;
+  var i = 0;
+  while (i < len(list)) {
+    if (list[i].x == hit.x && list[i].y == hit.y) {
+      next = i;
+    }
+    i = i + 1;
+  }
+  if (next < 0 || next == index) {
+    return false;
+  }
+  _ = focusAt(list, next);
+  return true;
+}
+
+// The deepest Scroll under `(x, y)`, or nil. Coordinates are translated into
+// the child's content space at every Scroll boundary.
+fn scrollHit(node: any, x: int, y: int): any {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (!contains(node, x, y)) {
+      return nil;
+    }
+    let hit = scrollHit(node.child, x + node.offsetX, y + node.offset);
+    if (hit != nil) {
+      return hit;
+    }
+    return node;
+  }
+  if (kind == "Window") {
+    if (node.menuBar != nil && node.menuBar.hitTest(x, y) != nil) {
+      return nil;
+    }
+    if (node.overlay != nil) {
+      let hit = scrollHit(node.overlay, x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      if (node.overlay.hitTest(x, y) != nil) {
+        return nil;
+      }
+    }
+    return scrollHit(node.child, x, y);
+  }
+  if (kind == "Padding" || kind == "Panel") {
+    return scrollHit(node.child, x, y);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = scrollHit(child, x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+// The `Scroll`, `Slider`, `TextField` or `Input` whose drag is active, or nil.
+// A drag continues after the pointer leaves the widget, so this walks the whole
+// tree instead of asking the hit test.
+fn draggingControl(node: any): any {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    if (node.dragging || node.draggingX) {
+      return node;
+    }
+    return draggingControl(node.child);
+  }
+  if (kind == "Slider" || kind == "TextField" || kind == "Input") {
+    if (node.dragging) {
+      return node;
+    }
+    return nil;
+  }
+  if (kind == "Window") {
+    let hit = draggingControl(node.child);
+    if (hit != nil) {
+      return hit;
+    }
+    if (node.menuBar != nil) {
+      let bar = draggingControl(node.menuBar);
+      if (bar != nil) {
+        return bar;
+      }
+    }
+    if (node.overlay != nil) {
+      return draggingControl(node.overlay);
+    }
+    return nil;
+  }
+  if (kind == "Padding" || kind == "Panel") {
+    return draggingControl(node.child);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = draggingControl(child);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+fn containsNode(node: any, target: any): bool {
+  if (node == target) {
+    return true;
+  }
+  let kind = type(node);
+  if (kind == "Window") {
+    if (node.menuBar != nil && containsNode(node.menuBar, target)) {
+      return true;
+    }
+    if (containsNode(node.child, target)) {
+      return true;
+    }
+    if (node.overlay != nil) {
+      return containsNode(node.overlay, target);
+    }
+    return false;
+  }
+  if (kind == "Padding" || kind == "Scroll") {
+    return containsNode(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      if (containsNode(child, target)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
+// their parent, so PageUp/PageDown move the viewport the focused widget lives
+// in rather than the outer one.
+fn scrollAncestor(node: any, target: any): any {
+  let kind = type(node);
+  if (kind == "Scroll") {
+    let inner = scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (containsNode(node.child, target)) {
+      return node;
+    }
+    return nil;
+  }
+  if (kind == "Window") {
+    if (node.menuBar != nil) {
+      let bar = scrollAncestor(node.menuBar, target);
+      if (bar != nil) {
+        return bar;
+      }
+    }
+    let inner = scrollAncestor(node.child, target);
+    if (inner != nil) {
+      return inner;
+    }
+    if (node.overlay != nil) {
+      return scrollAncestor(node.overlay, target);
+    }
+    return nil;
+  }
+  if (kind == "Padding") {
+    return scrollAncestor(node.child, target);
+  }
+  if (kind == "Column" || kind == "Row") {
+    for child in node.children {
+      let hit = scrollAncestor(child, target);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+  }
+  return nil;
+}
+
+fn focusedNode(root: any): any {
+  let list = [];
+  collectFocusable(root, list);
+  let index = focusedIndex(list);
+  if (index < 0) {
+    return nil;
+  }
+  return list[index];
+}
+
+fn dismissPopups(node: any): bool {
+  let kind = type(node);
+  if (kind == "Menu") {
+    return node.dismissPopups();
+  }
+  if (kind == "MenuBar") {
+    return node.dismissPopups();
+  }
+  if (kind == "Window") {
+    var changed = dismissPopups(node.child);
+    if (node.menuBar != nil && dismissPopups(node.menuBar)) {
+      changed = true;
+    }
+    if (node.overlay != nil && dismissPopups(node.overlay)) {
+      changed = true;
+    }
+    return changed;
+  }
+  if (kind == "Column" || kind == "Row") {
+    var changed = false;
+    for child in node.children {
+      if (dismissPopups(child)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  if (kind == "Padding" || kind == "Panel" || kind == "Scroll") {
+    return dismissPopups(node.child);
+  }
+  return false;
+}
+
+// A text command's `y` is the baseline; the glyphs sit above it.
+fn commandBounds(cmd: map): array {
+  if (cmd.kind == "text") {
+    return [cmd.x, cmd.y - cmd.size, cmd.w, cmd.h];
+  }
+  return [cmd.x, cmd.y, cmd.w, cmd.h];
+}
+
+fn unionDamage(state: array, bounds: array): void {
+  if (bounds[0] < state[0]) {
+    state[0] = bounds[0];
+  }
+  if (bounds[1] < state[1]) {
+    state[1] = bounds[1];
+  }
+  if (bounds[0] + bounds[2] > state[2]) {
+    state[2] = bounds[0] + bounds[2];
+  }
+  if (bounds[1] + bounds[3] > state[3]) {
+    state[3] = bounds[1] + bounds[3];
+  }
+  state[4] = true;
+}
+
+@MustUse
+fn clearFocus(root: any): bool {
+  let list = [];
+  collectFocusable(root, list);
+  var changed = false;
+  for node in list {
+    if (node.focus) {
+      if (isTextInput(node)) {
+        _ = node.clearComposition();
+      }
+      node.focus = false;
+      changed = true;
+    }
+  }
+  return changed;
+}

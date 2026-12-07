@@ -348,6 +348,15 @@ may change between minor versions.
 
 ### Changed
 
+- **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
+  facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),
+  the contracts in `std/ui/widgets/contracts.oskl` and the shared primitives
+  and tree traversal in `std/ui/widgets/internal.oskl`. `import std.ui as ui;`
+  and the widget constructors are unchanged. Extending the base needs
+  `import std.ui.widgets.Component as Component;`, because a class re-exported
+  through the facade is a value, not a parser-visible class; `ui.Component()`
+  still constructs one.
+
 - **The UI stack is fully typed.** `std.ui`, `std.internal.skia_ui`,
   `std.internal.skia_window` and the three UI examples drop the
   `// oskel: loose-types` marker, so every top-level `fn` and lambda spells out

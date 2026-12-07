@@ -6153,8 +6153,11 @@ symbols in an `extern "C"` block instead. `std.io` is split into class modules
 with `std.fs.File` as its class module and `std.fs.dir` as its directory
 namespace. The four import forms above apply to the facades, and the class
 modules add the direct form of §18.6.
-`std.ui` (widgets) and `std.ui.window` (SDL3 window and event loop) are the UI
-layer (`docs/ui.md`).
+`std.ui` (widgets) is split the same way: each widget is a class module under
+`std.ui.widgets` (`std.ui.widgets.Component`, `std.ui.widgets.Button`, ...),
+the contracts live in `std.ui.widgets.contracts` and the shared primitives and
+tree traversal in `std.ui.widgets.internal`; `std.ui` is the facade.
+`std.ui.window` is the SDL3 window and event loop (`docs/ui.md`).
 
 Modules under `std.internal/` are implementation details of a public module
 (SDL3 and Skia, for example); import the public module instead:
