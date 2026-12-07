@@ -80,6 +80,14 @@ const std::string& VM::nameAt(const Bytecode& bytecode, int index) const {
 
 // ------------------------------------------------------------------ registers
 
+namespace {
+
+// A pool bound keeps the recycled cells from holding memory a program no longer
+// uses; the VM's peak frame depth is what it really needs.
+constexpr std::size_t kMaxPooledCells = 512;
+
+}  // namespace
+
 #if defined(_MSC_VER)
 #define OSKEL_COLD __declspec(noinline)
 #elif defined(__GNUC__) || defined(__clang__)
@@ -160,11 +168,22 @@ Value VM::callNative(Function& fn, std::vector<Value> args, int line, int col) {
   }
 }
 
+void VM::recycleLocalsFrom(std::size_t base) {
+  for (std::size_t i = base; i < locals_.size(); ++i) {
+    CellPtr& cell = locals_[i];
+    if (!cell) continue;
+    if (!cell.unique() || cellPool_.size() >= kMaxPooledCells) continue;
+    cell->value = Value();
+    cellPool_.push_back(std::move(cell));
+  }
+}
+
 void VM::unwindFramesTo(std::size_t stopDepth) {
   while (frames_.size() > stopDepth) {
     CallFrame finished = std::move(frames_.back());
     frames_.pop_back();
     registers_.resize(finished.regBase);
+    recycleLocalsFrom(finished.localBase);
     locals_.resize(finished.localBase);
     if (!stack.empty()) stack.pop_back();
     if (depth > 0) --depth;
@@ -524,6 +543,7 @@ Value VM::runFrames(std::size_t stopDepth) {
     // reference to each cell it captured, so shrinking the shared cell stack
     // only drops this frame's own reference.
     registers_.resize(finished.regBase);
+    recycleLocalsFrom(finished.localBase);
     locals_.resize(finished.localBase);
     // Keep every scratch slot alive: outer nested-call loops still read
     // their own cell after this frame is popped (PHASE 6b fix).
@@ -790,7 +810,8 @@ Value VM::runFrames(std::size_t stopDepth) {
       case OpCode::SETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
         const auto mode = static_cast<GlobalWrite>(instruction.c);
-        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        std::unique_lock<std::recursive_mutex> lock(shared_->mutex, std::defer_lock);
+        if (runtimeThreadCount() > 0) lock.lock();
         if (mode == GlobalWrite::Assign &&
             shared_->immutableGlobals.find(name) != shared_->immutableGlobals.end()) {
           fail("cannot assign to immutable variable '" + name + "'", line, col);
@@ -806,7 +827,8 @@ Value VM::runFrames(std::size_t stopDepth) {
 
       case OpCode::GETGLOBAL: {
         const std::string& name = nameAt(chunk, instruction.b);
-        std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+        std::unique_lock<std::recursive_mutex> lock(shared_->mutex, std::defer_lock);
+        if (runtimeThreadCount() > 0) lock.lock();
         auto it = shared_->globals.find(name);
         if (it == shared_->globals.end()) {
           std::string hint = namespaceHint(name);
@@ -821,7 +843,17 @@ Value VM::runFrames(std::size_t stopDepth) {
 
       case OpCode::DECLLOCAL: {
         CellPtr& cell = loc(instruction.b);
-        cell = makeRef<Cell>();
+        if (cell && cell.unique()) {
+          // A loop body redeclaring the same slot: nothing else holds the cell.
+          cell->value = reg(instruction.a);
+          break;
+        }
+        if (cellPool_.empty()) {
+          cell = makeRef<Cell>();
+        } else {
+          cell = std::move(cellPool_.back());
+          cellPool_.pop_back();
+        }
         cell->value = reg(instruction.a);
         break;
       }

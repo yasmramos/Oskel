@@ -21,7 +21,7 @@ a section is a closed item.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 1 | 4 | 2 | 2 | 5 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 3 | 4 | 2 | 4 | 5 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 2 | 4 | 1 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **14** | **61** | **34** | **23** | **86** |
+| | **Total** | **0** | **16** | **61** | **34** | **25** | **86** |
 
 <!-- backlog-dashboard:end -->
 
@@ -91,6 +91,23 @@ a section is a closed item.
    untouched. `classes` 1219 -> 1047 ms, `arrays` 142 -> 122 ms, `strings`
    27 -> 24 ms, and a 20M-iteration `%` loop (which the JIT rejects) 4573 ->
    2429 ms.
+
+10. **[P1] [done]** Every parameter and local of an interpreted call allocated a
+    `Cell` (a `makeRef`, so a `malloc` plus a GC registration).
+
+    A finished frame now moves the cells no closure captured into `cellPool_`
+    (`Ref::unique()` decides: a captured cell has another owner), and
+    `DECLLOCAL` takes one from the pool instead of allocating; a loop body that
+    redeclares the same slot reuses its cell in place. A call with no parameters
+    ~96 -> ~80 ns, a four-parameter call ~332 -> ~260 ns; `classes` 1057 -> 991
+    ms, `arrays` 120 -> 104 ms, `strings` 25 -> 23 ms, `fib` 559 -> 493 ms.
+
+11. **[P1] [done]** Every `GETGLOBAL`/`SETGLOBAL` took the shared-table mutex
+    even in a program with no worker thread. The lock is now taken only while
+    `runtimeThreadCount() > 0`: the counter is bumped before a worker starts and
+    dropped after it stops, so a zero count means the main thread is the only
+    one that can reach the table. A global read+write pair costs ~104 -> ~67 ns
+    per iteration.
 
 ---
 

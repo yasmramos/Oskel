@@ -128,6 +128,12 @@ class Ref {
   T* operator->() const noexcept { return get(); }
   explicit operator bool() const noexcept { return ptr_ != nullptr; }
 
+  // True when this handle is the only strong reference to the object: nothing
+  // else can reach it, so the VM may recycle it instead of freeing it.
+  bool unique() const noexcept {
+    return ptr_ && ptr_->refs.load(std::memory_order_acquire) == 1;
+  }
+
   bool operator==(const Ref& other) const noexcept { return ptr_ == other.ptr_; }
   bool operator!=(const Ref& other) const noexcept { return ptr_ != other.ptr_; }
 

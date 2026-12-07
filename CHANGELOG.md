@@ -505,6 +505,17 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Recycled local cells.** Every parameter and local of an interpreted call
+  allocated a `Cell`. A finished frame now returns the cells no closure captured
+  to a pool that `DECLLOCAL` reuses. A call with no parameters ~96 ns -> ~80 ns,
+  a four-parameter call ~332 ns -> ~260 ns; `classes` 1057 ms -> 991 ms,
+  `arrays` 120 ms -> 104 ms, `strings` 25 ms -> 23 ms, `fib` 559 ms -> 493 ms.
+- **Globals without a lock when no worker exists.** `GETGLOBAL`/`SETGLOBAL`
+  took the shared-table mutex on every access; it is now taken only while
+  `runtimeThreadCount() > 0`, which is the only case in which another thread can
+  reach the table. A global read and write pair costs ~104 ns -> ~67 ns per
+  iteration.
+
 - **The interpreter caches the current frame.** `runFrames` re-read the
   frame's chunk, its instruction count and its register window once per
   instruction, and every register access paid a bounds check that built its
