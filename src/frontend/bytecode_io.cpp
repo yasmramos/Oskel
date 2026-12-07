@@ -235,12 +235,12 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   appendString(out, chunk.sourcePath);
 
   // `asm fn` bodies (PHASE 13). The signature is written as an `ExternSymbol`
-  // (variadic is always false) and the body follows as a target-neutral
-  // instruction list, so the AOT backend can assemble it after a `.oskc` round
-  // trip.
+  // and the body follows as a target-neutral instruction list, so the AOT
+  // backend can assemble it after a `.oskc` round trip. The `variadic` flag
+  // reuses the field `ExternSymbol` already carries.
   appendU32(out, static_cast<std::uint32_t>(chunk.asmFns.size()));
   for (const AsmFunction& fn : chunk.asmFns) {
-    writeExtern(out, ExternSymbol{fn.name, fn.paramTypes, fn.returnType});
+    writeExtern(out, ExternSymbol{fn.name, fn.paramTypes, fn.returnType, fn.variadic});
     appendU32(out, static_cast<std::uint32_t>(fn.body.size()));
     for (const AsmInstruction& instruction : fn.body) {
       appendString(out, instruction.mnemonic);
@@ -648,6 +648,7 @@ Bytecode readChunk(Reader& reader, int depth) {
     fn.name = std::move(symbol.name);
     fn.paramTypes = std::move(symbol.paramTypes);
     fn.returnType = std::move(symbol.returnType);
+    fn.variadic = symbol.variadic;
     const std::uint32_t instructionCount = reader.u32("asm instruction count");
     fn.body.reserve(instructionCount);
     for (std::uint32_t j = 0; j < instructionCount; ++j) {

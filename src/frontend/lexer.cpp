@@ -148,7 +148,13 @@ class Lexer {
 
   std::vector<Token> run() {
     std::vector<Token> tokens;
-    if (src_.size() >= 2 && src_[0] == '#' && src_[1] == '!') skipLine();
+    if (src_.size() >= 2 && src_[0] == '#' && src_[1] == '!') {
+      size_t start = pos_;
+      int startLine = line_;
+      int startCol = col_;
+      skipLine();
+      recordTrivia(Trivia::Kind::Shebang, start, startLine, startCol);
+    }
     while (true) {
       skipTrivia();
       if (atEnd()) break;
@@ -158,9 +164,16 @@ class Lexer {
     eof.type = Tok::Eof;
     eof.line = line_;
     eof.col = col_;
+    eof.offset = pos_;
+    eof.leading = std::move(trivia_);
+    trivia_.clear();
     tokens.push_back(eof);
     return tokens;
   }
+
+  const std::string& source() const { return src_; }
+  void setCollectTrivia(bool collect) { collectTrivia_ = collect; }
+  std::vector<Trivia> takeTrailing() { return std::move(trivia_); }
 
  private:
   std::string src_;
@@ -168,6 +181,19 @@ class Lexer {
   int line_;
   int col_;
   bool internal_ = false;
+  bool collectTrivia_ = false;
+  std::vector<Trivia> trivia_;
+
+  void recordTrivia(Trivia::Kind kind, size_t start, int startLine, int startCol) {
+    if (!collectTrivia_) return;
+    Trivia trivia;
+    trivia.kind = kind;
+    trivia.offset = start;
+    trivia.length = pos_ - start;
+    trivia.line = startLine;
+    trivia.col = startCol;
+    trivia_.push_back(std::move(trivia));
+  }
 
   [[noreturn]] void error(const std::string& message, int line, int col) const {
     throw CompileError{message, line, col};
@@ -225,13 +251,18 @@ class Lexer {
   void skipTrivia() {
     while (!atEnd()) {
       char c = peek();
+      size_t start = pos_;
+      int startLine = line_;
+      int startCol = col_;
       if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-        advance();
+        while (!atEnd() && (peek() == ' ' || peek() == '\t' || peek() == '\r' || peek() == '\n')) {
+          advance();
+        }
+        recordTrivia(Trivia::Kind::Whitespace, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '/') {
         skipLine();
+        recordTrivia(Trivia::Kind::LineComment, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '*') {
-        int startLine = line_;
-        int startCol = col_;
         advance();
         advance();
         int depth = 1;
@@ -249,6 +280,7 @@ class Lexer {
           }
         }
         if (depth > 0) error("unterminated block comment", startLine, startCol);
+        recordTrivia(Trivia::Kind::BlockComment, start, startLine, startCol);
       } else {
         break;
       }
@@ -264,8 +296,16 @@ class Lexer {
   static bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
   Token next() {
-    int startLine = line_;
-    int startCol = col_;
+    size_t start = pos_;
+    Token token = nextToken(line_, col_);
+    token.offset = start;
+    token.length = pos_ - start;
+    token.leading = std::move(trivia_);
+    trivia_.clear();
+    return token;
+  }
+
+  Token nextToken(int startLine, int startCol) {
     char c = peek();
 
     // A `$name` token exists only for the sources the compiler generates. The
@@ -706,4 +746,17 @@ class Lexer {
 
 std::vector<Token> lex(const std::string& source, int startLine, int startCol, bool internal) {
   return Lexer(source, startLine, startCol, internal).run();
+}
+
+LexedSource lexWithTrivia(const std::string& source, int startLine, int startCol, bool internal) {
+  Lexer lexer(source, startLine, startCol, internal);
+  lexer.setCollectTrivia(true);
+  LexedSource out;
+  out.source = lexer.source();
+  out.tokens = lexer.run();
+  if (!out.tokens.empty() && out.tokens.back().is(Tok::Eof)) {
+    out.trailing = std::move(out.tokens.back().leading);
+    out.tokens.back().leading.clear();
+  }
+  return out;
 }

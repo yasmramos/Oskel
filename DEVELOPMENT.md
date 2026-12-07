@@ -972,8 +972,17 @@ Consequences of the desugaring, documented so they are not surprises:
 
 - An instance **is a map at runtime** (`type(p)` is `"map"`), so the map surface
   applies (`in`, `len`, `for ... in`, indexing, nesting, collections).
-- Two instances compare **unequal** even with identical fields, because their
-  method entries are distinct closures and closures compare by identity (§3.2).
+- Two instances of the same class compare **structurally over their declared
+  fields** (§3.2): the method table lives outside the map entries, so the
+  per-instance method closures never take part in `==`. The class **name** is
+  part of the identity, so an instance is never equal to a plain map or to an
+  instance of another class, including a subclass instance against its parent.
+  A class of the same name declared in another module is the same class. This
+  is deliberate: two `Point(1, 2)` values are the same point, while a class
+  instance and a plain map with the same keys stay distinct. The VM, the AOT
+  backend and WebAssembly implement the same rule; `tests/58_classes.oskl`,
+  `tests/84_class_inheritance.oskl`, `tests/43_cyclic_equality.oskl` and
+  `tests/native_build_wasm_classes.oskl` pin it.
 - A class name **is** a module's public name, because a class desugars to a
   top-level constructor `fn`: `geom.Point(3, 4)` reaches it through the qualified
   form and the value is a `function`. (A `struct` name, by contrast, is not a
@@ -3212,7 +3221,7 @@ Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `c
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths and 13.7 floating-point parameters/returns; labels/branches and indexed memory operands landed; struct/callback parameters and a C variadic remain)
+Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
@@ -3388,6 +3397,17 @@ machine code. The VM and WebAssembly never execute a body.
   stack-staged exchange. A floating-point argument that the target passes on
   the stack (the fifth Win64 argument, the ninth System V SSE argument) is
   rejected with a lowering error instead of reading the wrong slot.
+- **13.8 (done) — aggregate and variadic parameters.** A struct parameter is
+  copied into a private frame buffer and the body receives a pointer in the
+  next body GPR; a struct return writes through `r10` (or the hidden `sret`
+  pointer the thunk already supplies for a class-MEMORY result). A callback
+  parameter is an ordinary C function pointer in a GPR, so a body can `call`
+  it with the `call <reg>` mnemonic. A C variadic exposes its promoted tail as
+  8-byte slots through `r11`, with the element count in `r12`; the fixed prefix
+  keeps the normal body contract. The frame is 16-byte aligned before the
+  body runs, including the `call` into a callback. The `.oskc` image carries
+  the variadic flag, and a freestanding image creates callback stubs with the
+  Linux `mmap`/`mprotect` syscalls instead of unresolved libc calls.
 
 - The supported surface is straight-line, GPR plus scalar SSE double: `mov`
   (register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and
@@ -3412,9 +3432,9 @@ machine code. The VM and WebAssembly never execute a body.
   `asm function '<name>' is only available for x86-64 native targets` and exit
   65; an unused one binds `nil` and builds. Both match the rule that a
   target-specific feature must fail cleanly rather than emit a binary that
-  diverges. A struct or callback parameter/return and a C variadic remain
-  rejected: they need the aggregate and variadic marshalling paths, which the
-  asm prologue does not expose.
+  diverges. Struct parameters and returns, callback parameters and a C
+  variadic use the aggregate prologue described in 13.8; only a callback
+  return is rejected, because the body cannot construct one.
 
 Testing: `tests/native_build_asm.oskl` is built and run by
 `tests/asm_case.cmake` (CTest `oskel.build_asm`), which compares a golden
@@ -3436,6 +3456,11 @@ The SSE forms run through `doubleCopy`, `doubleAdd`, `doubleSub`, `doubleMul`,
 `doubleRoundTripIndexedExt`, `doubleToInt`, `intToDouble`, `doubleCompare`,
 `doubleZero`, `doubleNarrow`, `doubleAddExt` and `doubleUnordered`; the `.oskc`
 round trip covers the same bodies.
+`tests/native_build_asm_aggregates.oskl` (CTest
+`oskel.build_asm_aggregates` and `oskel.build_asm_aggregates_oskc`) covers a
+register-class and a class-MEMORY struct parameter, a register and an `sret`
+struct return, a callback parameter called from the body, and a C variadic
+with integer and double tails.
 `tests/asm_privileged.oskl` exercises the privileged emitters and the
 32/16/8-bit forms without calling them. `tests/asm_bad_mnemonic.oskl`,
 `tests/asm_frame.oskl` and `tests/asm_frame32.oskl` pin the rejection paths
@@ -3519,9 +3544,16 @@ the heap and the global table, with no GIL.
 - **15.1 (done) — OS threads, shared heap, `Mutex` and `Channel`.** The VM
   forks itself per worker (`VM::fork`): the child owns its registers, frames,
   locals and debug stack, while the globals, values and thread manager are
-  shared. Reference counts are atomic and deferred destruction is thread-local.
-  The cycle collector stays quiescent while `runtimeThreadCount() > 0`; it
-  reclaims worker-created cycles at the first safe point after the last join.
+  shared. The value graph is safe to move between threads by construction:
+  `RefCounted::refs` is a `std::atomic<std::uint32_t>` (increment `relaxed`,
+  the decrement that reaches zero `acq_rel`), and `destroyRefCounted` drains a
+  `thread_local` intrusive list, so a value can be released on whichever worker
+  last held it without a global lock. The cycle collector stays quiescent while
+  `runtimeThreadCount() > 0`; its registry is guarded by a recursive mutex for
+  `link`/`unlink`, and it reclaims worker-created cycles at the first safe point
+  after the last join. This is ownership transfer and a safe collector, not
+  synchronization of shared writes: two workers mutating one array or map
+  without a `Mutex` is a data race, as in Java.
   `src/runtime/threading.{h,cpp}` owns the thread records, the mutex registry and
   the channel queues. `std/thread.oskl` is a thin Oskel layer over the
   `threadStart`/`threadJoin`/`mutex*`/`channel*` builtins. Data races on a

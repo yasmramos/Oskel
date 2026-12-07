@@ -1711,7 +1711,8 @@ StmtPtr Parser::parseAsmDecl() {
   }
   consume(Tok::Fn, "expected 'fn' after 'asm'");
   const Token& name = consume(Tok::Ident, "expected a function name");
-  auto params = parseParams();
+  bool cVariadic = false;
+  auto params = parseParams(/*allowBareEllipsis=*/true, &cVariadic);
   TypeRef returnType = parseTypeAnnotation(/*allowVoid=*/true);
   consume(Tok::LBrace, "expected '{' to open the 'asm fn' body");
   std::vector<AsmInstruction> body;
@@ -1725,6 +1726,7 @@ StmtPtr Parser::parseAsmDecl() {
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
   decl.isNative = true;
   decl.isAsm = true;
+  decl.cVariadic = cVariadic;
   decl.asmBody = std::move(body);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }

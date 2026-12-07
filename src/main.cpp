@@ -22,8 +22,10 @@
 #include "compiler.h"
 #include "core/util.h"
 #include "frontend/ast.h"
+#include "frontend/check.h"
 #include "frontend/cli_internal.h"
 #include "frontend/diagnostic.h"
+#include "frontend/format.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "jit/jit.h"
@@ -40,6 +42,8 @@ const char* kUsage =
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
+    "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
+    "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
     "                            to `oskelc` (`oskelc --help` lists them)\n"
     "\n"
@@ -78,53 +82,20 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
               bool useJit, TypeRule typeRule) {
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-
-  StmtPtr program;
-  std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), name);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-    warnings = parser.warnings();
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : warnings) {
+  CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+  // Parse warnings come before a compile error, as the CLI has always printed
+  // them: the parser produced them before the compiler rejected the program.
+  for (const Warning& warning : checked.warnings) {
     printCompileWarning(name, source, warning, platformPosix());
   }
-
-  // Imports are resolved during compilation, so `--check` validates them too.
-  Bytecode bytecode;
-  Compiler compiler;
-  // Strict by default; a file that is still being migrated says so once, in a
-  // leading comment (see `Compiler::sourceRequestsLooseTypes`).
-  compiler.setStrictTypes(strictForSource(source, typeRule));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
+  if (!checked.ok) {
+    printCompileError(name, source, checked.error, platformPosix());
     return 65;
-  }
-  for (const Warning &warning : compiler.warnings()) {
-    printCompileWarning(name, source, warning, platformPosix());
   }
 
   if (checkOnly) return 0;
 
-  return runChunk(bytecode, name, source, scriptArgs, useJit);
+  return runChunk(checked.bytecode, name, source, scriptArgs, useJit);
 }
 
 // Runs a compiled chunk on the VM. Shared by the source path and by
@@ -532,6 +503,13 @@ int main(int argc, char **argv) {
 #endif
 
   std::vector<std::string> arguments(argv + 1, argv + argc);
+
+  // `oskel fmt <file.oskl> ...`: the formatter. The executable `oskel-fmt`
+  // hands the same arguments to the same function, so the two cannot drift.
+  if (!arguments.empty() && arguments[0] == "fmt") {
+    return oskel_fmt::runCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 "oskel fmt");
+  }
 
   // `oskel --list-tests <file.oskl> [-o <out>]`: front-end-only discovery for
   // `oskelp test`, sharing `runListTestsCommand` with `oskelc` so both report
