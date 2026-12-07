@@ -1282,6 +1282,8 @@ void emitArith(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 
   // --- float/double path ---
   cg.bind(floatPath);
+  // `emitToDouble` touches only its own tag/payload pair and its xmm target, so
+  // the first conversion leaves the second's rdx/rcx intact.
   emitToDouble(cg, Rdi, Rsi, Xmm0);  // xmm0 = a
   emitToDouble(cg, Rdx, Rcx, Xmm1);  // xmm1 = b
   cg.cmpImm32(R8, static_cast<std::int32_t>(AotArithOp::Add));
@@ -1771,7 +1773,7 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   cg.movImm(Rax, 1);
   cg.bind(abDone);
   cg.xorReg(R11, R11);
-  cg.ucomisd(1, 0);
+  cg.ucomisd(Xmm1, Xmm0);
   cg.jcc(Jcc::P, baDone);
   cg.jcc(Jcc::Ae, baDone);
   cg.movImm(R11, 1);
