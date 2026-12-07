@@ -22,6 +22,8 @@ function makeVscode() {
     handlers: {},
     executedCommands: [],
     config: {},
+    completionProviders: [],
+    formattingProviders: [],
   };
 
   class Position {
@@ -46,9 +48,30 @@ function makeVscode() {
     }
   }
 
+  class TextEdit {
+    constructor(range, newText) {
+      this.range = range;
+      this.newText = newText;
+    }
+  }
+
+  class CompletionItem {
+    constructor(label, kind) {
+      this.label = label;
+      this.kind = kind;
+    }
+  }
+
   const vscode = {
     Range,
     Diagnostic,
+    TextEdit,
+    CompletionItem,
+    Uri: {
+      parse(value) {
+        return { toString: () => value, fsPath: value };
+      },
+    },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
     window: {
       activeTextEditor: undefined,
@@ -60,11 +83,23 @@ function makeVscode() {
         state.messages.push({ kind: 'warning', message });
         return Promise.resolve(undefined);
       },
+      createOutputChannel() {
+        return { append() {}, appendLine() {}, dispose() {} };
+      },
     },
     workspace: {
       workspaceFolders: undefined,
+      textDocuments: [],
       getConfiguration() {
         return { get: (key, fallback) => (key in state.config ? state.config[key] : fallback) };
+      },
+      onDidOpenTextDocument(fn) {
+        state.handlers.open = fn;
+        return { dispose() {} };
+      },
+      onDidChangeTextDocument(fn) {
+        state.handlers.change = fn;
+        return { dispose() {} };
       },
       onDidSaveTextDocument(fn) {
         state.handlers.save = fn;
@@ -93,6 +128,14 @@ function makeVscode() {
           },
           dispose() {},
         };
+      },
+      registerDocumentFormattingEditProvider(selector, provider) {
+        state.formattingProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerCompletionItemProvider(selector, provider, ...triggers) {
+        state.completionProviders.push({ selector, provider, triggers });
+        return { dispose() {} };
       },
     },
     commands: {

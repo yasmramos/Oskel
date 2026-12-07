@@ -706,6 +706,7 @@ install(TARGETS oskel-fmt RUNTIME DESTINATION bin)
 # editor sees the same errors and the same layout as the CLI. It links the front
 # end only: no VM, no JIT and no AOT backend.
 add_executable(oskel-lsp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskel_lsp_main.cpp"
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_json.cpp")
 target_include_directories(oskel-lsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_link_libraries(oskel-lsp PRIVATE oskel_frontend)

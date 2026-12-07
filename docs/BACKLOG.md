@@ -1188,11 +1188,14 @@ a section is a closed item.
     diagnostics come from the same code the CLI uses, not from a second parser.
     Landed: `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/`didSave`/
     `didClose`, `publishDiagnostics` (errors and warnings) and
-    `textDocument/formatting`, tested by `tests/lsp_session.py`; the JSON-RPC
-    framing and JSON value live in `tools/lsp_json.cpp`. Remaining: completion,
-    hover, go-to-definition and rename, which need the parser's symbol table
-    exposed; incremental sync (the server asks for full documents today); and
-    workspace configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
+    `textDocument/formatting` and `textDocument/completion` (top-level symbols,
+    locals and parameters, typed members, keywords, builtins and annotations),
+    tested by `tests/lsp_session.py`; the JSON-RPC framing and JSON value live
+    in `tools/lsp_json.cpp` and the completion index in
+    `tools/lsp_completion.cpp`. Remaining: hover, go-to-definition and rename,
+    which need the parser's symbol table exposed more deeply; incremental sync
+    (the server asks for full documents today); and workspace configuration for
+    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
 
 ---
 

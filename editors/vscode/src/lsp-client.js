@@ -2,9 +2,9 @@
 
 // A minimal LSP client for `oskel-lsp`. The extension already publishes the
 // compiler's stderr diagnostics on save; the server adds a second, live view
-// (diagnostics as you type) and formatting. It is started by an explicit
-// command, not on activation, so a user without the server installed keeps the
-// save-time check and never sees a failed process.
+// (diagnostics as you type), formatting and completion. It is started by an
+// explicit command, not on activation, so a user without the server installed
+// keeps the save-time check and never sees a failed process.
 
 const path = require('path');
 const { spawn } = require('child_process');
@@ -48,7 +48,7 @@ class LspClient {
         processId: process.pid,
         rootUri,
         capabilities: {
-          textDocument: { synchronization: {}, formatting: {} },
+          textDocument: { synchronization: {}, formatting: {}, completion: {} },
         },
       })
         .then((result) => {
@@ -68,6 +68,12 @@ class LspClient {
       vscode.languages.registerDocumentFormattingEditProvider(
         { language: LANGUAGE },
         { provideDocumentFormattingEdits: (document) => this.format(document) }
+      ),
+      vscode.languages.registerCompletionItemProvider(
+        { language: LANGUAGE },
+        { provideCompletionItems: (document, position) => this.complete(document, position) },
+        '.',
+        '@'
       ),
       vscode.workspace.onDidOpenTextDocument((document) => this.didOpen(document)),
       vscode.workspace.onDidChangeTextDocument((event) => this.didChange(event.document)),
@@ -134,6 +140,21 @@ class LspClient {
           edit.newText
         )
     );
+  }
+
+  async complete(document, position) {
+    const response = await this.sendRequest('textDocument/completion', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!response || !Array.isArray(response.items)) return [];
+    const { vscode } = this;
+    return response.items.map((item) => {
+      // LSP numbers the kinds from 1, VS Code from 0.
+      const completion = new vscode.CompletionItem(item.label, (item.kind || 1) - 1);
+      if (item.detail) completion.detail = item.detail;
+      return completion;
+    });
   }
 
   sendNotification(method, params) {
