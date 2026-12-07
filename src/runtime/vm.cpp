@@ -124,15 +124,15 @@ void VM::clearGlobals() {
   shared_->immutableGlobals.clear();
 }
 
-JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto,
-                        const std::vector<Value>& args) {
+JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto, const Value* args,
+                        std::size_t argc) {
   if (!jitEnabled_ || !proto) return nullptr;
   // The compiled body reads the tags its parameter annotations declare, so it
   // is only a valid drop-in when every argument has that tag and the count
   // matches exactly. A widening call (int to float/double) or anything else
   // stays interpreted. `getHot` keeps the first eligible calls interpreted and
   // compiles only once the proto is hot; either way the result is the same.
-  if (!jitAcceptsArguments(*proto, args)) return nullptr;
+  if (!jitAcceptsArguments(*proto, args, argc)) return nullptr;
   return jit_.getHot(proto);
 }
 
@@ -174,8 +174,23 @@ void VM::unwindFramesTo(std::size_t stopDepth) {
   }
 }
 
-void VM::pushOskelFrame(FuncPtr function, std::vector<Value> args, std::size_t resultReg, int line,
-                       int col) {
+void VM::pushOskelFrame(FuncPtr function, const std::vector<Value>& args, std::size_t resultReg,
+                        int line, int col) {
+  pushFrameImpl(
+      std::move(function), args.size(), [&](std::size_t i) -> const Value& { return args[i]; },
+      resultReg, line, col);
+}
+
+void VM::pushOskelFrameFromWindow(FuncPtr function, std::size_t argBase, int argc,
+                                  std::size_t resultReg, int line, int col) {
+  pushFrameImpl(
+      std::move(function), static_cast<std::size_t>(argc),
+      [&](std::size_t i) -> const Value& { return registers_[argBase + i]; }, resultReg, line, col);
+}
+
+template <typename ArgAt>
+void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std::size_t resultReg,
+                       int line, int col) {
   if (!function->proto) {
     // An AST function (or a bare `Function`) has no bytecode to run; the VM
     // never falls back to executing the AST.
@@ -193,11 +208,11 @@ void VM::pushOskelFrame(FuncPtr function, std::vector<Value> args, std::size_t r
     fail(function->name + "(): a variadic function needs at least one parameter", line, col);
   }
   const std::size_t required = paramCount - (proto.variadic ? 1 : 0);
-  const bool arityOk = proto.variadic ? args.size() >= required : args.size() == required;
+  const bool arityOk = proto.variadic ? argCount >= required : argCount == required;
   if (!arityOk) {
     fail(function->name + "() expects " + std::to_string(required) + " argument" +
              (required == 1 ? "" : "s") + (proto.variadic ? " or more" : "") + ", got " +
-             std::to_string(args.size()),
+             std::to_string(argCount),
          line, col);
   }
   if (depth >= maxDepth) {
@@ -214,13 +229,13 @@ void VM::pushOskelFrame(FuncPtr function, std::vector<Value> args, std::size_t r
   registers_.resize(regBase + static_cast<std::size_t>(registerCount));
   if (proto.variadic) {
     const std::size_t fixed = required;  // numParams - 1
-    for (std::size_t i = 0; i < fixed; ++i) registers_[regBase + i] = std::move(args[i]);
+    for (std::size_t i = 0; i < fixed; ++i) registers_[regBase + i] = argAt(i);
     std::vector<Value> rest;
-    rest.reserve(args.size() - fixed);
-    for (std::size_t i = fixed; i < args.size(); ++i) rest.push_back(std::move(args[i]));
+    rest.reserve(argCount - fixed);
+    for (std::size_t i = fixed; i < argCount; ++i) rest.push_back(argAt(i));
     registers_[regBase + fixed] = Value(makeArray(std::move(rest)));
   } else {
-    for (std::size_t i = 0; i < args.size(); ++i) registers_[regBase + i] = std::move(args[i]);
+    for (std::size_t i = 0; i < argCount; ++i) registers_[regBase + i] = argAt(i);
   }
 
   const std::size_t localBase = locals_.size();
@@ -265,7 +280,9 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // The JIT, when enabled, runs an accepted proto natively. The arguments were
   // already validated by `jitFor`, so the compiled code is a drop-in for the
   // interpreted body: same arity, same integer-only inputs.
-  if (JitFunction* jitted = jitFor(function->proto, args)) return jitted->call(args);
+  if (JitFunction* jitted = jitFor(function->proto, args.data(), args.size())) {
+    return jitted->call(args.data(), args.size());
+  }
 
   // `Runtime::maxDepth` bounds interpreted frames, which live on the heap.
   // This call re-enters the VM from C++ (pcall, a comparator or an FFI
@@ -302,7 +319,7 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // writes the returned value into this cell; `call` reads it back below.
   if (scratchCells_.size() <= stopDepth) scratchCells_.resize(stopDepth + 1);
   if (!scratchCells_[stopDepth]) scratchCells_[stopDepth] = makeRef<Cell>();
-  pushOskelFrame(std::move(function), std::move(args), kNoResult, line, col);
+  pushOskelFrame(std::move(function), args, kNoResult, line, col);
   // Tag the freshly pushed frame with its scratch destination.
   frames_.back().resultScratch = stopDepth;
   Value result;
@@ -711,23 +728,29 @@ Value VM::runFrames(std::size_t stopDepth) {
         }
         FuncPtr function = calleeValue.funcPtr();
         const int argc = instruction.b;
-        std::vector<Value> args;
-        args.reserve(static_cast<std::size_t>(argc));
-        for (int i = 1; i <= argc; ++i) args.push_back(getReg(instruction.a + i));
+        // The arguments are the caller's own window, R[a+1 .. a+argc]. Reading
+        // them in place is what keeps a call allocation-free: only a native
+        // takes a vector, because it owns its arguments across a re-entry.
+        const std::size_t argBase =
+            frames_[frameIndex].regBase + static_cast<std::size_t>(instruction.a) + 1;
 
         if (function->isNative()) {
+          std::vector<Value> args;
+          args.reserve(static_cast<std::size_t>(argc));
+          for (int i = 0; i < argc; ++i) args.push_back(registers_[argBase + i]);
           setReg(instruction.a, callNative(*function, std::move(args), line, col));
-        } else if (JitFunction* jitted = jitFor(function->proto, args)) {
+        } else if (JitFunction* jitted =
+                       jitFor(function->proto, registers_.data() + argBase, argc)) {
           // The JIT, when enabled and the proto is accepted, runs the call
           // natively; the arguments are all integers and the arity matches, so
           // the compiled body is a drop-in for the interpreted one.
-          setReg(instruction.a, jitted->call(args));
+          setReg(instruction.a, jitted->call(registers_.data() + argBase, argc));
         } else {
           // A bytecode function gets a new frame; its RETURN publishes the
           // result into the caller's R[a].
           const std::size_t resultReg =
               frames_[frameIndex].regBase + static_cast<std::size_t>(instruction.a);
-          pushOskelFrame(std::move(function), std::move(args), resultReg, line, col);
+          pushOskelFrameFromWindow(std::move(function), argBase, argc, resultReg, line, col);
         }
         break;
       }

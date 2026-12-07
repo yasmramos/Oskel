@@ -300,4 +300,123 @@ let scrollRoot = ui.Window("scroll", 100, 20, scroll);
 ui.layout(scrollRoot, 100, 20);
 assert(ui.scrollAt(scrollRoot, scroll.x + 2, scroll.y + 2) == scroll);
 
+// Grid: two columns share the inner width, rows take the tallest child.
+let g1 = text("A");
+let g2 = text("B");
+let g3 = text("C");
+let grid = layout.GridLayout(2, [g1, g2, g3])
+  .withGap(10)
+  .withPadding(5);
+let gridRoot = ui.Window("grid", 100, 100, grid);
+ui.layout(gridRoot, 100, 100);
+assertEq(g1.x, 5);
+assertEq(g1.y, 5);
+assertEq(g1.w, 40);
+assertEq(g1.h, 14);
+assertEq(g2.x, 55);
+assertEq(g2.y, 5);
+assertEq(g3.x, 5);
+assertEq(g3.y, 29);
+
+let gridSize = grid.measure(100, fixedMeasure);
+assertEq(gridSize[0], 32);
+assertEq(gridSize[1], 48);
+let gridNatural = grid.measure(0, fixedMeasure);
+assertEq(gridNatural[0], 32);
+assertEq(gridNatural[1], 48);
+
+// One column stacks every cell, so each row gets the full inner width.
+_ = grid.withColumns(1);
+ui.layout(gridRoot, 100, 100);
+assertEq(g1.w, 90);
+assertEq(g2.x, 5);
+assertEq(g2.y, 29);
+assertEq(g3.y, 53);
+_ = grid.withColumns(2);
+ui.layout(gridRoot, 100, 100);
+assertEq(g2.x, 55);
+
+let gridDisabledChild = ui.Button("Grid disabled", () => nil);
+let gridDisabled = layout.GridLayout(1, [gridDisabledChild])
+  .withDisabled(true);
+assert(gridDisabledChild.disabled);
+_ = gridDisabled.withDisabled(false);
+assert(!gridDisabledChild.disabled);
+
+let stackDisabledChild = ui.Button("Stack disabled", () => nil);
+let stackDisabled = layout.StackLayout([stackDisabledChild])
+  .withDisabled(true);
+assert(stackDisabledChild.disabled);
+_ = stackDisabled.withDisabled(false);
+assert(!stackDisabledChild.disabled);
+
+// Stack: every child occupies the same box; alignment chooses its size and
+// position inside the padded area.
+let s1 = text("A");
+let s2 = text("B");
+let stack = layout.StackLayout([s1, s2])
+  .withPadding(5)
+  .withAlign(layout.Align.CENTER);
+let stackRoot = ui.Window("stack", 100, 100, stack);
+ui.layout(stackRoot, 100, 100);
+assertEq(s1.x, 47);
+assertEq(s1.y, 43);
+assertEq(s1.w, 6);
+assertEq(s1.h, 14);
+assertEq(s2.x, 47);
+assertEq(s2.y, 43);
+
+let stackSize = stack.measure(100, fixedMeasure);
+assertEq(stackSize[0], 16);
+assertEq(stackSize[1], 24);
+let stackNatural = stack.measure(0, fixedMeasure);
+assertEq(stackNatural[0], 16);
+assertEq(stackNatural[1], 24);
+
+_ = stack.withAlign(layout.Align.END);
+ui.layout(stackRoot, 100, 100);
+assertEq(s1.x, 89);
+assertEq(s1.y, 81);
+_ = stack.withAlign(layout.Align.START);
+ui.layout(stackRoot, 100, 100);
+assertEq(s1.x, 5);
+assertEq(s1.y, 5);
+_ = stack.withAlign(layout.Align.STRETCH);
+ui.layout(stackRoot, 100, 100);
+assertEq(s1.x, 5);
+assertEq(s1.y, 5);
+assertEq(s1.w, 90);
+assertEq(s1.h, 90);
+
+// A stack paints in order and hit-tests in reverse, so the top child wins.
+let bottom = ui.Button("Bottom", () => nil);
+let top = ui.Button("Top", () => nil);
+let layered = layout.StackLayout([bottom, top]);
+let layeredRoot = ui.Window("layered", 100, 40, layered);
+ui.layout(layeredRoot, 100, 40);
+assert(ui.hitTest(layeredRoot, 2, 2) == top);
+assert(layered.setHover(2, 2));
+assert(!bottom.hover);
+assert(top.hover);
+assert(layered.setPressed(2, 2));
+assert(!bottom.pressed);
+assert(top.pressed);
+assert(layered.clearPressed());
+assert(!top.pressed);
+
+// A GridLayout takes focus; a StackLayout scrolls like the other containers.
+let gridButton = ui.Button("Grid", () => nil);
+let focusGrid = layout.GridLayout(1, [gridButton]);
+let focusGridRoot = ui.Window("focus-grid", 100, 40, focusGrid);
+ui.layout(focusGridRoot, 100, 40);
+assert(ui.focusNext(focusGridRoot) == gridButton);
+
+let scrollStackButton = ui.Button("Scroll", () => nil);
+let scrollStack = layout.StackLayout([scrollStackButton]).withPadding(4);
+let stackScroll = ui.Scroll(20, scrollStack);
+let stackScrollRoot = ui.Window("stack-scroll", 100, 20, stackScroll);
+ui.layout(stackScrollRoot, 100, 20);
+assert(ui.scrollAt(stackScrollRoot, stackScroll.x + 2, stackScroll.y + 2) ==
+       stackScroll);
+
 print("ui layout ok");

@@ -1,9 +1,11 @@
 // Standard library: layout containers.
 //
 // A layout is a `Component` that positions its children; it paints nothing
-// itself. `FlexLayout` is the first one: a row or a column with optional
-// wrapping, main-axis distribution and cross-axis alignment. The enums below
-// keep the configuration typed; a string cannot be passed by mistake.
+// itself. `Layout` holds the shared children/padding/walk behavior.
+// `FlexLayout` is a row or a column with optional wrapping, main-axis
+// distribution and cross-axis alignment; `GridLayout` is a fixed-column grid;
+// `StackLayout` overlays its children in one box. The enums below keep the
+// configuration typed; a string cannot be passed by mistake.
 //
 //   import std.ui as ui;
 //   import std.ui.layout as layout;
@@ -274,19 +276,88 @@ fn _alignOffset(mode: Align, lineCross: int, itemCross: int): int {
   return 0;
 }
 
-class FlexLayout extends Component {
-  direction: Direction;
+class Layout extends Component {
   children: array;
+  padding: int = 0;
+
+  fn init(children: array) {
+    self.children = children;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    for child in self.children {
+      _ = child.withDisabled(enabled);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    for child in self.children {
+      let hit = child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
+class FlexLayout extends Layout {
+  direction: Direction;
   gap: int = 0;
   justify: Justify = Justify.START;
   align: Align = Align.STRETCH;
   wrap: bool = false;
   alignContent: AlignContent = AlignContent.START;
-  padding: int = 0;
 
   fn init(direction: Direction, children: array) {
     self.direction = direction;
-    self.children = children;
+    super(children);
   }
 
   fn withDirection(direction: Direction) {
@@ -316,19 +387,6 @@ class FlexLayout extends Component {
 
   fn withAlignContent(alignContent: AlignContent) {
     self.alignContent = alignContent;
-    return self;
-  }
-
-  fn withPadding(padding: int) {
-    self.padding = padding > 0 ? padding : 0;
-    return self;
-  }
-
-  fn withDisabled(enabled: bool) {
-    _ = super.withDisabled(enabled);
-    for child in self.children {
-      _ = child.withDisabled(enabled);
-    }
     return self;
   }
 
@@ -473,51 +531,267 @@ class FlexLayout extends Component {
     }
     return self;
   }
+}
 
-  fn collect(out: array) {
-    for child in self.children {
-      child.collect(out);
+// A fixed-column grid. Cells share the inner width equally; each row is as tall
+// as its tallest measured child. A grid wraps its children left to right and
+// top to bottom, so `columns` is the only structural parameter.
+class GridLayout extends Layout {
+  columns: int;
+  gap: int = 0;
+
+  fn init(columns: int, children: array) {
+    self.columns = columns > 0 ? columns : 1;
+    super(children);
+  }
+
+  fn withColumns(columns: int) {
+    self.columns = columns > 0 ? columns : 1;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn _columnCount(): int {
+    return self.columns > 0 ? self.columns : 1;
+  }
+
+  fn _cellWidth(inner: int): int {
+    let count = self._columnCount();
+    let usable = inner - self.gap * (count - 1);
+    if (usable < 0) {
+      return 0;
     }
+    return usable / count;
+  }
+
+  fn _rowCount(total: int): int {
+    if (total == 0) {
+      return 0;
+    }
+    let count = self._columnCount();
+    return (total + count - 1) / count;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let count = self._columnCount();
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    let cell = innerMax > 0 ? self._cellWidth(innerMax) : 0;
+    let widths = [];
+    let heights = [];
+    var i = 0;
+    for child in self.children {
+      let size = child.measure(cell, measure);
+      let column = i % count;
+      if (column >= len(widths)) {
+        widths[column] = 0;
+      }
+      if (size[0] > widths[column]) {
+        widths[column] = size[0];
+      }
+      heights[len(heights)] = size[1];
+      i = i + 1;
+    }
+    var natural = self.padding * 2 + self.gap * (len(widths) - 1);
+    for width in widths {
+      natural = natural + width;
+    }
+    var height = self.padding * 2;
+    let rows = self._rowCount(len(self.children));
+    for row in 0..rows {
+      if (row > 0) {
+        height = height + self.gap;
+      }
+      var rowHeight = 0;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < len(heights) && heights[index] > rowHeight) {
+          rowHeight = heights[index];
+        }
+      }
+      height = height + rowHeight;
+    }
+    return [natural, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let total = len(self.children);
+    if (total == 0) {
+      return self;
+    }
+    let count = self._columnCount();
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    let cell = self._cellWidth(innerW);
+    let rows = self._rowCount(total);
+    let rowHeights = [];
+    for row in 0..rows {
+      var rowHeight = 0;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < total) {
+          let size = self.children[index].measure(cell, measure);
+          if (size[1] > rowHeight) {
+            rowHeight = size[1];
+          }
+        }
+      }
+      rowHeights[row] = rowHeight;
+    }
+    var cursorY = innerY;
+    for row in 0..rows {
+      var cursorX = innerX;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < total) {
+          self.children[index].place(cursorX, cursorY, cell,
+                                     rowHeights[row], measure);
+        }
+        cursorX = cursorX + cell + self.gap;
+      }
+      cursorY = cursorY + rowHeights[row] + self.gap;
+    }
+    return self;
+  }
+}
+
+// A stack places every child in the same box, so later children paint over
+// earlier ones. `STRETCH` fills the box; the other alignments use the child's
+// measured size. Hit testing walks the children in reverse paint order, so the
+// topmost widget wins.
+class StackLayout extends Layout {
+  align: Align = Align.STRETCH;
+
+  fn init(children: array) {
+    super(children);
+  }
+
+  fn withAlign(align: Align) {
+    self.align = align;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    var maxW = 0;
+    var maxH = 0;
+    for child in self.children {
+      let size = child.measure(innerMax, measure);
+      if (size[0] > maxW) {
+        maxW = size[0];
+      }
+      if (size[1] > maxH) {
+        maxH = size[1];
+      }
+    }
+    let width = maxW + self.padding * 2;
+    return [width, maxH + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      var itemW = innerW;
+      var itemH = innerH;
+      if (self.align != Align.STRETCH) {
+        itemW = size[0] > innerW ? innerW : size[0];
+        itemH = size[1] > innerH ? innerH : size[1];
+      }
+      let itemX = innerX + _alignOffset(self.align, innerW, itemW);
+      let itemY = innerY + _alignOffset(self.align, innerH, itemH);
+      child.place(itemX, itemY, itemW, itemH, measure);
+    }
+    return self;
+  }
+
+  fn _childFor(target: any): any {
+    var i = len(self.children) - 1;
+    while (i >= 0) {
+      if (self.children[i].hitTest(target.x, target.y) == target) {
+        return self.children[i];
+      }
+      i = i - 1;
+    }
+    return nil;
   }
 
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
     }
-    for child in self.children {
-      let hit = child.hitTest(x, y);
+    var i = len(self.children) - 1;
+    while (i >= 0) {
+      let hit = self.children[i].hitTest(x, y);
       if (hit != nil) {
         return hit;
       }
+      i = i - 1;
     }
     return nil;
   }
 
   fn setHover(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
     var changed = false;
     for child in self.children {
-      if (child.setHover(x, y)) {
-        changed = true;
+      if (child == top) {
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setHover(-1, -1)) {
+          changed = true;
+        }
       }
     }
     return changed;
   }
 
   fn setPressed(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
     var changed = false;
     for child in self.children {
-      if (child.setPressed(x, y)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.clearPressed()) {
-        changed = true;
+      if (child == top) {
+        if (child.setPressed(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
       }
     }
     return changed;

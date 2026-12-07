@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.layout.GridLayout` and `StackLayout`.** The layout layer gains a
+  fixed-column grid and an overlay stack over a shared `Layout` base.
+  `GridLayout(columns, children)` shares the inner width across the columns,
+  sizes each row to its tallest child and wraps children left to right with
+  `withColumns`, `withGap` and `withPadding`. `StackLayout(children)` puts every
+  child in the same box, paints later children on top and hit-tests in reverse
+  paint order; `withAlign` selects `START`, `CENTER`, `END` or `STRETCH`, and
+  `withPadding` insets the box. Both walk like a `Column` for focus, pointer
+  state and scrolling, and disabling either disables its children. They are
+  pure Oskel over the portable surface, so the VM, `oskel build` and
+  WebAssembly agree; `tests/native_build_ui_layout.oskl`,
+  `oskel.build_binary_ui_layout` and `oskel.build_wasm_ui_layout` pin them.
+
 - **A `classes-shared` benchmark and per-language sources.** The `classes`
   workload over a class with no `init` is the only shape the AOT backend gives
   a shared method table (PHASE 6.8), so the pair of rows separates what the
@@ -455,6 +468,16 @@ may change between minor versions.
 
 ### Changed
 
+<<<<<<< HEAD
+- **`CALL` no longer allocates an argument vector per call.** The arguments
+  travel as the caller's own register window `R[a+1 .. a+argc]`:
+  `pushOskelFrameFromWindow` copies them into the callee's window and the JIT
+  takes a borrowed `const Value*`, so only a native -- which owns its arguments
+  across a re-entry -- still builds a vector. `fib` (2.7M JIT calls) goes from
+  847 ms to 771 ms and `classes` (600k interpreted calls) from 1261 ms to
+  1249 ms. The arguments are still copied, so a string or array argument stays
+  valid in the caller after the call.
+=======
 - **The tiered JIT compiles a proto that contains a loop on its first call.**
   Compilation was tiered on a proto's *calls*, so a leaf function called once
   that loops for millions of iterations -- `fn arith()` in the benchmark suite
@@ -474,6 +497,7 @@ may change between minor versions.
   when they have work. The `classes` benchmark's AOT image goes from 87.9 ms to
   70.8 ms and a two-entry map literal from 37 ms to 18 ms per 200 000, with the
   same checksum on all three engines.
+>>>>>>> origin/main
 
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),

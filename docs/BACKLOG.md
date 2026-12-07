@@ -21,7 +21,7 @@ a section is a closed item.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 4 | 2 | 0 | 6 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 4 | 2 | 1 | 5 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 2 | 4 | 1 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **13** | **61** | **34** | **21** | **87** |
+| | **Total** | **0** | **13** | **61** | **34** | **22** | **86** |
 
 <!-- backlog-dashboard:end -->
 
@@ -50,8 +50,19 @@ a section is a closed item.
    even when the native never reenters. Let a native declare whether it can
    reenter.
 
-5. **[P2]** `CALL` copies the arguments into a `std::vector` before entering
-   the frame, one allocation per call. Pass a view into the register window.
+5. **[P2] [done]** `CALL` copies the arguments into a `std::vector` before
+   entering the frame, one allocation per call. Pass a view into the register
+   window.
+
+   `CALL` now reads `R[a+1 .. a+argc]` in place: `pushOskelFrameFromWindow`
+   shares one `pushFrameImpl` body with the vector entry point, and the JIT's
+   `jitFor`/`JitFunction::call` take a borrowed `const Value*` window, so only a
+   native -- which owns its arguments across a re-entry -- still builds a
+   vector. The arguments are *copied* into the new window, so the caller's
+   registers keep their values. `fib` (2.7M JIT calls) 847 -> 771 ms, `classes`
+   (600k interpreted calls) 1261 -> 1249 ms; `vm_test`'s
+   `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the
+   variadic packing.
 
 6. **[P2]** `scratchCells_` grows without bound across nested calls and is
    never reclaimed until the next `run()`.

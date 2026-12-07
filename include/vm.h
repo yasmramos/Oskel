@@ -153,7 +153,8 @@ class VM : public Runtime {
   // Returns the compiled function for `proto` when the JIT is enabled and
   // accepts it, or nullptr to interpret. The arguments must all be integers
   // and the arity must match, because the native code reads integer slots only.
-  JitFunction* jitFor(const std::shared_ptr<const Bytecode>& proto, const std::vector<Value>& args);
+  JitFunction* jitFor(const std::shared_ptr<const Bytecode>& proto, const Value* args,
+                      std::size_t argc);
 
   // Binds a trap for every `asm fn` in the proto tree (PHASE 13). The VM has
   // no x86-64 execution path, so a call reports that the function needs a
@@ -186,8 +187,19 @@ class VM : public Runtime {
 
   // Pushes the frame for a bytecode function, copying its arguments into the
   // new window. Throws on arity, depth or a function without a proto.
-  void pushOskelFrame(FuncPtr function, std::vector<Value> args, std::size_t resultReg, int line,
-                     int col);
+  void pushOskelFrame(FuncPtr function, const std::vector<Value>& args, std::size_t resultReg,
+                      int line, int col);
+
+  // The same over the caller's register window `R[argBase .. argBase + argc)`,
+  // which `CALL` passes instead of building a temporary vector per call. The
+  // window is read after the new frame is reserved, so the two never overlap.
+  void pushOskelFrameFromWindow(FuncPtr function, std::size_t argBase, int argc,
+                                std::size_t resultReg, int line, int col);
+
+  // Shared body of the two above: `argAt(i)` yields argument `i`.
+  template <typename ArgAt>
+  void pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std::size_t resultReg,
+                     int line, int col);
 
   Value callNative(Function& fn, std::vector<Value> args, int line, int col);
 
