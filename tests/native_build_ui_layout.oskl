@@ -233,6 +233,11 @@ ui.layout(wrapRoot, 100, 100);
 assertEq(wa.y, 0);
 assertEq(wc.y, 86);
 
+_ = wrap.withAlignContent(layout.AlignContent.END);
+ui.layout(wrapRoot, 100, 100);
+assertEq(wa.y, 67);
+assertEq(wc.y, 86);
+
 _ = wrap.withAlignContent(layout.AlignContent.SPACE_AROUND);
 ui.layout(wrapRoot, 100, 100);
 assertEq(wa.y, 16);
