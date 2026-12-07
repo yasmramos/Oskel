@@ -15908,9 +15908,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     if (varOutBase > 0) cg.addImm32(R12, static_cast<std::int32_t>(varOutBase));
     cg.movToMem(Rbp, kVarStageBase, R12);
 
-    // Pass A: every tail string becomes a NUL-terminated arena copy, parked in
-    // the staging slot for its position. `r12` holds the `AotString*` across the
-    // `alloc` call because it is callee-saved; the walk state lives in the frame.
+    // Pass A: every tail value is parked in the staging slot for its position.
+    // A string first becomes a NUL-terminated arena copy; the other tags are
+    // stored with the default promotions (`int`/`bool` as 64 bits, a
+    // `float`/`double` as its binary64 payload, a `ptr` as its address, `nil` as
+    // zero). The staging array is the normalized frame an `asm fn` body reads
+    // from `r11`, and pass B still reads the string copies from it.
     cg.movFromMem(R11, Rbp, kVarTailCount);
     cg.movToMem(Rbp, kVarRemaining, R11);
     cg.movReg(R12, Rbx);
@@ -15922,14 +15925,49 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     CodeGen::Label strLoop = cg.newLabel();
     CodeGen::Label strDone = cg.newLabel();
     CodeGen::Label strNext = cg.newLabel();
+    CodeGen::Label strString = cg.newLabel();
+    CodeGen::Label strInt = cg.newLabel();
+    CodeGen::Label strFloat = cg.newLabel();
+    CodeGen::Label strPtr = cg.newLabel();
+    CodeGen::Label strNil = cg.newLabel();
+    CodeGen::Label strStore = cg.newLabel();
     cg.bind(strLoop);
     cg.movFromMem(R11, Rbp, kVarRemaining);
     cg.testReg(R11);
     cg.jcc(Jcc::Eq, strDone);
     cg.movFromMem(R10, Rbp, kVarP);
-    cg.movFromMem(R11, R10, 0);
+    cg.movFromMem(R11, R10, 0);  // the value's tag
     cg.cmpImm32(R11, static_cast<std::int32_t>(kTagStr));
-    cg.jcc(Jcc::Ne, strNext);
+    cg.jcc(Jcc::Eq, strString);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, strInt);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagBool));
+    cg.jcc(Jcc::Eq, strInt);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagFloat));
+    cg.jcc(Jcc::Eq, strFloat);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagDouble));
+    cg.jcc(Jcc::Eq, strFloat);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagPtr));
+    cg.jcc(Jcc::Eq, strPtr);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagNil));
+    cg.jcc(Jcc::Eq, strNil);
+    emitFailCall(cg, fail, msgType);
+
+    cg.bind(strInt);
+    cg.movFromMem(R11, R10, 8);  // an int/bool payload is the 64-bit value
+    cg.jmp(strStore);
+    cg.bind(strFloat);
+    cg.movFromMem(R11, R10, 8);  // a Float/Double payload is binary64 already
+    cg.jmp(strStore);
+    cg.bind(strPtr);
+    cg.movFromMem(R11, R10, 8);               // the AotPtr*
+    cg.movFromMem(R11, R11, kPtrDataOffset);  // its address
+    cg.jmp(strStore);
+    cg.bind(strNil);
+    cg.xorReg(R11, R11);
+    cg.jmp(strStore);
+
+    cg.bind(strString);
     cg.movFromMem(R12, R10, 8);  // the AotString*
     cg.movFromMem(Rdi, R12, 0);  // the byte length
     cg.addImm32(Rdi, 1);         // plus the terminating NUL
@@ -15943,6 +15981,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     cg.movFromMem(Rcx, R12, 0);
     cg.repMovsb();
     cg.movImmByteToMem(Rdi, 0, 0);  // the terminating NUL
+    cg.bind(strStore);
     cg.movFromMem(R10, Rbp, kVarStageCur);
     cg.movToMem(R10, 0, R11);
     cg.bind(strNext);
@@ -16476,6 +16515,15 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     cg.movFromMem(Rax, Rbp, kVarSse);
   }
 
+  // An `asm fn` body reads a normalized variadic tail instead of the C ABI
+  // registers: `r11` points at the first promoted slot and `r12` is its count.
+  // The fixed prefix is normalized by the body prologue from the argument
+  // registers this thunk has just loaded.
+  if (thunk.asmBody && thunk.variadic) {
+    cg.movFromMem(R11, Rbp, kVarStageBase);
+    cg.movFromMem(R12, Rbp, kVarTailCount);
+  }
+
   // Park the current arena cursor/end where a stored callback will find it.
   // The callback may be invoked by this C function or by a later one that has
   // no callback argument (`set_cb` now, `call_cb` later), so every extern call
@@ -16594,7 +16642,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 // `VirtualAlloc`/`VirtualProtect` plus an instruction-cache flush.
 void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                         CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgCallback,
-                        int stateSlot, Abi abi, Os os) {
+                        int stateSlot, Abi abi, Os os, bool bareMetal) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label mmapFailed = cg.newLabel();
   CodeGen::Label protectFailed = cg.newLabel();
@@ -16684,12 +16732,24 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.xorReg(Rdi, Rdi);
     cg.movImm(Rsi, 4096);
     cg.movImm(Rdx, 3);
-    cg.movImm(Rcx, mapFlags);
-    cg.movImm(R8, -1);
-    cg.xorReg(R9, R9);
-    cg.callExternal("mmap");
-    cg.cmpImm32(Rax, -1);
-    cg.jcc(Jcc::Eq, mmapFailed);
+    if (bareMetal) {
+      // The freestanding image has no libc: issue the Linux mmap syscall. The
+      // fourth argument travels in r10 for the syscall ABI, not in rcx.
+      cg.movImm(R10, mapFlags);
+      cg.movImm(R8, -1);
+      cg.xorReg(R9, R9);
+      cg.movImm(Rax, 9);
+      cg.syscallInsn();
+      cg.testReg(Rax);
+      cg.jcc(Jcc::S, mmapFailed);
+    } else {
+      cg.movImm(Rcx, mapFlags);
+      cg.movImm(R8, -1);
+      cg.xorReg(R9, R9);
+      cg.callExternal("mmap");
+      cg.cmpImm32(Rax, -1);
+      cg.jcc(Jcc::Eq, mmapFailed);
+    }
   }
   cg.movToMem(Rbx, 16, Rax);
   cg.xorReg(R11, R11);
@@ -16764,9 +16824,16 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.movReg(Rdi, R10);
     cg.movImm(Rsi, 4096);
     cg.movImm(Rdx, 5);
-    cg.callExternal("mprotect");
-    cg.cmpImm32(Rax, -1);
-    cg.jcc(Jcc::Eq, protectFailed);
+    if (bareMetal) {
+      cg.movImm(Rax, 10);
+      cg.syscallInsn();
+      cg.testReg(Rax);
+      cg.jcc(Jcc::S, protectFailed);
+    } else {
+      cg.callExternal("mprotect");
+      cg.cmpImm32(Rax, -1);
+      cg.jcc(Jcc::Eq, protectFailed);
+    }
   }
 
   // The page is intentionally process-lifetime. C may store the function
@@ -21971,8 +22038,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     // emitted whenever a thunk could reach it.
     CodeGen::Label callbackCreate = cg.newLabel();
     if (hasRegisteredCallbacks || externThunks != nullptr) {
+      // A freestanding image has no libc even when it targets Linux, so the
+      // stub page must come from the raw syscall rather than an external call.
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
-                         extras.callbackStateSlot, extras.abi, extras.os);
+                         extras.callbackStateSlot, extras.abi, extras.os, bareMetal || !hosted);
     }
     if (hasCallbacks) {
       for (const AotCallbackSignature& signature : *callbacks) {

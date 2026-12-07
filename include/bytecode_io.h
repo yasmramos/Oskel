@@ -68,7 +68,7 @@
 //   upvalue       inParentLocal u8, index i32
 //   extern        name string, variadic u8, returnType <typespec>,
 //                 paramTypes u32 count then count * <typespec>
-//   asmFunction   signature <extern> (variadic always 0), body u32 count then
+//   asmFunction   signature <extern>, body u32 count then
 //                 count * <asmInstruction>
 //   asmInstruction mnemonic string, operands u32 count then count * <asmOperand>,
 //                 line i32, col i32

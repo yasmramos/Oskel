@@ -1,0 +1,108 @@
+// Fixture for `asm fn` aggregate and variadic parameters (PHASE 13.8).
+// Built and run by `tests/asm_case.cmake`; the VM cannot execute x86-64
+// assembly, so the golden file is the reference.
+//
+// A struct parameter arrives as a pointer to a private copy in the next body
+// GPR; a struct return is written through `r10`; a callback parameter is an
+// ordinary C function pointer in a GPR; and a C variadic exposes its promoted
+// tail as 8-byte slots through `r11` with the element count in `r12`.
+
+struct Pair { x: int32; y: int32; }
+struct Big { a: int64; b: int64; }
+struct Wide { a: int64; b: int64; c: int64; }
+struct D { value: double; }
+
+asm fn pairSum(p: Pair): int64 {
+    mov eax, [rdi];
+    mov ecx, [rdi+4];
+    add eax, ecx;
+}
+
+asm fn makePair(a: int64, b: int64): Pair {
+    mov [r10], edi;
+    mov [r10+4], esi;
+}
+
+asm fn bigSum(p: Big): int64 {
+    mov rax, [rdi];
+    mov rcx, [rdi+8];
+    add rax, rcx;
+}
+
+asm fn makeBig(a: int64, b: int64): Big {
+    mov [r10], rdi;
+    mov [r10+8], rsi;
+}
+
+asm fn wideSum(p: Wide): int64 {
+    mov rax, [rdi];
+    mov rcx, [rdi+8];
+    add rax, rcx;
+    mov rcx, [rdi+16];
+    add rax, rcx;
+}
+
+asm fn makeWide(a: int64, b: int64, c: int64): Wide {
+    mov [r10], rdi;
+    mov [r10+8], rsi;
+    mov [r10+16], rdx;
+}
+
+asm fn doubleStruct(p: D): double {
+    movsd xmm0, [rdi];
+}
+
+asm fn makeDouble(v: double): D {
+    movsd [r10], xmm0;
+}
+
+fn addOne(x: int64): int64 { return x + 1; }
+
+asm fn callCallback(cb: fn(int64): int64, x: int64): int64 {
+    mov rcx, rdi;
+    mov rdi, rsi;
+    call rcx;
+}
+
+asm fn sumVariadic(a: int64, ...): int64 {
+    mov rax, rdi;
+    mov rcx, r12;
+    cmp rcx, 1;
+    jl @done;
+    mov rdx, [r11];
+    add rax, rdx;
+    cmp rcx, 2;
+    jl @done;
+    mov rdx, [r11+8];
+    add rax, rdx;
+    cmp rcx, 3;
+    jl @done;
+    mov rdx, [r11+16];
+    add rax, rdx;
+@done:
+}
+
+asm fn firstTailDouble(a: int64, ...): double {
+    movsd xmm0, [r11];
+}
+
+print(pairSum(Pair { x: 20, y: 22 }));
+let p = makePair(7, 9);
+print(p.x);
+print(p.y);
+print(bigSum(Big { a: 30, b: 12 }));
+let b = makeBig(40, 2);
+print(b.a);
+print(b.b);
+print(wideSum(Wide { a: 10, b: 20, c: 30 }));
+let w = makeWide(1, 2, 3);
+print(w.a);
+print(w.b);
+print(w.c);
+print(doubleStruct(D { value: 2.5 }));
+let d = makeDouble(3.75);
+print(d.value);
+print(callCallback(addOne, 41));
+print(sumVariadic(10, 1, 2, 3));
+print(sumVariadic(10, 1));
+print(firstTailDouble(1, 2.5));

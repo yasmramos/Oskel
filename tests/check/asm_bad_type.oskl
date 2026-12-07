@@ -1,9 +1,6 @@
 // expect-exit: 65
-// A struct parameter needs the aggregate marshalling path, which the asm
-// prologue does not expose; reject it at compile time instead of passing a
-// pointer where the body expects the value.
-struct Pair { first: int64; second: int64; }
-
-asm fn bad(x: Pair): int64 {
-    mov rax, 1;
+// A callback is a C function pointer, not a value an `asm fn` body can build
+// and return, so the declaration is rejected before lowering.
+asm fn bad(): fn(int64): int64 {
+    mov rax, 0;
 }
