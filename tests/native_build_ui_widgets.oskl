@@ -217,6 +217,12 @@ let skipGroup = ui.RadioGroup(["A", "B", "C"], 0,
 let skipRoot = ui.Window("g2", 200, 140, ui.Column(0, [skipGroup]));
 ui.layout(skipRoot, 200, 140);
 assert(ui.focusNext(skipRoot) == skipGroup.radios[0]);
+assert(skipGroup.isItemDisabled(1));
+assert(!skipGroup.isItemDisabled(0));
+assert(!skipGroup.isItemDisabled(-1));
+assert(!skipGroup.isItemDisabled(99));
+assert(!skipGroup.select(1));
+assertEq(skipGroup.selected, 0);
 assert(ui.adjustFocused(skipRoot, 1));
 assertEq(skipGroup.selected, 2);
 assertEq(skipped, 2);
@@ -298,6 +304,49 @@ assert(!ui.click(disabledTabsRoot, disabledTabs.x + 5,
 assertEq(disabledTabs.hoverIndex, -1);
 assert(ui.focusNext(disabledTabsRoot) == nil);
 
+var skipTab = -1;
+let skipTabs = ui.Tabs(["A", "B", "C"], 0,
+  (index: int) => { skipTab = index; }).withDisabledItem(1, true);
+let skipTabsRoot = ui.Window("st", 200, 60, ui.Column(0, [skipTabs]));
+ui.layout(skipTabsRoot, 200, 60);
+assert(skipTabs.isItemDisabled(1));
+assert(!skipTabs.isItemDisabled(0));
+assert(!skipTabs.isItemDisabled(-1));
+assert(!skipTabs.isItemDisabled(99));
+assert(!ui.click(skipTabsRoot, skipTabs.x + skipTabs.widths[0] +
+      skipTabs.gap + 5, skipTabs.y + 5));
+assertEq(skipTabs.selected, 0);
+assertEq(skipTab, -1);
+assert(ui.focusNext(skipTabsRoot) == skipTabs);
+assert(ui.adjustFocused(skipTabsRoot, 1));
+assertEq(skipTabs.selected, 2);
+assertEq(skipTab, 2);
+assert(ui.adjustFocused(skipTabsRoot, -1));
+assertEq(skipTabs.selected, 0);
+assert(!skipTabs.select(1));
+assertEq(skipTabs.selected, 0);
+assert(skipTabs.selectLast());
+assertEq(skipTabs.selected, 2);
+assert(skipTabs.selectFirst());
+assertEq(skipTabs.selected, 0);
+
+let allTabs = ui.Tabs(["A", "B", "C"], 0,
+  (index: int) => nil).withDisabledItems([0, 1, 2]);
+let allTabsRoot = ui.Window("at", 200, 60, ui.Column(0, [allTabs]));
+ui.layout(allTabsRoot, 200, 60);
+assert(!allTabs.selectFirst());
+assert(!allTabs.selectLast());
+assert(!allTabs.adjust(1));
+assert(skipTabs.isItemDisabled(1));
+assert(!skipTabs.isItemDisabled(2));
+
+let selectedOff = ui.Tabs(["A", "B"], 0, (index: int) => nil)
+  .withDisabledItem(0, true);
+let selectedOffRoot = ui.Window("so", 200, 40,
+  ui.Column(0, [selectedOff]));
+ui.layout(selectedOffRoot, 200, 40);
+assertEq(findColor(ui.commands(selectedOffRoot), 0xFF2563EB), nil);
+
 // Expander ------------------------------------------------------------------
 
 let exp = ui.Expander("More", false, ui.Text("Body", 12));
@@ -342,16 +391,22 @@ ui.layout(closedRoot, 200, 200);
 assert(ui.focusNext(closedRoot) == closedExp);
 assert(ui.focusNext(closedRoot) == closedExp);
 
-let disabledExp = ui.Expander("E", true, ui.Button("Inner", () => nil))
-  .withDisabled(true);
+let disabledInner = ui.Button("Inner", () => nil);
+let disabledExp = ui.Expander("E", true, disabledInner).withDisabled(true);
 let disabledExpRoot = ui.Window("de", 200, 200,
   ui.Column(0, [disabledExp]));
 ui.layout(disabledExpRoot, 200, 200);
+assert(disabledInner.disabled);
 assert(disabledExp.hitTest(disabledExp.x + 5, disabledExp.y + 5) == nil);
 assert(!ui.click(disabledExpRoot, disabledExp.x + 5,
       disabledExp.y + 5));
 assert(disabledExp.expanded);
 assert(ui.focusNext(disabledExpRoot) == nil);
+
+_ = disabledExp.withDisabled(false);
+assert(!disabledInner.disabled);
+assert(ui.focusNext(disabledExpRoot) == disabledExp);
+assert(ui.focusNext(disabledExpRoot) == disabledInner);
 
 // Rating --------------------------------------------------------------------
 
@@ -422,6 +477,10 @@ assert(disabledRating.hitTest(disabledRating.x + 5,
 assert(!ui.click(disabledRatingRoot, disabledRating.x + 5,
       disabledRating.y + 5));
 assert(ui.focusNext(disabledRatingRoot) == nil);
+disabledRating.hoverIndex = 2;
+assertEq(countText(ui.commands(disabledRatingRoot), "★"), 0);
+assertEq(countText(ui.commands(disabledRatingRoot), "☆"), 5);
+disabledRating.hoverIndex = -1;
 
 // Card and FormField --------------------------------------------------------
 
