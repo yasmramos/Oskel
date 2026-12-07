@@ -1082,6 +1082,18 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- The interpreter's dispatch loop caches the current frame: its chunk, its
+  instruction count and the register/local windows are re-derived only when
+  `frames_.size()` **or** a shared-stack `data()` pointer changes -- a nested
+  `call()` can grow and shrink the stack and leave the same frame count behind
+  a new allocation. The `reg`/`loc` windows are for opcodes that cannot call
+  back into the VM; a native, a builtin or a closure may push a frame and
+  reallocate the stacks, so those cases keep the checked `getReg`/`localAt`,
+  whose failure path is out of line (`regFail`/`localFail`) so the accessor
+  inlines. A debug `assert` re-checks the window against the frame. The
+  `int`/`int` arithmetic and comparison fast paths must stay `ops::binary`'s
+  own arithmetic: wrapping through `uint64_t`, with the `INT64_MIN / -1`
+  guards and the zero-divisor failure left to the helper.
 - `CALL` reads its arguments out of the caller's register window
   (`pushOskelFrameFromWindow`), so a call allocates nothing; only a native
   still gets an owned `std::vector`, because it keeps its arguments across a

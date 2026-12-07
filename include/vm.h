@@ -170,9 +170,27 @@ class VM : public Runtime {
   // (`$module$...`) are skipped, and a table that contains itself terminates.
   std::string namespaceHint(const std::string& name) const;
 
-  Value& getReg(int index);
-  void setReg(int index, Value value);
-  CellPtr& localAt(int index);
+  Value& getReg(int index) {
+    if (frames_.empty()) regFail(index);
+    const std::size_t absolute = frames_.back().regBase + static_cast<std::size_t>(index);
+    if (index < 0 || absolute >= registers_.size()) regFail(index);
+    return registers_[absolute];
+  }
+  void setReg(int index, Value value) { getReg(index) = std::move(value); }
+  CellPtr& localAt(int index) {
+    if (frames_.empty()) localFail(index);
+    const std::size_t absolute = frames_.back().localBase + static_cast<std::size_t>(index);
+    if (index < 0 || absolute >= locals_.size()) localFail(index);
+    return locals_[absolute];
+  }
+
+  // The out-of-range and out-of-frame failures live outside the accessors so
+  // they inline to a load and a compare: building the message (a virtual
+  // `fail` plus `std::to_string`) is what made every register access a call.
+  // They never return -- `fail` throws -- and only a malformed chunk or a
+  // compiler bug reaches them.
+  [[noreturn]] void regFail(int index);
+  [[noreturn]] void localFail(int index);
 
   // Runs until HALT or until a RETURN drops below `stopDepth`; the latter
   // returns the value produced by the frame that crossed the boundary.
