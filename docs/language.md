@@ -6037,7 +6037,9 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   widgets and an `Image` widget, all
   plain Oskel over the portable primitive surface. `std.ui.layout` adds
   `FlexLayout` (rows and columns with typed `Direction`/`Justify`/`Align`/
-  `AlignContent`, wrapping and per-child grow/shrink/basis). Skia renders it through
+  `AlignContent`, wrapping and per-child grow/shrink/basis), `GridLayout`
+  (fixed columns with shared cell widths) and `StackLayout` (overlays with
+  reverse-order hit testing), all over a shared `Layout` base. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on

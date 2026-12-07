@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **`std.ui.layout.GridLayout` and `StackLayout`.** The layout layer gains a
+  fixed-column grid and an overlay stack over a shared `Layout` base.
+  `GridLayout(columns, children)` shares the inner width across the columns,
+  sizes each row to its tallest child and wraps children left to right with
+  `withColumns`, `withGap` and `withPadding`. `StackLayout(children)` puts every
+  child in the same box, paints later children on top and hit-tests in reverse
+  paint order; `withAlign` selects `START`, `CENTER`, `END` or `STRETCH`, and
+  `withPadding` insets the box. Both walk like a `Column` for focus, pointer
+  state and scrolling, and disabling either disables its children. They are
+  pure Oskel over the portable surface, so the VM, `oskel build` and
+  WebAssembly agree; `tests/native_build_ui_layout.oskl`,
+  `oskel.build_binary_ui_layout` and `oskel.build_wasm_ui_layout` pin them.
+
 - **A `classes-shared` benchmark and per-language sources.** The `classes`
   workload over a class with no `init` is the only shape the AOT backend gives
   a shared method table (PHASE 6.8), so the pair of rows separates what the
