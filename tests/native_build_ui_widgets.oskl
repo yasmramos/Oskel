@@ -337,6 +337,8 @@ ui.layout(allTabsRoot, 200, 60);
 assert(!allTabs.selectFirst());
 assert(!allTabs.selectLast());
 assert(!allTabs.adjust(1));
+assert(skipTabs.isItemDisabled(1));
+assert(!skipTabs.isItemDisabled(2));
 
 let selectedOff = ui.Tabs(["A", "B"], 0, (index: int) => nil)
   .withDisabledItem(0, true);
