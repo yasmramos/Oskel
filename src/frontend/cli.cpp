@@ -538,16 +538,84 @@ const char *linkerName(Linker linker) {
   return "unknown";
 }
 
+#ifdef _WIN32
+constexpr char kPathListSeparator = ';';
+#else
+constexpr char kPathListSeparator = ':';
+#endif
+
+std::vector<std::string> pathDirectories() {
+  std::vector<std::string> directories;
+  const char* path = std::getenv("PATH");
+  if (path == nullptr) return directories;
+  std::string current;
+  for (const char* p = path;; ++p) {
+    if (*p != kPathListSeparator && *p != '\0') {
+      current.push_back(*p);
+      continue;
+    }
+    if (!current.empty()) {
+#ifdef _WIN32
+      if (current.size() >= 2 && current.front() == '"' && current.back() == '"') {
+        current = current.substr(1, current.size() - 2);
+      }
+#endif
+      directories.push_back(current);
+    }
+    current.clear();
+    if (*p == '\0') break;
+  }
+  return directories;
+}
+
+bool isExecutableFile(const std::string& path) {
+#ifdef _WIN32
+  const DWORD attributes = GetFileAttributesA(path.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+  return ::access(path.c_str(), X_OK) == 0;
+#endif
+}
+
+// Full path of `name` on `$PATH`, or empty when it is not there. A compiler
+// named without a directory is resolved here instead of leaving it to the
+// shell: the host may have several toolchains installed, and the first one in
+// the preference list is the one the link should use.
+std::string findExecutableInPath(const std::string& name) {
+  for (const std::string& directory : pathDirectories()) {
+#ifdef _WIN32
+    for (const char* extension : {"", ".exe", ".cmd", ".bat"}) {
+      const std::string candidate = joinPath(directory, name + extension);
+      if (isExecutableFile(candidate)) return candidate;
+    }
+#else
+    const std::string candidate = joinPath(directory, name);
+    if (isExecutableFile(candidate)) return candidate;
+#endif
+  }
+  return {};
+}
+
 // The C compiler the hosted link drives (PHASE 7f.4). It is a *build-time*
 // dependency, never a runtime one: the compiler turns the relocatable object
 // into an executable by linking it against the host C library, which is what
 // lets an `extern "C"` symbol resolve. `$CC` overrides it (so a musl or cross
-// toolchain can be selected), falling back to `cl` on Windows (the MSVC
-// toolchain the CI and a default Visual Studio install provide) and `cc`
-// elsewhere.
+// toolchain can be selected). Without it, probe the host instead of hardcoding
+// one: Windows prefers the MSVC-compatible drivers (`clang-cl`, then `cl`) and
+// then falls back to the GNU drivers; elsewhere `cc` is the host's chosen
+// default, with `clang` and `gcc` as fallbacks.
 std::string hostedLinkerCommand() {
   if (const char *cc = std::getenv("CC")) {
     if (*cc != '\0') return cc;
+  }
+#ifdef _WIN32
+  static const char* const candidates[] = {"clang-cl", "cl", "clang", "gcc", "cc"};
+#else
+  static const char* const candidates[] = {"cc", "clang", "gcc"};
+#endif
+  for (const char* candidate : candidates) {
+    const std::string found = findExecutableInPath(candidate);
+    if (!found.empty()) return found;
   }
 #ifdef _WIN32
   return "cl";

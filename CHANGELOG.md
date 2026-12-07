@@ -42,6 +42,13 @@ may change between minor versions.
   leaf body has no error path; a variable divisor keeps running on the VM. The
   same bytecode runs either way, so no program result changes.
 
+- **Hosted link probes the host compiler.** Without `$CC`, a hosted build no
+  longer assumes `cl` on Windows (or `cc` elsewhere). It resolves the first
+  available driver from `$PATH`: `clang-cl`, `cl`, `clang`, `gcc`, `cc` on
+  Windows and `cc`, `clang`, `gcc` on POSIX. `$CC` still wins, and
+  `$OSKEL_CC_KIND` still selects the command-line dialect when the driver name
+  does not say it.
+
 - **JIT hot-call tiering.** The development VM no longer compiles a proto on
   its first eligible call. `Jit::getHot` keeps the first three matching calls on
   the interpreter, compiles at the fourth and runs every later call natively; a

@@ -1869,9 +1869,10 @@ binary prints byte for byte what the VM prints).
       program entry as the C `main` the C runtime calls — the lowering's `main`
       already has the `int main(void)` shape, so no thunk is needed. `oskel
       build --mode hosted` writes the object beside the output and links it with
-      the host C compiler (`$CC`, default `cc`, `-no-pie -lm` on Linux;
-      `-arch x86_64 -lm` on macOS; `cl /Fe:...` on Windows), removing the
-      temporary object either way. The freestanding path is untouched and its
+      the host C compiler (`$CC`, otherwise the first available host compiler:
+      `cc`, `clang`, `gcc` on POSIX and `clang-cl`, `cl`, `clang`, `gcc`, `cc`
+      on Windows; `-no-pie -lm` on Linux, `-arch x86_64 -lm` on macOS,
+      `cl /Fe:...` on Windows), removing the temporary object either way. The freestanding path is untouched and its
       binary is byte for byte identical; a hosted binary agrees with the
       development VM byte for byte. Covered by `tests/object_test.cpp` (all
       three containers) and `tests/build_mode.cmake` (the hosted build runs and
@@ -1991,8 +1992,10 @@ binary prints byte for byte what the VM prints).
       18-byte symbol table with a string table). `oskel build --mode hosted`
       picks the link line per target: `cc -no-pie -lm` on Linux,
       `cc -arch x86_64 -lm` on macOS (so an arm64 host can cross-link the
-      x86-64 object) and `cl /MT /Fe:... /link /SUBSYSTEM:CONSOLE` on Windows,
-      with `$CC` overriding the compiler on all three. The Windows object is
+      x86-64 object) and `cl /MT /Fe:... /link /SUBSYSTEM:CONSOLE` on Windows.
+      `$CC` overrides the compiler on all three; without it the link probes
+      `cc`/`clang`/`gcc` on POSIX and `clang-cl`/`cl`/`clang`/`gcc`/`cc` on
+      Windows instead of assuming one. The Windows object is
       not produced by `cl`, so it carries no `.drectve` asking for the CRT; the
       link names `libcmt.lib`, `libucrt.lib`, `libvcruntime.lib` and
       `kernel32.lib` explicitly, or every runtime symbol stays unresolved.
