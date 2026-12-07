@@ -1017,6 +1017,11 @@ if(BUILD_TESTING)
   add_test(NAME oskelp.oskl_suite
     COMMAND "$<TARGET_FILE:oskelp>" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp")
+  # `oskelp test` writes its per-test runner under `<package>/target/tests` and
+  # removes it again, so two runs of the suite in one tree delete each other's
+  # files: the loser reports `oskel: cannot read file` and then a failing
+  # `remove`. The two suites share the directory, so they must not overlap.
+  set_tests_properties(oskelp.oskl_suite PROPERTIES RESOURCE_LOCK oskelp_target)
 
   # The same suite through a hosted AOT image, so the implementation stays
   # buildable by the compiler it drives. Skipped where the x86-64 image cannot
@@ -1030,6 +1035,7 @@ if(BUILD_TESTING)
       "-DAOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-native"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_oskl.cmake")
+  set_tests_properties(oskelp.oskl_native PROPERTIES RESOURCE_LOCK oskelp_target)
 
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
@@ -1142,6 +1148,18 @@ if(BUILD_TESTING)
       "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
       "-DFRONTEND_ARCHIVE=$<TARGET_FILE:oskel_frontend>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_oskelc_no_vm.cmake")
+
+  # --- `oskel` links no AOT backend ---
+  # The mirror of `oskelc_has_no_vm`: the development engine runs the VM, and
+  # `oskel build` starts `oskelc` instead of lowering bytecode itself. `CodeGen`
+  # stays out of the list on purpose -- the JIT and the FFI trampoline share the
+  # assembler -- but the lowering, the object writers and the linkers must not
+  # be linked in. `nm` is a POSIX tool, so the test is skipped where it is
+  # absent.
+  add_test(NAME oskel_has_no_aot_backend
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_oskel_no_aot.cmake")
 
   # --- Every builtin exists in both engines ---
   # A builtin registered by `registerBuiltins` but not seeded into the AOT chunk
@@ -3246,6 +3264,14 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sdl_freestanding.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_usage_error.cmake")
+    # `oskel build` starts `oskelc`: a successful build produces a runnable
+    # binary, a compile error keeps the compiler's exit code, and a missing
+    # compiler is named instead of failing silently.
+    add_test(NAME oskel.build_forwards
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskel_build_forwards.cmake")
     # A `native fn` the AOT backend has no stub for fails the same way, with a
     # message that says `native fn` rather than `extern "C"` (PHASE 7f.1).
     add_test(NAME oskel.build_native_error

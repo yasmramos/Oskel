@@ -2292,7 +2292,22 @@ corpus are clean.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler
-  carries no interpreter. The directory a file lives in decides which library it
+  carries no interpreter.
+- **The engine does not build, and the compiler does not run.** `oskel build`
+  starts `oskelc` in a child process (`runCompiler` in `src/frontend/cli.cpp`:
+  `posix_spawn` on POSIX, `CreateProcessA` on Windows) and returns its exit
+  status unchanged, so a usage error is still 64, a lowering error 65 and a
+  write failure 74. The artifact path -- `runBuildCommand`, `buildBinary`, the
+  lowering driver, the object writers, the host link and the linkers -- lives in
+  `src/frontend/cli_emit.cpp`, which only `oskelc` links; a single reference
+  from `cli.cpp` pulls that object into `oskel` and the whole AOT backend with
+  it. `CodeGen` is the exception and stays: the JIT and the FFI trampoline emit
+  machine code at run time and share the assembler, so only the lowering and the
+  containers are forbidden. `oskel_has_no_aot_backend` checks the symbol table
+  and `oskel.build_forwards` checks the forwarding (the binary, the propagated
+  code, the missing-compiler message). `$OSKELC` names the compiler, otherwise
+  it is the `oskelc` beside the executable and then `PATH`; a missing one is
+  exit 69, never an in-process fallback. The directory a file lives in decides which library it
   belongs to: `src/core/`
   (Value, cycle collector, platform layer), `src/frontend/` (lexer, parser,
   bytecode compiler, AOT backend) and `src/runtime/` (VM, JIT, builtins,

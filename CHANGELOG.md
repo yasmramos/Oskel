@@ -462,6 +462,21 @@ may change between minor versions.
   loader's own message and exit 66. `tools/oskelp/tests/manifest.oskl` covers
   the loader and `oskelp.oskl_parity` replays one fixture per message.
 
+### Changed
+
+- **`oskel` no longer carries the AOT backend.** The engine runs the VM; the
+  compiler produces the artifact. `oskel build <file> ...` now starts `oskelc`
+  with the same arguments and returns its exit status unchanged (64, 65 and 74
+  reach the caller as before), so the flags and the diagnostics are the
+  compiler's alone. The artifact path -- `runBuildCommand`, the lowering
+  driver, the object writers, the host link and the linkers -- moved to
+  `src/frontend/cli_emit.cpp`, which only `oskelc` links: the engine binary
+  drops about 2.2 MB and every AOT symbol. `$OSKELC` names the compiler when it
+  is not the `oskelc` installed beside the engine; a missing one is reported
+  with exit 69 instead of silently building in-process.
+  `oskel_has_no_aot_backend` pins the split by symbol and
+  `oskel.build_forwards` pins the forwarding.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
