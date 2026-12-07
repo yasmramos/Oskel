@@ -633,6 +633,30 @@ void testContainerStructure() {
 
 }  // namespace
 
+void testWinsockImport() {
+  // `std.internal.net` on Windows binds the Winsock entry points by their
+  // plain names. The own linker must group them under `ws2_32.dll`; a fallback
+  // to kernel32/ucrtbase produces an image the loader cannot bind.
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3};  // call rel32; ret
+  std::vector<ExternalRef> externals;
+  externals.push_back(ExternalRef{1, "WSAStartup", true});
+  std::vector<ExportedSymbol> exports;
+  exports.push_back(ExportedSymbol{"main", 0});
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::winX64(), text, {}, externals, exports);
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"net.obj", object}}, options);
+  const std::size_t idata = findSection(pe, ".idata");
+  check(idata != 0, "the Winsock image has .idata");
+  if (idata == 0) return;
+  const std::uint32_t size = read32(pe, idata + 8);
+  const std::uint32_t offset = read32(pe, idata + 20);
+  check(contains(pe, offset, size, "WSAStartup"), "imports WSAStartup");
+  check(contains(pe, offset, size, "ws2_32.dll"), "imports ws2_32.dll");
+}
+
 void testAotUnwind() {
   const std::vector<std::uint8_t> text(32, 0x90);
   const std::vector<FunctionUnwind> functions = {
@@ -807,5 +831,6 @@ int main() {
   testCoffDataSection();
   testArchive();
   testContainerStructure();
+  testWinsockImport();
   return failures == 0 ? 0 : 1;
 }
