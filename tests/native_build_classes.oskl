@@ -94,3 +94,12 @@ class Nested {
 let nb = Nested();
 nb.bumpTwice();
 print(nb.n);
+
+// Structural equality over the declared fields, with the class name as the
+// identity and the method table ignored (methods live outside the entries).
+print(Point(1, 2) == Point(1, 2));
+print(Point(1, 2) == Point(1, 3));
+print(Point(1, 2) == {"x": 1, "y": 2});
+print({"x": 1, "y": 2} == Point(1, 2));
+let eqA = Point(1, 2);
+print(eqA == eqA, eqA.norm == eqA.norm);
