@@ -22,6 +22,7 @@
 #include "compiler.h"
 #include "core/util.h"
 #include "frontend/ast.h"
+#include "frontend/check.h"
 #include "frontend/cli_internal.h"
 #include "frontend/diagnostic.h"
 #include "frontend/lexer.h"
@@ -78,53 +79,18 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
               bool useJit, TypeRule typeRule) {
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
+  CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+  if (!checked.ok) {
+    printCompileError(name, source, checked.error, platformPosix());
     return 65;
   }
-
-  StmtPtr program;
-  std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), name);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-    warnings = parser.warnings();
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : warnings) {
-    printCompileWarning(name, source, warning, platformPosix());
-  }
-
-  // Imports are resolved during compilation, so `--check` validates them too.
-  Bytecode bytecode;
-  Compiler compiler;
-  // Strict by default; a file that is still being migrated says so once, in a
-  // leading comment (see `Compiler::sourceRequestsLooseTypes`).
-  compiler.setStrictTypes(strictForSource(source, typeRule));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : compiler.warnings()) {
+  for (const Warning& warning : checked.warnings) {
     printCompileWarning(name, source, warning, platformPosix());
   }
 
   if (checkOnly) return 0;
 
-  return runChunk(bytecode, name, source, scriptArgs, useJit);
+  return runChunk(checked.bytecode, name, source, scriptArgs, useJit);
 }
 
 // Runs a compiled chunk on the VM. Shared by the source path and by

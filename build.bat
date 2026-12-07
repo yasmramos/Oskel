@@ -114,4 +114,16 @@ if errorlevel 1 (
 )
 
 echo Built build\oskel-fmt.exe
+
+rem The language server. It shares the front end with the compiler and the
+rem formatter, so an editor sees the same diagnostics and the same layout.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskel-lsp.exe tools\oskel_lsp_main.cpp tools\lsp_json.cpp !FRONTEND_SOURCES!
+
+if errorlevel 1 (
+    echo.
+    echo Build failed.
+    exit /b 1
+)
+
+echo Built build\oskel-lsp.exe
 endlocal

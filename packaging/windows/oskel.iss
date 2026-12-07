@@ -9,6 +9,7 @@
 ;   stage\bin\oskelld.exe   the project's own linker
 ;   stage\bin\oskelp.exe    the project and package manager
 ;   stage\bin\oskel-fmt.exe the formatter
+;   stage\bin\oskel-lsp.exe the language server
 ;   stage\bin\oskel.ico     the language icon (also embedded in every .exe)
 ;   stage\share\oskel\std\*.oskl
 ;   stage\share\oskelp\src\oskelp\*.oskl   (the Oskel oskelp implementation)

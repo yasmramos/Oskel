@@ -1165,12 +1165,13 @@ a section is a closed item.
 22. **[P2]** `oskel-lsp` is the editor server. It shares the formatter's token
     stream and the front-end compiler, so `textDocument/formatting` and the
     diagnostics come from the same code the CLI uses, not from a second parser.
-    The scope is `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/
-    `didSave`/`didClose`, `publishDiagnostics` (compile errors and warnings)
-    and `textDocument/formatting`; completion, hover, go-to-definition and
-    rename are later slices. Closure: the server answers a scripted session
-    over stdin/stdout, the VS Code extension can point at it, and a fixture
-    proves a parse error, a compile error, a warning and a formatting edit.
+    Landed: `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/`didSave`/
+    `didClose`, `publishDiagnostics` (errors and warnings) and
+    `textDocument/formatting`, tested by `tests/lsp_session.py`; the JSON-RPC
+    framing and JSON value live in `tools/lsp_json.cpp`. Remaining: completion,
+    hover, go-to-definition and rename, which need the parser's symbol table
+    exposed; incremental sync (the server asks for full documents today); and
+    workspace configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
 
 ---
 

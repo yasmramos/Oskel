@@ -27,6 +27,18 @@ may change between minor versions.
   (`tests/*.oskl`, `examples/*.oskl`, `std/**` and `tools/oskelp/src/**`) was
   formatted and recompiled with zero divergences. See `docs/oskel-fmt.md`.
 
+- **`oskel-lsp`, the language server.** A front-end executable that speaks
+  JSON-RPC/LSP over stdin/stdout. It publishes the compiler's parse errors,
+  compile errors and warnings (`checkProgram`, the same compile half
+  `oskel --check` now uses) and answers `textDocument/formatting` with the
+  `oskel-fmt` core, so the editor and the CLI cannot disagree. Diagnostics
+  convert the compiler's UTF-8 byte column to LSP's UTF-16 code units, and a
+  module error whose line falls past the open buffer is clamped to its last
+  line. `tests/lsp_json_test.cpp` covers the JSON reader/writer and
+  `tests/lsp_session.py` drives the real executable through `initialize`, a
+  parse error, a clean buffer, a formatting edit, `shutdown` and `exit`. See
+  `docs/oskel-lsp.md`.
+
 - **`std.ui.layout.FlexLayout`.** The UI layer gains a general-purpose flex
   container next to `Column` and `Row`. `Direction`, `Justify`, `Align` and
   `AlignContent` are enums, so a direction or a distribution mode cannot be

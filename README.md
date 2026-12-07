@@ -201,11 +201,16 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
 # the formatter (front end only, no interpreter)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
     tools/oskel_fmt_main.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
+
+# the language server (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp \
+    src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
-builds the same seven targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
-`oskelint`, `oskel-fmt`).
+builds the same eight targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
+`oskelint`, `oskel-fmt`, `oskel-lsp`).
 
 ### oskelc (the host compiler)
 
@@ -360,6 +365,21 @@ layout is idempotent; spacing around `<`/`>` and `?`/`:` is preserved because
 only a parser can tell a generic call from a comparison and a ternary from an
 optional type. See [docs/oskel-fmt.md](docs/oskel-fmt.md).
 
+### oskel-lsp (the language server)
+
+`oskel-lsp` speaks the Language Server Protocol over stdin/stdout. It publishes
+the front-end compiler's parse errors, compile errors and warnings, and formats
+through the same core as `oskel-fmt`, so an editor sees what the CLI sees:
+
+```sh
+oskel-lsp --stdio
+```
+
+It links no VM, no JIT and no AOT backend. Completion, hover and go-to-definition
+are not implemented yet; the lifecycle, diagnostics and formatting are. See
+[docs/oskel-lsp.md](docs/oskel-lsp.md) for the capability table and the Neovim
+and VS Code setup.
+
 ## Usage
 
 ```text
@@ -372,6 +392,7 @@ oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
 oskel-fmt <file.oskl>      rewrites the file into the canonical layout
 oskel-fmt --check <file>   reports the files that would change (exit 1)
+oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
@@ -778,7 +799,7 @@ Ideas for future versions:
   the portable language and library surface already compiles to native code.
 - User-defined methods on structs.
 - Better Unicode support (grapheme clusters and locale-aware case mapping).
-- More tooling: formatter and debugger.
+- More tooling: a debugger.
 
 Editor support: a VS Code syntax-highlighting extension lives in
 [`editors/vscode`](editors/vscode).
