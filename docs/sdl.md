@@ -35,7 +35,9 @@ main();
 ```
 
 The complete example, with an event loop and an animation, is
-`examples/sdl/window.oskl`.
+`examples/sdl/window.oskl`:
+
+![SDL3 window](../examples/sdl/screenshots/window.png)
 
 ## Requirements
 
