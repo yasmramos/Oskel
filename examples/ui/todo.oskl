@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Oskel Todo — a small desktop task list built on the declarative UI layer.
 //
 // Widgets come from `std.ui`; the window and the event loop come from
@@ -56,16 +55,16 @@ fn pendingCount(): int {
   return pending;
 }
 
-fn addTask() {
+fn addTask(): void {
   tasks.push({ text: SAMPLES[nextSample], done: false });
   nextSample = (nextSample + 1) % len(SAMPLES);
 }
 
-fn removeTask(index) {
+fn removeTask(index: int): void {
   tasks.removeAt(index);
 }
 
-fn clearDone() {
+fn clearDone(): void {
   let remaining = [];
   for task in tasks {
     if (task.done == false) {
@@ -75,11 +74,11 @@ fn clearDone() {
   tasks = remaining;
 }
 
-fn clearAll() {
+fn clearAll(): void {
   tasks = [];
 }
 
-fn taskRow(task, index) {
+fn taskRow(task: any, index: int): any {
   let label = task.done ? "✓ " + task.text : "• " + task.text;
   let color = task.done ? 0xFF16A34A : 0xFF111827;
   return ui.Row(8, [
@@ -95,7 +94,7 @@ fn taskRow(task, index) {
   ]);
 }
 
-fn refresh() {
+fn refresh(): void {
   let rows = [];
   for i in 0..len(tasks) {
     rows.push(taskRow(tasks[i], i));
@@ -108,7 +107,7 @@ fn refresh() {
 }
 
 // The first button in paint order, for the bounded headless run.
-fn firstButton(node) {
+fn firstButton(node: any): any {
   if (type(node) == "Button") {
     return node;
   }

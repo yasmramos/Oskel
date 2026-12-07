@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // A window, a renderer and a short animation with SDL3 (`std/internal/sdl.oskl`).
 //
 // Run it on the development engine:
@@ -16,7 +15,7 @@
 
 import std.internal.sdl;
 
-fn main() {
+fn main(): void {
   if (!std.internal.sdl.initVideo()) {
     panic("SDL_Init: " + std.internal.sdl.lastError());
   }
