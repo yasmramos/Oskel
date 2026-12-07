@@ -646,6 +646,37 @@ void testRegisterCount() {
   assert(vm.registerCount() == 3);
 }
 
+// `CALL` reads its arguments out of the caller's register window instead of
+// copying them into a temporary vector (BACKLOG 1.5). The copy into the
+// callee's window must leave the caller's registers intact -- a refcounted
+// value is still usable after the call -- and a variadic call still packs its
+// extras from the same window.
+void testCallReadsArgumentsFromTheWindow() {
+  TEST_SCOPE();
+  Bytecode bytecode = compileSource(R"(
+fn join3(a: string, b: string, c: string): string { return a + b + c; }
+fn sum(first: int, rest: int...): int {
+  var total = first;
+  for x in rest {
+    total += x;
+  }
+  return total;
+}
+let a = "x";
+let b = "y";
+let c = "z";
+let joined = join3(a, b, c);
+let after = a + b + c;
+let total = sum(1, 2, 3, 4);
+)");
+  VM vm;
+  vm.run(bytecode);
+  const auto& globals = vm.globals();
+  assert(globals.at("joined").toString() == "xyz");
+  assert(globals.at("after").toString() == "xyz");
+  assert(globals.at("total").asInt() == 10);
+}
+
 // A variadic proto with no declared parameter would underflow
 // `numParams - 1`; the frame push must reject it instead.
 void testVariadicWithoutParamsIsRejected() {
@@ -2781,6 +2812,7 @@ int main() {
   testRuntimeEnforcesGlobalImmutability();
   testDefineGlobalCarriesImmutability();
   testRegisterCount();
+  testCallReadsArgumentsFromTheWindow();
   testVariadicWithoutParamsIsRejected();
   testNullUpvalueIsRejected();
   testNullUpvalueWriteIsRejected();

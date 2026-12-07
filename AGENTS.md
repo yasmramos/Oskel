@@ -1082,6 +1082,12 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- `CALL` reads its arguments out of the caller's register window
+  (`pushOskelFrameFromWindow`), so a call allocates nothing; only a native
+  still gets an owned `std::vector`, because it keeps its arguments across a
+  re-entry. The copy into the callee's window is deliberate: a string or an
+  array argument must still be usable in the caller after the call, so never
+  move out of the caller's registers.
 - `join` is **linear** in all three engines, and it is the shape that regressed
   once (BACKLOG §6 item 36): the AOT body appends to an `AotStringBuilder`,
   whose growth doubles the block, and the WASM body renders every part once,
