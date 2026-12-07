@@ -1,6 +1,7 @@
 #include "vm.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -79,26 +80,22 @@ const std::string& VM::nameAt(const Bytecode& bytecode, int index) const {
 
 // ------------------------------------------------------------------ registers
 
-Value& VM::getReg(int index) {
+#if defined(_MSC_VER)
+#define OSKEL_COLD __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define OSKEL_COLD __attribute__((noinline, cold))
+#else
+#define OSKEL_COLD
+#endif
+
+OSKEL_COLD void VM::regFail(int index) {
   if (frames_.empty()) fail("register access outside of a call frame");
-  if (index < 0) fail("register index out of range: " + std::to_string(index));
-  const std::size_t absolute = frames_.back().regBase + static_cast<std::size_t>(index);
-  if (absolute >= registers_.size()) {
-    fail("register index out of range: " + std::to_string(index));
-  }
-  return registers_[absolute];
+  fail("register index out of range: " + std::to_string(index));
 }
 
-void VM::setReg(int index, Value value) { getReg(index) = std::move(value); }
-
-CellPtr& VM::localAt(int index) {
+OSKEL_COLD void VM::localFail(int index) {
   if (frames_.empty()) fail("local access outside of a call frame");
-  if (index < 0) fail("local index out of range: " + std::to_string(index));
-  const std::size_t absolute = frames_.back().localBase + static_cast<std::size_t>(index);
-  if (absolute >= locals_.size()) {
-    fail("local index out of range: " + std::to_string(index));
-  }
-  return locals_[absolute];
+  fail("local index out of range: " + std::to_string(index));
 }
 
 // -------------------------------------------------------------------- runtime
@@ -380,6 +377,26 @@ void VM::memberSet(const Value& object, const std::string& name, Value value, in
   ops::memberSet(*this, object, name, std::move(value), line, col);
 }
 
+namespace {
+
+// The dispatch inlines the `int`/`int` case of the arithmetic and comparison
+// opcodes; every other tag pair falls back to `ops::binary`/`ops::lessThan`,
+// which own the numeric promotions, the string and array cases and the
+// operand-type message. The arithmetic matches `ops::binary` bit for bit: it
+// wraps through `uint64_t`, and the guards (a zero divisor, `INT64_MIN / -1`)
+// stay in the helper so the failure text and the result are identical.
+int64_t wrapAdd(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) + static_cast<uint64_t>(b));
+}
+int64_t wrapSub(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) - static_cast<uint64_t>(b));
+}
+int64_t wrapMul(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) * static_cast<uint64_t>(b));
+}
+
+}  // namespace
+
 Value VM::binary(Tok op, const Value& left, const Value& right, int line, int col) {
   return ops::binary(*this, op, left, right, line, col);
 }
@@ -488,37 +505,78 @@ Value VM::run(const Bytecode& bytecode) {
 }
 
 Value VM::runFrames(std::size_t stopDepth) {
-  while (!frames_.empty()) {
-    const std::size_t frameIndex = frames_.size() - 1;
-    const Bytecode& chunk = *frames_[frameIndex].proto;
-    const std::size_t size = chunk.code.size();
+  // Pops the current frame, publishing its result into the caller's window.
+  // Returns true when the pop crossed `stopDepth`, so the nested `call()`
+  // that owns this loop must return the value to its caller.
+  auto leaveFrame = [&](const Value& result) {
+    CallFrame finished = std::move(frames_.back());
+    frames_.pop_back();
+    if (finished.resultReg != kNoResult) {
+      registers_[finished.resultReg] = result;
+    } else if (finished.resultScratch != kNoResult) {
+      // kNoResult protocol (nested `call`): hand the value back through the
+      // dedicated scratch cell owned by the caller. The cell lives outside
+      // the shared local window, so it is immune to clobbering by nested
+      // frames and survives the shrink below (PHASE 6b fix).
+      scratchCells_[finished.resultScratch]->value = result;
+    }
+    // Captured cells need no special handling here: every closure owns a
+    // reference to each cell it captured, so shrinking the shared cell stack
+    // only drops this frame's own reference.
+    registers_.resize(finished.regBase);
+    locals_.resize(finished.localBase);
+    // Keep every scratch slot alive: outer nested-call loops still read
+    // their own cell after this frame is popped (PHASE 6b fix).
+    // Slots are reclaimed lazily by the owning `call` scope, never here.
+    if (!stack.empty()) stack.pop_back();
+    if (depth > 0) --depth;
+    return frames_.size() < stopDepth;
+  };
 
-    // Pops the current frame, publishing its result into the caller's window.
-    // Returns true when the pop crossed `stopDepth`, so the nested `call()`
-    // that owns this loop must return the value to its caller.
-    auto leaveFrame = [&](const Value& result) {
-      CallFrame finished = std::move(frames_.back());
-      frames_.pop_back();
-      if (finished.resultReg != kNoResult) {
-        registers_[finished.resultReg] = result;
-      } else if (finished.resultScratch != kNoResult) {
-        // kNoResult protocol (nested `call`): hand the value back through the
-        // dedicated scratch cell owned by the caller. The cell lives outside
-        // the shared local window, so it is immune to clobbering by nested
-        // frames and survives the shrink below (PHASE 6b fix).
-        scratchCells_[finished.resultScratch]->value = result;
-      }
-      // Captured cells need no special handling here: every closure owns a
-      // reference to each cell it captured, so shrinking the shared cell stack
-      // only drops this frame's own reference.
-      registers_.resize(finished.regBase);
-      locals_.resize(finished.localBase);
-      // Keep every scratch slot alive: outer nested-call loops still read
-      // their own cell after this frame is popped (PHASE 6b fix).
-      // Slots are reclaimed lazily by the owning `call` scope, never here.
-      if (!stack.empty()) stack.pop_back();
-      if (depth > 0) --depth;
-      return frames_.size() < stopDepth;
+  // The current frame's chunk and instruction count are read once per frame,
+  // not once per instruction: a call or a return is the only thing that
+  // changes the current frame, and both change `frames_.size()`, so one size
+  // comparison decides whether the cache still describes the top frame.
+  const Bytecode* chunkPtr = nullptr;
+  std::size_t frameIndex = 0;
+  std::size_t size = 0;
+  std::size_t cachedFrameCount = 0;
+  Value* cachedRegisters = nullptr;
+  CellPtr* cachedLocals = nullptr;
+  Value* window = nullptr;
+  CellPtr* localWindow = nullptr;
+
+  while (!frames_.empty()) {
+    // A frame change or a reallocation of the shared stacks invalidates the
+    // cached chunk and windows: a call pushes, a return pops, and a nested
+    // `call()` that grows and shrinks the stack leaves the same frame count
+    // behind a different data pointer, which is why the pointer is compared
+    // too and not only the count.
+    if (frames_.size() != cachedFrameCount || registers_.data() != cachedRegisters ||
+        locals_.data() != cachedLocals) {
+      cachedFrameCount = frames_.size();
+      cachedRegisters = registers_.data();
+      cachedLocals = locals_.data();
+      frameIndex = cachedFrameCount - 1;
+      chunkPtr = frames_[frameIndex].proto.get();
+      size = chunkPtr->code.size();
+      window = cachedRegisters + frames_[frameIndex].regBase;
+      localWindow = cachedLocals + frames_[frameIndex].localBase;
+    }
+    const Bytecode& chunk = *chunkPtr;
+
+    // The register and local windows are for the opcodes that cannot call back
+    // into the VM: a native, a builtin or a closure may push a frame and
+    // reallocate the shared stacks, so those cases keep the checked accessors.
+    // The assert catches a window used after such a reallocation in debug
+    // builds; the refresh above is what keeps it correct in every build.
+    auto reg = [&](int index) -> Value& {
+      assert(window == registers_.data() + frames_[frameIndex].regBase);
+      return window[index];
+    };
+    auto loc = [&](int index) -> CellPtr& {
+      assert(localWindow == locals_.data() + frames_[frameIndex].localBase);
+      return localWindow[index];
     };
 
     if (frames_[frameIndex].pc >= size) {
@@ -528,7 +586,7 @@ Value VM::runFrames(std::size_t stopDepth) {
       continue;
     }
 
-    const Instruction instruction = chunk.code[frames_[frameIndex].pc++];
+    const Instruction& instruction = chunk.code[frames_[frameIndex].pc++];
     if (instruction.line > 0) {
       currentLine = instruction.line;
       currentCol = instruction.col;
@@ -540,32 +598,73 @@ Value VM::runFrames(std::size_t stopDepth) {
 
     switch (instruction.op) {
       case OpCode::LOADK:
-        setReg(instruction.a, constantAt(chunk, instruction.b));
+        reg(instruction.a) = constantAt(chunk, instruction.b);
         break;
 
       case OpCode::MOVE:
-        setReg(instruction.a, getReg(instruction.b));
+        reg(instruction.a) = reg(instruction.b);
         break;
 
-      case OpCode::ADD:
-        setReg(instruction.a, binary(Tok::Plus, getReg(instruction.b), getReg(instruction.c), line, col));
+      case OpCode::ADD: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(wrapAdd(left.asInt(), right.asInt()));
+        } else {
+          reg(instruction.a) = binary(Tok::Plus, left, right, line, col);
+        }
         break;
+      }
 
-      case OpCode::SUB:
-        setReg(instruction.a, binary(Tok::Minus, getReg(instruction.b), getReg(instruction.c), line, col));
+      case OpCode::SUB: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(wrapSub(left.asInt(), right.asInt()));
+        } else {
+          reg(instruction.a) = binary(Tok::Minus, left, right, line, col);
+        }
         break;
+      }
 
-      case OpCode::MUL:
-        setReg(instruction.a, binary(Tok::Star, getReg(instruction.b), getReg(instruction.c), line, col));
+      case OpCode::MUL: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(wrapMul(left.asInt(), right.asInt()));
+        } else {
+          reg(instruction.a) = binary(Tok::Star, left, right, line, col);
+        }
         break;
+      }
 
-      case OpCode::DIV:
-        setReg(instruction.a, binary(Tok::Slash, getReg(instruction.b), getReg(instruction.c), line, col));
+      case OpCode::DIV: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        // A zero divisor and `INT64_MIN / -1` keep the helper's paths, so the
+        // "division by zero" failure and the overflow guard stay identical.
+        if (left.isInt() && right.isInt() && right.asInt() != 0) {
+          const int64_t a = left.asInt();
+          const int64_t b = right.asInt();
+          reg(instruction.a) = Value(a == INT64_MIN && b == -1 ? a : a / b);
+        } else {
+          reg(instruction.a) = binary(Tok::Slash, left, right, line, col);
+        }
         break;
+      }
 
-      case OpCode::MOD:
-        setReg(instruction.a, binary(Tok::Percent, getReg(instruction.b), getReg(instruction.c), line, col));
+      case OpCode::MOD: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt() && right.asInt() != 0) {
+          const int64_t a = left.asInt();
+          const int64_t b = right.asInt();
+          reg(instruction.a) = Value(a == INT64_MIN && b == -1 ? 0 : a % b);
+        } else {
+          reg(instruction.a) = binary(Tok::Percent, left, right, line, col);
+        }
         break;
+      }
 
       case OpCode::POW:
         setReg(instruction.a,
@@ -619,25 +718,49 @@ Value VM::runFrames(std::size_t stopDepth) {
         setReg(instruction.a, Value(!getReg(instruction.b).equals(getReg(instruction.c))));
         break;
 
-      case OpCode::LT:
-        setReg(instruction.a,
-               Value(lessThan(getReg(instruction.b), getReg(instruction.c), line, col)));
+      case OpCode::LT: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(left.asInt() < right.asInt());
+        } else {
+          reg(instruction.a) = Value(lessThan(left, right, line, col));
+        }
         break;
+      }
 
-      case OpCode::LTE:
-        setReg(instruction.a,
-               Value(!lessThan(getReg(instruction.c), getReg(instruction.b), line, col)));
+      case OpCode::LTE: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(right.asInt() >= left.asInt());
+        } else {
+          reg(instruction.a) = Value(!lessThan(right, left, line, col));
+        }
         break;
+      }
 
-      case OpCode::GT:
-        setReg(instruction.a,
-               Value(lessThan(getReg(instruction.c), getReg(instruction.b), line, col)));
+      case OpCode::GT: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(right.asInt() < left.asInt());
+        } else {
+          reg(instruction.a) = Value(lessThan(right, left, line, col));
+        }
         break;
+      }
 
-      case OpCode::GTE:
-        setReg(instruction.a,
-               Value(!lessThan(getReg(instruction.b), getReg(instruction.c), line, col)));
+      case OpCode::GTE: {
+        const Value& left = reg(instruction.b);
+        const Value& right = reg(instruction.c);
+        if (left.isInt() && right.isInt()) {
+          reg(instruction.a) = Value(left.asInt() >= right.asInt());
+        } else {
+          reg(instruction.a) = Value(!lessThan(left, right, line, col));
+        }
         break;
+      }
 
       case OpCode::JMP:
         if (instruction.jump < 0 || static_cast<size_t>(instruction.jump) > size) {
@@ -647,7 +770,7 @@ Value VM::runFrames(std::size_t stopDepth) {
         break;
 
       case OpCode::JMP_IF_FALSE:
-        if (!getReg(instruction.a).truthy()) {
+        if (!reg(instruction.a).truthy()) {
           if (instruction.jump < 0 || static_cast<size_t>(instruction.jump) > size) {
             fail("invalid jump target: " + std::to_string(instruction.jump));
           }
@@ -656,7 +779,7 @@ Value VM::runFrames(std::size_t stopDepth) {
         break;
 
       case OpCode::JMP_IF_TRUE:
-        if (getReg(instruction.a).truthy()) {
+        if (reg(instruction.a).truthy()) {
           if (instruction.jump < 0 || static_cast<size_t>(instruction.jump) > size) {
             fail("invalid jump target: " + std::to_string(instruction.jump));
           }
@@ -672,7 +795,7 @@ Value VM::runFrames(std::size_t stopDepth) {
             shared_->immutableGlobals.find(name) != shared_->immutableGlobals.end()) {
           fail("cannot assign to immutable variable '" + name + "'", line, col);
         }
-        shared_->globals[name] = getReg(instruction.a);
+        shared_->globals[name] = reg(instruction.a);
         if (mode == GlobalWrite::DeclareImmutable) {
           shared_->immutableGlobals.insert(name);
         } else if (mode == GlobalWrite::DeclareMutable) {
@@ -692,28 +815,28 @@ Value VM::runFrames(std::size_t stopDepth) {
           }
           fail("undefined variable '" + name + "'", line, col);
         }
-        setReg(instruction.a, it->second);
+        reg(instruction.a) = it->second;
         break;
       }
 
       case OpCode::DECLLOCAL: {
-        CellPtr& cell = localAt(instruction.b);
+        CellPtr& cell = loc(instruction.b);
         cell = makeRef<Cell>();
-        cell->value = getReg(instruction.a);
+        cell->value = reg(instruction.a);
         break;
       }
 
       case OpCode::SETLOCAL: {
-        CellPtr& cell = localAt(instruction.b);
+        CellPtr& cell = loc(instruction.b);
         if (!cell) fail("undefined local variable", line, col);
-        cell->value = getReg(instruction.a);
+        cell->value = reg(instruction.a);
         break;
       }
 
       case OpCode::GETLOCAL: {
-        CellPtr& cell = localAt(instruction.b);
+        CellPtr& cell = loc(instruction.b);
         if (!cell) fail("undefined local variable", line, col);
-        setReg(instruction.a, cell->value);
+        reg(instruction.a) = cell->value;
         break;
       }
 

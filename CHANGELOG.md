@@ -457,6 +457,19 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **The interpreter caches the current frame.** `runFrames` re-read the
+  frame's chunk, its instruction count and its register window once per
+  instruction, and every register access paid a bounds check that built its
+  failure message in line. The frame's chunk and windows are now cached and
+  refreshed when the frame count or a shared-stack data pointer changes, the
+  opcodes that cannot call back into the VM index the window directly (a debug
+  `assert` re-checks it), and the checked accessor's failure path moved out of
+  line. The `int`/`int` case of `+ - * / %` and of the four comparisons is
+  inlined over `ops::binary`/`ops::lessThan`, which still own the promotions,
+  the messages and the `INT64_MIN / -1` guards. `classes` 1219 ms -> 1047 ms,
+  `arrays` 142 ms -> 122 ms, `strings` 27 ms -> 24 ms, and a 20M-iteration `%`
+  loop, which the JIT rejects, 4573 ms -> 2429 ms.
+
 
 <<<<<<< HEAD
 - **`CALL` no longer allocates an argument vector per call.** The arguments
