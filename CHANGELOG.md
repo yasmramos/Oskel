@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **DNS in `std.internal.net`.** `resolveIPv4(host)` calls `getaddrinfo` and
+  returns the `std.net` address; `connectAddress`/`connectHost` connect a
+  resolved value, and `std.http.client` accepts a host name. The `addrinfo` and
+  `sockaddr_in` bytes are copied into a `buffer` and read with the pointer
+  builtins, so no C struct crosses the FFI; the `ai_addr` offset follows the
+  platform (24 on Linux, 32 on macOS and Windows). The own PE linker imports
+  `getaddrinfo`/`freeaddrinfo` from `ws2_32.dll` and `memcpy` from the UCRT.
+  Freestanding and WebAssembly stay refused by the socket gate.
+
 - **`std.internal.net_async` on Windows.** The async wait hook parks in
   `WSAPoll` when the descriptor set is sockets and falls back to
   `WaitForMultipleObjects` for CRT files; the descriptor interface now carries
