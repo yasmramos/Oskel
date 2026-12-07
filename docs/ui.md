@@ -13,6 +13,12 @@ The widget module is plain Oskel over the portable primitive surface, so the
 tree, layout, display list and hit testing behave identically on the development
 VM and under `oskel build` (`tests/native_build_ui.oskl`).
 
+The two public UI examples render as:
+
+| `examples/ui/window.oskl` | `examples/ui/todo.oskl` |
+| --- | --- |
+| ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) |
+
 ## Module layout
 
 `std/ui.oskl` is the facade: it re-exports the widget constructors and keeps
