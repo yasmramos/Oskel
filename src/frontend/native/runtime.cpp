@@ -789,18 +789,76 @@ void emitTruthy(CodeGen& cg, CodeGen::Label label) {
 }
 
 // The shared body of the printers: renders one value to file descriptor `fd`.
+// `void* oskel_dtoa_block(long slot)`: the arena block the Float/Double
+// formatters use -- the dtoa `Scratch` followed by its text buffer, the layout
+// `kDtoaFrameBytes` describes. Formatting used to reserve those bytes on the
+// stack at every call site, so a loop that interpolated a float moved them per
+// iteration (BACKLOG §6 item 15); the block is allocated once, off the stack,
+// and cached in the hidden global `slot`. The arena is a bump allocator, so the
+// pointer never moves and is never freed, and formatting is not re-entrant --
+// the formatter never calls back into the program -- so one block serves every
+// call site.
+void emitDtoaBlock(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel, std::int64_t bytes,
+                   CodeGen::Label fail, const DataBlob& msgOom) {
+  CodeGen::Label allocate = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.shlImm8(Rdi, 4);  // slot * 16
+  cg.addReg(Rdi, kAotGlobalBase);
+  cg.movReg(Rbx, Rdi);         // &slot
+  cg.movFromMem(Rax, Rbx, 8);  // cached pointer (nil until the first format)
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, allocate);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(allocate);
+  cg.movImm(Rdi, bytes);
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(Rbx, 8, Rax);  // cache it in the slot's payload
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// Loads the block into `base`, a callee-saved register the caller has already
+// pushed, so it survives the formatter call.
+void emitLoadDtoaBlock(CodeGen& cg, X64Reg base, std::int64_t slot, CodeGen::Label dtoaBlock) {
+  cg.movImm(X64Reg::Rdi, slot);
+  cg.callLabel(dtoaBlock);
+  cg.movReg(base, X64Reg::Rax);
+}
+
+// Calls the formatter with the block in `base`; rdi/rsi already hold the tag
+// and payload, and rax returns the length. `out` sits above the `Scratch`.
+void emitFormatDoubleInBlock(CodeGen& cg, X64Reg base, CodeGen::Label formatDouble) {
+  cg.movReg(X64Reg::Rcx, base);  // scratch
+  cg.movReg(X64Reg::Rdx, base);
+  cg.addImm32(X64Reg::Rdx, kDtoaScratchBytes);  // out
+  cg.callLabel(formatDouble);
+}
+
 // `newline` appends a trailing '\n' (the `print` builtin and the standalone
 // `oskel_print_value`), which the raw variants omit so they can join arguments.
 // int, bool, nil and str render directly; a Float/Double is formatted with the
 // embedded dtoa (`oskel_format_double`) into an arena buffer, then written.
 void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                        CodeGen::Label fail, CodeGen::Label writeInt,
-                        CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                        const DataBlob& badValue,
-                        const DataBlob& textTrue, const DataBlob& textFalse,
-                        const DataBlob& textNil, const DataBlob& textNewline,
-                        const DataBlob& textPtr, std::int64_t fd, bool newline,
-                        bool hosted) {
+                        CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                        CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                        const DataBlob& badValue, const DataBlob& textTrue,
+                        const DataBlob& textFalse, const DataBlob& textNil,
+                        const DataBlob& textNewline, const DataBlob& textPtr, std::int64_t fd,
+                        bool newline) {
   CodeGen::Label asInt = cg.newLabel();
   CodeGen::Label asBool = cg.newLabel();
   CodeGen::Label asNil = cg.newLabel();
@@ -908,30 +966,27 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
   cg.callLabel(writeInt);
   cg.jmp(done);
 
-  // A Float/Double: format into an arena buffer with the embedded dtoa, then
-  // write the returned length. The `Scratch` block and the text buffer live on
-  // the stack for the call; `kDtoaScratchBytes` is padded to a multiple of 16
-  // so rsp stays 16-byte aligned (the ABI requirement at every `call`).
+  // A Float/Double: format into the shared dtoa block, then write the returned
+  // length. The tag and payload wait in the frame while the block is looked up,
+  // because that lookup is a call; `rbx` then keeps the block across the
+  // formatter, which preserves the callee-saved registers. The text lives in the
+  // arena, so the hosted write cannot reach it -- no stack buffer, and no dead
+  // zone to stay above.
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-  cg.movReg(Rcx, Rsp);                        // scratch = rsp
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out = rsp + scratch
-  cg.callLabel(formatDouble);                 // rdi=tag, rsi=payload (unchanged)
+  cg.push(Rbx);
+  cg.subRegImm32(Rsp, 24);  // tag, payload, padding (16-aligned)
+  cg.movToMem(Rsp, 0, Rdi);
+  cg.movToMem(Rsp, 8, Rsi);
+  emitLoadDtoaBlock(cg, Rbx, dtoaSlot, dtoaBlock);
+  cg.movFromMem(Rdi, Rsp, 0);
+  cg.movFromMem(Rsi, Rsp, 8);
+  emitFormatDoubleInBlock(cg, Rbx, formatDouble);
   cg.movReg(Rsi, Rax);                        // length
-  cg.movReg(Rdi, Rsp);
+  cg.movReg(Rdi, Rbx);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kDtoaScratchBytes));
-  // In the hosted mode the write reaches libc, whose own stack use can reach the
-  // dead zone below rsp; the frame must stay allocated so the text buffer stays
-  // above rsp. The freestanding syscall stub cannot touch it, so its code is
-  // left exactly as it was (the byte-identity contract of that backend).
-  if (hosted) {
-    emitWriteToFd(cg, writeLabel, fd);
-    cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-  } else {
-    cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-    emitWriteToFd(cg, writeLabel, fd);
-  }
+  emitWriteToFd(cg, writeLabel, fd);
+  cg.addImm32(Rsp, 24);
+  cg.pop(Rbx);
   cg.jmp(done);
 
   cg.bind(asBool);
@@ -974,43 +1029,39 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
 
 // `void oskel_print_value(AotValue v)`: prints the value followed by a newline.
 void emitPrintValue(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                    CodeGen::Label fail, CodeGen::Label writeInt,
-                    CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                    const DataBlob& badValue,
-                    const DataBlob& textTrue, const DataBlob& textFalse,
-                    const DataBlob& textNil, const DataBlob& textNewline,
-                    const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/1, /*newline=*/true, hosted);
+                    CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                    CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                    const DataBlob& badValue, const DataBlob& textTrue, const DataBlob& textFalse,
+                    const DataBlob& textNil, const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/1, /*newline=*/true);
 }
 
 // `void oskel_print_value_raw(AotValue v)`: prints the value with no trailing
 // newline, to stdout, for the `print`/`write` builtins.
 void emitPrintValueRaw(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                       CodeGen::Label fail, CodeGen::Label writeInt,
-                       CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                       const DataBlob& badValue,
-                       const DataBlob& textTrue, const DataBlob& textFalse,
-                       const DataBlob& textNil, const DataBlob& textNewline,
-                       const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/1, /*newline=*/false, hosted);
+                       CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                       CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                       const DataBlob& badValue, const DataBlob& textTrue,
+                       const DataBlob& textFalse, const DataBlob& textNil,
+                       const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/1, /*newline=*/false);
 }
 
 // `void oskel_print_value_err_raw(AotValue v)`: prints the value with no trailing
 // newline, to stderr, for the `eprint` builtin.
 void emitPrintValueErrRaw(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                          CodeGen::Label fail, CodeGen::Label writeInt,
-                          CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                          const DataBlob& badValue,
-                          const DataBlob& textTrue, const DataBlob& textFalse,
-                          const DataBlob& textNil, const DataBlob& textNewline,
-                          const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/2, /*newline=*/false, hosted);
+                          CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                          CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                          const DataBlob& badValue, const DataBlob& textTrue,
+                          const DataBlob& textFalse, const DataBlob& textNil,
+                          const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/2, /*newline=*/false);
 }
 
 // One of the `print`/`write`/`eprint` builtins, as a machine-code function with
@@ -8563,6 +8614,9 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label arrayHeader = cg.newLabel();
   CodeGen::Label allocHeader = cg.newLabel();
+  CodeGen::Label arrayItem = cg.newLabel();
+  CodeGen::Label sized = cg.newLabel();
+  CodeGen::Label noBlock = cg.newLabel();
   CodeGen::Label arrayDone = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
@@ -8570,7 +8624,9 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.movReg(Rbx, Rdi);  // kind
+  cg.subRegImm32(Rsp, 16);
+  cg.movReg(Rbx, Rdi);         // kind
+  cg.movToMem(Rbp, -24, Rsi);  // capacity hint
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayHeader);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotMapHeaderSize));
@@ -8581,22 +8637,46 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movImmToMem(Rax, kTableLengthOffset, 0);
-  cg.movImmToMem(Rax, kTableCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableBlockOffset, 0);
+  cg.movReg(R12, Rax);  // the header, kept across the block allocation
+  cg.movImmToMem(R12, kTableLengthOffset, 0);
+  cg.movImmToMem(R12, kTableCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableBlockOffset, 0);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayDone);
-  cg.movImmToMem(Rax, kTableHashCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableHashBlockOffset, 0);
-  cg.movImmToMem(Rax, kTableClassNameOffset, 0);
-  cg.movImmToMem(Rax, kTableMethodsOffset, 0);
+  cg.movImmToMem(R12, kTableHashCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableHashBlockOffset, 0);
+  cg.movImmToMem(R12, kTableClassNameOffset, 0);
+  cg.movImmToMem(R12, kTableMethodsOffset, 0);
   cg.bind(arrayDone);
-  cg.movReg(Rdx, Rax);
+  // A literal knows how many slots it will store, so its block is allocated
+  // once instead of grown on the first insert. The count is a capacity only:
+  // the length stays 0 and the VM/WebAssembly ignore the hint entirely.
+  cg.movFromMem(R8, Rbp, -24);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noBlock);
+  cg.testReg(Rbx);
+  cg.jcc(Jcc::Eq, arrayItem);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kMapEntrySize));
+  cg.jmp(sized);
+  cg.bind(arrayItem);
+  cg.movImm(Rdx, 16);  // one AotValue per array slot
+  cg.bind(sized);
+  cg.movReg(Rdi, R8);
+  cg.imulReg(Rdi, Rdx);
+  cg.callLabel(env.alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(R12, kTableBlockOffset, Rax);
+  cg.movFromMem(R9, Rbp, -24);
+  cg.movToMem(R12, kTableCapacityOffset, R9);
+  cg.bind(noBlock);
+  cg.movReg(Rdx, R12);
   cg.movImm(Rax, kTagArray);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, done);
   cg.movImm(Rax, kTagMap);
   cg.bind(done);
+  cg.addImm32(Rsp, 16);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -9009,6 +9089,7 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   CodeGen::Label noMethod = cg.newLabel();
   CodeGen::Label methodStore = cg.newLabel();
   CodeGen::Label append = cg.newLabel();
+  CodeGen::Label haveBlock = cg.newLabel();
   CodeGen::Label store = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -9081,16 +9162,25 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassField);
+  // The block usually has room (a literal is pre-sized and growth doubles), so
+  // the capacity check is inline and the helper is reached only on growth.
+  cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableCapacityOffset);
+  cg.movReg(R10, R8);
+  cg.addImm32(R10, 1);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Ae, haveBlock);
   cg.movReg(Rdi, R12);
-  cg.movFromMem(Rsi, R12, kTableLengthOffset);
-  cg.addImm32(Rsi, 1);
+  cg.movReg(Rsi, R10);
   cg.movImm(Rdx, kMapEntrySize);
   cg.callLabel(env.blockEnsure);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
+  cg.bind(haveBlock);
   cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableBlockOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
-  cg.addReg(R8, Rax);
+  cg.addReg(R8, R9);
   cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
@@ -9102,6 +9192,11 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R11, Rbp, -48);
   cg.movToMem(R10, 0, R9);
   cg.movToMem(R10, 8, R11);
+  // A map has no hash index until it grows past the threshold, and the helper
+  // returns immediately when there is none; skip the call instead.
+  cg.movFromMem(R10, R12, kTableHashCapacityOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, next);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, R12, kTableLengthOffset);
   cg.subRegImm32(Rsi, 1);
@@ -9796,11 +9891,10 @@ void emitIntDigitsBackwards(CodeGen& cg, X64Reg cursor, CodeGen::Label positive,
 // the recursive repr (`oskel_repr_to_string`), so `"${[1, 2]}"` reads exactly
 // like `print([1, 2])` (7c.4b.2).
 void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                    CodeGen::Label fail, CodeGen::Label formatDouble,
-                    CodeGen::Label reprToString, const DataBlob& msgOom,
-                    const DataBlob& textTrue, const DataBlob& textFalse,
-                    const DataBlob& textNil, const DataBlob& textPtr,
-                    const DataBlob& msgStrBad, const DataBlob& msgArgc) {
+                    CodeGen::Label fail, CodeGen::Label formatDouble, CodeGen::Label dtoaBlock,
+                    std::int64_t dtoaSlot, CodeGen::Label reprToString, const DataBlob& msgOom,
+                    const DataBlob& textTrue, const DataBlob& textFalse, const DataBlob& textNil,
+                    const DataBlob& textPtr, const DataBlob& msgStrBad, const DataBlob& msgArgc) {
   CodeGen::Label asInt = cg.newLabel();
   CodeGen::Label asBool = cg.newLabel();
   CodeGen::Label boolFalse = cg.newLabel();
@@ -10000,20 +10094,17 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.subReg(R12, R8);                    // length = end - start
   cg.jmp(buildConst);
 
-  // A Float/Double: format with the embedded dtoa into a stack frame, then copy
-  // the text into the arena string. The frame keeps rsp 16-byte aligned at the
-  // `call`, as the ABI and the formatter's own calls require.
+  // A Float/Double: format with the embedded dtoa into the shared block, then
+  // copy the text into the arena string. `rbx` still holds the args, so the tag
+  // and payload are reloaded after the block lookup.
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
+  emitLoadDtoaBlock(cg, R12, dtoaSlot, dtoaBlock);
   cg.movFromMem(Rdi, Rbx, 0);                 // tag
   cg.movFromMem(Rsi, Rbx, 8);                 // payload
-  cg.movReg(Rcx, Rsp);                        // scratch = rsp
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out
-  cg.callLabel(formatDouble);
-  cg.movReg(R12, Rax);                        // length
-  cg.movReg(R8, Rsp);
+  emitFormatDoubleInBlock(cg, R12, formatDouble);
+  cg.movReg(R8, R12);
   cg.addImm32(R8, static_cast<std::int32_t>(kDtoaScratchBytes));   // text start
+  cg.movReg(R12, Rax);                                             // length
   cg.movReg(Rdi, R12);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
   cg.callLabel(allocLabel);
@@ -10027,11 +10118,9 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.repMovsb();
   cg.movReg(Rdx, Rax);
   cg.movImm(Rax, kTagStr);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(done);
 
   cg.bind(numOom);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(oom);
 
   // Build an `AotString` from a constant/data region: r8 = address, r12 = length.
@@ -13047,6 +13136,7 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
     }
   }
   cg.movImm(Rdi, 1);            // kind 1 = map
+  cg.xorReg(Rsi, Rsi);          // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);          // r12 = the result map
 
@@ -14530,10 +14620,9 @@ void emitSbAppendEscaped(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbApp
 // through here, so the two agree byte for byte.
 void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
                   CodeGen::Label sbAppendEscaped, CodeGen::Label sbAppendEscapedBytes,
-                  CodeGen::Label formatDouble,
-                  const DataBlob& textTrue, const DataBlob& textFalse,
-                  const DataBlob& textNil, const DataBlob& textFunc,
-                  const DataBlob& textComma, const DataBlob& textColon,
+                  CodeGen::Label formatDouble, CodeGen::Label dtoaBlock, std::int64_t dtoaSlot,
+                  const DataBlob& textTrue, const DataBlob& textFalse, const DataBlob& textNil,
+                  const DataBlob& textFunc, const DataBlob& textComma, const DataBlob& textColon,
                   const DataBlob& textOpenBracket, const DataBlob& textCloseBracket,
                   const DataBlob& textOpenBrace, const DataBlob& textCloseBrace,
                   const DataBlob& textClassOpen, const DataBlob& textClassClose,
@@ -14709,19 +14798,15 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.jmp(done);
 
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
+  emitLoadDtoaBlock(cg, R12, dtoaSlot, dtoaBlock);
   cg.movFromMem(Rdi, Rbp, -32);               // tag
   cg.movFromMem(Rsi, Rbp, -40);               // payload
-  cg.movReg(Rcx, Rsp);                        // scratch
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out
-  cg.callLabel(formatDouble);
+  emitFormatDoubleInBlock(cg, R12, formatDouble);
   cg.movReg(Rdx, Rax);                        // len
-  cg.movReg(Rsi, Rsp);
+  cg.movReg(Rsi, R12);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kDtoaScratchBytes));
   cg.movReg(Rdi, Rbx);
   cg.callLabel(sbAppend);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(done);
 
   cg.bind(asFunc);
@@ -15489,6 +15574,7 @@ void emitStructMapFromBytes(CodeGen& cg, const AotStructLayout& ret, std::int64_
                             int depth = 0) {
   const ffi::StructLayout& layout = ret.layout;
   cg.movImm(Rdi, 1);  // a map, not an array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);  // the AotMap*, kept across the memberSet calls
 
@@ -19078,6 +19164,7 @@ void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   emitPathCopy(cg, R12, env.alloc, env.fail, *env.msgOom, msgNul);
   cg.movToMem(Rbp, kPath, Rax);
   cg.xorReg(Rdi, Rdi);  // kind 0: array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kArray, Rdx);
   cg.movImmToMem(Rbp, kIndex, 0);
@@ -19163,6 +19250,7 @@ void emitFsStatBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.bind(done);
   cg.movImm(Rdi, 1);  // kind 1: map
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kMap, Rdx);
   const auto setField = [&](CodeGen::Label key, std::int64_t tag, std::int32_t value) {
@@ -20900,7 +20988,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                     const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
                     bool bareMetal, int randomStateSlot, int pcallHandlerSlot,
                     const AotRuntimeExtras& extras,
-                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot) {
+                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot,
+                    int dtoaSlot) {
   // Constant text, bound after all code so nothing falls through into it.
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
@@ -22092,21 +22181,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       textEscQuote, textEscBackslash, textEscNL, textEscTab,
                       textEscCR, /*fromString=*/true);
   emitReprInto(cg, reprInto, sbAppend, sbAppendEscaped, sbAppendEscapedBytes,
-               dtoaHandles.formatDouble, textTrue, textFalse, textNil, textFunc,
-               textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
+               dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, textTrue, textFalse, textNil,
+               textFunc, textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
                textCloseBrace, textClassOpen, textClassClose, textEllipsis, textError,
                textCloseParen, textPtr);
   emitReprToString(cg, reprToString, sbNew, reprInto, handles.alloc, fail, msgOom);
   emitPrintRepr(cg, printRepr, entry.write, sbInit, reprInto);
-  emitPrintValue(cg, handles.printValue, entry.write, fail, writeInt,
-                 dtoaHandles.formatDouble, printRepr, msgPrint, textTrue, textFalse,
-                 textNil, textNewline, textPtr, hosted);
+  emitPrintValue(cg, handles.printValue, entry.write, fail, writeInt, dtoaHandles.formatDouble,
+                 handles.dtoaBlock, dtoaSlot, printRepr, msgPrint, textTrue, textFalse, textNil,
+                 textNewline, textPtr);
   emitPrintValueRaw(cg, handles.printValueRaw, entry.write, fail, writeInt,
-                    dtoaHandles.formatDouble, printRepr, msgPrint, textTrue, textFalse,
-                    textNil, textNewline, textPtr, hosted);
+                    dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, printRepr, msgPrint,
+                    textTrue, textFalse, textNil, textNewline, textPtr);
   emitPrintValueErrRaw(cg, handles.printValueErrRaw, entry.write, fail, writeInt,
-                       dtoaHandles.formatDouble, printRepr, msgPrint, textTrue,
-                       textFalse, textNil, textNewline, textPtr, hosted);
+                       dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, printRepr, msgPrint,
+                       textTrue, textFalse, textNil, textNewline, textPtr);
   emitPrintBuiltin(cg, handles.printBuiltin, handles.printValueRaw, entry.write,
                    textSpace, textNewline, /*fd=*/1, /*newline=*/true);
   emitPrintBuiltin(cg, handles.writeBuiltin, handles.printValueRaw, entry.write,
@@ -22146,9 +22235,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitErrorBuiltin(cg, handles.errorBuiltin, handles.alloc, fail, handles.strBuiltin,
                    msgOom, msgErrorCodeType, msgErrorArgc);
   emitNonNullBuiltin(cg, handles.nonNullBuiltin, fail, msgNonNull);
-  emitStrBuiltin(cg, handles.strBuiltin, handles.alloc, fail,
-                 dtoaHandles.formatDouble, reprToString, msgOom, textTrue, textFalse,
-                 textNil, textPtr, msgStrBad, msgStrArgc);
+  emitStrBuiltin(cg, handles.strBuiltin, handles.alloc, fail, dtoaHandles.formatDouble,
+                 handles.dtoaBlock, dtoaSlot, reprToString, msgOom, textTrue, textFalse, textNil,
+                 textPtr, msgStrBad, msgStrArgc);
   emitRangeBuiltin(cg, handles.rangeBuiltin, handles.alloc, fail, msgOom,
                    msgRangeBounds);
   emitSliceBuiltin(cg, handles.sliceBuiltin, env, msgSliceStart, msgSliceEnd,
@@ -22463,6 +22552,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                      extras.traceTopSlot, extras.traceRingSlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
+  emitDtoaBlock(cg, handles.dtoaBlock, handles.alloc, kDtoaFrameBytes, fail, msgOom);
   dtoa::emitDtoa(cg, dtoaHandles);
   parse_float::emitParseFloat(cg, parseFloatHandles, dtoaHandles);
 

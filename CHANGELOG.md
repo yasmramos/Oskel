@@ -11,6 +11,44 @@ may change between minor versions.
 
 ### Added
 
+- **A `classes-shared` benchmark and per-language sources.** The `classes`
+  workload over a class with no `init` is the only shape the AOT backend gives
+  a shared method table (PHASE 6.8), so the pair of rows separates what the
+  per-instance table costs in time (about 10% on the recorded machine) from
+  what it costs in memory. The row is Oskel-only, and the runner now knows
+  which source suffix each column needs: a benchmark a language does not have
+  reports `n/a` with the missing file named, instead of the `fail` a missing
+  file used to produce. `docs/benchmarks.md` is regenerated.
+
+- **`oskel-fmt`, the formatter.** A new front-end executable rewrites a source
+  into a canonical layout: two-space indentation, one space around the
+  unambiguous operators, one space after `,`/`;`, no space before `)`/`]`/`.`,
+  collapsed blank lines and a single trailing newline. It consumes the
+  compiler's own token stream (`lexWithTrivia`, which now carries each token's
+  leading trivia and raw byte range), re-emits every token from its source
+  range, and therefore changes whitespace only: strings, escapes,
+  interpolations, numbers and comments survive byte for byte, and
+  `lex(output)` equals `lex(input)` token for token. Spacing around `<`/`>` and
+  `?`/`:` is preserved, because only a parser can tell a generic call from a
+  comparison and a ternary from an optional type. `oskel-fmt --check` exits 1
+  on a file that would change, and the same command line is reachable as
+  `oskel fmt`. The layout is idempotent; `tests/format_test.cpp`
+  and `tests/run_fmt_case.cmake` pin the rules and the CLI, and the corpus
+  (`tests/*.oskl`, `examples/*.oskl`, `std/**` and `tools/oskelp/src/**`) was
+  formatted and recompiled with zero divergences. See `docs/oskel-fmt.md`.
+
+- **`oskel-lsp`, the language server.** A front-end executable that speaks
+  JSON-RPC/LSP over stdin/stdout. It publishes the compiler's parse errors,
+  compile errors and warnings (`checkProgram`, the same compile half
+  `oskel --check` now uses) and answers `textDocument/formatting` with the
+  `oskel-fmt` core, so the editor and the CLI cannot disagree. Diagnostics
+  convert the compiler's UTF-8 byte column to LSP's UTF-16 code units, and a
+  module error whose line falls past the open buffer is clamped to its last
+  line. `tests/lsp_json_test.cpp` covers the JSON reader/writer and
+  `tests/lsp_session.py` drives the real executable through `initialize`, a
+  parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
+  `shutdown` and `exit`. See `docs/oskel-lsp.md`.
+
 - **`asm fn` aggregate and variadic parameters (PHASE 13.8).** A struct
   parameter now arrives as a pointer to a private frame copy and a struct
   return is written through `r10` (or the hidden `sret` pointer), so a body can
@@ -406,6 +444,26 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+
+- **The tiered JIT compiles a proto that contains a loop on its first call.**
+  Compilation was tiered on a proto's *calls*, so a leaf function called once
+  that loops for millions of iterations -- `fn arith()` in the benchmark suite
+  -- never reached the threshold and ran interpreted. `Jit::getHot` now checks
+  for a backward branch (`protoHasLoop`) and compiles immediately; a leaf
+  without a loop still waits for `kHotThreshold` calls. `arith` on the VM goes
+  from 4445 ms to 14.4 ms, and `jit_test` pins that a loop proto compiles on its
+  first call and computes the interpreter's result.
+
+- **Map literals and class instances allocate their entry block once.** The
+  compiler passes a map or struct literal's entry count as `NEWTABLE`'s `b`,
+  and the AOT runtime pre-sizes the block instead of growing it on the first
+  insert (the VM and WebAssembly keep ignoring the hint, so the bytecode and
+  the observable behaviour are unchanged). A class instance map is now a
+  literal with one entry per field, and the append path checks the capacity and
+  the hash index inline, so `blockEnsure` and `mapIndexInsert` are reached only
+  when they have work. The `classes` benchmark's AOT image goes from 87.9 ms to
+  70.8 ms and a two-entry map literal from 37 ms to 18 ms per 200 000, with the
+  same checksum on all three engines.
 
 - **`std.ui` is split into widget class modules.** `std/ui.oskl` is now the
   facade: each widget lives in `std/ui/widgets/<Name>.oskl` (a class module),

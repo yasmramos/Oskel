@@ -43,3 +43,23 @@ print(double("1.2345678901234567e150"));
 print(double("5e-324"));
 print(double("1.2345678901234567e150"));
 print(double("5e-324"));
+
+// The formatter reuses one arena block across calls (BACKLOG §6 item 15), so a
+// loop that formats thousands of values must not corrupt an earlier result or
+// drift. The alternating values catch a block that is allocated per call and
+// then freed by the arena cursor, and the long run catches reuse of the same
+// `Scratch` -- the output must be identical to the single-shot forms above.
+var i = 0;
+var total = 0;
+while (i < 500) {
+    total = total + str(i * 0.25).length;
+    if (i % 97 == 0) { print("loop", i, i * 0.25); }
+    i = i + 1;
+}
+print("loop length sum =", total);
+var j = 0;
+while (j < 3) {
+    print("again", 1.0 / 3.0, 2.5e-8, -0.0, 1.7976931348623157e308);
+    j = j + 1;
+}
+print("interp loop", "${0.1}", "${0.1}", "${0.1}");

@@ -644,6 +644,10 @@ struct GlobalSlots {
 constexpr const char* kAotRandomStateGlobal = "$randomState";
 constexpr const char* kAotMutexTableGlobal = "$mutexTable";
 constexpr const char* kAotChannelTableGlobal = "$channelTable";
+// The Float/Double formatters (print, `str`, `$str` and the repr builder) share
+// one arena block -- the dtoa `Scratch` plus its text buffer -- instead of
+// reserving it on the stack at every call site (BACKLOG §6 item 15).
+constexpr const char* kAotDtoaBlockGlobal = "$dtoaBlock";
 // The hidden global that points at the shared block holding the arena cursor and
 // end across a C callback. A C caller expects r13/r14/r15 preserved, but those
 // are the Oskel arena/global state, so the callback body parks them here while
@@ -3180,9 +3184,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       break;
     }
     case OpCode::NEWTABLE:
-      // R[a] = a fresh array (`c == 0`) or map (`c == 1`); `b` is a capacity
-      // hint the runtime ignores, exactly like the VM (PHASE 6c).
+      // R[a] = a fresh array (`c == 0`) or map (`c == 1`). `b` is the element
+      // or entry count of a literal; the runtime pre-sizes the block with it,
+      // which is only a capacity (the VM ignores it too).
       cg.movImm(X64Reg::Rdi, instr.c);
+      cg.movImm(X64Reg::Rsi, instr.b);
       cg.callLabel(rt.tableNew);
       storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       break;
@@ -4071,6 +4077,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     globals.slotOfName[kAotChannelTableGlobal] = channelTableSlot;
   }
 
+  // The dtoa block is reserved unconditionally: `print`, `str` and the repr
+  // builder are emitted whether or not the program calls them, and each
+  // references the slot. The block itself is allocated from the arena the first
+  // time a Float/Double is formatted, so a program that never formats one pays
+  // only the 16-byte slot.
+  const int dtoaSlot = globals.count++;
+  globals.slotOfName[kAotDtoaBlockGlobal] = dtoaSlot;
+
   // `pcall` needs the same treatment for a different reason: the error sink has
   // to find the innermost handler from a plain call, so the handler's address
   // lives in a hidden global the sink reads. `collectGlobals` pre-assigns
@@ -4666,7 +4680,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,
-                 pcallHandlerSlot, extras, &callbackSignatures, pcallKeySlot);
+                 pcallHandlerSlot, extras, &callbackSignatures, pcallKeySlot, dtoaSlot);
   setRuntimeUnwind(nullptr);
   // The `asm fn` bodies are local functions called by their thunks. They are
   // emitted after the runtime so no path falls into them; their labels are
