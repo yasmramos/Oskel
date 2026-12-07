@@ -342,8 +342,9 @@ int PlatformFreestanding::open(const char*, OpenMode, unsigned) { unsupported();
 void PlatformFreestanding::close(int) { unsupported(); }
 bool PlatformFreestanding::seek(int, std::int64_t, SeekOrigin) { unsupported(); }
 std::int64_t PlatformFreestanding::tell(int) { unsupported(); }
-int PlatformFreestanding::waitReadable(const std::int64_t*, std::size_t, int,
-                                          std::int64_t*) { unsupported(); }
+int PlatformFreestanding::waitReadable(const std::int64_t*, std::size_t, int, std::int64_t*) {
+  unsupported();
+}
 bool PlatformFreestanding::remove(const char*) { unsupported(); }
 bool PlatformFreestanding::rename(const char*, const char*) { unsupported(); }
 bool PlatformFreestanding::makeDirectory(const char*) { unsupported(); }

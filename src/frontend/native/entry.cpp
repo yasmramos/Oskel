@@ -129,7 +129,7 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted, boo
   const std::int64_t kFrameBytes = hosted && sockets ? 1664 : 1088;  // sockets add 64 WSAPOLLFDs
   constexpr std::int64_t kHandlesOffset = 32;
   constexpr std::int64_t kPollOffset = 544;
-  constexpr std::int64_t kPollEntry = 16;   // WSAPOLLFD: SOCKET, events, revents, padding
+  constexpr std::int64_t kPollEntry = 16;           // WSAPOLLFD: SOCKET, events, revents, padding
   constexpr std::int64_t kPollReadNormal = 0x0100;  // POLLRDNORM
   constexpr std::int64_t kTimeout = -24;
   constexpr std::int64_t kWaiting = -32;
@@ -2386,8 +2386,7 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
 }
 
 std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                       CodeGen::Label programEntry, bool exportMain,
-                                       bool sockets) {
+                                       CodeGen::Label programEntry, bool exportMain, bool sockets) {
   // Every call into the UCRT is a Microsoft x64 call: the first four integer
   // arguments travel in rcx/rdx/r8/r9 and the caller reserves 32 bytes of
   // shadow space. `sub rsp, 32` after the frame leaves rsp 16-byte aligned at

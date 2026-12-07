@@ -480,8 +480,7 @@ int PlatformPosix::waitReadable(const std::int64_t* fds, std::size_t count, int 
   using WsaPollFn = int (*)(WSAPOLLFD*, ULONG, INT);
   static WsaPollFn wsaPoll = [] {
     HMODULE ws2 = ::LoadLibraryA("ws2_32.dll");
-    return ws2 != nullptr ? reinterpret_cast<WsaPollFn>(::GetProcAddress(ws2, "WSAPoll"))
-                          : nullptr;
+    return ws2 != nullptr ? reinterpret_cast<WsaPollFn>(::GetProcAddress(ws2, "WSAPoll")) : nullptr;
   }();
   if (wsaPoll != nullptr) {
     std::vector<WSAPOLLFD> set(count);
