@@ -126,11 +126,13 @@ class Jit {
   // API: tools and tests that already decided to compile use it.
   JitFunction* get(const std::shared_ptr<const Bytecode>& proto);
 
-  // Tiered entry used by the VM: the first `kHotThreshold - 1` eligible calls
-  // return nullptr and stay interpreted, then the proto is compiled and every
-  // later call runs natively. A proto outside the subset is analyzed once and
-  // then reported as a miss without recompiling. Returns nullptr for a cold or
-  // rejected proto.
+  // Tiered entry used by the VM. A proto whose body has a loop is compiled on
+  // its first eligible call: a call counter never fires for a function called
+  // once that loops for millions of iterations, and the loop repays the
+  // compilation immediately. A leaf without a loop stays interpreted for the
+  // first `kHotThreshold - 1` calls and is compiled at the threshold. A proto
+  // outside the subset is analyzed once and then reported as a miss without
+  // recompiling. Returns nullptr for a cold or rejected proto.
   JitFunction* getHot(const std::shared_ptr<const Bytecode>& proto);
 
   // Drops every compiled function.
@@ -144,10 +146,10 @@ class Jit {
   // session that never ends, not to bound a hot path.
   static constexpr std::size_t kMaxEntries = 256;
 
-  // Eligible calls a proto receives before the VM compiles it. Four keeps a
-  // one-off call out of the JIT while still compiling a loop body almost
-  // immediately; the first calls run on the interpreter, so tiering cannot
-  // change a result.
+  // Eligible calls a loop-free proto receives before the VM compiles it. Four
+  // keeps a one-off call out of the JIT; a proto with a loop does not wait,
+  // because one call can run the loop millions of times. The first calls run
+  // on the interpreter, so tiering cannot change a result.
   static constexpr std::uint32_t kHotThreshold = 4;
 
   std::size_t size() const { return functions_.size(); }
