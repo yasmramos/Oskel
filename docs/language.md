@@ -355,6 +355,10 @@ non-bool; see [oskelint](oskelint.md#truthy-condition-opt-in).
 - Strings are compared by content.
 - Errors are compared by content (message and code).
 - Arrays and maps are compared **structurally**, in depth.
+- Class instances compare structurally over their **declared fields**; the
+  method table is not part of the comparison. The class name is part of the
+  identity, so an instance is never equal to a plain map or to an instance of a
+  different class (see §4.7).
 - Ranges compare start, end and inclusiveness.
 - Functions are compared by identity (the very same function).
 - Values of different types (except the numeric types) are not equal: `0 == false` is `false`.
@@ -1423,9 +1427,13 @@ let r: Rect = Rect(3, 5);
 print(area(r));   // 15
 ```
 
-Two instances are distinct map values, and because their method entries are
-distinct closures (closures compare by identity, §3.2), two instances compare
-unequal even when every field matches. Compare fields, not instances.
+Two instances of the same class compare structurally over their declared
+fields (§3.2): the method table lives outside the map entries, so the
+per-instance method closures never take part in `==`. The class name is part of
+the identity, so an instance is never equal to a plain map — the `struct Point`
+distinction — or to an instance of a different class, including a subclass
+instance against its parent. The identity is the class **name**, so a class of
+the same name declared in another module is the same class.
 
 Because a class desugars to a top-level constructor `fn`, its name **is** a
 module's public name: a class declared in a module is reachable through the
