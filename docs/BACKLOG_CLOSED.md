@@ -16,6 +16,20 @@ the ones that only ever had a one-line record.
 
 ### 1. VM (`src/runtime/vm.cpp`)
 
+4. **[P2]** `callNative` always copied the arguments for reentrancy safety,
+   even when the native never reenters. `CALL` now fills one argument vector per
+   native call depth (`VM::nativeArgsSlot`, a `std::deque` so a growing depth
+   never moves the slot a live call is reading) and `callNativeAt` borrows it
+   and clears it on the way out, so a builtin in a loop allocates nothing. A
+   builtin that re-enters the VM (`map`, `filter`, a comparator) runs one depth
+   deeper and takes the next vector, which is what keeps the outer call's
+   arguments valid -- the reason the copy existed. `len()` 5M times 1.29 s ->
+   1.22 s (82 -> 67 ns per call), a mixed loop of 4M builtin calls 0.71 s ->
+   0.66 s. `tests/vm_test.cpp::testNativeCallReusesOneBufferPerDepth` pins the
+   arity change (a 3-argument call followed by a 1-argument one) and the nested
+   depth (`map` inside `map`); without the depth loop the nested case corrupts
+   the heap.
+
 5. **[P2]** `CALL` copies the arguments into a `std::vector` before
    entering the frame, one allocation per call. Pass a view into the register
    window.
@@ -23,8 +37,8 @@ the ones that only ever had a one-line record.
    `CALL` now reads `R[a+1 .. a+argc]` in place: `pushOskelFrameFromWindow`
    shares one `pushFrameImpl` body with the vector entry point, and the JIT's
    `jitFor`/`JitFunction::call` take a borrowed `const Value*` window, so only a
-   native -- which owns its arguments across a re-entry -- still builds a
-   vector. The arguments are *copied* into the new window, so the caller's
+   native still takes a vector, and it no longer builds one per call (§1 #4).
+   The arguments are *copied* into the new window, so the caller's
    registers keep their values. `fib` (2.7M JIT calls) 847 -> 771 ms, `classes`
    (600k interpreted calls) 1261 -> 1249 ms; `vm_test`'s
    `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the

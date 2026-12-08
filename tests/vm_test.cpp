@@ -1244,6 +1244,31 @@ void testArrayCallbackReentersTheVm() {
   assert(threw);
 }
 
+void testNativeCallReusesOneBufferPerDepth() {
+  TEST_SCOPE();
+  // `CALL` fills one argument vector per native depth instead of building a new
+  // one per call, so the buffer must hold exactly the arguments of the call in
+  // progress: a three-argument call followed by a one-argument call must not
+  // leave the old tail where `len` can see it.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let xs = [];\n"
+                              "xs.push(1, 2, 3);\n"
+                              "let n = len(\"abc\");\n"
+                              "let total = xs[0] + xs[1] + xs[2];\n"));
+  assert(requireGlobal(vm, "n").asInt() == 3);
+  assert(requireGlobal(vm, "total").asInt() == 6);
+
+  // `map` inside `map` keeps two native depths live at once: the inner call
+  // must fill a different vector than the outer one it is running under.
+  VM nested;
+  registerBuiltins(nested);
+  runOrFail(nested, compileSource("let rows = [[1, 2], [3]];\n"
+                                  "let doubled = rows.map(row => row.map(x => x * 2));\n"
+                                  "let sum = doubled[0][0] + doubled[0][1] + doubled[1][0];\n"));
+  assert(requireGlobal(nested, "sum").asInt() == 12);
+}
+
 void testRuntimeErrorCarriesSourcePosition() {
   TEST_SCOPE();
   Bytecode bytecode = compileSource("let a = 1;\nlet b = 1 / 0;\n");
@@ -2845,6 +2870,7 @@ int main() {
   testPcallCatchesHostExceptions();
   testVmCallsBoundMethods();
   testArrayCallbackReentersTheVm();
+  testNativeCallReusesOneBufferPerDepth();
   testRuntimeErrorCarriesSourcePosition();
   testFunctionCallAndReturn();
   testFunctionWithoutReturnYieldsNil();

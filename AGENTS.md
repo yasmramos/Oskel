@@ -2558,6 +2558,17 @@ corpus are clean.
   into `nil`; `tests/build_binary.cmake` feeds the same `OSKEL_STDIN` file to
   the VM and the image, and `native_build_input` is out of the VM glob because
   the glob would block on a terminal.
+- **A native never owns its argument vector.** The VM keeps one vector per
+  native call depth (`VM::nativeArgsSlot`, a `std::deque` so a deeper call never
+  moves the slot a live one is reading), `CALL` refills it and `callNativeAt`
+  clears it on the way out, so a builtin in a loop allocates nothing
+  (BACKLOG §1 #4, closed). A builtin must therefore copy anything it keeps, and
+  a builtin that re-enters the VM (`map`, `filter`, a comparator) runs one depth
+  deeper and takes the next vector -- that is what keeps the arguments its
+  caller is still reading valid. `nativeArgsSlot` grows *to* the depth in use,
+  not by one: a call reached from C++ (`map` invoking a VM closure) skips the
+  depths below it, and indexing past the end there corrupted the heap
+  (`tests/vm_test.cpp::testNativeCallReusesOneBufferPerDepth`).
 - A check that reads the source tree must name the *basename* of the file it
   wants, never a fixed `src/<name>.cpp` path, and must fail loudly when the file
   is missing. `tests/check_vscode_grammar.cmake` reads the keyword table, the

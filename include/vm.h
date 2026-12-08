@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -140,6 +141,9 @@ class VM : public Runtime {
   // collision entirely: the cell cannot be clobbered and survives the shrinking
   // of the shared local windows.
   std::vector<CellPtr> scratchCells_;
+  // One reusable argument vector per native call depth (BACKLOG §1 #4).
+  std::deque<std::vector<Value>> nativeArgs_;
+  std::size_t nativeDepth_ = 0;
   std::shared_ptr<VMShared> shared_;
   std::shared_ptr<ThreadManager> threads_;
 
@@ -265,7 +269,20 @@ class VM : public Runtime {
   void pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std::size_t resultReg,
                      int line, int col);
 
+  // Calls a native with a vector the caller already owns.
   Value callNative(Function& fn, std::vector<Value> args, int line, int col);
+
+  // Calls a native over `args`, which this call borrows and clears on the way
+  // out. `CALL` fills the depth's own slot (`nativeArgsSlot`) instead of
+  // building a vector per call, so a builtin in a loop allocates nothing.
+  Value callNativeAt(Function& fn, std::vector<Value>& args, int line, int col);
+
+  // The argument vector of the native call in progress at this depth. A native
+  // that re-enters the VM (`map`, `filter`, a comparator) runs one level deeper
+  // and takes the next slot, so the vector its caller is reading is never the
+  // one the nested call fills. A deque keeps every slot's address stable as the
+  // depth grows, which a vector of vectors would not.
+  std::vector<Value>& nativeArgsSlot();
 
   // Resolves every `extern "C"` symbol in `proto` and its children and binds
   // each to a marshalling native, before the proto runs. A symbol the platform

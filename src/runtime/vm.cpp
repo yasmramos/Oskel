@@ -144,21 +144,36 @@ JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto, const Valu
   return jit_.getHot(proto);
 }
 
+std::vector<Value>& VM::nativeArgsSlot() {
+  // A call that reaches a native from C++ (`map` invoking its callback) skips
+  // the depths below it, so the pool grows to the depth in use, not by one.
+  while (nativeDepth_ >= nativeArgs_.size()) nativeArgs_.emplace_back();
+  return nativeArgs_[nativeDepth_];
+}
+
 Value VM::callNative(Function& fn, std::vector<Value> args, int line, int col) {
+  return callNativeAt(fn, args, line, col);
+}
+
+Value VM::callNativeAt(Function& fn, std::vector<Value>& args, int line, int col) {
   int savedLine = currentLine;
   int savedCol = currentCol;
   // A native that receives Oskel closures (map/filter/forEach/...) may invoke
-  // them through this very `callNative` entry point. Capturing the raw vector
-  // slot in a `std::function` and re-entering here would invalidate it on
-  // reallocation (PHASE 6b: nested callback support). Copy the arguments so
-  // every level owns its own storage.
-  std::vector<Value> ownedArgs(std::move(args));
+  // them through this very entry point. Each depth owns its own vector
+  // (`nativeArgsSlot`), so a nested call fills a different one instead of
+  // reallocating the storage its caller is still reading (PHASE 6b).
+  ++nativeDepth_;
+  struct RestoreDepth {
+    std::size_t& depth;
+    ~RestoreDepth() { --depth; }
+  } restore{nativeDepth_};
   currentLine = line;
   currentCol = col;
   try {
-    Value result = fn.native(*this, ownedArgs);
+    Value result = fn.native(*this, args);
     currentLine = savedLine;
     currentCol = savedCol;
+    args.clear();
     return result;
   } catch (RuntimeError& error) {
     if (error.line == 0) {
@@ -167,6 +182,7 @@ Value VM::callNative(Function& fn, std::vector<Value> args, int line, int col) {
     }
     currentLine = savedLine;
     currentCol = savedCol;
+    args.clear();
     throw;
   }
 }
@@ -1017,10 +1033,10 @@ Value VM::runFrames(std::size_t stopDepth) {
             frames_[frameIndex].regBase + static_cast<std::size_t>(instruction.a) + 1;
 
         if (function->isNative()) {
-          std::vector<Value> args;
-          args.reserve(static_cast<std::size_t>(argc));
-          for (int i = 0; i < argc; ++i) args.push_back(registers_[argBase + i]);
-          setReg(instruction.a, callNative(*function, std::move(args), line, col));
+          std::vector<Value>& args = nativeArgsSlot();
+          args.assign(registers_.begin() + static_cast<std::ptrdiff_t>(argBase),
+                      registers_.begin() + static_cast<std::ptrdiff_t>(argBase + argc));
+          setReg(instruction.a, callNativeAt(*function, args, line, col));
         } else if (JitFunction* jitted =
                        jitFor(function->proto, registers_.data() + argBase, argc)) {
           // The JIT, when enabled and the proto is accepted, runs the call
