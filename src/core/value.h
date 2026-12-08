@@ -552,6 +552,12 @@ struct Array : RefCounted, GcNode {
 
 // Insertion-ordered string-keyed map.
 struct Map : RefCounted, GcNode {
+  // A map with more entries than this keeps a name -> position index; a
+  // smaller one scans `entries`, which is what a record, a config table and a
+  // class instance need and what a per-key hash node costs more to maintain
+  // than the scan costs to run. `index` is empty while the map is small.
+  static constexpr std::size_t kIndexThreshold = 8;
+
   std::vector<std::pair<std::string, Value>> entries;
   std::unordered_map<std::string, size_t> index;
   // Class identity (PHASE 12). A plain map leaves both empty; a class
@@ -565,6 +571,9 @@ struct Map : RefCounted, GcNode {
   bool has(const std::string& key) const;
   const Value* get(const std::string& key) const;
   Value* get(const std::string& key);
+  // Position of `key` in `entries`, or `npos`.
+  static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+  std::size_t find(const std::string& key) const;
   void set(const std::string& key, Value value);
   bool erase(const std::string& key);
   void clear();
