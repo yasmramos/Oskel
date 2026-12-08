@@ -1265,6 +1265,47 @@ let emptyTableRoot = ui.Window("Empty table", 160, 60, emptyTable);
 ui.layout(emptyTableRoot, 160, 60);
 assertEq(len(ui.commands(emptyTable)), 1);
 
+// Relative column weights, right/center alignment and a custom header style
+// share the same clipped text path as the default equal-width table.
+let weightedTable = ui.Table(["A", "B", "C"], [["one", "two", "x"]])
+  .withColumnWeights([1, 2, 1])
+  .withAlignments(["left", "right", "center"])
+  .withHeaderStyle(0xFFF1F5F9, 0xFF475569, 30);
+let weightedRoot = ui.Window("Weighted table", 240, 80, weightedTable);
+ui.layout(weightedRoot, 240, 80);
+let weightedCommands = ui.commands(weightedTable);
+assertEq(weightedCommands[1].kind, "rect");
+assertEq(weightedCommands[1].h, 30);
+assertEq(weightedCommands[1].color, 0xFFF1F5F9);
+let weightA = findText(weightedCommands, "A");
+assertEq(weightA.x, 16);
+assertEq(weightA.w, 40);
+assertEq(weightA.color, 0xFF475569);
+let weightB = findText(weightedCommands, "B");
+assertEq(weightB.x, 160);
+assertEq(weightB.w, 8);
+let weightC = findText(weightedCommands, "C");
+assertEq(weightC.x, 200);
+assertEq(weightC.w, 8);
+let weightOne = findText(weightedCommands, "one");
+assertEq(weightOne.x, 16);
+let weightTwo = findText(weightedCommands, "two");
+assertEq(weightTwo.x, 143);
+let weightX = findText(weightedCommands, "x");
+assertEq(weightX.x, 200);
+
+// A right-aligned blank cell stays inside its column; a command width that
+// spans the whole column would push its right edge past the table.
+let blankTable = ui.Table(["A", "B"], [["one", ""]])
+  .withAlignments(["left", "right"]);
+let blankRoot = ui.Window("Blank right cell", 240, 80, blankTable);
+ui.layout(blankRoot, 240, 80);
+let blankCell = findText(ui.commands(blankTable), "");
+assert(blankCell != nil);
+assertEq(blankCell.w, 0);
+assert(blankCell.x + blankCell.w <= blankTable.x + blankTable.w);
+
+
 // `withSelectable` turns the table into a focusable widget: a click, the
 // arrow keys, Home/End and PageUp/PageDown move the row selection.
 var tablePickCount = 0;

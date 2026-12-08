@@ -4,8 +4,10 @@ import std.ui.widgets.List as List;
 import std.ui.widgets.internal as internal;
 
 // A data table. `columns` holds the header labels and `rows` holds one array
-// of cell strings per row. Columns share the available width equally; a cell
-// is clipped to its column and is never wrapped or edited. The table is
+// of cell strings per row. Columns share the available width equally by
+// default; `withColumnWeights` sets relative widths and `withAlignments` sets
+// left, right or center per column. A cell is clipped to its column and is
+// never wrapped or edited. The table is
 // display-only until `withSelectable` installs a callback; then a click and
 // the keyboard select a row, and without it a click falls through to the
 // widget behind it. `withSortable` makes a header click sort the rows by that
@@ -22,7 +24,10 @@ class Table extends List {
   sortColumn: int = -1;
   sortAscending: bool = true;
   onSort: function = nil;
+  columnWeights: array = [];
+  alignments: array = [];
   _widths: array = [];
+  _measureFn: any = nil;
 
   fn init(columns: array, rows: array) {
     super(rows, -1, nil);
@@ -56,6 +61,28 @@ class Table extends List {
 
   fn withSortColumn(column: int, ascending: bool) {
     _ = self.sortBy(column, ascending);
+    return self;
+  }
+
+  // Relative column widths. The default empty list shares the width equally;
+  // a list whose length differs from `columns` is ignored.
+  fn withColumnWeights(weights: array) {
+    self.columnWeights = weights;
+    return self;
+  }
+
+  // Per-column alignment: "left" (default), "right" or "center".
+  fn withAlignments(values: array) {
+    self.alignments = values;
+    return self;
+  }
+
+  fn withHeaderStyle(background: int, color: int, height: int) {
+    self.headerBackground = background;
+    self.headerColor = color;
+    if (height > 0) {
+      self.headerHeight = height;
+    }
     return self;
   }
 
@@ -138,6 +165,7 @@ class Table extends List {
   }
 
   fn measure(maxWidth: int, measure: function): array {
+    self._measureFn = measure;
     return [self.preferredWidth,
             self.padding * 2 + self._headerSize() +
               len(self.rows) * self.rowHeight];
@@ -152,17 +180,96 @@ class Table extends List {
     if (contentW < 0) {
       contentW = 0;
     }
-    let base = int(contentW / count);
+    var weighted = len(self.columnWeights) == count;
+    var total = 0;
+    if (weighted) {
+      for weight in self.columnWeights {
+        if (weight > 0) {
+          total = total + weight;
+        }
+      }
+      if (total <= 0) {
+        weighted = false;
+      }
+    }
+    var used = 0;
     var index = 0;
     while (index < count) {
-      var width = base;
-      if (index == count - 1) {
-        width = contentW - base * (count - 1);
+      var width = 0;
+      if (weighted) {
+        if (index == count - 1) {
+          if (self.columnWeights[index] > 0) {
+            width = contentW - used;
+          }
+        } else {
+          let weight = self.columnWeights[index] > 0
+            ? self.columnWeights[index] : 0;
+          width = int(contentW * weight / total);
+        }
+      } else {
+        let base = int(contentW / count);
+        if (index == count - 1) {
+          width = contentW - base * (count - 1);
+        } else {
+          width = base;
+        }
+      }
+      if (width < 0) {
+        width = 0;
       }
       widths[len(widths)] = width;
+      used = used + width;
       index = index + 1;
     }
     return widths;
+  }
+
+  fn _textWidth(text: string, size: int): int {
+    let metric = self._measureFn;
+    if (metric == nil) {
+      return len(text) * int(size * 0.6);
+    }
+    return metric(text, size);
+  }
+
+  fn _textX(cellX: int, columnW: int, text: string, column: int): int {
+    let left = cellX + self.padding;
+    var align = "left";
+    if (column < len(self.alignments)) {
+      align = self.alignments[column];
+    }
+    if (align == "right") {
+      let width = self._textWidth(text, self.size);
+      var x = cellX + columnW - self.padding - width;
+      if (x < left) {
+        x = left;
+      }
+      return x;
+    }
+    if (align == "center") {
+      let width = self._textWidth(text, self.size);
+      var x = cellX + int((columnW - width) / 2);
+      if (x < left) {
+        x = left;
+      }
+      return x;
+    }
+    return left;
+  }
+
+  fn _textW(innerW: int, text: string, column: int): int {
+    if (column >= len(self.alignments)) {
+      return innerW;
+    }
+    let align = self.alignments[column];
+    if (align != "right" && align != "center") {
+      return innerW;
+    }
+    let width = self._textWidth(text, self.size);
+    if (width > innerW) {
+      return innerW;
+    }
+    return width;
   }
 
   fn _inHeader(y: int): bool {
@@ -214,6 +321,7 @@ class Table extends List {
 
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
+    self._measureFn = measure;
     self._widths = self._computeWidths(self.w - self.padding * 2);
     return self;
   }
@@ -275,9 +383,9 @@ class Table extends List {
             label = label + (self.sortAscending ? " ^" : " v");
           }
           internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
-          internal.push(out, "text", headerX + self.padding,
+          internal.push(out, "text", self._textX(headerX, columnW, label, column),
                 headerY + int((headerSize + self.size) / 2),
-                innerW, self.size, headerColor,
+                self._textW(innerW, label, column), self.size, headerColor,
                 label, self.size);
           internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
                 0);
@@ -312,9 +420,11 @@ class Table extends List {
             cellColor = self.selectedColor;
           }
           internal.push(out, "clip", cellX, rowY, columnW, self.rowHeight, 0, "", 0);
-          internal.push(out, "text", cellX + self.padding,
+          internal.push(out, "text",
+                self._textX(cellX, columnW, row[column], column),
                 rowY + int((self.rowHeight + self.size) / 2),
-                innerW, self.size, cellColor, row[column], self.size);
+                self._textW(innerW, row[column], column), self.size, cellColor,
+                row[column], self.size);
           internal.push(out, "clipEnd", cellX, rowY, columnW, self.rowHeight, 0, "",
                 0);
         }
