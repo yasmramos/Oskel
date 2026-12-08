@@ -1520,6 +1520,20 @@ if(BUILD_TESTING)
     set_tests_properties(oskel.build_hosted_thread_pcall PROPERTIES TIMEOUT 60)
   endif()
 
+  # Cross-compilation is the AOT backend's headline property: one host emits
+  # every container with no C compiler, SDK or target sysroot. The test also
+  # pins the short `--target` aliases to their canonical names byte for byte,
+  # checks determinism and the static Linux image, and runs the image of the
+  # host's own target against the VM. It is registered on every host because
+  # only the *execution* half depends on the host's architecture.
+  add_test(NAME oskel.cross_targets
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.cross_targets"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cross_targets.cmake")
+  set_tests_properties(oskel.cross_targets PROPERTIES TIMEOUT 180)
+
   # --- `oskel build`: compile to a native binary and run it (PHASE 7d/7e) ---
   # The AOT backend has a Linux and a Windows target. One fixture list drives
   # both: every case builds for the host's target and runs the image, and the
