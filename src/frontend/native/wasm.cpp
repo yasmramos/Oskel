@@ -1528,6 +1528,8 @@ struct Runtime {
   std::uint32_t emitMapDelete();
   std::uint32_t emitMapClear();
   std::uint32_t emitEquals();
+  void emitAssembleParts(Func& f, std::uint32_t parts, std::uint32_t len, std::uint32_t sep,
+                         std::uint32_t open, std::uint32_t close);
   std::uint32_t emitToStrDepthBody(std::uint32_t index);
   std::uint32_t emitReprDepthBody(std::uint32_t index);
   std::uint32_t emitIndexGet();
@@ -7503,10 +7505,9 @@ void Runtime::emitArrayMethods() {
     Func f(m, methodHelpers[kMethodArrayJoin], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32), sep = f.addLocal(kI32),
-                  out = f.addLocal(kI32), parts = f.addLocal(kI32), itemStr = f.addLocal(kI32),
-                  dst = f.addLocal(kI32);
-    std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64), total = f.addLocal(kI64),
-                  itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64);
+                  parts = f.addLocal(kI32), itemStr = f.addLocal(kI32), empty = f.addLocal(kI32);
+    std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64), itemTag = f.addLocal(kI64),
+                  itemPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
     f.i32GtS();
@@ -7532,31 +7533,22 @@ void Runtime::emitArrayMethods() {
     // An empty receiver joins to the empty string, like the hosted loop.
     f.i32c(0);
     f.call(newStr);
-    f.lset(out);
+    f.lset(empty);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
-    // Two passes: render every item once and total the bytes, then allocate
-    // the result exactly and copy. Appending with `concat` per item
-    // reallocated and copied the accumulator every time, which is quadratic
-    // (BACKLOG §6 item 36).
-    f.lget(len);
-    f.i64c(0);
-    f.i64Eq();
-    f.i32Eqz();
-    f.if_();
     f.lget(header);
     f.i64Load(kArrayItemsOffset);
     f.i32WrapI64();
     f.lset(addr);
+    // Two passes: render every item once into a table, then assemble in one
+    // allocation (BACKLOG §6 item 36).
     f.lget(len);
     f.i32WrapI64();
     f.i32c(4);
     f.i32Mul();
     f.call(alloc);
     f.lset(parts);
-    f.i64c(0);
-    f.lset(total);
     f.i64c(0);
     f.lset(i);
     f.block();
@@ -7581,115 +7573,25 @@ void Runtime::emitArrayMethods() {
     f.i32Add();
     f.i64Load(8);
     f.lset(itemPayload);
+    f.lget(parts);
+    f.lget(i);
+    f.i32WrapI64();
+    f.i32c(4);
+    f.i32Mul();
+    f.i32Add();
     f.lget(itemTag);
     f.lget(itemPayload);
     f.call(toStr);
-    f.lset(itemStr);
-    f.lget(parts);
-    f.lget(i);
-    f.i32WrapI64();
-    f.i32c(4);
-    f.i32Mul();
-    f.i32Add();
-    f.lget(itemStr);
     f.i32Store(0);
-    f.lget(total);
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i64Add();
-    f.lset(total);
-    f.lget(i);
-    f.i64c(0);
-    f.i64GtU();
-    f.if_();
-    f.lget(total);
-    f.lget(sep);
-    f.i64Load(0);
-    f.i64Add();
-    f.lset(total);
-    f.end();
     f.lget(i);
     f.i64c(1);
     f.i64Add();
     f.lset(i);
     f.br(0);
-    f.end();
-    f.end();
-    // A result past the 32-bit address space cannot be allocated: `newStr`
-    // takes an `i32` length, so the wrapped value would under-allocate.
-    f.lget(total);
-    f.i64c(0xFFFFFFFFLL);
-    f.i64GtU();
-    f.if_();
-    emitFailStatic(f, sOutOfMemory);
-    f.end();
-    f.lget(total);
-    f.i32WrapI64();
-    f.call(newStr);
-    f.lset(out);
-    f.lget(out);
-    f.i32c(8);
-    f.i32Add();
-    f.lset(dst);
-    f.i64c(0);
-    f.lset(i);
-    f.block();
-    f.loop();
-    f.lget(i);
-    f.lget(len);
-    f.i64GeU();
-    f.brIf(1);
-    f.lget(i);
-    f.i64c(0);
-    f.i64GtU();
-    f.if_();
-    f.lget(dst);
-    f.lget(sep);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(sep);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.memoryCopy();
-    f.lget(dst);
-    f.lget(sep);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.i32Add();
-    f.lset(dst);
-    f.end();
-    f.lget(parts);
-    f.lget(i);
-    f.i32WrapI64();
-    f.i32c(4);
-    f.i32Mul();
-    f.i32Add();
-    f.i32Load(0);
-    f.lset(itemStr);
-    f.lget(dst);
-    f.lget(itemStr);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.memoryCopy();
-    f.lget(dst);
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.i32Add();
-    f.lset(dst);
-    f.lget(i);
-    f.i64c(1);
-    f.i64Add();
-    f.lset(i);
-    f.br(0);
-    f.end();
     f.end();
     f.end();
     f.i64c(static_cast<std::int64_t>(kStr));
-    f.lget(out);
+    emitAssembleParts(f, parts, len, sep, empty, empty);
     f.i64ExtendI32U();
     f.ret();
   }
@@ -11418,6 +11320,129 @@ std::uint32_t Runtime::emitEquals() {
   return index;
 }
 
+// Assembles a string list in one allocation: `open` + the `len` strings in
+// `parts` joined by `sep` + `close`. The caller fills `parts` in a first pass,
+// so every part is rendered exactly once and the accumulator is never copied
+// again -- appending with `concat` per item reallocated and copied the whole
+// string each time, which is quadratic (BACKLOG §6 items 36 and 50). `sep`,
+// `open` and `close` are **local indices** holding string pointers (a constant
+// would need a different push), and `parts` is a local holding the table.
+// Leaves the result string pointer (an `i32`) on the stack.
+void Runtime::emitAssembleParts(Func& f, std::uint32_t parts, std::uint32_t len, std::uint32_t sep,
+                                std::uint32_t open, std::uint32_t close) {
+  std::uint32_t out = f.addLocal(kI32), dst = f.addLocal(kI32), i = f.addLocal(kI64),
+                total = f.addLocal(kI64), part = f.addLocal(kI32);
+  auto copyAt = [&](std::uint32_t src) {
+    f.lget(dst);
+    f.lget(src);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(src);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.memoryCopy();
+    f.lget(dst);
+    f.lget(src);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.i32Add();
+    f.lset(dst);
+  };
+  f.lget(open);
+  f.i64Load(0);
+  f.lget(close);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.i64c(0);
+  f.lset(i);
+  f.block();
+  f.loop();
+  f.lget(i);
+  f.lget(len);
+  f.i64GeU();
+  f.brIf(1);
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.i32Load(0);
+  f.lset(part);
+  f.lget(total);
+  f.lget(part);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.lget(i);
+  f.i64c(0);
+  f.i64GtU();
+  f.if_();
+  f.lget(total);
+  f.lget(sep);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.end();
+  f.lget(i);
+  f.i64c(1);
+  f.i64Add();
+  f.lset(i);
+  f.br(0);
+  f.end();
+  f.end();
+  // A result past the 32-bit address space cannot be allocated: `newStr`
+  // takes an `i32` length, so the wrapped value would under-allocate.
+  f.lget(total);
+  f.i64c(0xFFFFFFFFLL);
+  f.i64GtU();
+  f.if_();
+  emitFailStatic(f, sOutOfMemory);
+  f.end();
+  f.lget(total);
+  f.i32WrapI64();
+  f.call(newStr);
+  f.lset(out);
+  f.lget(out);
+  f.i32c(8);
+  f.i32Add();
+  f.lset(dst);
+  copyAt(open);
+  f.i64c(0);
+  f.lset(i);
+  f.block();
+  f.loop();
+  f.lget(i);
+  f.lget(len);
+  f.i64GeU();
+  f.brIf(1);
+  f.lget(i);
+  f.i64c(0);
+  f.i64GtU();
+  f.if_();
+  copyAt(sep);
+  f.end();
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.i32Load(0);
+  f.lset(part);
+  copyAt(part);
+  f.lget(i);
+  f.i64c(1);
+  f.i64Add();
+  f.lset(i);
+  f.br(0);
+  f.end();
+  f.end();
+  copyAt(close);
+  f.lget(out);
+}
+
 // The depth-aware renderers. `toStr`/`repr` are thin wrappers that start at
 // depth 0; a nested container renders its items with depth + 1 and stops at 9
 // with `...`, exactly like `writeValue` in `value.cpp`.
@@ -11542,11 +11567,11 @@ std::uint32_t Runtime::emitToStrDepthBody(std::uint32_t index) {
 
 std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   Func f(m, index, {kI64, kI64, kI32});
-  std::uint32_t addr = f.addLocal(kI32), len = f.addLocal(kI64),
-                i = f.addLocal(kI64), items = f.addLocal(kI32),
-                s = f.addLocal(kI32), itemTag = f.addLocal(kI64),
+  std::uint32_t addr = f.addLocal(kI32), len = f.addLocal(kI64), i = f.addLocal(kI64),
+                items = f.addLocal(kI32), s = f.addLocal(kI32), itemTag = f.addLocal(kI64),
                 itemPayload = f.addLocal(kI64), entry = f.addLocal(kI32),
-                className = f.addLocal(kI32);
+                className = f.addLocal(kI32), parts = f.addLocal(kI32), open = f.addLocal(kI32),
+                close = f.addLocal(kI32), sep = f.addLocal(kI32);
   f.lget(2);
   f.i32c(8);
   f.i32GtS();
@@ -11610,8 +11635,16 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i64Load(kArrayItemsOffset);
   f.i32WrapI64();
   f.lset(items);
-  f.i32c(static_cast<std::int32_t>(sOpenBracket));
-  f.lset(s);
+  // Two passes, like `join` (BACKLOG §6 item 50): render every item once into
+  // a table, then allocate the result exactly and copy. Appending with
+  // `concat` per item reallocated and copied the accumulator every time, so a
+  // 40 000-element array ran the module out of memory.
+  f.lget(len);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.call(alloc);
+  f.lset(parts);
   f.i64c(0);
   f.lset(i);
   f.block();
@@ -11620,37 +11653,28 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.lget(len);
   f.i64GeS();
   f.brIf(1);
-  f.lget(i);
-  f.i64c(0);
-  f.i64GtS();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sComma));
-  f.call(concat);
-  f.lset(s);
-  f.end();
   f.lget(items);
   f.lget(i);
   f.i32WrapI64();
   f.i32c(16);
   f.i32Mul();
   f.i32Add();
-  f.lset(addr);
-  f.lget(addr);
+  f.lset(entry);
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.lget(entry);
   f.i64Load(0);
-  f.lset(itemTag);
-  f.lget(addr);
+  f.lget(entry);
   f.i64Load(8);
-  f.lset(itemPayload);
-  f.lget(s);
-  f.lget(itemTag);
-  f.lget(itemPayload);
   f.lget(2);
   f.i32c(1);
   f.i32Add();
   f.call(reprDepth);
-  f.call(concat);
-  f.lset(s);
+  f.i32Store(0);
   f.lget(i);
   f.i64c(1);
   f.i64Add();
@@ -11658,9 +11682,13 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.br(0);
   f.end();
   f.end();
-  f.lget(s);
+  f.i32c(static_cast<std::int32_t>(sComma));
+  f.lset(sep);
+  f.i32c(static_cast<std::int32_t>(sOpenBracket));
+  f.lset(open);
   f.i32c(static_cast<std::int32_t>(sCloseBracket));
-  f.call(concat);
+  f.lset(close);
+  emitAssembleParts(f, parts, len, sep, open, close);
   f.ret();
   f.end();
   f.lget(0);
@@ -11693,11 +11721,24 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.call(concat);
   f.i32c(static_cast<std::int32_t>(sSpace));
   f.call(concat);
-  f.lset(s);
+  f.lset(open);
+  f.i32c(static_cast<std::int32_t>(sSpaceCloseBrace));
+  f.lset(close);
   f.else_();
   f.i32c(static_cast<std::int32_t>(sOpenBrace));
-  f.lset(s);
+  f.lset(open);
+  f.i32c(static_cast<std::int32_t>(sCloseBrace));
+  f.lset(close);
   f.end();
+  // Two passes, like the array branch (BACKLOG §6 item 50): one string per
+  // field, then the result allocated exactly once. The two `concat`s per entry
+  // copy only that entry, so the total stays linear.
+  f.lget(len);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.call(alloc);
+  f.lset(parts);
   f.i64c(0);
   f.lset(i);
   f.block();
@@ -11706,15 +11747,6 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.lget(len);
   f.i64GeS();
   f.brIf(1);
-  f.lget(i);
-  f.i64c(0);
-  f.i64GtS();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sComma));
-  f.call(concat);
-  f.lset(s);
-  f.end();
   f.lget(items);
   f.lget(i);
   f.i32WrapI64();
@@ -11722,18 +11754,18 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i32Mul();
   f.i32Add();
   f.lset(entry);
-  f.lget(s);
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
   f.lget(entry);
   f.i64Load(kMapEntryKeyOffset);
   f.i32WrapI64();
   f.call(quote);
-  f.call(concat);
-  f.lset(s);
-  f.lget(s);
   f.i32c(static_cast<std::int32_t>(sColonSpace));
   f.call(concat);
-  f.lset(s);
-  f.lget(s);
   f.lget(entry);
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
@@ -11743,7 +11775,7 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i32Add();
   f.call(reprDepth);
   f.call(concat);
-  f.lset(s);
+  f.i32Store(0);
   f.lget(i);
   f.i64c(1);
   f.i64Add();
@@ -11751,21 +11783,9 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.br(0);
   f.end();
   f.end();
-  f.lget(className);
-  f.i32c(0);
-  f.i32Ne();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sSpaceCloseBrace));
-  f.call(concat);
-  f.lset(s);
-  f.else_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sCloseBrace));
-  f.call(concat);
-  f.lset(s);
-  f.end();
-  f.lget(s);
+  f.i32c(static_cast<std::int32_t>(sComma));
+  f.lset(sep);
+  emitAssembleParts(f, parts, len, sep, open, close);
   f.ret();
   f.end();
   f.lget(0);

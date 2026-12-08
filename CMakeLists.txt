@@ -4583,13 +4583,28 @@ endif()
 
     # The explicit arena scope (BACKLOG §6 item 49) on the module: its cursor
     # is one mutable global, so `arenaMark`/`arenaRelease` must reclaim there
-    # too. The sizes are small because `str(array)` is quadratic in the module
-    # (BACKLOG §6 item 50); the shapes are the same as the AOT fixture's.
+    # too. The shapes and the sizes are the same as the AOT fixture's now that
+    # the module renders a container in one allocation (BACKLOG §6 item 50).
     add_test(NAME oskel.build_wasm_arena_release
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_arena_release"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_arena_release.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # A container renders into one allocation, so `str`/`repr` are linear in
+    # the rendered size (BACKLOG §6 item 50). The module appended with `concat`
+    # per item, which re-copied the accumulator every time: 20 000 integers took
+    # 7.7 s and 40 000 ran it out of memory, so this fixture fails on a
+    # regressed module by running out of memory rather than by being slow.
+    add_test(NAME oskel.build_wasm_str_repr_large
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_str_repr_large"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_str_repr_large.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

@@ -770,8 +770,8 @@ what is not true rather than reporting it as a caveat:
   WebAssembly has no such statement. Fixtures:
   `tests/native_build_arena_release.oskl` (VM/AOT parity plus the 48 MiB
   ceiling, 258.8 MB -> 5.2 MB on the same loop) and
-  `tests/native_build_wasm_arena_release.oskl` (the module, at 2 000 elements
-  because `str(array)` is quadratic there -- BACKLOG §6 item 50).
+  `tests/native_build_wasm_arena_release.oskl` (the module, same shapes and
+  sizes; its render became linear with BACKLOG §6 item 50).
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -1219,6 +1219,17 @@ corpus are clean.
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
+- The WASM `str`/`repr` of an array or a map had the same defect (BACKLOG §6
+  item 50, 40 000 elements ran the module out of memory) and now share one
+  emitter with `join`: `Runtime::emitAssembleParts` totals the parts in a table
+  the caller fills, then allocates the result exactly once. Its last three
+  parameters are **local indices**, not constants -- a pool address passed as a
+  local index emits `local.get <address>` and the module fails validation with
+  `invalid local index` -- so a branch that has a constant separator or bracket
+  stores it in a local first. `oskel.build_wasm_str_repr_large` pins a 40 000
+  element array, a 2 000-field map, the nested shapes, the empty ones and a
+  class instance; the module half of the arena fixture is at the AOT size
+  again, since the render it wraps is linear now.
 - `hosts/wasm/oskel_host.mjs` masks the three `oskel.write` parameters with
   `>>> 0`. The JS API passes an `i32` as a *signed* number, so an address above
   2 GiB arrives negative and `new Uint8Array` rejects it with a `RangeError`
