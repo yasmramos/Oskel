@@ -11,6 +11,20 @@ may change between minor versions.
 
 ### Added
 
+- **Application widgets and an overlay container.** `std.ui` gains `Select`,
+  `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
+  `Overlay` container. `Select` expands its option list in place and supports
+  pointer and keyboard selection; `TabView` swaps the body of the active tab;
+  `Spinner` is a three-dot loading indicator advanced by
+  `ui.tickAnimations(root)` from the window loop; `Modal` fills the viewport,
+  centers its card, traps focus and closes from its button, the scrim or Escape;
+  `Toast` and `Tooltip` are overlay primitives with explicit `show`/`hide`.
+  `Window` keeps one overlay slot, so several layers share an `Overlay`. The
+  widgets are pure Oskel over the portable surface, so the VM, `oskel build`
+  and WebAssembly agree; `tests/native_build_ui_application.oskl`,
+  `oskel.build_binary_ui_application` and
+  `oskel.build_wasm_ui_application` pin them.
+
 - **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
   floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,
   value, onChange)` maps a fixed internal grid to the requested range, so it

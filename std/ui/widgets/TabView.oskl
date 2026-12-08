@@ -1,0 +1,163 @@
+// `std.ui.widgets.TabView` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.Tabs as Tabs;
+import std.ui.widgets.Text as Text;
+import std.ui.widgets.internal as internal;
+
+// A tab header plus the body of the selected tab. `Tabs` owns the header
+// interaction and `onChange`; this widget swaps the body, measures both and
+// forwards pointer, hover and disabled state. The caller supplies one content
+// widget per label.
+class TabView extends Component {
+  labels: array;
+  contents: array;
+  selected: int;
+  onChange: function;
+  tabs: any;
+  body: any;
+  children: array = [];
+  gap: int = 8;
+
+  fn init(labels: array, contents: array, selected: int, onChange: function) {
+    self.labels = labels;
+    self.contents = contents;
+    self.selected = selected;
+    self.onChange = onChange;
+    if (self.selected < 0) {
+      self.selected = 0;
+    }
+    if (self.selected >= len(self.labels)) {
+      self.selected = len(self.labels) > 0 ? len(self.labels) - 1 : 0;
+    }
+    self.tabs = Tabs(labels, self.selected, (index: int) => self._choose(index));
+    self.body = self._contentAt(self.selected);
+    self.children = [self.tabs, self.body];
+  }
+
+  fn _contentAt(index: int): any {
+    if (index < 0 || index >= len(self.contents)) {
+      return Text("", 14);
+    }
+    return self.contents[index];
+  }
+
+  fn _choose(index: int) {
+    if (self.disabled || index < 0 || index >= len(self.labels)) {
+      return;
+    }
+    if (index == self.selected) {
+      return;
+    }
+    self.selected = index;
+    self.body = self._contentAt(index);
+    self.children[1] = self.body;
+    if (self.onChange != nil) {
+      self.onChange(index);
+    }
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withStyle(background: int, activeBackground: int, hoverBackground: int,
+               color: int, activeColor: int) {
+    _ = self.tabs.withStyle(background, activeBackground, hoverBackground,
+                            color, activeColor);
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    _ = self.tabs.withDisabled(enabled);
+    _ = self.body.withDisabled(enabled);
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let header = self.tabs.measure(maxWidth, measure);
+    let content = self.body.measure(maxWidth, measure);
+    return [internal.max(header[0], content[0]), header[1] + self.gap + content[1]];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let header = self.tabs.measure(w, measure);
+    let bodyY = y + header[1] + self.gap;
+    var bodyH = h - header[1] - self.gap;
+    if (bodyH < 0) {
+      bodyH = 0;
+    }
+    self.tabs.place(x, y, w, header[1], measure);
+    self.body.place(x, bodyY, w, bodyH, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    self.tabs.collect(out);
+    self.body.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    let hit = self.tabs.hitTest(x, y);
+    if (hit != nil) {
+      return hit;
+    }
+    return self.body.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = self.tabs.setHover(-1, -1);
+      if (self.body.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    var changed = self.tabs.setHover(x, y);
+    if (self.body.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = self.tabs.setPressed(-1, -1);
+      if (self.body.setPressed(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    var changed = self.tabs.setPressed(x, y);
+    if (self.body.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = self.tabs.clearPressed();
+    if (self.body.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn select(index: int): bool {
+    return self.tabs.select(index);
+  }
+
+  fn selectFirst(): bool {
+    return self.tabs.selectFirst();
+  }
+
+  fn selectLast(): bool {
+    return self.tabs.selectLast();
+  }
+}

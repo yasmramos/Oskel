@@ -1,0 +1,78 @@
+// `std.ui.widgets.Toast` is a class module: one file, one public class.
+
+import std.ui.widgets.Alert as Alert;
+
+// A short-lived notification banner. It reuses the `Alert` colours and close
+// button, adds `visible` plus `show`/`hide`, and is meant for a
+// `Window.withOverlay(toast, x, y)` layer. The caller decides when it expires;
+// the event loop does not run a timer for it.
+class Toast extends Alert {
+  visible: bool = true;
+
+  fn init(message: string, kind: string, onClose: any) {
+    super(message, onClose);
+    _ = self.withKind(kind);
+    self.padding = 10;
+    self.closeSize = 16;
+    self.size = 12;
+    self.lineHeight = int(self.size * 1.4);
+    self.lines = [message];
+  }
+
+  fn withVisible(visible: bool) {
+    self.visible = visible;
+    return self;
+  }
+
+  fn show(message: string) {
+    self.message = message;
+    self.lines = [message];
+    self.visible = true;
+    return self;
+  }
+
+  fn hide() {
+    self.visible = false;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.visible) {
+      return [0, 0];
+    }
+    return super.measure(maxWidth, measure);
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    if (!self.visible) {
+      super.place(x, y, 0, 0, measure);
+      return self;
+    }
+    super.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    if (self.visible) {
+      super.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!self.visible) {
+      return nil;
+    }
+    return super.hitTest(x, y);
+  }
+
+  fn activate(): bool {
+    if (!self.visible) {
+      return false;
+    }
+    let handled = super.activate();
+    if (handled) {
+      self.visible = false;
+    }
+    return handled;
+  }
+}
