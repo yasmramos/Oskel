@@ -21,29 +21,45 @@
 //     oskel examples/ui/todo.oskl 2
 
 import std.ui as ui;
+import std.ui.layout as layout;
 import std.ui.window as ui_window;
 
-const WIDTH = 460;
-const HEIGHT = 380;
+const WIDTH = 480;
+const HEIGHT = 480;
 
-let SAMPLES = [
-  "Try the AOT backend",
-  "Add a std.ui widget",
-  "Write a parity fixture",
-];
+const BACKGROUND = 0xFFF3F4F6;
+const SURFACE = 0xFFFFFFFF;
+const INK = 0xFF0F172A;
+const MUTED = 0xFF64748B;
+const ACCENT = 0xFF2563EB;
+const HEADER_BG = 0xFF0F172A;
+const HEADER_TEXT = 0xFFF8FAFC;
+const HEADER_MUTED = 0xFF94A3B8;
 
 var tasks = [
   { text: "Read docs/ui.md", done: true },
   { text: "Build a widget tree", done: true },
   { text: "Ship a native binary", done: false },
 ];
-var nextSample = 0;
 
-// The two widgets that `refresh` mutates in place. `ui_window.run` keeps the
-// root it is handed, so the tree is rebuilt by replacing `tasksColumn.children`
-// instead of replacing the root.
-var tasksColumn = ui.Column(6, []);
-var statusText = ui.Text("", 14);
+// The widgets `refresh` mutates in place. `ui_window.run` keeps the root it is
+// handed, so the tree is rebuilt by replacing `tasksColumn.children` instead
+// of replacing the root.
+var tasksColumn = ui.Column(0, []);
+var statusText = ui.Text("", 12).withColor(MUTED);
+var summaryBadge = ui.Badge("").withStyle(0xFF1E293B, 0xFFE2E8F0);
+var draftInput = ui.TextField("", "Add a task and press Enter", (value: string) => nil)
+  .withSubmit(() => addDraft());
+draftInput.size = 14;
+draftInput.padding = 12;
+_ = draftInput.withStyle(SURFACE, SURFACE, INK, 0xFF94A3B8);
+
+fn ghostButton(label: string, action: function): any {
+  let button = ui.Button(label, action)
+    .withStates(0x00000000, 0xFFE2E8F0, 0xFFCBD5E1, 0xFF475569);
+  button.size = 12;
+  return button;
+}
 
 fn pendingCount(): int {
   var pending = 0;
@@ -55,13 +71,25 @@ fn pendingCount(): int {
   return pending;
 }
 
-fn addTask(): void {
-  tasks.push({ text: SAMPLES[nextSample], done: false });
-  nextSample = (nextSample + 1) % len(SAMPLES);
+fn doneCount(): int {
+  return len(tasks) - pendingCount();
+}
+
+fn addDraft(): void {
+  let text = draftInput.value.trim();
+  if (text == "") {
+    return;
+  }
+  tasks.push({ text: text, done: false });
+  draftInput.value = "";
+  draftInput.caret = 0;
+  draftInput.anchor = 0;
+  refresh();
 }
 
 fn removeTask(index: int): void {
   tasks.removeAt(index);
+  refresh();
 }
 
 fn clearDone(): void {
@@ -72,38 +100,56 @@ fn clearDone(): void {
     }
   }
   tasks = remaining;
+  refresh();
 }
 
 fn clearAll(): void {
   tasks = [];
+  refresh();
 }
 
 fn taskRow(task: any, index: int): any {
-  let label = task.done ? "✓ " + task.text : "• " + task.text;
-  let color = task.done ? 0xFF16A34A : 0xFF111827;
-  return ui.Row(8, [
-    ui.Text(label, 16).withColor(color),
-    ui.Button("Toggle", () => {
-      task.done = task.done == false;
-      refresh();
-    }),
-    ui.Button("Remove", () => {
-      removeTask(index);
-      refresh();
-    }),
-  ]);
+  let check = ui.Checkbox(task.text, task.done, (checked: bool) => {
+    task.done = checked;
+    refresh();
+  });
+  check.size = 15;
+  check.box = 18;
+  check.gap = 10;
+  check.color = task.done ? 0xFF94A3B8 : INK;
+  check.checkedColor = ACCENT;
+
+  let remove = ui.Button("×", () => removeTask(index))
+    .withStates(0x00000000, 0xFFFEE2E2, 0xFFFECACA, 0xFFB91C1C);
+  remove.size = 18;
+
+  return ui.Panel(SURFACE, 14,
+    ui.FlexLayout(layout.Direction.ROW, [check.withFlex(1, 1, -1), remove])
+      .withGap(10).withAlign(layout.Align.CENTER));
 }
 
 fn refresh(): void {
   let rows = [];
-  for i in 0..len(tasks) {
-    rows.push(taskRow(tasks[i], i));
-  }
-  if (len(rows) == 0) {
-    rows.push(ui.Text("No tasks. Add one below.", 16));
+  if (len(tasks) == 0) {
+    rows.push(ui.Panel(SURFACE, 24, ui.Column(4, [
+      ui.Text("All clear.", 16).withColor(INK),
+      ui.Text("Add a task below to get started.", 13).withColor(MUTED),
+    ])));
+  } else {
+    for i in 0..len(tasks) {
+      rows.push(taskRow(tasks[i], i));
+      if (i + 1 < len(tasks)) {
+        rows.push(ui.Divider().withColor(0xFFF1F5F9));
+      }
+    }
   }
   tasksColumn.children = rows;
-  statusText.content = "${pendingCount()} of ${len(tasks)} tasks pending";
+  summaryBadge.label = "${doneCount()} / ${len(tasks)} done";
+  if (pendingCount() == 0) {
+    statusText.content = "All caught up";
+  } else {
+    statusText.content = "${pendingCount()} left";
+  }
 }
 
 // The first button in paint order, for the bounded headless run.
@@ -111,10 +157,14 @@ fn firstButton(node: any): any {
   if (type(node) == "Button") {
     return node;
   }
-  if (type(node) == "Window" || type(node) == "Padding") {
+  if (type(node) == "Window" || type(node) == "Padding" ||
+      type(node) == "Panel" || type(node) == "Card" ||
+      type(node) == "Scroll") {
     return firstButton(node.child);
   }
-  if (type(node) == "Column" || type(node) == "Row") {
+  if (type(node) == "Column" || type(node) == "Row" ||
+      type(node) == "FlexLayout" || type(node) == "GridLayout" ||
+      type(node) == "StackLayout") {
     for child in node.children {
       let found = firstButton(child);
       if (found != nil) {
@@ -125,28 +175,39 @@ fn firstButton(node: any): any {
   return nil;
 }
 
-let root = ui.Window("Oskel Todo", WIDTH, HEIGHT,
-  ui.Column(12, [
-    ui.Text("Oskel Todo", 28),
-    ui.Text("A task list built with std.ui and std.ui.window.", 14),
-    tasksColumn,
-    ui.Row(8, [
-      ui.Button("Add task", () => {
-        addTask();
-        refresh();
-      }),
-      ui.Button("Clear done", () => {
-        clearDone();
-        refresh();
-      }),
-      ui.Button("Clear all", () => {
-        clearAll();
-        refresh();
-      }),
-    ]),
-    statusText,
-  ]));
+let inputShell = ui.Panel(0xFFE2E8F0, 1, draftInput).withFlex(1, 1, -1);
 
+let header = ui.Panel(HEADER_BG, 22,
+  ui.FlexLayout(layout.Direction.ROW, [
+    ui.Column(4, [
+      ui.Text("Oskel Todo", 26).withColor(HEADER_TEXT),
+      ui.Text("A small task list, built entirely in Oskel.", 13)
+        .withColor(HEADER_MUTED),
+    ]).withFlex(1, 1, -1),
+    summaryBadge,
+  ]).withGap(16).withAlign(layout.Align.CENTER));
+
+let body = ui.Panel(BACKGROUND, 20,
+  ui.Column(14, [
+    ui.FlexLayout(layout.Direction.ROW, [
+      ui.Text("Today", 18).withColor(INK),
+      ui.Spacer(0).withFlex(1, 1, 0),
+      statusText,
+      ghostButton("Clear done", () => clearDone()),
+      ghostButton("Clear all", () => clearAll()),
+    ]).withGap(8).withAlign(layout.Align.CENTER),
+    ui.Card("Tasks", tasksColumn)
+      .withPadding(0)
+      .withStyle(SURFACE, 0xFFE2E8F0, INK, 0xFFF8FAFC),
+    ui.FlexLayout(layout.Direction.ROW, [
+      inputShell,
+      ui.Button("Add", () => addDraft()).withStyle(ACCENT, 0xFFFFFFFF),
+    ]).withGap(8).withAlign(layout.Align.STRETCH),
+  ])).withFlex(1, 1, -1);
+
+let root = ui.Window("Oskel Todo", WIDTH, HEIGHT,
+  ui.FlexLayout(layout.Direction.COLUMN, [header, body]).withGap(0));
+root.background = BACKGROUND;
 refresh();
 
 let argv = args();
