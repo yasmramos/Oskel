@@ -79,7 +79,7 @@ struct ReplSession {
 
   long globalInt(const std::string& name) const {
     const Value* value = vm.findGlobal(name);
-    return value != nullptr && value->isInt() ? value->asInt() : -1;
+    return value != nullptr && value->isInt() ? static_cast<long>(value->asInt()) : -1;
   }
 
   // Reads an integer field of a map global (`Point { x: 3 }` lowers to a map).
@@ -87,7 +87,9 @@ struct ReplSession {
     const Value* value = vm.findGlobal(object);
     if (value == nullptr || !value->isMap()) return -1;
     for (const auto& entry : value->map().entries) {
-      if (entry.first == field && entry.second.isInt()) return entry.second.asInt();
+      if (entry.first == field && entry.second.isInt()) {
+        return static_cast<long>(entry.second.asInt());
+      }
     }
     return -1;
   }
