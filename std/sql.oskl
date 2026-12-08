@@ -813,3 +813,555 @@ fn tryBindNamed(text: string, values: map): map {
   }
   return {ok: true, value: {sql: chunks.join(""), params: params}, error: nil};
 }
+
+// --- qualified names --------------------------------------------------------
+
+// Splits a possibly-qualified name on its dots, respecting a quoted part:
+// `main.people` is `["main", "people"]` and `"a.b"` is `["a.b"]`.
+@MustUse
+fn splitQualified(name: string): array {
+  if (type(name) != "string") {
+    panic("std.sql.splitQualified: expected a string");
+  }
+  if (len(name) == 0) {
+    panic("std.sql.splitQualified: the identifier is empty");
+  }
+  let tokens = tokenize(name);
+  let parts = [];
+  var expectName = true;
+  var i = 0;
+  while (i < len(tokens)) {
+    let token = tokens[i];
+    if (expectName) {
+      if (token.kind == "word" || token.kind == "identifier") {
+        parts[len(parts)] = token.value;
+        expectName = false;
+      } else {
+        panic("std.sql.splitQualified: '" + name + "' is not a qualified name");
+      }
+    } else {
+      if (token.kind == "punctuation" && token.text == ".") {
+        expectName = true;
+      } else {
+        panic("std.sql.splitQualified: '" + name + "' is not a qualified name");
+      }
+    }
+    i = i + 1;
+  }
+  if (expectName) {
+    panic("std.sql.splitQualified: '" + name + "' is not a qualified name");
+  }
+  return parts;
+}
+
+// Quotes a possibly-qualified name: `main.people` becomes `"main"."people"`.
+// A dot inside quotes stays inside its identifier (`"a.b"` becomes `"a.b"`).
+@MustUse
+fn quoteName(name: string): string {
+  return quoteQualified(splitQualified(name));
+}
+
+// --- query builder ----------------------------------------------------------
+//
+// A condition is data, so a caller can build one up without a callback:
+//
+//   {op: "and", parts: [
+//     {op: "eq", column: "active", value: true},
+//     {op: "ge", column: "age", value: 18}]}
+//
+// Values always become `?N` parameters and names are quoted, so a value never
+// reaches the SQL text. `{op: "raw", sql: "..."}` is the escape hatch and is
+// copied verbatim: it must not carry a parameter of its own.
+
+fn _newState(): map {
+  return {params: [], next: 1};
+}
+
+fn _param(st: map, value: any): string {
+  let marker = "?" + str(st.next);
+  st.next = st.next + 1;
+  st.params[len(st.params)] = value;
+  return marker;
+}
+
+@MustUse
+fn _field(cond: map, key: string, who: string): any {
+  if (!(key in cond)) {
+    panic(who + ": the condition needs a '" + key + "' field");
+  }
+  return cond[key];
+}
+
+@MustUse
+fn _textField(cond: map, key: string, who: string): string {
+  let value = _field(cond, key, who);
+  if (type(value) != "string") {
+    panic(who + ": '" + key + "' must be a string");
+  }
+  return value;
+}
+
+@MustUse
+fn _arrayField(cond: map, key: string, who: string): array {
+  let value = _field(cond, key, who);
+  if (type(value) != "array") {
+    panic(who + ": '" + key + "' must be an array");
+  }
+  return value;
+}
+
+@MustUse
+fn _valueField(cond: map, key: string, who: string): any {
+  let value = _field(cond, key, who);
+  if (value == nil) {
+    panic(who + ": '" + key + "' is nil; use {op: 'isNull'} for a NULL test");
+  }
+  return value;
+}
+
+@MustUse
+fn _comparison(cond: map, operator: string, st: map): string {
+  let who = "std.sql.condition";
+  let column = _textField(cond, "column", who);
+  let marker = _param(st, _valueField(cond, "value", who));
+  return quoteName(column) + " " + operator + " " + marker;
+}
+
+@MustUse
+fn _renderCondition(cond: any, st: map): string {
+  if (type(cond) != "map") {
+    panic("std.sql.condition: expected a condition map");
+  }
+  let who = "std.sql.condition";
+  let op = _textField(cond, "op", who);
+  if (op == "and" || op == "or") {
+    let parts = _arrayField(cond, "parts", who);
+    if (len(parts) == 0) {
+      panic(who + ": '" + op + "' needs at least one part");
+    }
+    let rendered = [];
+    var i = 0;
+    while (i < len(parts)) {
+      rendered[len(rendered)] = _renderCondition(parts[i], st);
+      i = i + 1;
+    }
+    var joiner = " AND ";
+    if (op == "or") {
+      joiner = " OR ";
+    }
+    return "(" + rendered.join(joiner) + ")";
+  }
+  if (op == "not") {
+    return "NOT (" + _renderCondition(_field(cond, "part", who), st) + ")";
+  }
+  if (op == "eq") {
+    return _comparison(cond, "=", st);
+  }
+  if (op == "ne") {
+    return _comparison(cond, "<>", st);
+  }
+  if (op == "lt") {
+    return _comparison(cond, "<", st);
+  }
+  if (op == "le") {
+    return _comparison(cond, "<=", st);
+  }
+  if (op == "gt") {
+    return _comparison(cond, ">", st);
+  }
+  if (op == "ge") {
+    return _comparison(cond, ">=", st);
+  }
+  if (op == "in" || op == "notIn") {
+    let column = _textField(cond, "column", who);
+    let values = _arrayField(cond, "values", who);
+    if (len(values) == 0) {
+      panic(who + ": '" + op + "' needs at least one value");
+    }
+    let marks = [];
+    var i = 0;
+    while (i < len(values)) {
+      if (values[i] == nil) {
+        panic(who + ": an 'in' list cannot contain nil");
+      }
+      marks[len(marks)] = _param(st, values[i]);
+      i = i + 1;
+    }
+    var keyword = " IN (";
+    if (op == "notIn") {
+      keyword = " NOT IN (";
+    }
+    return quoteName(column) + keyword + marks.join(", ") + ")";
+  }
+  if (op == "between") {
+    let column = _textField(cond, "column", who);
+    let low = _param(st, _valueField(cond, "low", who));
+    let high = _param(st, _valueField(cond, "high", who));
+    return quoteName(column) + " BETWEEN " + low + " AND " + high;
+  }
+  if (op == "like" || op == "notLike") {
+    let column = _textField(cond, "column", who);
+    var keyword = " LIKE ";
+    if (op == "notLike") {
+      keyword = " NOT LIKE ";
+    }
+    return quoteName(column) + keyword + _param(st, _valueField(cond, "value", who));
+  }
+  if (op == "isNull") {
+    return quoteName(_textField(cond, "column", who)) + " IS NULL";
+  }
+  if (op == "isNotNull") {
+    return quoteName(_textField(cond, "column", who)) + " IS NOT NULL";
+  }
+  if (op == "column") {
+    let left = _textField(cond, "left", who);
+    let right = _textField(cond, "right", who);
+    let operator = _textField(cond, "operator", who);
+    if (!(operator == "=" || operator == "<>" || operator == "<" ||
+          operator == "<=" || operator == ">" || operator == ">=")) {
+      panic(who + ": '" + operator + "' is not a comparison operator");
+    }
+    return quoteName(left) + " " + operator + " " + quoteName(right);
+  }
+  if (op == "raw") {
+    return _textField(cond, "sql", who);
+  }
+  panic(who + ": unknown operator '" + op + "'");
+  return "";
+}
+
+@MustUse
+fn _optionText(options: map, key: string, who: string): string {
+  if (!(key in options) || options[key] == nil) {
+    panic(who + ": '" + key + "' is required");
+  }
+  let value = options[key];
+  if (type(value) != "string") {
+    panic(who + ": '" + key + "' must be a string");
+  }
+  return value;
+}
+
+@MustUse
+fn _optionArray(options: map, key: string, who: string): array {
+  if (!(key in options) || options[key] == nil) {
+    panic(who + ": '" + key + "' is required");
+  }
+  let value = options[key];
+  if (type(value) != "array") {
+    panic(who + ": '" + key + "' must be an array");
+  }
+  return value;
+}
+
+@MustUse
+fn _optionInt(options: map, key: string, who: string): int {
+  let value = options[key];
+  if (type(value) != "int") {
+    panic(who + ": '" + key + "' must be an integer");
+  }
+  if (value < 0) {
+    panic(who + ": '" + key + "' must not be negative");
+  }
+  return value;
+}
+
+@MustUse
+fn _renderColumn(entry: any, who: string): string {
+  if (type(entry) == "string") {
+    if (entry == "*") {
+      return "*";
+    }
+    return quoteName(entry);
+  }
+  if (type(entry) == "map") {
+    let text = _textField(entry, "sql", who);
+    if ("as" in entry && entry["as"] != nil) {
+      let alias = entry["as"];
+      if (type(alias) != "string") {
+        panic(who + ": a column alias must be a string");
+      }
+      return text + " AS " + quoteIdent(alias);
+    }
+    return text;
+  }
+  panic(who + ": a column must be a name or {sql, as}");
+  return "";
+}
+
+@MustUse
+fn _renderColumns(entries: array, who: string): string {
+  if (len(entries) == 0) {
+    panic(who + ": 'columns' needs at least one entry");
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(entries)) {
+    out[len(out)] = _renderColumn(entries[i], who);
+    i = i + 1;
+  }
+  return out.join(", ");
+}
+
+@MustUse
+fn _renderOrder(entry: any, who: string): string {
+  if (type(entry) == "string") {
+    return quoteName(entry);
+  }
+  if (type(entry) == "map") {
+    var text = "";
+    if ("sql" in entry && entry["sql"] != nil) {
+      text = _textField(entry, "sql", who);
+    } else {
+      text = quoteName(_textField(entry, "column", who));
+    }
+    if ("desc" in entry && entry["desc"] != nil) {
+      let desc = entry["desc"];
+      if (type(desc) != "bool") {
+        panic(who + ": 'desc' must be a boolean");
+      }
+      if (desc) {
+        text = text + " DESC";
+      }
+    }
+    return text;
+  }
+  panic(who + ": an order entry must be a name or {column|sql, desc}");
+  return "";
+}
+
+@MustUse
+fn _renderOrderBy(entries: array, who: string): string {
+  if (len(entries) == 0) {
+    panic(who + ": 'orderBy' needs at least one entry");
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(entries)) {
+    out[len(out)] = _renderOrder(entries[i], who);
+    i = i + 1;
+  }
+  return out.join(", ");
+}
+
+@MustUse
+fn _renderGroupBy(entries: array, who: string): string {
+  if (len(entries) == 0) {
+    panic(who + ": 'groupBy' needs at least one entry");
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(entries)) {
+    let entry = entries[i];
+    if (type(entry) == "string") {
+      out[len(out)] = quoteName(entry);
+    } else if (type(entry) == "map") {
+      out[len(out)] = _textField(entry, "sql", who);
+    } else {
+      panic(who + ": a group entry must be a name or {sql}");
+    }
+    i = i + 1;
+  }
+  return out.join(", ");
+}
+
+fn _insertRows(table: string, columns: array, rows: array, who: string): map {
+  let names = [];
+  var i = 0;
+  while (i < len(columns)) {
+    names[len(names)] = quoteIdent(columns[i]);
+    i = i + 1;
+  }
+  let st = _newState();
+  let tuples = [];
+  i = 0;
+  while (i < len(rows)) {
+    let row = rows[i];
+    let marks = [];
+    var j = 0;
+    while (j < len(row)) {
+      marks[len(marks)] = _param(st, row[j]);
+      j = j + 1;
+    }
+    tuples[len(tuples)] = "(" + marks.join(", ") + ")";
+    i = i + 1;
+  }
+  let sql = "INSERT INTO " + quoteName(table) + " (" + names.join(", ") +
+    ") VALUES " + tuples.join(", ");
+  return {sql: sql, params: st.params};
+}
+
+// Builds a `SELECT` from an options map and returns `{sql, params}`.
+//
+//   columns   array of names, `"*"` or `{sql, as}` (default `["*"]`)
+//   table     the table or view name (required, may be qualified)
+//   where     a condition (see below)
+//   groupBy   array of names or `{sql}`
+//   having    a condition
+//   orderBy   array of names or `{column|sql, desc}`
+//   limit     a non-negative integer
+//   offset    a non-negative integer; needs `limit`
+//   distinct  a boolean
+@MustUse
+fn select(options: map): map {
+  let who = "std.sql.select";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  var columns = ["*"];
+  if ("columns" in options && options["columns"] != nil) {
+    columns = _optionArray(options, "columns", who);
+  }
+  var sql = "SELECT ";
+  if ("distinct" in options && options["distinct"] != nil) {
+    let distinct = options["distinct"];
+    if (type(distinct) != "bool") {
+      panic(who + ": 'distinct' must be a boolean");
+    }
+    if (distinct) {
+      sql = sql + "DISTINCT ";
+    }
+  }
+  sql = sql + _renderColumns(columns, who) + " FROM " + quoteName(table);
+  let st = _newState();
+  if ("where" in options && options["where"] != nil) {
+    sql = sql + " WHERE " + _renderCondition(options["where"], st);
+  }
+  if ("groupBy" in options && options["groupBy"] != nil) {
+    sql = sql + " GROUP BY " +
+      _renderGroupBy(_optionArray(options, "groupBy", who), who);
+  }
+  if ("having" in options && options["having"] != nil) {
+    sql = sql + " HAVING " + _renderCondition(options["having"], st);
+  }
+  if ("orderBy" in options && options["orderBy"] != nil) {
+    sql = sql + " ORDER BY " +
+      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+  }
+  let hasLimit = "limit" in options && options["limit"] != nil;
+  let hasOffset = "offset" in options && options["offset"] != nil;
+  if (hasOffset && !hasLimit) {
+    panic(who + ": an 'offset' needs a 'limit'");
+  }
+  if (hasLimit) {
+    sql = sql + " LIMIT " + str(_optionInt(options, "limit", who));
+  }
+  if (hasOffset) {
+    sql = sql + " OFFSET " + str(_optionInt(options, "offset", who));
+  }
+  return {sql: sql, params: st.params};
+}
+
+// Builds an `INSERT` for one row from `{table, row}`; `row` maps a column name
+// to its value and its insertion order is the column order.
+@MustUse
+fn insert(options: map): map {
+  let who = "std.sql.insert";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  if (!("row" in options) || options["row"] == nil) {
+    panic(who + ": 'row' is required");
+  }
+  let row = options["row"];
+  if (type(row) != "map") {
+    panic(who + ": 'row' must be a map of column to value");
+  }
+  let columns = [];
+  let values = [];
+  for column, value in row {
+    columns[len(columns)] = column;
+    values[len(values)] = value;
+  }
+  if (len(columns) == 0) {
+    panic(who + ": the row is empty");
+  }
+  return _insertRows(table, columns, [values], who);
+}
+
+// Builds an `INSERT` for many rows from `{table, columns, rows}`, where every
+// row is an array with one value per column.
+@MustUse
+fn insertMany(options: map): map {
+  let who = "std.sql.insertMany";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  let columns = _optionArray(options, "columns", who);
+  if (len(columns) == 0) {
+    panic(who + ": 'columns' needs at least one entry");
+  }
+  let rows = _optionArray(options, "rows", who);
+  if (len(rows) == 0) {
+    panic(who + ": 'rows' needs at least one row");
+  }
+  var i = 0;
+  while (i < len(columns)) {
+    if (type(columns[i]) != "string") {
+      panic(who + ": 'columns' must hold names");
+    }
+    i = i + 1;
+  }
+  i = 0;
+  while (i < len(rows)) {
+    if (type(rows[i]) != "array") {
+      panic(who + ": row " + str(i + 1) + " is not an array");
+    }
+    if (len(rows[i]) != len(columns)) {
+      panic(who + ": row " + str(i + 1) + " has " + str(len(rows[i])) +
+        " values but 'columns' names " + str(len(columns)));
+    }
+    i = i + 1;
+  }
+  return _insertRows(table, columns, rows, who);
+}
+
+// Builds an `UPDATE` from `{table, set, where}`; `set` maps a column name to
+// its new value. A missing `where` updates every row.
+@MustUse
+fn update(options: map): map {
+  let who = "std.sql.update";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  if (!("set" in options) || options["set"] == nil) {
+    panic(who + ": 'set' is required");
+  }
+  let assignments = options["set"];
+  if (type(assignments) != "map") {
+    panic(who + ": 'set' must be a map of column to value");
+  }
+  let st = _newState();
+  let parts = [];
+  for column, value in assignments {
+    parts[len(parts)] = quoteIdent(column) + " = " + _param(st, value);
+  }
+  if (len(parts) == 0) {
+    panic(who + ": 'set' is empty");
+  }
+  var sql = "UPDATE " + quoteName(table) + " SET " + parts.join(", ");
+  if ("where" in options && options["where"] != nil) {
+    sql = sql + " WHERE " + _renderCondition(options["where"], st);
+  }
+  return {sql: sql, params: st.params};
+}
+
+// Builds a `DELETE` from `{table, where}`. A missing `where` deletes every row.
+@MustUse
+fn deleteFrom(options: map): map {
+  let who = "std.sql.deleteFrom";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  let st = _newState();
+  var sql = "DELETE FROM " + quoteName(table);
+  if ("where" in options && options["where"] != nil) {
+    sql = sql + " WHERE " + _renderCondition(options["where"], st);
+  }
+  return {sql: sql, params: st.params};
+}

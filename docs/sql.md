@@ -1,10 +1,11 @@
 # SQL text
 
 `std.sql` is the *text* half of SQL: it lexes a statement, splits a script into
-statements, quotes identifiers and literals, numbers placeholders and turns
-named parameters into positional ones. It opens no database and imports no
-driver, so it is part of the portable surface and runs on the VM, in a native
-image and on WebAssembly.
+statements, quotes identifiers and literals, numbers placeholders, turns named
+parameters into positional ones, and builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
+statements from an options map. It opens no database and imports no driver, so
+it is part of the portable surface and runs on the VM, in a native image and on
+WebAssembly.
 
 The driver is a separate module. `std.sqlite` opens the connection, prepares the
 statements and binds the values; `std.sql` builds the text and the parameter
@@ -125,6 +126,19 @@ An embedded NUL is rejected by the tokenizer and by every quoting function,
 because the driver receives the text as a NUL-terminated C string and would
 silently operate on the truncated text.
 
+## Qualified names
+
+| Function | Result |
+| --- | --- |
+| `splitQualified(name)` | `main.people` becomes `["main", "people"]`; `"a.b"` stays `["a.b"]`. |
+| `quoteName(name)` | `main.people` becomes `"main"."people"`; `"a.b"` becomes `"a.b"`. |
+
+A dot inside a quoted part stays inside that identifier, so a table whose name
+contains a dot is written `"a.b"` and not `a.b`. The parts are returned without
+their quotes. `splitQualified` accepts the three quoted forms (`"..."`,
+`` `...` ``, `[...]`) and rejects anything that is not a dotted sequence of
+names.
+
 ## Placeholders
 
 | Function | Result |
@@ -165,6 +179,81 @@ statements.
 | `bindNamed(text, values)` | `{sql, params}`; raises on a missing value. |
 | `tryBindNamed(text, values)` | `{ok, value, error}` instead of raising. |
 
+## Query builder
+
+The builder turns an options map into a statement and its parameter array.
+Values always become `?N` parameters and names are always quoted, so a value
+never reaches the SQL text:
+
+```oskl
+let q = select({
+  table: "people",
+  columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}],
+  limit: 10});
+q.sql     // SELECT "id", "name" FROM "people" WHERE ("active" = ?1 AND "age" >= ?2)
+          //   ORDER BY "name", "age" DESC LIMIT 10
+q.params  // [true, 18]
+```
+
+| Function | Result |
+| --- | --- |
+| `select(options)` | `SELECT ... FROM ...` with the clauses below. |
+| `insert({table, row})` | One row; the map's insertion order is the column order. |
+| `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
+| `update({table, set, where?})` | `UPDATE ... SET ...`; no `where` updates every row. |
+| `deleteFrom({table, where?})` | `DELETE FROM ...`; no `where` deletes every row. |
+
+`select` options:
+
+| Key | Value |
+| --- | --- |
+| `table` | A name, possibly qualified (`main.people`). Required. |
+| `columns` | Names, `"*"` or `{sql, as}`. Default `["*"]`. |
+| `distinct` | A boolean. |
+| `where` | A condition. |
+| `groupBy` | Names or `{sql}`. |
+| `having` | A condition. |
+| `orderBy` | Names or `{column|sql, desc}`. |
+| `limit` | A non-negative integer. |
+| `offset` | A non-negative integer; needs `limit`. |
+
+A column, group or order entry that is a map carries raw SQL
+(`{sql: "count(*)", as: "n"}`). An expression is copied verbatim, so it must
+not contain a placeholder of its own: the builder numbers the parameters it
+creates and a stray `?` would shift every later one.
+
+A condition is a map with an `op`:
+
+| `op` | Fields | Renders |
+| --- | --- | --- |
+| `eq` `ne` `lt` `le` `gt` `ge` | `column`, `value` | `"c" = ?N` (and `<>`, `<`, `<=`, `>`, `>=`). |
+| `in` `notIn` | `column`, `values` | `"c" IN (?1, ?2)`; the list cannot be empty or hold `nil`. |
+| `between` | `column`, `low`, `high` | `"c" BETWEEN ?1 AND ?2`. |
+| `like` `notLike` | `column`, `value` | `"c" LIKE ?N`. |
+| `isNull` `isNotNull` | `column` | `"c" IS NULL` / `"c" IS NOT NULL`. |
+| `and` `or` | `parts` | `(a AND b)`; the parts are parenthesized. |
+| `not` | `part` | `NOT (a)`. |
+| `column` | `left`, `operator`, `right` | `"a"."id" = "b"."person_id"`; the operator is one of `= <> < <= > >=`. |
+| `raw` | `sql` | The text verbatim; it carries no parameter. |
+
+A condition value may not be `nil`: `= NULL` never matches, so the builder
+rejects it and points at `{op: "isNull"}`. `nil` is still a valid value in
+`insert` and `update`, where it becomes a bound NULL.
+
+```oskl
+let q = update({table: "people", set: {name: "Ada"},
+  where: {op: "eq", column: "id", value: 1}});
+q.sql     // UPDATE "people" SET "name" = ?1 WHERE "id" = ?2
+q.params  // ["Ada", 1]
+
+let d = deleteFrom({table: "people", where: {op: "in", column: "id", values: [1, 2]}});
+d.sql     // DELETE FROM "people" WHERE "id" IN (?1, ?2)
+```
+
 ## Errors
 
 A malformed statement raises `std.sql: line:column: reason`, the same shape
@@ -177,7 +266,7 @@ the same (`std.sql.quoteIdent: the identifier is empty`).
 
 The module is plain Oskel over indexing, slicing, `len`, `ord`, `str`, `type`,
 `panic`, `for ... in`, closures and `std.bytes`, so the VM, `oskel build` on
-every target and WebAssembly produce the same tokens, statements and bound
-parameters. It has no host dependency and no build mode of its own.
-`tests/101_std_sql.oskl` is the VM fixture, and
+every target and WebAssembly produce the same tokens, statements, bound
+parameters and built statements. It has no host dependency and no build mode of
+its own. `tests/101_std_sql.oskl` is the VM fixture, and
 `tests/native_build_sql.oskl` is the AOT/WASM parity fixture.

@@ -17,9 +17,15 @@ may change between minor versions.
   outside strings, identifiers and comments), `quoteIdent`/`quoteQualified`/
   `quoteLiteral`/`quoteValue`, `placeholder`/`placeholders`/`parameterCount`
   and `bindNamed`/`tryBindNamed` (SQLite's numbering, with `:name`/`@name`/
-  `$name` and `?N` rewritten to positional `?N`). It opens no database and
-  imports no driver, so it runs on the VM, under `oskel build` and on
-  WebAssembly; `std.sqlite` remains the driver. `tests/101_std_sql.oskl`,
+  `$name` and `?N` rewritten to positional `?N`). A query builder turns an
+  options map into `{sql, params}`: `select` (`columns`, `where`, `groupBy`,
+  `having`, `orderBy`, `limit`, `offset`, `distinct`), `insert`, `insertMany`,
+  `update` and `deleteFrom`, over a condition tree (`eq`/`ne`/`lt`/`le`/`gt`/
+  `ge`, `in`/`notIn`, `between`, `like`/`notLike`, `isNull`/`isNotNull`,
+  `and`/`or`/`not`, `column`, `raw`), with every value bound as `?N` and every
+  name quoted; `splitQualified`/`quoteName` handle dotted names. It opens no
+  database and imports no driver, so it runs on the VM, under `oskel build` and
+  on WebAssembly; `std.sqlite` remains the driver. `tests/101_std_sql.oskl`,
   `tests/native_build_sql.oskl`, `oskel.build_binary_sql` and
   `oskel.build_wasm_sql` pin it.
 
