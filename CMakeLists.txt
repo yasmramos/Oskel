@@ -1103,6 +1103,8 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
+      "-DOSKEL_TEST_NAME=oskelp.example_osklog"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
       "-DEXAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/osklog"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example-osklog"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example_osklog.cmake")
