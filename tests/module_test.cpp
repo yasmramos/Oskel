@@ -65,7 +65,7 @@ void compileAndRun(const std::string& source, const ModuleResolver& resolver, VM
 long globalInt(VM& vm, const std::string& name) {
   const Value* value = vm.findGlobal(name);
   if (value == nullptr || !value->isInt()) return -1;
-  return value->asInt();
+  return static_cast<long>(value->asInt());
 }
 
 ModuleResolver fixtureResolver() { return ModuleResolver("tests", "std", ""); }
