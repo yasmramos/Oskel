@@ -4,7 +4,8 @@
 // itself. `Layout` holds the shared children/padding/walk behavior.
 // `FlexLayout` is a row or a column with optional wrapping, main-axis
 // distribution and cross-axis alignment; `GridLayout` is a fixed-column grid;
-// `StackLayout` overlays its children in one box. The enums below keep the
+// `StackLayout` overlays its children in one box; `CenterLayout` centers one
+// child; `SplitLayout` divides a box into two panes. The enums below keep the
 // configuration typed; a string cannot be passed by mistake.
 //
 //   import std.ui as ui;
@@ -795,5 +796,187 @@ class StackLayout extends Layout {
       }
     }
     return changed;
+  }
+}
+
+// A single child centered in the available box. `withAlignment` chooses how
+// each axis distributes the leftover space; `STRETCH` keeps the old fill
+// behaviour on that axis. It is a plain container and takes no focus.
+class CenterLayout extends Layout {
+  child;
+  horizontal: Align = Align.CENTER;
+  vertical: Align = Align.CENTER;
+
+  fn init(child) {
+    self.child = child;
+    super([child]);
+  }
+
+  fn withAlignment(horizontal: Align, vertical: Align) {
+    self.horizontal = horizontal;
+    self.vertical = vertical;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    let size = self.child.measure(innerMax, measure);
+    return [size[0] + self.padding * 2, size[1] + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let size = self.child.measure(innerW, measure);
+    var itemW = innerW;
+    var itemH = innerH;
+    if (self.horizontal != Align.STRETCH) {
+      itemW = size[0] > innerW ? innerW : size[0];
+    }
+    if (self.vertical != Align.STRETCH) {
+      itemH = size[1] > innerH ? innerH : size[1];
+    }
+    let itemX = innerX + _alignOffset(self.horizontal, innerW, itemW);
+    let itemY = innerY + _alignOffset(self.vertical, innerH, itemH);
+    self.child.place(itemX, itemY, itemW, itemH, measure);
+    return self;
+  }
+}
+
+// Two panes split by `ratio` percent along `direction`. The first pane gets
+// `ratio` percent of the space left after `gap`; the second takes the rest.
+// `withDivider(true)` paints a one-pixel rule inside the gap. It is a plain
+// container and takes no focus.
+class SplitLayout extends Layout {
+  direction: Direction;
+  ratio: int = 50;
+  gap: int = 0;
+  divider: bool = false;
+  dividerColor: int = 0xFFE5E7EB;
+  _firstMain: int = 0;
+
+  fn init(direction: Direction, first: any, second: any) {
+    self.direction = direction;
+    super([first, second]);
+  }
+
+  fn withDirection(direction: Direction) {
+    self.direction = direction;
+    return self;
+  }
+
+  fn withRatio(percent: int) {
+    var next = percent;
+    if (next < 1) {
+      next = 1;
+    }
+    if (next > 99) {
+      next = 99;
+    }
+    self.ratio = next;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withDivider(enabled: bool) {
+    self.divider = enabled;
+    return self;
+  }
+
+  fn withDividerColor(color: int) {
+    self.dividerColor = color;
+    return self;
+  }
+
+  fn _row(): bool {
+    return self.direction == Direction.ROW;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    let first = self.children[0].measure(innerMax, measure);
+    let second = self.children[1].measure(innerMax, measure);
+    if (self._row()) {
+      return [first[0] + self.gap + second[0] + self.padding * 2,
+              internal.max(first[1], second[1]) + self.padding * 2];
+    }
+    return [internal.max(first[0], second[0]) + self.padding * 2,
+            first[1] + self.gap + second[1] + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let main = self._row() ? innerW : innerH;
+    var available = main - self.gap;
+    if (available < 0) {
+      available = 0;
+    }
+    var firstMain = available * self.ratio / 100;
+    if (firstMain < 0) {
+      firstMain = 0;
+    }
+    if (firstMain > available) {
+      firstMain = available;
+    }
+    self._firstMain = firstMain;
+    let secondMain = available - firstMain;
+    if (self._row()) {
+      self.children[0].place(innerX, innerY, firstMain, innerH, measure);
+      self.children[1].place(innerX + firstMain + self.gap, innerY,
+                             secondMain, innerH, measure);
+    } else {
+      self.children[0].place(innerX, innerY, innerW, firstMain, measure);
+      self.children[1].place(innerX, innerY + firstMain + self.gap,
+                             innerW, secondMain, measure);
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    super.collect(out);
+    if (!self.divider) {
+      return;
+    }
+    let halfGap = self.gap / 2;
+    if (self._row()) {
+      internal.push(out, "rect",
+            self.x + self.padding + self._firstMain + halfGap,
+            self.y + self.padding, 1,
+            self.h - self.padding * 2, self.dividerColor, "", 0);
+    } else {
+      internal.push(out, "rect",
+            self.x + self.padding,
+            self.y + self.padding + self._firstMain + halfGap,
+            self.w - self.padding * 2, 1, self.dividerColor, "", 0);
+    }
   }
 }

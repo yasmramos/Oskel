@@ -1,0 +1,237 @@
+// `std.ui.widgets.Pagination` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A page selector: previous, one button per page and next. A click selects the
+// page under the pointer, Left/Right (or Up/Down) move one page while focused
+// and Home/End jump to the ends. `onChange(page)` runs on every change.
+class Pagination extends Component implements contracts.Interactive {
+  page: int;
+  pageCount: int;
+  onChange: function;
+  size: int = 12;
+  paddingX: int = 8;
+  paddingY: int = 5;
+  gap: int = 4;
+  background: int = 0xFFFFFFFF;
+  activeBackground: int = 0xFF2563EB;
+  hoverBackground: int = 0xFFE5E7EB;
+  pressedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF374151;
+  activeColor: int = 0xFFFFFFFF;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  widths: array = [];
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+
+  fn init(page: int, pageCount: int, onChange: function) {
+    self.pageCount = pageCount > 0 ? pageCount : 1;
+    self.page = self._clampPage(page);
+    self.onChange = onChange;
+  }
+
+  fn _clampPage(value: int): int {
+    var next = value;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= self.pageCount) {
+      next = self.pageCount - 1;
+    }
+    return next;
+  }
+
+  fn _labels(): array {
+    let labels = ["<"];
+    var i = 0;
+    while (i < self.pageCount) {
+      labels[len(labels)] = str(i + 1);
+      i = i + 1;
+    }
+    labels[len(labels)] = ">";
+    return labels;
+  }
+
+  fn withStyle(background: int, activeBackground: int, hoverBackground: int,
+               color: int, activeColor: int) {
+    self.background = background;
+    self.activeBackground = activeBackground;
+    self.hoverBackground = hoverBackground;
+    self.color = color;
+    self.activeColor = activeColor;
+    return self;
+  }
+
+  fn withSize(paddingX: int, paddingY: int, size: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    self.size = size > 0 ? size : 12;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+      self.pressedIndex = -1;
+    }
+    return self;
+  }
+
+  fn _measureButtons(measure: function): array {
+    let labels = self._labels();
+    let widths = [];
+    for label in labels {
+      widths[len(widths)] = internal.max(measure(label, self.size) +
+            self.paddingX * 2, 28);
+    }
+    self.widths = widths;
+    return widths;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let widths = self._measureButtons(measure);
+    var width = self.gap * (len(widths) - 1);
+    for value in widths {
+      width = width + value;
+    }
+    return [width, int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self._measureButtons(measure);
+    return self;
+  }
+
+  fn _indexAt(x: int): int {
+    var cursor = self.x;
+    var i = 0;
+    while (i < len(self.widths)) {
+      if (x >= cursor && x < cursor + self.widths[i]) {
+        return i;
+      }
+      cursor = cursor + self.widths[i] + self.gap;
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _buttonDisabled(index: int): bool {
+    if (index == 0) {
+      return self.page <= 0;
+    }
+    if (index == len(self.widths) - 1) {
+      return self.page >= self.pageCount - 1;
+    }
+    return false;
+  }
+
+  fn collect(out: array) {
+    let labels = self._labels();
+    var cursor = self.x;
+    var i = 0;
+    while (i < len(labels)) {
+      let width = self.widths[i];
+      let active = i > 0 && i < len(labels) - 1 && i - 1 == self.page;
+      let unavailable = self._buttonDisabled(i);
+      var fill = active ? self.activeBackground : self.background;
+      if (self.disabled || unavailable) {
+        fill = self.background;
+      } else if (i == self.pressedIndex) {
+        fill = self.pressedBackground;
+      } else if (i == self.hoverIndex) {
+        fill = self.hoverBackground;
+      }
+      internal.push(out, "rect", cursor, self.y, width, self.h, fill, "", 0);
+      var textColor = active ? self.activeColor : self.color;
+      if (self.disabled || unavailable) {
+        textColor = self.disabledColor;
+      }
+      internal.push(out, "text", cursor + self.paddingX,
+            self.y + int((self.h + self.size) / 2),
+            width - self.paddingX * 2, self.size, textColor, labels[i],
+            self.size);
+      if (self.focus && !self.disabled && active) {
+        internal.push(out, "focus", cursor, self.y, width, self.h,
+              self.focusColor, "", self.focusWidth);
+      }
+      cursor = cursor + width + self.gap;
+      i = i + 1;
+    }
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled || index < 0 || self._buttonDisabled(index)) {
+      return false;
+    }
+    var next = self.page;
+    if (index == 0) {
+      next = self.page - 1;
+    } else if (index == len(self.widths) - 1) {
+      next = self.page + 1;
+    } else {
+      next = index - 1;
+    }
+    return self.select(next);
+  }
+
+  fn select(value: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let next = self._clampPage(value);
+    if (next == self.page) {
+      return false;
+    }
+    self.page = next;
+    self.onChange(next);
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    return self.select(self.page + delta);
+  }
+
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(self.pageCount - 1);
+  }
+}

@@ -1,0 +1,87 @@
+// `std.ui.widgets.Chip` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A compact toggle label, useful for filters and tags. A click or Space flips
+// `selected` and calls `onChange(selected)`; `withStyle` and `withSize` adjust
+// the colours and the padding. It is focusable and honours `withDisabled`.
+class Chip extends Component implements contracts.Interactive {
+  label: string;
+  selected: bool;
+  onChange: function;
+  size: int = 12;
+  paddingX: int = 10;
+  paddingY: int = 5;
+  background: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  hoverBackground: int = 0xFFE5E7EB;
+  pressedBackground: int = 0xFFBFDBFE;
+  color: int = 0xFF374151;
+  selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  fn init(label: string, selected: bool, onChange: function) {
+    self.label = label;
+    self.selected = selected;
+    self.onChange = onChange;
+  }
+
+  fn withStyle(background: int, selectedBackground: int, hoverBackground: int,
+               color: int, selectedColor: int) {
+    self.background = background;
+    self.selectedBackground = selectedBackground;
+    self.hoverBackground = hoverBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn withSize(paddingX: int, paddingY: int, size: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    self.size = size > 0 ? size : 12;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [measure(self.label, self.size) + self.paddingX * 2,
+            int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  fn collect(out: array) {
+    var fill = self.selected ? self.selectedBackground : self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    let textColor = self.disabled
+      ? self.disabledColor
+      : (self.selected ? self.selectedColor : self.color);
+    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    internal.push(out, "text", self.x + self.paddingX,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.paddingX * 2, self.size, textColor, self.label,
+          self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.selected = !self.selected;
+    self.onChange(self.selected);
+    return true;
+  }
+}
