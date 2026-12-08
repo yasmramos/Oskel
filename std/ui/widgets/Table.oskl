@@ -25,7 +25,15 @@ class Table extends List {
   sortAscending: bool = true;
   onSort: function = nil;
   columnWeights: array = [];
+  columnWidths: array = [];
   alignments: array = [];
+  resizable: bool = false;
+  resizing: bool = false;
+  resizeColumn: int = -1;
+  resizeStartX: int = 0;
+  resizeStartWidth: int = 0;
+  resizeMin: int = 32;
+  resizeColor: int = 0xFF9CA3AF;
   _widths: array = [];
   _measureFn: any = nil;
 
@@ -68,6 +76,25 @@ class Table extends List {
   // a list whose length differs from `columns` is ignored.
   fn withColumnWeights(weights: array) {
     self.columnWeights = weights;
+    self.columnWidths = [];
+    return self;
+  }
+
+  // Drag a header divider to resize a column. The widths persist until
+  // `withColumnWeights` or another `withColumnWidths` replaces them.
+  fn withResizable(enabled: bool) {
+    self.resizable = enabled;
+    if (!enabled) {
+      self.resizing = false;
+      self.resizeColumn = -1;
+    }
+    return self;
+  }
+
+  fn withColumnWidths(widths: array) {
+    if (len(widths) == len(self.columns)) {
+      self.columnWidths = widths;
+    }
     return self;
   }
 
@@ -113,7 +140,7 @@ class Table extends List {
   }
 
   fn setHover(x: int, y: int): bool {
-    if (!self.selectable && !self.sortable) {
+    if (!self.selectable && !self.sortable && !self.resizable) {
       return false;
     }
     if (!self.selectable) {
@@ -136,6 +163,13 @@ class Table extends List {
     if (self.disabled) {
       return false;
     }
+    if (self.resizable && self._inHeader(y)) {
+      let column = self._dividerAt(x);
+      if (column >= 0) {
+        self._beginResize(column, x);
+        return true;
+      }
+    }
     if (self.sortable && self._inHeader(y)) {
       let column = self._headerColumnAt(x);
       if (column >= 0) {
@@ -151,10 +185,59 @@ class Table extends List {
   }
 
   fn clearPressed(): bool {
-    if (!self.selectable && !self.sortable) {
+    if (!self.selectable && !self.sortable && !self.resizable) {
       return false;
     }
-    return super.clearPressed();
+    var changed = super.clearPressed();
+    if (self.resizing) {
+      self.resizing = false;
+      self.resizeColumn = -1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _dividerAt(x: int): int {
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    var left = self.x + self.padding;
+    var column = 0;
+    while (column < len(widths) - 1) {
+      left = left + widths[column];
+      if (x >= left - 4 && x <= left + 4) {
+        return column;
+      }
+      column = column + 1;
+    }
+    return -1;
+  }
+
+  fn _beginResize(column: int, x: int) {
+    if (len(self.columnWidths) != len(self.columns)) {
+      self.columnWidths = self._computeWidths(self.w - self.padding * 2);
+    }
+    self.resizing = true;
+    self.resizeColumn = column;
+    self.resizeStartX = x;
+    self.resizeStartWidth = self.columnWidths[column];
+    self.pressed = true;
+  }
+
+  fn dragTo(x: int, y: int): bool {
+    if (!self.resizing || self.resizeColumn < 0) {
+      return false;
+    }
+    var width = self.resizeStartWidth + (x - self.resizeStartX);
+    if (width < self.resizeMin) {
+      width = self.resizeMin;
+    }
+    if (self.columnWidths[self.resizeColumn] == width) {
+      return false;
+    }
+    self.columnWidths[self.resizeColumn] = width;
+    return true;
   }
 
   fn _headerSize(): int {
@@ -179,6 +262,26 @@ class Table extends List {
     }
     if (contentW < 0) {
       contentW = 0;
+    }
+    if (len(self.columnWidths) == count) {
+      var used = 0;
+      var index = 0;
+      while (index < count) {
+        var width = self.columnWidths[index];
+        if (width < 0) {
+          width = 0;
+        }
+        if (index == count - 1) {
+          width = contentW - used;
+        }
+        if (width < 0) {
+          width = 0;
+        }
+        widths[len(widths)] = width;
+        used = used + width;
+        index = index + 1;
+      }
+      return widths;
     }
     var weighted = len(self.columnWeights) == count;
     var total = 0;
@@ -435,6 +538,16 @@ class Table extends List {
       rowY = rowY + self.rowHeight;
       index = index + 1;
     }
+    if (self.resizable) {
+      var dividerX = self.x + self.padding;
+      var column = 0;
+      while (column < len(widths) - 1) {
+        dividerX = dividerX + widths[column];
+        internal.push(out, "rect", dividerX, self.y + self.padding, 1,
+              self.h - self.padding * 2, self.resizeColor, "", 0);
+        column = column + 1;
+      }
+    }
     if (self.selectable && self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
             self.focusWidth);
@@ -445,7 +558,7 @@ class Table extends List {
     if (self.disabled) {
       return nil;
     }
-    if (self.contains(x, y) && (self.selectable || self.sortable)) {
+    if (self.contains(x, y) && (self.selectable || self.sortable || self.resizable)) {
       return self;
     }
     return nil;

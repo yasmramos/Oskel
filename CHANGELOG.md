@@ -29,6 +29,8 @@ may change between minor versions.
   `oskel.build_binary_ui_application` and
   `oskel.build_wasm_ui_application` pin them.
 
+- **Resizable tables and lazy tree branches.** `Table.withResizable(true)` drags a header divider, `withColumnWidths(widths)` pins explicit widths, and the last column keeps the remaining space. `TreeView.withLazy(onLoad)` loads a branch's `children` on first expansion and runs the callback once per node. The VM, AOT and WebAssembly fixtures cover both.
+
 - **Themes, rounded corners and a real check mark.** `std.ui.theme` introduces
   `Theme`, `light()` and `dark()` design tokens (palette, radius, spacing and
   type scales), re-exported as `ui.Theme`, `ui.lightTheme()` and
