@@ -23,6 +23,7 @@ build-gc-stress/
 # The browser UI example's generated module (see examples/ui/browser/README.md).
 examples/ui/browser/browser.wasm
 examples/ui/browser/gallery.wasm
+hosts/wasm/gallery-capture.wasm
 
 # CMake artifacts
 CMakeCache.txt

@@ -15,8 +15,10 @@ so the browser event path covers the overlay too.
 
 The image is generated, not captured by hand:
 `python3 tools/capture_browser_screenshot.py` builds the module, serves the
-repository and screenshots `browser_ui.html?embed=1` with headless Chromium.
-`embed=1` hides the page chrome and lets the canvas fill the viewport.
+repository and captures a real Chromium window on a private Xvfb display with
+openbox and ImageMagick. The tab and address bar are part of the image.
+`browser_ui.html?embed=1` hides the page header, so the canvas fills the
+viewport below the browser chrome; `--headless` captures the canvas alone.
 
 ```sh
 oskel build --target wasm32-freestanding-wasm main.oskl -o browser.wasm
