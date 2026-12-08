@@ -22,6 +22,7 @@ build-gc-stress/
 *.oskc
 # The browser UI example's generated module (see examples/ui/browser/README.md).
 examples/ui/browser/browser.wasm
+examples/ui/browser/gallery.wasm
 
 # CMake artifacts
 CMakeCache.txt

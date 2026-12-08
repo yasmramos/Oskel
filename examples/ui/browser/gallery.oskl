@@ -90,7 +90,7 @@ fn build(): any {
                    ui.Padding(24, content())).withResponsive();
   root.background = theme.background;
   overlay = ui.Overlay([modal]);
-  _ = overlay.add(toast, viewWidth - 300, viewHeight - 96);
+  _ = overlay.add(toast, viewWidth - 300, viewHeight - 60);
   _ = overlay.add(tooltip, viewWidth - 280, 108);
   _ = root.withOverlay(overlay, 0, 0);
   ui.applyTheme(root, theme);
@@ -110,7 +110,7 @@ export fn oskelFrame(width: int, height: int): int {
     viewHeight = height;
   }
   if (overlay != nil && len(overlay.positions) >= 3) {
-    overlay.positions[1] = [viewWidth - 300, viewHeight - 96];
+    overlay.positions[1] = [viewWidth - 300, viewHeight - 60];
     overlay.positions[2] = [viewWidth - 280, 108];
   }
   _ = ui.tickAnimations(root);
