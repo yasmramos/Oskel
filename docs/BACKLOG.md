@@ -21,7 +21,7 @@ a section is a closed item.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 5 | 4 | 2 | 6 | 5 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 6 | 4 | 2 | 6 | 6 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 2 | 4 | 1 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **18** | **61** | **34** | **27** | **86** |
+| | **Total** | **0** | **19** | **61** | **34** | **27** | **87** |
 
 <!-- backlog-dashboard:end -->
 
@@ -135,6 +135,35 @@ a section is a closed item.
     lookup. `{x: 1, y: 2}` per iteration 233 -> 174 ns, `{}` plus one insert 172
     -> 128 ns, class construction 3843 -> 3390 ns, `classes` 994 -> 904 ms and
     `classes-shared` 867 -> 792 ms.
+
+14. **[P1] The VM builds a method table and one closure per method for every
+    instance.** `Point(1, 2)` runs three calls (`$class$fields$Point`,
+    `$class$methods$Point`, `$setClass`) and, for each method that captures
+    `self`, a closure, its cell and a `methods` map — so a two-field class with
+    one method costs 3.4 us per instance against 0.8 us for the same class
+    without methods, and the instance becomes a garbage cycle (map -> methods
+    -> closure -> cell -> map) that only the collector can reclaim. Measured on
+    `cls_d` (no method) 1956 ms, `cls_a` (a method that captures nothing) 2289
+    ms and `cls_b` (a method that captures `self`) 4185 ms over 2M instances;
+    the closure alone is ~180 ns, so ~950 ns is the table, the cycle and its
+    memory.
+
+    The AOT backend already shares one table per class (PHASE 6.8,
+    `detectSharedMethodTables` in `src/frontend/native/lower.cpp`): it caches
+    the builder's table, tags the entries `Unbound` with `self` as a hidden
+    parameter and prepends the receiver in `bound_call`, and it declines the
+    class when a method name is read as a value anywhere. The VM, WASM and the
+    frontend do not, which is what `benchmarks/classes-shared.oskl` measures.
+
+    The fix is in the frontend, not in the VM: desugar a method with `self` as
+    its first parameter and the builder memoised into a per-class global, so
+    the table is class-wide and the receiver travels at each call. Then each
+    engine's `memberGet` binds a user method on a bare read (the bound-method
+    cache from item 12 already covers the call path), `pushFrame` injects a
+    bound receiver, and the AOT's existing `Unbound` path is reused instead of
+    rewritten. A class whose method name is read as a value keeps the
+    per-instance table, as the AOT does today. This is a cross-engine change
+    (parser, VM, AOT, WASM) and needs its own PR.
 
 ---
 
