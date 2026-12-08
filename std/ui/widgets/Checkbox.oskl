@@ -18,6 +18,9 @@ class Checkbox extends Component implements contracts.Interactive {
   pressedBackground: int = 0xFF9CA3AF;
   checkedColor: int = 0xFF2563EB;
   color: int = 0xFF000000;
+  mark: string = "✓";
+  markSize: int = 0;
+  markColor: int = 0xFFFFFFFF;
   disabledBackground: int = 0xFFE5E7EB;
   disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
@@ -27,6 +30,15 @@ class Checkbox extends Component implements contracts.Interactive {
     self.label = label;
     self.checked = checked;
     self.onChange = onChange;
+  }
+
+  // Replaces the tick glyph and its colour. `size` <= 0 derives it from the
+  // box, and an empty glyph keeps the filled square a checkbox used to paint.
+  fn withMark(mark: string, size: int, color: int) {
+    self.mark = mark;
+    self.markSize = size;
+    self.markColor = color;
+    return self;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -44,12 +56,24 @@ class Checkbox extends Component implements contracts.Interactive {
     } else if (self.hover) {
       fill = self.hoverBackground;
     }
-    internal.push(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0,
+          self.radius);
     if (self.checked) {
-      let inset = int(self.box / 4);
+      let inset = int(self.box / 8);
+      let innerRadius = self.radius > inset ? self.radius - inset : 0;
       let checkedFill = self.disabled ? self.disabledColor : self.checkedColor;
-      internal.push(out, "rect", self.x + inset, self.y + inset,
-            self.box - inset * 2, self.box - inset * 2, checkedFill, "", 0);
+      internal.pushRound(out, "rect", self.x + inset, self.y + inset,
+            self.box - inset * 2, self.box - inset * 2, checkedFill, "", 0,
+            innerRadius);
+      if (self.mark != "") {
+        var markSize = self.markSize;
+        if (markSize <= 0) {
+          markSize = int(self.box * 0.75);
+        }
+        internal.push(out, "text", self.x + int(self.box * 0.25),
+              self.y + int((self.box + markSize) / 2) - 1, self.box, markSize,
+              self.markColor, self.mark, markSize);
+      }
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.push(out, "text", self.x + self.box + self.gap,

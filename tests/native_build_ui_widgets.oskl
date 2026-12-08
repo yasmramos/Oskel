@@ -505,6 +505,15 @@ let cardCommands = ui.commands(cardRoot);
 assertEq(findColor(cardCommands, 0xFF202020).w, card.w);
 assertEq(findText(cardCommands, "Title").color, 0xFF303030);
 assertEq(findColor(cardCommands, 0xFF404040).h, card.titleHeight);
+assert(findText(cardCommands, "Title").x > card.x);
+
+// A zero content padding (the full-width todo rows) must not put the heading
+// on the border.
+card.withPadding(0);
+ui.layout(cardRoot, 200, 200);
+let zeroPaddingCommands = ui.commands(cardRoot);
+assert(findText(zeroPaddingCommands, "Title").x > card.x);
+assertEq(cardButton.x, card.x);
 
 let field = ui.TextField("", "Type", (value: string) => nil);
 let form = ui.FormField("Name", field);
@@ -568,5 +577,120 @@ assert(ui.focusNext(orderRoot) == orderTabs);
 assert(ui.focusNext(orderRoot) == orderExp);
 assert(ui.focusNext(orderRoot) == orderRating);
 assert(ui.focusNext(orderRoot) == orderSwitch);
+
+// Rounded corners and theming ------------------------------------------------
+
+let roundButton = ui.Button("R", () => nil).withRadius(6);
+let roundRoot = ui.Window("r", 120, 40, ui.Column(0, [roundButton]));
+ui.layout(roundRoot, 120, 40);
+assertEq(roundButton.radius, 6);
+var roundRect = nil;
+for cmd in ui.commands(roundRoot) {
+  if (cmd.kind == "rect" && cmd.color == 0xFF2563EB) {
+    roundRect = cmd;
+  }
+}
+assert(roundRect != nil);
+assertEq(roundRect.radius, 6);
+assertEq(roundRect.w, roundButton.w);
+assertEq(roundRect.h, roundButton.h);
+assertEq(ui.Button("S", () => nil).withRadius(6).withRadius(0).radius, 0);
+
+// A radius change is damage, so the window repaints the surface.
+let beforeRadius = ui.commands(roundRoot);
+roundButton.radius = 10;
+let afterRadius = ui.commands(roundRoot);
+assert(len(ui.damage(beforeRadius, afterRadius, 120, 40)) > 0);
+roundButton.radius = 6;
+
+// The light theme reproduces the built-in palette.
+let light = ui.lightTheme();
+assertEq(light.dark, false);
+let themedText = ui.Text("Body", 14);
+let themedButton = ui.Button("Go", () => nil);
+let themedCheck = ui.Checkbox("Tick", true, (checked: bool) => nil);
+let themedBadge = ui.Badge("NEW");
+let themedDivider = ui.Divider();
+let themedCard = ui.Card("Card", ui.Text("Inner", 12));
+let themedRoot = ui.Window("t", 240, 240,
+  ui.Column(8, [themedText, themedButton, themedCheck, themedBadge,
+                themedDivider, themedCard]));
+ui.applyTheme(themedRoot, light);
+assertEq(themedText.color, 0xFF111827);
+assertEq(themedButton.background, 0xFF2563EB);
+assertEq(themedButton.radius, 8);
+assertEq(themedCheck.checkedColor, 0xFF2563EB);
+assertEq(themedCheck.radius, 4);
+assertEq(themedBadge.radius, 999);
+assertEq(themedDivider.color, 0xFFE5E7EB);
+assertEq(themedCard.radius, 12);
+assertEq(themedCard.borderColor, 0xFFE5E7EB);
+
+// The dark theme replaces every default, and an explicit style wins.
+let dark = ui.darkTheme();
+assertEq(dark.dark, true);
+let darkText = ui.Text("Body", 14);
+let darkButton = ui.Button("Go", () => nil);
+let darkRoot = ui.Window("d", 120, 60, ui.Column(8, [darkText, darkButton]));
+ui.applyTheme(darkRoot, dark);
+assertEq(darkText.color, 0xFFF8FAFC);
+assertEq(darkButton.background, 0xFF3B82F6);
+assertEq(darkRoot.background, 0xFF111827);
+assert(darkText.color != light.text);
+
+let customText = ui.Text("Muted", 12).withColor(0xFF123456);
+let customButton = ui.Button("Keep", () => nil)
+  .withStyle(0xFF010203, 0xFF040506);
+let customRoot = ui.Window("c", 120, 80,
+  ui.Column(4, [customText, customButton]));
+ui.applyTheme(customRoot, dark);
+assertEq(customText.color, 0xFF123456);
+assertEq(customButton.background, 0xFF010203);
+assertEq(customButton.hoverBackground, 0xFF010203);
+assertEq(customButton.color, 0xFF040506);
+
+let tuned = ui.darkTheme().withAccent(0xFFAA0000).withRadii(2, 6, 10)
+  .withSpacing(4, 8, 12).withFonts(10, 12, 16, 22);
+assertEq(tuned.accent, 0xFFAA0000);
+assertEq(tuned.radiusSmall, 2);
+assertEq(tuned.radiusMedium, 6);
+assertEq(tuned.radiusLarge, 10);
+assertEq(tuned.spacingMedium, 8);
+assertEq(tuned.fontHeading, 22);
+
+// The tick glyph is configurable.
+let customMark = ui.Checkbox("M", true, (checked: bool) => nil)
+  .withMark("+", 10, 0xFF00FF00);
+let markRoot = ui.Window("m", 100, 30, ui.Column(0, [customMark]));
+ui.layout(markRoot, 100, 30);
+var sawMark = false;
+for cmd in ui.commands(markRoot) {
+  if (cmd.kind == "text" && cmd.text == "+") {
+    sawMark = true;
+  }
+}
+assert(sawMark);
+
+// The walk reaches a submenu a Menu owns, not only the visible child.
+let themedSubmenu = ui.Menu(["B"], (index: int) => nil);
+let themedMenu = ui.Menu(["A"], (index: int) => nil).withSubmenu(0, themedSubmenu);
+let menuThemeRoot = ui.Window("m2", 120, 80, themedMenu);
+ui.applyTheme(menuThemeRoot, dark);
+assertEq(themedSubmenu.background, 0xFF111827);
+assertEq(themedSubmenu.radius, 4);
+
+// A collapsed section's content is themed before it is ever laid out.
+let hiddenText = ui.Text("Hidden", 14);
+let collapsed = ui.Expander("More", false, hiddenText);
+let expanderRoot = ui.Window("e", 120, 80, collapsed);
+ui.applyTheme(expanderRoot, dark);
+assertEq(hiddenText.color, dark.text);
+
+// A window overlay is painted above the content and is themed with it.
+let overlayText = ui.Text("Overlay", 12);
+let overlayRoot = ui.Window("o", 100, 60, ui.Text("Body", 12));
+overlayRoot.withOverlay(overlayText, 0, 0);
+ui.applyTheme(overlayRoot, dark);
+assertEq(overlayText.color, dark.text);
 
 print("classic widgets ok");

@@ -84,10 +84,12 @@ class ProgressBar extends Component {
 
   fn collect(out: array) {
     let percent = self.percent();
-    internal.push(out, "rect", self.x, self.y, self.w, self.height, self.track, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.height,
+          self.track, "", 0, self.radius);
     let filled = int(self.w * percent / 100);
     if (filled > 0) {
-      internal.push(out, "rect", self.x, self.y, filled, self.height, self.fill, "", 0);
+      internal.pushRound(out, "rect", self.x, self.y, filled, self.height,
+            self.fill, "", 0, self.radius);
     }
     if (self.showLabel) {
       internal.push(out, "text", self.x, self.y + self.height + self.labelSize + 2,

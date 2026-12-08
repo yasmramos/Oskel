@@ -40,7 +40,8 @@ class Badge extends Component {
   }
 
   fn collect(out: array) {
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
     internal.push(out, "text", self.x + self.paddingX,
           self.y + int((self.h + self.size) / 2), self.w - self.paddingX * 2,
           self.size, self.color, self.label, self.size);

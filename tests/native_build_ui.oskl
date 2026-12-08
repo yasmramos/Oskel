@@ -288,12 +288,13 @@ assertEq(checks, 1);
 assertEq(lastCheck, true);
 assertEq(controlHit.checked, true);
 let checked = ui.commands(control);
-assertEq(len(checked), 5);
+assertEq(len(checked), 6);
 assertEq(checked[1].color, 0xFFD1D5DB);
 assertEq(checked[2].color, 0xFF2563EB);
-assertEq(checked[2].w, 8);
-assertEq(checked[2].h, 8);
-assertEq(checked[3].text, "Accept");
+assertEq(checked[2].w, 12);
+assertEq(checked[2].h, 12);
+assertEq(checked[3].text, "✓");
+assertEq(checked[4].text, "Accept");
 
 assertEq(ui.click(control, 8, 8), true);
 assertEq(checks, 2);

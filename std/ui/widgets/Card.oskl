@@ -2,13 +2,12 @@
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Panel as Panel;
-import std.ui.widgets.Text as Text;
 import std.ui.widgets.internal as internal;
 
 // A bordered panel with a title strip above its child. The title is a 16 px
-// heading and the child sits below it with an 8 px gap; `withPadding` and
-// `withSize` are the Panel methods, and `withStyle` replaces the surface, the
-// border, the title colour and the title strip.
+// heading inset by `titleInset`; the content starts below `titleHeight` and is
+// inset by `padding`. `withPadding` and `withSize` are the Panel methods, and
+// `withStyle` replaces the surface, the border, the title colour and the strip.
 class Card extends Panel {
   title: string;
   content;
@@ -17,12 +16,13 @@ class Card extends Panel {
   titleColor: int = 0xFF111827;
   titleBackground: int = 0xFFFFFFFF;
   titleHeight: int = 28;
+  titleInset: int = 12;
+  titleSize: int = 16;
 
   fn init(title: string, child) {
     self.title = title;
     self.content = child;
-    let column = Column(8, [Text(title, 16).withColor(self.titleColor), child]);
-    super(0xFFFFFFFF, 12, column);
+    super(0xFFFFFFFF, 12, Column(0, [child]));
   }
 
   fn withPadding(padding: int) {
@@ -36,18 +36,62 @@ class Card extends Panel {
     self.borderColor = borderColor;
     self.titleColor = titleColor;
     self.titleBackground = titleBackground;
-    _ = self.child.children[0].withColor(titleColor);
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth - self.padding * 2, measure);
+    let titleWidth = measure(self.title, self.titleSize) + self.titleInset * 2;
+    var width = inner[0] + self.padding * 2;
+    if (titleWidth > width) {
+      width = titleWidth;
+    }
+    return [width, self.titleHeight + inner[1] + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.titleHeight - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(x + self.padding, y + self.titleHeight + self.padding,
+                     innerWidth, innerHeight, measure);
     return self;
   }
 
   fn collect(out: array) {
     let width = self.borderWidth;
-    internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.borderColor, "", 0);
-    internal.push(out, "rect", self.x + width, self.y + width,
-          self.w - width * 2, self.h - width * 2, self.background, "", 0);
-    internal.push(out, "rect", self.x + width, self.y + width,
-          self.w - width * 2, self.titleHeight, self.titleBackground, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.borderColor, "", 0, self.radius);
+    let innerRadius = self.radius > width ? self.radius - width : 0;
+    internal.pushRound(out, "rect", self.x + width, self.y + width,
+          self.w - width * 2, self.h - width * 2, self.background, "", 0,
+          innerRadius);
+    internal.pushRound(out, "rect", self.x + width, self.y + width,
+          self.w - width * 2, self.titleHeight, self.titleBackground, "", 0,
+          innerRadius);
+    // Square the strip's bottom corners: the title sits at the top of the
+    // card, so only its top corners follow the card's rounding.
+    if (self.radius > width && self.titleHeight > innerRadius) {
+      internal.push(out, "rect", self.x + width, self.y + self.radius,
+            self.w - width * 2, self.titleHeight - innerRadius,
+            self.titleBackground, "", 0);
+    }
+    if (self.title != "") {
+      let lineHeight = int(self.titleSize * 1.4);
+      var top = int((self.titleHeight - lineHeight) / 2);
+      if (top < 0) {
+        top = 0;
+      }
+      internal.push(out, "text", self.x + self.titleInset,
+            self.y + top + self.titleSize, self.w - self.titleInset * 2,
+            lineHeight, self.titleColor, self.title, self.titleSize);
+    }
     self.child.collect(out);
   }
 }

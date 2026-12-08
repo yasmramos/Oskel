@@ -33,6 +33,31 @@ may change between minor versions.
 
 - **Resizable tables and lazy tree branches.** `Table.withResizable(true)` drags a header divider, `withColumnWidths(widths)` pins explicit widths, and the last column keeps the remaining space. `TreeView.withLazy(onLoad)` loads a branch's `children` on first expansion and runs the callback once per node. The VM, AOT and WebAssembly fixtures cover both.
 
+- **Themes, rounded corners and a real check mark.** `std.ui.theme` introduces
+  `Theme`, `light()` and `dark()` design tokens (palette, radius, spacing and
+  type scales), re-exported as `ui.Theme`, `ui.lightTheme()` and
+  `ui.darkTheme()`. `ui.applyTheme(root, theme)` copies the palette and radii
+  onto a widget tree, replacing a field only while it still holds the widget's
+  built-in default, so `.withColor()` and `.withStyle()` keep winning. Every
+  widget gains `withRadius(px)` and the display list carries a `radius` on each
+  rectangle; the Skia backend draws a rounded rectangle from bands and corner
+  circles, so no new shim binding is needed. A checked `Checkbox` now paints a
+  `✓` glyph over its filled box (`withMark(glyph, size, color)` overrides it),
+  and `examples/ui/window.oskl` switches between the light and dark palettes at
+  run time. `tests/native_build_ui.oskl` and
+  `tests/native_build_ui_widgets.oskl` pin the radius, the theme and the mark on
+  the VM and `oskel build`, and `tests/native_build_ui_extra.oskl` adds the
+  WebAssembly run.
+
+- **UI screenshots are generated, not captured by hand.**
+  `tools/capture_ui_screenshots.py` regenerates
+  `examples/ui/screenshots/{todo,window}.png`. The default display-list
+  renderer runs the example with `--dump` and paints the JSON with
+  `skia-python` (installed into `.tools/screenshot-venv`), so it needs no SDL3
+  or Skia build; `--renderer native` builds the vcpkg bundle, runs the example
+  under Xvfb and captures the real window. Both examples keep the headless
+  `--dump` mode.
+
 - **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
   floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,
   value, onChange)` maps a fixed internal grid to the requested range, so it
@@ -665,6 +690,12 @@ may change between minor versions.
   iterative path.
 
 ### Fixed
+
+- **`Card` keeps its title inside the border.** The heading is painted and
+  placed independently of the content padding, so `Card.withPadding(0)` — as
+  `examples/ui/todo.oskl` uses for full-width rows — no longer puts the title on
+  the border. `titleInset` and `titleSize` configure it, and the content starts
+  below `titleHeight`.
 
 - **The reference and the development notes no longer contradict the
   compiler on `let` and class equality.** `docs/language.md` §4.3 assigned to a

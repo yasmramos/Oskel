@@ -1,0 +1,127 @@
+// Design tokens for `std.ui`.
+//
+// A `Theme` is a plain value object: a palette, a radius scale, a spacing
+// scale and a type scale. `ui.applyTheme(root, theme)` copies the palette onto
+// a widget tree, and the radii give every surface the same corner treatment.
+// It is deliberately not a new runtime type: the widgets keep their own
+// fields, so a program that never calls `applyTheme` paints exactly what it
+// painted before.
+//
+//   import std.ui as ui;
+//   import std.ui.theme as theme;
+//
+//   let t = theme.dark();
+//   let root = ui.Window("Demo", 320, 200,
+//     ui.Column(8, [ui.Text("Hello", 24), ui.Button("OK", () => nil)]));
+//   ui.applyTheme(root, t);
+//
+// A widget's explicit style wins: `applyTheme` replaces a field only while it
+// still holds the widget's built-in default, so `.withColor()` and
+// `.withStyle()` survive a theme.
+
+class Theme {
+  dark: bool = false;
+
+  // Surfaces and ink.
+  background: int = 0xFFF3F4F6;
+  surface: int = 0xFFFFFFFF;
+  surfaceAlt: int = 0xFFF9FAFB;
+  border: int = 0xFFE5E7EB;
+  text: int = 0xFF111827;
+  muted: int = 0xFF6B7280;
+
+  // Accent and semantic colours.
+  accent: int = 0xFF2563EB;
+  accentHover: int = 0xFF1D4ED8;
+  accentPressed: int = 0xFF1E40AF;
+  accentSoft: int = 0xFFDBEAFE;
+  onAccent: int = 0xFFFFFFFF;
+  danger: int = 0xFFB91C1C;
+  dangerSoft: int = 0xFFFEE2E2;
+  success: int = 0xFF15803D;
+  successSoft: int = 0xFFDCFCE7;
+  warning: int = 0xFFB45309;
+  warningSoft: int = 0xFFFEF3C7;
+  disabledBackground: int = 0xFFF3F4F6;
+  disabledText: int = 0xFF9CA3AF;
+
+  // Radii in pixels. `radiusPill` is clamped by the renderer to half the
+  // shorter side, so it turns a badge or a chip into a capsule.
+  radiusSmall: int = 4;
+  radiusMedium: int = 8;
+  radiusLarge: int = 12;
+  radiusPill: int = 999;
+
+  // Spacing scale.
+  spacingSmall: int = 8;
+  spacingMedium: int = 16;
+  spacingLarge: int = 24;
+
+  // Type scale.
+  fontSmall: int = 12;
+  fontBody: int = 14;
+  fontTitle: int = 18;
+  fontHeading: int = 26;
+
+  fn init(darkMode: bool) {
+    self.dark = darkMode;
+    if (darkMode) {
+      self.background = 0xFF0B1220;
+      self.surface = 0xFF111827;
+      self.surfaceAlt = 0xFF1F2937;
+      self.border = 0xFF334155;
+      self.text = 0xFFF8FAFC;
+      self.muted = 0xFF94A3B8;
+      self.accent = 0xFF3B82F6;
+      self.accentHover = 0xFF60A5FA;
+      self.accentPressed = 0xFF2563EB;
+      self.accentSoft = 0xFF1E3A8A;
+      self.onAccent = 0xFFFFFFFF;
+      self.danger = 0xFFF87171;
+      self.dangerSoft = 0xFF450A0A;
+      self.success = 0xFF4ADE80;
+      self.successSoft = 0xFF052E16;
+      self.warning = 0xFFFBBF24;
+      self.warningSoft = 0xFF451A03;
+      self.disabledBackground = 0xFF1F2937;
+      self.disabledText = 0xFF64748B;
+    }
+  }
+
+  fn withAccent(color: int) {
+    self.accent = color;
+    self.accentHover = color;
+    self.accentPressed = color;
+    return self;
+  }
+
+  fn withRadii(small: int, medium: int, large: int) {
+    self.radiusSmall = small > 0 ? small : 0;
+    self.radiusMedium = medium > 0 ? medium : 0;
+    self.radiusLarge = large > 0 ? large : 0;
+    return self;
+  }
+
+  fn withSpacing(small: int, medium: int, large: int) {
+    self.spacingSmall = small;
+    self.spacingMedium = medium;
+    self.spacingLarge = large;
+    return self;
+  }
+
+  fn withFonts(small: int, body: int, title: int, heading: int) {
+    self.fontSmall = small;
+    self.fontBody = body;
+    self.fontTitle = title;
+    self.fontHeading = heading;
+    return self;
+  }
+}
+
+fn light(): Theme {
+  return Theme(false);
+}
+
+fn dark(): Theme {
+  return Theme(true);
+}

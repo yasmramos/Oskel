@@ -19,6 +19,25 @@ The two public UI examples render as:
 | --- | --- |
 | ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) |
 
+## Screenshots
+
+`tools/capture_ui_screenshots.py` regenerates the two images above. The
+default `display-list` renderer runs the example with `--dump`, which prints
+the widget display list as JSON, and paints it with `skia-python`; the wheel is
+installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
+The `native` renderer builds the real vcpkg bundle with
+`tools/prepare_ui_deps.py`, runs the example under Xvfb and captures the actual
+window with ImageMagick.
+
+```sh
+python3 tools/capture_ui_screenshots.py
+python3 tools/capture_ui_screenshots.py --renderer native --only todo
+```
+
+Both examples keep the headless `--dump` mode the fast renderer consumes, so a
+display list can be reviewed without a graphics stack. The display-list
+renderer runs on Linux and macOS; the native capture is Linux/X11 only.
+
 ## Module layout
 
 `std/ui.oskl` is the facade: it re-exports the widget constructors and keeps
@@ -28,7 +47,8 @@ own class module under `std/ui/widgets/`, the two contracts live in
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
 `std/ui/layout.oskl`; `FlexLayout`, `GridLayout`, `StackLayout`, `Overlay`,
 `CenterLayout` and `SplitLayout` are the current ones, over a shared `Layout`
-base. `import std.ui as ui;` and `import std.ui.*;` keep working unchanged.
+base. The design tokens live in `std/ui/theme.oskl`. `import std.ui as ui;` and
+`import std.ui.*;` keep working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
 because a class re-exported through the facade is a value, not a parser-visible
@@ -59,7 +79,8 @@ let root = ui.Window("Demo", 320, 200,
 ui.layout(root, 320, 200);
 
 for cmd in ui.commands(root) {
-  // cmd.kind is "rect", "text", "image", "clip" or "clipEnd".
+  // cmd.kind is "rect", "text", "focus", "image", "clip" or "clipEnd";
+  // every command carries a `radius` (0 for a plain rectangle).
 }
 
 let button = ui.hitTest(root, 10, 40);
@@ -68,6 +89,49 @@ if (button != nil) {
   onClick();
 }
 ```
+
+## Theming and rounded corners
+
+`std/ui/theme.oskl` holds the design tokens: a palette (surfaces, ink, accent
+and the semantic colours), a radius scale, a spacing scale and a type scale.
+`light()` and `dark()` return a `Theme`; the facade re-exports both and the
+class as `ui.lightTheme()`, `ui.darkTheme()` and `ui.Theme`.
+
+```oskel
+import std.ui as ui;
+
+let theme = ui.darkTheme();
+let root = ui.Window("Demo", 320, 200,
+  ui.Column(12, [
+    ui.Text("Hello", 24),
+    ui.Button("OK", () => print("clicked")),
+    ui.Checkbox("Accept", true, (checked) => print(checked)),
+  ]));
+ui.applyTheme(root, theme);
+ui.layout(root, 320, 200);
+```
+
+`ui.applyTheme(root, theme)` walks the tree, including a `Window`'s menu bar and
+overlay and every submenu a `Menu` owns, and replaces a field only while it
+still holds the widget's built-in default. A value set with `withColor`,
+`withStyle` or `withStates` therefore survives, which is how an example keeps a
+custom dark header on a light theme. Call it after building the tree and before
+the first `layout`.
+
+The radii are part of the theme: `radiusSmall` for inputs and checkboxes,
+`radiusMedium` for buttons and alerts, `radiusLarge` for cards, and
+`radiusPill` for badges and chips (the renderer clamps it to half the shorter
+side, so the shape is a capsule). A widget can also opt in on its own with
+`withRadius(px)`; the value is in pixels and zero keeps the square rectangle.
+The display list carries the radius on every command, so a renderer that does
+not know the field still draws the same rectangle.
+
+`Theme` is a plain value object, not a runtime type. Its `withAccent(color)`,
+`withRadii(small, medium, large)`, `withSpacing(small, medium, large)` and
+`withFonts(small, body, title, heading)` methods derive a variant, and a
+program can rebuild its tree with another theme at run time. `examples/ui/window.oskl`
+does exactly that: its "Dark theme" button rebuilds the content and reapplies
+the tokens.
 
 ## Window and event loop
 
@@ -135,6 +199,7 @@ a headless test can drive the same state:
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox or switch only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
+| `applyTheme(root, theme)` | copy a theme's palette and radii onto the tree, skipping a field that no longer holds its built-in default; see [Theming and rounded corners](#theming-and-rounded-corners) |
 | `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper`, `Select`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
 | `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch, radio or chip, expand the focused expander, start editing the focused `Table` cell or `TreeView` label, or no-op on a text field, slider, pagination, stepper, list, breadcrumb, tabs or rating |
@@ -167,7 +232,7 @@ they are not part of the public API and are not documented for users.
 
 | Class | Meaning |
 | --- | --- |
-| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state, flex item properties (`withFlex(grow, shrink, basis)`) and no-op defaults; not drawn on its own |
+| `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state, flex item properties (`withFlex(grow, shrink, basis)`), a corner radius (`withRadius(px)`, 0 by default) and no-op defaults; not drawn on its own |
 | `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
 | `Window(title, width, height, child)` | top-level frame and background; `withResponsive()` makes it follow the viewport passed to `layout`/`layoutWith` instead of its constructor size, so a resizable host window reflows; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree. Pass an array (or use `withOverlays(children, x, y)`) to compose the widgets into one `Overlay`, so a modal, a toast and a tooltip share the slot |
 | `Column(gap, children)` | vertical stack |
@@ -180,7 +245,7 @@ they are not part of the public API and are not documented for users.
 | `SplitLayout(direction, first, second)` | two panes split by `ratio` percent along `direction` (`ROW` or `COLUMN`); `withRatio(percent)`, `withGap(px)`, `withDivider(bool)`, `withDividerColor(color)` and `withPadding(px)` configure it. See [SplitLayout](#splitlayout) |
 | `Padding(all, child)` | inset one child |
 | `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
-| `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px and the child fills the rest |
+| `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px, the heading is inset by `titleInset` (12 px) and the child fills the rest below it, so `withPadding(0)` keeps the heading off the border |
 | `Spacer(height)` | empty vertical space |
 | `Divider()` | one-pixel rule; `withVertical(true)`, `withThickness(px)` and `withColor(color)` adjust it. Display-only, never hit |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
@@ -196,7 +261,7 @@ they are not part of the public API and are not documented for users.
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
-| `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)` |
+| `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)`. A checked box paints a `✓` glyph; `withMark(glyph, size, color)` replaces it (an empty glyph keeps only the filled square) |
 | `Switch(label, checked, onChange)` | track and thumb plus a label; a click or Space toggles `checked` and calls `onChange(checked)`, and Left/Right while focused set it off/on. `withStyle(trackColor, onColor, thumbColor)` and `withDisabled(true)` adjust it |
 | `Radio(label, checked, onChange)` | round selector; a click selects it and calls `onChange(true)`. A click on an already-selected radio is inert, so a `RadioGroup` owns the mutual exclusion. `withStyle(background, borderColor, selectedColor, color)` and `withDisabled(true)` adjust it |
 | `RadioGroup(labels, selected, onChange)` | vertical group of `Radio`s with exactly one selected; clicking a radio, Left/Right/Up/Down while focused or `select(index)` changes the selection and calls `onChange(index)`. Arrow movement skips disabled items. `withGap(px)`, `withStyle(background, borderColor, selectedColor, color)`, `withDisabledItem(index, disabled)`, `isItemDisabled(index)` and `withDisabled(true)` adjust it. `radios` exposes the child widgets and `selected` the index |
