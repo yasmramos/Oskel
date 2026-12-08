@@ -150,17 +150,17 @@ same query: count the records whose `status` is at least 500.
 
 | Command | Time |
 | --- | ---: |
-| `osklog --help` | **0.48 ms** |
+| `osklog --help` | **0.44 ms** |
 | `jq --version` | 1.37 ms |
 | `python3 -c pass` | 12.21 ms |
 | `node -e ''` | 24.31 ms |
 
-### 1 000 records (9.2 ms end to end)
+### 1 000 records (9.0 ms end to end)
 
 | Tool | Time |
 | --- | ---: |
 | `jq ... \| wc -l` | 7.0 ms |
-| **`osklog`** | **9.2 ms** |
+| **`osklog`** | **9.0 ms** |
 | `python3` script | 23.0 ms |
 | `node` script | 35.3 ms |
 
@@ -176,7 +176,7 @@ image starts in under a millisecond and the interpreters do not.
 | `node` script | 0.81 s | 72 MB |
 | `python3` script | 2.40 s | 11 MB |
 | `jq ... \| wc -l` | 2.65 s | 11 MB |
-| **`osklog`** | **8.43 s** | **14 MB** |
+| **`osklog`** | **8.32 s** | **14 MB** |
 
 The throughput result is honest: CPython's `json.loads` and V8's `JSON.parse`
 are C/C++ parsers, and a pure-Oskel scanner is about 3.5x slower than CPython on
