@@ -13,15 +13,20 @@ The widget module is plain Oskel over the portable primitive surface, so the
 tree, layout, display list and hit testing behave identically on the development
 VM and under `oskel build` (`tests/native_build_ui.oskl`).
 
-The two public UI examples render as:
+The public UI examples render as:
 
-| `examples/ui/window.oskl` | `examples/ui/todo.oskl` |
-| --- | --- |
-| ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) |
+| `examples/ui/window.oskl` | `examples/ui/todo.oskl` | `examples/ui/gallery.oskl` |
+| --- | --- | --- |
+| ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) | ![Oskel Gallery](../examples/ui/screenshots/gallery.png) |
+
+The gallery uses the dark palette and shows the application widgets together:
+`Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`,
+with a `Toast` and a `Tooltip` overlay. Its "Open dialog" button opens a themed
+`Modal`, which the screenshot leaves closed so the page stays readable.
 
 ## Screenshots
 
-`tools/capture_ui_screenshots.py` regenerates the two images above. The
+`tools/capture_ui_screenshots.py` regenerates the images above. The
 default `display-list` renderer runs the example with `--dump`, which prints
 the widget display list as JSON, and paints it with `skia-python`; the wheel is
 installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
@@ -31,11 +36,12 @@ window with ImageMagick.
 
 ```sh
 python3 tools/capture_ui_screenshots.py
+python3 tools/capture_ui_screenshots.py --only gallery
 python3 tools/capture_ui_screenshots.py --renderer native --only todo
 ```
 
-Both examples keep the headless `--dump` mode the fast renderer consumes, so a
-display list can be reviewed without a graphics stack. The display-list
+All three examples keep the headless `--dump` mode the fast renderer consumes,
+so a display list can be reviewed without a graphics stack. The display-list
 renderer runs on Linux and macOS; the native capture is Linux/X11 only.
 
 ## Module layout

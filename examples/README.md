@@ -183,6 +183,15 @@ theme" button rebuilds the content with the other palette, which is the
 shortest demonstration of `ui.applyTheme` and `withRadius`. Start here when
 reading the widget API.
 
+### `ui/gallery.oskl` — application widgets
+
+A dark-theme page with the application widgets together: `Select`, `Spinner`,
+`Badge`, `TabView`, `Breadcrumb` and a resizable `Table`, plus a `Toast` and a
+`Tooltip` overlay. "Open dialog" opens a themed `Modal`; the screenshot keeps
+it closed so the page stays readable.
+
+![Oskel Gallery](ui/screenshots/gallery.png)
+
 ### `sdl/window.oskl` — raw SDL3
 
 A moving rectangle drawn with the low-level `std.internal.sdl` bindings, the
