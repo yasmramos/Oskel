@@ -29,6 +29,8 @@ may change between minor versions.
   `oskel.build_binary_ui_application` and
   `oskel.build_wasm_ui_application` pin them.
 
+- **Editable tables, draggable trees and richer navigation.** `Table.withEditable(onEdit)` starts a cell editor from Return or a click on the selected cell, edits through `ui.insertText`/`ui.backspaceFocused`/`ui.deleteFocused`, commits through `onEdit(row, column, value)` and exposes `beginEdit`, `commitEdit`, `cancelEdit` and `editArea`. `TreeView.withDraggable(onMove)` moves a node after a leaf or into a branch and reports the new parent and index, while `withRenamable(onRename)` edits the selected label in place. `Breadcrumb.withOverflow(maxItems)` collapses a long trail to the root, an ellipsis and the last labels, and the ellipsis opens a menu of the hidden entries; the menu flips above the trail when it would leave the viewport. `Menu` popups cap their width and height to the window, scroll their rows to keep the highlight visible and paint a scrollbar. `Image.withPlaceholder` paints a background and label before the image, so a decode failure still shows a box. The fixtures cover the VM, `oskel build` and WebAssembly.
+
 - **Resizable tables and lazy tree branches.** `Table.withResizable(true)` drags a header divider, `withColumnWidths(widths)` pins explicit widths, and the last column keeps the remaining space. `TreeView.withLazy(onLoad)` loads a branch's `children` on first expansion and runs the callback once per node. The VM, AOT and WebAssembly fixtures cover both.
 
 - **Themes, rounded corners and a real check mark.** `std.ui.theme` introduces

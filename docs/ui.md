@@ -202,18 +202,18 @@ a headless test can drive the same state:
 | `applyTheme(root, theme)` | copy a theme's palette and radii onto the tree, skipping a field that no longer holds its built-in default; see [Theming and rounded corners](#theming-and-rounded-corners) |
 | `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper`, `Select`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
-| `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch, radio or chip, expand the focused expander, or no-op on a text field, slider, pagination, stepper, list, tree, breadcrumb, tabs or rating |
-| `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; on a searchable `Select` it selects the highlighted match; every other widget behaves like `activateFocused` |
-| `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange`; on an expanded searchable `Select` it appends to the filter |
-| `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret; on a searchable `Select` backspace removes the last filter character |
-| `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
+| `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch, radio or chip, expand the focused expander, start editing the focused `Table` cell or `TreeView` label, or no-op on a text field, slider, pagination, stepper, list, breadcrumb, tabs or rating |
+| `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; on a searchable `Select` it selects the highlighted match; on an editing `Table` or `TreeView` it commits the draft; every other widget behaves like `activateFocused` |
+| `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange`; on an expanded searchable `Select` it appends to the filter; on an editing `Table` cell or `TreeView` label it inserts into the draft |
+| `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret, or the focused `Table` cell or `TreeView` label draft; on a searchable `Select` backspace removes the last filter character |
+| `moveCaretFocused(root, delta)` | move the focused field's, table cell's or tree label's caret by `delta` characters |
 | `extendCaretFocused(root, delta)` | extend the focused field's selection by `delta` characters |
 | `selectAllFocused(root)` | select the whole focused field |
 | `selectHomeFocused(root)` / `selectEndFocused(root)` | extend the focused field's selection to the first or last character |
 | `copyFocused(root)` / `cutFocused(root)` | the focused field's selected text; `cut` also deletes it |
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
 | `composing(root)` | whether the focused field is showing an IME composition |
-| `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
+| `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field, table cell or tree label in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating/pagination/stepper/select selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/table/tree/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, change the focused rating, move a `Pagination` by one page, adjust a `Stepper` by one step or change a `Select` |
@@ -272,9 +272,9 @@ they are not part of the public API and are not documented for users.
 | `Stepper(value, min, max, step, onChange)` | numeric value between minus and plus buttons; a click, Left/Right or Up/Down adjusts it while focused and `onChange(value)` runs on every change. `withRange(min, max)`, `withStep(step)`, `withSize(buttonWidth, size)` and `withStyle(background, buttonBackground, hoverBackground, color)` adjust it; `selectFirst()` and `selectLast()` jump to the bounds |
 | `Rating(value, max, onChange)` | row of stars; a click sets the value, clicking the same star clears it to zero, and Left/Right while focused adjust it, Home/End jump to the ends. `withGlyphs(filled, empty)`, `withSize(px)`, `withGap(px)`, `withStyle(color, emptyColor, hoverColor)` and `withDisabled(true)` adjust it. Hovering previews the value without changing it |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
-| `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally by default; `withColumnWeights(weights)` sets relative widths and `withAlignments(values)` sets `left`, `right` or `center` per column. `withHeaderStyle(background, color, height)` sets the header row, and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. `withSortable(onSort)` sorts on a header click, flips the direction on a second click and shows `^`/`v` on the active column; `withSortColumn(column, ascending)` and `sortBy(column, ascending)` sort directly and report `onSort(column, ascending)`. Sorting resets the selection. Put it inside a `Scroll` when the rows overflow |
-| `TreeView(nodes, onSelect)` | hierarchical list. Each node is a map with a `label` string, an optional `children` array and an optional `expanded` flag; a branch shows a `+`/`-` arrow, a label click selects the row and calls `onSelect(node)`, and the arrow keys move the selection while focused. Toggling a branch clears the selection. Right expands the selected branch and Left collapses it; Home/End/PageUp/PageDown jump or page the selection. `select(index)`, `expand()`, `collapse()`, `selectFirst()`, `selectLast()`, `visibleCount()` and `selectedNode()` are the programmatic surface. `withRowHeight(px)`, `withIndent(px)`, `withSize(px)`, `withPreferredWidth(px)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` and `withDisabled(true)` adjust it; put it inside a `Scroll` when the rows overflow |
-| `Breadcrumb(labels, selected, onSelect)` | horizontal navigation trail. A label click selects it and calls `onSelect(index)`, Left/Right move the selection while focused, Home/End jump to the first or last item, and disabled items are skipped. `withSize(paddingX, paddingY, size)`, `withGap(px)`, `withSeparator(text)`, `withSeparatorColor(color)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it; `select(index)`, `selectFirst()`, `selectLast()` and `isItemDisabled(index)` are the programmatic surface |
+| `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally by default; `withColumnWeights(weights)` sets relative widths and `withAlignments(values)` sets `left`, `right` or `center` per column. `withHeaderStyle(background, color, height)` sets the header row, and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. `withEditable(onEdit)` enables cell editing: Return or a click on the selected cell starts an editor, text input and Backspace/Delete edit it, and Return commits and reports `onEdit(row, column, value)`. `selectedColumn`, `beginEdit()`, `commitEdit()`, `cancelEdit()`, `insertEdit(text)` and `editArea()` are the programmatic surface. `withSortable(onSort)` sorts on a header click, flips the direction on a second click and shows `^`/`v` on the active column; `withSortColumn(column, ascending)` and `sortBy(column, ascending)` sort directly and report `onSort(column, ascending)`. Sorting resets the selection. Put it inside a `Scroll` when the rows overflow |
+| `TreeView(nodes, onSelect)` | hierarchical list. Each node is a map with a `label` string, an optional `children` array and an optional `expanded` flag; a branch shows a `+`/`-` arrow, a label click selects the row and calls `onSelect(node)`, and the arrow keys move the selection while focused. Toggling a branch clears the selection. Right expands the selected branch and Left collapses it; Home/End/PageUp/PageDown jump or page the selection. `select(index)`, `expand()`, `collapse()`, `selectFirst()`, `selectLast()`, `visibleCount()` and `selectedNode()` are the programmatic surface. `withRowHeight(px)`, `withIndent(px)`, `withSize(px)`, `withPreferredWidth(px)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` and `withDisabled(true)` adjust it; `withDraggable(onMove)` moves a row onto a branch or after a leaf and reports `onMove(node, parent, index)`, and `withRenamable(onRename)` starts an inline editor on Return and reports `onRename(node, label)`; `beginRename()`, `commitRename()`, `cancelRename()` and `editArea()` are the programmatic surface. Put it inside a `Scroll` when the rows overflow |
+| `Breadcrumb(labels, selected, onSelect)` | horizontal navigation trail. A label click selects it and calls `onSelect(index)`, Left/Right move the selection while focused, Home/End jump to the first or last item, and disabled items are skipped. `withSize(paddingX, paddingY, size)`, `withGap(px)`, `withSeparator(text)`, `withSeparatorColor(color)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)`, `withOverflow(maxItems)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it; `select(index)`, `selectFirst()`, `selectLast()`, `isItemDisabled(index)` and `closeOverflow()` are the programmatic surface |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Input(value, placeholder, onChange)` | multi-line input; explicit newlines split hard rows, `withRows(n)` sets the visible height, the field scrolls vertically to keep the caret visible and the focused row scrolls horizontally. A click places the caret, a drag selects across rows, Home/End move to the row's ends, Up/Down move by row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
@@ -282,7 +282,7 @@ they are not part of the public API and are not documented for users.
 | `FormField(label, child)` | vertical label above one child, the usual wrapper for an `Input` or `TextField`; `withGap(px)`, `withLabelSize(px)` and `withLabelColor(color)` adjust it. It lays out and focus-walks like a column |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). `withAutoViewport()` takes the height the parent assigns instead of `viewport`, which lets a `FlexLayout` column resize the visible area; give it `withFlex(1, 1, 0)`. When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
 | `Expander(title, expanded, child)` | collapsible section: a header toggles `expanded` on a click or Space and the child is laid out only while expanded. `withHeaderHeight(px)`, `withPadding(px)`, `withStyle(background, hoverBackground, pressedBackground, color)` and `withDisabled(true)` adjust it; disabling it also disables its child |
-| `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it |
+| `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it. `withPlaceholder(text, background, color)` paints a background and label before the image, so a source that fails to decode still shows a box |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
 
 A widget is a class extending `Component`, which implements the `Widget`
@@ -388,10 +388,12 @@ the lines its last measure or place produced and emits one `text` command per
 line.
 
 `focusNext(root)` and `focusPrevious(root)` cycle through the interactive
-widgets in tree order; `activateFocused(root)` runs a button or menu action or
-toggles a checkbox, `submitFocused(root)` submits a text field (or inserts a newline in an `Input` without `onSubmit`), and `insertText`,
-`backspaceFocused`, `deleteFocused`, `moveCaretFocused` and `extendCaretFocused`
-edit the focused field. A pointer press focuses the widget under the cursor and
+widgets in tree order; `activateFocused(root)` runs a button or menu action,
+toggles a checkbox or starts a `Table`/`TreeView` editor, `submitFocused(root)`
+submits a text field (or inserts a newline in an `Input` without `onSubmit`) or
+commits a table/tree draft, and `insertText`, `backspaceFocused`,
+`deleteFocused`, `moveCaretFocused` and `extendCaretFocused` edit the focused
+field or table/tree draft. A pointer press focuses the widget under the cursor and
 clears focus when it lands on a non-interactive widget; on a `TextField` or
 `Input` the press places the caret, and dragging extends the selection from
 that anchor.
@@ -704,8 +706,9 @@ build.
   `withOverlays`, or compose them in `Overlay`. A `Toast`/`Tooltip` timeout is
   measured with `clock()` from the last `show`; without a timeout the owner
   still calls `show` and `hide`.
-- `Image` loads from a file path, scales into its box and silently draws
-  nothing when the renderer cannot decode the file; `withFit("contain")` and
+- `Image` loads from a file path and scales into its box; `withPlaceholder(text,
+  background, color)` paints a box and label under the bitmap so a file the
+  renderer cannot decode leaves a visible placeholder; `withFit("contain")` and
   `withFit("cover")` preserve the source ratio once the renderer knows the
   decoded dimensions. `Scroll` scrolls vertically by default and horizontally
   only with `withHorizontal(true)`; both axes can overflow at once, and
@@ -733,26 +736,34 @@ build.
   the active header; `withSortColumn` and `sortBy` sort directly. Sorting
   resets the selection. `withResizable(true)` enables dragging a header
   divider, `withColumnWidths(widths)` sets explicit widths, and the last
-  column absorbs the remaining space. It does not edit cells. Wrap it in a
-  `Scroll` when the rows overflow.
+  column absorbs the remaining space. `withEditable(onEdit)` turns the selected
+  cell into a text editor; Return commits and calls `onEdit(row, column,
+  value)`, and `cancelEdit()` discards the draft. Wrap it in a `Scroll` when
+  the rows overflow.
   `TreeView` holds nested maps with a `label`, optional `children` and
   optional `expanded`; a branch arrow toggles expansion and clears the
   selection, a label click selects the row, and the tree pages its own selection
   before an enclosing `Scroll`.
   `withLazy(onLoad)` loads a branch on first expansion: the callback receives
-  the node, mutates its `children`, and runs once per node. It does not drag
-  rows or rename nodes. Wrap it in a `Scroll` when the rows overflow.
+  the node, mutates its `children`, and runs once per node. `withDraggable`
+  moves a row onto a branch or after a leaf and reports the new parent and
+  index; `withRenamable` edits the selected label in place. Wrap it in a
+  `Scroll` when the rows overflow.
   `Breadcrumb` holds one string per trail item, draws a separator between them
-  and selects on a click or with Left/Right/Home/End. It has no collapse,
-  overflow menu or lazy trail: keep the labels short, or put it in a
-  horizontally scrolling `Scroll` when the trail is wider than its container.
+  and selects on a click or with Left/Right/Home/End. `withOverflow(maxItems)`
+  collapses a long trail to the root, an ellipsis and the last labels; the
+  ellipsis opens a menu with the hidden entries. The menu flips above the trail
+  when it would leave the viewport, and `closeOverflow()` closes it. It has no
+  lazy trail: keep the labels short, or put it in a horizontally scrolling
+  `Scroll` when the trail is wider than its container.
   `Menu` supports inline submenus, separators and checked items; a submenu can
   be expanded or collapsed in place, and a header click toggles it. Right/Left
   expand and collapse the header that owns the active row. Popup submenus use
   `withPopup(true)` plus `Window.withOverlay`; a popup opens to the right of its
   header, flips to the left when the right edge would overflow and the left
   side fits, and shifts up when the bottom edge would overflow. A popup wider
-  or taller than the window is clipped at the window edge. Rows can be disabled
+  or taller than the window is capped to the window; a capped popup scrolls its
+  rows to keep the highlight visible and paints a thin scrollbar. Rows can be disabled
   individually with `withDisabledItem`/`withDisabledItems`, and a whole `Menu`
   with `withDisabled(true)`.
   `std.ui.window` uses Skia's real advance width through `layoutWith`; headless
@@ -769,8 +780,8 @@ build.
   `pressed`, `focus` and `disabled`; `Menu` reuses those fields and treats
   `selected` as the active row, but only `activate` calls `onSelect`; it also
   stores `submenus`, `separators`, `checkedItems`, `expanded`, `popup`,
-  `openIndex`, `popupFocus`, `separatorColor`, `indentWidth`, `checkWidth` and
-  `arrowWidth`. A
+  `openIndex`, `popupFocus`, `separatorColor`, `indentWidth`, `checkWidth`,
+  `arrowWidth`, `scrollOffset`, `scrollbarWidth` and `scrollbarColor`. A
   `TextField` stores `value`,
   `caret`, `anchor`, `onChange`, `onSubmit`, `hover`, `pressed`, `dragging`,
   `focus` and `disabled`; `anchor` is the fixed end of a selection, so
@@ -808,13 +819,13 @@ build.
 
 | CTest name | What it proves |
 | --- | --- |
-| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, vertical and horizontal Scroll offsets, auto-viewport scrolling, scrollbar dragging and paging, wheel and keyboard scrolling, responsive windows, image commands, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
+| `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, a capped popup that scrolls to its highlighted row, vertical and horizontal Scroll offsets, auto-viewport scrolling, scrollbar dragging and paging, wheel and keyboard scrolling, responsive windows, image commands and the decode-failure placeholder, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, and loads a lazy branch once on expansion. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, edits a selected cell from the keyboard and the pointer, commits through `onEdit`, cancels a draft, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |

@@ -253,6 +253,66 @@ assert(blankCell != nil);
 assertEq(blankCell.w, 0);
 assert(blankCell.x + blankCell.w <= blankTable.x + blankTable.w);
 
+// An editable table starts on Enter (or a second click on the selected cell),
+// inserts and deletes text at the caret, and reports the committed value.
+var editedRow = -1;
+var editedColumn = -1;
+var editedValue = "";
+fn onEdit(row: int, column: int, value: string): void {
+  editedRow = row;
+  editedColumn = column;
+  editedValue = value;
+}
+let editable = ui.Table(["A", "B"], [["one", "two"], ["three", "four"]])
+  .withEditable(onEdit);
+let editableRoot = ui.Window("Editable table", 240, 120, editable);
+ui.layout(editableRoot, 240, 120);
+assertEq(type(ui.focusNext(editableRoot)), "Table");
+assertEq(editable.selected, -1);
+editable.selectedColumn = 1;
+assert(ui.submitFocused(editableRoot));
+assertEq(editable.selected, 0);
+assertEq(editable.editing, true);
+assertEq(editable.editValue, "two");
+assert(ui.insertText(editableRoot, "!"));
+assertEq(editable.editValue, "two!");
+assert(ui.backspaceFocused(editableRoot));
+assertEq(editable.editValue, "two");
+assert(ui.insertText(editableRoot, "2"));
+assertEq(editable.editValue, "two2");
+let editArea = ui.textInputArea(editableRoot);
+assertEq(len(editArea), 5);
+assert(editArea[2] > 0);
+assert(ui.submitFocused(editableRoot));
+assertEq(editable.editing, false);
+assertEq(editable.rows[0][1], "two2");
+assertEq(editedRow, 0);
+assertEq(editedColumn, 1);
+assertEq(editedValue, "two2");
+
+assert(editable.select(1));
+editable.selectedColumn = 0;
+assert(editable.beginEdit());
+assertEq(editable.editValue, "three");
+assert(editable.moveEditCaret(-1));
+assert(editable.deleteEdit());
+assertEq(editable.editValue, "thre");
+assert(editable.cancelEdit());
+assertEq(editable.editing, false);
+assertEq(editable.rows[1][0], "three");
+
+// A second click on the selected cell enters edit mode; a click on another
+// cell moves the column and keeps the table in selection mode.
+assert(editable.select(0));
+editable.selectedColumn = 0;
+assert(ui.pointerDown(editableRoot, 20, 44));
+_ = ui.pointerUp(editableRoot, 20, 44);
+assertEq(editable.editing, true);
+assert(ui.pointerDown(editableRoot, 140, 44));
+_ = ui.pointerUp(editableRoot, 140, 44);
+assertEq(editable.editing, false);
+assertEq(editable.selectedColumn, 1);
+
 // A table with short rows sorts the missing cells as empty strings, and a
 // disabled table does not sort at all.
 let short = ui.Table(["A", "B"], [["b"], ["a", "2"], ["c", "1"]])

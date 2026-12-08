@@ -213,4 +213,72 @@ check(lazy.expand());
 checkEq(lazyLoads, 1);
 checkEq(lazy.visibleCount(), 2);
 
+// A draggable tree moves a node after a leaf target and reports the new
+// parent and index.
+var movedLabel = "";
+var movedIndex = -1;
+fn onMove(node: any, parent: array, index: int): void {
+  movedLabel = str(node["label"]);
+  movedIndex = index;
+}
+var renamedLabel = "";
+fn onRename(node: any, value: string): void {
+  renamedLabel = value;
+}
+let dragNodes = [{ label: "A" }, { label: "B" }, { label: "C" }];
+let dragTree = ui.TreeView(dragNodes, nil)
+  .withDraggable(onMove)
+  .withRenamable(onRename);
+let dragRoot = ui.Window("Drag tree", 200, 120, dragTree);
+ui.layout(dragRoot, 200, 120);
+check(ui.pointerDown(dragRoot, 40, 12));
+check(ui.pointerDrag(dragRoot, 40, 60));
+check(ui.pointerUp(dragRoot, 40, 60));
+checkEq(dragNodes[0]["label"], "B");
+checkEq(dragNodes[1]["label"], "C");
+checkEq(dragNodes[2]["label"], "A");
+checkEq(movedLabel, "A");
+checkEq(movedIndex, 2);
+
+// Dropping onto a branch appends the node to that branch's children.
+let branchNodes = [
+{ label: "src", children: [{ label: "a" }] },
+{ label: "B" },
+];
+let branchTree = ui.TreeView(branchNodes, nil).withDraggable(onMove);
+let branchRoot = ui.Window("Branch tree", 200, 120, branchTree);
+ui.layout(branchRoot, 200, 120);
+check(ui.pointerDown(branchRoot, 40, 36));
+check(ui.pointerDrag(branchRoot, 40, 12));
+check(ui.pointerUp(branchRoot, 40, 12));
+checkEq(len(branchNodes), 1);
+checkEq(branchNodes[0]["label"], "src");
+checkEq(len(branchNodes[0]["children"]), 2);
+checkEq(branchNodes[0]["children"][1]["label"], "B");
+checkEq(movedLabel, "B");
+checkEq(movedIndex, 1);
+
+// A click does not start a rename; Enter on the focused tree does, and Return
+// commits the edited label.
+checkEq(type(ui.focusNext(dragRoot)), "TreeView");
+check(dragTree.select(1));
+check(ui.submitFocused(dragRoot));
+checkEq(dragTree.editing, true);
+checkEq(dragTree.editValue, "C");
+check(ui.insertText(dragRoot, "!"));
+checkEq(dragTree.editValue, "C!");
+let treeEditArea = ui.textInputArea(dragRoot);
+checkEq(len(treeEditArea), 5);
+check(ui.submitFocused(dragRoot));
+checkEq(dragTree.editing, false);
+checkEq(dragNodes[1]["label"], "C!");
+checkEq(renamedLabel, "C!");
+
+check(dragTree.select(0));
+check(dragTree.beginRename());
+check(ui.insertText(dragRoot, "?"));
+check(dragTree.cancelRename());
+checkEq(dragNodes[0]["label"], "B");
+check(!dragTree.editing);
+
 print("ui tree ok");
