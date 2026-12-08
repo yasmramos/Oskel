@@ -73,8 +73,12 @@ if(MSVC)
   # `/bigobj` is required by `src/runtime/ffi.cpp`: the typed `dispatch`
   # instantiates one function per 3^N class sequence, and at the
   # eight-eightbyte bound MSVC's default object format runs out of sections
-  # (C1128).
-  set(OSKEL_WARNINGS /W4 /bigobj)
+  # (C1128). The `/wd` entries are the warnings MSVC's /W4 reports on shapes
+  # the codebase uses deliberately (shadowing in large visitors, unused local
+  # test helpers, generated unreachable linter branches); /WX still catches
+  # unused variables and the other warnings that matter.
+  set(OSKEL_WARNINGS /W4 /bigobj /wd4456 /wd4457 /wd4458 /wd4459 /wd4505 /wd4702)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
   # Match the 8 MiB main-thread stack Linux and macOS give by default. The
   # recursive-descent parser and the compiler's AST walk each hold a DepthGuard
   # (see src/frontend/parser.cpp and src/frontend/compiler.cpp) sized for that
@@ -86,13 +90,14 @@ else()
 endif()
 
 # Turn compiler warnings into errors so they cannot accumulate. Off by default
-# (a newer compiler must not break a user's local build); CI turns it on for the
-# Linux gcc and clang jobs. Not available for MSVC yet: its /W4 output has not
-# been cleaned.
-option(OSKEL_WERROR "Treat compiler warnings as errors (GCC/Clang only)" OFF)
+# (a newer compiler must not break a user's local build); CI turns it on for
+# every platform so a warning cannot land on one runner while the others stay
+# green. MSVC uses /WX on top of the /W4 warning set already in
+# OSKEL_WARNINGS; GCC, Clang and AppleClang use -Werror.
+option(OSKEL_WERROR "Treat compiler warnings as errors" OFF)
 if(OSKEL_WERROR)
   if(MSVC)
-    message(WARNING "OSKEL_WERROR is not supported for MSVC; warnings stay non-fatal")
+    list(APPEND OSKEL_WARNINGS /WX)
   else()
     list(APPEND OSKEL_WARNINGS -Werror)
   endif()
