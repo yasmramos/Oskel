@@ -624,6 +624,10 @@ constexpr const char* kAotCallbackStateGlobal = "$callbackState";
 // only when the program calls `pcall`, so a program that does not keeps its
 // image byte for byte.
 constexpr const char* kAotPcallHandlerGlobal = "$pcallHandler";
+// The arena collector's state block (PHASE 14.2): the free lists, the chunk
+// list and the counters every allocation consults. Reserved unconditionally --
+// unlike the tables above, there is no program shape that skips the allocator.
+constexpr const char* kAotGcStateGlobal = "$gcState";
 constexpr const char* kAotPcallKeyGlobal = "$pcallKey";
 
 // The names of the two hidden globals the `clock()` and `args()` builtins read
@@ -4342,6 +4346,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
+  const int gcStateSlot = globals.count++;
+  globals.slotOfName[kAotGcStateGlobal] = gcStateSlot;
+
   // `clock()` subtracts the origin captured at entry (BACKLOG §6 item 25), so
   // the value is elapsed time. The slot exists only when the program reads
   // `clock`, so a program that does not keeps its image byte for byte.
@@ -4439,8 +4446,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movToMem(kFileBase, localSlotOffset(rootRegisters, rootLocals + 1), X64Reg::Rsi);
   }
   cg.callLabel(entry.initArena);
+  // The footer's block bound and page table have to exist before the first
+  // allocation, and the global table is built *by* allocations.
+  cg.callLabel(rt.gcPrepare);
   cg.movImm(X64Reg::Rdi, globals.count);
   cg.callLabel(rt.initGlobals);
+  // The collector's state block is the first thing allocated after the global
+  // table, so every mark a loop or a frame takes is above it and a rewind can
+  // never hand its bytes back. The bound handed in is the address just above
+  // this frame (six saved registers and the return address), which is where the
+  // stack scan stops: everything the program can hold lives below it.
+  cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, 48);
+  cg.callLabel(rt.gcInit);
   if (traceTopSlot >= 0) {
     cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot, static_cast<std::int64_t>(AotTag::Int));
     cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, 0);
@@ -4921,6 +4938,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.traceFramesSlot = traceFramesSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
+  extras.gcStateSlot = gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
   for (const Bytecode* p : protos) {
     if (reachable.count(p) == 0) continue;

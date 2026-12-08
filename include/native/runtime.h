@@ -477,6 +477,17 @@ struct AotRuntimeHandles {
   // mark it took. A leaf that clobbers only r10/r11, which is what lets the
   // lowering call it at the loop's back edge without saving anything.
   CodeGen::Label arenaRewind;
+  // The arena collector (PHASE 14.2). `gcInit` allocates and zeroes the state
+  // block, records the stack bound and registers the first chunk; the prelude
+  // calls it once, after the global table exists. `gcRegisterChunk` links a
+  // freshly mapped chunk into the global list and computes its page-table
+  // bounds. `gcCollect` is the mark-sweep itself, reached from `oskel_alloc`
+  // when a request no longer fits: it answers 1 when it freed a block and 0
+  // when the caller must grow instead.
+  CodeGen::Label gcPrepare;        // void oskel_gc_prepare_chunk(void)
+  CodeGen::Label gcInit;           // void oskel_gc_init(void)
+  CodeGen::Label gcRegisterChunk;  // void oskel_gc_register_chunk(void)
+  CodeGen::Label gcCollect;        // long oskel_gc_collect(void)
   // `$wait(fds, timeoutMs)`: the async scheduler's idle wait, answered as a
   // `bool` ("something became ready"). It marshals the array of file handles
   // into a stack buffer and parks in the `entry.wait` handle, so the program's
@@ -810,6 +821,10 @@ struct AotRuntimeExtras {
   // callback, or -1 when the program passes no callback. The callback body
   // parks r13/r14/r15 there because a C caller expects them preserved.
   int callbackStateSlot = -1;
+  // The hidden `$gcState` global (PHASE 14.2): an `int` whose payload is the
+  // arena collector's state block. Every allocation consults it for the free
+  // lists, so it is reserved unconditionally.
+  int gcStateSlot = -1;
   // The C ABI the extern thunks marshal. The embedded runtime itself always
   // uses the lowering's System V convention; only the boundary changes, so a
   // Windows hosted image gets the Microsoft x64 register file and 32 bytes of
