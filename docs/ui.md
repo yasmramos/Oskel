@@ -135,9 +135,9 @@ a headless test can drive the same state:
 | `pointerUp(root, x, y)` | release the press; runs the handler or toggles the checkbox or switch only if the release lands on the pressed widget |
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
-| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Menu` and `MenuBar` in tree order |
+| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
-| `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch or radio, expand the focused expander, or no-op on a text field, slider, list, tree, breadcrumb, tabs or rating |
+| `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch, radio or chip, expand the focused expander, or no-op on a text field, slider, pagination, stepper, list, tree, breadcrumb, tabs or rating |
 | `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; every other widget behaves like `activateFocused` |
 | `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
 | `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
@@ -149,9 +149,9 @@ a headless test can drive the same state:
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
-| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating selection, to the first or last position |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating/pagination/stepper selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/table/tree/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
-| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, or change the focused rating |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, change the focused rating, move a `Pagination` by one page or adjust a `Stepper` by one step |
 | `expandFocused(root)` / `collapseFocused(root)` | open or close the focused `Expander`, open or close the selected `TreeView` branch, open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
 | `dismissPopups(root)` | close every open popup submenu in the tree; Escape and a click outside the popup call it |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
@@ -174,6 +174,8 @@ they are not part of the public API and are not documented for users.
 | `FlexLayout(direction, children)` | flex container; `direction` is `layout.Direction.ROW` or `layout.Direction.COLUMN`. `withGap(px)`, `withJustify(justify)`, `withAlign(align)`, `withWrap(bool)`, `withAlignContent(alignContent)` and `withPadding(px)` configure it. Children opt into growing, shrinking and a fixed basis with `withFlex(grow, shrink, basis)`; a negative basis keeps the measured main size. See [FlexLayout](#flexlayout) |
 | `GridLayout(columns, children)` | fixed-column grid; cells share the inner width, each row takes its tallest child, and children wrap left to right and top to bottom. `withColumns(count)`, `withGap(px)` and `withPadding(px)` configure it. See [GridLayout](#gridlayout) |
 | `StackLayout(children)` | overlay container; every child occupies the same box, later children paint on top, and hit testing walks in reverse paint order. `withAlign(align)` chooses `START`, `CENTER`, `END` or `STRETCH` (the default), and `withPadding(px)` insets the box. See [StackLayout](#stacklayout) |
+| `CenterLayout(child)` | one child centered in the box; `withAlignment(horizontal, vertical)` chooses `START`, `CENTER`, `END` or `STRETCH` per axis, and `withPadding(px)` insets the box. See [CenterLayout](#centerlayout) |
+| `SplitLayout(direction, first, second)` | two panes split by `ratio` percent along `direction` (`ROW` or `COLUMN`); `withRatio(percent)`, `withGap(px)`, `withDivider(bool)`, `withDividerColor(color)` and `withPadding(px)` configure it. See [SplitLayout](#splitlayout) |
 | `Padding(all, child)` | inset one child |
 | `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px and the child fills the rest |
@@ -181,6 +183,8 @@ they are not part of the public API and are not documented for users.
 | `Divider()` | one-pixel rule; `withVertical(true)`, `withThickness(px)` and `withColor(color)` adjust it. Display-only, never hit |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
 | `Badge(label)` | small coloured label; `withStyle(background, color)`, `withSize(px)` and `withPadding(x, y)` adjust it. Display-only |
+| `Chip(label, selected, onChange)` | compact toggle label for filters and tags; a click or Space flips `selected` and calls `onChange(selected)`. `withStyle(background, selectedBackground, hoverBackground, color, selectedColor)` and `withSize(paddingX, paddingY, size)` adjust it. Focusable and disabled-aware |
+| `Alert(message, onClose)` | coloured message banner; `withTitle(text)`, `withKind("info"/"success"/"warning"/"error")`, `withStyle(background, borderColor, color, accentColor)` and `withSize(padding, size)` adjust it. When `onClose` is not nil it paints a close button and a click on it runs the callback; otherwise it is display-only |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
@@ -191,6 +195,8 @@ they are not part of the public API and are not documented for users.
 | `Slider(min, max, value, onChange)` | integer slider, horizontal by default; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withVertical(true)` makes it vertical, fills upward from the bottom and swaps its preferred dimensions (24 × 160 by default); Up increases and Down decreases. `withStep(step)` snaps to a grid, `withTicks(step)` draws a mark every `step` values (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
 | `DoubleSlider(min, max, value, onChange)` | floating-point slider, horizontal by default; it maps a fixed internal grid to `[min, max]`, so the drawing, pointer hit testing and focus ring are the same path as `Slider`. A click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a decimal grid, `withVertical(true)` swaps the axes, `withTicks(step)` draws marks (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
 | `ProgressBar(value, max)` | horizontal track with a fill; `setValue(value)` clamps to `0..max` and `percent()` reports the rounded percentage. `withStyle(trackColor, fillColor, color)`, `withLabel(true)` and `withHeight(px)` adjust it. Display-only |
+| `Pagination(page, pageCount, onChange)` | previous, one button per page and next; a click selects the page under the pointer, Left/Right (or Up/Down) move one page while focused and Home/End jump to the ends. `select(page)`, `selectFirst()` and `selectLast()` are programmatic; `withStyle(background, activeBackground, hoverBackground, color, activeColor)`, `withSize(paddingX, paddingY, size)` and `withGap(px)` adjust it |
+| `Stepper(value, min, max, step, onChange)` | numeric value between minus and plus buttons; a click, Left/Right or Up/Down adjusts it while focused and `onChange(value)` runs on every change. `withRange(min, max)`, `withStep(step)`, `withSize(buttonWidth, size)` and `withStyle(background, buttonBackground, hoverBackground, color)` adjust it; `selectFirst()` and `selectLast()` jump to the bounds |
 | `Rating(value, max, onChange)` | row of stars; a click sets the value, clicking the same star clears it to zero, and Left/Right while focused adjust it, Home/End jump to the ends. `withGlyphs(filled, empty)`, `withSize(px)`, `withGap(px)`, `withStyle(color, emptyColor, hoverColor)` and `withDisabled(true)` adjust it. Hovering previews the value without changing it |
 | `List(items, selected, onSelect)` | vertical string list; a click selects a row, the arrow keys move the selection, and Home/End/PageUp/PageDown jump to the ends or page by one viewport while focused. `selected` is an index or `-1`, and every change calls `onSelect(index)`. `withRowHeight(px)`, `withSize(px)` and `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; put it inside a `Scroll` when the rows overflow |
 | `Table(columns, rows)` | grid: a header row plus one string cell per column. Columns share the available width equally by default; `withColumnWeights(weights)` sets relative widths and `withAlignments(values)` sets `left`, `right` or `center` per column. `withHeaderStyle(background, color, height)` sets the header row, and each cell is clipped to its column. It is display-only until `withSelectable(onSelect)` makes a click or the arrow keys select a row; Home/End/PageUp/PageDown move the selection and `select(index)` sets it directly. `withSortable(onSort)` sorts on a header click, flips the direction on a second click and shows `^`/`v` on the active column; `withSortColumn(column, ascending)` and `sortBy(column, ascending)` sort directly and report `onSort(column, ascending)`. Sorting resets the selection. Put it inside a `Scroll` when the rows overflow |
@@ -223,14 +229,15 @@ method table, so the VM and `oskel build` run the same code.
 `withDisabled(true)` is meaningful on the interactive widgets (`Button`,
 `Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Input`, `Slider`,
 `DoubleSlider`, `List`, `Table`, `TreeView`, `Breadcrumb`, `Menu`, `MenuBar`,
-`Tabs`, `Expander` and `Rating`). It clears
+`Tabs`, `Expander`, `Rating`, `Chip`, `Pagination` and `Stepper`). It clears
 hover, pressed and focus, makes `hitTest` return `nil`, removes the widget from
 focus traversal, and turns every pointer, keyboard, drag and IME handler into a
 no-op. Disabling an `Expander` disables its child too, so the whole section is
 inert. The display list still contains the widget, but it paints
 `disabledBackground` and `disabledColor` and never appends a `focus` command.
 `withDisabled(false)` restores the normal behaviour without moving the widget in
-the layout.
+the layout. `Alert` is display-only unless it has an `onClose`; disabling it
+also disables that close button.
 
 `List`, `Table`, `TreeView`, `Breadcrumb`, `Menu`, `RadioGroup` and `Tabs` can
 also disable individual items. `withDisabledItem(index, disabled)` toggles one
@@ -451,6 +458,44 @@ testing walks the children in reverse paint order, so the topmost widget wins;
 when the pointer is over a higher one. A stack paints nothing and walks like a
 `Column` for focus, pointer state and scrolling.
 
+### CenterLayout
+
+`std.ui.layout.CenterLayout` is the single-child centering container.
+
+```oskel
+let centered = layout.CenterLayout(ui.Button("Continue", save))
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER)
+  .withPadding(16);
+```
+
+`withAlignment(horizontal, vertical)` chooses `START`, `CENTER`, `END` or
+`STRETCH` per axis. `STRETCH` fills that axis, while the other modes use the
+child's measured size. `measure` reports the child plus the padding; `place`
+uses the frame the parent gives it. A center paints nothing and walks like a
+`Padding` for focus, hit testing, pointer state and scrolling.
+
+### SplitLayout
+
+`std.ui.layout.SplitLayout` divides a box into two panes.
+
+```oskel
+let split = layout.SplitLayout(layout.Direction.ROW, sidebar, content)
+  .withRatio(28)
+  .withGap(12)
+  .withDivider(true)
+  .withDividerColor(0xFFE5E7EB);
+```
+
+The first pane receives `ratio` percent of the space left after `gap`, and the
+second pane receives the rest. `withRatio(percent)` clamps to `1..99`,
+`withDirection(direction)` switches between `ROW` and `COLUMN`, `withGap(px)`
+sets the separation and `withPadding(px)` insets the whole box.
+`withDivider(true)` paints a one-pixel rule inside the gap and
+`withDividerColor(color)` sets its colour. `measure` reports the sum of the
+children on the main axis and the larger child on the cross axis; `place`
+resolves the actual panes. A split paints nothing except the optional divider
+and walks like a `Column` for focus, hit testing, pointer state and scrolling.
+
 ## Display list
 
 `commands(root)` returns an array in paint order:
@@ -640,5 +685,6 @@ build.
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

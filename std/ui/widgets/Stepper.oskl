@@ -1,0 +1,215 @@
+// `std.ui.widgets.Stepper` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A numeric value between a minus and a plus button. A click, Left/Right or
+// Up/Down adjusts `value` by `step` while focused, and `onChange(value)` runs
+// on every change. The value is clamped to `min..max`.
+class Stepper extends Component implements contracts.Interactive {
+  value: int;
+  min: int;
+  max: int;
+  step: int;
+  onChange: function;
+  size: int = 14;
+  buttonWidth: int = 28;
+  background: int = 0xFFFFFFFF;
+  buttonBackground: int = 0xFFF3F4F6;
+  hoverBackground: int = 0xFFE5E7EB;
+  pressedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF111827;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+  _buttonW: int = 28;
+
+  fn init(value: int, min: int, max: int, step: int, onChange: function) {
+    self.min = min;
+    self.max = max > min ? max : min;
+    self.step = step > 0 ? step : 1;
+    self.value = self._clamp(value);
+    self.onChange = onChange;
+  }
+
+  fn _clamp(value: int): int {
+    var next = value;
+    if (next < self.min) {
+      next = self.min;
+    }
+    if (next > self.max) {
+      next = self.max;
+    }
+    return next;
+  }
+
+  fn withRange(min: int, max: int) {
+    self.min = min;
+    self.max = max > min ? max : min;
+    self.value = self._clamp(self.value);
+    return self;
+  }
+
+  fn withStep(step: int) {
+    self.step = step > 0 ? step : 1;
+    return self;
+  }
+
+  fn withSize(buttonWidth: int, size: int) {
+    self.buttonWidth = buttonWidth > 0 ? buttonWidth : 28;
+    self.size = size > 0 ? size : 14;
+    return self;
+  }
+
+  fn withStyle(background: int, buttonBackground: int, hoverBackground: int,
+               color: int) {
+    self.background = background;
+    self.buttonBackground = buttonBackground;
+    self.hoverBackground = hoverBackground;
+    self.color = color;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+      self.pressedIndex = -1;
+    }
+    return self;
+  }
+
+  fn _valueWidth(measure: function): int {
+    return internal.max(measure(str(self.min), self.size),
+                        measure(str(self.max), self.size)) + 16;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.buttonWidth * 2 + self._valueWidth(measure),
+            int(self.size * 1.4) + 12];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var button = self.buttonWidth;
+    if (button * 2 > w) {
+      button = w / 2;
+    }
+    self._buttonW = button;
+    return self;
+  }
+
+  fn _indexAt(x: int): int {
+    if (x < self.x + self._buttonW) {
+      return 0;
+    }
+    if (x >= self.x + self.w - self._buttonW) {
+      return 1;
+    }
+    return -1;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn collect(out: array) {
+    let minusDisabled = self.value <= self.min;
+    let plusDisabled = self.value >= self.max;
+    internal.push(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0);
+    let buttons = [self.x, self.x + self.w - self._buttonW];
+    let labels = ["-", "+"];
+    var i = 0;
+    while (i < 2) {
+      let unavailable = i == 0 ? minusDisabled : plusDisabled;
+      var fill = self.buttonBackground;
+      if (self.disabled || unavailable) {
+        fill = self.background;
+      } else if (i == self.pressedIndex) {
+        fill = self.pressedBackground;
+      } else if (i == self.hoverIndex) {
+        fill = self.hoverBackground;
+      }
+      internal.push(out, "rect", buttons[i], self.y, self._buttonW, self.h,
+            fill, "", 0);
+      var textColor = self.color;
+      if (self.disabled || unavailable) {
+        textColor = self.disabledColor;
+      }
+      internal.push(out, "text", buttons[i] + self._buttonW / 2 - 3,
+            self.y + int((self.h + self.size) / 2),
+            self._buttonW - 6, self.size, textColor, labels[i], self.size);
+      i = i + 1;
+    }
+    let valueX = self.x + self._buttonW;
+    internal.push(out, "text", valueX + 8,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self._buttonW * 2 - 16, self.size,
+          self.disabled ? self.disabledColor : self.color, str(self.value),
+          self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn _set(value: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let next = self._clamp(value);
+    if (next == self.value) {
+      return false;
+    }
+    self.value = next;
+    self.onChange(next);
+    return true;
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled || index < 0) {
+      return false;
+    }
+    if (index == 0) {
+      return self._set(self.value - self.step);
+    }
+    return self._set(self.value + self.step);
+  }
+
+  fn adjust(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    return self._set(self.value + delta * self.step);
+  }
+
+  fn selectFirst(): bool {
+    return self._set(self.min);
+  }
+
+  fn selectLast(): bool {
+    return self._set(self.max);
+  }
+}

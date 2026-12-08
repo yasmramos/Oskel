@@ -1,0 +1,247 @@
+// The additional layouts and widgets: CenterLayout, SplitLayout, Chip,
+// Pagination, Stepper and Alert. Layout, display list, pointer, focus and
+// disabled behaviour must agree on the VM, under `oskel build` and on
+// WebAssembly.
+import std.ui as ui;
+import std.ui.layout as layout;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findColor(commands: array, color: int): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "rect" && commands[i].color == color) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findFocus(commands: array): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "focus") {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+// CenterLayout centers its child on both axes and can align it explicitly.
+let centerButton = ui.Button("Go", () => nil);
+let centered = ui.CenterLayout(centerButton);
+let centerRoot = ui.Window("Center", 200, 100, centered);
+ui.layout(centerRoot, 200, 100);
+assertEq(centered.x, 0);
+assertEq(centered.y, 0);
+assertEq(centered.w, 200);
+assertEq(centered.h, 100);
+assertEq(centerButton.w, 40);
+assertEq(centerButton.h, 35);
+assertEq(centerButton.x, 80);
+assertEq(centerButton.y, 32);
+assertEq(type(ui.hitTest(centerRoot, 100, 50)), "Button");
+
+let aligned = ui.CenterLayout(ui.Button("Go", () => nil))
+  .withAlignment(layout.Align.END, layout.Align.START);
+let alignedRoot = ui.Window("Aligned", 200, 100, aligned);
+ui.layout(alignedRoot, 200, 100);
+assertEq(aligned.child.x, 160);
+assertEq(aligned.child.y, 0);
+
+// SplitLayout gives the first pane the requested percentage and the second
+// the rest; the divider sits inside the gap.
+let left = ui.Panel(0xFFFFFFFF, 0, ui.Text("L", 12));
+let right = ui.Panel(0xFFFFFFFF, 0, ui.Text("R", 12));
+let split = ui.SplitLayout(layout.Direction.ROW, left, right)
+  .withRatio(30).withGap(10).withDivider(true)
+  .withDividerColor(0xFFABCDEF);
+let splitRoot = ui.Window("Split", 300, 100, split);
+ui.layout(splitRoot, 300, 100);
+assertEq(left.x, 0);
+assertEq(left.w, 87);
+assertEq(right.x, 97);
+assertEq(right.w, 203);
+let divider = findColor(ui.commands(split), 0xFFABCDEF);
+assert(divider != nil);
+assertEq(divider.w, 1);
+assertEq(divider.x, 92);
+assertEq(divider.h, 100);
+
+let top = ui.Panel(0xFFFFFFFF, 0, ui.Text("T", 12));
+let bottom = ui.Panel(0xFFFFFFFF, 0, ui.Text("B", 12));
+let verticalSplit = ui.SplitLayout(layout.Direction.COLUMN, top, bottom)
+  .withRatio(25);
+let verticalRoot = ui.Window("Vertical split", 100, 200, verticalSplit);
+ui.layout(verticalRoot, 100, 200);
+assertEq(top.y, 0);
+assertEq(top.h, 50);
+assertEq(bottom.y, 50);
+assertEq(bottom.h, 150);
+
+// A Chip toggles from the pointer and from the keyboard.
+var chipValue = false;
+var chipCalls = 0;
+fn onChip(value: bool): void {
+  chipValue = value;
+  chipCalls = chipCalls + 1;
+}
+let chip = ui.Chip("Filter", false, onChip);
+let chipRoot = ui.Window("Chip", 200, 80, ui.Row(8, [chip]));
+ui.layout(chipRoot, 200, 80);
+assertEq(chip.w, 63);
+assertEq(ui.click(chipRoot, 5, 5), true);
+assertEq(chip.selected, true);
+assertEq(chipValue, true);
+assertEq(chipCalls, 1);
+assertEq(ui.click(chipRoot, 5, 5), true);
+assertEq(chip.selected, false);
+assertEq(chipValue, false);
+assertEq(chipCalls, 2);
+assertEq(type(ui.focusNext(chipRoot)), "Chip");
+assertEq(ui.activateFocused(chipRoot), true);
+assertEq(chip.selected, true);
+assertEq(chipCalls, 3);
+assert(findFocus(ui.commands(chip)) != nil);
+let selectedChipColor = 0xFF0F766E;
+_ = chip.withStyle(0xFFFFFFFF, selectedChipColor, 0xFFE5E7EB,
+                   0xFF374151, 0xFF115E59);
+_ = ui.pointerCancel(chipRoot);
+assert(findColor(ui.commands(chip), selectedChipColor) != nil);
+_ = chip.withDisabled(true);
+assertEq(ui.click(chipRoot, 5, 5), false);
+assertEq(chip.selected, true);
+assertEq(ui.hitTest(chipRoot, 5, 5), nil);
+assertEq(ui.focusNext(chipRoot), nil);
+
+// Pagination selects a page from the pointer and the keyboard.
+var pagerPage = 0;
+var pagerCalls = 0;
+fn onPage(value: int): void {
+  pagerPage = value;
+  pagerCalls = pagerCalls + 1;
+}
+let pager = ui.Pagination(0, 3, onPage);
+let pagerRoot = ui.Window("Pagination", 240, 80, ui.Row(8, [pager]));
+ui.layout(pagerRoot, 240, 80);
+assertEq(pager.pageCount, 3);
+assertEq(len(pager.widths), 5);
+assertEq(pager.widths[0], 28);
+assertEq(pager.w, 156);
+assertEq(ui.click(pagerRoot, 64 + 5, 5), true);
+assertEq(pager.page, 1);
+assertEq(pagerPage, 1);
+assertEq(pagerCalls, 1);
+assertEq(ui.click(pagerRoot, 128 + 5, 5), true);
+assertEq(pager.page, 2);
+assertEq(pagerPage, 2);
+assertEq(pagerCalls, 2);
+assertEq(ui.click(pagerRoot, 128 + 5, 5), false);
+assertEq(pagerCalls, 2);
+assertEq(type(ui.focusNext(pagerRoot)), "Pagination");
+assertEq(ui.adjustFocused(pagerRoot, -1), true);
+assertEq(pager.page, 1);
+assertEq(ui.homeFocused(pagerRoot), true);
+assertEq(pager.page, 0);
+assertEq(ui.endFocused(pagerRoot), true);
+assertEq(pager.page, 2);
+assertEq(ui.adjustFocused(pagerRoot, 1), false);
+_ = pager.withDisabled(true);
+assertEq(ui.click(pagerRoot, 5, 5), false);
+assertEq(ui.focusNext(pagerRoot), nil);
+
+// Stepper adjusts a bounded integer from the buttons, the keyboard and the
+// programmatic range.
+var stepValue = 5;
+var stepCalls = 0;
+fn onStep(value: int): void {
+  stepValue = value;
+  stepCalls = stepCalls + 1;
+}
+let stepper = ui.Stepper(5, 0, 10, 1, onStep);
+let stepperRoot = ui.Window("Stepper", 200, 80, ui.Row(8, [stepper]));
+ui.layout(stepperRoot, 200, 80);
+assertEq(stepper.value, 5);
+assertEq(stepper.w, 88);
+assertEq(ui.click(stepperRoot, stepper.w - 5, 5), true);
+assertEq(stepper.value, 6);
+assertEq(stepValue, 6);
+assertEq(stepCalls, 1);
+assertEq(ui.click(stepperRoot, 5, 5), true);
+assertEq(stepper.value, 5);
+assertEq(stepCalls, 2);
+assertEq(type(ui.focusNext(stepperRoot)), "Stepper");
+assertEq(ui.adjustFocused(stepperRoot, 1), true);
+assertEq(stepper.value, 6);
+assertEq(ui.adjustFocused(stepperRoot, -1), true);
+assertEq(stepper.value, 5);
+assertEq(stepper.selectLast(), true);
+assertEq(stepper.value, 10);
+assertEq(ui.click(stepperRoot, stepper.w - 5, 5), false);
+assertEq(stepper.selectFirst(), true);
+assertEq(stepper.value, 0);
+assertEq(ui.click(stepperRoot, 5, 5), false);
+_ = stepper.withStep(2);
+assertEq(stepper.adjust(1), true);
+assertEq(stepper.value, 2);
+_ = stepper.withDisabled(true);
+assertEq(ui.click(stepperRoot, stepper.w - 5, 5), false);
+assertEq(ui.focusNext(stepperRoot), nil);
+
+// An Alert paints its title and message and closes only from its close box.
+var alertClosed = 0;
+fn onAlertClose(): void {
+  alertClosed = alertClosed + 1;
+}
+let alert = ui.Alert("Saved to disk", onAlertClose)
+  .withTitle("Success").withKind("success");
+let alertRoot = ui.Window("Alert", 300, 120, ui.Column(8, [alert]));
+ui.layout(alertRoot, 300, 120);
+assertEq(alert.kind, "success");
+assert(findText(ui.commands(alert), "Success") != nil);
+assert(findText(ui.commands(alert), "Saved to disk") != nil);
+assert(findText(ui.commands(alert), "x") != nil);
+let alertCloseX = alert.x + alert.w - alert.padding - alert.closeSize;
+assertEq(ui.click(alertRoot, alertCloseX + 5, alert.y + alert.padding + 5), true);
+assertEq(alertClosed, 1);
+assertEq(ui.click(alertRoot, alert.x + 20, alert.y + 20), false);
+assertEq(alertClosed, 1);
+_ = alert.withKind("error");
+assertEq(alert.background, 0xFFFEF2F2);
+assertEq(alert.accentColor, 0xFFDC2626);
+_ = alert.withDisabled(true);
+assertEq(ui.click(alertRoot, alertCloseX + 5, alert.y + alert.padding + 5), false);
+assertEq(alertClosed, 1);
+let passive = ui.Alert("No close button", nil);
+let passiveRoot = ui.Window("Passive alert", 300, 120,
+                           ui.Column(8, [passive]));
+ui.layout(passiveRoot, 300, 120);
+assertEq(ui.click(passiveRoot, passive.x + passive.w - 5,
+                  passive.y + 5), false);
+let wrapped = ui.Alert("A longer message that must wrap inside a narrow alert "
+  + "so the banner grows to more than one line instead of overflowing.",
+  nil);
+let wrappedRoot = ui.Window("Wrapped alert", 220, 160,
+                           ui.Column(8, [wrapped]));
+ui.layout(wrappedRoot, 220, 160);
+assert(len(wrapped.lines) > 1);
+assert(wrapped.h > wrapped.padding * 2 + wrapped.lineHeight);
+
+print("ui extra ok");

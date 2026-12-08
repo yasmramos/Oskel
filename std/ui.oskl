@@ -39,7 +39,8 @@
 //
 // Layout is deliberately small: a column stacks its children, a row places
 // them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
-// and overlay composition, padding insets one child, and a panel paints a
+// and overlay composition, `CenterLayout` centers one child, `SplitLayout`
+// divides a box into two panes, padding insets one child, and a panel paints a
 // surface around one child. `layout` measures text with a fixed 0.6 advance per
 // character and a 1.4 line height, which keeps a headless layout
 // deterministic. A renderer that owns a real font passes its own measurer to
@@ -78,6 +79,10 @@ import std.ui.widgets.Expander as ExpanderClass;
 import std.ui.widgets.Rating as RatingClass;
 import std.ui.widgets.Card as CardClass;
 import std.ui.widgets.FormField as FormFieldClass;
+import std.ui.widgets.Chip as ChipClass;
+import std.ui.widgets.Pagination as PaginationClass;
+import std.ui.widgets.Stepper as StepperClass;
+import std.ui.widgets.Alert as AlertClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
 
@@ -114,9 +119,15 @@ let Expander = ExpanderClass;
 let Rating = RatingClass;
 let Card = CardClass;
 let FormField = FormFieldClass;
+let Chip = ChipClass;
+let Pagination = PaginationClass;
+let Stepper = StepperClass;
+let Alert = AlertClass;
 let FlexLayout = layoutModule.FlexLayout;
 let GridLayout = layoutModule.GridLayout;
 let StackLayout = layoutModule.StackLayout;
+let CenterLayout = layoutModule.CenterLayout;
+let SplitLayout = layoutModule.SplitLayout;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
@@ -250,16 +261,18 @@ fn damage(previous: any, current: array, width: int, height: int): array {
   return [minX, minY, maxX - minX, maxY - minY];
 }
 
-// The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Input`,
-// `Slider`, `List` or `Menu`) under `(x, y)`, or nil.
+// The deepest interactive widget (`Button`, `Checkbox`, `Chip`, `TextField`,
+// `Input`, `Slider`, `Pagination`, `Stepper`, `List` or `Menu`) under `(x, y)`,
+// or nil.
 @MustUse
 fn hitTest(root: any, x: int, y: int): any {
   return root.hitTest(x, y);
 }
 
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
-// through `Button`, `Checkbox`, `TextField`, `Input`, `Slider`, `List` and `Menu`
-// in tree order; `activateFocused` runs the focused widget's action. The window
+// through `Button`, `Checkbox`, `Chip`, `TextField`, `Input`, `Slider`,
+// `Pagination`, `Stepper`, `List` and `Menu` in tree order; `activateFocused`
+// runs the focused widget's action. The window
 // loop maps Tab, Return and Space to these, and a headless caller can drive the
 // same state directly.
 @MustUse
@@ -413,7 +426,7 @@ fn homeFocused(root: any): bool {
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
       kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
-      kind == "Rating") {
+      kind == "Rating" || kind == "Pagination" || kind == "Stepper") {
     return node.selectFirst();
   }
   return false;
@@ -431,7 +444,7 @@ fn endFocused(root: any): bool {
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
       kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
-      kind == "Rating") {
+      kind == "Rating" || kind == "Pagination" || kind == "Stepper") {
     return node.selectLast();
   }
   return false;
@@ -540,7 +553,7 @@ fn adjustFocused(root: any, delta: int): bool {
       kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
       kind != "Menu" && kind != "Input" && kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-      kind != "Rating") {
+      kind != "Rating" && kind != "Pagination" && kind != "Stepper") {
     return false;
   }
   return node.adjust(delta);
