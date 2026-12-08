@@ -527,6 +527,11 @@ void instrReads(const Instruction& in, int numRegs, int total, std::vector<int>&
     case OpCode::SETLOCAL:
       if (ok(in.a)) out.push_back(in.a);
       break;
+    case OpCode::ARENA_RELEASE:
+      // The mark is read back; nothing else happens here (the interpreter has
+      // no arena, so the release is a no-op).
+      if (ok(in.a)) out.push_back(in.a);
+      break;
     case OpCode::GETLOCAL:
       if (ok(numRegs + in.b)) out.push_back(numRegs + in.b);
       break;
@@ -560,6 +565,7 @@ void instrWrites(const Instruction& in, int numRegs, int total, std::vector<int>
     case OpCode::GT:
     case OpCode::GTE:
     case OpCode::GETLOCAL:
+    case OpCode::ARENA_MARK:
       if (ok(in.a)) out.push_back(in.a);
       break;
     case OpCode::DECLLOCAL:
@@ -1256,6 +1262,13 @@ Analysis analyze(const Bytecode& proto) {
       case OpCode::SETLOCAL:
         setLocal(in.b, reg(in.a));
         break;
+      case OpCode::ARENA_MARK:
+        // The interpreter's mark is the integer 0, so the JIT may treat it as
+        // that constant: it is only ever handed back to `ARENA_RELEASE`.
+        if (indexOk(in.a)) st[in.a] = Ty::Int;
+        break;
+      case OpCode::ARENA_RELEASE:
+        break;
       case OpCode::GETLOCAL:
         if (indexOk(in.a)) st[in.a] = local(in.b);
         break;
@@ -1480,6 +1493,11 @@ Analysis analyze(const Bytecode& proto) {
               writeConst(result.numRegs + in.b, false, 0, Ty::Undef);
             }
             break;
+          case OpCode::ARENA_MARK:
+            writeConst(in.a, true, 0, Ty::Int);
+            break;
+          case OpCode::ARENA_RELEASE:
+            break;
           case OpCode::GETLOCAL: {
             const int slot = result.numRegs + in.b;
             if (indexOk(slot) && outState[slot] == 1) {
@@ -1676,6 +1694,15 @@ Analysis analyze(const Bytecode& proto) {
         if (!scalarReg(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b)))
           return result;
         break;
+      case OpCode::ARENA_MARK:
+        if (!indexOk(in.a)) return result;
+        break;
+      case OpCode::ARENA_RELEASE:
+        // A release reads the mark and writes nothing; the interpreter does not
+        // even validate it (only the compiler emits the pair), so the JIT only
+        // needs a home for the operand.
+        if (!indexOk(in.a)) return result;
+        break;
       case OpCode::GETLOCAL:
         if (!indexOk(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b)))
           return result;
@@ -1771,6 +1798,12 @@ Analysis analyze(const Bytecode& proto) {
         case OpCode::SETLOCAL:
           noteRead(in.a);
           noteWrite(result.numRegs + in.b, ty(in.a));
+          break;
+        case OpCode::ARENA_MARK:
+          noteWrite(in.a, Ty::Int);
+          break;
+        case OpCode::ARENA_RELEASE:
+          noteRead(in.a);
           break;
         case OpCode::GETLOCAL:
           noteRead(result.numRegs + in.b);
@@ -2551,6 +2584,13 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
         else copySlotValueAt(i, in.a, ltyOf(in.b), numRegs + in.b);
         break;
       }
+      case OpCode::ARENA_MARK:
+        // The interpreter's arena cursor is 0 by definition, so the mark is a
+        // constant and the release is a no-op: a loop keeps compiling.
+        emitConst(in.a, Ty::Int, 0);
+        break;
+      case OpCode::ARENA_RELEASE:
+        break;
       case OpCode::RETURN:
         returnValue(i, in.a, tyOf(in.a));
         break;

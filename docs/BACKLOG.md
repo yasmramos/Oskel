@@ -1046,16 +1046,34 @@ a section is a closed item.
     `oskel.build_binary_arena_release_limit` pins under a 48 MiB ceiling.
     What remains, in order:
 
-    - **The implicit loop mark.** A `for`/`while` body whose allocations
-      provably stay inside it should rewind at the end of each iteration with
-      no source change. The rule has to be conservative in the same way the
-      frame rewind is: no `SETGLOBAL`/`SETUPVAL`/`SETTABLE` that stores an
-      arena value into a slot declared outside the loop, and no call to user
-      code. `examples/osklog` is the case that needs the explicit form instead:
-      its per-line work runs in a `forEachLine` callback and writes `ctx`, so a
-      conservative analysis refuses it (correctly -- `--json` and `--csv`
-      accumulate rows in `ctx`, and only the `-c`/`--stats` paths could use a
-      scope safely).
+    - **The implicit loop mark (landed).** A `for`/`while`/`do`/`for-in` body
+      whose allocations provably stay inside it now rewinds at the end of every
+      iteration with no source change. The analysis is
+      `Compiler::arenaLoopIsEligible`, and it is fail-closed the way the frame
+      rewind is: no `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, no `defer`,
+      no `try`, no async body, no closure, and every `CALL` must target a
+      builtin from the shared list in `include/builtin_purity.h`. Three rules
+      were learned the hard way, each a real mis-compile first:
+      **only a plain variable may be assigned, and only a scalar** (a write
+      into an array or a map can reallocate the container's *storage* above the
+      mark while the container still points at it, and an interpolated key is
+      stored in the map, so `m["k${i}"] = v` escaped too); **a loop that cannot
+      allocate gets no pair** (the interpreter must not pay two instructions per
+      turn for nothing, which keeps `arith` untouched); and **the release is
+      emitted after the `continue` target** (so a `continue` skips it, which
+      leaves garbage instead of a dangling value).
+      The pair is two opcodes (`ARENA_MARK`/`ARENA_RELEASE`) rather than a call
+      to the builtins: a `CALL` makes the JIT refuse the whole proto, which
+      would have cost every arithmetic loop its compilation.
+      `tests/native_build_arena_loop_scope.oskl` pairs an eligible streaming
+      loop (200 iterations x ~1.4 MB, under a 48 MiB ceiling and 8 MiB in
+      practice) with the refused shapes -- a string into an outer variable, a
+      `for` step that keeps its value in the loop variable, an interpolated map
+      key, a `defer`, a `push` -- and asserts the VM/AOT/WASM output is
+      identical. `examples/osklog` still needs the explicit form: its per-line
+      work runs in a `forEachLine` callback and writes `ctx`, so a conservative
+      analysis refuses it (correctly -- `--json` and `--csv` accumulate rows in
+      `ctx`, and only the `-c`/`--stats` paths could use a scope safely).
     - **A collector**, for the values a scope cannot bound (a program that
       genuinely keeps what it builds). Until then a streaming program uses
       `mem.scoped` where its values do not escape, bounds the input with

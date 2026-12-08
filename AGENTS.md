@@ -736,6 +736,32 @@ what is not true rather than reporting it as a caveat:
   that list; a builtin that stores its argument must never be added to it, or
   the caller frees memory the callee still holds. A proto that does not qualify
   emits byte-for-byte the same code as before (no frame slot, no mark).
+- The **implicit loop mark** extends the same rewind to every iteration:
+  `Compiler::arenaLoopIsEligible` wraps a `while`/`do`/`for`/`for-in` whose body
+  provably keeps its allocations to itself in `ARENA_MARK`/`ARENA_RELEASE`, and
+  emits the release at the back edge *and* once after the loop (so a `break`,
+  the final condition's temporaries and the exit path are handed back too).
+  Three rules, each a real mis-compile first. **Only a plain variable may be
+  assigned, and only a scalar**: a write into a container can reallocate its
+  storage above the mark while the container still points at it
+  (`out[len(out)] = 0` on an array declared outside the loop), and an
+  interpolated key is stored in the map (`m["k${i}"] = v`), so both escaped.
+  **A loop that provably allocates nothing gets no pair**: the interpreter
+  would pay two instructions per turn for garbage that does not exist, and
+  `arith`'s `(acc + i) % 1000` must stay untouched. **The release goes after
+  the `continue` target** -- skipping it keeps garbage alive, releasing at the
+  target would free a value the next turn reads.
+  The pair is two opcodes, not calls to `arenaMark()`/`arenaRelease()`: the JIT
+  refuses a proto that calls anything, so calls would cost every loop its
+  compilation, and the interpreter would pay two global lookups per turn. The
+  VM answers the mark with `0` and ignores the release (it reclaims through the
+  cycle collector), which is why the value is never observable and the three
+  engines stay comparable; the AOT's mark is the real `r13` cursor and its
+  release is one call to `oskel_arena_rewind`, which shares the clamp with the
+  builtin (`emitArenaRewindBody`). The analysis reads the *type* of a local
+  (`arenaShapeOf`), so a `var` whose initializer is a scalar is scalar; an
+  unannotated parameter, a member read, a ternary of two unknowns and every
+  string are not. `tests/native_build_arena_loop_scope.oskl` is the fixture.
 - A frame that outgrows its chunk must not rewind to a mark the end register no
   longer describes: the cursor would be paired with a foreign chunk's end, and
   the next allocation would hand out memory past that mapping. The epilogue

@@ -21,7 +21,7 @@ tests and no CI).
 |------|--------|----------|
 | Lexer / Parser / AST | Working, tested | `src/frontend/lexer.cpp`, `src/frontend/parser.cpp` (2,873 L), `src/frontend/ast.h` |
 | Compiler AST→bytecode | PHASE 6.9 and 12.1/12.2 complete | `src/frontend/compiler.cpp` (4,775 L): literals, locals/globals, control flow, closures, collections, types, modules, interfaces |
-| Register-based VM | PHASE 6 complete | `src/runtime/vm.cpp` (945 L); **39/40 opcodes** (`static_assert(kOpcodeCount <= 40)` in `include/bytecode.h`) |
+| Register-based VM | PHASE 6 complete | `src/runtime/vm.cpp` (945 L); **41/50 opcodes** (`static_assert(kOpcodeCount <= 50)` in `include/bytecode.h`) |
 | AST interpreter | **Retired** | no `src/interpreter.cpp`; the VM is the only engine |
 | Shared runtime | Working | `src/core/value.cpp`, `src/runtime/ops.cpp` (operators), `src/runtime/builtins.cpp` (1,936 L), `src/core/gc.cpp` |
 | AOT backend | PHASE 7 in progress (7f.11 and 7g done); PHASE 9/10 backends landed | `src/frontend/native/*` (codegen, lower, runtime, dtoa, mathlib, parse_float, elf, pe, macho, link, pe_link, object, wasm, arena, freestanding platform, entry) |

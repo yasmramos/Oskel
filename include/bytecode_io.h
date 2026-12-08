@@ -98,10 +98,13 @@
 // Version 8 adds the `asm fn` scaled index register and its scale to a memory
 // operand, so `[base+index*scale+disp]` survives the round trip. Version 9 adds
 // the optional explicit memory width (`byte`/`word`/`dword`/`qword`) to an
-// operand, so `mov dword [rax], 1` survives the round trip.
+// operand, so `mov dword [rax], 1` survives the round trip. Version 10 adds the
+// two arena-scope opcodes (`ARENA_MARK`/`ARENA_RELEASE`, PHASE 14.1): they are
+// ordinary instructions, so the section layout is unchanged and only the opcode
+// numbering moved.
 // A reader rejects any other version, so an older image does not silently
 // decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 9;
+constexpr std::uint32_t kOskcVersion = 10;
 
 // The header is fixed width: magic, version, reserved flags, ABI bits and
 // requirement bits. The tests and any external reader use this rather than a

@@ -1,0 +1,225 @@
+// The **implicit** arena mark (BACKLOG §6 item 49, the compiler half). The
+// source below never calls `arenaMark`/`arenaRelease`: a loop whose every
+// iteration provably keeps its allocations to itself is compiled with that pair
+// by the compiler, so an iteration's temporaries are handed back at the end of
+// the turn instead of waiting for the frame or a collection.
+//
+// The decision is static (`Compiler::arenaLoopIsEligible`) and fail-closed: a
+// call to user code or to a method, a closure, a `defer`, a `try`/`catch`, an
+// `async` form and an assignment whose value may be an arena value all refuse
+// it. The refusal is not cosmetic -- releasing a region a live string points
+// into would corrupt every later read -- so the shapes below are as much about
+// the *refusals* as about the rewinds.
+//
+// The VM is the reference for every value: it has no arena (the cycle collector
+// reclaims), so there the pair is a no-op and the two engines must print the
+// same bytes. The memory half is pinned by a second registration
+// (`oskel.build_binary_arena_loop_scope_limit`) under an address-space ceiling:
+// 200 iterations that each build ~1.4 MB of text stay under 48 MiB only when
+// the release runs, and a regression reports "out of memory" (exit 70).
+
+// Eligible: the body assigns only scalars and calls only builtins that keep
+// nothing, so `len(str(xs))` is freed at the end of every turn.
+fn totalWidth(iterations: int): int {
+  var xs = [];
+  var i = 0;
+  while (i < 60000) {
+    xs.push(i);
+    i = i + 1;
+  }
+  var total = 0;
+  var j = 0;
+  while (j < iterations) {
+    total = total + len(str(xs));
+    j = j + 1;
+  }
+  return total;
+}
+
+// Refused: `last` is declared outside the loop and receives a string, which is
+// an arena value. Freeing it at the back edge would leave `last` dangling.
+fn keepsLast(n: int): string {
+  var last = "none";
+  var i = 0;
+  while (i < n) {
+    last = "row-" + str(i);
+    i = i + 1;
+  }
+  return last;
+}
+
+// Refused by the step: `s` is declared in the `for`'s init, so it lives inside
+// the region -- the loop variable is exactly the value the release would free,
+// and the next condition reads it. The count is still right because no mark is
+// emitted.
+fn steppedWidth(n: int): int {
+  var turns = 0;
+  for (var s = ""; len(s) < n; s = s + "x") {
+    turns = turns + 1;
+  }
+  return turns;
+}
+
+// Refused by the method call: `out.push` keeps the string it is handed, which is
+// the streaming shape the frame rewind also refuses.
+fn collected(n: int): array {
+  var out = [];
+  var i = 0;
+  while (i < n) {
+    out.push("item-" + str(i));
+    i = i + 1;
+  }
+  return out;
+}
+
+// Eligible `for-in` over a string: the loop hands the body one substring per
+// character and the body keeps only its length.
+fn countChars(text: string): int {
+  var total = 0;
+  for c in text {
+    total = total + len(c);
+  }
+  return total;
+}
+
+// Eligible `do-while` with `break` and `continue` around the release.
+fn scanned(n: int): int {
+  var total = 0;
+  var i = 0;
+  do {
+    i = i + 1;
+    if (i % 3 == 0) {
+      continue;
+    }
+    if (i > n) {
+      break;
+    }
+    total = total + len(str(i));
+  } while (i < n);
+  return total;
+}
+
+// Eligible, and the `return` leaves the region without a release: the string
+// built in the turn the return happens in must survive it.
+fn firstWide(n: int): string {
+  var i = 0;
+  while (i < n) {
+    let s = "row-" + str(i);
+    if (i == 3) {
+      return s;
+    }
+    i = i + 1;
+  }
+  return "none";
+}
+
+// Nested eligible loops: the inner release rewinds to its own mark, which sits
+// above the outer one, and the outer release still hands the rest back.
+fn nestedWidth(n: int): int {
+  var total = 0;
+  var i = 0;
+  while (i < n) {
+    var j = 0;
+    while (j < n) {
+      total = total + len(str(j));
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return total;
+}
+
+// A `switch` in an eligible body: the case bodies are walked like any block.
+fn switchedWidth(n: int): int {
+  var total = 0;
+  var i = 0;
+  while (i < n) {
+    switch (i % 2) {
+      case 0: {
+        total = total + len(str(i));
+      }
+      default: {
+        total = total + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return total;
+}
+
+// Refused by the *key*: `m["k${i}"] = i` writes the interpolated key into `m`,
+// so the key escapes exactly like a value would. Accepting the mark here freed a
+// key the map still pointed at, which is a segfault, not a wrong number -- the
+// growth half of the suite caught it first.
+fn keyed(n: int): int {
+  var m = {};
+  var i = 0;
+  while (i < n) {
+    m["k${i}"] = i * 2;
+    i = i + 1;
+  }
+  var found = 0;
+  i = 0;
+  while (i < n) {
+    if (m["k${i}"] != nil) {
+      found = found + 1;
+    }
+    i = i + 1;
+  }
+  return found + m.length;
+}
+
+// Refused: a `defer` runs on scope exit, which is not a shape the region can
+// model. The loop still has to produce its own values.
+fn deferred(n: int): string {
+  var out = "";
+  var i = 0;
+  while (i < n) {
+    let s = "row-" + str(i);
+    defer { out = out + "."; }
+    i = i + 1;
+  }
+  return out + "|";
+}
+
+// Eligible across the classifier's positive paths: a logical condition, a
+// comparison, a ternary of two scalars and a builtin call.
+fn picked(n: int): int {
+  var total = 0;
+  var i = 0;
+  while (i < n && total >= 0) {
+    total = total + (i % 2 == 0 ? len(str(i)) : 0);
+    i = i + 1;
+  }
+  return total;
+}
+
+// Refused: the body stores into a map declared outside the loop.
+fn tallied(n: int): int {
+  var counts = {"rows": 0};
+  var i = 0;
+  while (i < n) {
+    counts["rows"] = counts["rows"] + 1;
+    i = i + 1;
+  }
+  return counts["rows"];
+}
+
+fn main(): void {
+  print(totalWidth(200));
+  print(keepsLast(5));
+  print(steppedWidth(4));
+  print(len(collected(4)));
+  print(collected(4)[3]);
+  print(countChars("ábaco"));
+  print(scanned(9));
+  print(firstWide(10));
+  print(len(firstWide(10)));
+  print(nestedWidth(6));
+  print(switchedWidth(9));
+  print(keyed(5));
+  print(deferred(4));
+  print(picked(9));
+  print(tallied(7));
+}
+main();
