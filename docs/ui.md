@@ -20,8 +20,9 @@ The public UI examples render as:
 | ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) | ![Oskel Gallery](../examples/ui/screenshots/gallery.png) |
 
 The gallery uses the dark palette and shows the application widgets together:
-`Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`,
-with a `Toast` and a `Tooltip` overlay. Its "Open dialog" button opens a themed
+`Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
+in a rounded panel, with a progress bar, switch and checkbox footer and a
+`Toast` and a `Tooltip` overlay. Its "Open dialog" button opens a themed
 `Modal`, which the screenshot leaves closed so the page stays readable.
 
 ## Screenshots
