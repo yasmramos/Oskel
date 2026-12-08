@@ -463,6 +463,11 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver, std::vector<std
 // The AOT targets `--target` accepts, keyed by the canonical backend name from
 // `targetName()`. The default is the host's own target, so a build on Linux
 // produces an ELF and on Windows an EXE without a flag.
+//
+// The canonical name spells the architecture, the OS and the ABI, which is
+// precise but noisy on a command line. The short aliases below are the
+// spellings the documentation and the release matrix use; both forms stay
+// accepted so a script written against the canonical name cannot break.
 bool parseTargetName(const std::string &name, Target &out) {
   if (name == targetName(Target::linuxX64())) {
     out = Target::linuxX64();
@@ -487,6 +492,24 @@ bool parseTargetName(const std::string &name, Target &out) {
   if (name == targetName(Target::wasm32())) {
     out = Target::wasm32();
     return true;
+  }
+  static const struct {
+    const char* alias;
+    Target target;
+  } kAliases[] = {
+      {"linux-x64", Target::linuxX64()},     {"linux", Target::linuxX64()},
+      {"windows-x64", Target::winX64()},     {"windows", Target::winX64()},
+      {"win-x64", Target::winX64()},         {"macos-x64", Target::macX64()},
+      {"macos", Target::macX64()},           {"darwin-x64", Target::macX64()},
+      {"macos-arm64", Target::macArm64()},   {"baremetal-x64", Target::bareMetalX64()},
+      {"baremetal", Target::bareMetalX64()}, {"freestanding-x64", Target::bareMetalX64()},
+      {"wasm32", Target::wasm32()},          {"wasm", Target::wasm32()},
+  };
+  for (const auto& entry : kAliases) {
+    if (name == entry.alias) {
+      out = entry.target;
+      return true;
+    }
   }
   return false;
 }

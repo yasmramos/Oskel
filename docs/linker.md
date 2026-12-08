@@ -32,6 +32,13 @@ the VM's output. `--linker own` is opt-in; `host` stays the default. The
 freestanding path is emitted by the backend and never goes through the linker,
 so its bytes are unchanged.
 
+The linker core is host-independent: a Linux host can close a hosted Windows
+PE or macOS Mach-O with `--target windows-x64` or `--target macos-x64`, and
+`tests/cross_targets.cmake` builds every container from one host. The one
+cross-link that still needs target state is the hosted Linux image, whose
+symbols are checked against the target libc; a freestanding Linux image needs
+nothing.
+
 ## `oskelld`
 
 ```
@@ -45,7 +52,8 @@ options:
   -o, --output <file>        output path (default: a.out)
   -r, --relocatable          combine the inputs into a new ET_REL object
   --emit-archive             pack the inputs into a library archive
-  --target <name>            target (default: x86_64-linux-sysv)
+  --target <name>            target (default: the host); linux-x64,
+                             windows-x64 or macos-x64 (canonical names too)
   --link-lib <name>          shared library to link (repeatable), e.g. SDL3
   -L, --library-path <dir>   where to find lib<name>.so (repeatable)
 ```

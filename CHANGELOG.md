@@ -552,6 +552,16 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Short `--target` aliases and honest cross-compilation docs.** `oskel build`
+  and `oskelc` accept `linux-x64`, `windows-x64`, `macos-x64`, `baremetal-x64`
+  and `wasm32` beside the canonical names, so a cross-build stays readable.
+  The `--linker own` help and the README no longer claim Linux-only: the own
+  linker closes hosted images for Linux, Windows and macOS, and one host can
+  emit all three. `tests/cross_targets.cmake` builds the same program for
+  Linux, Windows, macOS and WebAssembly from one host, pins each alias to its
+  canonical image byte for byte, checks determinism and the static Linux
+  image, runs the host's own image against the VM, and pins the clean
+  freestanding-macOS refusal.
 - **Small maps scan instead of indexing.** A `Map` kept a `std::unordered_map`
   from key to position, so a record, a config table or a class instance paid a
   hash node per key. A map with at most eight entries now scans its `entries`
