@@ -27,7 +27,7 @@ a section is a closed item.
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 6 | 1 | 4 | 4 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 11 | 4 | 10 | 14 |
-| 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 3 | 0 | 0 | 3 |
+| 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 3 | 0 | 3 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 4 | 1 | 2 | 3 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 3 | 3 | 2 | 4 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **20** | **62** | **34** | **29** | **87** |
+| | **Total** | **0** | **20** | **62** | **34** | **32** | **84** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1087,20 +1087,31 @@ a section is a closed item.
 
 ## 8. GC (`src/core/gc.cpp`)
 
-5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collects at every safe
-   point but is not exercised by any test.
+5. **[P2] [done]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
+   every safe point but no test asserted it. `tests/gc_test.cpp` now has
+   `testStressModeCollectsAtEverySafePoint` (compiled only with the option on):
+   one call must reclaim a dropped cycle, which is exactly the difference
+   between the stress build and the thresholded one.
 
-6. **[P2]** `threshold` grows with `trackedCount` without bound.
+6. **[P2] [done]** `threshold` grew with `trackedCount` without bound, so a
+   program that held N live objects let N garbage ones pile up before the next
+   pass and the peak grew with them. The policy is now
+   `gcThresholdFor(live) = clamp(live, kGcMinThreshold, kGcMaxThreshold)`
+   (10 000 .. 1 048 576): below the cap the cost per allocation stays constant,
+   above it a collection costs up to `live / kGcMaxThreshold` per allocation in
+   exchange for a bounded peak. The policy is a pure function in `gc.h` so
+   `testThresholdPolicyIsCapped` pins it without allocating a million objects.
 
-7. **[P2]** No test drives allocation and release from several workers at once.
-    `tests/87_std_thread.oskl` and `tests/88_std_thread_sync.oskl` are
-    deterministic by design: they share globals and pass values through a
-    `Channel`, but they do not build and drop many values on many threads. The
-    atomic reference count and the thread-local deferred-destruction list are
-    therefore exercised serially, and the quiescent collector only after the
-    joins. Add a stress fixture (workers allocate, publish through a `Channel`
-    and release, run under `-DOSKEL_GC_STRESS`) so the contract
-    `DEVELOPMENT.md` PHASE 15.1 states is tested, not only written down.
+7. **[P2] [done]** No test drove allocation and release from several workers at
+   once, so the atomic reference count and the thread-local deferred-destruction
+   list were only exercised serially. `tests/89_std_thread_gc.oskl` runs four
+   workers that build and drop a self-referencing array plus a closure over a
+   map 200 times each, publish a map per iteration through a `Channel`, and the
+   main thread keeps every message past the joins: the totals are exact
+   (checksum, count, received) and the file also passes under
+   `-DOSKEL_GC_STRESS=ON`, where a wrong quiescence check would collect while a
+   worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
+   arena has no collector, so the totals are the contract both engines share.
 
 ---
 
