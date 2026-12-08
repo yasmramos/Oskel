@@ -54,9 +54,10 @@ own class module under `std/ui/widgets/`, the two contracts live in
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
 `std/ui/layout.oskl`; `FlexLayout`, `GridLayout`, `StackLayout`, `Overlay`,
 `CenterLayout` and `SplitLayout` are the current ones, over a shared `Layout`
-base. The design tokens live in `std/ui/theme.oskl`, and the browser event
-bridge lives in `std/ui/browser.oskl`. `import std.ui as ui;` and
-`import std.ui.*;` keep working unchanged.
+base. The design tokens live in `std/ui/theme.oskl`, the animation primitives
+in `std/ui/animation.oskl`, and the browser event bridge in
+`std/ui/browser.oskl`. `import std.ui as ui;` and `import std.ui.*;` keep
+working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
 because a class re-exported through the facade is a value, not a parser-visible
@@ -144,6 +145,52 @@ not know the field still draws the same rectangle.
 program can rebuild its tree with another theme at run time. `examples/ui/window.oskl`
 does exactly that: its "Dark theme" button rebuilds the content and reapplies
 the tokens.
+
+## Animation
+
+`std/ui/animation.oskl` is a pure-Oskel animation layer. It never reads a
+backend clock on its own: `Tween` advances from the time the caller passes to
+`tickAt`, so a headless test is deterministic and the native window loop and
+the browser bridge share one implementation.
+
+```oskel
+import std.ui as ui;
+import std.ui.animation as animation;
+
+let bar = ui.ProgressBar(0, 100);
+let tween = animation.Tween(0.0, 100.0, 600)
+  .withEasing(animation.Easing.EASE_OUT);
+let animated = animation.Animated(bar, tween,
+  (value: double) => { _ = bar.setValue(int(value + 0.5)); });
+
+// A live window calls this from ui.tickAnimations(root) every frame.
+animated.start();
+```
+
+| Entry | Meaning |
+| --- | --- |
+| `Easing` | `LINEAR`, `EASE_IN`, `EASE_OUT`, `EASE_IN_OUT`, `EASE_IN_CUBIC`, `EASE_OUT_CUBIC`, `EASE_IN_OUT_CUBIC` and `BACK_OUT` |
+| `clamp01(value)` | clamp a progress to `0..1` |
+| `lerp(from, to, progress)` / `lerpInt(...)` | linear interpolation in `double` or truncated `int` |
+| `ease(kind, progress)` | apply one easing curve; the endpoints are exactly `0` and `1` |
+| `Tween(from, to, durationMs)` | value over time; `withDuration`, `withDelay`, `withEasing`, `withLoop`, `withAlternate` configure it |
+| `Tween.startAt(now)` / `start()` | start from a supplied clock or from `clock()` |
+| `Tween.tickAt(now)` / `tick()` | advance and return whether the displayed value changed |
+| `Tween.value()` / `progress()` / `easedProgress()` | current value, raw phase and eased phase |
+| `Tween.isRunning()` / `isFinished()` | state after a start or a completed interval |
+| `Animated(child, tween, onValue)` | transparent widget wrapper: forwards measure, place, paint, hit test and pointer state to `child`, and calls `onValue(tween.value())` when the tween changes |
+| `Animated.startAt(now)` / `start()` / `stop()` / `reset()` | control the wrapped tween |
+| `Animated.tickAt(now)` / `tick()` | advance the tween and apply the value |
+
+`ui.tickAnimations(root)` recognises an `Animated` wrapper, advances its tween
+and then ticks its child, so a `Spinner` inside a wrapper still animates. The
+facade re-exports `Tween`, `Animated`, `ease`, `lerp`, `lerpInt` and
+`clamp01`; the `Easing` enum stays qualified as
+`animation.Easing` because an enum is not a value. A zero-duration tween is
+complete at `startAt`; a delay postpones the first movement; `withLoop(true)`
+repeats and `withAlternate(true)` reverses every other loop. The module is on
+the portable primitive surface, so the VM, `oskel build` and WebAssembly agree
+by construction.
 
 ## Window and event loop
 
@@ -787,10 +834,12 @@ build.
   Up/Down preserve the caret's horizontal offset as closely as the target row
   allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
   viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
-- There is no border or transition animation beyond the window's per-frame
-  redraw; `Spinner` is the animated widget and `Toast`/`Tooltip` have
-  expiration timers. Alignment is available through `CenterLayout`,
-  `StackLayout` and `FlexLayout`'s cross-axis `Align`.
+- There is no automatic transition on every widget; `Spinner` is the
+  built-in animated widget, `Toast`/`Tooltip` have expiration timers, and
+  `std.ui.animation` supplies `Tween`/`Animated` for a value the owner applies
+  (a progress, a slider, an overlay offset or any other field). Alignment is
+  available through `CenterLayout`, `StackLayout` and `FlexLayout`'s
+  cross-axis `Align`.
 - `Select` starts single-choice and expands in place. `withMultiple` turns it
   into a checkbox list, and `withSearchable` adds a case-insensitive substring
   filter driven by `ui.insertText`/`ui.backspaceFocused`; there is no fuzzy or
@@ -920,6 +969,7 @@ build.
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_animation` / `oskel.build_binary_ui_animation` / `oskel.build_wasm_ui_animation` | Easing endpoints and curves, clamped interpolation, a delayed tween, loop/alternate cycles, a zero-duration tween, the `Animated` wrapper applying a value to a `ProgressBar`, layout and pointer forwarding, disabled propagation, and a `Spinner` ticking inside an idle wrapper. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
 | `oskel.build_wasm_ui_gallery_host` | The browser gallery's display list reaches the fake Canvas 2D host, and clicking `Open dialog` opens the themed `Modal` through `oskelEvent`. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

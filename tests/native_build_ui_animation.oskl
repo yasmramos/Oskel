@@ -1,0 +1,139 @@
+// `std.ui.animation`: easing, tweens and the `Animated` wrapper must agree
+// on the VM, under `oskel build` and on the WebAssembly module.
+import std.ui as ui;
+import std.ui.animation as animation;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assertClose(actual: double, expected: double): void {
+  if (actual < expected - 0.0001 || actual > expected + 0.0001) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+// Endpoints, clamping and integer conversion are shared by every curve.
+assertClose(animation.clamp01(-1.0), 0.0);
+assertClose(animation.clamp01(2.0), 1.0);
+assertClose(animation.lerp(10.0, 20.0, 0.25), 12.5);
+assertEq(animation.lerpInt(10, 20, 0.5), 15);
+assertClose(animation.ease(animation.Easing.LINEAR, 0.5), 0.5);
+assertClose(animation.ease(animation.Easing.EASE_IN, 0.5), 0.25);
+assertClose(animation.ease(animation.Easing.EASE_OUT, 0.5), 0.75);
+assertClose(animation.ease(animation.Easing.EASE_IN_OUT, 0.5), 0.5);
+assertClose(animation.ease(animation.Easing.EASE_IN_CUBIC, 0.5), 0.125);
+assertClose(animation.ease(animation.Easing.EASE_OUT_CUBIC, 0.5), 0.875);
+assertClose(animation.ease(animation.Easing.EASE_IN_OUT_CUBIC, 0.5), 0.5);
+assert(animation.ease(animation.Easing.BACK_OUT, 0.5) > 1.0);
+assertClose(animation.ease(animation.Easing.BACK_OUT, 1.0), 1.0);
+
+// A linear tween reports its midpoint and finishes at its destination.
+let linear = animation.Tween(0.0, 100.0, 1000);
+_ = linear.startAt(10.0);
+assert(!linear.tickAt(10.0));
+assertClose(linear.value(), 0.0);
+assert(linear.tickAt(10.5));
+assertClose(linear.value(), 50.0);
+assertClose(linear.progress(), 0.5);
+assert(linear.isRunning());
+assert(linear.tickAt(11.0));
+assertClose(linear.value(), 100.0);
+assert(linear.isFinished());
+assert(!linear.isRunning());
+assert(!linear.tickAt(12.0));
+
+// A delay leaves the origin untouched until its deadline.
+let delayed = animation.Tween(0.0, 100.0, 1000).withDelay(500);
+_ = delayed.startAt(0.0);
+assert(!delayed.tickAt(0.25));
+assertClose(delayed.value(), 0.0);
+assert(delayed.tickAt(1.0));
+assertClose(delayed.value(), 50.0);
+
+// A loop repeats; alternate reverses every other cycle.
+let looped = animation.Tween(0.0, 100.0, 1000)
+  .withLoop(true)
+  .withAlternate(true);
+_ = looped.startAt(0.0);
+assert(looped.tickAt(1.25));
+assertClose(looped.value(), 75.0);
+assertClose(looped.progress(), 0.75);
+assert(!looped.isFinished());
+assert(looped.tickAt(2.25));
+assertClose(looped.value(), 25.0);
+
+// A zero-duration tween is complete as soon as it starts.
+let instant = animation.Tween(5.0, 9.0, 0);
+_ = instant.startAt(0.0);
+assert(instant.isFinished());
+assert(!instant.isRunning());
+assertClose(instant.value(), 9.0);
+
+// The wrapper forwards layout and painting to its child and applies the
+// tween value through its callback.
+var clicks = 0;
+let bar = ui.ProgressBar(0, 100).withSize(120, 8);
+let tween = animation.Tween(0.0, 100.0, 1000);
+let animated = animation.Animated(bar, tween,
+  (value: double) => { _ = bar.setValue(int(value + 0.5)); });
+_ = animated.startAt(clock() - 1.0);
+assert(animated.tickAt(clock()));
+assertEq(bar.value, 100);
+assertEq(animated.child, bar);
+assertEq(ui.tickAnimations(ui.Window("bar", 200, 100, animated)), false);
+
+let button = ui.Button("Run", () => { clicks = clicks + 1; });
+let buttonTween = animation.Tween(0.0, 1.0, 1000);
+let animatedButton = animation.Animated(button, buttonTween,
+  (value: double) => nil);
+let buttonRoot = ui.Window("button", 200, 100,
+  ui.Padding(10, animatedButton));
+ui.layout(buttonRoot, 200, 100);
+assertEq(animatedButton.x, 10);
+assertEq(button.x, 10);
+assertEq(button.y, 10);
+assertEq(ui.click(buttonRoot, 12, 12), true);
+assertEq(clicks, 1);
+_ = animatedButton.withDisabled(true);
+assertEq(ui.click(buttonRoot, 12, 12), false);
+assertEq(clicks, 1);
+
+// tickAnimations advances an active wrapper and applies the completed value.
+let tickBar = ui.ProgressBar(0, 100);
+let tickAnimated = animation.Animated(tickBar,
+  animation.Tween(0.0, 100.0, 1000),
+  (value: double) => { _ = tickBar.setValue(int(value + 0.5)); });
+_ = tickAnimated.startAt(clock() - 1.0);
+assertEq(ui.tickAnimations(ui.Window("tick", 200, 100, tickAnimated)), true);
+assertEq(tickBar.value, 100);
+
+// A spinner inside an Animated wrapper still ticks, even while the wrapper's
+// tween is idle.
+let spinner = ui.Spinner();
+let idle = animation.Tween(0.0, 1.0, 1000);
+let animatedSpinner = animation.Animated(spinner, idle,
+  (value: double) => nil);
+let spinnerRoot = ui.Window("spinner", 100, 100,
+  ui.Column(4, [animatedSpinner]));
+ui.layout(spinnerRoot, 100, 100);
+assertEq(spinner.frame, 0);
+assertEq(ui.tickAnimations(spinnerRoot), true);
+assertEq(spinner.frame, 1);
+
+// The facade re-exports the primitive and the wrapper classes.
+let facadeTween = ui.Tween(0.0, 1.0, 1000);
+_ = facadeTween.startAt(0.0);
+assert(facadeTween.tickAt(0.5));
+assertClose(facadeTween.value(), 0.5);
+assertClose(ui.lerp(0.0, 10.0, 0.5), 5.0);
+assertEq(ui.lerpInt(0, 10, 0.5), 5);
+assertClose(ui.ease(animation.Easing.LINEAR, 0.25), 0.25);
