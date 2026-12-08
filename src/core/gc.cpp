@@ -21,10 +21,9 @@ std::atomic<std::size_t> workerThreads{0};
 std::atomic<std::size_t> trackedCount{0};
 
 // Tracked objects created since the last collection, and how many it takes to
-// trigger the next one.
+// trigger the next one (see `gcThresholdFor`).
 std::atomic<std::size_t> createdSinceCollect{0};
-std::size_t threshold = 10000;
-constexpr std::size_t kMinThreshold = 10000;
+std::size_t threshold = kGcMinThreshold;
 
 bool collecting = false;
 
@@ -146,7 +145,11 @@ void gcCollect() {
   pins.clear();
 
   createdSinceCollect = 0;
-  threshold = std::max(kMinThreshold, trackedCount.load());
+  threshold = gcThresholdFor(trackedCount.load());
+}
+
+std::size_t gcThresholdFor(std::size_t liveObjects) {
+  return std::clamp(liveObjects, kGcMinThreshold, kGcMaxThreshold);
 }
 
 void gcCollectIfNeeded() {

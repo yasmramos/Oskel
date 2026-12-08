@@ -32,7 +32,7 @@ START = "<!-- backlog-dashboard:start -->"
 END = "<!-- backlog-dashboard:end -->"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 CLOSED_HEADING = "## Closed items"
-CLOSED_SECTION_RE = re.compile(r"^### (\d+)\. ")
+CLOSED_SECTION_RE = re.compile(r"^### (\d+)\. (.+)$")
 CLOSED_WRITEUP_RE = re.compile(r"^\d+\.\s+\*\*\[P[0-3]\]")
 CLOSED_INDEX_RE = re.compile(r"^- #\d+ ")
 
@@ -76,15 +76,19 @@ def parse(text: str) -> list[dict]:
     return sections
 
 
-def parse_closed(text: str) -> dict[int, int]:
-    """Closed items per area, from the write-ups and the one-line index."""
-    closed: dict[int, int] = {}
+def parse_closed(text: str) -> dict[int, dict]:
+    """Closed items per area, from the write-ups and the one-line index.
+
+    An area whose every item is closed has no heading left in the active file,
+    so its title comes from here and the table keeps showing what it finished.
+    """
+    closed: dict[int, dict] = {}
     current: int | None = None
     for line in text.splitlines():
         heading = CLOSED_SECTION_RE.match(line)
         if heading:
             current = int(heading.group(1))
-            closed.setdefault(current, 0)
+            closed.setdefault(current, {"title": heading.group(2), "count": 0})
             continue
         if line.startswith("## "):
             current = None
@@ -92,29 +96,38 @@ def parse_closed(text: str) -> dict[int, int]:
         if current is None:
             continue
         if CLOSED_WRITEUP_RE.match(line) or CLOSED_INDEX_RE.match(line):
-            closed[current] += 1
+            closed[current]["count"] += 1
     return closed
 
 
-def render(sections: list[dict], closed: dict[int, int] | None = None) -> str:
+def render(sections: list[dict], closed: dict[int, dict] | None = None) -> str:
     rows = ["| # | Area | P0 | P1 | P2 | P3 | Done | Open |",
             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     totals = {priority: 0 for priority in PRIORITIES}
     total_done = 0
     closed = closed or {}
+    table: dict[int, tuple] = {}
     for section in sections:
         total = sum(section["counts"].values())
-        done = closed.get(section["number"], 0)
+        done = closed.get(section["number"], {}).get("count", 0)
         if total == 0 and done == 0:
             continue
-        rows.append(
-            f"| {section['number']} | {section['title']} | "
-            + " | ".join(str(section["counts"][priority]) for priority in PRIORITIES)
-            + f" | {done} | {total} |"
-        )
+        table[section["number"]] = (section["title"], section["counts"], done, total)
         for priority in PRIORITIES:
             totals[priority] += section["counts"][priority]
         total_done += done
+    for number, area in closed.items():
+        if number in table:
+            continue
+        table[number] = (area["title"], {priority: 0 for priority in PRIORITIES}, area["count"], 0)
+        total_done += area["count"]
+    for number in sorted(table):
+        title, counts, done, total = table[number]
+        rows.append(
+            f"| {number} | {title} | "
+            + " | ".join(str(counts[priority]) for priority in PRIORITIES)
+            + f" | {done} | {total} |"
+        )
     total_open = sum(totals.values())
     rows.append(
         "| | **Total** | "

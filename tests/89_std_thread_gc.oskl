@@ -1,0 +1,79 @@
+// The collector's contract with several workers (BACKLOG §8 item 7).
+//
+// `RefCounted::refs` is atomic and a value released on a worker is destroyed on
+// that worker's thread-local pending list, so building and dropping values on
+// four threads at once must still leave an exact result. `87_std_thread.oskl`
+// and `88_std_thread_sync.oskl` share globals and pass scalars through a
+// `Channel`; neither builds and drops many values per thread, so those two
+// pieces are only exercised serially there.
+//
+// The collector is quiescent while a worker is alive (it has no stop-the-world
+// protocol yet), so what runs concurrently here is the registry, the atomic
+// count and the deferred list. The same file must also pass under
+// `-DOSKEL_GC_STRESS=ON`, where a wrong quiescence check would collect at
+// every safe point while a worker is running.
+
+import std.thread;
+
+// A self-referencing array plus a closure capturing a map: the garbage the
+// cycle collector exists for, created (and dropped) on a worker.
+fn buildCycle(n: int): array {
+  let arr = [];
+  arr.push(arr);
+  let box = { n: n };
+  arr.push(() => box.n);
+  return arr;
+}
+
+fn main(): void {
+  let channel = thread.Channel(0);
+  let workers = [];
+
+  var w = 0;
+  while (w < 4) {
+    let worker = w;
+    workers.push(thread.start(() => {
+      var k = 0;
+      var cycles = 0;
+      while (k < 200) {
+        let cycle = buildCycle(k);
+        cycles = cycles + len(cycle);
+        channel.send({ worker: worker, index: k });
+        k = k + 1;
+      }
+      return cycles;
+    }));
+    w = w + 1;
+  }
+
+  // The main thread owns every message it receives, so a container built on a
+  // worker outlives the worker that built it.
+  let kept = [];
+  var checksum = 0;
+  var received = 0;
+  while (received < 800) {
+    let message = channel.receive();
+    kept.push(message);
+    checksum = checksum + int(message.worker) * 1000 + int(message.index);
+    received = received + 1;
+  }
+
+  var cycles = 0;
+  var i = 0;
+  while (i < len(workers)) {
+    cycles = cycles + workers[i].join();
+    i = i + 1;
+  }
+
+  assertEq(len(kept), 800);
+  assertEq(received, 800);
+  // sum over w in 0..3 and k in 0..199 of (w * 1000 + k)
+  assertEq(checksum, 1000 * 200 * 6 + 4 * 19900);
+  // each cycle is [arr, closure]
+  assertEq(cycles, 4 * 200 * 2);
+  // The main thread still owns the messages after the joins, and dropping them
+  // leaves nothing behind for the next allocation to trip over.
+  kept.clear();
+  print("thread gc ok");
+}
+main();

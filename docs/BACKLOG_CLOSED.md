@@ -288,6 +288,34 @@ the ones that only ever had a one-line record.
     pins a large array, a 2 000-field map, the nested shapes, the empty ones
     and a class instance against the VM.
 
+### 8. GC (`src/core/gc.cpp`)
+
+5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
+   every safe point but no test asserted it. `tests/gc_test.cpp` now has
+   `testStressModeCollectsAtEverySafePoint` (compiled only with the option on):
+   one call must reclaim a dropped cycle, which is exactly the difference
+   between the stress build and the thresholded one.
+
+6. **[P2]** `threshold` grew with `trackedCount` without bound, so a
+   program that held N live objects let N garbage ones pile up before the next
+   pass and the peak grew with them. The policy is now
+   `gcThresholdFor(live) = clamp(live, kGcMinThreshold, kGcMaxThreshold)`
+   (10 000 .. 1 048 576): below the cap the cost per allocation stays constant,
+   above it a collection costs up to `live / kGcMaxThreshold` per allocation in
+   exchange for a bounded peak. The policy is a pure function in `gc.h` so
+   `testThresholdPolicyIsCapped` pins it without allocating a million objects.
+
+7. **[P2]** No test drove allocation and release from several workers at
+   once, so the atomic reference count and the thread-local deferred-destruction
+   list were only exercised serially. `tests/89_std_thread_gc.oskl` runs four
+   workers that build and drop a self-referencing array plus a closure over a
+   map 200 times each, publish a map per iteration through a `Channel`, and the
+   main thread keeps every message past the joins: the totals are exact
+   (checksum, count, received) and the file also passes under
+   `-DOSKEL_GC_STRESS=ON`, where a wrong quiescence check would collect while a
+   worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
+   arena has no collector, so the totals are the contract both engines share.
+
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
 2. **[P2]** `printSnippet` counts the caret column from the **code

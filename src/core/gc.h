@@ -78,9 +78,24 @@ struct GcNode {
 // Frees every unreachable cycle among the tracked objects.
 void gcCollect();
 
+// How many tracked objects may be created between two collections.
+//
+// The threshold grows with the number of live objects: a collection costs
+// O(live), so running it once per O(live) allocations keeps the cost per
+// allocation constant. It is capped, because an uncapped threshold lets a
+// program that holds millions of live objects accumulate millions of garbage
+// ones before the next pass, and the peak grows with them. Above the cap a
+// collection costs more per allocation (up to live / kGcMaxThreshold) in
+// exchange for a bounded peak.
+constexpr std::size_t kGcMinThreshold = 10000;
+constexpr std::size_t kGcMaxThreshold = std::size_t{1} << 20;
+
+// The policy itself, so a test can pin it without allocating a million
+// objects: the live count clamped between the two bounds above.
+std::size_t gcThresholdFor(std::size_t liveObjects);
+
 // Collects when enough tracked objects were created since the last collection.
-// Cheap enough to call at every safe point. The threshold grows with the
-// number of live objects, so the cost per allocation stays constant.
+// Cheap enough to call at every safe point.
 void gcCollectIfNeeded();
 
 // Number of tracked objects that are currently alive.
