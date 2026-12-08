@@ -321,6 +321,7 @@ class ModuleBuilder {
   std::uint32_t memoryPages = 1;
   std::uint32_t invokeExport = 0;
   std::uint32_t allocExport = 0;
+  std::vector<std::pair<std::string, std::uint32_t>> exports;
 
   static bool sameTypes(const std::vector<std::uint8_t>& left,
                         const std::vector<std::uint8_t>& right) {
@@ -672,7 +673,7 @@ Bytes ModuleBuilder::build() const {
 
   const std::uint32_t startIndex = importCount() + static_cast<std::uint32_t>(funcs.size() - 1);
   Bytes exportSec;
-  uleb(exportSec, 2 + (invokeExport ? 1 : 0) + (allocExport ? 1 : 0));
+  uleb(exportSec, 2 + (invokeExport ? 1 : 0) + (allocExport ? 1 : 0) + exports.size());
   writeName(exportSec, "_start");
   exportSec.push_back(0x00);
   uleb(exportSec, startIndex);
@@ -688,6 +689,11 @@ Bytes ModuleBuilder::build() const {
     writeName(exportSec, "__oskel_alloc");
     exportSec.push_back(0x00);
     uleb(exportSec, allocExport);
+  }
+  for (const auto& entry : exports) {
+    writeName(exportSec, entry.first);
+    exportSec.push_back(0x00);
+    uleb(exportSec, entry.second);
   }
   section(7, exportSec);
 
@@ -15807,6 +15813,7 @@ struct Lowering {
 
   void planGlobals();
   void emitProto(const Bytecode& proto, std::size_t protoIndex);
+  void emitExport(const ExportedFunction& fn);
   void emitInstruction(const Bytecode& proto, const Instruction& instr,
                        const std::vector<std::uint32_t>& regTag,
                        const std::vector<std::uint32_t>& regPayload,
@@ -16389,6 +16396,103 @@ void Lowering::emitInstruction(
   }
 }
 
+void Lowering::emitExport(const ExportedFunction& fn) {
+  const Bytecode* body = nullptr;
+  for (const Bytecode* proto : protos) {
+    if (proto->name == fn.name) {
+      body = proto;
+      break;
+    }
+  }
+  if (body == nullptr) {
+    throw LoweringError("wasm: export fn '" + fn.name + "' has no compiled body");
+  }
+  if (fn.name == "_start" || fn.name == "memory" || fn.name == "__oskel_invoke" ||
+      fn.name == "__oskel_alloc") {
+    throw LoweringError("wasm: export fn '" + fn.name + "' uses a reserved export name");
+  }
+
+  std::vector<std::uint8_t> params;
+  for (const std::string& type : fn.paramTypes) {
+    if (type == "int" || type == "bool") {
+      params.push_back(kI32);
+    } else if (type == "double") {
+      params.push_back(kF64);
+    } else {
+      throw LoweringError("wasm: export fn '" + fn.name + "': parameter type '" + type +
+                          "' cannot cross the WebAssembly boundary");
+    }
+  }
+  std::vector<std::uint8_t> results;
+  if (fn.returnType != "void" && !fn.returnType.empty()) {
+    if (fn.returnType == "int" || fn.returnType == "bool") {
+      results.push_back(kI32);
+    } else if (fn.returnType == "double") {
+      results.push_back(kF64);
+    } else {
+      throw LoweringError("wasm: export fn '" + fn.name + "': return type '" + fn.returnType +
+                          "' cannot cross the WebAssembly boundary");
+    }
+  }
+
+  const std::uint32_t index = m.reserveFunction(m.typeFor(params, results));
+  Func f(m, index, params);
+  const std::uint32_t window = f.addLocal(kI32);
+  if (fn.paramTypes.empty()) {
+    f.i32c(0);
+  } else {
+    f.i32c(static_cast<std::int32_t>(16 * fn.paramTypes.size()));
+    f.call(rt.alloc);
+  }
+  f.lset(window);
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    f.lget(window);
+    f.i32c(static_cast<std::int32_t>(16 * i));
+    f.i32Add();
+    std::uint64_t tag = kInt;
+    if (fn.paramTypes[i] == "double") {
+      tag = kDouble;
+    } else if (fn.paramTypes[i] == "bool") {
+      tag = kBool;
+    }
+    f.i64c(static_cast<std::int64_t>(tag));
+    f.i64Store(0);
+    f.lget(window);
+    f.i32c(static_cast<std::int32_t>(16 * i));
+    f.i32Add();
+    f.lget(static_cast<std::uint32_t>(i));
+    if (fn.paramTypes[i] == "double") {
+      f.i64ReinterpretF64();
+    } else if (fn.paramTypes[i] == "bool") {
+      f.i64ExtendI32U();
+    } else {
+      f.i64ExtendI32S();
+    }
+    f.i64Store(8);
+  }
+  f.lget(window);
+  f.i32c(static_cast<std::int32_t>(fn.paramTypes.size()));
+  f.i32c(0);
+  f.call(protoFunc.at(body));
+
+  if (fn.returnType == "void" || fn.returnType.empty()) {
+    f.drop();
+    f.drop();
+  } else {
+    const std::uint32_t resultTag = f.addLocal(kI64);
+    const std::uint32_t resultPayload = f.addLocal(kI64);
+    f.lset(resultPayload);
+    f.lset(resultTag);
+    f.lget(resultPayload);
+    if (fn.returnType == "double") {
+      f.f64ReinterpretI64();
+    } else {
+      f.i32WrapI64();
+    }
+  }
+  m.exports.emplace_back(fn.name, index);
+}
+
 void Lowering::emitProto(const Bytecode& proto, std::size_t protoIndex) {
   const std::uint32_t functionIndex = protoFunc[&proto];
   const int fileRegs = std::max(1, proto.numRegisters);
@@ -16665,6 +16769,8 @@ std::vector<std::uint8_t> Lowering::run() {
   }
 
   for (std::size_t i = 0; i < protos.size(); ++i) emitProto(*protos[i], i);
+
+  for (const ExportedFunction& fn : root.exportedFns) emitExport(fn);
 
   // Static closure per seeded builtin, plus a data segment that puts the
   // `Func` value in its global slot.

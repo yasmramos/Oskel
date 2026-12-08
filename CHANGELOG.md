@@ -29,6 +29,18 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_sql` and
   `oskel.build_wasm_sql` pin it.
 
+- **`std.ui` runs in the browser.** A `std.ui` program now builds for
+  `wasm32-freestanding-wasm` and renders in a Canvas 2D page with no SDL3 or
+  Skia. `export fn` emits scalar WASM exports (`int`/`bool` as `i32`, `double`
+  as `f64`, `void` as no result), `std.ui.browser` maps stable integer event
+  codes to the same pointer, wheel, focus, text-editing and keyboard calls the
+  native window loop uses, and `hosts/wasm/oskel_ui.mjs` draws the
+  `ui.commands` display list and forwards DOM events. `browser_ui.html` and
+  `examples/ui/browser/main.oskl` are the runnable demo. The browser bridge and
+  the export wrappers are pinned on the VM, `oskel build` and WebAssembly by
+  `tests/native_build_ui_browser.oskl`, `tests/native_build_wasm_exports.oskl`
+  and their CTest entries.
+
 - **Application widgets and an overlay container.** `std.ui` gains `Select`,
   `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
   `Overlay` container. `Select` expands its option list in place and supports

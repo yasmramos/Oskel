@@ -1,0 +1,6 @@
+// A WebAssembly export takes scalar numbers only: a `cstring` parameter has no
+// JavaScript representation in this ABI, so `oskel build` reports it and exits
+// 65 instead of exporting a wrapper that reads the wrong argument.
+export fn nameLength(text: cstring): int {
+  return 0;
+}

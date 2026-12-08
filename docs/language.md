@@ -6416,6 +6416,14 @@ has nowhere to put a C caller, and exporting the internal calling convention
 would produce a symbol a C compiler calls wrongly. `docs/library.md` has the
 layout, the state block and a complete caller.
 
+A **WebAssembly** build exports each `export fn` under its own name with a
+scalar wrapper: `int` and `bool` cross as `i32`, `double` as `f64`, and a
+`void` return is no result. `cstring` and `ptr` are rejected there because a
+JavaScript caller has no Oskel handle to receive; use a scalar code or a
+string-building entry point instead. `_start` still runs the module body, so a
+browser host calls the exports after it returns. `hosts/wasm/oskel_ui.mjs`
+uses this for `oskelFrame`/`oskelEvent` in the browser UI path.
+
 ---
 
 ## 19. File extensions

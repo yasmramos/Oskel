@@ -47,7 +47,8 @@ own class module under `std/ui/widgets/`, the two contracts live in
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
 `std/ui/layout.oskl`; `FlexLayout`, `GridLayout`, `StackLayout`, `Overlay`,
 `CenterLayout` and `SplitLayout` are the current ones, over a shared `Layout`
-base. The design tokens live in `std/ui/theme.oskl`. `import std.ui as ui;` and
+base. The design tokens live in `std/ui/theme.oskl`, and the browser event
+bridge lives in `std/ui/browser.oskl`. `import std.ui as ui;` and
 `import std.ui.*;` keep working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
@@ -227,6 +228,70 @@ a headless test can drive the same state:
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
 | `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
+
+## Browser (WebAssembly)
+
+`std.ui` is also the UI layer for a WebAssembly build. The widget tree, layout,
+display list, hit testing and event dispatch are pure Oskel, so a program that
+imports `std.ui` (and `std.ui.browser`) builds with
+`--target wasm32-freestanding-wasm` and needs no SDL3 or Skia. `std.ui.window`
+is the native presentation layer and stays hosted-only; the browser host owns
+its own canvas.
+
+The module exports two scalar entry points, which `oskel build` emits as WASM
+functions because they are `export fn` declarations:
+
+```oskel
+import std.ui as ui;
+import std.ui.browser as browser;
+import std.json;
+
+var root = ui.Window("Demo", 640, 480,
+  ui.Column(8, [ui.Text("Hello", 24),
+                ui.Button("OK", () => print("clicked"))]));
+
+export fn oskelFrame(width: int, height: int): int {
+  ui.layout(root, width, height);
+  print("@@frame " + std.json.stringify(ui.commands(root)));
+  return 0;
+}
+
+export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
+  _ = browser.dispatch(root, kind, a, b, c);
+  return 0;
+}
+```
+
+`oskelFrame` prints one `@@frame <json>` line; `oskelEvent` receives one
+integer event from the host. `std.ui.browser` defines the stable event codes
+(`EVENT_POINTER_MOVE`, `EVENT_POINTER_DOWN`, `EVENT_POINTER_UP`,
+`EVENT_POINTER_LEAVE`, `EVENT_WHEEL`, `EVENT_KEY_DOWN`, `EVENT_TEXT`,
+`EVENT_RESIZE`, `EVENT_CLOSE`) and the modifier bits (`MOD_CTRL`, `MOD_SHIFT`,
+`MOD_ALT`, `MOD_META`), and maps them to the same pointer, wheel, focus, text
+editing and keyboard calls the native window loop makes. `EVENT_TEXT` carries a
+Unicode code point in `a`, so a browser host does not have to construct an
+Oskel string.
+
+`hosts/wasm/oskel_ui.mjs` is the Canvas 2D host: it draws `rect`, `text`,
+`focus`, `clip`/`clipEnd` and `image` commands, maps pointer, wheel and keyboard
+DOM events to the codes above, follows `ResizeObserver`, and renders on demand,
+coalescing a burst of events into one animation frame. Pass a positive `fps`
+to `startOskelUi` only when a `Spinner` or a timed `Toast` must animate; every
+frame allocates in the module's bump arena, so an idle loop would grow memory.
+`hosts/wasm/browser_ui.html` is a small demo page:
+
+```sh
+oskel build --target wasm32-freestanding-wasm \
+  examples/ui/browser/main.oskl -o examples/ui/browser/browser.wasm
+python3 -m http.server 8765
+# open http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm
+```
+
+The browser path has no SDL3 or Skia dependency and no native event loop. It
+does not implement IME composition, clipboard shortcuts beyond Ctrl+A, or the
+native damage-rectangle optimisation; the host redraws the display list on the
+animation frame. Image sources are resolved by the page, so a relative path is
+relative to `browser_ui.html`.
 
 `std.internal.sdl`, `std.internal.skia`, `std.internal.skia_ui` and
 `std.internal.skia_window` are implementation details. They are importable, but
@@ -831,6 +896,7 @@ build.
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

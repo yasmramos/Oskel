@@ -1,0 +1,171 @@
+// Browser event bridge for a `std.ui` tree.
+//
+// The module is pure Oskel: it turns the integer event codes a browser host
+// sends into the same `ui.pointer*`, `ui.wheel` and keyboard calls the native
+// window loop uses. An application exports a frame and an event function:
+//
+//   import std.ui as ui;
+//   import std.ui.browser as browser;
+//   import std.json;
+//
+//   var root = ui.Window(...);
+//
+//   export fn oskelFrame(width: int, height: int): int {
+//     ui.layout(root, width, height);
+//     print("@@frame " + std.json.stringify(ui.commands(root)));
+//     return 0;
+//   }
+//
+//   export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
+//     _ = browser.dispatch(root, kind, a, b, c);
+//     return 0;
+//   }
+//
+// `hosts/wasm/oskel_ui.mjs` calls those two exports. The event codes and
+// modifier bits are stable because both sides ship together.
+
+import std.ui as ui;
+
+const EVENT_POINTER_MOVE = 1;
+const EVENT_POINTER_DOWN = 2;
+const EVENT_POINTER_UP = 3;
+const EVENT_POINTER_LEAVE = 4;
+const EVENT_WHEEL = 5;
+const EVENT_KEY_DOWN = 6;
+const EVENT_TEXT = 7;
+const EVENT_RESIZE = 8;
+const EVENT_CLOSE = 9;
+
+const MOD_CTRL = 1;
+const MOD_SHIFT = 2;
+const MOD_ALT = 4;
+const MOD_META = 8;
+
+const KEY_BACKSPACE = 8;
+const KEY_TAB = 9;
+const KEY_ENTER = 13;
+const KEY_ESCAPE = 27;
+const KEY_SPACE = 32;
+const KEY_PAGE_UP = 33;
+const KEY_PAGE_DOWN = 34;
+const KEY_END = 35;
+const KEY_HOME = 36;
+const KEY_LEFT = 37;
+const KEY_UP = 38;
+const KEY_RIGHT = 39;
+const KEY_DOWN = 40;
+const KEY_DELETE = 46;
+const KEY_A = 65;
+
+// Dispatch one host event. Returns whether the tree changed, so a host can
+// repaint immediately; the frame callback lays the tree out again either way.
+@MustUse
+fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
+  if (kind == EVENT_POINTER_MOVE) {
+    let moved = ui.pointerMove(root, a, b);
+    let dragged = ui.pointerDrag(root, a, b);
+    return moved || dragged;
+  }
+  if (kind == EVENT_POINTER_DOWN) {
+    return ui.pointerDown(root, a, b);
+  }
+  if (kind == EVENT_POINTER_UP) {
+    return ui.pointerUp(root, a, b);
+  }
+  if (kind == EVENT_POINTER_LEAVE) {
+    return ui.pointerCancel(root);
+  }
+  if (kind == EVENT_WHEEL) {
+    let scroll = ui.scrollAt(root, a, b);
+    if (scroll == nil) {
+      return false;
+    }
+    return scroll.scrollBy(c);
+  }
+  if (kind == EVENT_TEXT) {
+    if (a <= 0) {
+      return false;
+    }
+    return ui.insertText(root, chr(a));
+  }
+  if (kind == EVENT_RESIZE) {
+    return a > 0 && b > 0;
+  }
+  if (kind == EVENT_CLOSE) {
+    return false;
+  }
+  if (kind != EVENT_KEY_DOWN) {
+    return false;
+  }
+
+  let key = a;
+  let mods = b;
+  if ((mods & MOD_CTRL) != 0) {
+    if (key == KEY_A) {
+      return ui.selectAllFocused(root);
+    }
+  }
+  if (key == KEY_TAB) {
+    if ((mods & MOD_SHIFT) != 0) {
+      return ui.focusPrevious(root) != nil;
+    }
+    return ui.focusNext(root) != nil;
+  }
+  if (key == KEY_ENTER) {
+    return ui.submitFocused(root);
+  }
+  if (key == KEY_SPACE) {
+    if (ui.insertText(root, " ")) {
+      return true;
+    }
+    return ui.activateFocused(root);
+  }
+  if (key == KEY_ESCAPE) {
+    return ui.dismissPopups(root);
+  }
+  if (key == KEY_BACKSPACE) {
+    return ui.backspaceFocused(root);
+  }
+  if (key == KEY_DELETE) {
+    return ui.deleteFocused(root);
+  }
+  if (key == KEY_HOME) {
+    if ((mods & MOD_SHIFT) != 0) {
+      return ui.selectHomeFocused(root);
+    }
+    return ui.homeFocused(root);
+  }
+  if (key == KEY_END) {
+    if ((mods & MOD_SHIFT) != 0) {
+      return ui.selectEndFocused(root);
+    }
+    return ui.endFocused(root);
+  }
+  if (key == KEY_PAGE_UP) {
+    return ui.pageFocused(root, -1);
+  }
+  if (key == KEY_PAGE_DOWN) {
+    return ui.pageFocused(root, 1);
+  }
+  if (key == KEY_LEFT) {
+    if ((mods & MOD_SHIFT) != 0) {
+      return ui.extendCaretFocused(root, -1);
+    }
+    return ui.moveCaretFocused(root, -1) || ui.collapseFocused(root) ||
+           ui.adjustFocused(root, -1);
+  }
+  if (key == KEY_RIGHT) {
+    if ((mods & MOD_SHIFT) != 0) {
+      return ui.extendCaretFocused(root, 1);
+    }
+    return ui.moveCaretFocused(root, 1) || ui.expandFocused(root) ||
+           ui.adjustFocused(root, 1);
+  }
+  if (key == KEY_UP) {
+    return ui.adjustFocused(root, -1);
+  }
+  if (key == KEY_DOWN) {
+    return ui.adjustFocused(root, 1);
+  }
+  return false;
+}
