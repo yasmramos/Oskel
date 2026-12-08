@@ -4650,6 +4650,18 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_ui_host.cmake")
 
+    # The browser gallery mirrors the native application-widget demo; this
+    # checks its display list and the button that opens the modal.
+    add_test(NAME oskel.build_wasm_ui_gallery_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_gallery_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/ui/browser/gallery.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_ui_gallery.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_ui_host.cmake")
+
     # The application widgets must also match the VM on the module.
     add_test(NAME oskel.build_wasm_ui_application
       COMMAND ${CMAKE_COMMAND}
