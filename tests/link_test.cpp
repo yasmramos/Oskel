@@ -66,7 +66,8 @@ struct SectionView {
   std::uint64_t entsize = 0;
 };
 
-[[maybe_unused]] static std::vector<SectionView> readSections(const std::vector<std::uint8_t>& image) {
+[[maybe_unused]] static std::vector<SectionView> readSections(
+    const std::vector<std::uint8_t>& image) {
   std::vector<SectionView> sections;
   const std::uint64_t shoff = read64(image, 40);
   const std::uint16_t shnum = read16(image, 60);
@@ -140,8 +141,7 @@ struct PhdrView {
 
 // Dynamic symbol names, excluding the null entry.
 [[maybe_unused]] static std::vector<std::string> readDynSymbols(
-    const std::vector<std::uint8_t>& image,
-    const std::vector<SectionView>& sections) {
+    const std::vector<std::uint8_t>& image, const std::vector<SectionView>& sections) {
   std::vector<std::string> names;
   const SectionView* dynsym = findSection(sections, ".dynsym");
   const SectionView* dynstr = findSection(sections, ".dynstr");
@@ -155,8 +155,7 @@ struct PhdrView {
 }
 
 [[maybe_unused]] static std::vector<std::uint8_t> makeObject(
-    const std::vector<std::uint8_t>& text,
-    const std::vector<ExternalRef>& externals,
+    const std::vector<std::uint8_t>& text, const std::vector<ExternalRef>& externals,
     const std::vector<ExportedSymbol>& exports) {
   return buildRelocatableObject(Target::linuxX64(), text, {}, externals, exports);
 }
