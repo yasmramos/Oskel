@@ -53,7 +53,8 @@
     <code>browser_ui.html?module=../../examples/ui/browser/gallery.wasm</code>
     for the gallery. The widget tree and layout are Oskel; this page only draws
     the display list on a canvas and forwards DOM events. Add
-    <code>&amp;embed=1</code> to hide the page chrome and fill the viewport.
+    <code>&amp;embed=1</code> to hide the page chrome and fill the viewport,
+    and <code>&amp;fps=30</code> to animate the spinner.
   </p>
   <canvas id="frame" tabindex="0" aria-label="Oskel user interface"></canvas>
   <div id="status">Loading…</div>
@@ -73,6 +74,7 @@
   }
   const moduleUrl = params.get('module') ??
     '../../examples/ui/browser/browser.wasm';
+  const fps = Math.max(0, Number(params.get('fps') ?? 0) || 0);
   const fail = (message) => {
     status.className = 'error';
     status.textContent = String(message);
@@ -83,6 +85,7 @@
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     const ui = await startOskelUi(await response.arrayBuffer(), {
       canvas,
+      fps,
       onError: (message) => fail(message),
     });
     status.textContent = 'Ready. Click the canvas, then use the controls.';

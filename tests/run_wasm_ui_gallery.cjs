@@ -1,6 +1,7 @@
 // Drives the browser gallery through `hosts/wasm/oskel_ui.mjs` with a fake
 // Canvas 2D context. The gallery mirrors the native application-widget demo;
-// this check covers its display list and the button that opens the modal.
+// this check covers its display list, the button that opens the modal and the
+// `fps` option that starts the animation loop.
 'use strict';
 
 const fs = require('fs');
@@ -56,8 +57,9 @@ async function main() {
   global.window = { devicePixelRatio: 1 };
   global.requestAnimationFrame = () => 1;
   global.cancelAnimationFrame = () => {};
+  const bytes = fs.readFileSync(file);
   const { startOskelUi } = await import('../hosts/wasm/oskel_ui.mjs');
-  const ui = await startOskelUi(fs.readFileSync(file), {
+  const ui = await startOskelUi(bytes, {
     canvas,
     observe: false,
     onError: (message) => fail(message),
@@ -90,6 +92,38 @@ async function main() {
     return;
   }
   ui.stop();
+
+  const animatedCanvas = fakeCanvas();
+  let raf = null;
+  global.requestAnimationFrame = (callback) => {
+    raf = callback;
+    return 1;
+  };
+  const animated = await startOskelUi(bytes, {
+    canvas: animatedCanvas.canvas,
+    observe: false,
+    fps: 30,
+    onError: (message) => fail(message),
+  });
+  if (animated.fps !== 30 || !animated.running) {
+    fail('fps: 30 did not start the animation loop');
+    animated.stop();
+    return;
+  }
+  if (typeof raf !== 'function') {
+    fail('the animation loop did not request a frame');
+    animated.stop();
+    return;
+  }
+  const titles = () => animatedCanvas.calls.filter((args) => args[0] === 'Application widgets').length;
+  const before = titles();
+  raf(1000);
+  if (titles() !== before + 1) {
+    fail('the animation loop did not render a frame');
+    animated.stop();
+    return;
+  }
+  animated.stop();
   if (!process.exitCode) process.stdout.write('ui host ok\n');
 }
 
