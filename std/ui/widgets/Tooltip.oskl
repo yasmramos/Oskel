@@ -3,13 +3,15 @@
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A small floating label. It is a primitive, not an automatic hover timer:
-// build it, place it through `Window.withOverlay(tooltip, x, y)` and toggle
-// `show()`/`hide()` from the owner's hover state. It never takes focus or
-// pointer events.
+// A small floating label. Build it, place it through
+// `Window.withOverlay(tooltip, x, y)` and toggle `show()`/`hide()` from the
+// owner's hover state. `withTimeout(ms)` makes `show()` expire automatically
+// through `ui.tickAnimations(root)`. It never takes focus or pointer events.
 class Tooltip extends Component {
   message: string;
   visible: bool = false;
+  timeoutMs: int = 0;
+  shownAt: double = 0.0;
   size: int = 12;
   paddingX: int = 8;
   paddingY: int = 4;
@@ -19,6 +21,7 @@ class Tooltip extends Component {
 
   fn init(message: string) {
     self.message = message;
+    self.shownAt = clock();
   }
 
   fn withStyle(background: int, color: int, borderColor: int) {
@@ -36,18 +39,50 @@ class Tooltip extends Component {
   }
 
   fn withVisible(visible: bool) {
+    if (visible && !self.visible) {
+      self.shownAt = clock();
+    }
     self.visible = visible;
+    return self;
+  }
+
+  fn withTimeout(ms: int) {
+    self.timeoutMs = ms > 0 ? ms : 0;
+    if (self.visible) {
+      self.shownAt = clock();
+    }
     return self;
   }
 
   fn show() {
     self.visible = true;
+    self.shownAt = clock();
     return self;
+  }
+
+  fn showFor(ms: int) {
+    _ = self.withTimeout(ms);
+    return self.show();
   }
 
   fn hide() {
     self.visible = false;
     return self;
+  }
+
+  fn tickAt(now: double): bool {
+    if (!self.visible || self.timeoutMs <= 0) {
+      return false;
+    }
+    if (now - self.shownAt >= double(self.timeoutMs) / 1000.0) {
+      self.visible = false;
+      return true;
+    }
+    return false;
+  }
+
+  fn tick(): bool {
+    return self.tickAt(clock());
   }
 
   fn measure(maxWidth: int, measure: function): array {

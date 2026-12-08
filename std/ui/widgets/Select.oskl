@@ -4,20 +4,32 @@ import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A compact single-choice selector. The header shows the selected option and
-// a click, Space or Return opens the option list in place; a click on an
-// option selects it and closes the list. Left/Right (or Up/Down) move the
-// selection while collapsed; while expanded they move the highlighted option.
-// `onChange(index)` runs only when the selected option changes.
+// A compact selector. The header shows the selected option and a click, Space
+// or Return opens the option list in place; a click on an option selects it
+// and closes the list. Left/Right (or Up/Down) move the selection while
+// collapsed; while expanded they move the highlighted option.
+//
+// `withMultiple` turns it into a checkbox list: a row click toggles that row
+// and keeps the list open, and `onSelectionChange(indexes)` receives the
+// selected option indexes. `withSearchable` adds a filter row to the expanded
+// list; `insertText`/`search` feed it from the window loop, and Return selects
+// the highlighted match.
 class Select extends Component implements contracts.Interactive {
   options: array;
   selected: int;
   onChange: function;
+  multiple: bool = false;
+  selectedItems: array = [];
+  onSelectionChange: function = nil;
+  searchable: bool = false;
+  query: string = "";
+  filtered: array = [];
   expanded: bool = false;
   size: int = 14;
   paddingX: int = 12;
   paddingY: int = 8;
   rowHeight: int = 30;
+  searchHeight: int = 28;
   gap: int = 0;
   background: int = 0xFFFFFFFF;
   borderColor: int = 0xFFD1D5DB;
@@ -39,11 +51,50 @@ class Select extends Component implements contracts.Interactive {
     self.selected = selected;
     self.onChange = onChange;
     self._clamp();
+    self._filter();
+  }
+
+  fn _valid(index: int): bool {
+    return index >= 0 && index < len(self.options);
+  }
+
+  fn _hasSelected(index: int): bool {
+    for item in self.selectedItems {
+      if (item == index) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  fn _hasIn(values: array, index: int): bool {
+    for value in values {
+      if (value == index) {
+        return true;
+      }
+    }
+    return false;
   }
 
   fn _clamp() {
     if (len(self.options) == 0) {
       self.selected = -1;
+      self.selectedItems = [];
+      return;
+    }
+    if (self.multiple) {
+      let valid = [];
+      for item in self.selectedItems {
+        if (self._valid(item) && !self._hasIn(valid, item)) {
+          valid[len(valid)] = item;
+        }
+      }
+      self.selectedItems = valid;
+      if (len(valid) > 0) {
+        self.selected = valid[0];
+      } else {
+        self.selected = -1;
+      }
       return;
     }
     if (self.selected < 0) {
@@ -54,16 +105,101 @@ class Select extends Component implements contracts.Interactive {
     }
   }
 
+  fn _filter() {
+    self.filtered = [];
+    if (!self.searchable) {
+      return;
+    }
+    let needle = self.query.lower();
+    var i = 0;
+    while (i < len(self.options)) {
+      if (needle == "" || self.options[i].lower().contains(needle)) {
+        self.filtered[len(self.filtered)] = i;
+      }
+      i = i + 1;
+    }
+  }
+
+  fn _rowCount(): int {
+    if (self.searchable) {
+      return len(self.filtered);
+    }
+    return len(self.options);
+  }
+
+  fn _optionAt(row: int): int {
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    if (self.searchable) {
+      return self.filtered[row];
+    }
+    return row;
+  }
+
   fn label(): string {
+    if (self.multiple) {
+      if (len(self.selectedItems) == 0) {
+        return "";
+      }
+      if (len(self.selectedItems) == 1) {
+        return self.options[self.selectedItems[0]];
+      }
+      return str(len(self.selectedItems)) + " selected";
+    }
     if (self.selected < 0 || self.selected >= len(self.options)) {
       return "";
     }
     return self.options[self.selected];
   }
 
+  fn selectedCount(): int {
+    return len(self.selectedItems);
+  }
+
+  fn selectedLabels(): string {
+    var text = "";
+    for index in self.selectedItems {
+      if (self._valid(index)) {
+        if (text != "") {
+          text = text + ", ";
+        }
+        text = text + self.options[index];
+      }
+    }
+    return text;
+  }
+
+  fn isSelected(index: int): bool {
+    if (self.multiple) {
+      return self._hasSelected(index);
+    }
+    return index == self.selected;
+  }
+
   fn withOptions(options: array) {
     self.options = options;
     self._clamp();
+    self._filter();
+    return self;
+  }
+
+  fn withMultiple(onSelectionChange: function) {
+    self.multiple = true;
+    self.onSelectionChange = onSelectionChange;
+    if (len(self.selectedItems) == 0 && self._valid(self.selected)) {
+      self.selectedItems = [self.selected];
+    }
+    self._clamp();
+    return self;
+  }
+
+  fn withSearchable(enabled: bool) {
+    self.searchable = enabled;
+    if (!enabled) {
+      self.query = "";
+    }
+    self._filter();
     return self;
   }
 
@@ -94,6 +230,47 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  fn search(text: string): bool {
+    if (!self.searchable || self.disabled) {
+      return false;
+    }
+    self.query = self.query + text;
+    self._filter();
+    self.expanded = true;
+    self.hoverIndex = self._rowCount() > 0 ? 0 : -1;
+    return true;
+  }
+
+  fn searchBackspace(): bool {
+    if (!self.searchable || self.disabled || self.query == "") {
+      return false;
+    }
+    self.query = self.query[0:len(self.query) - 1];
+    self._filter();
+    self.hoverIndex = self._rowCount() > 0 ? 0 : -1;
+    return true;
+  }
+
+  fn clearSearch(): bool {
+    if (self.query == "") {
+      return false;
+    }
+    self.query = "";
+    self._filter();
+    self.hoverIndex = self._rowCount() > 0 ? 0 : -1;
+    return true;
+  }
+
+  fn collapse(): bool {
+    if (!self.expanded) {
+      return false;
+    }
+    self.expanded = false;
+    self.hoverIndex = -1;
+    self.pressedIndex = -1;
+    return true;
+  }
+
   fn headerHeight(): int {
     return int(float(self.size) * 1.4) + self.paddingY * 2;
   }
@@ -109,6 +286,10 @@ class Select extends Component implements contracts.Interactive {
     return widths;
   }
 
+  fn _searchSpace(): int {
+    return self.searchable ? self.searchHeight : 0;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     let widths = self._measureOptions(measure);
     var width = measure(self.label(), self.size) + self.paddingX * 2 + 20;
@@ -122,7 +303,8 @@ class Select extends Component implements contracts.Interactive {
     }
     var height = self.headerHeight();
     if (self.expanded) {
-      height = height + len(self.options) * self.rowHeight + self.gap;
+      height = height + self._searchSpace() +
+            self._rowCount() * self.rowHeight + self.gap;
     }
     return [width, height];
   }
@@ -133,7 +315,12 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
-  // -1 is the header; 0..n-1 is an option row.
+  fn _listTop(): int {
+    return self.y + self.headerHeight() + self._searchSpace() + self.gap;
+  }
+
+  // -1 is the header, -2 is outside, -3 is the search row and 0..n-1 is an
+  // option row.
   fn _rowAt(y: int): int {
     if (y < self.y || y >= self.y + self.h) {
       return -2;
@@ -141,15 +328,26 @@ class Select extends Component implements contracts.Interactive {
     if (y < self.y + self.headerHeight()) {
       return -1;
     }
-    let row = (y - self.y - self.headerHeight() - self.gap) / self.rowHeight;
-    if (row < 0 || row >= len(self.options)) {
+    if (self.searchable &&
+        y < self.y + self.headerHeight() + self.searchHeight) {
+      return -3;
+    }
+    let row = (y - self._listTop()) / self.rowHeight;
+    if (row < 0 || row >= self._rowCount()) {
       return -2;
     }
     return row;
   }
 
-  fn _optionY(index: int): int {
-    return self.y + self.headerHeight() + self.gap + index * self.rowHeight;
+  fn _optionY(row: int): int {
+    return self._listTop() + row * self.rowHeight;
+  }
+
+  fn _marker(index: int): string {
+    if (!self.multiple) {
+      return "";
+    }
+    return self.isSelected(index) ? "[x] " : "[ ] ";
   }
 
   fn collect(out: array) {
@@ -176,26 +374,41 @@ class Select extends Component implements contracts.Interactive {
           self.disabled ? self.disabledColor : self.arrowColor,
           self.expanded ? "^" : "v", self.size);
     if (self.expanded) {
-      internal.push(out, "rect", self.x, self.y + headerH, self.w, 1,
+      var listY = self.y + headerH;
+      if (self.searchable) {
+        internal.push(out, "rect", self.x, listY, self.w, self.searchHeight,
+              self.background, "", 0);
+        internal.push(out, "rect", self.x, listY, self.w, 1,
+              self.borderColor, "", 0);
+        let query = self.query == "" ? "Search..." : self.query;
+        let queryColor = self.query == "" ? self.disabledColor : self.color;
+        internal.push(out, "text", self.x + self.paddingX,
+              listY + int((self.searchHeight + self.size) / 2),
+              self.w - self.paddingX * 2, self.size, queryColor, query,
+              self.size);
+        listY = listY + self.searchHeight;
+      }
+      internal.push(out, "rect", self.x, listY, self.w, 1,
             self.borderColor, "", 0);
-      var i = 0;
-      while (i < len(self.options)) {
-        let rowY = self._optionY(i);
+      var row = 0;
+      while (row < self._rowCount()) {
+        let index = self._optionAt(row);
+        let rowY = self._optionY(row);
         var rowFill = self.background;
-        if (i == self.selected) {
+        if (self.isSelected(index)) {
           rowFill = self.activeBackground;
-        } else if (i == self.hoverIndex) {
+        } else if (row == self.hoverIndex) {
           rowFill = self.hoverBackground;
         }
         internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
               rowFill, "", 0);
-        let rowColor = i == self.selected ? self.activeColor : self.color;
+        let rowColor = self.isSelected(index) ? self.activeColor : self.color;
         internal.push(out, "text", self.x + self.paddingX,
               rowY + int((self.rowHeight + self.size) / 2),
               self.w - self.paddingX * 2, self.size,
               self.disabled ? self.disabledColor : rowColor,
-              self.options[i], self.size);
-        i = i + 1;
+              self._marker(index) + self.options[index], self.size);
+        row = row + 1;
       }
     }
     if (self.focus && !self.disabled) {
@@ -232,20 +445,29 @@ class Select extends Component implements contracts.Interactive {
   }
 
   fn activate(): bool {
-    let index = self.pressedIndex;
+    let row = self.pressedIndex;
     self.pressedIndex = -1;
-    if (self.disabled) {
+    if (self.disabled || row == -2) {
       return false;
     }
-    if (index == -2) {
-      return false;
-    }
-    if (index == -1) {
+    if (row == -1) {
       self.expanded = !self.expanded;
+      if (self.expanded && self.searchable) {
+        self.query = "";
+      }
+      self._filter();
+      self.hoverIndex = -1;
       return true;
     }
-    if (index >= len(self.options)) {
+    if (row == -3) {
       return false;
+    }
+    let index = self._optionAt(row);
+    if (index < 0) {
+      return false;
+    }
+    if (self.multiple) {
+      return self.toggle(index);
     }
     self.expanded = false;
     if (index == self.selected) {
@@ -254,9 +476,25 @@ class Select extends Component implements contracts.Interactive {
     return self.select(index);
   }
 
+  fn submit(): bool {
+    if (self.expanded && self.searchable) {
+      if (self.hoverIndex < 0 && self._rowCount() > 0) {
+        self.hoverIndex = 0;
+      }
+      if (self.hoverIndex >= 0) {
+        self.pressedIndex = self.hoverIndex;
+        return self.activate();
+      }
+    }
+    return self.activate();
+  }
+
   fn select(index: int): bool {
-    if (self.disabled || index < 0 || index >= len(self.options)) {
+    if (self.disabled || !self._valid(index)) {
       return false;
+    }
+    if (self.multiple) {
+      return self.setSelection([index]);
     }
     if (index == self.selected) {
       return false;
@@ -268,11 +506,83 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  fn toggle(index: int): bool {
+    if (self.disabled || !self._valid(index)) {
+      return false;
+    }
+    if (!self.multiple) {
+      return self.select(index);
+    }
+    let next = [];
+    var found = false;
+    for item in self.selectedItems {
+      if (item == index) {
+        found = true;
+      } else {
+        next[len(next)] = item;
+      }
+    }
+    if (!found) {
+      next[len(next)] = index;
+    }
+    return self.setSelection(next);
+  }
+
+  fn setSelection(indexes: array): bool {
+    if (self.disabled || !self.multiple) {
+      return false;
+    }
+    let next = [];
+    for index in indexes {
+      if (self._valid(index) && !self._hasIn(next, index)) {
+        next[len(next)] = index;
+      }
+    }
+    var same = len(next) == len(self.selectedItems);
+    if (same) {
+      var i = 0;
+      while (i < len(next)) {
+        if (next[i] != self.selectedItems[i]) {
+          same = false;
+          i = len(next);
+        } else {
+          i = i + 1;
+        }
+      }
+    }
+    if (same) {
+      return false;
+    }
+    self.selectedItems = next;
+    self.selected = len(next) > 0 ? next[0] : -1;
+    if (self.onSelectionChange != nil) {
+      let snapshot = [];
+      for item in self.selectedItems {
+        snapshot[len(snapshot)] = item;
+      }
+      self.onSelectionChange(snapshot);
+    } else if (self.onChange != nil) {
+      self.onChange(self.selected);
+    }
+    return true;
+  }
+
+  fn clearSelection(): bool {
+    if (!self.multiple) {
+      return false;
+    }
+    return self.setSelection([]);
+  }
+
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0 || len(self.options) == 0) {
       return false;
     }
     if (self.expanded) {
+      let count = self._rowCount();
+      if (count == 0) {
+        return false;
+      }
       var next = self.hoverIndex;
       if (next < 0) {
         next = 0;
@@ -282,8 +592,8 @@ class Select extends Component implements contracts.Interactive {
       if (next < 0) {
         next = 0;
       }
-      if (next >= len(self.options)) {
-        next = len(self.options) - 1;
+      if (next >= count) {
+        next = count - 1;
       }
       if (next == self.hoverIndex) {
         return false;

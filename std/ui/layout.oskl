@@ -808,8 +808,30 @@ class StackLayout extends Layout {
 // tooltip) must share the one overlay slot; unlike `StackLayout` it fills the
 // viewport instead of shrink-wrapping its children.
 class Overlay extends Layout {
+  positions: array = [];
+
   fn init(children: array) {
     super(children);
+    var i = 0;
+    while (i < len(children)) {
+      self.positions[len(self.positions)] = nil;
+      i = i + 1;
+    }
+  }
+
+  // Place a child at a fixed offset inside the overlay instead of filling the
+  // viewport. The offset is relative to the overlay's padding box.
+  fn add(child, x: int, y: int) {
+    self.children[len(self.children)] = child;
+    self.positions[len(self.positions)] = [x, y];
+    return self;
+  }
+
+  fn _position(index: int): any {
+    if (index < len(self.positions)) {
+      return self.positions[index];
+    }
+    return nil;
   }
 
   fn measure(maxWidth: int, measure: function): array {
@@ -847,10 +869,19 @@ class Overlay extends Layout {
     if (innerH < 0) {
       innerH = 0;
     }
-    for child in self.children {
+    var i = 0;
+    while (i < len(self.children)) {
+      let child = self.children[i];
       _ = child.withViewport(innerX, innerY, innerW, innerH);
-      _ = child.measure(innerW, measure);
-      child.place(innerX, innerY, innerW, innerH, measure);
+      let size = child.measure(innerW, measure);
+      let position = self._position(i);
+      if (position == nil) {
+        child.place(innerX, innerY, innerW, innerH, measure);
+      } else {
+        child.place(innerX + position[0], innerY + position[1],
+                    size[0], size[1], measure);
+      }
+      i = i + 1;
     }
     return self;
   }

@@ -219,6 +219,177 @@ fn testModalStack(): void {
   assertEq(modalClosed, 5);
 }
 
+var searchCalls: int = 0;
+var searchValue: int = -1;
+
+fn onSearch(index: int): void {
+  searchCalls = searchCalls + 1;
+  searchValue = index;
+}
+
+fn testSelectSearch(): void {
+  let select = ui.Select(["Apple", "Banana", "Cherry", "Orange"], 0,
+                         onSearch).withSearchable(true);
+  let root = ui.Window("Search", 280, 300, ui.Column(8, [select]));
+  ui.layout(root, 280, 300);
+  _ = ui.focusNext(root);
+  assert(select.focus);
+  assertEq(ui.activateFocused(root), true);
+  assert(select.expanded);
+  assertEq(ui.insertText(root, "an"), true);
+  assertEq(select.query, "an");
+  assertEq(len(select.filtered), 2);
+  assertEq(select.filtered[0], 1);
+  assertEq(select.filtered[1], 3);
+  assertEq(ui.submitFocused(root), true);
+  assertEq(select.selected, 1);
+  assertEq(searchValue, 1);
+  assertEq(searchCalls, 1);
+  assert(!select.expanded);
+  assertEq(ui.activateFocused(root), true);
+  assert(select.expanded);
+  assertEq(ui.insertText(root, "a"), true);
+  assertEq(select.query, "a");
+  assertEq(len(select.filtered), 3);
+  assertEq(ui.backspaceFocused(root), true);
+  assertEq(select.query, "");
+  assertEq(len(select.filtered), 4);
+  assertEq(ui.dismissPopups(root), true);
+  assert(!select.expanded);
+  _ = select.withSearchable(false);
+  assertEq(select.query, "");
+  assertEq(ui.click(root, select.x + 5, select.y + 5), true);
+  assert(select.expanded);
+  assertEq(ui.dismissPopups(root), true);
+}
+
+var multiCalls: int = 0;
+var multiSnapshot: array = [];
+
+fn onMulti(indexes: array): void {
+  multiCalls = multiCalls + 1;
+  multiSnapshot = indexes;
+}
+
+fn testMultiSelect(): void {
+  let select = ui.Select(["A", "B", "C"], 0, nil).withMultiple(onMulti);
+  let root = ui.Window("Multi", 240, 260, ui.Column(8, [select]));
+  ui.layout(root, 240, 260);
+  assertEq(select.selectedCount(), 1);
+  assert(select.isSelected(0));
+  _ = ui.focusNext(root);
+  assertEq(ui.activateFocused(root), true);
+  assert(select.expanded);
+  ui.layout(root, 240, 260);
+  let rowOne = select.y + select.headerHeight() + select.gap +
+               select.rowHeight + 5;
+  assertEq(ui.click(root, select.x + 10, rowOne), true);
+  assertEq(select.selectedCount(), 2);
+  assert(select.isSelected(0));
+  assert(select.isSelected(1));
+  assertEq(len(multiSnapshot), 2);
+  assertEq(multiSnapshot[1], 1);
+  let rowZero = select.y + select.headerHeight() + select.gap + 5;
+  assertEq(ui.click(root, select.x + 10, rowZero), true);
+  assertEq(select.selectedCount(), 1);
+  assert(!select.isSelected(0));
+  assert(select.isSelected(1));
+  let rowTwo = select.y + select.headerHeight() + select.gap +
+               select.rowHeight * 2 + 5;
+  assertEq(ui.click(root, select.x + 10, rowTwo), true);
+  assertEq(select.selectedCount(), 2);
+  assertEq(select.label(), "2 selected");
+  assertEq(select.selectedLabels(), "B, C");
+  _ = select.toggle(1);
+  assertEq(select.selectedCount(), 1);
+  assert(select.isSelected(2));
+  assert(!select.isSelected(1));
+  _ = select.setSelection([2, 0]);
+  assertEq(select.selectedCount(), 2);
+  assertEq(select.selected, 2);
+  assertEq(len(multiSnapshot), 2);
+  _ = select.clearSelection();
+  assertEq(select.selectedCount(), 0);
+  assertEq(select.selected, -1);
+  assertEq(select.label(), "");
+  assertEq(ui.dismissPopups(root), true);
+  assert(!select.expanded);
+}
+
+var timedClosed: int = 0;
+
+fn onTimedClose(): void {
+  timedClosed = timedClosed + 1;
+}
+
+fn testTimers(): void {
+  let toast = ui.Toast("Auto", "info", onTimedClose).withTimeout(1000);
+  let tooltip = ui.Tooltip("Tip").withTimeout(1000);
+  let root = ui.Window("Timers", 300, 200, ui.Column(8, [ui.Text("Page", 14)]));
+  _ = root.withOverlays([toast, tooltip], 0, 0);
+  toast.hide();
+  tooltip.hide();
+  ui.layout(root, 300, 200);
+  _ = toast.show("Auto");
+  _ = tooltip.show();
+  toast.shownAt = toast.shownAt - 2.0;
+  tooltip.shownAt = tooltip.shownAt - 2.0;
+  assertEq(ui.tickAnimations(root), true);
+  assert(!toast.visible);
+  assert(!tooltip.visible);
+  assertEq(timedClosed, 1);
+  _ = toast.showFor("Again", 1000);
+  toast.shownAt = toast.shownAt - 0.5;
+  assertEq(ui.tickAnimations(root), false);
+  assert(toast.visible);
+  _ = toast.showFor("Again", 1000);
+  toast.shownAt = toast.shownAt - 2.0;
+  assertEq(ui.tickAnimations(root), true);
+  assert(!toast.visible);
+  assertEq(timedClosed, 2);
+  _ = tooltip.withTimeout(0).show();
+  tooltip.shownAt = tooltip.shownAt - 2.0;
+  assertEq(ui.tickAnimations(root), false);
+  assert(tooltip.visible);
+}
+
+fn testOverlayArray(): void {
+  let background = ui.Button("Background", onBackground);
+  let ok = ui.Button("OK", onModalClose);
+  let modal = ui.Modal("Array", ui.Column(8, [ui.Text("Body", 14), ok]),
+                       200, 120, onModalClose);
+  let toast = ui.Toast("Hidden", "info", nil);
+  toast.hide();
+  let root = ui.Window("Array", 360, 240, ui.Column(8, [background]));
+  _ = root.withOverlays([modal, toast], 0, 0);
+  ui.layout(root, 360, 240);
+  assertEq(type(root.overlay), "Overlay");
+  assertEq(modal.w, 360);
+  assertEq(modal.h, 240);
+  _ = ui.focusNext(root);
+  assert(ok.focus);
+  assert(!background.focus);
+  assertEq(ui.click(root, 5, 5), true);
+  assert(!modal.visible);
+}
+
+fn testOverlayPosition(): void {
+  let tip = ui.Tooltip("Tip");
+  _ = tip.show();
+  let modal = ui.Modal("Positioned", ui.Text("Body", 14), 200, 120, nil);
+  let overlay = ui.Overlay([modal]);
+  _ = overlay.add(tip, 20, 30);
+  let root = ui.Window("Positioned", 360, 240,
+                       ui.Column(8, [ui.Text("Page", 14)]));
+  _ = root.withOverlay(overlay, 0, 0);
+  ui.layout(root, 360, 240);
+  assertEq(tip.x, 20);
+  assertEq(tip.y, 30);
+  assert(tip.w > 0);
+  assert(tip.w < 360);
+  assertEq(modal.w, 360);
+}
+
 var toastClosed: int = 0;
 
 fn onToastClose(): void {
@@ -269,6 +440,11 @@ testTabView();
 testSpinner();
 testModal();
 testModalStack();
+testSelectSearch();
+testMultiSelect();
+testTimers();
+testOverlayArray();
+testOverlayPosition();
 testToast();
 testTooltip();
 print("ui application ok");
