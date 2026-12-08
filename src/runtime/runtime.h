@@ -51,6 +51,9 @@ class Runtime {
   // Engine-specific error reporting. Must throw and never return.
   virtual void raise(const std::string& message, int line, int col) const = 0;
 
+  // A member write can replace a method, which invalidates any bound-method
+  // cache an engine keeps (the VM caches one per receiver and name).
+  virtual void invalidateBoundMethods() {}
   virtual Value indexGet(const Value& object, const Value& index, int line, int col) = 0;
   virtual void indexSet(const Value& object, const Value& index, Value value, int line, int col) = 0;
   virtual Value memberGet(const Value& object, const std::string& name, int line, int col) = 0;

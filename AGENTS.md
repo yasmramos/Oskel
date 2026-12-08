@@ -1016,6 +1016,46 @@ what is not true rather than reporting it as a caveat:
   mutates `self`, parameters, a method calling a method, a nested closure
   capturing `self`, a `length` method, a reassignment and the non-shared path.
 
+## Classes in the VM (shared method tables)
+
+- The VM shares a class's method table too, and it shares **more** than the AOT:
+  the shape check is `analyzeMethodBuilder` (`include/native/method_table.h`,
+  implemented in `src/frontend/native/method_table.cpp`), which is the single
+  source both engines read, so a change to the desugaring must keep it green on
+  both. `VM::prepareSharedMethodTables` marks every matching proto at load
+  (`Bytecode::sharedMethodSlot`, `mutable` and never serialized, so a `.oskc`
+  image is analysed again when it is loaded), the builder's first call caches
+  its table in `sharedMethodTables_` from `leaveFrame`, and a later `CALL` to
+  that builder answers from the cache **without a frame**.
+- The stored bodies stay unbound: they read `self` from upvalue 0. `memberGet`
+  and the fused `boundMethodFor` bind the receiver with `ops::bindUserMethod`
+  (a `Function` with `hasSelf` and `selfReceiver`), and `pushFrameImpl`
+  substitutes a **fresh cell** holding the receiver for upvalue 0 in that
+  frame's copy of the window. Never write the receiver into the shared
+  closure's cell: the cell belongs to the class, a reentrant call on another
+  instance would clobber it, and the outer frame would read the wrong `self`
+  (`tests/102_shared_method_table.oskl`'s `cross` is the shape that catches it).
+- The VM shares under the **same** rules as the AOT, and both read them from
+  `memberNamesReadAsValue`/`isShareableTable`: a method name read as a value
+  anywhere in the chunk, or a `$`-prefixed entry (`$super$Parent`), keeps the
+  class on the per-instance table. A read has to answer a bound closure and a
+  shared table stores unbound bodies, so sharing it would change
+  `p.m == p.m` (the per-instance table answers the same closure twice, and
+  `tests/102_shared_method_table.oskl` pins that). A class whose methods never
+  mention `self` is not shared either, because `analyzeMethodBuilder` requires
+  the single `self` upvalue.
+- Reading a method twice from one instance answers the same value (the fused
+  bound-method cache holds it) and two instances answer different ones, which
+  is what the per-instance table gave for free. A reassignment
+  (`p.m = fn ...`) copies the table first (`memberSet`), so the class's other
+  instances keep the original method; that is the same copy-on-write the AOT
+  does.
+- The bound `Function`'s receiver is traced (`functionVisit`) and cleared
+  (`functionClear`); without the visit a bound method stored in a global would
+  let the collector free the instance it points at.
+- The WASM backend keeps the per-instance table: its `memberGet` is emitted once
+  for the whole program and has no per-proto flag to branch on yet.
+
 ## The type system: strong typing, `any` as the only dynamic type
 
 Oskel is dynamically typed today and is migrating to a **strongly typed** model

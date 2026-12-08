@@ -1,8 +1,9 @@
 // Fixture for `oskel build` (tests/build_binary.cmake): `class` under the AOT
 // backend (PHASE 6.8).
 //
-// A class is sugar the parser erases into plain Oskel (a map plus closures
-// capturing `self`), so the AOT backend lowers it with no backend work. This
+// A class is sugar the parser erases into plain Oskel (a map plus a method
+// table whose closures capture `self`), so the AOT backend lowers it with no
+// backend work. This
 // fixture proves the desugared program builds to a native binary and agrees
 // with the development VM byte for byte, and it guards the feature against a
 // future edit that would give it a construct the AOT backend cannot lower.
