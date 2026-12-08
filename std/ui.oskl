@@ -447,9 +447,31 @@ fn _applyThemeNode(node: any, t: any): void {
       if (node.resizeColor == 0xFF9CA3AF) {
         node.resizeColor = t.muted;
       }
+      if (node.editBackground == 0xFFEFF6FF) {
+        node.editBackground = t.accentSoft;
+      }
+      if (node.editColor == 0xFF111827) {
+        node.editColor = t.text;
+      }
     }
-    if (kind == "Menu" && node.separatorColor == 0xFFE5E7EB) {
-      node.separatorColor = t.border;
+    if (kind == "TreeView") {
+      if (node.editBackground == 0xFFEFF6FF) {
+        node.editBackground = t.accentSoft;
+      }
+      if (node.editColor == 0xFF111827) {
+        node.editColor = t.text;
+      }
+      if (node.dropBackground == 0xFFE0E7FF) {
+        node.dropBackground = t.accentSoft;
+      }
+    }
+    if (kind == "Menu") {
+      if (node.separatorColor == 0xFFE5E7EB) {
+        node.separatorColor = t.border;
+      }
+      if (node.scrollbarColor == 0xFF9CA3AF) {
+        node.scrollbarColor = t.muted;
+      }
     }
   } else if (kind == "MenuBar") {
     if (node.background == 0xFFF3F4F6) {

@@ -45,8 +45,10 @@ may change between minor versions.
   `✓` glyph over its filled box (`withMark(glyph, size, color)` overrides it),
   and `examples/ui/window.oskl` switches between the light and dark palettes at
   run time. The application widgets (`Select`, `Modal`, `Toast`, `Tooltip`,
-  `Spinner`, `TabView`) follow the same pass, and their modal card, tooltip,
-  spinner dots and collapsed select use the radius scale.
+  `Spinner`, `TabView`) follow the same pass: their modal card, tooltip,
+  spinner dots and collapsed select use the radius scale, and the
+  Table/TreeView edit and drop states and the Menu scrollbar follow the accent
+  and muted tokens.
   `tests/native_build_ui.oskl` and `tests/native_build_ui_widgets.oskl` pin the
   radius, the theme and the mark on the VM and `oskel build`,
   `tests/native_build_ui_extra.oskl` adds the WebAssembly run, and

@@ -508,6 +508,16 @@ fn testApplicationTheme(): void {
   let table = ui.Table(["Name"], [["One"]]).withResizable(true);
   ui.applyTheme(table, dark);
   assertEq(table.resizeColor, dark.muted);
+  assertEq(table.editBackground, dark.accentSoft);
+  assertEq(table.editColor, dark.text);
+  let tree = ui.TreeView([], nil);
+  ui.applyTheme(tree, dark);
+  assertEq(tree.editBackground, dark.accentSoft);
+  assertEq(tree.editColor, dark.text);
+  assertEq(tree.dropBackground, dark.accentSoft);
+  let menu = ui.Menu([], nil);
+  ui.applyTheme(menu, dark);
+  assertEq(menu.scrollbarColor, dark.muted);
 }
 
 testSelect();
