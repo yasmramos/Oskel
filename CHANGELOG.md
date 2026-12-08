@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **SQL text (`std.sql`).** A portable module for the text half of SQL:
+  `tokenize`/`tryTokenize` (one map per token with its decoded value, code-point
+  offsets and line/column), `splitStatements` (splits a script on the `;`
+  outside strings, identifiers and comments), `quoteIdent`/`quoteQualified`/
+  `quoteLiteral`/`quoteValue`, `placeholder`/`placeholders`/`parameterCount`
+  and `bindNamed`/`tryBindNamed` (SQLite's numbering, with `:name`/`@name`/
+  `$name` and `?N` rewritten to positional `?N`). It opens no database and
+  imports no driver, so it runs on the VM, under `oskel build` and on
+  WebAssembly; `std.sqlite` remains the driver. `tests/101_std_sql.oskl`,
+  `tests/native_build_sql.oskl`, `oskel.build_binary_sql` and
+  `oskel.build_wasm_sql` pin it.
+
 - **Application widgets and an overlay container.** `std.ui` gains `Select`,
   `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
   `Overlay` container. `Select` expands its option list in place and supports
@@ -557,6 +569,16 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Short `--target` aliases and honest cross-compilation docs.** `oskel build`
+  and `oskelc` accept `linux-x64`, `windows-x64`, `macos-x64`, `baremetal-x64`
+  and `wasm32` beside the canonical names, so a cross-build stays readable.
+  The `--linker own` help and the README no longer claim Linux-only: the own
+  linker closes hosted images for Linux, Windows and macOS, and one host can
+  emit all three. `tests/cross_targets.cmake` builds the same program for
+  Linux, Windows, macOS and WebAssembly from one host, pins each alias to its
+  canonical image byte for byte, checks determinism and the static Linux
+  image, runs the host's own image against the VM, and pins the clean
+  freestanding-macOS refusal.
 - **Small maps scan instead of indexing.** A `Map` kept a `std::unordered_map`
   from key to position, so a record, a config table or a class instance paid a
   hash node per key. A map with at most eight entries now scans its `entries`

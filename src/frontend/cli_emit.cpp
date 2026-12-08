@@ -1047,10 +1047,11 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       const std::string name = arguments[++i];
       if (!parseTargetName(name, buildTarget)) {
         std::cerr << tool << ": unknown target '" << name
-                  << "' (supported: " << targetName(Target::linuxX64()) << ", "
-                  << targetName(Target::winX64()) << ", " << targetName(Target::macX64()) << ", "
-                  << targetName(Target::bareMetalX64()) << ", " << targetName(Target::wasm32())
-                  << ")\n";
+                  << "' (supported: " << targetName(Target::linuxX64()) << " (linux-x64), "
+                  << targetName(Target::winX64()) << " (windows-x64), "
+                  << targetName(Target::macX64()) << " (macos-x64), "
+                  << targetName(Target::bareMetalX64()) << " (baremetal-x64), "
+                  << targetName(Target::wasm32()) << " (wasm32))\n";
         return 64;
       }
       continue;

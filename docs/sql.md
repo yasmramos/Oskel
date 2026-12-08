@@ -1,0 +1,183 @@
+# SQL text
+
+`std.sql` is the *text* half of SQL: it lexes a statement, splits a script into
+statements, quotes identifiers and literals, numbers placeholders and turns
+named parameters into positional ones. It opens no database and imports no
+driver, so it is part of the portable surface and runs on the VM, in a native
+image and on WebAssembly.
+
+The driver is a separate module. `std.sqlite` opens the connection, prepares the
+statements and binds the values; `std.sql` builds the text and the parameter
+array that go into it:
+
+```oskl
+import std.sql;
+import std.sqlite;
+
+let db = sqlite.Database(":memory:");
+db.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)");
+
+let q = sql.bindNamed(
+  "INSERT INTO people (name) VALUES (:name)",
+  {":name": "Ada"});
+let stmt = db.prepare(q.sql);
+stmt.bind(q.params);
+stmt.step();
+stmt.finalize();
+
+for row in db.query("SELECT id, name FROM people") {
+  print(row.id, row.name);
+}
+db.close();
+```
+
+A script runs one statement at a time:
+
+```oskl
+for statement in sql.splitStatements(script) {
+  db.exec(statement);
+}
+```
+
+## Dialect
+
+The dialect is SQLite's, because that is the driver in this tree.
+
+| Construct | Accepted form |
+| --- | --- |
+| String | `'it''s'`; a doubled quote is one quote. |
+| Quoted identifier | `"a""b"`, `` `a``b` `` and `[a b]`. The bracket form has no escape, as in SQLite. |
+| Line comment | `--` to the end of the line. |
+| Block comment | `/* ... */`, not nested. |
+| Number | `1`, `1.5`, `.5`, `1.`, `1e3`, `1.5e-2`, `0x1F`. |
+| Parameter | `?`, `?12`, `:name`, `@name`, `$name`. |
+| Operator | `+ - * / % = == != <> < <= > >= & | ~ ! << >> || -> ->>`. |
+| Punctuation | `( ) , ; .` |
+
+The Tcl-style `$name(...)` parameter form is not supported. An unterminated
+block comment is an error here, although SQLite quietly treats it as a comment
+that runs to the end of the input: a truncated script is a bug the caller wants
+to see.
+
+## Tokens
+
+`tokenize(text)` returns one map per token:
+
+```oskl
+{
+  kind: "word",       // word | number | string | identifier | parameter |
+                      // operator | punctuation | comment
+  text: "select",     // the exact source slice
+  value: "select",    // the decoded text: a string's content, a quoted
+                      // identifier's name, a parameter's name without its
+                      // sigil; `text` for every other kind
+  start: 0,           // code-point offset, inclusive
+  end: 6,             // code-point offset, exclusive
+  line: 1,            // 1-based, at `start`
+  column: 1,          // 1-based, at `start`
+}
+```
+
+`start`/`end` are code-point offsets, the unit `len` and `s[i]` use, and
+`line`/`column` count code points too, so a tab is one column. Comments are
+tokens: `splitStatements` keeps them and `bindNamed` ignores their content.
+Whitespace produces no token.
+
+| Function | Description |
+| --- | --- |
+| `tokenize(text)` | The tokens; raises on a malformed statement. |
+| `tryTokenize(text)` | `{ok, value, error}` instead of raising. |
+| `isValid(text)` | True when the text is lexically valid and every `?N` is in range. |
+
+## Statement splitting
+
+`splitStatements(text)` splits on the `;` separators that are **not** inside a
+string, a quoted identifier or a comment. A segment with no statement (only
+whitespace or comments) is dropped, and each returned statement keeps the
+comments and the formatting it had.
+
+```oskl
+splitStatements("select ';'; select 2;")  // ["select ';'", "select 2"]
+splitStatements("/* only */")             // []
+splitStatements("-- a; b\nselect 1")      // ["-- a; b\nselect 1"]
+```
+
+## Quoting
+
+| Function | Result |
+| --- | --- |
+| `quoteIdent(name)` | `"people"`, with an embedded `"` doubled. An empty identifier is an error. |
+| `quoteQualified(parts)` | `["main", "people"]` becomes `"main"."people"`. A dot inside a part stays inside its quotes. |
+| `quoteLiteral(text)` | `'it''s'`, with an embedded `'` doubled. |
+| `quoteValue(value)` | `NULL`, `1`, `0`, `1.5`, `'text'` or `X'00ff'`. |
+
+`quoteValue` maps `nil` to `NULL`, a `bool` to `1`/`0`, an `int` to its decimal
+form, a `double`/`float` to a REAL literal (`1.0` keeps its `.0`, so SQLite
+stores it as a REAL and not as an INTEGER), a `string` to a literal and an
+array of bytes (`0..255`) to a hexadecimal BLOB. A non-finite number has no SQL
+literal and is an error, and so is any other type.
+
+A value that should be data in a statement is better bound as a parameter.
+`quoteValue` is for the places a placeholder cannot reach, such as a DDL
+default.
+
+An embedded NUL is rejected by the tokenizer and by every quoting function,
+because the driver receives the text as a NUL-terminated C string and would
+silently operate on the truncated text.
+
+## Placeholders
+
+| Function | Result |
+| --- | --- |
+| `placeholder(index)` | `?1`; the index starts at 1. |
+| `placeholders(count)` | `?1, ?2, ?3`; zero is the empty string. |
+| `parameterCount(text)` | The highest index SQLite would assign. |
+
+`parameterCount` follows SQLite's numbering: an anonymous `?` takes the next
+index, `?N` fixes N, and a named parameter reuses the index of the same name.
+The sigil is part of the name, so `:id` and `@id` are different parameters.
+`?N` must be between 1 and 250000, SQLite's own limit.
+
+## Named parameters
+
+`bindNamed(text, values)` rewrites every parameter to an explicit `?N` and
+returns `{sql, params}`, where `params[i]` is the value of `?N` with
+`N = i + 1`:
+
+```oskl
+let q = bindNamed(
+  "select id, name from people where id = :id and age > :age",
+  {":id": 7, ":age": 18});
+q.sql      // "select id, name from people where id = ?1 and age > ?2"
+q.params   // [7, 18]
+```
+
+The key is the placeholder exactly as it is written, sigil included
+(`{":id": 1}`, `{"?5": 2}`). A repeated name shares its slot. An anonymous `?`
+has no key and is an error; use `?1`, `?2`, ... instead. A `?N` creates slots
+1..N, so a slot the text never mentions is taken from `values` by its own key
+(`{"?2": 2}`), and a slot with neither a token nor a key is an error. Keys that
+the statement does not use are ignored, so one map can serve several
+statements.
+
+| Function | Description |
+| --- | --- |
+| `bindNamed(text, values)` | `{sql, params}`; raises on a missing value. |
+| `tryBindNamed(text, values)` | `{ok, value, error}` instead of raising. |
+
+## Errors
+
+A malformed statement raises `std.sql: line:column: reason`, the same shape
+`std.toml` and `std.ini` use. `tryTokenize` and `tryBindNamed` return that text
+in `error` without aborting. A binding problem names the function:
+`std.sql.bindNamed: no value for parameter ':id'`, and the argument checks do
+the same (`std.sql.quoteIdent: the identifier is empty`).
+
+## Portability
+
+The module is plain Oskel over indexing, slicing, `len`, `ord`, `str`, `type`,
+`panic`, `for ... in`, closures and `std.bytes`, so the VM, `oskel build` on
+every target and WebAssembly produce the same tokens, statements and bound
+parameters. It has no host dependency and no build mode of its own.
+`tests/101_std_sql.oskl` is the VM fixture, and
+`tests/native_build_sql.oskl` is the AOT/WASM parity fixture.

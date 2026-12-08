@@ -41,7 +41,8 @@ const char* kUsage =
     "  -o, --output <file>        output path (default: a.out)\n"
     "  -r, --relocatable          combine the inputs into a new ET_REL object\n"
     "  --emit-archive             pack the inputs into a library archive\n"
-    "  --target <name>            target (default: x86_64-linux-sysv)\n"
+    "  --target <name>            target (default: the host); linux-x64,\n"
+    "                             windows-x64 or macos-x64 (canonical names too)\n"
     "  --link-lib <name>          shared library to link (repeatable), e.g. SDL3\n"
     "  -L, --library-path <dir>   where to find lib<name>.so (repeatable)\n"
     "\n"
@@ -114,7 +115,8 @@ int main(int argc, char **argv) {
       }
       const std::string name = arguments[++i];
       if (!parseTargetName(name, target)) {
-        std::cerr << "oskelld: unknown target '" << name << "'\n";
+        std::cerr << "oskelld: unknown target '" << name
+                  << "' (supported: linux-x64, windows-x64, macos-x64)\n";
         return 64;
       }
       if (!isOwnLinkerTarget(target)) {

@@ -87,6 +87,16 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
   for zero or more path segments, plus `compile`/`tryCompile`/`isValid`,
   `isPattern` and `escape`. It is a text matcher over the portable primitive
   surface -- no file system -- so the VM, `oskel build` and WebAssembly agree.
+- **SQL text (`std.sql`)**: the portable half of SQL. `tokenize`/`tryTokenize`
+  return one map per token with its decoded value and position,
+  `splitStatements` splits a script on the `;` outside strings, identifiers and
+  comments, `quoteIdent`/`quoteQualified`/`quoteLiteral`/`quoteValue` quote an
+  identifier, a dotted name, a literal and a value, and
+  `placeholder`/`placeholders`/`parameterCount`/`bindNamed`/`tryBindNamed`
+  number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
+  `?N` with the matching array. It opens no database and imports no driver;
+  `std.sqlite` remains the driver, and the two compose. See
+  [SQL text](docs/sql.md).
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -98,8 +108,11 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
   self-contained static executable (no libc, no runtime to install; `ldd`
   reports *"not a dynamic executable"*). The AOT backend covers the language
   core and the portable standard library; target-specific facilities such as
-  FFI, files and the UI backend have their own conditions. See
-  [What runs where](#what-runs-where-vm-vs-aot) and the
+  FFI, files and the UI backend have their own conditions. The same backend
+  cross-compiles: `--target windows-x64`, `macos-x64` or `wasm32` from any
+  host, with no C compiler or SDK. See
+  [What runs where](#what-runs-where-vm-vs-aot),
+  [Cross-compilation](#cross-compilation) and the
   [CLI tutorial](docs/tutorial-cli.md).
 - **Bare-metal target (experimental)**: `oskel build --target
   x86_64-freestanding-sysv` emits a multiboot kernel that boots with no
@@ -260,8 +273,12 @@ and emits a non-PIE PE32+ image, with the runtime's UCRT calls imported from
 `ucrtbase.dll` and the Windows API from `kernel32.dll`; a generated `_start`
 calls `main` and `ExitProcess`.
 `oskel build --linker own --link-object helper.o` is the same capability
-through the build command. The linker is opt-in (PHASE 10.1/10.2) and only
-targets `x86_64-linux-sysv`; `--linker host` keeps the `$CC` path. See
+through the build command. The linker is opt-in (PHASE 10.1/10.2) and closes
+hosted images for `x86_64-linux-sysv`, `x86_64-windows-win64` and
+`x86_64-macos-sysv` (the aliases `linux-x64`, `windows-x64` and `macos-x64`
+work too). The linker core is host-independent, so a Linux host can emit all
+three; a hosted Linux link still reads the target libc's symbols to verify
+them. `--linker host` keeps the `$CC` path. See
 [docs/language.md](docs/language.md) for the flags and `DEVELOPMENT.md`
 PHASE 10 for the design.
 
@@ -617,6 +634,34 @@ The AOT map uses a lazy hash index, so `map.get` is O(1) like the VM. Every
 VM/AOT parity fixture under `tests/native_build_*.oskl` compares the two
 outputs byte for byte; remaining divergences are tracked in `docs/BACKLOG.md`.
 
+## Cross-compilation
+
+One host builds every AOT container. The backend and the own linker are
+host-independent, so a Linux machine can emit a Windows `.exe` or a macOS
+Mach-O without a C compiler, an SDK or a target sysroot:
+
+```sh
+oskel build app.oskl --target linux-x64                 # static ELF, no libc
+oskel build app.oskl --target windows-x64               # PE32+, kernel32 only
+oskel build app.oskl --target macos-x64 --linker own    # hosted Mach-O
+oskel build app.oskl --target wasm32                    # .wasm module
+```
+
+The canonical names (`x86_64-linux-sysv`, `x86_64-windows-win64`,
+`x86_64-macos-sysv`, `wasm32-freestanding-wasm`) stay accepted; the short
+aliases name the same targets. `linux-x64` and `windows-x64` default to the
+freestanding image: no libc, no dynamic loader, and `ldd` reports *not a
+dynamic executable*. macOS has no freestanding image, so it is hosted against
+libSystem; `--linker own` closes it without `$CC` and the resulting binary
+carries its own ad-hoc signature. A build is deterministic: two runs over the
+same source are byte-identical, which is what makes the release matrix
+reproducible.
+
+The freestanding path is fully host-independent. A *hosted* Linux link still
+reads the target libc's symbols to verify them, so cross-linking a hosted Linux
+image from a host without that libc is the remaining limitation; a portable CLI
+does not need it.
+
 ## Bare metal (experimental)
 
 `oskel build --target x86_64-freestanding-sysv file.oskl -o kernel.elf` emits a
@@ -717,7 +762,7 @@ slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/glob`, `std/uuid`, `std/url`, `std/cli`, `std/log`,
-`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math` and
+`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math`, `std/sql` and
 `std/regex` build and agree with the VM byte for byte (`std/thread` is VM-only
 under WASM), and `double` printing is the same shortest round-trip form. A
 builtin with no WASM body is seeded as a closure that raises a clear runtime
