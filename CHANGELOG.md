@@ -29,6 +29,8 @@ may change between minor versions.
   `oskel.build_binary_ui_application` and
   `oskel.build_wasm_ui_application` pin them.
 
+- **Resizable tables and lazy tree branches.** `Table.withResizable(true)` drags a header divider, `withColumnWidths(widths)` pins explicit widths, and the last column keeps the remaining space. `TreeView.withLazy(onLoad)` loads a branch's `children` on first expansion and runs the callback once per node. The VM, AOT and WebAssembly fixtures cover both.
+
 - **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
   floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,
   value, onChange)` maps a fixed internal grid to the requested range, so it

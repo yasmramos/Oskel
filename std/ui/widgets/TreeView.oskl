@@ -30,6 +30,7 @@ class TreeView extends Component implements contracts.Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
   hoverIndex: int = -1;
+  onLoad: function = nil;
 
   fn init(nodes: array, onSelect: function) {
     self.nodes = nodes;
@@ -62,6 +63,14 @@ class TreeView extends Component implements contracts.Interactive {
     return self;
   }
 
+  // Load a branch's children on first expansion. The callback receives the
+  // node and mutates its `children`; `loaded` is then set so the callback runs
+  // once per node.
+  fn withLazy(onLoad: function) {
+    self.onLoad = onLoad;
+    return self;
+  }
+
   fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
                color: int, selectedColor: int) {
     self.background = background;
@@ -86,13 +95,25 @@ class TreeView extends Component implements contracts.Interactive {
     return out;
   }
 
+  fn _hasChildren(node: any): bool {
+    let children = node["children"];
+    if (children != nil) {
+      return len(children) > 0;
+    }
+    return self.onLoad != nil && node["loaded"] != true;
+  }
+
+  fn _load(node: any) {
+    if (self.onLoad != nil && node["children"] == nil && node["loaded"] != true) {
+      self.onLoad(node);
+      node["loaded"] = true;
+    }
+  }
+
   fn _flatten(nodes: array, depth: int, out: array) {
     for node in nodes {
       let children = node["children"];
-      var hasChildren = false;
-      if (children != nil && len(children) > 0) {
-        hasChildren = true;
-      }
+      let hasChildren = self._hasChildren(node);
       let expanded = node["expanded"] == true;
       out[len(out)] = {
         node: node,
@@ -249,6 +270,9 @@ class TreeView extends Component implements contracts.Interactive {
     if (!entry.hasChildren) {
       return false;
     }
+    if (!entry.expanded) {
+      self._load(entry.node);
+    }
     entry.node["expanded"] = !entry.expanded;
     self.selected = -1;
     self.hoverIndex = -1;
@@ -337,6 +361,7 @@ class TreeView extends Component implements contracts.Interactive {
     if (!entry.hasChildren || entry.expanded) {
       return false;
     }
+    self._load(entry.node);
     entry.node["expanded"] = true;
     return true;
   }

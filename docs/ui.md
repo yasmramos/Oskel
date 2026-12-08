@@ -659,20 +659,24 @@ build.
   `Table` is display-only by default: `columns` are header strings, `rows` are
   arrays of strings, columns share the available width equally, and each cell
   is clipped to its column. `withColumnWeights` sets relative widths,
-  `withAlignments` sets `left`, `right` or `center` per column, and
+  `withResizable(true)` drags header dividers, `withColumnWidths` sets fixed
+  widths, `withAlignments` sets `left`, `right` or `center` per column, and
   `withHeaderStyle` sets the header background, text colour and height. It
   takes no focus until `withSelectable(onSelect)` installs a callback, which
   enables row selection. `withSortable(onSort)` makes a header click sort by
   that column, toggles the direction on a second click, and shows `^`/`v` on
   the active header; `withSortColumn` and `sortBy` sort directly. Sorting
-  resets the selection. It does not resize or edit. Wrap it in a `Scroll` when
-  the rows overflow.
+  resets the selection. `withResizable(true)` enables dragging a header
+  divider, `withColumnWidths(widths)` sets explicit widths, and the last
+  column absorbs the remaining space. It does not edit cells. Wrap it in a
+  `Scroll` when the rows overflow.
   `TreeView` holds nested maps with a `label`, optional `children` and
   optional `expanded`; a branch arrow toggles expansion and clears the
   selection, a label click selects the row, and the tree pages its own selection
   before an enclosing `Scroll`.
-  It does not drag rows, rename nodes or load children lazily. Wrap it in a
-  `Scroll` when the rows overflow.
+  `withLazy(onLoad)` loads a branch on first expansion: the callback receives
+  the node, mutates its `children`, and runs once per node. It does not drag
+  rows or rename nodes. Wrap it in a `Scroll` when the rows overflow.
   `Breadcrumb` holds one string per trail item, draws a separator between them
   and selects on a click or with Left/Right/Home/End. It has no collapse,
   overflow menu or lazy trail: keep the labels short, or put it in a
@@ -743,8 +747,8 @@ build.
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, and loads a lazy branch once on expansion. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

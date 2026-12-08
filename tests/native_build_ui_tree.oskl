@@ -190,4 +190,27 @@ check(findColor(ui.commands(tree), 0xFFF9FAFB) != nil);
 _ = tree.withDisabled(false);
 check(ui.hitTest(root, 30, 12) != nil);
 
+var lazyLoads: int = 0;
+
+fn loadLazy(node: any): void {
+  lazyLoads = lazyLoads + 1;
+  node["children"] = [{ label: "child" }];
+}
+
+// A lazy branch shows an arrow before it has children and loads them once.
+let lazy = ui.TreeView([{ label: "root" }], nil).withLazy(loadLazy);
+let lazyRoot = ui.Window("Lazy tree", 160, 100, lazy);
+ui.layout(lazyRoot, 160, 100);
+checkEq(lazy.visibleCount(), 1);
+checkEq(countText(ui.commands(lazy), "+"), 1);
+check(lazy.select(0));
+check(lazy.expand());
+checkEq(lazyLoads, 1);
+checkEq(lazy.visibleCount(), 2);
+check(findText(ui.commands(lazy), "child") != nil);
+check(lazy.collapse());
+check(lazy.expand());
+checkEq(lazyLoads, 1);
+checkEq(lazy.visibleCount(), 2);
+
 print("ui tree ok");
