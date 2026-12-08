@@ -12,9 +12,11 @@ Usage::
     python3 tools/backlog_dashboard.py --write    # rewrite docs/BACKLOG.md
     python3 tools/backlog_dashboard.py --check    # exit 1 when stale
 
-Only the active list is counted (everything before ``## Closed items``). A
-numbered item without a ``[P0]``..``[P3]`` tag is an error: the backlog header
-promises every active item carries one.
+The priority columns count the active list in ``docs/BACKLOG.md``; the ``Done``
+column counts what ``docs/BACKLOG_CLOSED.md`` records for the same area, so the
+table still says how much of each area is finished. A numbered item without a
+``[P0]``..``[P3]`` tag is an error: the backlog header promises every active item
+carries one.
 """
 
 from __future__ import annotations
@@ -25,10 +27,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BACKLOG = ROOT / "docs" / "BACKLOG.md"
+CLOSED = ROOT / "docs" / "BACKLOG_CLOSED.md"
 START = "<!-- backlog-dashboard:start -->"
 END = "<!-- backlog-dashboard:end -->"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 CLOSED_HEADING = "## Closed items"
+CLOSED_SECTION_RE = re.compile(r"^### (\d+)\. ")
+CLOSED_WRITEUP_RE = re.compile(r"^\d+\.\s+\*\*\[P[0-3]\]")
+CLOSED_INDEX_RE = re.compile(r"^- #\d+ ")
 
 SECTION_RE = re.compile(r"^## (\d+)\. (.+)$")
 ITEM_RE = re.compile(r"^(\d+)\.\s")
@@ -65,32 +71,51 @@ def parse(text: str) -> list[dict]:
             untagged.append(f"§{current['number']} #{item.group(1)}: {line.strip()}")
             continue
         current["counts"][tag.group(1)] += 1
-        if "[done]" in line:
-            current["done"] += 1
     if untagged:
         raise BacklogError("active items without a [P0]..[P3] tag:\n  " + "\n  ".join(untagged))
     return sections
 
 
-def render(sections: list[dict]) -> str:
+def parse_closed(text: str) -> dict[int, int]:
+    """Closed items per area, from the write-ups and the one-line index."""
+    closed: dict[int, int] = {}
+    current: int | None = None
+    for line in text.splitlines():
+        heading = CLOSED_SECTION_RE.match(line)
+        if heading:
+            current = int(heading.group(1))
+            closed.setdefault(current, 0)
+            continue
+        if line.startswith("## "):
+            current = None
+            continue
+        if current is None:
+            continue
+        if CLOSED_WRITEUP_RE.match(line) or CLOSED_INDEX_RE.match(line):
+            closed[current] += 1
+    return closed
+
+
+def render(sections: list[dict], closed: dict[int, int] | None = None) -> str:
     rows = ["| # | Area | P0 | P1 | P2 | P3 | Done | Open |",
             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     totals = {priority: 0 for priority in PRIORITIES}
     total_done = 0
+    closed = closed or {}
     for section in sections:
         total = sum(section["counts"].values())
-        if total == 0:
+        done = closed.get(section["number"], 0)
+        if total == 0 and done == 0:
             continue
-        done = section["done"]
         rows.append(
             f"| {section['number']} | {section['title']} | "
             + " | ".join(str(section["counts"][priority]) for priority in PRIORITIES)
-            + f" | {done} | {total - done} |"
+            + f" | {done} | {total} |"
         )
         for priority in PRIORITIES:
             totals[priority] += section["counts"][priority]
         total_done += done
-    total_open = sum(totals.values()) - total_done
+    total_open = sum(totals.values())
     rows.append(
         "| | **Total** | "
         + " | ".join(f"**{totals[priority]}**" for priority in PRIORITIES)
@@ -122,8 +147,9 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     text = BACKLOG.read_text(encoding="utf-8")
+    closed_text = CLOSED.read_text(encoding="utf-8") if CLOSED.exists() else ""
     try:
-        block = render(parse(text))
+        block = render(parse(text), parse_closed(closed_text))
     except BacklogError as error:
         print(f"backlog_dashboard: {error}", file=sys.stderr)
         return 1
