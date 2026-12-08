@@ -87,9 +87,10 @@ may change between minor versions.
 - **UI screenshots are generated, not captured by hand.**
   `tools/capture_ui_screenshots.py` regenerates
   `examples/ui/screenshots/{todo,window,gallery}.png`. The gallery example
-  (`examples/ui/gallery.oskl`) puts the application widgets on a dark page and
-  opens its modal from a button, so the screenshot stays readable while the
-  live demo covers the overlay too. The default display-list
+  (`examples/ui/gallery.oskl`) puts the application widgets on a dark page,
+  groups the tabs and table in a rounded panel, adds a progress/switch/checkbox
+  footer and opens its modal from a button, so the screenshot stays readable
+  while the live demo covers the overlay too. The default display-list
   renderer runs the example with `--dump` and paints the JSON with
   `skia-python` (installed into `.tools/screenshot-venv`), so it needs no SDL3
   or Skia build; `--renderer native` builds the vcpkg bundle, runs the example
