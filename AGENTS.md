@@ -753,6 +753,25 @@ what is not true rather than reporting it as a caveat:
   `oskel.build_binary_arena_reuse_limit` runs the image under `ulimit -v`
   (`OSKEL_RUN_LIMIT_KB` in `tests/build_binary.cmake`, which also asserts the
   ceiling is really in force) so a per-call chunk costs a failure, not a swap.
+- The **explicit** arena scope is `arenaMark()`/`arenaRelease(mark)` plus
+  `std.mem.scoped(body)` (BACKLOG §6 item 49). `arenaMark` answers the cursor as
+  an `int`, `arenaRelease` rewinds it, and a mark outside the current chunk
+  restarts that chunk from its base -- the epilogue's fallback, so any integer
+  is safe to pass and a forged mark costs a wasted chunk, never a crash. The
+  pair is seeded on every target and every engine: the AOT pair is two `mov`s on
+  `r13` with the arity/type guards, the module's cursor is its one mutable
+  global (`gget`/`gset`, ignoring a mark past the cursor), and the VM has no
+  arena at all, so its mark is `0` and its release is a no-op. A mark is
+  therefore **not** comparable across engines: never print one.
+  `std.mem.scoped` releases only when the body answered a scalar (`nil`, `bool`,
+  `int`, `float`, `double`), because a string or a container built inside the
+  block lives in the memory the release hands back; a body that raises leaves
+  its block unreleased, and there is no `defer` in the wrapper because
+  WebAssembly has no such statement. Fixtures:
+  `tests/native_build_arena_release.oskl` (VM/AOT parity plus the 48 MiB
+  ceiling, 258.8 MB -> 5.2 MB on the same loop) and
+  `tests/native_build_wasm_arena_release.oskl` (the module, at 2 000 elements
+  because `str(array)` is quadratic there -- BACKLOG §6 item 50).
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A

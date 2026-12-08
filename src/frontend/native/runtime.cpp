@@ -14141,6 +14141,74 @@ void emitRandomSeed(CodeGen& cg, CodeGen::Label label) {
   epilogue(cg);
 }
 
+// --- the explicit arena scope (BACKLOG §6 item 49) ---------------------------
+//
+// `arenaMark()` answers the allocator's cursor and `arenaRelease(mark)` rewinds
+// it, so a block that builds a per-iteration value hands the memory back in one
+// store instead of waiting for its frame to return. The frame rewind
+// (`protoReleasesArena`) cannot help a streaming loop: its body usually stores
+// into a container or a global, which is exactly the escape the static rule
+// refuses, so the scope is the programmer's assertion that the iteration's
+// values do not outlive it.
+//
+// A mark is only meaningful inside the chunk that produced it. A block that
+// grew the arena leaves its mark in the chunk it outgrew, and rewinding the
+// cursor there would pair it with a foreign end, so a mark outside the current
+// chunk restarts the chunk from its base -- the same fallback a frame epilogue
+// takes, and the reason any integer is safe to pass (no mark is rejected at run
+// time; a forged one costs a wasted chunk, never a crash).
+void emitArenaMarkBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc) {
+  CodeGen::Label ok = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, ok);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(ok);
+  cg.movReg(Rdx, kAotArenaCursor);
+  cg.movImm(Rax, kTagInt);
+  epilogue(cg);
+}
+
+void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                             const DataBlob& msgInt) {
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R10, Rdi, 8);           // the mark
+  cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
+  cg.cmpReg(R10, kAotArenaEnd);
+  cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restart);
+  cg.movReg(kAotArenaCursor, R11);
+  cg.bind(done);
+  cg.xorReg(Rax, Rax);  // nil
+  cg.xorReg(Rdx, Rdx);
+  epilogue(cg);
+
+  // Out of line, so the happy path stays straight.
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgInt, Rax, Rdx);
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+}
+
 // `void oskel_builtin_seed(AotValue* args, long argc, AotClosure* self)`:
 // reseed from one integer, exactly as the hosted `seed(n)`.
 void emitSeedBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label stateLabel,
@@ -21365,6 +21433,11 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgTimeArgc = addText("time() expects 0 arguments");
   DataBlob msgInputArgc = addText("input() expects between 0 and 1 arguments");
   DataBlob msgMemSizeArgc = addText("memSize() expects 0 arguments");
+  // The explicit arena scope (BACKLOG §6 item 49). `emitTypeTailFail` appends
+  // `, got '<type>'`, so the type blob stops at the noun, like every other one.
+  DataBlob msgArenaMarkArgc = addText("arenaMark() expects 0 arguments");
+  DataBlob msgArenaReleaseArgc = addText("arenaRelease() expects 1 argument");
+  DataBlob msgArenaReleaseType = addText("arenaRelease() expects an integer argument");
   // The pointer/file/clock/argument builtins (BACKLOG §6 item 25). A wrong
   // operand type reports `..., got '<type>'` on both engines: the guard appends
   // the quoted type name at run time (`emitFailGotType`), so the blob below is
@@ -22517,6 +22590,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (bareMetal) {
     emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
   }
+  // The explicit arena scope. Every target has a bump arena -- bare metal's is
+  // the fixed `.bss` region -- so the pair is seeded unconditionally and needs
+  // no prelude handle.
+  emitArenaMarkBuiltin(cg, handles.arenaMarkBuiltin, msgArenaMarkArgc);
+  emitArenaReleaseBuiltin(cg, handles.arenaReleaseBuiltin, msgArenaReleaseArgc,
+                          msgArenaReleaseType);
   // `random()`/`seed()` (PHASE 7c.5b.6): the mt19937_64 generator and the two
   // reduction formulas, so a native binary draws the VM's sequence. `stateSlot`
   // is the hidden `$randomState` global's index, resolved by `lower.cpp`.

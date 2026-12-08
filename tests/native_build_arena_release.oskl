@@ -1,0 +1,126 @@
+// The explicit arena scope (BACKLOG §6 item 49): `arenaMark()` answers the
+// allocator's cursor and `arenaRelease(mark)` rewinds it, so a block hands back
+// everything it built in one store. The static frame rewind cannot help a
+// streaming loop -- its body stores into a container declared outside, which is
+// exactly the escape that rule refuses -- so this is the programmer's explicit
+// assertion that an iteration's temporaries do not outlive it.
+//
+// The VM is the reference for every value: it has no arena (the cycle collector
+// reclaims), so there the pair is a no-op. The memory half is pinned by
+// `tests/build_binary.cmake`'s `OSKEL_RUN_LIMIT_KB`, which runs the image under
+// an address-space ceiling that a per-iteration leak could not stay under.
+//
+// A mark is a cursor address, so it is never printed: the VM answers `0` and the
+// image answers an address.
+
+import std.mem;
+
+// ~1.4 MB of text: wide enough that the arena grows past its 1 MiB first chunk,
+// so the release has to cope with a mark that lives in an outgrown chunk.
+fn render(xs: array): string {
+  return str(xs);
+}
+
+fn scopedLength(xs: array): int {
+  return int(mem.scoped(() => len(render(xs))));
+}
+
+// The error half: a raised runtime error is not a value, so `pcall` is the only
+// way to compare the text both engines print.
+fn reported(f: any): string {
+  let r = pcall(f);
+  if (r.ok) {
+    return "no error";
+  }
+  if (r.error == nil) {
+    return "nil error";
+  }
+  return r.error.message;
+}
+
+fn markWithArg(): any {
+  return arenaMark(1);
+}
+
+fn releaseWithNone(): any {
+  return arenaRelease();
+}
+
+fn releaseWithString(): any {
+  return arenaRelease("x");
+}
+
+fn main(): void {
+  var xs = [];
+  var i = 0;
+  while (i < 60000) {
+    xs.push(i);
+    i += 1;
+  }
+
+  // 200 iterations, each building ~1.4 MB and keeping only its length: without
+  // the release the arena would grow by ~280 MB, with it the peak stays flat.
+  var total = 0;
+  var j = 0;
+  while (j < 200) {
+    total = total + scopedLength(xs);
+    j += 1;
+  }
+  print(total);
+
+  // A scalar result is released; the value is computed before the cursor moves,
+  // so the length is already an int and survives.
+  print(int(mem.scoped(() => len(str(xs)) + 1)));
+
+  // Nested scopes: the inner release rewinds to its own mark, which sits above
+  // the outer one, and the outer release still hands everything back.
+  var nested = 0;
+  var k = 0;
+  while (k < 20) {
+    nested = nested + int(mem.scoped(() => {
+      let a = len(render(xs));
+      let b = int(mem.scoped(() => len(render(xs))));
+      return a + b;
+    }));
+    k += 1;
+  }
+  print(nested);
+
+  // A non-scalar result keeps its block: `mem.scoped` must not release the
+  // string it is about to answer with.
+  let kept = mem.scoped(() => render(xs));
+  print(len(kept));
+  print(kept[0:11]);
+
+  // The raw pair. The mark lands in the current chunk, the string outgrows it,
+  // so the release restarts the chunk it grew into instead of rewinding into the
+  // abandoned one.
+  let mark = arenaMark();
+  let tmp = render(xs);
+  print(len(tmp));
+  arenaRelease(mark);
+  print(type(mark));
+
+  // A body that raises leaves its block unreleased (there is no `defer` here:
+  // WebAssembly has no such statement), and the frame still bounds it.
+  let caught = pcall(() => mem.scoped(() => {
+    panic("boom");
+    return 0;
+  }));
+  print(caught.ok);
+  print(caught.error.message);
+
+  // Both engines word a misuse identically.
+  print(reported(markWithArg));
+  print(reported(releaseWithNone));
+  print(reported(releaseWithString));
+
+  // A forged mark never crashes: a value outside the arena restarts it, the same
+  // fallback a mark from a chunk the block outgrew takes. Only the literal after
+  // the restart is compared -- a value built before it is exactly what the
+  // restart hands back.
+  arenaRelease(1);
+  arenaRelease(999999);
+  print("survived");
+}
+main();
