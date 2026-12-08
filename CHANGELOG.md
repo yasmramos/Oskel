@@ -61,8 +61,10 @@ may change between minor versions.
   max, p95, p99) and table/JSON/CSV/raw output. It reads files, directories,
   globs and standard input, auto-detects JSON lines, JSON documents, CSV and
   text, and streams a JSON-lines source in 64 KiB chunks. The scanner reads
-  only the queried fields instead of building a map per line, so a large
-  `--count` query stays within the standard library's portable surface. The
+  only the queried fields instead of building a map per line. The `--count`
+  path takes an explicit arena scope around each chunk and line, so a 1M-record
+  stream holds near 14 MB instead of growing with the input (the VM was already
+  flat); the table and `--stats` paths keep what they emit. The
   `oskelp.example_osklog` CTest runs the unit tests, builds the binary and
   compares the native queries with the VM's.
 
