@@ -1531,6 +1531,20 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_thread_pcall.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread_pcall PROPERTIES TIMEOUT 60)
+
+    # The collector's contract with several workers (BACKLOG §8 item 7): four
+    # workers build and drop cyclic garbage while publishing maps through a
+    # channel, and the main thread keeps what it receives, so the shared
+    # registry and the deferred destruction list are exercised concurrently.
+    # The hosted image has no collector, so the exact totals are the shared
+    # contract; the VM half runs through the `tests/*.oskl` glob.
+    add_test(NAME oskel.build_hosted_thread_gc
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_thread_gc"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/89_std_thread_gc.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_thread_gc PROPERTIES TIMEOUT 60)
   endif()
 
   # Cross-compilation is the AOT backend's headline property: one host emits
