@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -851,6 +852,18 @@ struct AotRuntimeExtras {
   // mutex table because the two surfaces are independent: a program may use one
   // and not the other, and each keeps its own image byte for byte.
   int channelTableSlot = -1;
+  // The member names the program can reach through a constant `GETTABLE`. The
+  // runtime emits a body only for a bound method in this set; an unused method
+  // label becomes a trapping stub, so the dispatch tables keep their selector
+  // order without carrying every body.
+  std::unordered_set<std::string> usedMethods;
+  // The builtin globals the chunk actually seeds. A builtin body is emitted
+  // only when its name is here (or when another emitted body depends on it), so
+  // a program that never calls `sin` does not carry the math library.
+  std::unordered_set<std::string> usedBuiltins;
+  // A `**` instruction reaches `oskel_pow`, which shares the embedded `pow`;
+  // the scan is over every proto, not only the root.
+  bool needsPow = false;
 };
 
 void emitAotRuntime(CodeGen& code, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
