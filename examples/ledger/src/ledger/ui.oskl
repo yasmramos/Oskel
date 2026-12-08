@@ -7,7 +7,7 @@
 //
 // The pages are a sidebar `List` and four content views: an overview with KPI
 // cards and a trial balance, the journal, the chart of accounts and the three
-// text reports. `Panel` supplies the cards and the page background.
+// report tables. `Panel` supplies the cards and the page background.
 
 import std.ui as ui;
 import std.ui.layout as layout;
@@ -15,7 +15,6 @@ import ledger.money;
 import ledger.account;
 import ledger.core;
 import ledger.journal;
-import ledger.reports;
 import ledger.demo;
 
 const WIDTH = 1180;
@@ -28,7 +27,6 @@ const CANVAS = 0xFFF3F4F6;
 const WHITE = 0xFFFFFFFF;
 const INK = 0xFF111827;
 const MUTED = 0xFF6B7280;
-const SUBTLE = 0xFF9CA3AF;
 const NAVY = 0xFF111827;
 const NAVY_HOVER = 0xFF1F2937;
 const NAVY_TEXT = 0xFFD1D5DB;
@@ -53,6 +51,19 @@ fn _muted(text: string, size: int): any {
   return ui.Text(text, size).withColor(MUTED);
 }
 
+fn _table(columns: array, rows: array, weights: array, aligns: array,
+          rowHeight: int, size: int): any {
+  let table = ui.Table(columns, rows)
+    .withRowHeight(rowHeight)
+    .withSize(size)
+    .withColumnWeights(weights)
+    .withAlignments(aligns)
+    .withStyle(WHITE, 0xFFF8FAFC, 0xFFEFF6FF, INK, 0xFF1D4ED8)
+    .withHeaderStyle(0xFFF8FAFC, MUTED, 24);
+  table.padding = 8;
+  return table;
+}
+
 fn _card(title: string, value: string, note: string, color: int): any {
   return ui.Panel(WHITE, 18, ui.Column(6, [
     _muted(title, 12),
@@ -61,29 +72,22 @@ fn _card(title: string, value: string, note: string, color: int): any {
   ])).withSize(0, 112).withFlex(1, 1, 200);
 }
 
-fn _metric(label: string, amount: any): any {
-  return ui.Column(2, [
-    _muted(label, 11),
-    ui.Text(money.formatGrouped(amount), 18).withColor(INK),
-  ]);
-}
-
 fn _trialPanel(): any {
   let trial = core.trialBalance(_book);
-  let items = [];
+  let rows = [];
   for row in trial.rows {
-    let side = money.isZero(row.debit)
-      ? "Cr " + money.formatGrouped(row.credit)
-      : "Dr " + money.formatGrouped(row.debit);
-    items.push(row.code.padEnd(6) + row.name.padEnd(25) + side.padStart(16));
+    rows.push([
+      row.code,
+      row.name,
+      money.isZero(row.debit) ? "" : money.formatGrouped(row.debit),
+      money.isZero(row.credit) ? "" : money.formatGrouped(row.credit),
+    ]);
   }
-  return ui.Panel(WHITE, 18, ui.Column(10, [
+  return ui.Panel(WHITE, 16, ui.Column(8, [
     _section("Trial balance"),
-    ui.Text("Code  Account                      Debit / credit", 11)
-      .withColor(SUBTLE),
-    ui.List(items, -1, (index: int) => nil)
-      .withRowHeight(22).withSize(12)
-      .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+    _muted("Debits and credits by account.", 11),
+    _table(["Code", "Account", "Debit", "Credit"], rows,
+           [2, 8, 4, 4], ["left", "left", "right", "right"], 20, 11),
     ui.Text("Debits " + money.formatGrouped(trial.debitTotal)
       + "   Credits " + money.formatGrouped(trial.creditTotal), 11)
       .withColor(MUTED),
@@ -92,33 +96,32 @@ fn _trialPanel(): any {
 
 fn _recentPanel(): any {
   let entries = core.sortedEntries(_book);
-  let items = [];
+  let rows = [];
   var index = len(entries) - 1;
-  while (index >= 0 && len(items) < 5) {
+  while (index >= 0 && len(rows) < 5) {
     let entry = entries[index];
-    items.push(entry.date + "  " + entry.memo);
+    rows.push([entry.date, entry.memo]);
     index = index - 1;
   }
-  return ui.Panel(WHITE, 18, ui.Column(10, [
+  return ui.Panel(WHITE, 16, ui.Column(8, [
     _section("Recent entries"),
-    ui.Text("Newest first, from the journal.", 11).withColor(SUBTLE),
-    ui.List(items, -1, (index: int) => nil)
-      .withRowHeight(24).withSize(12)
-      .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+    _muted("Newest first, from the journal.", 11),
+    _table(["Date", "Memo"], rows, [2, 5], ["left", "left"], 22, 11),
   ])).withFlex(1, 1, 420);
 }
 
 fn _sheetPanel(sheet: any): any {
-  return ui.Panel(WHITE, 18, ui.Column(10, [
+  let total = money.add(sheet.totalLiabilities, sheet.totalEquity);
+  let rows = [
+    ["Total assets", money.formatGrouped(sheet.totalAssets)],
+    ["Total liabilities", money.formatGrouped(sheet.totalLiabilities)],
+    ["Total equity", money.formatGrouped(sheet.totalEquity)],
+    ["Total liabilities and equity", money.formatGrouped(total)],
+  ];
+  return ui.Panel(WHITE, 14, ui.Column(8, [
     _section("Balance sheet"),
-    ui.FlexLayout(layout.Direction.ROW, [
-      _metric("Total assets", sheet.totalAssets).withFlex(1, 1, 120),
-      _metric("Total liabilities", sheet.totalLiabilities).withFlex(1, 1, 120),
-      _metric("Total equity", sheet.totalEquity).withFlex(1, 1, 120),
-    ]).withGap(40).withWrap(true),
-    ui.Text("Assets = liabilities + equity  ·  "
-      + (sheet.balanced ? "balanced" : "out of balance"), 11)
-      .withColor(sheet.balanced ? GREEN : ORANGE),
+    _table(["Section", "Amount"], rows, [4, 2],
+           ["left", "right"], 20, 11),
   ])).withFlex(1, 1, -1);
 }
 
@@ -143,69 +146,150 @@ fn _overviewPage(): array {
 }
 
 fn _journalPage(): array {
-  let items = [];
+  let rows = [];
   for entry in core.sortedEntries(_book) {
-    items.push(entry.date + "  " + entry.id + "  "
-      + entry.memo.padEnd(30)
-      + money.formatGrouped(journal.totalDebit(entry)).padStart(14));
+    rows.push([
+      entry.date,
+      entry.id,
+      entry.memo,
+      money.formatGrouped(journal.totalDebit(entry)),
+    ]);
   }
   return [
     _section("Journal"),
     _muted("Every posted entry, oldest first.", 12),
-    ui.Panel(WHITE, 18, ui.Column(8, [
-      ui.Text("Date        Id            Memo                            Amount", 11)
-        .withColor(SUBTLE),
-      ui.List(items, -1, (index: int) => nil)
-        .withRowHeight(26).withSize(13)
-        .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
-    ])).withFlex(1, 1, -1),
+    ui.Panel(WHITE, 18,
+      _table(["Date", "Id", "Memo", "Amount"], rows,
+             [2, 3, 7, 2], ["left", "left", "left", "right"], 26, 13))
+      .withFlex(1, 1, -1),
   ];
 }
 
 fn _accountsPage(): array {
-  let items = [];
+  let rows = [];
   for value in _book.chart {
     let amount = core.balance(_book, value.code);
     if (!_showZero && money.isZero(amount)) {
       continue;
     }
-    items.push(value.code.padEnd(6) + value.name.padEnd(28)
-      + account.typeName(value.type).padEnd(11)
-      + money.formatGrouped(amount).padStart(14));
+    rows.push([
+      value.code,
+      value.name,
+      account.typeName(value.type),
+      money.formatGrouped(amount),
+    ]);
   }
   return [
     _section("Chart of accounts"),
     _muted("Balances are signed: debits minus credits.", 12),
     ui.Panel(WHITE, 18, ui.Column(10, [
-      ui.Text("Code  Account                       Type        Balance", 11)
-        .withColor(SUBTLE),
       ui.Checkbox("Show zero balances", _showZero, (checked: bool) => {
         _showZero = checked;
         _refresh();
       }),
-      ui.List(items, -1, (index: int) => nil)
-        .withRowHeight(24).withSize(12)
-        .withStyle(WHITE, 0xFFF9FAFB, WHITE, INK, INK),
+      _table(["Code", "Account", "Type", "Balance"], rows,
+             [1, 5, 2, 2], ["left", "left", "left", "right"], 24, 12),
     ])).withFlex(1, 1, -1),
   ];
 }
 
-fn _reportCard(title: string, text: string): any {
-  return ui.Panel(WHITE, 14, ui.Column(6, [
+fn _tableCard(title: string, note: string, columns: array, rows: array,
+              weights: array, aligns: array): any {
+  return ui.Panel(WHITE, 12, ui.Column(6, [
     ui.Text(title, 15).withColor(INK),
-    ui.Text(text, 10).withWrap().withColor(MUTED),
+    _muted(note, 10),
+    _table(columns, rows, weights, aligns, 20, 11),
   ])).withFlex(1, 1, 280);
 }
 
+fn _balanceColumn(title: string, rows: array): any {
+  return ui.Column(4, [
+    ui.Text(title, 12).withColor(INK),
+    _table(["Code", "Account", "Amount"], rows, [2, 7, 3],
+           ["left", "left", "right"], 20, 11),
+  ]).withFlex(1, 1, -1);
+}
+
+fn _balanceCard(sheet: any): any {
+  let assetRows = [];
+  for row in sheet.assets {
+    assetRows.push([row.code, row.name, money.formatGrouped(row.amount)]);
+  }
+  assetRows.push(["", "Total assets", money.formatGrouped(sheet.totalAssets)]);
+
+  let liabilityRows = [];
+  for row in sheet.liabilities {
+    liabilityRows.push([row.code, row.name, money.formatGrouped(row.amount)]);
+  }
+  liabilityRows.push(["", "Total liabilities",
+                      money.formatGrouped(sheet.totalLiabilities)]);
+
+  let equityRows = [];
+  for row in sheet.equity {
+    equityRows.push([row.code, row.name, money.formatGrouped(row.amount)]);
+  }
+  equityRows.push(["", "Retained earnings",
+                   money.formatGrouped(sheet.retainedEarnings)]);
+  equityRows.push(["", "Total equity",
+                   money.formatGrouped(sheet.totalEquity)]);
+
+  let total = money.add(sheet.totalLiabilities, sheet.totalEquity);
+  return ui.Panel(WHITE, 12, ui.Column(6, [
+    ui.Text("Balance sheet", 15).withColor(INK),
+    _muted("Assets, liabilities and equity.", 10),
+    ui.FlexLayout(layout.Direction.ROW, [
+      _balanceColumn("Assets", assetRows),
+      _balanceColumn("Liabilities", liabilityRows),
+      _balanceColumn("Equity", equityRows),
+    ]).withGap(16),
+    ui.Text("Total liabilities and equity " + money.formatGrouped(total)
+      + "  ·  " + (sheet.balanced ? "balanced" : "out of balance"), 11)
+      .withColor(sheet.balanced ? GREEN : ORANGE),
+  ])).withFlex(1, 1, -1);
+}
+
 fn _reportsPage(): array {
+  let trial = core.trialBalance(_book);
+  let trialRows = [];
+  for row in trial.rows {
+    trialRows.push([
+      row.code,
+      row.name,
+      money.isZero(row.debit) ? "" : money.formatGrouped(row.debit),
+      money.isZero(row.credit) ? "" : money.formatGrouped(row.credit),
+    ]);
+  }
+
+  let income = core.incomeStatement(_book);
+  let incomeRows = [["", "Revenue", ""]];
+  for row in income.revenue {
+    incomeRows.push([row.code, row.name, money.formatGrouped(row.amount)]);
+  }
+  incomeRows.push(["", "Total revenue",
+                   money.formatGrouped(income.totalRevenue)]);
+  incomeRows.push(["", "Expenses", ""]);
+  for row in income.expenses {
+    incomeRows.push([row.code, row.name, money.formatGrouped(row.amount)]);
+  }
+  incomeRows.push(["", "Total expenses",
+                   money.formatGrouped(income.totalExpenses)]);
+  incomeRows.push(["", "Net income", money.formatGrouped(income.netIncome)]);
+
+  let sheet = core.balanceSheet(_book);
   return [
     _section("Reports"),
-    _muted("Plain-text reports, ready to print or export.", 12),
+    _muted("The same figures as the CLI reports, with real columns.", 12),
     ui.FlexLayout(layout.Direction.ROW, [
-      _reportCard("Trial balance", reports.trialBalance(_book, false)),
-      _reportCard("Income statement", reports.incomeStatement(_book, false)),
-      _reportCard("Balance sheet", reports.balanceSheet(_book, false)),
+      _tableCard("Trial balance", "Every non-zero account.",
+                 ["Code", "Account", "Debit", "Credit"], trialRows,
+                 [2, 8, 4, 4], ["left", "left", "right", "right"])
+        .withFlex(1, 1, 420),
+      _tableCard("Income statement", "Revenue, expenses and net income.",
+                 ["Code", "Account", "Amount"], incomeRows,
+                 [2, 7, 3], ["left", "left", "right"])
+        .withFlex(1, 1, 420),
     ]).withGap(16).withWrap(true),
+    _balanceCard(sheet),
   ];
 }
 
