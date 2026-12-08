@@ -21,7 +21,7 @@ a section is a closed item.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 6 | 4 | 2 | 6 | 6 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 6 | 4 | 2 | 7 | 5 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 2 | 4 | 1 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **19** | **61** | **34** | **27** | **87** |
+| | **Total** | **0** | **19** | **61** | **34** | **28** | **86** |
 
 <!-- backlog-dashboard:end -->
 
@@ -136,34 +136,43 @@ a section is a closed item.
     -> 128 ns, class construction 3843 -> 3390 ns, `classes` 994 -> 904 ms and
     `classes-shared` 867 -> 792 ms.
 
-14. **[P1] The VM builds a method table and one closure per method for every
-    instance.** `Point(1, 2)` runs three calls (`$class$fields$Point`,
+14. **[P1] [done]** The VM built a method table and one closure per method for
+    every instance. `Point(1, 2)` ran three calls (`$class$fields$Point`,
     `$class$methods$Point`, `$setClass`) and, for each method that captures
-    `self`, a closure, its cell and a `methods` map — so a two-field class with
-    one method costs 3.4 us per instance against 0.8 us for the same class
-    without methods, and the instance becomes a garbage cycle (map -> methods
-    -> closure -> cell -> map) that only the collector can reclaim. Measured on
-    `cls_d` (no method) 1956 ms, `cls_a` (a method that captures nothing) 2289
-    ms and `cls_b` (a method that captures `self`) 4185 ms over 2M instances;
-    the closure alone is ~180 ns, so ~950 ns is the table, the cycle and its
-    memory.
+    `self`, a closure, its cell and a `methods` map, so a two-field class with
+    one method cost 3.4 us per instance against 0.8 us without methods and the
+    instance became a garbage cycle (map -> methods -> closure -> cell -> map)
+    that only the collector could reclaim.
 
-    The AOT backend already shares one table per class (PHASE 6.8,
-    `detectSharedMethodTables` in `src/frontend/native/lower.cpp`): it caches
-    the builder's table, tags the entries `Unbound` with `self` as a hidden
-    parameter and prepends the receiver in `bound_call`, and it declines the
-    class when a method name is read as a value anywhere. The VM, WASM and the
-    frontend do not, which is what `benchmarks/classes-shared.oskl` measures.
+    The VM now shares one table per class, like the AOT backend (PHASE 6.8).
+    `analyzeMethodBuilder` (`include/native/method_table.h`) is the single shape
+    check both engines read: a `$class$methods$Name` builder with `self` in, a
+    fresh map, one `CLOSURE` + `SETTABLE` pair per method and every method
+    capturing exactly the builder's `self`. `VM::prepareSharedMethodTables`
+    marks those protos at load, the builder's first call caches its table
+    (`sharedMethodSlot`), and every later construction of the class answers from
+    the cache without a frame. The stored bodies stay unbound: `memberGet` and
+    the fused `boundMethodFor` bind the receiver (`ops::bindUserMethod`) and
+    `pushFrameImpl` substitutes a cell holding it for upvalue 0 in *that* frame
+    only, so the shared closure is never mutated and a reentrant call on another
+    instance cannot see the wrong receiver. A reassigned method copies the table
+    first, so the class's other instances keep the original.
 
-    The fix is in the frontend, not in the VM: desugar a method with `self` as
-    its first parameter and the builder memoised into a per-class global, so
-    the table is class-wide and the receiver travels at each call. Then each
-    engine's `memberGet` binds a user method on a bare read (the bound-method
-    cache from item 12 already covers the call path), `pushFrame` injects a
-    bound receiver, and the AOT's existing `Unbound` path is reused instead of
-    rewritten. A class whose method name is read as a value keeps the
-    per-instance table, as the AOT does today. This is a cross-engine change
-    (parser, VM, AOT, WASM) and needs its own PR.
+    The VM shares under the same rules as the AOT, and both read them from
+    `memberNamesReadAsValue`/`isShareableTable`: a method name read as a value
+    anywhere keeps the class on the per-instance table (a read must answer a
+    bound closure, and `p.m == p.m` answers the same one), and so does a
+    `$super$Parent` entry or a method that never mentions `self`.
+
+    Measured best of three on the development host: `cls_d` (fields and `init`,
+    2M instances) 4650 -> 3190 ms, `cls_b` (plus a method that reads `self`)
+    5910 -> 4190 ms, and `benchmarks/classes.oskl` 905 -> 710 ms. The WASM
+    backend keeps the per-instance table: its `memberGet` is generic and has no
+    per-proto flag to branch on yet (BACKLOG §6).
+
+    Fixture: `tests/102_shared_method_table.oskl` (VM and AOT parity) pins the
+    receiver binding, the reentrant `cross` call, the identity of a read, the
+    copy-on-write reassignment and a loop over fresh instances.
 
 ---
 

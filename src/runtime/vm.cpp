@@ -13,6 +13,8 @@
 
 #include "ffi_marshal.h"
 #include "runtime/builtins.h"
+#include "native/method_table.h"
+
 #include "runtime/ops.h"
 #include "runtime/threading.h"
 
@@ -186,9 +188,13 @@ bool VM::boundMethodFor(const Value& receiver, const std::string& name, Value& o
   } else if (receiver.isStr()) {
     identity = &receiver.asStr();
   } else if (receiver.isMap()) {
-    // A stored field or a class method wins over a bound builtin, exactly as
-    // `memberGet` orders them, so the fused path must leave those alone.
-    if (receiver.map().get(name) || (receiver.map().methods && receiver.map().methods->get(name))) {
+    // A stored field wins over a bound builtin, exactly as `memberGet` orders
+    // them, so the fused path must leave it alone. A class method from a
+    // shared table is bound here so the call reuses the cached closure; one
+    // from a per-instance table is already bound and falls through.
+    if (receiver.map().get(name)) return false;
+    if (receiver.map().methods && receiver.map().methods->get(name) &&
+        !receiver.map().methods->sharedMethods) {
       return false;
     }
     identity = &receiver.map();
@@ -214,7 +220,17 @@ bool VM::boundMethodFor(const Value& receiver, const std::string& name, Value& o
     return true;
   }
   Value method;
-  if (!bindMethod(*this, receiver, name, method)) return false;
+  // A class method wins over a bound builtin of the same name, exactly as
+  // `memberGet` orders them (`c.set(x)` is the class's `set`, not the map's).
+  const Value* userMethod =
+      receiver.isMap() && receiver.map().methods ? receiver.map().methods->get(name) : nullptr;
+  if (userMethod != nullptr) {
+    if (!receiver.map().methods->sharedMethods) return false;
+    method = ops::bindUserMethod(*userMethod, receiver);
+    if (method.isNil()) return false;
+  } else if (!bindMethod(*this, receiver, name, method)) {
+    return false;
+  }
   entry.receiver = receiver;
   entry.identity = identity;
   entry.name = name;
@@ -263,6 +279,15 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   }
 
   const Bytecode& proto = *function->proto;
+  // A bound method shares its body with every instance of the class: the
+  // receiver replaces the captured `self` cell in *this* frame only, so the
+  // shared closure is never mutated and a reentrant call cannot clobber it.
+  std::vector<CellPtr> frameUpvalues = function->upvalues;
+  if (function->hasSelf && !frameUpvalues.empty()) {
+    CellPtr self = makeRef<Cell>();
+    self->value = function->selfReceiver;
+    frameUpvalues[0] = std::move(self);
+  }
   // A variadic function accepts `numParams - 1` or more arguments: the extras
   // are packed into an array bound to the last parameter (PHASE 6.5). A
   // non-variadic one needs the exact count. A variadic proto with no parameter
@@ -311,7 +336,8 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   // GETUPVAL/SETUPVAL and nested CLOSUREs resolve through it (PHASE 6b).
   // `resultScratch` defaults to kNoResult; `call` overwrites it with the
   // dedicated scratch slot right after pushing the frame.
-  CallFrame frame{function->proto, 0, kNoResult, resultReg, regBase, localBase, function->upvalues};
+  CallFrame frame{function->proto,         0, kNoResult, resultReg, regBase, localBase,
+                  std::move(frameUpvalues)};
   // Push the debug stack entry first, then the frame, then bump `depth`: if any
   // of the three allocations throws, the frame stack, the debug stack and
   // `depth` must all still agree with each other, because `call`'s unwind and
@@ -526,12 +552,38 @@ void VM::installExterns(const Bytecode& proto) {
   }
 }
 
+void VM::prepareSharedMethodTables(const Bytecode& proto) {
+  sharedMethodTables_.clear();
+  // A class whose method name is read as a value keeps the per-instance table,
+  // exactly as the AOT backend does: the stored closure is then the value, so
+  // two reads answer the same object and a reassignment cannot reach the
+  // class's other instances through a closure the program already holds.
+  const std::unordered_set<std::string> readAsValue = memberNamesReadAsValue(proto);
+  const std::unordered_set<std::string> parents = parentMethodBuilders(proto);
+  std::vector<const Bytecode*> stack{&proto};
+  while (!stack.empty()) {
+    const Bytecode* current = stack.back();
+    stack.pop_back();
+    MethodTableShape shape;
+    current->sharedMethodSlot = -1;
+    if (analyzeMethodBuilder(*current, shape) && isShareableTable(shape, readAsValue) &&
+        parents.count(current->name) == 0) {
+      current->sharedMethodSlot = static_cast<int>(sharedMethodTables_.size());
+      sharedMethodTables_.emplace_back();
+    }
+    for (const std::shared_ptr<Bytecode>& child : current->children) {
+      if (child) stack.push_back(child.get());
+    }
+  }
+}
+
 Value VM::run(const Bytecode& bytecode) {
   // Resolve `extern "C"` symbols before executing anything: the module bodies
   // (children) that declare them run as part of this chunk, so their bindings
   // must exist first.
   installExterns(bytecode);
   installAsmTraps(bytecode);
+  prepareSharedMethodTables(bytecode);
   const int registerCount = bytecode.numRegisters > 0 ? bytecode.numRegisters : 0;
   const int localCount = bytecode.numLocals > 0 ? bytecode.numLocals : 0;
   registers_.assign(static_cast<size_t>(registerCount), Value{});
@@ -579,6 +631,20 @@ Value VM::runFrames(std::size_t stopDepth) {
   auto leaveFrame = [&](const Value& result) {
     CallFrame finished = std::move(frames_.back());
     frames_.pop_back();
+    // A shared class method table is built once (PHASE 6.8): the builder's
+    // result is cached on the way out, so every later construction of the class
+    // reuses it instead of rebuilding the table and its closures.
+    if (finished.proto && finished.proto->sharedMethodSlot >= 0 && result.isMap()) {
+      MapPtr& slot =
+          sharedMethodTables_[static_cast<std::size_t>(finished.proto->sharedMethodSlot)];
+      if (!slot) {
+        result.map().sharedMethods = true;
+        for (auto& entry : result.map().entries) {
+          if (entry.second.isFunc()) entry.second.func().isMethodBody = true;
+        }
+        slot = result.mapPtr();
+      }
+    }
     if (finished.resultReg != kNoResult) {
       registers_[finished.resultReg] = result;
     } else if (finished.resultScratch != kNoResult) {
@@ -931,6 +997,16 @@ Value VM::runFrames(std::size_t stopDepth) {
                col);
         }
         FuncPtr function = calleeValue.funcPtr();
+        // A shared class method table is built once: the first construction
+        // caches it, every later one answers from the cache without a frame.
+        if (function->proto && function->proto->sharedMethodSlot >= 0 && !function->hasSelf) {
+          const MapPtr& table =
+              sharedMethodTables_[static_cast<std::size_t>(function->proto->sharedMethodSlot)];
+          if (table) {
+            setReg(instruction.a, Value(table));
+            break;
+          }
+        }
         const int argc = instruction.b;
         // The arguments are the caller's own window, R[a+1 .. a+argc]. Reading
         // them in place is what keeps a call allocation-free: only a native

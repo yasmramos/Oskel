@@ -24,6 +24,12 @@ bool contains(Runtime& rt, const Value& needle, const Value& haystack, int line,
 
 Value indexGet(Runtime& rt, const Value& object, const Value& index, int line, int col);
 void indexSet(Runtime& rt, const Value& object, const Value& index, Value value, int line, int col);
+// Binds a method read from a class-wide table to the receiver it was read
+// from (PHASE 6.8). The stored body is unbound: it reads `self` from upvalue 0,
+// and the call substitutes a cell holding `receiver` for that slot, so the one
+// shared closure serves every instance and a reentrant call cannot clobber it.
+Value bindUserMethod(const Value& body, const Value& receiver);
+
 Value memberGet(Runtime& rt, const Value& object, const std::string& name, int line, int col);
 void memberSet(Runtime& rt, const Value& object, const std::string& name, Value value, int line, int col);
 

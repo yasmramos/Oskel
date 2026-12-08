@@ -565,6 +565,11 @@ struct Map : RefCounted, GcNode {
   // never appear in `entries` (iteration, `len` and printing see fields only).
   std::string className;
   MapPtr methods;
+  // True when `methods` is the class-wide table the VM builds once and shares
+  // between every instance (PHASE 6.8). A method read from such a table is
+  // bound to the receiver before it escapes, and a reassignment copies the
+  // table so the other instances keep the original method.
+  bool sharedMethods = false;
 
   Map() : GcNode(mapGcOps) {}
 
@@ -594,6 +599,16 @@ struct Function : RefCounted, GcNode {
   std::shared_ptr<const Bytecode> proto;
   std::vector<CellPtr> upvalues;
   std::vector<std::shared_ptr<void>> capturedGcNodes;
+  // A method bound to the receiver it was read from: `upvalues[0]` is the
+  // class's `self` cell, and the frame substitutes a cell holding
+  // `selfReceiver` for it, so the shared body is never mutated.
+  bool hasSelf = false;
+  Value selfReceiver;
+  // True for a body stored in a shared class method table: it reads `self`
+  // from upvalue 0 and nothing else, so a read binds the receiver into it. A
+  // closure the program assigned to the field is not one, so it is never
+  // rebound (its upvalues are its own captures).
+  bool isMethodBody = false;
   bool isNative() const { return static_cast<bool>(native); }
   bool isVm() const { return static_cast<bool>(proto); }
 };

@@ -566,6 +566,7 @@ void functionVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   for (const auto& captured : function.capturedGcNodes) {
     if (captured) visitor(*static_cast<GcNode*>(captured.get()), context);
   }
+  if (function.hasSelf) gcVisit(function.selfReceiver, visitor, context);
 }
 
 void functionClear(GcNode& node) {
@@ -573,6 +574,8 @@ void functionClear(GcNode& node) {
   function.native = nullptr;
   function.upvalues.clear();
   function.capturedGcNodes.clear();
+  function.hasSelf = false;
+  function.selfReceiver = Value();
 }
 
 std::size_t cellRefCount(const GcNode& node) {

@@ -4,6 +4,7 @@
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/entry.h"
+#include "native/method_table.h"
 #include "native/runtime.h"
 #include "native/value.h"
 
@@ -14,36 +15,9 @@
 #include <unordered_set>
 #include <vector>
 
-std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto) {
-  std::unordered_set<std::size_t> targets;
-  for (const Instruction& instr : proto.code) {
-    const bool isJump = instr.op == OpCode::JMP || instr.op == OpCode::JMP_IF_FALSE ||
-                        instr.op == OpCode::JMP_IF_TRUE;
-    if (!isJump) continue;
-    if (instr.jump >= 0 && static_cast<std::size_t>(instr.jump) <= proto.code.size()) {
-      targets.insert(static_cast<std::size_t>(instr.jump));
-    }
-  }
-  return targets;
-}
 
 // Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
 // an opcode that reads `a` without storing it is still reported as a write.
-static bool writesRegister(const Instruction& ins, int reg) {
-  switch (ins.op) {
-    case OpCode::JMP:
-    case OpCode::JMP_IF_FALSE:
-    case OpCode::JMP_IF_TRUE:
-    case OpCode::SETTABLE:
-    case OpCode::RETURN:
-    case OpCode::HALT:
-      return false;
-    case OpCode::ITER:
-      return ins.a == reg || ins.d == reg || ins.e == reg;
-    default:
-      return ins.a == reg;
-  }
-}
 
 // PHASE 14.1: whether a proto can hand the arena back to its entry mark when
 // it returns. Nothing it allocates may outlive the frame, so the answer is yes
@@ -174,39 +148,6 @@ std::vector<const Bytecode*> directCalls(
   return direct;
 }
 
-// The shared bound-method fusion analysis; `include/native/lower.h` documents
-// the contract. `lowerInstruction` parks the receiver in R[a] instead of
-// building a closure and hands it to `oskel_bound_call`.
-std::vector<int> fusedMemberCalls(const Bytecode& proto,
-                                  const std::unordered_set<std::size_t>& targets) {
-  constexpr std::size_t kWindow = 32;
-  std::vector<int> fused(proto.code.size() + 1, 0);
-  for (std::size_t i = 0; i < proto.code.size(); ++i) {
-    const Instruction& get = proto.code[i];
-    if (get.op != OpCode::GETTABLE || get.c >= 0) {
-      continue;
-    }
-    for (std::size_t j = i + 1; j < proto.code.size() && j <= i + kWindow; ++j) {
-      if (targets.count(j) != 0) {
-        break;  // control can enter the window
-      }
-      const Instruction& ins = proto.code[j];
-      if (ins.op == OpCode::JMP || ins.op == OpCode::JMP_IF_FALSE ||
-          ins.op == OpCode::JMP_IF_TRUE || ins.op == OpCode::RETURN || ins.op == OpCode::HALT) {
-        break;  // control leaves the window
-      }
-      if (!writesRegister(ins, get.a)) {
-        continue;
-      }
-      if (ins.op == OpCode::CALL && ins.a == get.a) {
-        fused[i] = get.c;
-        fused[j] = get.c;
-      }
-      break;  // R[a] was rewritten by something else
-    }
-  }
-  return fused;
-}
 
 namespace {
 
@@ -3388,121 +3329,30 @@ void detectSharedMethodTables(const std::vector<const Bytecode*>& protos,
 
   std::unordered_set<std::string> readAsValue;
   for (const Bytecode* p : protos) {
-    const std::unordered_set<std::size_t> targets = jumpTargetIndices(*p);
-    const std::vector<int> fused = fusedMemberCalls(*p, targets);
-    for (std::size_t i = 0; i < p->code.size(); ++i) {
-      const Instruction& in = p->code[i];
-      if (in.op != OpCode::GETTABLE || in.c >= 0 || fused[i] != 0) continue;
-      const Value& key = p->constants.at(static_cast<std::size_t>(-in.c - 1));
-      if (key.isStr()) readAsValue.insert(key.asStr());
-    }
+    for (const std::string& name : memberNamesReadAsValue(*p)) readAsValue.insert(name);
   }
 
   // A builder that another builder calls is a parent: its table is cloned and
   // reached through `$super$Parent`, which needs a per-instance table.
   std::unordered_set<std::string> hasChild;
   for (const Bytecode* p : protos) {
-    if (!isMethodBuilder(*p)) continue;
-    for (const Instruction& in : p->code) {
-      std::string name;
-      if (in.op == OpCode::GETGLOBAL && in.b >= 0 &&
-          static_cast<std::size_t>(in.b) < p->constants.size()) {
-        const Value& v = p->constants[static_cast<std::size_t>(in.b)];
-        if (v.isStr()) name = v.asStr();
-      } else if (in.op == OpCode::GETTABLE && in.c < 0) {
-        const Value& v = p->constants.at(static_cast<std::size_t>(-in.c - 1));
-        if (v.isStr()) name = v.asStr();
-      }
-      if (name.rfind(prefix, 0) == 0 && name != p->name) hasChild.insert(name);
-    }
+    for (const std::string& name : parentMethodBuilders(*p)) hasChild.insert(name);
   }
 
   for (const Bytecode* p : protos) {
     if (!isMethodBuilder(*p)) continue;
     if (hasChild.count(p->name) != 0) continue;
-    if (p->numParams != 1 || p->variadic || !p->upvalues.empty()) continue;
-    int tableReg = -1;
-    std::vector<const Bytecode*> methods;
-    bool ok = true;
-    for (std::size_t i = 0; i < p->code.size() && ok; ++i) {
-      const Instruction& in = p->code[i];
-      switch (in.op) {
-        case OpCode::NEWTABLE:
-          if (tableReg != -1 || in.c != 1) {
-            ok = false;
-            break;
-          }
-          tableReg = in.a;
-          break;
-        case OpCode::CALL:
-        case OpCode::GETGLOBAL:
-        case OpCode::GETTABLE:
-        case OpCode::SETGLOBAL:
-        case OpCode::GETUPVAL:
-        case OpCode::SETUPVAL:
-          ok = false;
-          break;
-        case OpCode::CLOSURE: {
-          if (i + 1 >= p->code.size() || tableReg == -1) {
-            ok = false;
-            break;
-          }
-          const Instruction& store = p->code[i + 1];
-          if (store.op != OpCode::SETTABLE || store.a != in.a || store.b != tableReg ||
-              store.c >= 0) {
-            ok = false;
-            break;
-          }
-          if (in.b < 0 || static_cast<std::size_t>(in.b) >= p->children.size()) {
-            ok = false;
-            break;
-          }
-          const Bytecode* method = p->children[static_cast<std::size_t>(in.b)].get();
-          if (method == nullptr || method->variadic || method->upvalues.size() != 1 ||
-              !method->upvalues[0].inParentLocal || method->upvalues[0].index != 0) {
-            ok = false;
-            break;
-          }
-          const Value& key = p->constants.at(static_cast<std::size_t>(-store.c - 1));
-          if (!key.isStr() || key.asStr().rfind("$", 0) == 0 ||
-              readAsValue.count(key.asStr()) != 0) {
-            ok = false;
-            break;
-          }
-          methods.push_back(method);
-          ++i;  // the paired SETTABLE
-          break;
-        }
-        case OpCode::DECLLOCAL:
-        case OpCode::SETLOCAL:
-        case OpCode::GETLOCAL:
-        case OpCode::MOVE:
-        case OpCode::LOADK:
-        case OpCode::RETURN:
-        case OpCode::HALT:
-          break;
-        default:
-          ok = false;
-          break;
-      }
-    }
-    if (!ok || tableReg == -1 || methods.size() != p->children.size()) continue;
-    for (const Bytecode* method : methods) {
-      for (const std::shared_ptr<Bytecode>& child : method->children) {
-        if (!child) continue;
-        for (const UpvalDesc& desc : child->upvalues) {
-          if (!desc.inParentLocal && desc.index > 0) ok = false;
-        }
-      }
-    }
-    if (!ok) continue;
+    MethodTableShape shape;
+    if (!analyzeMethodBuilder(*p, shape)) continue;
+    if (!isShareableTable(shape, readAsValue)) continue;
     SharedMethodTable table;
     table.builder = p;
-    table.className = p->name.substr(prefix.size());
+    table.className = shape.className;
     const std::size_t index = tables.size();
     tables.push_back(std::move(table));
     tableOf[p] = index;
-    for (const Bytecode* method : methods) unboundSelfSlots[method] = method->numLocals;
+    for (const auto& entry : shape.methods)
+      unboundSelfSlots[entry.second] = entry.second->numLocals;
   }
 }
 

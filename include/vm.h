@@ -166,6 +166,10 @@ class VM : public Runtime {
   // native build instead of failing with an undefined global. An unused
   // declaration is harmless: it binds the trap and nothing calls it.
   void installAsmTraps(const Bytecode& proto);
+  // Marks every `$class$methods$Name` builder whose table can be shared and
+  // sizes `sharedMethodTables_` (PHASE 6.8). The first call to such a builder
+  // fills its slot; every later construction of the class reuses the table.
+  void prepareSharedMethodTables(const Bytecode& proto);
 
   // Returns the dotted path to `name` when it exists as a member of a visible
   // global table, or "" when it does not. A forgotten namespace root is a
@@ -225,6 +229,14 @@ class VM : public Runtime {
   // Fills `out` with the bound method for `receiver.name` and returns true, or
   // returns false when the member is not a builtin method of that receiver.
   bool boundMethodFor(const Value& receiver, const std::string& name, Value& out);
+  void invalidateBoundMethods() override {
+    boundMethods_.clear();
+    lastBoundIdentity_ = nullptr;
+    lastBoundName_.clear();
+    lastBoundMethod_ = Value();
+  }
+  // One shared class method table per builder, indexed by `sharedMethodSlot`.
+  std::vector<MapPtr> sharedMethodTables_;
 
   // Runs until HALT or until a RETURN drops below `stopDepth`; the latter
   // returns the value produced by the frame that crossed the boundary.

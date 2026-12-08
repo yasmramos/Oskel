@@ -9,6 +9,19 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **A class builds its method table once, not once per instance.** `Point(1, 2)`
+  used to allocate a fresh `methods` map plus one closure and one captured cell
+  per method, and the instance became a garbage cycle the collector had to
+  reclaim. The table is now shared by the whole class: the stored bodies are
+  unbound, a read binds the receiver it was read from, and the frame
+  substitutes that receiver for the captured `self` slot, so a reentrant call on
+  another instance still sees its own. A reassigned method copies the table
+  first, so the class's other instances keep the original. Reading the same
+  method twice from one instance still answers the same value, and a method
+  that never mentions `self` keeps the old per-instance representation.
+
 ### Added
 
 - **SQL text (`std.sql`).** A portable module for the text half of SQL:
