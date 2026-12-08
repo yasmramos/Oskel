@@ -249,9 +249,9 @@ void writeStructFields(Runtime& rt, const StructLayout& layout, const Value& val
 // Serialises a Oskel struct value (a map) into the C bytes of its layout. The
 // buffer is sized to the layout and zero-filled, so the padding a C compiler
 // leaves between fields is deterministic.
-void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& value,
-                      const std::string& name, std::size_t argIndex, std::vector<char>& bytes,
-                      CallScratch* scratch) {
+[[maybe_unused]] void writeStructBytes(Runtime& rt, const StructLayout& layout, const Value& value,
+                                       const std::string& name, std::size_t argIndex,
+                                       std::vector<char>& bytes, CallScratch* scratch) {
   bytes.assign(layout.size, 0);
   writeStructFields(rt, layout, value,
                     "argument " + std::to_string(argIndex + 1) + " of '" + name + "'", bytes, 0,
