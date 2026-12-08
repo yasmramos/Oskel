@@ -1035,8 +1035,8 @@ a section is a closed item.
     allocates and drops. `protoReleasesArena` rewinds only a frame whose
     allocations cannot escape, so a streaming program that calls a function per
     line keeps every per-line string and map: `examples/osklog` over 1M JSON
-    lines (117 MB) peaks at about 1.05 GB under `oskel build`, while the VM
-    stays near 11 MB. The measurement is in `examples/osklog/README.md`.
+    lines (129 MB) peaked at about 1.08 GB under `oskel build`, while the VM
+    stayed near 11 MB. The measurement is in `examples/osklog/README.md`.
 
     **The explicit half landed**: `arenaMark()`/`arenaRelease(mark)` and
     `std.mem.scoped(body)` let a block hand its temporaries back in one store
@@ -1051,11 +1051,12 @@ a section is a closed item.
       no source change. The rule has to be conservative in the same way the
       frame rewind is: no `SETGLOBAL`/`SETUPVAL`/`SETTABLE` that stores an
       arena value into a slot declared outside the loop, and no call to user
-      code. `examples/osklog` is the case that needs the explicit form instead:
-      its per-line work runs in a `forEachLine` callback and writes `ctx`, so a
-      conservative analysis refuses it (correctly -- `--json` and `--csv`
-      accumulate rows in `ctx`, and only the `-c`/`--stats` paths could use a
-      scope safely).
+      code. `examples/osklog` shows both halves: its `--count` path takes the
+      explicit scope in `handleJsonLine` plus `forEachLineScoped` (1M records
+      now peak near 14 MB), while its table path keeps rows and its `--stats`
+      path keeps every value for the median and p95, so neither can be scoped
+      as it stands. A conservative analysis refuses all of it for the same
+      reason.
     - **A collector**, for the values a scope cannot bound (a program that
       genuinely keeps what it builds). Until then a streaming program uses
       `mem.scoped` where its values do not escape, bounds the input with

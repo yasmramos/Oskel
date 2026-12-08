@@ -150,53 +150,55 @@ same query: count the records whose `status` is at least 500.
 
 | Command | Time |
 | --- | ---: |
-| `osklog --help` | **0.47 ms** |
-| `jq --version` | 1.36 ms |
-| `python3 -c pass` | 12.14 ms |
-| `node -e ''` | 24.65 ms |
+| `osklog --help` | **0.48 ms** |
+| `jq --version` | 1.37 ms |
+| `python3 -c pass` | 12.21 ms |
+| `node -e ''` | 24.31 ms |
 
-### 1 000 records (10.2 ms end to end)
+### 1 000 records (9.2 ms end to end)
 
 | Tool | Time |
 | --- | ---: |
-| `jq ... \| wc -l` | 6.0 ms |
-| **`osklog`** | **10.2 ms** |
-| `python3` script | 22.9 ms |
-| `node` script | 27.5 ms |
+| `jq ... \| wc -l` | 7.0 ms |
+| **`osklog`** | **9.2 ms** |
+| `python3` script | 23.0 ms |
+| `node` script | 35.3 ms |
 
 At this size jq wins: its C parser reads the whole record in one pass, while
-`osklog` pays a per-field scan. `osklog` is still about twice as fast as the
-Python and Node scripts end to end, because the static image starts in under a
-millisecond and the interpreters do not.
+`osklog` pays a per-field scan. `osklog` is still about 2.5x faster than the
+Python script and 3.9x faster than the Node one end to end, because the static
+image starts in under a millisecond and the interpreters do not.
 
-### 1 000 000 records / 117 MB
+### 1 000 000 records / 129 MB
 
 | Tool | Time | Peak RSS |
 | --- | ---: | ---: |
-| `node` script | 0.90 s | 287 MB |
-| `jq ... \| wc -l` | 2.11 s | 11 MB |
-| `python3` script | 2.31 s | 11 MB |
-| **`osklog`** | **9.46 s** | **1.05 GB** |
+| `node` script | 0.81 s | 72 MB |
+| `python3` script | 2.40 s | 11 MB |
+| `jq ... \| wc -l` | 2.65 s | 11 MB |
+| **`osklog`** | **8.43 s** | **14 MB** |
 
 The throughput result is honest: CPython's `json.loads` and V8's `JSON.parse`
-are C/C++ parsers, and a pure-Oskel scanner is about 4.1x slower than CPython on
-a stream this large. The AOT arena is a bump allocator, so it does not reclaim
-the per-line strings; the peak RSS grows with the stream. The VM uses the cycle
-collector and stays near 11 MB, at the cost of speed.
-
-`std.mem.scoped` bounds that where a line's values do not outlive it -- a block
-hands back everything it allocated in one store:
+are C/C++ parsers, and a pure-Oskel scanner is about 3.5x slower than CPython on
+a stream this large. The memory result is the one that changed: `--count` takes
+an explicit arena scope around each chunk and each line, so the AOT image holds
+near 14 MB instead of growing with the input. The scope is
+`arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk
+(`forEachLineScoped`); the tail line is read again by seeking back instead of
+escaping the release as a carry string. `std.mem.scoped` is the general
+wrapper when a block's value is a scalar.
 
 ```oskel
-let size = mem.scoped(() => len(json.stringify(record)));
+let mark = arenaMark();
+let row = {record: nil, raw: line, json: true};
+let keep = handleRow(row, config, ctx);
+arenaRelease(mark);
 ```
 
-This program cannot use it as it stands: its per-line work runs in a callback
-that writes `ctx`, and `--json`/`--csv` accumulate the emitted rows there, so
-the scope would free the output. Only the counting paths could take one, which
-needs a second handler. The engine-side fix -- an implicit mark around a loop
-body whose allocations provably stay inside it -- is tracked in
-`docs/BACKLOG.md` §6 item 49.
+`--stats` is deliberately outside that scope: the median and p95 need every
+numeric value, so its array grows with the input. Table output keeps its rows
+for the same reason. An implicit loop mark for a body whose allocations
+provably stay inside it is still tracked in `docs/BACKLOG.md` §6 item 49.
 
 The deployment result is the one that matters for a CLI: a 1.5 MB static file
 that starts in under a millisecond, versus a 38 MB Python installation or a

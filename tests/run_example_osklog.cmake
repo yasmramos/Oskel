@@ -140,6 +140,29 @@ require_contains("native --json" "${native_json}" "{\"level\":\"warn\",\"status\
 run_native(--no-color -c -w status>=500 samples/access.log)
 require_success("native --count")
 require_contains("native --count" "${run_out}" "2")
+set(native_count "${run_out}")
+
+# The scoped JSON-lines reader reads the tail again by seeking back; CRLF and
+# a final line without a newline must not lose or double a record.
+file(WRITE "${project}/samples/crlf.jsonl"
+  "{\"status\":500}\r\n{\"status\":200}\r\n{\"status\":503}\r\n")
+file(WRITE "${project}/samples/last.jsonl"
+  "{\"status\":500}\n{\"status\":200}\n{\"status\":503}")
+run_native(--no-color -c -w status>=500 samples/crlf.jsonl)
+require_success("native CRLF count")
+require_contains("native CRLF count" "${run_out}" "2")
+
+run_native(--no-color -c -w status>=500 samples/last.jsonl)
+require_success("native last-line count")
+require_contains("native last-line count" "${run_out}" "2")
+
+run_native(--no-color -c --stats latency_ms samples/access.log)
+require_success("native count with stats")
+require_contains("native count with stats" "${run_out}" "10")
+
+run_oskelp(run -- -c -w status>=500 samples/access.log)
+require_success("VM --count")
+require_same("VM and native --count" "${run_out}" "${native_count}")
 
 run_native(--no-color -c -w level=error --format csv samples/access.csv)
 require_success("native CSV count")
