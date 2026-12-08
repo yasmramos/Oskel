@@ -1,0 +1,336 @@
+// Animation primitives for `std.ui`.
+//
+// `Tween` maps a time interval to a value with an easing curve. It is pure
+// state: `tickAt(now)` advances it from a caller-supplied clock, so a headless
+// test is deterministic and the native window loop and the browser bridge can
+// share the same code. `Animated` is the widget wrapper that applies a tween's
+// current value to a callback and forwards layout, painting and pointer state
+// to its child.
+//
+//   import std.ui as ui;
+//   import std.ui.animation as animation;
+//
+//   let bar = ui.ProgressBar(0, 100);
+//   let tween = animation.Tween(0.0, 100.0, 600)
+//     .withEasing(animation.Easing.EASE_OUT);
+//   let animated = animation.Animated(bar, tween,
+//     (value: double) => { _ = bar.setValue(int(value + 0.5)); });
+//   animated.start();
+//
+// The window loop calls `ui.tickAnimations(root)`, which advances an
+// `Animated` wrapper and then its child. A tween does not allocate per frame;
+// its fields are the whole state.
+
+import std.ui.widgets.Component as Component;
+
+enum Easing {
+  LINEAR,
+  EASE_IN,
+  EASE_OUT,
+  EASE_IN_OUT,
+  EASE_IN_CUBIC,
+  EASE_OUT_CUBIC,
+  EASE_IN_OUT_CUBIC,
+  BACK_OUT,
+}
+
+fn clamp01(value: double): double {
+  if (value < 0.0) {
+    return 0.0;
+  }
+  if (value > 1.0) {
+    return 1.0;
+  }
+  return value;
+}
+
+fn lerp(fromValue: double, toValue: double, progress: double): double {
+  return fromValue + (toValue - fromValue) * progress;
+}
+
+fn lerpInt(fromValue: int, toValue: int, progress: double): int {
+  return int(lerp(double(fromValue), double(toValue), progress));
+}
+
+fn ease(kind: Easing, progress: double): double {
+  let t = clamp01(progress);
+  if (kind == Easing.EASE_IN) {
+    return t * t;
+  }
+  if (kind == Easing.EASE_OUT) {
+    let inverse = 1.0 - t;
+    return 1.0 - inverse * inverse;
+  }
+  if (kind == Easing.EASE_IN_OUT) {
+    if (t < 0.5) {
+      return 2.0 * t * t;
+    }
+    let inverse = -2.0 * t + 2.0;
+    return 1.0 - inverse * inverse / 2.0;
+  }
+  if (kind == Easing.EASE_IN_CUBIC) {
+    return t * t * t;
+  }
+  if (kind == Easing.EASE_OUT_CUBIC) {
+    let inverse = 1.0 - t;
+    return 1.0 - inverse * inverse * inverse;
+  }
+  if (kind == Easing.EASE_IN_OUT_CUBIC) {
+    if (t < 0.5) {
+      return 4.0 * t * t * t;
+    }
+    let inverse = -2.0 * t + 2.0;
+    return 1.0 - inverse * inverse * inverse / 2.0;
+  }
+  if (kind == Easing.BACK_OUT) {
+    let c1 = 1.70158;
+    let c3 = c1 + 1.0;
+    let inverse = t - 1.0;
+    return 1.0 + c3 * inverse * inverse * inverse + c1 * inverse * inverse;
+  }
+  return t;
+}
+
+// A value that moves from `fromValue` to `toValue` over `durationMs`.
+// `startAt`/`start` begin the clock, `tickAt`/`tick` advance it, and `value`
+// reports the current eased value. A delay postpones the first movement; a
+// loop repeats the interval; `alternate` reverses every other loop.
+class Tween {
+  fromValue: double;
+  toValue: double;
+  durationMs: int;
+  delayMs: int = 0;
+  easing: Easing = Easing.LINEAR;
+  loop: bool = false;
+  alternate: bool = false;
+
+  startedAt: double = 0.0;
+  current: double;
+  displayProgress: double = 0.0;
+  active: bool = false;
+  completed: bool = false;
+
+  fn init(fromValue: double, toValue: double, durationMs: int) {
+    self.fromValue = fromValue;
+    self.toValue = toValue;
+    self.durationMs = durationMs > 0 ? durationMs : 0;
+    self.current = fromValue;
+  }
+
+  fn withDuration(durationMs: int) {
+    self.durationMs = durationMs > 0 ? durationMs : 0;
+    return self;
+  }
+
+  fn withDelay(delayMs: int) {
+    self.delayMs = delayMs > 0 ? delayMs : 0;
+    return self;
+  }
+
+  fn withEasing(easing: Easing) {
+    self.easing = easing;
+    return self;
+  }
+
+  fn withLoop(loop: bool) {
+    self.loop = loop;
+    return self;
+  }
+
+  fn withAlternate(alternate: bool) {
+    self.alternate = alternate;
+    return self;
+  }
+
+  // Start the tween at a caller-supplied time. A zero-duration tween is
+  // complete immediately and reports its destination value.
+  fn startAt(now: double) {
+    self.startedAt = now;
+    self.displayProgress = self.durationMs > 0 ? 0.0 : 1.0;
+    self.current = self.durationMs > 0 ? self.fromValue : self.toValue;
+    self.active = self.durationMs > 0;
+    self.completed = self.durationMs <= 0;
+    return self;
+  }
+
+  fn start() {
+    return self.startAt(clock());
+  }
+
+  fn stop() {
+    self.active = false;
+    return self;
+  }
+
+  fn reset() {
+    self.startedAt = 0.0;
+    self.current = self.fromValue;
+    self.displayProgress = 0.0;
+    self.active = false;
+    self.completed = false;
+    return self;
+  }
+
+  // Advance to `now` (epoch seconds) and return whether the displayed value
+  // changed. A delay that has not elapsed leaves the value at the origin.
+  fn tickAt(now: double): bool {
+    if (!self.active) {
+      return false;
+    }
+    let elapsed = (now - self.startedAt) * 1000.0;
+    if (elapsed <= 0.0 || elapsed < double(self.delayMs)) {
+      return false;
+    }
+    let local = elapsed - double(self.delayMs);
+    var progress = 0.0;
+    var finished = false;
+    if (self.durationMs <= 0) {
+      progress = 1.0;
+      finished = true;
+    } else if (self.loop) {
+      let cycles = int(local / double(self.durationMs));
+      progress = (local - double(cycles * self.durationMs)) /
+                 double(self.durationMs);
+      if (self.alternate && cycles % 2 == 1) {
+        progress = 1.0 - progress;
+      }
+    } else if (local >= double(self.durationMs)) {
+      progress = 1.0;
+      finished = true;
+    } else {
+      progress = local / double(self.durationMs);
+    }
+
+    let next = lerp(self.fromValue, self.toValue,
+                    ease(self.easing, progress));
+    if (next == self.current && progress == self.displayProgress) {
+      return false;
+    }
+    self.current = next;
+    self.displayProgress = progress;
+    if (finished) {
+      self.active = false;
+      self.completed = true;
+    }
+    return true;
+  }
+
+  fn tick(): bool {
+    return self.tickAt(clock());
+  }
+
+  fn value(): double {
+    return self.current;
+  }
+
+  fn progress(): double {
+    return self.displayProgress;
+  }
+
+  fn easedProgress(): double {
+    return ease(self.easing, self.displayProgress);
+  }
+
+  fn isRunning(): bool {
+    return self.active;
+  }
+
+  fn isFinished(): bool {
+    return self.completed;
+  }
+}
+
+// A transparent widget wrapper that advances a tween and applies its value to
+// `onValue`. Layout, painting, hit testing and pointer state belong to the
+// child, so wrapping a widget does not change how it measures or paints.
+class Animated extends Component {
+  child: any;
+  tween: Tween;
+  onValue: function;
+
+  fn init(child: any, tween: Tween, onValue: function) {
+    self.child = child;
+    self.tween = tween;
+    self.onValue = onValue;
+  }
+
+  fn startAt(now: double) {
+    _ = self.tween.startAt(now);
+    self.onValue(self.tween.value());
+    return self;
+  }
+
+  fn start() {
+    return self.startAt(clock());
+  }
+
+  fn stop() {
+    _ = self.tween.stop();
+    return self;
+  }
+
+  fn reset() {
+    _ = self.tween.reset();
+    self.onValue(self.tween.value());
+    return self;
+  }
+
+  fn tickAt(now: double): bool {
+    if (!self.tween.tickAt(now)) {
+      return false;
+    }
+    self.onValue(self.tween.value());
+    return true;
+  }
+
+  fn tick(): bool {
+    return self.tickAt(clock());
+  }
+
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (self.child != nil) {
+      _ = self.child.withDisabled(enabled);
+    }
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return self.child.measure(maxWidth, measure);
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self.child.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    return self.child.hitTest(x, y);
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    return self.child.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    return self.child.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    return self.child.clearPressed();
+  }
+}
