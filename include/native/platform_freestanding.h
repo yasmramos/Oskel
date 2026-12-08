@@ -65,8 +65,9 @@ class PlatformFreestanding final : public Platform {
   std::uint64_t physicalMemory() const override { return 0; }
 
  private:
-  // Lazily maps the backing region and bumps within it.
-  std::uint8_t* cursor_ = nullptr;
-  std::uint8_t* end_ = nullptr;
-  std::size_t regionSize_ = 0;
+  // Lazily maps the backing region and bumps within it. Only the Linux
+  // syscall backend reads them, so another host's compiler sees them unused.
+  [[maybe_unused]] std::uint8_t* cursor_ = nullptr;
+  [[maybe_unused]] std::uint8_t* end_ = nullptr;
+  [[maybe_unused]] std::size_t regionSize_ = 0;
 };
