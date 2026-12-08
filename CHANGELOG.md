@@ -11,6 +11,18 @@ may change between minor versions.
 
 ### Added
 
+- **SQL text (`std.sql`).** A portable module for the text half of SQL:
+  `tokenize`/`tryTokenize` (one map per token with its decoded value, code-point
+  offsets and line/column), `splitStatements` (splits a script on the `;`
+  outside strings, identifiers and comments), `quoteIdent`/`quoteQualified`/
+  `quoteLiteral`/`quoteValue`, `placeholder`/`placeholders`/`parameterCount`
+  and `bindNamed`/`tryBindNamed` (SQLite's numbering, with `:name`/`@name`/
+  `$name` and `?N` rewritten to positional `?N`). It opens no database and
+  imports no driver, so it runs on the VM, under `oskel build` and on
+  WebAssembly; `std.sqlite` remains the driver. `tests/101_std_sql.oskl`,
+  `tests/native_build_sql.oskl`, `oskel.build_binary_sql` and
+  `oskel.build_wasm_sql` pin it.
+
 - **Application widgets and an overlay container.** `std.ui` gains `Select`,
   `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
   `Overlay` container. `Select` expands its option list in place and supports

@@ -141,6 +141,7 @@ The language surface this reference documents is implemented on the development 
    - [12.35 Randomness and sampling](#1235-randomness-and-sampling)
    - [12.36 INI files](#1236-ini-files)
    - [12.37 Glob patterns](#1237-glob-patterns)
+   - [12.38 SQL text](#1238-sql-text)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -4818,7 +4819,9 @@ statement that produces no rows.
 `stmt.finalize()` are explicit: the language has no destructor, so a statement
 left open makes `close()` report BUSY.
 
-See [SQLite](sqlite.md) for the binding, the build modes and the tests.
+See [SQLite](sqlite.md) for the binding, the build modes and the tests. To
+build the SQL text and bind named parameters before preparing a statement, use
+`std.sql` (§12.38).
 
 ### 12.28 Network addresses
 
@@ -5548,6 +5551,57 @@ value and `isValid` as a boolean instead.
 
 The module is plain Oskel over strings, arrays and maps, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
+
+### 12.38 SQL text
+
+`import std.sql;` is the *text* half of SQL: it lexes a statement, splits a
+script, quotes identifiers and literals, numbers placeholders and turns named
+parameters into positional ones. It opens no database and imports no driver, so
+it is portable; `std.sqlite` (§12.27) is the driver, and a program composes the
+two.
+
+| Function | Description |
+| --- | --- |
+| `tokenize(text)` / `tryTokenize(text)` | The tokens, or `{ok, value, error}`. A token is `{kind, text, value, start, end, line, column}`. |
+| `isValid(text)` | Whether the text is lexically valid and every `?N` is in range. |
+| `splitStatements(text)` | The statements of a script, split on `;` outside strings, identifiers and comments. |
+| `quoteIdent(name)` | `"name"`, with an embedded `"` doubled. |
+| `quoteQualified(parts)` | `["main", "people"]` becomes `"main"."people"`. |
+| `quoteLiteral(text)` | `'text'`, with an embedded `'` doubled. |
+| `quoteValue(value)` | `NULL`, `1`, `0`, `1.5`, `'text'` or `X'00ff'`. |
+| `placeholder(index)` / `placeholders(count)` | `?1`, and `?1, ?2, ?3`. |
+| `parameterCount(text)` | The highest index SQLite would assign. |
+| `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
+
+```oskl
+import std.sql;
+
+let q = bindNamed("select * from people where id = :id", {":id": 7});
+print(q.sql);     // select * from people where id = ?1
+print(q.params);  // [7]
+
+for statement in splitStatements("select 1; select 2;") {
+  print(statement);
+}
+```
+
+The dialect is SQLite's: `'it''s'` strings, `"a""b"` identifiers, the backtick
+and bracket forms, `--` and `/* ... */` comments, and the `?`, `?NNN`, `:name`,
+`@name` and `$name` parameters. The key of `values` is the placeholder as
+written, sigil included, so `:id` and `@id` are different parameters; a repeated
+name shares its slot. An anonymous `?` is rejected by `bindNamed` because it has
+no key. A malformed statement is a runtime error `std.sql: line:column: reason`,
+and a binding problem is `std.sql.bindNamed: reason`; the `try*` forms return
+the same text as a value.
+
+An embedded NUL is rejected by the tokenizer and by every quoting function,
+because the driver receives the text as a NUL-terminated C string. A
+`double`/`float` keeps a `.0`, so `quoteValue(1.0)` is a REAL literal and not an
+INTEGER one.
+
+The module is plain Oskel over strings, arrays and `std.bytes`, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly. See
+[SQL text](sql.md) for the full reference.
 
 ---
 

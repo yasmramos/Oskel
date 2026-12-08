@@ -2816,6 +2816,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_csv.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.sql` is plain Oskel over the portable primitive surface, so its
+    # tokenizer, statement splitter, quoting and named-parameter binder must
+    # build to a native binary and agree with the VM. The fixture pins the
+    # token positions, the dialect's quoting rules and SQLite's numbering.
+    add_test(NAME oskel.build_binary_sql
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_sql"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sql.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `std.bytes` is plain Oskel over arrays and code points, so the UTF-8,
     # hexadecimal, Base64 and fixed-width codecs must build to a native binary
     # and agree with the VM.
@@ -3282,7 +3293,7 @@ if(BUILD_TESTING)
       73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold native_build_cli native_build_hash native_build_http native_build_log
+      85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql native_build_cli native_build_hash native_build_http native_build_log
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
@@ -4417,6 +4428,19 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_csv"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_csv.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # `std.sql` is pure Oskel over strings, arrays and `std.bytes`, so the WASM
+    # backend must reproduce the tokenizer, the splitter and the binder
+    # without a special case.
+    add_test(NAME oskel.build_wasm_sql
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_sql"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sql.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
