@@ -1,0 +1,125 @@
+// The application-widget gallery rendered by `hosts/wasm/oskel_ui.mjs` in a
+// browser canvas. It mirrors `examples/ui/gallery.oskl`; only the presentation
+// layer changes: the browser host calls `oskelFrame` and `oskelEvent` instead
+// of the SDL3 window loop.
+//
+//   oskel build --target wasm32-freestanding-wasm examples/ui/browser/gallery.oskl \
+//     -o examples/ui/browser/gallery.wasm
+//
+// Then open
+// `hosts/wasm/browser_ui.html?module=../../examples/ui/browser/gallery.wasm`.
+
+import std.ui as ui;
+import std.ui.browser as browser;
+import std.json;
+
+var viewWidth = 760;
+var viewHeight = 600;
+var theme = ui.darkTheme();
+var modal: any = nil;
+var overlay: any = nil;
+var root: any = nil;
+
+fn openModal(): void {
+  if (modal != nil) {
+    modal.show();
+  }
+}
+
+fn closeModal(): void {
+  if (modal != nil) {
+    modal.hide();
+  }
+}
+
+fn content(): any {
+  let table = ui.Table(["Name", "Status", "Owner"], [
+    ["Design tokens", "Ready", "Ana"],
+    ["Screenshot pass", "Review", "Luis"],
+    ["Dark mode", "Ready", "Mia"],
+    ["Theme audit", "Ready", "Ana"],
+    ["Release notes", "Draft", "Luis"],
+  ]).withResizable(true);
+  let overview = ui.Column(theme.spacingSmall, [
+    ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
+                  (index: int) => nil),
+    table,
+  ]);
+  let activity = ui.Column(theme.spacingSmall, [
+    ui.Text("No pending reviews.", theme.fontBody).withColor(theme.muted),
+  ]);
+  return ui.Column(theme.spacingMedium, [
+    ui.Text("Application widgets", theme.fontHeading),
+    ui.Text("Select, tabs, table, spinner, toast and tooltip on one themed surface.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(theme.spacingSmall, [
+      ui.Select(["All items", "Ready", "Review"], 0, (index: int) => nil),
+      ui.Spinner().withSize(28),
+      ui.Text("Syncing", theme.fontSmall).withColor(theme.muted),
+      ui.Badge("LIVE"),
+      ui.Button("Open dialog", () => openModal()),
+    ]),
+    ui.Panel(theme.surfaceAlt, 12,
+             ui.TabView(["Overview", "Activity"], [overview, activity], 0,
+                        (index: int) => nil)).withRadius(theme.radiusMedium),
+    ui.Row(theme.spacingMedium, [
+      ui.ProgressBar(3, 4).withSize(120, 8),
+      ui.Text("3 of 4 ready", theme.fontSmall).withColor(theme.muted),
+      ui.Switch("Auto-save", true, (checked: bool) => nil),
+      ui.Checkbox("Notify me", true, (checked: bool) => nil),
+    ]),
+  ]);
+}
+
+fn build(): any {
+  modal = ui.Modal("Rename item",
+    ui.Column(theme.spacingSmall, [
+      ui.Text("Choose a workspace for this component.", theme.fontBody),
+      ui.Select(["Design system", "Marketing site", "Docs"], 0,
+                (index: int) => nil),
+      ui.Row(theme.spacingSmall, [
+        ui.Button("Cancel", () => closeModal()),
+        ui.Button("Save", () => closeModal()),
+      ]),
+    ]), 380, 230, () => closeModal());
+  modal.hide();
+
+  let toast = ui.Toast("All changes saved", "success", nil);
+  let tooltip = ui.Tooltip("Opens a themed dialog").show();
+  root = ui.Window("Oskel Gallery", viewWidth, viewHeight,
+                   ui.Padding(24, content())).withResponsive();
+  root.background = theme.background;
+  overlay = ui.Overlay([modal]);
+  _ = overlay.add(toast, viewWidth - 300, viewHeight - 96);
+  _ = overlay.add(tooltip, viewWidth - 280, 108);
+  _ = root.withOverlay(overlay, 0, 0);
+  ui.applyTheme(root, theme);
+  modal.scrimColor = 0x66000000;
+  return root;
+}
+
+build();
+
+// The browser host calls this once per frame; `width`/`height` are the canvas
+// size, so the overlay positions follow a resize.
+export fn oskelFrame(width: int, height: int): int {
+  if (width > 0) {
+    viewWidth = width;
+  }
+  if (height > 0) {
+    viewHeight = height;
+  }
+  if (overlay != nil && len(overlay.positions) >= 3) {
+    overlay.positions[1] = [viewWidth - 300, viewHeight - 96];
+    overlay.positions[2] = [viewWidth - 280, 108];
+  }
+  _ = ui.tickAnimations(root);
+  ui.layout(root, viewWidth, viewHeight);
+  print("@@frame " + json.stringify(ui.commands(root)));
+  return 0;
+}
+
+export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
+  _ = browser.dispatch(root, kind, a, b, c);
+  return 0;
+}

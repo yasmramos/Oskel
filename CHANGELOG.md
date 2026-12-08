@@ -122,6 +122,14 @@ may change between minor versions.
   under Xvfb and captures the real window. All three examples keep the
   headless `--dump` mode.
 
+- **The gallery runs in the browser too.** `examples/ui/browser/gallery.oskl`
+  is the browser counterpart of the native application-widget gallery: the
+  same dark page, rounded panel, footer and `Toast`/`Tooltip` overlays, with
+  `Open dialog` opening the themed `Modal` through `std.ui.browser`. It builds
+  with `--target wasm32-freestanding-wasm` and needs no SDL3 or Skia;
+  `oskel.build_wasm_ui_gallery_host` drives it through the Canvas 2D host with
+  a fake context and checks the display list and the dialog.
+
 - **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
   floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,
   value, onChange)` maps a fixed internal grid to the requested range, so it
