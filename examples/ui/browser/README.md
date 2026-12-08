@@ -11,6 +11,13 @@ dark application-widget page with `Select`, `Spinner`, `TabView`, a resizable
 `Toast`/`Tooltip` overlays. Its `Open dialog` button opens the themed `Modal`,
 so the browser event path covers the overlay too.
 
+![The gallery in the browser](screenshots/gallery.png)
+
+The image is generated, not captured by hand:
+`python3 tools/capture_browser_screenshot.py` builds the module, serves the
+repository and screenshots `browser_ui.html?embed=1` with headless Chromium.
+`embed=1` hides the page chrome and lets the canvas fill the viewport.
+
 ```sh
 oskel build --target wasm32-freestanding-wasm main.oskl -o browser.wasm
 oskel build --target wasm32-freestanding-wasm gallery.oskl -o gallery.wasm

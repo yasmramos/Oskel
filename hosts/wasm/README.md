@@ -35,9 +35,11 @@ browser main thread, which refuses it, falls back to a clock loop.
   draws the `ui.commands` display list and forwards pointer, wheel, keyboard
   and resize events. It renders on demand by default; pass `fps` to
   `startOskelUi` to animate, because each frame allocates in the module's bump
-  arena. `browser_ui.html` is its demo page, and
-  `examples/ui/browser/main.oskl` is the program it runs. `std.ui.browser`
-  defines the event codes and maps them to the widget calls.
+  arena. `browser_ui.html` is its demo page; `examples/ui/browser/main.oskl`
+  and `examples/ui/browser/gallery.oskl` are the programs it runs. Add
+  `&embed=1` to the page URL to hide the header and let the canvas fill the
+  viewport (the screenshot tool uses it). `std.ui.browser` defines the event
+  codes and maps them to the widget calls.
 - `wasi.mjs` is a Node adapter that implements the streams and clocks through
   `wasi_snapshot_preview1` (`fd_write`, `clock_time_get`) and `input` through
   `fd_read`; it lets WASI call `_start`.

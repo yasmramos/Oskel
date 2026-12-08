@@ -29,6 +29,18 @@
   #frame.focused { border-color: #2563eb; box-shadow: 0 0 0 3px rgb(37 99 235 / 0.18), 0 12px 32px rgb(15 23 42 / 0.12); }
   #status { min-height: 1.5em; margin-top: 10px; color: #6b7280; font-size: 13px; }
   #status.error { color: #b91c1c; white-space: pre-wrap; }
+  body.embed { padding: 0; background: #0b1220; }
+  body.embed main { max-width: none; margin: 0; }
+  body.embed #frame {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  body.embed #status { display: none; }
 </style>
 <main>
   <h1>Oskel UI in the browser</h1>
@@ -36,9 +48,12 @@
     Build a <code>std.ui</code> program with
     <code>oskel build --target wasm32-freestanding-wasm</code>, serve this
     directory over HTTP, and open
-    <code>browser_ui.html?module=../../examples/ui/browser/browser.wasm</code>.
-    The widget tree and layout are Oskel; this page only draws the display list
-    on a canvas and forwards DOM events.
+    <code>browser_ui.html?module=../../examples/ui/browser/browser.wasm</code>
+    for the widget showcase or
+    <code>browser_ui.html?module=../../examples/ui/browser/gallery.wasm</code>
+    for the gallery. The widget tree and layout are Oskel; this page only draws
+    the display list on a canvas and forwards DOM events. Add
+    <code>&amp;embed=1</code> to hide the page chrome and fill the viewport.
   </p>
   <canvas id="frame" tabindex="0" aria-label="Oskel user interface"></canvas>
   <div id="status">Loading…</div>
@@ -48,7 +63,15 @@
 
   const canvas = document.getElementById('frame');
   const status = document.getElementById('status');
-  const moduleUrl = new URLSearchParams(location.search).get('module') ??
+  const params = new URLSearchParams(location.search);
+  const embedded = params.has('embed');
+  if (embedded) {
+    document.body.classList.add('embed');
+    document.querySelector('main > h1').hidden = true;
+    document.querySelector('main > p').hidden = true;
+    status.hidden = true;
+  }
+  const moduleUrl = params.get('module') ??
     '../../examples/ui/browser/browser.wasm';
   const fail = (message) => {
     status.className = 'error';
