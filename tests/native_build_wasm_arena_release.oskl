@@ -1,0 +1,90 @@
+// The explicit arena scope on the WebAssembly module (BACKLOG §6 item 49). The
+// module's bump cursor is a single mutable global, so a mark is its value and a
+// release writes it back; the release must therefore reclaim exactly like the
+// AOT backend, and every value here has to match the VM, where the pair is a
+// no-op.
+//
+// The sizes are small on purpose: this file is the *module* half of the
+// fixture, and `str(array)` is quadratic in the module today (BACKLOG §6 item
+// 50), so the 60 000-element shape of `native_build_arena_release.oskl` is out
+// of reach there. The shape is the same -- a scope per iteration, a nested
+// scope, a kept non-scalar and the raw pair.
+
+import std.mem;
+
+fn reported(f: any): string {
+  let r = pcall(f);
+  if (r.ok) {
+    return "no error";
+  }
+  if (r.error == nil) {
+    return "nil error";
+  }
+  return r.error.message;
+}
+
+fn markWithArg(): any {
+  return arenaMark(1);
+}
+
+fn releaseWithNone(): any {
+  return arenaRelease();
+}
+
+fn releaseWithString(): any {
+  return arenaRelease("x");
+}
+
+fn main(): void {
+  var xs = [];
+  var i = 0;
+  while (i < 2000) {
+    xs.push(i);
+    i += 1;
+  }
+
+  var total = 0;
+  var j = 0;
+  while (j < 50) {
+    total = total + int(mem.scoped(() => len(str(xs))));
+    j += 1;
+  }
+  print(total);
+
+  var nested = 0;
+  var k = 0;
+  while (k < 10) {
+    nested = nested + int(mem.scoped(() => {
+      let a = len(str(xs));
+      let b = int(mem.scoped(() => len(str(xs))));
+      return a + b;
+    }));
+    k += 1;
+  }
+  print(nested);
+
+  // A non-scalar result keeps its block.
+  let kept = mem.scoped(() => str(xs));
+  print(len(kept));
+  print(kept[0:11]);
+
+  // The raw pair, and the messages both engines word identically.
+  let mark = arenaMark();
+  let tmp = str(xs);
+  print(len(tmp));
+  arenaRelease(mark);
+  print(type(mark));
+
+  print(reported(markWithArg));
+  print(reported(releaseWithNone));
+  print(reported(releaseWithString));
+
+  // A forged mark never crashes: a value outside the arena restarts it, the same
+  // fallback a mark from a chunk the block outgrew takes. Only the literal after
+  // the restart is compared -- a value built before it is exactly what the
+  // restart hands back.
+  arenaRelease(1);
+  arenaRelease(999999);
+  print("survived");
+}
+main();

@@ -662,10 +662,19 @@ Bytes ModuleBuilder::build() const {
   uleb(memSec, memoryPages);
   section(5, memSec);
 
+  // Global 0 is the arena cursor; global 1 is its floor, which `arenaRelease`
+  // reads to tell a mark from a forged integer. The floor is a constant, so it
+  // is an immutable global: a program can read it through no opcode and cannot
+  // write it.
   Bytes globalSec;
-  uleb(globalSec, 1);
+  uleb(globalSec, 2);
   globalSec.push_back(kI32);
   globalSec.push_back(0x01);
+  globalSec.push_back(0x41);
+  sleb(globalSec, arenaStart);
+  globalSec.push_back(0x0B);
+  globalSec.push_back(kI32);
+  globalSec.push_back(0x00);
   globalSec.push_back(0x41);
   sleb(globalSec, arenaStart);
   globalSec.push_back(0x0B);
@@ -873,10 +882,11 @@ struct Runtime {
                 sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0, sFloatString = 0,
                 sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0, sWaitFds = 0,
                 sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0, sGotQuote = 0,
-                sCommaGot = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
-                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
-                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
-                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
+                sArenaMarkArgc = 0, sArenaReleaseArgc = 0, sArenaReleaseType = 0, sCommaGot = 0,
+                sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0, sNumberArgSqrt = 0,
+                sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0, sNumberArgTan = 0,
+                sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0,
+                sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
                 sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
@@ -1151,6 +1161,9 @@ struct Runtime {
     sWaitArray = pool.addString("$wait() expects an array of file handles");
     sWaitTimeout = pool.addString("$wait() expects an integer timeout");
     sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
+    sArenaMarkArgc = pool.addString("arenaMark() expects 0 arguments");
+    sArenaReleaseArgc = pool.addString("arenaRelease() expects 1 argument");
+    sArenaReleaseType = pool.addString("arenaRelease() expects an integer argument");
     sApostrophe = pool.addString("'");
     sGotQuote = pool.addString(", got '");
     sCommaGot = pool.addString(", got ");
@@ -14869,6 +14882,51 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  // The explicit arena scope (BACKLOG §6 item 49). The cursor is the module's
+  // mutable global 0, so a mark is its value and a release writes it back. A
+  // mark outside `[floor, cursor]` did not come from `arenaMark()` in this
+  // arena, and writing it back would hand the next allocation an address in the
+  // static pool or past the grown memory, so the release restarts the arena from
+  // its floor instead -- the same fallback the AOT backend takes when the mark
+  // belongs to a chunk it has outgrown.
+  if (name == "arenaMark") {
+    arityMsg(0, sArenaMarkArgc);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.gget(0);
+    f.i64ExtendI32U();
+    return index;
+  }
+
+  if (name == "arenaRelease") {
+    arityMsg(1, sArenaReleaseArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sArenaReleaseType, 0);
+    f.end();
+    std::uint32_t mark = f.addLocal(kI32);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lset(mark);
+    f.lget(mark);
+    f.gget(1);
+    f.i32GeU();
+    f.lget(mark);
+    f.gget(0);
+    f.i32LeU();
+    f.i32And();
+    f.if_();
+    f.lget(mark);
+    f.gset(0);
+    f.else_();
+    f.gget(1);
+    f.gset(0);
+    f.end();
+    retNil();
+    return index;
+  }
+
   if (name == "input") {
     arityBetween(0, 1);
     std::uint32_t promptBlock = f.addLocal(kI32), promptPtr = f.addLocal(kI32),
@@ -15713,15 +15771,17 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",       "write",      "eprint",     "len",       "type",      "str",      "$str",
-      "repr",        "int",        "float",      "double",    "bool",      "chr",      "ord",
-      "floor",       "ceil",       "round",      "sqrt",      "pow",       "sin",      "cos",
-      "tan",         "log",        "exp",        "pcall",     "assert",    "assertEq", "panic",
-      "input",       "args",       "error",      "isError",   "$isError",  "$nonNull", "$range",
-      "range",       "exit",       "$slice",     "$setClass", "$wait",     "time",     "clock",
-      "platform",    "arch",       "memSize",    "random",    "seed",      "cstring",  "buffer",
-      "bufferPtrAt", "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt",
-      "free",        "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",     "write",       "eprint",       "len",        "type",       "str",
+      "$str",      "repr",        "int",          "float",      "double",     "bool",
+      "chr",       "ord",         "floor",        "ceil",       "round",      "sqrt",
+      "pow",       "sin",         "cos",          "tan",        "log",        "exp",
+      "pcall",     "assert",      "assertEq",     "panic",      "input",      "args",
+      "error",     "isError",     "$isError",     "$nonNull",   "$range",     "range",
+      "exit",      "$slice",      "$setClass",    "$wait",      "time",       "clock",
+      "platform",  "arch",        "memSize",      "random",     "seed",       "cstring",
+      "buffer",    "bufferPtrAt", "cstr",         "byteLen",    "loadByte",   "storeByte",
+      "intToPtr",  "ptrToInt",    "free",         "doubleBits", "bitsDouble", "floatBits",
+      "bitsFloat", "arenaMark",   "arenaRelease",
   };
   return names;
 }
@@ -15732,19 +15792,20 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",      "eprint",     "input",     "len",       "type",
-      "str",       "$str",       "repr",       "int",       "float",     "double",
-      "bool",      "chr",        "ord",        "floor",     "ceil",      "round",
-      "sqrt",      "pow",        "sin",        "cos",       "tan",       "log",
-      "exp",       "random",     "seed",       "clock",     "time",      "platform",
-      "arch",      "memSize",    "assert",     "assertEq",  "panic",     "pcall",
-      "error",     "isError",    "$isError",   "exit",      "args",      "readFile",
-      "writeFile", "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
-      "fsClose",   "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
-      "fsStat",    "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
-      "$slice",    "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
-      "cstr",      "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
-      "free",      "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",        "write",      "eprint",     "input",     "len",       "type",
+      "str",          "$str",       "repr",       "int",       "float",     "double",
+      "bool",         "chr",        "ord",        "floor",     "ceil",      "round",
+      "sqrt",         "pow",        "sin",        "cos",       "tan",       "log",
+      "exp",          "random",     "seed",       "clock",     "time",      "platform",
+      "arch",         "memSize",    "assert",     "assertEq",  "panic",     "pcall",
+      "error",        "isError",    "$isError",   "exit",      "args",      "readFile",
+      "writeFile",    "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
+      "fsClose",      "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
+      "fsStat",       "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
+      "$slice",       "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
+      "cstr",         "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
+      "free",         "doubleBits", "bitsDouble", "floatBits", "bitsFloat", "arenaMark",
+      "arenaRelease",
   };
   return names;
 }

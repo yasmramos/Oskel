@@ -1415,6 +1415,25 @@ void registerBuiltins(Runtime& in) {
     return Value(static_cast<int64_t>(in.platform().physicalMemory()));
   });
 
+  // The explicit arena scope (BACKLOG §6 item 49): `arenaMark()` answers a
+  // cursor and `arenaRelease(mark)` rewinds to it, so a block hands its
+  // temporary values back instead of waiting for a frame or a collection. The
+  // VM has no arena -- it reclaims through the cycle collector -- so the mark is
+  // `0` and the release is a no-op: the pair is a memory hint for the compiled
+  // binary, never an observable value, and a program that prints a mark would
+  // already be comparing an address. The argument checks are the AOT guards'
+  // counterparts, so both engines word a misuse identically.
+  in.addNative("arenaMark", [](Runtime& in, Args args) -> Value {
+    need(in, "arenaMark", args, 0);
+    return Value(static_cast<int64_t>(0));
+  });
+
+  in.addNative("arenaRelease", [](Runtime& in, Args args) -> Value {
+    need(in, "arenaRelease", args, 1);
+    wantInt(in, "arenaRelease", args[0]);
+    return Value();
+  });
+
   in.addNative("assert", [](Runtime& in, Args args) -> Value {
     needBetween(in, "assert", args, 1, 2);
     if (!args[0].truthy()) {

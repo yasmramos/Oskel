@@ -41,6 +41,8 @@ let _doubleBits = doubleBits;
 let _bitsDouble = bitsDouble;
 let _floatBits = floatBits;
 let _bitsFloat = bitsFloat;
+let _arenaMark = arenaMark;
+let _arenaRelease = arenaRelease;
 
 // The read/write surface shared by `Buffer` and `Span`. A class supplies
 // `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
@@ -950,6 +952,47 @@ fn cstringOwn(value: cstring): CString {
   let out = CString(value);
   out._owned = true;
   return out;
+}
+
+// --- arena scopes -----------------------------------------------------------
+
+// Runs `body` and hands back the memory it allocated once it returns.
+//
+// A compiled binary allocates on a bump arena: it never frees a value on its
+// own, so a streaming loop that builds a string per line keeps every one of
+// them until the program ends (BACKLOG §6 item 49). A scope is the explicit
+// mark/release pair around one iteration:
+//
+//   for line in lines {
+//     let size = mem.scoped(() => len(str(parse(line))));
+//     total = total + size;
+//   }
+//
+// The result is kept only when it is a scalar (nil, bool, int, float, double):
+// a string, array, map, function or pointer built inside the block lives in the
+// memory the release hands back, so it would dangle. A scope that needs to
+// return one of those must copy it out first -- the same contract `Buffer.close`
+// carries.
+//
+// The VM has no arena (it reclaims through the cycle collector), so there the
+// pair is a no-op and the scope costs a call. A program may not observe a mark:
+// it is a cursor address in the compiled binary and `0` on the VM. A body that
+// raises leaves its block unreleased -- the frame or the next chunk bounds it,
+// and a `defer` here would not build for WebAssembly, which has no such
+// statement.
+fn scoped(body: fn(): any): any {
+  let mark = _arenaMark();
+  let value = body();
+  if (_isScalar(value)) {
+    _arenaRelease(mark);
+  }
+  return value;
+}
+
+fn _isScalar(value: any): bool {
+  let kind = type(value);
+  return kind == "nil" || kind == "bool" || kind == "int"
+    || kind == "float" || kind == "double";
 }
 
 // A `CString` copy of a buffer. Bytes after the first NUL are not visible

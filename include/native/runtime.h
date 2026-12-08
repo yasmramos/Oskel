@@ -461,6 +461,15 @@ struct AotRuntimeHandles {
   // the `entry.monotonic` handle. The origin is captured once, at entry, into
   // the hidden `$clockOrigin` global, so the first call is not the reference.
   CodeGen::Label clockBuiltin;     // AotValue oskel_builtin_clock(AotValue* args, long argc, AotClosure* self)
+  // `arenaMark()`/`arenaRelease(mark)`: the explicit arena scope (BACKLOG §6
+  // item 49). `arenaMark` answers the current cursor as an `int` and
+  // `arenaRelease` rewinds it, so a block hands back everything it allocated in
+  // one store. The value is a cursor address: it is not comparable across
+  // engines (the VM has no arena) and must never be printed.
+  CodeGen::Label arenaMarkBuiltin;  // AotValue oskel_builtin_arena_mark(AotValue* args, long argc,
+                                    // AotClosure* self)
+  CodeGen::Label arenaReleaseBuiltin;  // AotValue oskel_builtin_arena_release(AotValue* args, long
+                                       // argc, AotClosure* self)
   // `$wait(fds, timeoutMs)`: the async scheduler's idle wait, answered as a
   // `bool` ("something became ready"). It marshals the array of file handles
   // into a stack buffer and parks in the `entry.wait` handle, so the program's

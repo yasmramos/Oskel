@@ -2579,6 +2579,30 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
 
+    # The explicit arena scope (BACKLOG §6 item 49): `arenaMark`/`arenaRelease`
+    # hand a block's temporaries back in one store, which is what a streaming
+    # loop needs -- the static frame rewind refuses a body that stores into a
+    # container declared outside it. `OSKEL_RUN_LIMIT_KB` is the assertion the
+    # output cannot make: 200 iterations that each build ~1.4 MB of text stay
+    # under 48 MiB only if every release hands its block back, and a regression
+    # reports "out of memory" (exit 70) instead of growing until the runner
+    # swaps. The VM is the value reference (its pair is a no-op).
+    add_test(NAME oskel.build_binary_arena_release
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_release"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_release.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(UNIX AND NOT APPLE)
+      add_test(NAME oskel.build_binary_arena_release_limit
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_arena_release_limit"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_release.oskl"
+          "-DOSKEL_RUN_LIMIT_KB=49152"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.
@@ -4552,6 +4576,20 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_mem"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_mem.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The explicit arena scope (BACKLOG §6 item 49) on the module: its cursor
+    # is one mutable global, so `arenaMark`/`arenaRelease` must reclaim there
+    # too. The sizes are small because `str(array)` is quadratic in the module
+    # (BACKLOG §6 item 50); the shapes are the same as the AOT fixture's.
+    add_test(NAME oskel.build_wasm_arena_release
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_arena_release"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_arena_release.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

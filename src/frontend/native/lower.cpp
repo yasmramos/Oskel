@@ -3568,6 +3568,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       // `clock()`: elapsed seconds since the program started, from the
       // `entry.monotonic` handle every prelude binds.
       {"clock", rt.clockBuiltin},
+      // The explicit arena scope (BACKLOG §6 item 49): a mark/release pair over
+      // the bump cursor. Every target has an arena, so they are seeded
+      // unconditionally; the pair changes no value, only how much of the arena
+      // a block keeps.
+      {"arenaMark", rt.arenaMarkBuiltin},
+      {"arenaRelease", rt.arenaReleaseBuiltin},
   };
 
   // The file builtins and `args()` (BACKLOG §6 item 25) need something from the

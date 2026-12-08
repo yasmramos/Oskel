@@ -26,7 +26,7 @@ a section is a closed item.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 6 | 1 | 4 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 10 | 4 | 9 | 14 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 11 | 4 | 9 | 15 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 3 | 0 | 0 | 3 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 4 | 1 | 2 | 3 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **20** | **61** | **34** | **28** | **87** |
+| | **Total** | **0** | **20** | **62** | **34** | **28** | **88** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1036,10 +1036,45 @@ a section is a closed item.
     allocations cannot escape, so a streaming program that calls a function per
     line keeps every per-line string and map: `examples/osklog` over 1M JSON
     lines (117 MB) peaks at about 1.05 GB under `oskel build`, while the VM
-    stays near 11 MB. The fix is an explicit arena scope (a mark/release around
-    a loop iteration) or a collector; a native JSON scanner would only move the
-    allocation. Until then a streaming program bounds the input with `--limit`
-    or runs on the VM. The measurement is in `examples/osklog/README.md`.
+    stays near 11 MB. The measurement is in `examples/osklog/README.md`.
+
+    **The explicit half landed**: `arenaMark()`/`arenaRelease(mark)` and
+    `std.mem.scoped(body)` let a block hand its temporaries back in one store
+    (the builtins on all three engines, the wrapper in `std.mem`). A loop that
+    builds ~1.4 MB per iteration and keeps only a length went from 258.8 MB to
+    5.2 MB of peak RSS, which is what
+    `oskel.build_binary_arena_release_limit` pins under a 48 MiB ceiling.
+    What remains, in order:
+
+    - **The implicit loop mark.** A `for`/`while` body whose allocations
+      provably stay inside it should rewind at the end of each iteration with
+      no source change. The rule has to be conservative in the same way the
+      frame rewind is: no `SETGLOBAL`/`SETUPVAL`/`SETTABLE` that stores an
+      arena value into a slot declared outside the loop, and no call to user
+      code. `examples/osklog` is the case that needs the explicit form instead:
+      its per-line work runs in a `forEachLine` callback and writes `ctx`, so a
+      conservative analysis refuses it (correctly -- `--json` and `--csv`
+      accumulate rows in `ctx`, and only the `-c`/`--stats` paths could use a
+      scope safely).
+    - **A collector**, for the values a scope cannot bound (a program that
+      genuinely keeps what it builds). Until then a streaming program uses
+      `mem.scoped` where its values do not escape, bounds the input with
+      `--limit`, or runs on the VM.
+
+    A native JSON scanner would only move the allocation.
+
+50. **[P2]** `str(array)` is quadratic in the WebAssembly module, in time *and*
+    in memory. `str([0..n])` costs 211 ms at n = 5 000, 927 ms at 10 000,
+    7.7 s at 20 000 and runs out of memory at 40 000, while the VM and the AOT
+    binary render 60 000 elements in milliseconds -- the AOT `join` appends to
+    an `AotStringBuilder` and the module's `join` totals the bytes first, but
+    the `str`/`repr` of an array does not go through either: it concatenates
+    per element, so every partial string is copied again and the arena keeps
+    each one. That is the shape BACKLOG §6 item 36 fixed for `join` ("a new
+    bulk-string path is the same bug waiting to happen"), and it is why the
+    module half of the arena fixture (`native_build_wasm_arena_release.oskl`)
+    uses 2 000 elements instead of 60 000. Fix: render an array once, like
+    `join` does, and keep the fixture sizes in step.
 
 ---
 

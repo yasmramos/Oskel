@@ -3518,6 +3518,7 @@ new runtime type:
 | `CString.length()` / `isClosed()` / `at(i)` / `bytes()` / `toString()` / `ptr()` | C string access; `toString` stops at NUL. |
 | `fromString(s)` / `fromBytes(bytes)` / `fromCString(cs)` | Owned `Buffer` factories. |
 | `cstringOwn(cs)` / `cstringView(cs)` / `cstringFromBuffer(b)` | `CString` factories. |
+| `scoped(body)` | Runs `body` and hands the memory it allocated back (an arena scope); see below. |
 
 Every accessor names its endianness and checks the bounds. `Buffer` owns its
 storage; `Span` borrows it and becomes unusable when the owner closes; `close`
@@ -3567,6 +3568,36 @@ failed read or write leaves `position` unchanged.
 The module is pure Oskel over `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`,
 `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast builtins, so it
 behaves identically on the VM, under `oskel build` and on WebAssembly.
+
+#### Arena scopes
+
+A compiled binary allocates on a bump arena: it never frees a value on its own,
+so a loop that builds a big temporary per iteration keeps every one of them
+until the program ends. `mem.scoped` bounds that. It marks the arena, runs the
+block and hands everything the block allocated back:
+
+```oskel
+import std.mem;
+
+var total = 0;
+for line in lines {
+  // ~1.4 MB of text per iteration, of which only the length survives.
+  total = total + int(mem.scoped(() => len(str(parse(line)))));
+}
+```
+
+Only a **scalar** result is kept: a `string`, array, map, function or pointer
+built inside the block lives in the memory the release hands back, so it would
+dangle. A block that needs to return one of those must copy it out first, which
+is the contract `Buffer.close` already carries. A body that raises leaves its
+block unreleased; the enclosing frame or the next chunk still bounds it.
+
+The two builtins underneath are `arenaMark()` and `arenaRelease(mark)`. A mark
+is a cursor, so it is **not** comparable across engines -- the VM has no arena
+and answers `0` -- and a program must not print one or build one by hand.
+`arenaRelease` accepts any integer: a mark that no longer belongs to the current
+chunk restarts that chunk instead of rewinding into memory it no longer
+describes. The pair costs one store, and on the VM both calls are no-ops.
 
 ### 12.8.2 `std.thread` — OS threads, mutexes and channels
 

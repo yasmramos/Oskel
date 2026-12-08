@@ -182,9 +182,21 @@ The throughput result is honest: CPython's `json.loads` and V8's `JSON.parse`
 are C/C++ parsers, and a pure-Oskel scanner is about 4.1x slower than CPython on
 a stream this large. The AOT arena is a bump allocator, so it does not reclaim
 the per-line strings; the peak RSS grows with the stream. The VM uses the cycle
-collector and stays near 11 MB, at the cost of speed. Closing that gap needs an
-arena scope or a native JSON scanner in the engine, which is tracked in
-`docs/BACKLOG.md`.
+collector and stays near 11 MB, at the cost of speed.
+
+`std.mem.scoped` bounds that where a line's values do not outlive it -- a block
+hands back everything it allocated in one store:
+
+```oskel
+let size = mem.scoped(() => len(json.stringify(record)));
+```
+
+This program cannot use it as it stands: its per-line work runs in a callback
+that writes `ctx`, and `--json`/`--csv` accumulate the emitted rows there, so
+the scope would free the output. Only the counting paths could take one, which
+needs a second handler. The engine-side fix -- an implicit mark around a loop
+body whose allocations provably stay inside it -- is tracked in
+`docs/BACKLOG.md` §6 item 49.
 
 The deployment result is the one that matters for a CLI: a 1.5 MB static file
 that starts in under a millisecond, versus a 38 MB Python installation or a
