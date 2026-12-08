@@ -1,0 +1,62 @@
+// The browser event bridge (`std.ui.browser`) is pure Oskel over the same
+// portable surface as `std.ui`: the event codes must reach the widget tree
+// identically on the VM, under `oskel build` and on WebAssembly.
+import std.ui as ui;
+import std.ui.browser as browser;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var clicks = 0;
+fn onClick(): void {
+  clicks = clicks + 1;
+}
+
+var typed = "";
+fn onChange(value: string): void {
+  typed = value;
+}
+
+let button = ui.Button("Click", onClick);
+let field = ui.TextField("", "name", onChange);
+let root = ui.Window("Browser", 320, 200,
+  ui.Column(8, [button, field]));
+ui.layout(root, 320, 200);
+
+// A press and release on the button runs its handler.
+assert(browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                        button.x + 10, button.y + int(button.h / 2), 0));
+assert(browser.dispatch(root, browser.EVENT_POINTER_UP,
+                        button.x + 10, button.y + int(button.h / 2), 0));
+assertEq(clicks, 1);
+
+// Clicking the field focuses it, text arrives as a code point, and Backspace
+// edits the value through the same path the native window loop uses.
+assert(browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                        field.x + 10, field.y + int(field.h / 2), 0));
+_ = browser.dispatch(root, browser.EVENT_POINTER_UP,
+                     field.x + 10, field.y + int(field.h / 2), 0);
+assert(browser.dispatch(root, browser.EVENT_TEXT, 65, 0, 0));
+assertEq(field.value, "A");
+assertEq(typed, "A");
+assert(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                        browser.KEY_BACKSPACE, 0, 0));
+assertEq(field.value, "");
+assertEq(typed, "");
+
+// Tab moves focus and a resize is accepted; an unknown kind and a wheel over
+// nothing change nothing.
+assert(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_TAB, 0, 0));
+assert(browser.dispatch(root, browser.EVENT_RESIZE, 400, 240, 0));
+assertEq(browser.dispatch(root, browser.EVENT_WHEEL, 1, 1, 8), false);
+assertEq(browser.dispatch(root, 99, 0, 0, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_CLOSE, 0, 0, 0), false);
+
+// Pointer leave clears the hover and pressed state.
+_ = browser.dispatch(root, browser.EVENT_POINTER_MOVE, 0, 0, 0);
+assertEq(browser.dispatch(root, browser.EVENT_POINTER_LEAVE, 0, 0, 0), true);
+
+print("ui browser ok");

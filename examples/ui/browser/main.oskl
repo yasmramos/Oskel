@@ -1,0 +1,104 @@
+// A `std.ui` tree rendered by `hosts/wasm/oskel_ui.mjs` in a browser canvas.
+//
+// Build it with:
+//
+//   oskel build --target wasm32-freestanding-wasm examples/ui/browser/main.oskl \
+//     -o examples/ui/browser/browser.wasm
+//
+// Then serve `hosts/wasm/` and open `browser_ui.html?module=...` with the
+// module URL. The two exports below are the host contract: `oskelFrame`
+// returns the display list as JSON, and `oskelEvent` receives one integer
+// event. `std.ui.browser.dispatch` maps the event codes to the same calls the
+// SDL3 window loop makes.
+
+import std.ui as ui;
+import std.ui.browser as browser;
+import std.json;
+
+var viewWidth = 760;
+var viewHeight = 540;
+var clicks = 0;
+var checked = true;
+var name = "Oskel";
+var volume = 40;
+var counterText: any = nil;
+var greetingText: any = nil;
+var checkLabel: any = nil;
+
+fn build(): any {
+  let title = ui.Text("Oskel UI in the browser", 26).withColor(0xFF111827);
+  let subtitle = ui.Text(
+    "The widget tree is Oskel; the display list is drawn by Canvas 2D.",
+    14).withColor(0xFF6B7280);
+  greetingText = ui.Text("Hello, " + name, 16).withColor(0xFF1F2937);
+  let nameField = ui.TextField(name, "Your name", (value: string) => {
+    name = value;
+    if (greetingText != nil) {
+      greetingText.content = "Hello, " + name;
+    }
+  });
+  checkLabel = ui.Text("Sparkles: " + (checked ? "on" : "off"), 14)
+    .withColor(0xFF374151);
+  let check = ui.Checkbox("Enable sparkles", checked, (value: bool) => {
+    checked = value;
+    if (checkLabel != nil) {
+      checkLabel.content = "Sparkles: " + (checked ? "on" : "off");
+    }
+  });
+  let slider = ui.Slider(0, 100, volume, (value: int) => {
+    volume = value;
+  });
+  counterText = ui.Text("Clicks: " + str(clicks), 16).withColor(0xFF1F2937);
+  let button = ui.Button("Click me", () => {
+    clicks = clicks + 1;
+    if (counterText != nil) {
+      counterText.content = "Clicks: " + str(clicks);
+    }
+  });
+  let table = ui.Table(
+    ["Widget", "Kind"],
+    [["Text", "display"], ["Button", "interactive"], ["Table", "collection"]]);
+  let tree = ui.TreeView([
+    { label: "src", children: [{ label: "main.oskl" }, { label: "ui" }] },
+    { label: "README.md" },
+  ], nil);
+  let body = ui.Column(14, [
+    title,
+    subtitle,
+    greetingText,
+    nameField,
+    ui.Row(12, [check, checkLabel]),
+    ui.Row(12, [slider, button]),
+    counterText,
+    table,
+    tree,
+  ]);
+  return ui.Window("Oskel in the browser", viewWidth, viewHeight,
+                   ui.Padding(24, body)).withResponsive();
+}
+
+var root: any = build();
+
+// The browser host calls this once per animation frame. The `@@frame` prefix
+// lets the host find the display list even when the program prints something
+// else on the same frame.
+export fn oskelFrame(width: int, height: int): int {
+  if (width > 0) {
+    viewWidth = width;
+  }
+  if (height > 0) {
+    viewHeight = height;
+  }
+  _ = ui.tickAnimations(root);
+  ui.layout(root, viewWidth, viewHeight);
+  print("@@frame " + std.json.stringify(ui.commands(root)));
+  return 0;
+}
+
+// One host event: `kind` is a `std.ui.browser.EVENT_*` code, `a`/`b` are the
+// pointer coordinates or the key code and modifiers, and `c` is the wheel
+// delta. The next frame lays the tree out again.
+export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
+  _ = browser.dispatch(root, kind, a, b, c);
+  return 0;
+}

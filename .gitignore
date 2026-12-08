@@ -20,6 +20,8 @@ build-gc-stress/
 *.pdb
 # `oskelc -c file.oskl` writes the image beside the source; never commit one.
 *.oskc
+# The browser UI example's generated module (see examples/ui/browser/README.md).
+examples/ui/browser/browser.wasm
 
 # CMake artifacts
 CMakeCache.txt

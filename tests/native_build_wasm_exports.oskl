@@ -1,0 +1,21 @@
+// `export fn` on WebAssembly: each scalar export becomes a host-callable WASM
+// function, while the VM still runs the same declarations as ordinary
+// functions. Driven by `tests/run_wasm_exports.cjs` through
+// `tests/wasm_exports.cmake`.
+export fn add(a: int, b: int): int {
+  return a + b;
+}
+
+export fn scale(value: double, factor: double): double {
+  return value * factor;
+}
+
+export fn positive(n: int): bool {
+  return n > 0;
+}
+
+export fn bump(): void {
+  print("bump");
+}
+
+print("start");
