@@ -290,9 +290,18 @@ frame allocates in the module's bump arena, so an idle loop would grow memory.
 ```sh
 oskel build --target wasm32-freestanding-wasm \
   examples/ui/browser/main.oskl -o examples/ui/browser/browser.wasm
+oskel build --target wasm32-freestanding-wasm \
+  examples/ui/browser/gallery.oskl -o examples/ui/browser/gallery.wasm
 python3 -m http.server 8765
 # open http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm
+# or ...?module=../../examples/ui/browser/gallery.wasm for the gallery
 ```
+
+`examples/ui/browser/gallery.oskl` is the browser counterpart of
+`examples/ui/gallery.oskl`: the same dark application-widget page, its rounded
+panel, footer and `Toast`/`Tooltip` overlays, and a themed `Modal` opened from
+the button. It keeps the overlay positions in sync with the canvas size, so a
+browser resize moves the toast and the tooltip with the page.
 
 The browser path has no SDL3 or Skia dependency and no native event loop. It
 does not implement IME composition, clipboard shortcuts beyond Ctrl+A, or the
@@ -904,6 +913,7 @@ build.
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
+| `oskel.build_wasm_ui_gallery_host` | The browser gallery's display list reaches the fake Canvas 2D host, and clicking `Open dialog` opens the themed `Modal` through `oskelEvent`. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

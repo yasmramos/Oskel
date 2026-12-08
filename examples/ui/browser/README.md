@@ -5,13 +5,23 @@
 browser event. The widget tree and layout are pure Oskel; only
 `hosts/wasm/oskel_ui.mjs` touches the DOM and Canvas 2D.
 
+`gallery.oskl` is the browser counterpart of `examples/ui/gallery.oskl`: the
+dark application-widget page with `Select`, `Spinner`, `TabView`, a resizable
+`Table`, the rounded panel, the progress/switch/checkbox footer and the
+`Toast`/`Tooltip` overlays. Its `Open dialog` button opens the themed `Modal`,
+so the browser event path covers the overlay too.
+
 ```sh
 oskel build --target wasm32-freestanding-wasm main.oskl -o browser.wasm
+oskel build --target wasm32-freestanding-wasm gallery.oskl -o gallery.wasm
 python3 -m http.server 8765   # from the repository root
 ```
 
 Open
-`http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm`.
+`http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm`
+for the widget showcase, or
+`http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/gallery.wasm`
+for the gallery.
 
 The event codes and modifier bits live in `std.ui.browser`; the host maps DOM
 pointer, wheel, keyboard and resize events to them. There is no SDL3 or Skia
