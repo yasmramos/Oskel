@@ -2455,6 +2455,10 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   CodeGen::Label mapBlock = cg.newLabel();
   CodeGen::Label mapAdvance = cg.newLabel();
   CodeGen::Label mapNext = cg.newLabel();
+  CodeGen::Label clearMarks = cg.newLabel();
+  CodeGen::Label clearMarksBlock = cg.newLabel();
+  CodeGen::Label clearMarksNext = cg.newLabel();
+  CodeGen::Label clearMarksDone = cg.newLabel();
   CodeGen::Label mapClear = cg.newLabel();
   CodeGen::Label mapDone = cg.newLabel();
   CodeGen::Label stackLoop = cg.newLabel();
@@ -2567,7 +2571,35 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.jmp(mapLoop);
   cg.bind(mapDone);
 
-  // 2. Roots. The state block is marked through its own header and never
+  // 2. Clear every mark. The sweep clears the marks it walks, but a block the
+  // previous sweep skipped -- because the chunk's high-water moved, or because
+  // that walk disagreed about where a block started -- would keep its bit, and
+  // "already marked" means "already scanned": its children would never be
+  // marked and the sweep would free them. Clearing first makes the mark phase
+  // independent of whatever the previous sweep did.
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(clearMarks);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, clearMarksDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  cg.bind(clearMarksBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, clearMarksNext);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);
+  cg.movToMem(R8, 0, Rcx);
+  cg.addImm32(Rcx, 8);
+  cg.addReg(R8, Rcx);
+  cg.jmp(clearMarksBlock);
+  cg.bind(clearMarksNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(clearMarks);
+  cg.bind(clearMarksDone);
+
+  // 3. Roots. The state block is marked through its own header and never
   // pushed: its free lists are metadata, and scanning them would resurrect
   // every free block.
   cg.leaMem(Rax, R13, -8);
