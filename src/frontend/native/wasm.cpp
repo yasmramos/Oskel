@@ -7505,7 +7505,7 @@ void Runtime::emitArrayMethods() {
     Func f(m, methodHelpers[kMethodArrayJoin], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32), sep = f.addLocal(kI32),
-                  parts = f.addLocal(kI32), itemStr = f.addLocal(kI32), empty = f.addLocal(kI32);
+                  parts = f.addLocal(kI32), empty = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64), itemTag = f.addLocal(kI64),
                   itemPayload = f.addLocal(kI64);
     f.lget(1);
@@ -11568,8 +11568,7 @@ std::uint32_t Runtime::emitToStrDepthBody(std::uint32_t index) {
 std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   Func f(m, index, {kI64, kI64, kI32});
   std::uint32_t addr = f.addLocal(kI32), len = f.addLocal(kI64), i = f.addLocal(kI64),
-                items = f.addLocal(kI32), s = f.addLocal(kI32), itemTag = f.addLocal(kI64),
-                itemPayload = f.addLocal(kI64), entry = f.addLocal(kI32),
+                items = f.addLocal(kI32), s = f.addLocal(kI32), entry = f.addLocal(kI32),
                 className = f.addLocal(kI32), parts = f.addLocal(kI32), open = f.addLocal(kI32),
                 close = f.addLocal(kI32), sep = f.addLocal(kI32);
   f.lget(2);
