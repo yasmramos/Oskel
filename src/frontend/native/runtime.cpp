@@ -14216,6 +14216,12 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, badType);
+  // The shared clamp takes the mark in `rdi`; here it comes out of arg 0's
+  // payload. Reading it into `r10` and leaving `rdi` alone was a real bug: the
+  // clamp then compared the *args pointer* and restarted the chunk from its
+  // base, which is memory-safe and output-identical for a fixture that keeps
+  // nothing across the scope -- and corrupts every caller that does.
+  cg.movFromMem(Rdi, Rdi, 8);
   emitArenaRewindBody(cg, restart, done);
   cg.xorReg(Rax, Rax);  // nil
   cg.xorReg(Rdx, Rdx);

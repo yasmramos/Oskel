@@ -18,6 +18,8 @@
 // 200 iterations that each build ~1.4 MB of text stay under 48 MiB only when
 // the release runs, and a regression reports "out of memory" (exit 70).
 
+import std.mem;
+
 // Eligible: the body assigns only scalars and calls only builtins that keep
 // nothing, so `len(str(xs))` is freed at the end of every turn.
 fn totalWidth(iterations: int): int {
@@ -205,6 +207,25 @@ fn tallied(n: int): int {
   return counts["rows"];
 }
 
+// The explicit pair and the implicit one share the clamp that decides whether a
+// mark belongs to the current chunk, and a clamp that restarted the chunk from
+// its base instead of rewinding it was invisible to a program that keeps
+// nothing across the scope -- while it silently freed whatever the caller built
+// before it. `keep` is built first, the scope churns two kilobytes per turn and
+// the body reads `keep` back through its *bytes* (`ord`), so a restarted chunk
+// shows up as the wrong characters.
+fn keptAcrossScope(n: int): int {
+  let keep = "kept-" + str(n) + "-alive";
+  var total = 0;
+  for (var i = 0; i < 4; i += 1) {
+    std.mem.scoped(() => {
+      total = total + len("churn".repeat(400) + str(i));
+    });
+    total = total + len(keep) + ord(keep[0]) + ord(keep[len(keep) - 1]);
+  }
+  return total;
+}
+
 fn main(): void {
   print(totalWidth(200));
   print(keepsLast(5));
@@ -221,5 +242,6 @@ fn main(): void {
   print(deferred(4));
   print(picked(9));
   print(tallied(7));
+  print(keptAcrossScope(7));
 }
 main();
