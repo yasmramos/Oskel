@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1283,6 +1284,346 @@ void collectProtos(const Bytecode& proto, std::vector<const Bytecode*>& out) {
   for (const std::shared_ptr<Bytecode>& child : proto.children) {
     if (child) collectProtos(*child, out);
   }
+}
+
+// The protos the program can actually run. A module body is an import root (its
+// name carries the module path); a function body is reachable only when a
+// reachable proto reads its global, reaches it through a module table name, or
+// creates it as a local closure. A `CLOSURE` that is only the declaration of a
+// never-read global is not a use, which is what removes an unused standard
+// library function from the image.
+std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
+                                                    const std::vector<const Bytecode*>& protos) {
+  auto constantName = [](const Bytecode& p, int index) -> const std::string* {
+    if (index < 0 || static_cast<std::size_t>(index) >= p.constants.size()) return nullptr;
+    const Value& value = p.constants[static_cast<std::size_t>(index)];
+    return value.isStr() ? &value.asStr() : nullptr;
+  };
+  auto localKey = [](const Bytecode* p, int slot) { return std::make_pair(p, slot); };
+
+  std::unordered_map<std::string, const Bytecode*> functionOfGlobal;
+  std::map<std::pair<const Bytecode*, int>, const Bytecode*> functionOfLocal;
+  std::map<std::pair<const Bytecode*, int>, std::string> localName;
+  std::unordered_map<const Bytecode*, const Bytecode*> parentOf;
+  std::unordered_set<const Bytecode*> declaredChildren;
+  for (const Bytecode* p : protos) {
+    for (const std::shared_ptr<Bytecode>& child : p->children) {
+      if (child) parentOf[child.get()] = p;
+    }
+  }
+  for (const Bytecode* p : protos) {
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& ins = p->code[i];
+      if (ins.op == OpCode::SETGLOBAL) {
+        const std::string* name = constantName(*p, ins.b);
+        if (name == nullptr) continue;
+        for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+          const Instruction& writer = p->code[j];
+          if (!writesRegister(writer, ins.a)) continue;
+          if (writer.op == OpCode::CLOSURE && writer.b >= 0 &&
+              static_cast<std::size_t>(writer.b) < p->children.size()) {
+            const Bytecode* child = p->children[static_cast<std::size_t>(writer.b)].get();
+            functionOfGlobal[*name] = child;
+            declaredChildren.insert(child);
+          }
+          break;
+        }
+      } else if (ins.op == OpCode::SETLOCAL) {
+        for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+          const Instruction& writer = p->code[j];
+          if (!writesRegister(writer, ins.a)) continue;
+          if (writer.op == OpCode::CLOSURE && writer.b >= 0 &&
+              static_cast<std::size_t>(writer.b) < p->children.size()) {
+            const Bytecode* child = p->children[static_cast<std::size_t>(writer.b)].get();
+            functionOfLocal[localKey(p, ins.b)] = child;
+            declaredChildren.insert(child);
+          }
+          break;
+        }
+      } else if (ins.op == OpCode::GETLOCAL && i + 1 < p->code.size()) {
+        // A module body ends by copying each public local into the module
+        // table: `GETLOCAL value, slot; SETTABLE value, table, "name"`. That is
+        // a declaration, not a use, so the name is recorded without marking the
+        // function reachable.
+        const Instruction& next = p->code[i + 1];
+        if (next.op == OpCode::SETTABLE && next.a == ins.a && next.c < 0) {
+          if (const std::string* name = constantName(*p, -next.c - 1)) {
+            localName[localKey(p, ins.b)] = *name;
+          }
+        }
+      }
+    }
+  }
+
+  // A selective import binds an export to a global in the importer
+  // (`import std.cli;` gives `std.cli`, `import osklog.query.*` gives
+  // `parseWheres`). That read names the export, not a function global, so map
+  // the export name to the module's local function.
+  std::unordered_map<std::string, const Bytecode*> functionOfExport;
+  for (const auto& entry : functionOfLocal) {
+    // A module function is reachable through a hidden alias even when it is
+    // private and therefore absent from the export table.
+    functionOfExport["$imp$" + entry.first.first->name + "$" + entry.second->name] = entry.second;
+  }
+  for (const auto& entry : localName) {
+    auto fn = functionOfLocal.find(entry.first);
+    if (fn == functionOfLocal.end()) continue;
+    functionOfExport[entry.second] = fn->second;
+    // A selective import reads a hidden alias (`$imp$osklog.input$expandPaths`)
+    // in the importer, not the export's own name.
+    functionOfExport["$imp$" + entry.first.first->name + "$" + entry.second] = fn->second;
+  }
+  // A facade re-exports a class (`std.fs` has `let File = FileClass;`). That
+  // slot has no local closure of its own, but the class module exports the same
+  // name and does, so the facade's hidden import alias resolves to it.
+  std::map<std::pair<std::string, std::string>, const Bytecode*> moduleExport;
+  for (const auto& entry : localName) {
+    auto fn = functionOfLocal.find(entry.first);
+    const Bytecode* target = fn == functionOfLocal.end() ? nullptr : fn->second;
+    if (target == nullptr) {
+      auto exported = functionOfExport.find(entry.second);
+      if (exported != functionOfExport.end()) target = exported->second;
+    }
+    if (target == nullptr) continue;
+    moduleExport[{entry.first.first->name, entry.second}] = target;
+    functionOfExport["$imp$" + entry.first.first->name + "$" + entry.second] = target;
+  }
+  // An importer binds a module member to a hidden alias:
+  // `GETGLOBAL $module$M; GETTABLE ... "name"; SETGLOBAL $imp$I$name`.
+  // Follow that shape so a call through the alias reaches the member's body.
+  for (const Bytecode* p : protos) {
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& get = p->code[i];
+      if (get.op != OpCode::GETTABLE || get.c >= 0) continue;
+      const std::string* member = constantName(*p, -get.c - 1);
+      if (member == nullptr) continue;
+      std::string module;
+      for (std::size_t j = i; j-- > 0 && i - j <= 4;) {
+        if (!writesRegister(p->code[j], get.b)) continue;
+        if (p->code[j].op == OpCode::GETGLOBAL) {
+          const std::string* table = constantName(*p, p->code[j].b);
+          if (table != nullptr && table->rfind("$module$", 0) == 0) {
+            module = table->substr(8);
+          }
+        }
+        break;
+      }
+      if (module.empty()) continue;
+      auto target = moduleExport.find({module, *member});
+      if (target == moduleExport.end()) continue;
+      for (std::size_t j = i + 1; j < p->code.size() && j <= i + 3; ++j) {
+        const Instruction& set = p->code[j];
+        if (!writesRegister(set, get.a)) continue;
+        if (set.op == OpCode::SETGLOBAL) {
+          if (const std::string* alias = constantName(*p, set.b)) {
+            functionOfExport[*alias] = target->second;
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  // The path a global holds (`$imp$std.log$_datetime` is `std.datetime`), so
+  // a call through an import alias is attributed to the module it names.
+  std::unordered_map<std::string, std::string> globalPath;
+  {
+    const auto strip = [](const std::string& name) {
+      if (name.rfind("$module$", 0) == 0) return name.substr(8);
+      if (name.rfind("$imp$", 0) == 0) {
+        const std::size_t cut = name.rfind('$');
+        if (cut != std::string::npos) return name.substr(cut + 1);
+      }
+      return name;
+    };
+    for (const Bytecode* p : protos) {
+      std::unordered_map<int, std::string> pathOf;
+      std::unordered_map<int, std::string> localPath;
+      for (const Instruction& ins : p->code) {
+        if (ins.op == OpCode::GETGLOBAL) {
+          const std::string* name = constantName(*p, ins.b);
+          if (name != nullptr) {
+            auto known = globalPath.find(*name);
+            pathOf[ins.a] = known != globalPath.end() ? known->second : strip(*name);
+          } else {
+            pathOf.erase(ins.a);
+          }
+        } else if (ins.op == OpCode::GETLOCAL) {
+          auto local = localPath.find(ins.b);
+          if (local != localPath.end())
+            pathOf[ins.a] = local->second;
+          else
+            pathOf.erase(ins.a);
+        } else if (ins.op == OpCode::SETLOCAL) {
+          auto value = pathOf.find(ins.a);
+          if (value != pathOf.end())
+            localPath[ins.b] = value->second;
+          else
+            localPath.erase(ins.b);
+        } else if (ins.op == OpCode::DECLLOCAL) {
+          localPath.erase(ins.b);
+        } else if (ins.op == OpCode::GETTABLE) {
+          auto base = pathOf.find(ins.b);
+          const std::string* member = ins.c < 0 ? constantName(*p, -ins.c - 1) : nullptr;
+          if (base != pathOf.end() && member != nullptr) {
+            pathOf[ins.a] = base->second + "." + *member;
+          } else {
+            pathOf.erase(ins.a);
+          }
+        } else if (ins.op == OpCode::SETGLOBAL) {
+          const std::string* alias = constantName(*p, ins.b);
+          auto value = pathOf.find(ins.a);
+          if (alias != nullptr && value != pathOf.end()) {
+            globalPath[*alias] = value->second;
+          } else if (alias != nullptr) {
+            globalPath.erase(*alias);
+          }
+        }
+        if (ins.op != OpCode::GETGLOBAL && ins.op != OpCode::GETTABLE &&
+            ins.op != OpCode::SETGLOBAL && writesRegister(ins, ins.a)) {
+          pathOf.erase(ins.a);
+        }
+      }
+    }
+  }
+  std::unordered_set<const Bytecode*> reachable;
+  reachable.insert(&root);
+
+  for (const Bytecode* p : protos) {
+    if (p != &root && p->name.find('.') != std::string::npos && p->name.rfind('<', 0) != 0) {
+      reachable.insert(p);
+    }
+  }
+  for (const ExportedFunction& fn : root.exportedFns) {
+    auto it = functionOfGlobal.find(fn.name);
+    if (it != functionOfGlobal.end()) reachable.insert(it->second);
+  }
+
+  const auto functionOfUpvalue = [&](const Bytecode* p, int index) -> const Bytecode* {
+    while (p != nullptr && index >= 0 && static_cast<std::size_t>(index) < p->upvalues.size()) {
+      const UpvalDesc& up = p->upvalues[static_cast<std::size_t>(index)];
+      const auto parent = parentOf.find(p);
+      if (parent == parentOf.end()) return nullptr;
+      p = parent->second;
+      if (up.inParentLocal) {
+        const auto key = std::make_pair(p, up.index);
+        const auto found = functionOfLocal.find(key);
+        if (found != functionOfLocal.end()) return found->second;
+        const auto name = localName.find(key);
+        if (name != localName.end()) {
+          const auto exported = functionOfExport.find(name->second);
+          if (exported != functionOfExport.end()) return exported->second;
+        }
+        return nullptr;
+      }
+      index = up.index;
+    }
+    return nullptr;
+  };
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const Bytecode* p : protos) {
+      if (reachable.count(p) == 0) continue;
+      for (std::size_t i = 0; i < p->upvalues.size(); ++i) {
+        const Bytecode* child = functionOfUpvalue(p, static_cast<int>(i));
+        if (child != nullptr && reachable.insert(child).second) changed = true;
+      }
+      std::unordered_map<int, std::string> pathOf;
+      std::unordered_map<int, std::string> localPath;
+      const auto aliasPath = [&](const std::string& name) {
+        auto known = globalPath.find(name);
+        if (known != globalPath.end()) return known->second;
+        if (name.rfind("$module$", 0) == 0) return name.substr(8);
+        if (name.rfind("$imp$", 0) == 0) {
+          const std::size_t cut = name.rfind('$');
+          if (cut != std::string::npos) return name.substr(cut + 1);
+        }
+        return name;
+      };
+      for (std::size_t i = 0; i < p->code.size(); ++i) {
+        const Instruction& ins = p->code[i];
+        if (ins.op == OpCode::GETGLOBAL) {
+          const std::string* name = constantName(*p, ins.b);
+          if (name != nullptr) {
+            pathOf[ins.a] = aliasPath(*name);
+          } else {
+            pathOf.erase(ins.a);
+          }
+          if (name == nullptr) continue;
+          const Bytecode* target = nullptr;
+          auto global = functionOfGlobal.find(*name);
+          if (global != functionOfGlobal.end()) {
+            target = global->second;
+          } else {
+            auto exported = functionOfExport.find(*name);
+            if (exported != functionOfExport.end()) target = exported->second;
+          }
+          if (target != nullptr && reachable.insert(target).second) changed = true;
+        } else if (ins.op == OpCode::GETLOCAL) {
+          auto local = localPath.find(ins.b);
+          if (local != localPath.end()) {
+            pathOf[ins.a] = local->second;
+          } else {
+            pathOf.erase(ins.a);
+          }
+          const bool exportTable = p->name.find('.') != std::string::npos &&
+                                   i + 1 < p->code.size() &&
+                                   p->code[i + 1].op == OpCode::SETTABLE &&
+                                   p->code[i + 1].a == ins.a && p->code[i + 1].c < 0;
+          if (!exportTable) {
+            auto it = functionOfLocal.find(localKey(p, ins.b));
+            if (it != functionOfLocal.end() && reachable.insert(it->second).second) {
+              changed = true;
+            }
+          }
+        } else if (ins.op == OpCode::SETLOCAL) {
+          auto value = pathOf.find(ins.a);
+          if (value != pathOf.end()) {
+            localPath[ins.b] = value->second;
+          } else {
+            localPath.erase(ins.b);
+          }
+        } else if (ins.op == OpCode::DECLLOCAL) {
+          localPath.erase(ins.b);
+        } else if (ins.op == OpCode::GETTABLE) {
+          auto baseIt = pathOf.find(ins.b);
+          const std::string* member = ins.c < 0 ? constantName(*p, -ins.c - 1) : nullptr;
+          if (baseIt != pathOf.end() && member != nullptr) {
+            const std::string base = baseIt->second;
+            const std::string full = base + "." + *member;
+            auto direct = moduleExport.find({base, *member});
+            if (direct != moduleExport.end() && reachable.insert(direct->second).second) {
+              changed = true;
+            }
+            const std::size_t dot = full.rfind('.');
+            if (dot != std::string::npos) {
+              auto chained = moduleExport.find({full.substr(0, dot), full.substr(dot + 1)});
+              if (chained != moduleExport.end() && reachable.insert(chained->second).second) {
+                changed = true;
+              }
+            }
+            pathOf[ins.a] = full;
+          } else {
+            pathOf.erase(ins.a);
+          }
+        } else if (ins.op == OpCode::CLOSURE && ins.b >= 0 &&
+                   static_cast<std::size_t>(ins.b) < p->children.size()) {
+          const Bytecode* child = p->children[static_cast<std::size_t>(ins.b)].get();
+          if (declaredChildren.count(child) == 0 && reachable.insert(child).second) {
+            changed = true;
+          }
+        }
+        if (ins.op != OpCode::GETGLOBAL && ins.op != OpCode::GETTABLE &&
+            writesRegister(ins, ins.a)) {
+          pathOf.erase(ins.a);
+        }
+      }
+    }
+  }
+
+  return reachable;
 }
 
 // Emits the string-constant data islands at the end of the code buffer. Called
@@ -3427,6 +3768,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // child's code before that child's body is emitted.
   std::vector<const Bytecode*> protos;
   collectProtos(proto, protos);
+  const std::unordered_set<const Bytecode*> reachable = reachableProtos(proto, protos);
+
   // The class method tables the AOT backend can share, and the hidden `self`
   // slot of each unbound method body. Computed before the globals because each
   // table needs a cache slot.
@@ -4232,6 +4575,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // so a body always ends in RETURN).
   for (const Bytecode* p : protos) {
     if (p == &proto) continue;
+    if (reachable.count(p) == 0) {
+      // The module body still creates this closure, but nothing can call it.
+      // Keep the label bound to a tiny nil-returning body so `CLOSURE` and the
+      // display/trace tables stay valid.
+      cg.bind(protoEntry[p]);
+      cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+      cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+      cg.retInsn();
+      continue;
+    }
     const Bytecode& fn = *p;
     const CodeGen::Label scalarBody = cg.newLabel();
     const auto scalarIt = protoScalarEntry.find(p);
@@ -4554,6 +4907,22 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
   extras.channelTableSlot = channelTableSlot;
+  for (const Bytecode* p : protos) {
+    if (reachable.count(p) == 0) continue;
+    extras.usedMethods.insert(p->usedMethods.begin(), p->usedMethods.end());
+    for (const Instruction& ins : p->code) {
+      if (ins.op == OpCode::POW) extras.needsPow = true;
+      if (ins.op != OpCode::GETGLOBAL || ins.b < 0 ||
+          static_cast<std::size_t>(ins.b) >= p->constants.size()) {
+        continue;
+      }
+      const Value& name = p->constants[static_cast<std::size_t>(ins.b)];
+      if (name.isStr() && builtins.count(name.asStr()) != 0) {
+        extras.usedBuiltins.insert(name.asStr());
+      }
+    }
+  }
+
   setRuntimeUnwind(&unwind);
   emitAotRuntime(cg, rt, entry, externThunks.empty() ? nullptr : &externThunks,
                  mode == LinkMode::Hosted, hasInput, target.os == Os::Freestanding, randomStateSlot,
