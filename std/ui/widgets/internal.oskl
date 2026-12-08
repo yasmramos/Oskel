@@ -354,6 +354,12 @@ fn draggingControl(node: any): any {
     }
     return nil;
   }
+  if (kind == "Table") {
+    if (node.resizing) {
+      return node;
+    }
+    return nil;
+  }
   if (kind == "Window") {
     let hit = draggingControl(node.child);
     if (hit != nil) {

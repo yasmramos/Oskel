@@ -225,6 +225,25 @@ assertEq(findText(weightedCommands, "B").x, 160);
 assertEq(findText(weightedCommands, "B").w, 8);
 assertEq(findText(weightedCommands, "C").x, 200);
 assertEq(findText(weightedCommands, "two").x, 143);
+// A resizable table drags a header divider and keeps the new width across a
+// relayout; the last column absorbs the remaining space.
+let resizable = ui.Table(["A", "B", "C"], [["1", "2", "3"]])
+  .withResizable(true);
+let resizeRoot = ui.Window("Resizable table", 300, 100, resizable);
+ui.layout(resizeRoot, 300, 100);
+let startWidth = resizable._widths[0];
+let dividerX = resizable.x + resizable.padding + startWidth;
+let headerY = resizable.y + resizable.padding + 5;
+assert(ui.pointerDown(resizeRoot, dividerX, headerY));
+assertEq(resizable.resizing, true);
+assert(ui.pointerDrag(resizeRoot, dividerX + 24, headerY));
+assertEq(resizable.columnWidths[0], startWidth + 24);
+_ = ui.pointerUp(resizeRoot, dividerX + 24, headerY);
+assertEq(resizable.resizing, false);
+ui.layout(resizeRoot, 300, 100);
+assertEq(resizable._widths[0], startWidth + 24);
+assert(findColor(ui.commands(resizable), resizable.resizeColor) != nil);
+
 let blankTable = ui.Table(["A", "B"], [["one", ""]])
   .withAlignments(["left", "right"]);
 let blankRoot = ui.Window("Blank right cell", 240, 80, blankTable);
