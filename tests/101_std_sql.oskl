@@ -445,6 +445,10 @@ let badOperator = pcall(() => select({table: "t", where: {op: "column", left: "a
   operator: "~~", right: "b"}}));
 assertEq(str(badOperator.error),
   "std.sql.condition: '~~' is not a comparison operator");
+let emptyRaw = pcall(() => select({table: "t", where: {op: "raw", sql: ""}}));
+assertEq(str(emptyRaw.error), "std.sql.condition: 'sql' is empty");
+let emptyExpr = pcall(() => select({table: "t", columns: [{sql: ""}]}));
+assertEq(str(emptyExpr.error), "std.sql.select: 'sql' is empty");
 let emptyRow = pcall(() => insert({table: "t", row: {}}));
 assertEq(str(emptyRow.error), "std.sql.insert: the row is empty");
 let shortRow = pcall(() => insertMany({table: "t", columns: ["a"], rows: [[1, 2]]}));

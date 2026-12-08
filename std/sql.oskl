@@ -902,6 +902,15 @@ fn _textField(cond: map, key: string, who: string): string {
 }
 
 @MustUse
+fn _sqlField(entry: map, who: string): string {
+  let text = _textField(entry, "sql", who);
+  if (len(text) == 0) {
+    panic(who + ": 'sql' is empty");
+  }
+  return text;
+}
+
+@MustUse
 fn _arrayField(cond: map, key: string, who: string): array {
   let value = _field(cond, key, who);
   if (type(value) != "array") {
@@ -1024,7 +1033,7 @@ fn _renderCondition(cond: any, st: map): string {
     return quoteName(left) + " " + operator + " " + quoteName(right);
   }
   if (op == "raw") {
-    return _textField(cond, "sql", who);
+    return _sqlField(cond, who);
   }
   panic(who + ": unknown operator '" + op + "'");
   return "";
@@ -1075,7 +1084,7 @@ fn _renderColumn(entry: any, who: string): string {
     return quoteName(entry);
   }
   if (type(entry) == "map") {
-    let text = _textField(entry, "sql", who);
+    let text = _sqlField(entry, who);
     if ("as" in entry && entry["as"] != nil) {
       let alias = entry["as"];
       if (type(alias) != "string") {
@@ -1111,7 +1120,7 @@ fn _renderOrder(entry: any, who: string): string {
   if (type(entry) == "map") {
     var text = "";
     if ("sql" in entry && entry["sql"] != nil) {
-      text = _textField(entry, "sql", who);
+      text = _sqlField(entry, who);
     } else {
       text = quoteName(_textField(entry, "column", who));
     }
@@ -1156,7 +1165,7 @@ fn _renderGroupBy(entries: array, who: string): string {
     if (type(entry) == "string") {
       out[len(out)] = quoteName(entry);
     } else if (type(entry) == "map") {
-      out[len(out)] = _textField(entry, "sql", who);
+      out[len(out)] = _sqlField(entry, who);
     } else {
       panic(who + ": a group entry must be a name or {sql}");
     }
