@@ -66,7 +66,7 @@ struct SectionView {
   std::uint64_t entsize = 0;
 };
 
-static std::vector<SectionView> readSections(const std::vector<std::uint8_t>& image) {
+[[maybe_unused]] static std::vector<SectionView> readSections(const std::vector<std::uint8_t>& image) {
   std::vector<SectionView> sections;
   const std::uint64_t shoff = read64(image, 40);
   const std::uint16_t shnum = read16(image, 60);
@@ -106,7 +106,7 @@ struct PhdrView {
   std::uint64_t memsz = 0;
 };
 
-static std::vector<PhdrView> readPhdrs(const std::vector<std::uint8_t>& image) {
+[[maybe_unused]] static std::vector<PhdrView> readPhdrs(const std::vector<std::uint8_t>& image) {
   std::vector<PhdrView> headers;
   const std::uint64_t phoff = read64(image, 32);
   const std::uint16_t phentsize = read16(image, 54);
@@ -125,7 +125,7 @@ static std::vector<PhdrView> readPhdrs(const std::vector<std::uint8_t>& image) {
   return headers;
 }
 
-static std::vector<std::pair<std::int64_t, std::uint64_t>> readDynamic(
+[[maybe_unused]] static std::vector<std::pair<std::int64_t, std::uint64_t>> readDynamic(
     const std::vector<std::uint8_t>& image, const SectionView& dynamic) {
   std::vector<std::pair<std::int64_t, std::uint64_t>> tags;
   const std::uint64_t count = dynamic.size / 16;
@@ -139,7 +139,7 @@ static std::vector<std::pair<std::int64_t, std::uint64_t>> readDynamic(
 }
 
 // Dynamic symbol names, excluding the null entry.
-static std::vector<std::string> readDynSymbols(
+[[maybe_unused]] static std::vector<std::string> readDynSymbols(
     const std::vector<std::uint8_t>& image,
     const std::vector<SectionView>& sections) {
   std::vector<std::string> names;
@@ -154,7 +154,7 @@ static std::vector<std::string> readDynSymbols(
   return names;
 }
 
-static std::vector<std::uint8_t> makeObject(
+[[maybe_unused]] static std::vector<std::uint8_t> makeObject(
     const std::vector<std::uint8_t>& text,
     const std::vector<ExternalRef>& externals,
     const std::vector<ExportedSymbol>& exports) {
