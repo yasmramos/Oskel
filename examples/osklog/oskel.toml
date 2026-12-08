@@ -1,0 +1,6 @@
+[package]
+name = "osklog"
+version = "0.1.0"
+entry = "src/osklog/main.oskl"
+
+[dependencies]

@@ -1,0 +1,4 @@
+time,level,status,latency_ms,method,path,msg
+2026-12-08T10:00:00Z,info,200,12.5,GET,/,ok
+2026-12-08T10:00:02Z,warn,404,3.1,GET,/missing,not found
+2026-12-08T10:00:03Z,error,500,220.7,POST,/api/orders,database timeout

@@ -1,0 +1,174 @@
+// Unit tests for the pieces `osklog` builds on: the value model, the
+// `--where` parser, the input detector and the stats card. Run them with
+// `oskelp test` from the project directory.
+
+// The module imports precede the std imports for the same reason the program
+// orders them this way: loading a module restores the session namespace.
+import osklog.input.*;
+import osklog.jsonl.*;
+import osklog.model.*;
+import osklog.query.*;
+import osklog.render.*;
+
+@Test
+fn splitsLines(): void {
+  let lines = splitLines("a\r\nb\n\n");
+  if (len(lines) != 3) {
+    panic("expected three lines, got ${len(lines)}");
+  }
+  if (lines[0] != "a" || lines[1] != "b" || lines[2] != "") {
+    panic("unexpected lines: ${lines}");
+  }
+}
+
+@Test
+fn readsTopLevelKeys(): void {
+  let nested = "{\"a\":{\"status\":1},\"status\":500}";
+  if (findFieldRaw(nested, "status") != "500") {
+    panic("a nested key must not shadow the top-level key");
+  }
+  let inString = "{\"msg\":\"\\\"status\\\":1\",\"status\":500}";
+  if (findFieldRaw(inString, "status") != "500") {
+    panic("a key spelled inside a string must not match");
+  }
+}
+
+@Test
+fn readsNestedFields(): void {
+  let record = {request: {status: 503, path: "/api"}, level: "error"};
+  if (getField(record, "request.status") != 503) {
+    panic("nested field was not read");
+  }
+  if (getField(record, "request.missing") != nil) {
+    panic("a missing field must be nil");
+  }
+  if (getField(record, "level") != "error") {
+    panic("a top-level field was not read");
+  }
+}
+
+@Test
+fn comparesNumericStrings(): void {
+  if (compareValues("500", 500) != 0) {
+    panic("a numeric string must compare equal to its number");
+  }
+  if (compareValues("1000", 500) <= 0) {
+    panic("1000 must be greater than 500");
+  }
+  if (compareValues("error", "warn") >= 0) {
+    panic("text must compare lexicographically");
+  }
+}
+
+@Test
+fn parsesAndAppliesWhere(): void {
+  let parsed = parseWhere("status >= 500");
+  if (!parsed.ok) {
+    panic("a valid condition was rejected: ${parsed.error}");
+  }
+  if (parsed.condition.field != "status" || parsed.condition.op != ">=") {
+    panic("the condition was parsed wrongly: ${parsed.condition}");
+  }
+  if (!matchesWhere({status: 503}, parsed.condition)) {
+    panic("503 must match status >= 500");
+  }
+  if (matchesWhere({status: 200}, parsed.condition)) {
+    panic("200 must not match status >= 500");
+  }
+}
+
+@Test
+fn appliesRegexWhere(): void {
+  let parsed = parseWhere("msg ~ timeout|unavailable");
+  if (!parsed.ok) {
+    panic("a valid regex condition was rejected: ${parsed.error}");
+  }
+  if (!matchesWhere({msg: "database timeout"}, parsed.condition)) {
+    panic("the regex must match the message");
+  }
+  if (matchesWhere({msg: "ok"}, parsed.condition)) {
+    panic("the regex must not match an unrelated message");
+  }
+}
+
+@Test
+fn rejectsMalformedWhere(): void {
+  if (parseWhere("status").ok) {
+    panic("a condition without an operator must be rejected");
+  }
+  if (parseWhere(">= 500").ok) {
+    panic("a condition without a field must be rejected");
+  }
+  if (parseWhere("status >=").ok) {
+    panic("a condition without a value must be rejected");
+  }
+}
+
+@Test
+fn flattensColumns(): void {
+  let columns = parseColumns(["level,status", " latency_ms ", ""]);
+  if (len(columns) != 3 || columns[0] != "level" || columns[1] != "status"
+      || columns[2] != "latency_ms") {
+    panic("unexpected columns: ${columns}");
+  }
+}
+
+@Test
+fn detectsJsonLines(): void {
+  let text = "{\"status\":200}\n{\"status\":500}\n";
+  if (detectFormat(text, "auto") != "json") {
+    panic("two JSON objects must be JSON lines");
+  }
+}
+
+@Test
+fn detectsJsonArray(): void {
+  let text = "[{\"status\":200},{\"status\":500}]";
+  if (detectFormat(text, "auto") != "json-array") {
+    panic("a JSON array must be a JSON array");
+  }
+  let rows = rowsFromText(text, "json-array", ",", true);
+  if (len(rows) != 2) {
+    panic("expected two rows, got ${len(rows)}");
+  }
+}
+
+@Test
+fn detectsCsv(): void {
+  let text = "level,status\ninfo,200\nerror,500\n";
+  if (detectFormat(text, "auto") != "csv") {
+    panic("a comma table must be CSV");
+  }
+  let rows = rowsFromText(text, "csv", ",", true);
+  if (len(rows) != 2) {
+    panic("expected two data rows, got ${len(rows)}");
+  }
+  if (rows[1].record.status != "500") {
+    panic("the CSV header was not applied");
+  }
+}
+
+@Test
+fn detectsText(): void {
+  let text = "2026-12-08 INFO started\n2026-12-08 ERROR boom\n";
+  if (detectFormat(text, "auto") != "text") {
+    panic("a plain log must be text");
+  }
+  let rows = rowsFromText(text, "text", ",", true);
+  if (len(rows) != 2 || rows[1].record.line != "2026-12-08 ERROR boom") {
+    panic("text rows were not built correctly");
+  }
+}
+
+@Test
+fn formatsNumbers(): void {
+  if (fmtNumber(42) != "42") {
+    panic("an integer must print unchanged");
+  }
+  if (fmtNumber(42.368) != "42.37") {
+    panic("a double must round to two decimals");
+  }
+  if (quantileSorted([1, 2, 3, 4], 0.5) != 2.5) {
+    panic("the median of [1,2,3,4] must be 2.5");
+  }
+}

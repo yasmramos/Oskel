@@ -1,0 +1,6 @@
+{
+  "level": "error",
+  "status": 503,
+  "latency_ms": 99.5,
+  "msg": "unavailable"
+}

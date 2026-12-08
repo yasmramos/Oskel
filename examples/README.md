@@ -43,6 +43,29 @@ and the modules it exercises. The `oskelp.example_ledger` CTest runs the demo,
 the project's tests and the file-backed commands, and compares the native
 trial balance with the VM's.
 
+### `osklog/` — a static log, JSON and CSV query CLI
+
+A complete `oskelp` project that builds to one static executable: filter JSON
+lines, CSV and plain-text logs with a regex, query structured fields with
+`--where`, project with `--select` and summarize a numeric field with `--stats`.
+It reads files, directories, globs and standard input, auto-detects the format,
+and prints a colored table, JSON lines, CSV or the original line. The JSON-lines
+path scans only the requested fields, so a query does not build a map for every
+record.
+
+```sh
+cd examples/osklog
+oskelp build
+./target/osklog --stats latency_ms samples/access.log
+oskelp test
+```
+
+See [`osklog/README.md`](osklog/README.md) for the full command line, the
+cross-compilation commands (`--linker own` for a Windows PE or macOS Mach-O)
+and the startup/throughput benchmarks. The `oskelp.example_osklog` CTest runs
+the project's unit tests, builds the binary and compares the native queries
+with the VM's.
+
 ### `baremetal-hello/` — a real multiboot kernel
 
 A complete `oskelp` project that boots with no operating system underneath.

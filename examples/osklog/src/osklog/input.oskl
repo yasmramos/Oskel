@@ -1,0 +1,387 @@
+// The input half: path expansion, standard input and format detection.
+//
+// A source is a file, a directory, a glob pattern or `-` for standard input.
+// A glob is expanded with `std.glob` over `std.fs.dir.walk`, so the pattern
+// language is the standard library's, not a second one that drifts.
+//
+// On POSIX, standard input is read through `/dev/stdin`, which the chunked
+// walker opens like a file. Windows has no such path, so it falls back to the
+// `input()` builtin line by line.
+
+// The module import precedes the std imports: loading a module restores the
+// session namespace, and a later `std` import rebinds the table these
+// functions read.
+import osklog.model.*;
+import std.csv;
+import std.fs;
+import std.fs.dir;
+import std.fs.File;
+import std.glob;
+import std.json;
+import std.path;
+import std.sys;
+
+// The last `/` in `text`, or -1. `String` has no `lastIndexOf`, and the glob
+// base needs one.
+@MustUse
+fn _lastSlash(text: string): int {
+  var i = len(text) - 1;
+  while (i >= 0) {
+    if (text[i] == "/") {
+      return i;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+// The directory a glob pattern starts from: everything before the first
+// metacharacter, trimmed back to its last separator. `logs/**/*.json` starts
+// at `logs`; `*.json` starts at the current directory.
+@MustUse
+fn globBase(pattern: string): string {
+  let marks = ["*", "?", "[", "{"];
+  var at = -1;
+  for mark in marks {
+    let found = pattern.indexOf(mark);
+    if (found >= 0 && (at < 0 || found < at)) {
+      at = found;
+    }
+  }
+  if (at < 0) {
+    return ".";
+  }
+  let prefix = pattern[0:at];
+  let slash = _lastSlash(prefix);
+  if (slash < 0) {
+    return ".";
+  }
+  if (slash == 0) {
+    return "/";
+  }
+  return prefix[0:slash];
+}
+
+// Expands patterns into a unique list of regular files. `-` is preserved as a
+// source. A directory contributes every file below it. A literal path is kept
+// as written so a missing file is reported by the reader, not silently
+// dropped.
+@MustUse
+fn expandPaths(patterns: array): array {
+  let found = [];
+  for raw in patterns {
+    let pattern = str(raw);
+    if (pattern == "-") {
+      found.push("-");
+      continue;
+    }
+    if (std.glob.isPattern(pattern)) {
+      let normalized = std.path.normalize(pattern);
+      let base = globBase(normalized);
+      if (!std.fs.dir.isDir(base)) {
+        continue;
+      }
+      for entry in std.fs.dir.walk(base) {
+        if (std.fs.dir.isDir(entry)) {
+          continue;
+        }
+        let candidate = std.path.normalize(entry);
+        if (std.glob.match(normalized, candidate)) {
+          found.push(candidate);
+        }
+      }
+      continue;
+    }
+    if (std.fs.dir.isDir(pattern)) {
+      for entry in std.fs.dir.walk(pattern) {
+        if (!std.fs.dir.isDir(entry)) {
+          found.push(entry);
+        }
+      }
+      continue;
+    }
+    found.push(pattern);
+  }
+  let seen = {};
+  let unique = [];
+  for path in found {
+    let name = str(path);
+    if (seen[name] == nil) {
+      seen[name] = true;
+      unique.push(name);
+    }
+  }
+  return unique;
+}
+
+// The whole of standard input as text. POSIX uses `/dev/stdin`; Windows reads
+// line by line through `input()`.
+@MustUse
+fn readAllStdin(): string {
+  if (!std.sys.isWindows() && std.fs.exists("/dev/stdin")) {
+    return std.fs.readText("/dev/stdin");
+  }
+  let lines = [];
+  while (true) {
+    let line = input();
+    if (line == nil) {
+      break;
+    }
+    lines.push(str(line));
+  }
+  return lines.join("\n");
+}
+
+// Reads one source. A missing or unreadable file raises, and `main` reports it
+// and continues with the next source.
+@MustUse
+fn readSource(source: string): string {
+  if (source == "-") {
+    return readAllStdin();
+  }
+  return std.fs.readText(source);
+}
+
+// The input format: `auto`, `json`, `json-doc`, `json-array`, `csv` or `text`.
+// `auto` recognises a JSON document, then JSON lines, then a CSV table with a
+// header, and falls back to plain text.
+@MustUse
+fn detectFormat(text: string, requested: string): string {
+  return detectFormatLines(splitLines(text), text, requested);
+}
+
+// `detectFormat` over lines the caller already split, so a JSON-lines stream is
+// split once and the rows are then walked in place.
+@MustUse
+fn detectFormatLines(lines: array, text: string, requested: string): string {
+  if (requested != "auto") {
+    return requested;
+  }
+  let first = firstContentLine(lines);
+  if (first == "") {
+    return "text";
+  }
+  if (first.startsWith("{")) {
+    // A second object line is JSON lines; a second key line is a pretty
+    // document. Parsing the whole stream just to tell them apart would run the
+    // document parser over every record.
+    let second = secondContentLine(lines);
+    if (second.startsWith("{") || second.startsWith("[")) {
+      return "json";
+    }
+    let document = std.json.tryParse(text);
+    return document.ok ? "json-doc" : "json";
+  }
+  if (first.startsWith("[")) {
+    let document = std.json.tryParse(text);
+    return document.ok ? "json-array" : "json";
+  }
+  if (first.contains(",")) {
+    let table = std.csv.tryParse(text);
+    if (table.ok && len(table.value) > 1) {
+      return "csv";
+    }
+  }
+  return "text";
+}
+
+// A JSON value as a record. A map is already a record; a scalar or a nested
+// array is wrapped under `value`, so table and `--select` never iterate a
+// non-map.
+@MustUse
+fn _asRecord(value: any): any {
+  if (type(value) == "map") {
+    return value;
+  }
+  return {value: value};
+}
+
+// A text row: the line itself, exposed as the `line` field.
+@MustUse
+fn _textRows(text: string): array {
+  let rows = [];
+  for line in splitLines(text) {
+    rows.push({record: {line: line}, raw: line, json: false});
+  }
+  return rows;
+}
+
+// A JSON-lines row: the line is kept raw and the field scanner reads only the
+// fields a query asks for. Building a map for the whole line is the `std.json`
+// trade-off for a document, not for a stream of a million records.
+@MustUse
+fn _jsonRows(text: string): array {
+  let rows = [];
+  for line in splitLines(text) {
+    if (line == "") {
+      continue;
+    }
+    rows.push({record: nil, raw: line, json: true});
+  }
+  return rows;
+}
+
+// A single JSON document: an array contributes one row per element and any
+// other value is one row.
+@MustUse
+fn _jsonDocumentRows(text: string): array {
+  let rows = [];
+  let parsed = std.json.tryParse(text);
+  if (!parsed.ok) {
+    // A text log that happens to start with `{` is not a JSON document; keep
+    // its lines rather than answering an empty table.
+    return _jsonRows(text);
+  }
+  if (type(parsed.value) == "array") {
+    for item in parsed.value {
+      rows.push({record: _asRecord(item), raw: std.json.stringify(item), json: false});
+    }
+    return rows;
+  }
+  rows.push({record: _asRecord(parsed.value), raw: std.json.stringify(parsed.value), json: false});
+  return rows;
+}
+
+// A CSV table. With a header the first record names the columns; without one
+// the columns are `column1`, `column2`, ... so `--select` still works.
+@MustUse
+fn _csvRows(text: string, delimiter: string, hasHeader: bool): array {
+  let rows = [];
+  let parsed = std.csv.tryParseWith(text, delimiter);
+  if (!parsed.ok || len(parsed.value) == 0) {
+    return rows;
+  }
+  let table = parsed.value;
+  var header = [];
+  var start = 0;
+  if (hasHeader) {
+    header = table[0];
+    start = 1;
+  } else {
+    var i = 0;
+    while (i < len(table[0])) {
+      header.push("column" + str(i + 1));
+      i = i + 1;
+    }
+  }
+  var r = start;
+  while (r < len(table)) {
+    let values = table[r];
+    let record = {};
+    var c = 0;
+    while (c < len(header)) {
+      record[header[c]] = c < len(values) ? values[c] : "";
+      c = c + 1;
+    }
+    rows.push({record: record, raw: values.join(delimiter), json: false});
+    r = r + 1;
+  }
+  return rows;
+}
+
+// Converts `text` in `format` into `{record, raw}` rows.
+@MustUse
+fn rowsFromText(text: string, format: string, delimiter: string, hasHeader: bool): array {
+  if (format == "json" || format == "jsonl") {
+    return _jsonRows(text);
+  }
+  if (format == "json-doc" || format == "json-array") {
+    return _jsonDocumentRows(text);
+  }
+  if (format == "csv") {
+    return _csvRows(text, delimiter, hasHeader);
+  }
+  return _textRows(text);
+}
+
+// Walks a source line by line in 64 KiB chunks, so a large JSON-lines file is
+// never held in memory as one string or one line array. `-` reads standard
+// input through `/dev/stdin` on POSIX and through `input()` on Windows.
+// A callback returning false stops the walk.
+fn forEachLine(source: string, callback: fn(string): bool): void {
+  if (source == "-" && std.sys.isWindows()) {
+    while (true) {
+      let line = input();
+      if (line == nil) {
+        return;
+      }
+      if (!callback(str(line))) {
+        return;
+      }
+    }
+  }
+  let path = source == "-" ? "/dev/stdin" : source;
+  let file = File(path, "r");
+  defer {
+    file.close();
+  }
+  var carry = "";
+  var stop = false;
+  while (!stop) {
+    let chunk = file.read(65536);
+    if (chunk == "") {
+      break;
+    }
+    let lines = (carry + chunk).split("\n");
+    carry = lines.pop();
+    for rawLine in lines {
+      var line = rawLine;
+      if (len(line) > 0 && line[len(line) - 1] == "\r") {
+        line = line[0:len(line) - 1];
+      }
+      if (!callback(line)) {
+        stop = true;
+        break;
+      }
+    }
+  }
+  if (!stop && carry != "") {
+    if (len(carry) > 0 && carry[len(carry) - 1] == "\r") {
+      carry = carry[0:len(carry) - 1];
+    }
+    callback(carry);
+  }
+}
+
+// The first `count` bytes of a source. Standard input is read whole because a
+// pipe cannot be rewound after a peek.
+@MustUse
+fn readHead(source: string, count: int): string {
+  if (source == "-") {
+    return readAllStdin();
+  }
+  let file = File(source, "r");
+  let head = file.read(count);
+  file.close();
+  return head;
+}
+
+// Format detection from a prefix, without parsing a document. A JSON-lines
+// stream is `{` followed by another `{`; a pretty object is `{` followed by a
+// key; an array starts `[`. A prefix cut mid-line is harmless because only the
+// first two content lines are inspected.
+@MustUse
+fn detectFormatHead(head: string, requested: string): string {
+  if (requested != "auto") {
+    return requested;
+  }
+  let lines = splitLines(head);
+  let first = firstContentLine(lines);
+  if (first == "") {
+    return "text";
+  }
+  if (first.startsWith("{")) {
+    let second = secondContentLine(lines);
+    return second.startsWith("{") || second.startsWith("[") ? "json" : "json-doc";
+  }
+  if (first.startsWith("[")) {
+    return "json-array";
+  }
+  if (first.contains(",")) {
+    let table = std.csv.tryParse(head);
+    if (table.ok && len(table.value) > 1) {
+      return "csv";
+    }
+  }
+  return "text";
+}

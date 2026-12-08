@@ -1,0 +1,393 @@
+// A field scanner for JSON lines.
+//
+// `std.json` builds a map for the whole line, which is the right trade-off for
+// a document but allocates a map, a string and a collection node for every
+// record in a stream. A log reader asks for one or two fields per line, so this
+// module walks the object and returns the raw value text of the requested
+// fields only. `std.json` is still used to decode a small value or a key with
+// an escape, which is cheap and keeps the semantics exact.
+//
+// The scanner accepts valid JSON objects. A malformed line answers `nil` for a
+// field; the caller can then fall back to `std.json` or report the line.
+
+import std.json;
+
+// The index after whitespace at `i`.
+@MustUse
+fn _skipSpace(text: string, i: int): int {
+  var at = i;
+  while (at < len(text)) {
+    let c = text[at];
+    if (c != " " && c != "\t" && c != "\n" && c != "\r") {
+      break;
+    }
+    at = at + 1;
+  }
+  return at;
+}
+
+// The index after the string that opens at `i`, or -1. Escaped characters are
+// skipped as a pair, which is enough to find the closing quote.
+@MustUse
+fn _scanString(text: string, i: int): int {
+  var at = i + 1;
+  while (at < len(text)) {
+    let c = text[at];
+    if (c == "\\") {
+      at = at + 2;
+      continue;
+    }
+    if (c == "\"") {
+      return at + 1;
+    }
+    at = at + 1;
+  }
+  return -1;
+}
+
+// The index after the value that opens at `i`, or -1. A string is scanned as a
+// string; an object or array is scanned to its matching close; a number,
+// `true`, `false` or `null` ends at a delimiter or whitespace.
+@MustUse
+fn _scanValue(text: string, i: int): int {
+  if (i >= len(text)) {
+    return -1;
+  }
+  let first = text[i];
+  if (first == "\"") {
+    return _scanString(text, i);
+  }
+  if (first == "{" || first == "[") {
+    let open = first;
+    let close = first == "{" ? "}" : "]";
+    var depth = 0;
+    var at = i;
+    while (at < len(text)) {
+      let c = text[at];
+      if (c == "\"") {
+        at = _scanString(text, at);
+        if (at < 0) {
+          return -1;
+        }
+        continue;
+      }
+      if (c == open) {
+        depth = depth + 1;
+      } else if (c == close) {
+        depth = depth - 1;
+        if (depth == 0) {
+          return at + 1;
+        }
+      }
+      at = at + 1;
+    }
+    return -1;
+  }
+  var at = i;
+  while (at < len(text)) {
+    let c = text[at];
+    if (c == "," || c == "}" || c == "]" || c == " " || c == "\t"
+        || c == "\n" || c == "\r") {
+      break;
+    }
+    at = at + 1;
+  }
+  return at;
+}
+
+// True when `text[start:end]` is exactly `"key"` with no escapes. Comparing
+// characters avoids allocating a key string for every field of every line.
+@MustUse
+fn _keyMatches(text: string, start: int, end: int, key: string): bool {
+  if (end - start != len(key) + 2) {
+    return false;
+  }
+  if (text[start] != "\"" || text[end - 1] != "\"") {
+    return false;
+  }
+  var i = start + 1;
+  var k = 0;
+  while (i < end - 1) {
+    if (text[i] != key[k]) {
+      return false;
+    }
+    i = i + 1;
+    k = k + 1;
+  }
+  return true;
+}
+
+// A key without its quotes. A key with an escape is decoded by `std.json`, so
+// an unusual name still matches.
+@MustUse
+fn _decodeKey(raw: string): string {
+  if (len(raw) >= 2 && raw[0] == "\"" && raw[len(raw) - 1] == "\"") {
+    if (raw.indexOf("\\") < 0) {
+      return raw[1:len(raw) - 1];
+    }
+    let parsed = std.json.tryParse(raw);
+    if (parsed.ok && type(parsed.value) == "string") {
+      return parsed.value;
+    }
+  }
+  return raw;
+}
+
+// The raw value of the first top-level `key` in the object `text`, or `nil`.
+// The common case is a key near the front with no nested object before it, so
+// `indexOf` jumps to it and the value is scanned from there. A key inside a
+// string, a nested object or an array before the key falls back to the field
+// walk, which is correct at any depth.
+@MustUse
+fn _topLevelRaw(text: string, key: string): any {
+  let quoted = "\"" + key + "\"";
+  let at = text.indexOf(quoted);
+  if (at >= 0 && (at == 0 || text[at - 1] != "\\")) {
+    var before = at - 1;
+    while (before >= 0 && (text[before] == " " || text[before] == "\t" || text[before] == "\n" || text[before] == "\r")) {
+      before = before - 1;
+    }
+    if (before >= 0 && (text[before] == "{" || text[before] == ",")) {
+      let close = text.indexOf("}");
+      var last = len(text) - 1;
+      while (last >= 0 && (text[last] == " " || text[last] == "\t" || text[last] == "\r")) {
+        last = last - 1;
+      }
+      if (close >= 0 && close == last) {
+        let colon = _skipSpace(text, at + len(quoted));
+        if (colon < len(text) && text[colon] == ":") {
+          let start = _skipSpace(text, colon + 1);
+          let end = _scanValue(text, start);
+          if (end > start) {
+            return text[start:end];
+          }
+        }
+      }
+    }
+  }
+  return _topLevelRawSlow(text, key);
+}
+
+// The field walk: the raw value of `key` at the top level of the object
+// `text`, or `nil`. Used when the fast path cannot prove the match is a key.
+@MustUse
+fn _topLevelRawSlow(text: string, key: string): any {
+  var at = _skipSpace(text, 0);
+  if (at >= len(text) || text[at] != "{") {
+    return nil;
+  }
+  at = at + 1;
+  while (at < len(text)) {
+    at = _skipSpace(text, at);
+    if (at >= len(text) || text[at] == "}") {
+      return nil;
+    }
+    if (text[at] != "\"") {
+      return nil;
+    }
+    let keyEnd = _scanString(text, at);
+    if (keyEnd < 0) {
+      return nil;
+    }
+    let matched = _keyMatches(text, at, keyEnd, key);
+    at = _skipSpace(text, keyEnd);
+    if (at >= len(text) || text[at] != ":") {
+      return nil;
+    }
+    at = _skipSpace(text, at + 1);
+    let valueEnd = _scanValue(text, at);
+    if (valueEnd < 0) {
+      return nil;
+    }
+    if (matched) {
+      return text[at:valueEnd];
+    }
+    at = _skipSpace(text, valueEnd);
+    if (at < len(text) && text[at] == ",") {
+      at = at + 1;
+      continue;
+    }
+    if (at < len(text) && text[at] == "}") {
+      return nil;
+    }
+    return nil;
+  }
+  return nil;
+}
+
+// The raw value at a dotted path (`request.status`), or `nil`.
+@MustUse
+fn findFieldRaw(text: string, path: string): any {
+  if (path == "") {
+    return nil;
+  }
+  if (path.indexOf(".") < 0) {
+    return _topLevelRaw(text, path);
+  }
+  let parts = path.split(".");
+  var current = text;
+  for part in parts {
+    let raw = _topLevelRaw(current, part);
+    if (raw == nil) {
+      return nil;
+    }
+    current = raw;
+  }
+  return current;
+}
+
+// The keys of a top-level object, in document order.
+@MustUse
+fn topLevelKeys(text: string): array {
+  let keys = [];
+  var at = _skipSpace(text, 0);
+  if (at >= len(text) || text[at] != "{") {
+    return keys;
+  }
+  at = at + 1;
+  while (at < len(text)) {
+    at = _skipSpace(text, at);
+    if (at >= len(text) || text[at] == "}") {
+      break;
+    }
+    if (text[at] != "\"") {
+      break;
+    }
+    let keyEnd = _scanString(text, at);
+    if (keyEnd < 0) {
+      break;
+    }
+    keys.push(_decodeKey(text[at:keyEnd]));
+    at = _skipSpace(text, keyEnd);
+    if (at >= len(text) || text[at] != ":") {
+      break;
+    }
+    at = _skipSpace(text, at + 1);
+    let valueEnd = _scanValue(text, at);
+    if (valueEnd < 0) {
+      break;
+    }
+    at = _skipSpace(text, valueEnd);
+    if (at < len(text) && text[at] == ",") {
+      at = at + 1;
+      continue;
+    }
+    break;
+  }
+  return keys;
+}
+
+// A JSON integer as an `int`, or `nil` when `text` is not one. The digits are
+// accumulated here, so the value is parsed once instead of validated and then
+// converted again.
+@MustUse
+fn _parseInteger(text: string): any {
+  if (len(text) == 0) {
+    return nil;
+  }
+  var i = 0;
+  var negative = false;
+  if (text[0] == "-") {
+    negative = true;
+    i = 1;
+  }
+  if (i >= len(text)) {
+    return nil;
+  }
+  var value = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (c < "0" || c > "9") {
+      return nil;
+    }
+    value = value * 10 + (ord(c) - 48);
+    i = i + 1;
+  }
+  return negative ? -value : value;
+}
+
+// True when `text` is a JSON number with a fraction or an exponent.
+@MustUse
+fn _isDoubleText(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var i = 0;
+  if (text[i] == "-") {
+    i = i + 1;
+  }
+  var digits = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (c >= "0" && c <= "9") {
+      digits = digits + 1;
+      i = i + 1;
+      continue;
+    }
+    if (c == "." || c == "e" || c == "E" || c == "+" || c == "-") {
+      i = i + 1;
+      continue;
+    }
+    return false;
+  }
+  return digits > 0;
+}
+
+// A small raw value as the Oskel value it denotes. The common scalar shapes
+// take a builtin conversion, so only an escape or a nested object reaches
+// `std.json`. A value that is not JSON (a malformed line) stays the raw text.
+@MustUse
+fn rawToValue(raw: any): any {
+  if (raw == nil) {
+    return nil;
+  }
+  let text = str(raw);
+  if (text == "null") {
+    return nil;
+  }
+  if (text == "true") {
+    return true;
+  }
+  if (text == "false") {
+    return false;
+  }
+  if (len(text) == 0) {
+    return raw;
+  }
+  let first = text[0];
+  if (first == "\"") {
+    if (len(text) >= 2 && text.indexOf("\\") < 0) {
+      return text[1:len(text) - 1];
+    }
+  } else if (first != "{" && first != "[") {
+    let integer = _parseInteger(text);
+    if (integer != nil) {
+      return integer;
+    }
+    if (_isDoubleText(text)) {
+      return double(text);
+    }
+  }
+  let parsed = std.json.tryParse(text);
+  return parsed.ok ? parsed.value : raw;
+}
+
+// A JSON object built from the raw values of `columns`. The raw text is copied
+// verbatim, so a number stays a number and a string stays a string without a
+// parse-and-re-encode round trip.
+@MustUse
+fn rawProjection(text: string, columns: array): string {
+  var out = "{";
+  var first = true;
+  for column in columns {
+    let name = str(column);
+    let raw = findFieldRaw(text, name);
+    if (!first) {
+      out = out + ",";
+    }
+    first = false;
+    out = out + std.json.stringify(name) + ":";
+    out = out + (raw == nil ? "null" : str(raw));
+  }
+  return out + "}";
+}

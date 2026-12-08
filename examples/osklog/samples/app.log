@@ -1,0 +1,4 @@
+2026-12-08 10:00:00 INFO  started
+2026-12-08 10:00:01 DEBUG cache warm
+2026-12-08 10:00:02 ERROR database timeout
+2026-12-08 10:00:03 WARN  retrying

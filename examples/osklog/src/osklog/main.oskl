@@ -1,0 +1,283 @@
+// osklog -- filter, query and summarize JSON, CSV and plain-text logs.
+//
+// The program is deliberately one pass over the input and one binary. Files,
+// directories, glob patterns and standard input are all sources; `auto`
+// recognises JSON lines, a JSON document, a CSV table or plain text. The query
+// surface is the one a log reader needs (`--regex`, `--where`, `--select`,
+// `--stats`), not a general expression language.
+//
+// A JSON-lines stream is walked in 64 KiB chunks and only the queried fields
+// are scanned, so `--count`, `--json` and `--csv` do not build a map for every
+// record. Table output collects its matches because a column width depends on
+// every cell.
+
+// The module imports precede the std imports: loading a module restores the
+// session namespace, and a later `std` import rebinds the table these
+// functions read.
+import osklog.input.*;
+import osklog.model.*;
+import osklog.query.*;
+import osklog.render.*;
+import std.cli;
+import std.regex;
+import std.sys;
+
+let SPEC = {
+  name: "osklog",
+  description: "Filter, query and summarize JSON, CSV and plain-text logs.",
+  options: [
+    {name: "regex", short: "e", kind: "string", def: "",
+      help: "Keep records whose source line matches this regular expression."},
+    {name: "where", short: "w", kind: "list",
+      help: "Keep records where FIELD OP VALUE (repeatable; OP is =, ==, !=, >, >=, <, <=, ~ or contains)."},
+    {name: "select", short: "s", kind: "list",
+      help: "Comma-separated fields to print."},
+    {name: "stats", kind: "string", def: "",
+      help: "Summarize a numeric field: count, mean, median, stddev, min, max, p95, p99."},
+    {name: "format", short: "f", kind: "string", def: "auto",
+      help: "Input format: auto, json, json-doc, json-array, csv or text."},
+    {name: "output", short: "o", kind: "string", def: "table",
+      help: "Output format: table, json, csv or raw."},
+    {name: "delimiter", kind: "string", def: ",",
+      help: "CSV delimiter (one character)."},
+    {name: "limit", short: "n", kind: "int", def: 0,
+      help: "Stop after N matches (0 means no limit)."},
+    {name: "count", short: "c", kind: "flag",
+      help: "Print only the number of matching records."},
+    {name: "json", kind: "flag",
+      help: "Shorthand for --output json (one JSON object per line)."},
+    {name: "csv", kind: "flag",
+      help: "Shorthand for --output csv."},
+    {name: "no-color", kind: "flag",
+      help: "Disable ANSI colors in table output."},
+    {name: "no-header", kind: "flag",
+      help: "Treat CSV input as having no header row."},
+  ],
+  positionals: [
+    {name: "path", variadic: true,
+      help: "Files, directories or glob patterns; omit or use '-' for standard input."},
+  ],
+};
+
+// The accepted input and output names. Keeping the lists here means an
+// unknown value is a usage error, not a silent fallback.
+@MustUse
+fn _validFormat(name: string): bool {
+  return ["auto", "json", "jsonl", "json-doc", "json-array", "csv", "text"].contains(name);
+}
+
+@MustUse
+fn _validOutput(name: string): bool {
+  return ["table", "json", "csv", "raw"].contains(name);
+}
+
+// One row through the query. `config` is read-only; `ctx` carries the mutable
+// counters and the collected matches. Returns false once `--limit` is reached,
+// which stops the source loop.
+fn handleRow(row: map, config: map, ctx: map): bool {
+  if (int(config.limit) > 0 && int(ctx.count) >= int(config.limit)) {
+    return false;
+  }
+  if (config.regex != nil && !std.regex.test(config.regex, str(row.raw))) {
+    return true;
+  }
+  if (!matchesAllRow(row, config.conditions)) {
+    return true;
+  }
+  ctx.count = int(ctx.count) + 1;
+  let statsField = str(config.statsField);
+  if (statsField != "") {
+    let value = asNumber(rowField(row, statsField));
+    if (value != nil) {
+      ctx.values.push(value);
+    }
+    return true;
+  }
+  if (config.count == true) {
+    return true;
+  }
+  let output = str(config.output);
+  if (output == "table") {
+    ctx.rows.push(row);
+    return true;
+  }
+  if (output == "json") {
+    renderJson(row, config.columns);
+    return true;
+  }
+  if (output == "csv") {
+    if (len(ctx.columns) == 0) {
+      for key in rowKeys(row) {
+        ctx.columns.push(key);
+      }
+    }
+    if (len(ctx.columns) == 0) {
+      return true;
+    }
+    if (!ctx.header) {
+      renderCsvHeader(ctx.columns);
+      ctx.header = true;
+    }
+    renderCsvRow(row, ctx.columns);
+    return true;
+  }
+  renderRaw(row);
+  return true;
+}
+
+fn main(): void {
+  let parsed = std.cli.parse(args(), SPEC);
+  if (parsed.help) {
+    print(std.cli.usage(SPEC));
+    return;
+  }
+  if (!parsed.ok) {
+    for error in parsed.errors {
+      eprint("osklog: " + str(error));
+    }
+    eprint(std.cli.usage(SPEC));
+    std.sys.exit(64);
+  }
+
+  let options = parsed.options;
+  let format = str(options.format);
+  if (!_validFormat(format)) {
+    eprint("osklog: unknown --format '" + format + "'");
+    std.sys.exit(64);
+  }
+  var output = str(options.output);
+  if (options.json == true) {
+    output = "json";
+  }
+  if (options.csv == true) {
+    output = "csv";
+  }
+  if (!_validOutput(output)) {
+    eprint("osklog: unknown --output '" + output + "'");
+    std.sys.exit(64);
+  }
+  let delimiter = str(options.delimiter);
+  if (len(delimiter) != 1) {
+    eprint("osklog: --delimiter must be one character");
+    std.sys.exit(64);
+  }
+  let limit = int(options.limit);
+  if (limit < 0) {
+    eprint("osklog: --limit must be zero or positive");
+    std.sys.exit(64);
+  }
+
+  let whereResult = parseWheres(options.where);
+  if (!whereResult.ok) {
+    eprint("osklog: " + str(whereResult.error));
+    std.sys.exit(64);
+  }
+  let columns = parseColumns(options.select);
+  var regex = nil;
+  if (str(options.regex) != "") {
+    let compiled = std.regex.tryCompile(str(options.regex));
+    if (!compiled.ok) {
+      eprint("osklog: invalid --regex: " + str(compiled.error));
+      std.sys.exit(64);
+    }
+    regex = compiled.value;
+  }
+  let statsField = str(options.stats);
+  if (statsField != "" && output == "raw") {
+    output = "table";
+  }
+  let color = options["no-color"] != true && output == "table";
+
+  var paths = parsed.positionals[0];
+  if (len(paths) == 0) {
+    paths = ["-"];
+  }
+  let sources = expandPaths(paths);
+  if (len(sources) == 0) {
+    eprint("osklog: no input files matched");
+    std.sys.exit(1);
+  }
+
+  let config = {
+    regex: regex,
+    conditions: whereResult.conditions,
+    statsField: statsField,
+    count: options.count == true,
+    output: output,
+    columns: columns,
+    limit: limit,
+  };
+  let ctx = {
+    rows: [],
+    values: [],
+    count: 0,
+    columns: columns,
+    header: false,
+  };
+
+  for source in sources {
+    let head = pcall(() => readHead(str(source), 8192));
+    if (!head.ok) {
+      eprint("osklog: " + str(source) + ": " + str(head.error));
+      continue;
+    }
+    let detected = detectFormatHead(str(head.value), format);
+    if (detected == "json" || detected == "jsonl") {
+      if (str(source) == "-") {
+        for line in splitLines(str(head.value)) {
+          if (line == "") {
+            continue;
+          }
+          let row = {record: nil, raw: line, json: true};
+          if (!handleRow(row, config, ctx)) {
+            break;
+          }
+        }
+      } else {
+        let walk = pcall(() => {
+          forEachLine(str(source), (line: string) => {
+            if (line == "") {
+              return true;
+            }
+            let row = {record: nil, raw: line, json: true};
+            return handleRow(row, config, ctx);
+          });
+        });
+        if (!walk.ok) {
+          eprint("osklog: " + str(source) + ": " + str(walk.error));
+        }
+      }
+      if (limit > 0 && int(ctx.count) >= limit) {
+        break;
+      }
+      continue;
+    }
+    let read = pcall(() => readSource(str(source)));
+    if (!read.ok) {
+      eprint("osklog: " + str(source) + ": " + str(read.error));
+      continue;
+    }
+    let rows = rowsFromText(str(read.value), detected, delimiter, options["no-header"] != true);
+    for row in rows {
+      if (!handleRow(row, config, ctx)) {
+        break;
+      }
+    }
+    if (limit > 0 && int(ctx.count) >= limit) {
+      break;
+    }
+  }
+
+  if (options.count == true) {
+    print(ctx.count);
+  } else if (statsField != "") {
+    renderStats(statsField, ctx.values, output, color);
+  } else if (output == "table") {
+    renderTable(ctx.rows, ctx.columns, color);
+  }
+  if (ctx.count == 0) {
+    std.sys.exit(1);
+  }
+}
+
+main();

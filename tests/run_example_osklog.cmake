@@ -1,0 +1,159 @@
+# End-to-end test for the `examples/osklog` project.
+#
+# Copies the project to a scratch directory, then drives `oskelp` through
+# check, the unit tests, a native build and the CLI queries. The native and VM
+# JSON projections must be byte-identical.
+#
+# Registered by CMakeLists.txt. Expects:
+#   -DOSKELP_EXE=<path to the oskelp executable>
+#   -DOSKEL_EXE=<path to the oskel executable>
+#   -DOSKELC_EXE=<path to the oskelc executable>
+#   -DOSKEL_AOT_RUNNABLE=<ON|OFF>
+#   -DEXAMPLE_DIR=<path to examples/osklog>
+#   -DWORK_DIR=<scratch directory>
+
+if(NOT DEFINED OSKELP_EXE OR NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKELC_EXE
+   OR NOT DEFINED OSKEL_AOT_RUNNABLE OR NOT DEFINED EXAMPLE_DIR
+   OR NOT DEFINED WORK_DIR)
+  message(FATAL_ERROR
+    "run_example_osklog.cmake requires OSKELP_EXE, OSKEL_EXE, OSKELC_EXE, "
+    "OSKEL_AOT_RUNNABLE, EXAMPLE_DIR and WORK_DIR")
+endif()
+
+if(NOT EXISTS "${OSKELP_EXE}")
+  message(FATAL_ERROR "oskelp executable not found: ${OSKELP_EXE}")
+endif()
+
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+file(COPY "${EXAMPLE_DIR}" DESTINATION "${WORK_DIR}"
+  PATTERN "target" EXCLUDE
+  PATTERN ".oskel" EXCLUDE)
+set(project "${WORK_DIR}/osklog")
+
+set(ENV{OSKEL} "${OSKEL_EXE}")
+set(ENV{OSKELC} "${OSKELC_EXE}")
+unset(ENV{OSKEL_MODULE_ROOT})
+
+set(exe_suffix "")
+if(WIN32)
+  set(exe_suffix ".exe")
+endif()
+
+macro(run_oskelp)
+  execute_process(
+    COMMAND "${OSKELP_EXE}" ${ARGN}
+    WORKING_DIRECTORY "${project}"
+    RESULT_VARIABLE run_exit
+    OUTPUT_VARIABLE run_out
+    ERROR_VARIABLE run_err)
+endmacro()
+
+macro(run_native)
+  execute_process(
+    COMMAND "${project}/target/osklog${exe_suffix}" ${ARGN}
+    WORKING_DIRECTORY "${project}"
+    RESULT_VARIABLE run_exit
+    OUTPUT_VARIABLE run_out
+    ERROR_VARIABLE run_err)
+endmacro()
+
+macro(require_success label)
+  if(NOT run_exit EQUAL 0)
+    message(FATAL_ERROR
+      "${label} failed (exit ${run_exit})\n"
+      "--- stdout ---\n${run_out}\n--- stderr ---\n${run_err}")
+  endif()
+endmacro()
+
+macro(require_failure label expected)
+  if(run_exit EQUAL 0)
+    message(FATAL_ERROR
+      "${label} unexpectedly succeeded\n"
+      "--- stdout ---\n${run_out}\n--- stderr ---\n${run_err}")
+  endif()
+  if(NOT "${expected}" STREQUAL "" AND NOT run_exit EQUAL "${expected}")
+    message(FATAL_ERROR
+      "${label} exited ${run_exit}, expected ${expected}\n"
+      "--- stderr ---\n${run_err}")
+  endif()
+endmacro()
+
+function(require_contains label haystack needle)
+  string(FIND "${haystack}" "${needle}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "${label}: expected '${needle}' in:\n${haystack}")
+  endif()
+endfunction()
+
+function(require_same label left right)
+  string(REPLACE "\r\n" "\n" left "${left}")
+  string(REPLACE "\r\n" "\n" right "${right}")
+  if(NOT "${left}" STREQUAL "${right}")
+    message(FATAL_ERROR
+      "${label}: the outputs differ\n"
+      "--- left ---\n${left}\n--- right ---\n${right}")
+  endif()
+endfunction()
+
+# --- 1. the project compiles and its unit tests pass ------------------------
+run_oskelp(check)
+require_success("oskelp check")
+require_contains("oskelp check" "${run_out}" "checked src/osklog/main.oskl")
+
+run_oskelp(test)
+require_success("oskelp test")
+require_contains("oskelp test" "${run_out}" "0 failed")
+
+# --- 2. the native binary builds -------------------------------------------
+run_oskelp(build)
+require_success("oskelp build")
+require_contains("oskelp build" "${run_out}" "built target/")
+
+if(NOT OSKEL_AOT_RUNNABLE)
+  message(STATUS "AOT output cannot run on this host; build checked only")
+  return()
+endif()
+
+# --- 3. the CLI answers the same on the VM and the native binary -----------
+run_native(--json -s level,status -w status>=400 samples/access.log)
+require_success("native --json")
+set(native_json "${run_out}")
+
+run_oskelp(run -- --json -s level,status -w status>=400 samples/access.log)
+require_success("VM --json")
+require_same("VM and native --json" "${run_out}" "${native_json}")
+require_contains("native --json" "${native_json}" "{\"level\":\"warn\",\"status\":404}")
+
+run_native(--no-color -c -w status>=500 samples/access.log)
+require_success("native --count")
+require_contains("native --count" "${run_out}" "2")
+
+run_native(--no-color -c -w level=error --format csv samples/access.csv)
+require_success("native CSV count")
+require_contains("native CSV count" "${run_out}" "1")
+
+run_native(--stats latency_ms --json samples/access.log)
+require_success("native --stats")
+require_contains("native --stats" "${run_out}" "\"field\":\"latency_ms\"")
+require_contains("native --stats" "${run_out}" "\"count\":10")
+
+run_native(--no-color -c "samples/*.log")
+require_success("native glob")
+require_contains("native glob" "${run_out}" "14")
+
+run_native(--no-color -e "timeout|unavailable" samples/access.log)
+require_success("native --regex")
+require_contains("native --regex" "${run_out}" "database timeout")
+
+run_native(--help)
+require_success("native --help")
+require_contains("native --help" "${run_out}" "Usage: osklog")
+
+run_native(-w status samples/access.log)
+require_failure("native malformed --where" 64)
+require_contains("native malformed --where" "${run_err}" "expected 'field OP value'")
+
+run_native(-e "[" samples/access.log)
+require_failure("native malformed --regex" 64)
+require_contains("native malformed --regex" "${run_err}" "invalid --regex")

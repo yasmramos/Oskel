@@ -1,0 +1,4 @@
+[
+  {"level":"info","status":200,"latency_ms":5.0,"msg":"ok"},
+  {"level":"error","status":500,"latency_ms":150.0,"msg":"boom"}
+]

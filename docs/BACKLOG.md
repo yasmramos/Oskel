@@ -1022,6 +1022,16 @@ a section is a closed item.
     stays a language-level escape hatch or moves to a standard-library/native
     build surface; this item tracks that decision, not a missing port.
 
+49. **[P1]** The AOT arena never reclaims a value that a long-running loop
+    allocates and drops. `protoReleasesArena` rewinds only a frame whose
+    allocations cannot escape, so a streaming program that calls a function per
+    line keeps every per-line string and map: `examples/osklog` over 1M JSON
+    lines (117 MB) peaks at about 1.05 GB under `oskel build`, while the VM
+    stays near 11 MB. The fix is an explicit arena scope (a mark/release around
+    a loop iteration) or a collector; a native JSON scanner would only move the
+    allocation. Until then a streaming program bounds the input with `--limit`
+    or runs on the VM. The measurement is in `examples/osklog/README.md`.
+
 ---
 
 ## 7. FFI (`src/runtime/ffi.cpp`)
