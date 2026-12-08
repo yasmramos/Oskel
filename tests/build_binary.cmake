@@ -9,6 +9,14 @@
 #   -DOSKEL_ARGS=<optional list of script arguments>
 #   -DOSKEL_STDIN=<optional file fed to standard input of both runs>
 #   -DOSKEL_BUILD_MODE=<optional `--mode` value, e.g. `hosted`>
+#   -DOSKEL_RUN_LIMIT_KB=<optional address-space ceiling for the image>
+#
+# `OSKEL_RUN_LIMIT_KB` runs the image under `ulimit -v`, which turns a memory
+# regression into a clean failure: the allocator's `mmap`/`malloc` returns
+# nothing and the program reports "out of memory" instead of growing until the
+# runner swaps. It is a Linux knob (`ulimit -v` is advisory on macOS), so the
+# caller registers it there only. The VM run is never limited: it is the
+# reference, not the subject.
 #
 # `OSKEL_STDIN` is passed to *both* runs, so a fixture that reads `input()` sees
 # the same lines in the VM and in the image. `OSKEL_BUILD_MODE` selects the
@@ -83,12 +91,38 @@ if(NOT vm_exit EQUAL 0)
   message(FATAL_ERROR "the VM failed to run the fixture (exit ${vm_exit})")
 endif()
 
-execute_process(
-  COMMAND "${out}" ${OSKEL_ARGS} ${stdin_args}
-  RESULT_VARIABLE run_exit
-  OUTPUT_VARIABLE run_stdout
-  ERROR_VARIABLE run_stderr
-)
+if(DEFINED OSKEL_RUN_LIMIT_KB)
+  # The ceiling must actually be in force: a shell that ignores `ulimit -v`, or
+  # a script mangled on the way in, would run the image unlimited and turn this
+  # test into a no-op. `ulimit -v` prints the ceiling back in KB.
+  execute_process(
+    COMMAND sh -c "ulimit -v ${OSKEL_RUN_LIMIT_KB} || exit 99; ulimit -v"
+    RESULT_VARIABLE limit_exit
+    OUTPUT_VARIABLE limit_out
+    ERROR_VARIABLE limit_err)
+  string(STRIP "${limit_out}" limit_out)
+  if(NOT limit_exit EQUAL 0 OR NOT limit_out STREQUAL "${OSKEL_RUN_LIMIT_KB}")
+    message(FATAL_ERROR
+      "the shell did not apply the ${OSKEL_RUN_LIMIT_KB} KB ceiling "
+      "(exit ${limit_exit}, 'ulimit -v' answered '${limit_out}')\n${limit_err}")
+  endif()
+  # `sh -c 'ulimit -v N; exec "$0" "$@"' <image> <args...>`: the shell applies
+  # the ceiling to itself, so the image it execs inherits it.
+  execute_process(
+    COMMAND sh -c "ulimit -v ${OSKEL_RUN_LIMIT_KB} || exit 99; exec \"$0\" \"$@\""
+      "${out}" ${OSKEL_ARGS} ${stdin_args}
+    RESULT_VARIABLE run_exit
+    OUTPUT_VARIABLE run_stdout
+    ERROR_VARIABLE run_stderr
+  )
+else()
+  execute_process(
+    COMMAND "${out}" ${OSKEL_ARGS} ${stdin_args}
+    RESULT_VARIABLE run_exit
+    OUTPUT_VARIABLE run_stdout
+    ERROR_VARIABLE run_stderr
+  )
+endif()
 if(NOT run_exit EQUAL 0)
   message(FATAL_ERROR
     "the generated binary exited ${run_exit}\n--- stdout ---\n${run_stdout}\n"

@@ -302,13 +302,17 @@ what is not true rather than reporting it as a caveat:
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`
-  hosted, the same chunk size as the initial 1 MiB unless the request is
-  larger), repoints the r13/r14 cursor/end pair at it and retries. The
-  exhausted chunk is abandoned, so peak memory is the sum of the chunks -- a
-  bump region has no free -- but no region size caps a program any more. Bare
-  metal has no page allocator and binds the grow handle to a thunk that returns
-  0, so its `.bss` region stays the hard ceiling and the allocator reports
-  "out of memory" there, never a pointer past the segment.
+  hosted), repoints the r13/r14 cursor/end pair at it and retries. A chunk is
+  `max(request + reserve, 1 MiB, 2 * the chunk it follows)`, so a workload that
+  keeps outgrowing one chunk converges on a chunk large enough for it instead of
+  mapping the same size forever. The chunk it leaves is abandoned -- a bump
+  region has no free -- so peak memory is the sum of the chunks, but no region
+  size caps a program any more. Every chunk carries a footer at `[kAotArenaEnd]`
+  (its base and its length, 16 bytes the allocator never hands out); the base is
+  what lets a rewinding frame tell whether its mark still lies in the current
+  chunk. Bare metal has no page allocator and binds the grow handle to a thunk
+  that returns 0, so its `.bss` region stays the hard ceiling and the allocator
+  reports "out of memory" there, never a pointer past the segment.
 - `oskel_alloc` clobbers **only** rax (the result) and the r10/r11 scratch pair;
   every other register survives. That is not the System V convention, but the
   emitted helpers are written against it -- `oskel_concat` reads the second
@@ -731,10 +735,24 @@ what is not true rather than reporting it as a caveat:
   `return` of a frame-built value is never freed. A new pure builtin belongs in
   that list; a builtin that stores its argument must never be added to it, or
   the caller frees memory the callee still holds. A proto that does not qualify
-  emits byte-for-byte the same code as before (no frame slot, no mark). What
-  the marks cannot reclaim is a value that reaches a global, a later frame or a
-  caller's array -- that needs a collector, and `tests/native_build_arena_scope.oskl`
-  pins both halves.
+  emits byte-for-byte the same code as before (no frame slot, no mark).
+- A frame that outgrows its chunk must not rewind to a mark the end register no
+  longer describes: the cursor would be paired with a foreign chunk's end, and
+  the next allocation would hand out memory past that mapping. The epilogue
+  therefore range-checks the mark against the **current** chunk's `[base, end)`
+  -- read from the footer at `[kAotArenaEnd]` -- and, when the mark is outside,
+  keeps the chunk the frame grew into and restarts it from its base. Never
+  compare two chunks' bases to decide this: `mmap` hands addresses out
+  *downward*, so a later chunk usually sits below the one it replaced, and a
+  `mark >= base` test rewound into the old chunk and mapped a fresh one on every
+  call (a 200-call `str(bigArray)` loop reached ~1 GB and then failed to map).
+  What the marks cannot reclaim is a value that reaches a global, a later frame
+  or a caller's array -- that needs a collector.
+  `tests/native_build_arena_scope.oskl` pins the plain rewind,
+  `tests/native_build_arena_reuse.oskl` the growth half, and
+  `oskel.build_binary_arena_reuse_limit` runs the image under `ulimit -v`
+  (`OSKEL_RUN_LIMIT_KB` in `tests/build_binary.cmake`, which also asserts the
+  ceiling is really in force) so a per-call chunk costs a failure, not a swap.
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
