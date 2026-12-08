@@ -5572,6 +5572,10 @@ two.
 | `placeholder(index)` / `placeholders(count)` | `?1`, and `?1, ?2, ?3`. |
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
+| `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
+| `select(options)` | `SELECT` from `{table, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
+| `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
+| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`. |
 
 ```oskl
 import std.sql;
@@ -5593,6 +5597,28 @@ name shares its slot. An anonymous `?` is rejected by `bindNamed` because it has
 no key. A malformed statement is a runtime error `std.sql: line:column: reason`,
 and a binding problem is `std.sql.bindNamed: reason`; the `try*` forms return
 the same text as a value.
+
+The query builder turns an options map into `{sql, params}` without putting a
+value in the text:
+
+```oskl
+let q = select({table: "people", columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}], limit: 10});
+// SELECT "id", "name" FROM "people" WHERE ("active" = ?1 AND "age" >= ?2)
+//   ORDER BY "name", "age" DESC LIMIT 10
+```
+
+`select` takes `table`, `columns`, `where`, `groupBy`, `having`, `orderBy`,
+`limit`, `offset` and `distinct`; `insert({table, row})`,
+`insertMany({table, columns, rows})`, `update({table, set, where})` and
+`deleteFrom({table, where})` cover the other statements. A condition is a map
+with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `notIn`, `between`,
+`like`, `notLike`, `isNull`, `isNotNull`, `and`, `or`, `not`, `column` or
+`raw` -- and its values become `?N` parameters. `splitQualified`/`quoteName`
+quote a dotted name part by part.
 
 An embedded NUL is rejected by the tokenizer and by every quoting function,
 because the driver receives the text as a NUL-terminated C string. A

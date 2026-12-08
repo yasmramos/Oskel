@@ -94,9 +94,13 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
   identifier, a dotted name, a literal and a value, and
   `placeholder`/`placeholders`/`parameterCount`/`bindNamed`/`tryBindNamed`
   number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
-  `?N` with the matching array. It opens no database and imports no driver;
-  `std.sqlite` remains the driver, and the two compose. See
-  [SQL text](docs/sql.md).
+  `?N` with the matching array. A query builder turns an options map into
+  `{sql, params}`: `select` with `columns`/`where`/`groupBy`/`having`/`orderBy`/
+  `limit`/`offset`/`distinct`, `insert`/`insertMany`, `update` and `deleteFrom`,
+  over a condition tree (`eq`, `in`, `between`, `like`, `isNull`, `and`, `or`,
+  `not`, `column`, `raw`, ...), with every value bound and every name quoted.
+  It opens no database and imports no driver; `std.sqlite` remains the driver,
+  and the two compose. See [SQL text](docs/sql.md).
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links

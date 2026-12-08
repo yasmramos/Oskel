@@ -71,3 +71,41 @@ print("bad =", bad.ok, bad.error);
 // --- the alias and the qualified form ---------------------------------------
 
 print("alias =", s.quoteIdent("x"), std.sql.quoteLiteral("x"));
+
+// --- the query builder ------------------------------------------------------
+
+let list = select({
+  table: "people",
+  columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}],
+  limit: 10,
+  offset: 20});
+print("select =", list.sql, list.params);
+print("selectAll =", select({table: "main.people"}).sql);
+let nested = select({table: "t", where: {op: "or", parts: [
+  {op: "eq", column: "a", value: 1},
+  {op: "not", part: {op: "isNull", column: "b"}}]}});
+print("nested =", nested.sql, nested.params);
+print("in =", select({table: "t", where: {op: "in", column: "id", values: [1, 2, 3]}}).sql);
+print("between =", select({table: "t", where: {op: "between", column: "age",
+  low: 1, high: 2}}).sql);
+print("like =", select({table: "t", where: {op: "like", column: "name",
+  value: "%a%"}}).sql);
+print("column =", select({table: "t", where: {op: "column", left: "a.id",
+  operator: "=", right: "b.person_id"}}).sql);
+print("grouped =", select({table: "t", columns: [{sql: "count(*)", as: "n"}],
+  groupBy: ["kind"], having: {op: "gt", column: "n", value: 2}}).sql);
+let inserted = insert({table: "people", row: {name: "Ada", age: 30}});
+print("insert =", inserted.sql, inserted.params);
+let bulk = insertMany({table: "people", columns: ["name", "age"],
+  rows: [["Ada", 30], ["Bob", 25]]});
+print("insertMany =", bulk.sql, bulk.params);
+let updated = update({table: "people", set: {name: "Ada"},
+  where: {op: "eq", column: "id", value: 1}});
+print("update =", updated.sql, updated.params);
+print("delete =", deleteFrom({table: "people",
+  where: {op: "eq", column: "id", value: 1}}).sql);
+print("names =", splitQualified("main.people"), quoteName("main.people"));
