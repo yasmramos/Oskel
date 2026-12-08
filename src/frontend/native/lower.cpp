@@ -309,6 +309,18 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
 // double), so one unsigned compare covers them; a string, array, map, closure,
 // range, error or pointer result leaves the arena alone, because rewinding
 // would free the value being returned.
+//
+// A frame can outgrow its chunk, and then the mark points into a chunk the end
+// register no longer describes. Rewinding the cursor there would pair it with a
+// foreign end -- an allocator bound that belongs to a different mapping -- so
+// the epilogue asks whether the mark still lies inside the current chunk, whose
+// `[base, end)` bounds the footer `oskel_init_arena`/`oskel_arena_grow` write at
+// `[kAotArenaEnd]` carries. The test is a range check, never an ordering
+// between two chunks: `mmap` hands out addresses downward, so a later chunk is
+// usually *below* the one it replaced. Inside the chunk, the cursor returns to
+// the mark. Outside it, the frame's allocations are dead by the static rule
+// anyway, so the chunk it grew into is kept and restarted from its base: the
+// next call reuses that region instead of mapping a fresh chunk per call.
 void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegisters = 0,
                           int fileLocals = 0, bool restoresLoopRegs = false,
                           int traceTopSlot = -1) {
@@ -321,9 +333,18 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
   }
   if (markOffset != 0) {
     CodeGen::Label keep = cg.newLabel();
+    CodeGen::Label grew = cg.newLabel();
     cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Double));
     cg.jcc(Jcc::A, keep);
-    cg.movFromMem(X64Reg::R13, kFileBase, markOffset);
+    cg.movFromMem(X64Reg::R13, kFileBase, markOffset);  // the entry cursor
+    cg.movFromMem(X64Reg::R10, kAotArenaEnd, 0);        // the current chunk's base
+    cg.cmpReg(X64Reg::R13, X64Reg::R10);
+    cg.jcc(Jcc::B, grew);
+    cg.cmpReg(X64Reg::R13, kAotArenaEnd);
+    cg.jcc(Jcc::Ae, grew);
+    cg.jmp(keep);
+    cg.bind(grew);
+    cg.movReg(X64Reg::R13, X64Reg::R10);
     cg.bind(keep);
   }
   if (traceTopSlot >= 0) {

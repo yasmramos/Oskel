@@ -494,10 +494,13 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // mmap(NULL, max(size + kAotArenaFirstOffset, kAotArenaChunkSize),
+  // mmap(NULL, max(size + kAotArenaReserve, kAotArenaChunkSize, 2 * previous),
   //      PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) and repoint the
   // allocator state at the new region, so `oskel_alloc` can retry. Returns 1 on
   // success and 0 when the kernel refuses (the allocator then reports "out of
@@ -506,14 +509,26 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
-    code.movReg(X64Reg::Rsi, X64Reg::Rdi);  // length = size + first offset
-    code.addImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.movReg(X64Reg::Rsi, X64Reg::Rdi);  // length = size + reserve
+    code.addImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rsi, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows. A frame that
+    // outgrows a chunk then converges on a chunk large enough for its whole
+    // workload, instead of mapping a fresh one on every call.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);  // previous chunk's length
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rsi);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rsi, X64Reg::R10);
+    code.bind(noPrevious);
     code.xorReg(X64Reg::Rdi, X64Reg::Rdi);           // addr = NULL
     code.movImm(X64Reg::Rdx, kProtReadWrite);        // prot
     code.movImm(X64Reg::R10, kMapPrivateAnonymous);  // flags (syscall arg 4)
@@ -530,6 +545,9 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.addReg(kAotArenaEnd, X64Reg::Rsi);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rsi);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -1126,12 +1144,16 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // VirtualAlloc(NULL, max(size + first offset, kAotArenaChunkSize),
+  // VirtualAlloc(NULL, max(size + kAotArenaReserve, kAotArenaChunkSize,
+  //                        2 * previous),
   //              MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE) and repoint the
   // allocator state at the new region. Returns 1 on success and 0 when Windows
   // refuses, which `oskel_alloc` reports as "out of memory". The exhausted
@@ -1139,17 +1161,28 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 16);
     code.movReg(X64Reg::Rdx, X64Reg::Rdi);
-    code.addImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rdx, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rdx);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rdx, X64Reg::R10);
+    code.bind(noPrevious);
     // The length must survive the call, and rdx is caller-saved.
     code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rdx);
     code.xorReg(X64Reg::Rcx, X64Reg::Rcx);          // lpAddress = NULL
@@ -1163,6 +1196,9 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.movFromMem(X64Reg::Rdx, X64Reg::Rbp, -(kWinShadowSpace + 8));
     code.addReg(kAotArenaEnd, X64Reg::Rdx);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rdx);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -1777,28 +1813,43 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // `malloc(max(size + first offset, kAotArenaChunkSize))` and repoint the
-  // allocator state at the new block. libc owns the block and frees it at exit;
-  // the previous chunk stays allocated (a bump region has no free), which is the
-  // price of having no ceiling. Returns 1 on success and 0 on a failed malloc.
+  // `malloc(max(size + kAotArenaReserve, kAotArenaChunkSize, 2 * previous))` and
+  // repoint the allocator state at the new block. libc owns the block and frees
+  // it at exit; the previous chunk stays allocated (a bump region has no free),
+  // which is the price of having no ceiling. Returns 1 on success and 0 on a
+  // failed malloc.
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, 16);
-    code.addImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rdi, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rdi);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rdi, X64Reg::R10);
+    code.bind(noPrevious);
     code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // the length, across the call
     code.callExternal("malloc");
     code.testReg(X64Reg::Rax);
@@ -1808,6 +1859,9 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.movFromMem(X64Reg::Rdi, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rdi);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rdi);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -2468,6 +2522,9 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2479,17 +2536,28 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 16);
     code.movReg(X64Reg::Rcx, X64Reg::Rdi);
-    code.addImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rcx, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rcx);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rcx, X64Reg::R10);
+    code.bind(noPrevious);
     code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rcx);
     code.callExternal("malloc");
     code.testReg(X64Reg::Rax);
@@ -2499,6 +2567,9 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -(kWinShadowSpace + 8));
     code.addReg(kAotArenaEnd, X64Reg::Rcx);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rcx);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);

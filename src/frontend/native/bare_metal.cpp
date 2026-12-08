@@ -868,8 +868,11 @@ void emitBareMetalRuntime(CodeGen& code, const RuntimeHandles& handles) {
   code.movImm(kAotArenaCursor,
               static_cast<std::int64_t>(kBMDataBase + kBMArenaOffset +
                                         kAotArenaFirstOffset));
-  code.movImm(kAotArenaEnd,
-              static_cast<std::int64_t>(kBMDataBase + kBMArenaOffset + kAotArenaSize));
+  code.movImm(kAotArenaEnd, static_cast<std::int64_t>(kBMDataBase + kBMArenaOffset + kAotArenaSize -
+                                                      kAotArenaFooterSize));
+  code.movImm(X64Reg::R10, static_cast<std::int64_t>(kBMDataBase + kBMArenaOffset));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::R10);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---

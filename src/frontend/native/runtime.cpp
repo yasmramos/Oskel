@@ -19691,6 +19691,12 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.subRegImm32(Rsp, 8);  // five pushes leave rsp 8 mod 16
   cg.movReg(Rbx, Rdi);     // record
   cg.movFromMem(R15, Rbx, kThreadGlobalOffset);
+  // The worker's arena is its own chain: clearing r13/r14 first keeps
+  // `oskel_arena_grow` from reading the parent's chunk footer (its length would
+  // size the worker's first chunk) and keeps a worker's rewind from ever
+  // walking into a chunk another thread owns.
+  cg.xorReg(R13, R13);
+  cg.xorReg(R14, R14);
   cg.movImm(Rdi, kAotArenaSize);
   cg.callLabel(entry.arenaGrow);
   cg.testReg(Rax);
