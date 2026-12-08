@@ -68,12 +68,15 @@ may change between minor versions.
 
 - **UI screenshots are generated, not captured by hand.**
   `tools/capture_ui_screenshots.py` regenerates
-  `examples/ui/screenshots/{todo,window}.png`. The default display-list
+  `examples/ui/screenshots/{todo,window,gallery}.png`. The gallery example
+  (`examples/ui/gallery.oskl`) puts the application widgets on a dark page and
+  opens its modal from a button, so the screenshot stays readable while the
+  live demo covers the overlay too. The default display-list
   renderer runs the example with `--dump` and paints the JSON with
   `skia-python` (installed into `.tools/screenshot-venv`), so it needs no SDL3
   or Skia build; `--renderer native` builds the vcpkg bundle, runs the example
-  under Xvfb and captures the real window. Both examples keep the headless
-  `--dump` mode.
+  under Xvfb and captures the real window. All three examples keep the
+  headless `--dump` mode.
 
 - **`std.ui.DoubleSlider` and sortable tables.** The widget layer gains a
   floating-point slider and header sorting for `Table`. `DoubleSlider(min, max,

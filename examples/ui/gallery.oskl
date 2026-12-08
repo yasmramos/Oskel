@@ -1,0 +1,99 @@
+// A gallery of the application widgets on one themed surface: `Select`,
+// `Spinner`, `TabView`, `Table`, `Breadcrumb`, a `Toast`, a `Tooltip` and a
+// `Modal` opened by the button. The window is dark on purpose, so the theme
+// coverage of the application widgets is visible in one screenshot.
+//
+//   python3 tools/capture_ui_screenshots.py --only gallery
+//   OSKEL_UI_LIBDIR=build-cmake/ui ./build-cmake/oskel examples/ui/gallery.oskl
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 640;
+const HEIGHT = 520;
+
+var theme = ui.darkTheme();
+var modal: any = nil;
+
+fn openModal(): void {
+  if (modal != nil) {
+    modal.show();
+  }
+}
+
+fn closeModal(): void {
+  if (modal != nil) {
+    modal.hide();
+  }
+}
+
+fn content(): any {
+  let table = ui.Table(["Name", "Status", "Owner"], [
+    ["Design tokens", "Ready", "Ana"],
+    ["Screenshot pass", "Review", "Luis"],
+    ["Dark mode", "Ready", "Mia"],
+  ]).withResizable(true);
+  let overview = ui.Column(theme.spacingSmall, [
+    ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
+                  (index: int) => nil),
+    table,
+  ]);
+  let activity = ui.Column(theme.spacingSmall, [
+    ui.Text("No pending reviews.", theme.fontBody).withColor(theme.muted),
+  ]);
+  return ui.Column(theme.spacingMedium, [
+    ui.Text("Application widgets", theme.fontHeading),
+    ui.Text("Select, tabs, table, spinner, toast and tooltip on one themed surface.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(theme.spacingSmall, [
+      ui.Select(["All items", "Ready", "Review"], 0, (index: int) => nil),
+      ui.Spinner().withSize(28),
+      ui.Badge("LIVE"),
+      ui.Button("Open dialog", () => openModal()),
+    ]),
+    ui.TabView(["Overview", "Activity"], [overview, activity], 0,
+               (index: int) => nil),
+  ]);
+}
+
+fn main(): void {
+  modal = ui.Modal("Rename item",
+    ui.Column(theme.spacingSmall, [
+      ui.Text("Choose a workspace for this component.", theme.fontBody),
+      ui.Select(["Design system", "Marketing site", "Docs"], 0,
+                (index: int) => nil),
+      ui.Row(theme.spacingSmall, [
+        ui.Button("Cancel", () => closeModal()),
+        ui.Button("Save", () => closeModal()),
+      ]),
+    ]), 380, 230, () => closeModal());
+  modal.hide();
+
+  let toast = ui.Toast("All changes saved", "success", nil);
+  let tooltip = ui.Tooltip("Select a workspace").show();
+  let root = ui.Window("Oskel Gallery", WIDTH, HEIGHT,
+                       ui.Padding(24, content()));
+  root.background = theme.background;
+  let overlay = ui.Overlay([modal]);
+  _ = overlay.add(toast, WIDTH - 300, HEIGHT - 96);
+  _ = overlay.add(tooltip, 460, 108);
+  _ = root.withOverlay(overlay, 0, 0);
+  ui.applyTheme(root, theme);
+  modal.scrimColor = 0x66000000;
+
+  let argv = args();
+  if (len(argv) > 0 && argv[0] == "--dump") {
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+      "width": WIDTH,
+      "height": HEIGHT,
+      "background": root.background,
+      "commands": ui.commands(root),
+    }));
+  } else {
+    ui_window.run("Oskel Gallery", root, WIDTH, HEIGHT, 0);
+  }
+}
+
+main();
