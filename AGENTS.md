@@ -4,6 +4,11 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
+`docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
+item. Item numbers are stable and never reused, so a `§N #M` reference that is
+not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`.
+
 ## Delivery
 
 - **Bring the remote changes before starting any work.** Run
