@@ -273,35 +273,56 @@ std::string Value::repr() const {
   return out;
 }
 
-bool Map::has(const std::string& key) const { return index.find(key) != index.end(); }
+std::size_t Map::find(const std::string& key) const {
+  if (index.empty()) {
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      if (entries[i].first == key) return i;
+    }
+    return npos;
+  }
+  auto it = index.find(key);
+  return it == index.end() ? npos : it->second;
+}
+
+bool Map::has(const std::string& key) const { return find(key) != npos; }
 
 const Value* Map::get(const std::string& key) const {
-  auto it = index.find(key);
-  if (it == index.end()) return nullptr;
-  return &entries[it->second].second;
+  const std::size_t at = find(key);
+  if (at == npos) return nullptr;
+  return &entries[at].second;
 }
 
 Value* Map::get(const std::string& key) {
-  auto it = index.find(key);
-  if (it == index.end()) return nullptr;
-  return &entries[it->second].second;
+  const std::size_t at = find(key);
+  if (at == npos) return nullptr;
+  return &entries[at].second;
 }
 
 void Map::set(const std::string& key, Value value) {
-  auto it = index.find(key);
-  if (it != index.end()) {
-    entries[it->second].second = std::move(value);
+  const std::size_t at = find(key);
+  if (at != npos) {
+    entries[at].second = std::move(value);
     return;
   }
-  index.emplace(key, entries.size());
   entries.emplace_back(key, std::move(value));
+  if (index.empty()) {
+    if (entries.size() > kIndexThreshold) rebuildIndex();
+  } else {
+    index.emplace(key, entries.size() - 1);
+  }
 }
 
 bool Map::erase(const std::string& key) {
-  auto it = index.find(key);
-  if (it == index.end()) return false;
-  entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(it->second));
-  rebuildIndex();
+  const std::size_t at = find(key);
+  if (at == npos) return false;
+  entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(at));
+  if (!index.empty()) {
+    if (entries.size() > kIndexThreshold) {
+      rebuildIndex();
+    } else {
+      index.clear();
+    }
+  }
   return true;
 }
 
@@ -312,6 +333,8 @@ void Map::clear() {
 
 void Map::rebuildIndex() {
   index.clear();
+  if (entries.size() <= kIndexThreshold) return;
+  index.reserve(entries.size());
   for (size_t i = 0; i < entries.size(); ++i) index.emplace(entries[i].first, i);
 }
 

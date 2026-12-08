@@ -1088,6 +1088,14 @@ corpus are clean.
   the pool (a captured cell belongs to its closure and must never be pooled).
   The pool is bounded by `kMaxPooledCells` and clears each cell's value on the
   way in.
+- `Map` scans its `entries` while it holds at most `Map::kIndexThreshold` (8)
+  of them and keeps `index` (key -> position) only above that, so a small map
+  allocates its entries and nothing else. `Map::find` is the one lookup the
+  accessors go through; `set` builds the index when the ninth key arrives and
+  `erase` rebuilds or drops it, so `index.empty()` always means "scan". Do not
+  reintroduce a hash insert on the small path: a record, a config table and a
+  class instance are what a program builds most, and the index cost more than
+  the scan for every one of them.
 - A member access that is only a call callee (`xs.push(i)`) is marked by the
   compiler (`Instruction::e` on the `GETTABLE`) and the VM answers it from
   `VM::boundMethods_`, a 32-slot cache keyed by receiver identity and method

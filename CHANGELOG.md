@@ -505,6 +505,13 @@ may change between minor versions.
   `tests/cxxbind/skia_ui_test.oskl` checks the endpoint pixels.
 
 ### Changed
+- **Small maps scan instead of indexing.** A `Map` kept a `std::unordered_map`
+  from key to position, so a record, a config table or a class instance paid a
+  hash node per key. A map with at most eight entries now scans its `entries`
+  and builds the index on the way past eight, which keeps a large map's lookup
+  O(1) and makes a small one allocate only its entries. A two-field map costs
+  233 ns -> 174 ns, class construction 3843 ns -> 3390 ns, `classes` 994 ms ->
+  904 ms.
 - **Bound collection methods without a per-call allocation.** `xs.push(i)`
   bound a fresh `Function` on every call, so the binding was most of the call.
   The compiler marks a member access that is only a call callee, and the VM

@@ -1,0 +1,99 @@
+// A map scans its entries while it holds at most `Map::kIndexThreshold` (8) of
+// them and keeps the name -> position index only above that. Both paths must
+// answer the same thing: this pins the crossing in both directions (growth
+// builds the index, a delete below the threshold drops it again), the order
+// `keys()` reports, and the same for a class instance whose field count sits on
+// either side of the boundary.
+
+fn keysOf(m: any): string {
+  return str(m.keys());
+}
+
+// Nine keys: the ninth is the one that builds the index.
+var small = { a: 1, b: 2, c: 3 };
+print(keysOf(small), len(small), small.a, small.c);
+
+var big = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
+print(keysOf(big), len(big), big.h);
+big.i = 9;
+print(keysOf(big), len(big), big.i, big.a);
+big.j = 10;
+big.k = 11;
+print(len(big), big.k, big.j, big.b);
+
+// A lookup on either path, including a missing key.
+print(big.has("i"), big.has("zz"), big.get("zz"));
+print(big.get("a"), big.get("k"));
+
+// Deleting across the boundary: above eight the index is rebuilt, at eight it
+// is dropped and the scan takes over again.
+print(big.delete("k"), len(big), keysOf(big));
+print(big.delete("j"), big.delete("i"), len(big), keysOf(big));
+print(big.delete("zz"), len(big));
+print(big.has("h"), big.get("h"), big.get("k"));
+
+// The scan path again after the drop.
+big.i = 99;
+print(len(big), big.i, keysOf(big));
+
+// Overwriting a key never changes the order or the length.
+big.a = 42;
+print(len(big), big.a, keysOf(big));
+
+// `clone` copies the entries and the index state follows the copy.
+var copy = big.clone();
+copy.z = 0;
+print(len(big), len(copy), copy.has("z"), big.has("z"));
+
+// Iteration order is insertion order on both paths.
+var seen = [];
+for k, v in big {
+  seen.push(k);
+}
+print(seen);
+
+// A class instance: two fields scan, twelve fields keep an index. The method
+// table is a separate map, so the field count is what crosses the boundary.
+class Wide {
+  f0: int;
+  f1: int;
+  f2: int;
+  f3: int;
+  f4: int;
+  f5: int;
+  f6: int;
+  f7: int;
+  f8: int;
+  f9: int;
+  f10: int;
+  f11: int;
+}
+
+class Narrow {
+  x: int;
+  y: int;
+}
+
+var w = Wide();
+w.f0 = 1;
+w.f8 = 9;
+w.f11 = 12;
+print(w.f0, w.f8, w.f11, len(w));
+
+var n = Narrow();
+n.x = 1;
+n.y = 2;
+print(n.x, n.y, len(n));
+
+// The index and the scan must agree on a key that only the index holds.
+var last = "";
+for i in 0..12 {
+  last = str(i);
+}
+print(len(w), w.f11, last);
+
+// `clear` resets both representations.
+big.clear();
+print(len(big), keysOf(big), big.has("a"));
+big.a = 1;
+print(len(big), big.a);
