@@ -1834,6 +1834,41 @@ assertEq(offsetChild.pressed, true);
 assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
 assertEq(offsetChild.pressed, false);
 
+// A popup taller or wider than the window is capped and scrolls its rows
+// instead of being clipped at the edge.
+let tallItems = [];
+var tallIndex = 0;
+while (tallIndex < 30) {
+  tallItems[len(tallItems)] = "Item " + str(tallIndex);
+  tallIndex = tallIndex + 1;
+}
+let tallChild = ui.Menu(tallItems, (index: any) => nil);
+tallChild.preferredWidth = 400;
+let tallMenu = ui.Menu(["File"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, tallChild);
+let tallRoot = ui.Window("TallPopup", 300, 120, ui.Button("Behind", () => nil))
+  .withOverlay(tallMenu, 10, 10);
+ui.layout(tallRoot, 300, 120);
+assertEq(tallMenu.openSubmenu(0), true);
+ui.layout(tallRoot, 300, 120);
+assertEq(tallChild.w, 300);
+assertEq(tallChild.h, 120);
+assertEq(tallChild.scrollOffset, 0);
+assert(findText(ui.commands(tallRoot), "Item 0") != nil);
+assert(findText(ui.commands(tallRoot), "Item 29") == nil);
+_ = ui.focusNext(tallRoot);
+_ = ui.focusNext(tallRoot);
+var tallStep = 0;
+while (tallStep < 29) {
+  assertEq(ui.adjustFocused(tallRoot, 1), true);
+  tallStep = tallStep + 1;
+}
+assertEq(tallChild.selected, 29);
+assert(tallChild.scrollOffset > 0);
+assert(findText(ui.commands(tallRoot), "Item 29") != nil);
+assert(findText(ui.commands(tallRoot), "Item 0") == nil);
+
 // Moving across the headers of an open popup switches the open submenu, the
 // way a menu bar behaves; the previous child's nested popups close.
 let switchChildA = ui.Menu(["A1", "A2"], (index: any) => nil);
@@ -2589,6 +2624,19 @@ let coveredRoot = ui.Window("Image", 40, 20, covered);
 ui.layout(coveredRoot, 40, 20);
 let coveredCommands = ui.commands(coveredRoot);
 assertEq(coveredCommands[1].size, 2);
+
+// A placeholder paints a background and label before the image, so a decode
+// failure leaves a visible box instead of an empty area.
+let fallback = ui.Image("missing.png", 80, 40)
+  .withPlaceholder("missing", 0xFFF3F4F6, 0xFF6B7280);
+let fallbackRoot = ui.Window("Image", 100, 60, fallback);
+ui.layout(fallbackRoot, 100, 60);
+let fallbackCommands = ui.commands(fallbackRoot);
+assertEq(fallbackCommands[1].kind, "rect");
+assertEq(fallbackCommands[1].color, 0xFFF3F4F6);
+assertEq(fallbackCommands[2].kind, "text");
+assertEq(fallbackCommands[2].text, "missing");
+assertEq(fallbackCommands[3].kind, "image");
 
 // The fitted rectangle preserves the source ratio and centers the result.
 let containedRect = ui.imageRect(0, 0, 20, 10, 40, 40, "contain");

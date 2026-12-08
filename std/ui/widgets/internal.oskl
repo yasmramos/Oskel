@@ -360,6 +360,12 @@ fn draggingControl(node: any): any {
     }
     return nil;
   }
+  if (kind == "TreeView") {
+    if (node.dragging) {
+      return node;
+    }
+    return nil;
+  }
   if (kind == "Window") {
     let hit = draggingControl(node.child);
     if (hit != nil) {
@@ -506,6 +512,9 @@ fn dismissPopups(node: any): bool {
   }
   if (kind == "MenuBar") {
     return node.dismissPopups();
+  }
+  if (kind == "Breadcrumb") {
+    return node.closeOverflow();
   }
   if (kind == "Window") {
     var changed = dismissPopups(node.child);

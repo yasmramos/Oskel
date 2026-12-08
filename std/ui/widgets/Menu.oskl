@@ -24,6 +24,9 @@ class Menu extends List {
   pendingMenu: any = nil;
   pendingIndex: int = -1;
   pendingRow: int = -1;
+  scrollOffset: int = 0;
+  scrollbarWidth: int = 3;
+  scrollbarColor: int = 0xFF9CA3AF;
 
   fn init(items: array, onSelect: function) {
     super(items, -1, onSelect);
@@ -184,6 +187,7 @@ class Menu extends List {
     self.openIndex = index;
     _ = child.dismissPopups();
     _ = child.selectFirst();
+    child.scrollOffset = 0;
     self.popupFocus = true;
     let row = self._rowForItem(index);
     self.selected = row >= 0 ? row : index;
@@ -399,8 +403,53 @@ class Menu extends List {
             self._rowCount() * self.rowHeight + self.padding * 2];
   }
 
+  fn _contentHeight(): int {
+    let height = self.h - self.padding * 2;
+    if (height < 0) {
+      return 0;
+    }
+    return height;
+  }
+
+  fn _maxScroll(): int {
+    let total = self._rowCount() * self.rowHeight;
+    let content = self._contentHeight();
+    if (total <= content) {
+      return 0;
+    }
+    return total - content;
+  }
+
+  fn _ensureVisible(row: int) {
+    if (row < 0 || self.rowHeight < 1) {
+      return;
+    }
+    let top = row * self.rowHeight;
+    let bottom = top + self.rowHeight;
+    let content = self._contentHeight();
+    if (top < self.scrollOffset) {
+      self.scrollOffset = top;
+    } else if (bottom > self.scrollOffset + content) {
+      self.scrollOffset = bottom - content;
+    }
+    if (self.scrollOffset < 0) {
+      self.scrollOffset = 0;
+    }
+    let maxScroll = self._maxScroll();
+    if (self.scrollOffset > maxScroll) {
+      self.scrollOffset = maxScroll;
+    }
+  }
+
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
+    let maxScroll = self._maxScroll();
+    if (self.scrollOffset < 0) {
+      self.scrollOffset = 0;
+    }
+    if (self.scrollOffset > maxScroll) {
+      self.scrollOffset = maxScroll;
+    }
     self._placePopup(measure);
     return self;
   }
@@ -414,19 +463,28 @@ class Menu extends List {
       return;
     }
     let size = child.measure(self.preferredWidth, measure);
+    var popupW = size[0];
+    var popupH = size[1];
+    if (self.viewW > 0 && popupW > self.viewW) {
+      popupW = self.viewW;
+    }
+    if (self.viewH > 0 && popupH > self.viewH) {
+      popupH = self.viewH;
+    }
     let row = self._rowForItem(self.openIndex);
     let rowIndex = row >= 0 ? row : self.openIndex;
-    let rowY = self.y + self.padding + rowIndex * self.rowHeight;
+    let rowY = self.y + self.padding - self.scrollOffset +
+               rowIndex * self.rowHeight;
     var popupX = self.x + self.w;
     var popupY = rowY;
     if (self.viewW > 0) {
       let right = self.viewX + self.viewW;
-      if (popupX + size[0] > right) {
-        let flippedX = self.x - size[0];
+      if (popupX + popupW > right) {
+        let flippedX = self.x - popupW;
         if (flippedX >= self.viewX) {
           popupX = flippedX;
         } else {
-          popupX = right - size[0];
+          popupX = right - popupW;
         }
       }
       if (popupX < self.viewX) {
@@ -435,24 +493,37 @@ class Menu extends List {
     }
     if (self.viewH > 0) {
       let bottom = self.viewY + self.viewH;
-      if (popupY + size[1] > bottom) {
-        popupY = bottom - size[1];
+      if (popupY + popupH > bottom) {
+        popupY = bottom - popupH;
       }
       if (popupY < self.viewY) {
         popupY = self.viewY;
       }
     }
     _ = child.withViewport(self.viewX, self.viewY, self.viewW, self.viewH);
-    child.place(popupX, popupY, size[0], size[1], measure);
+    child.place(popupX, popupY, popupW, popupH, measure);
   }
 
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
     let rows = self._rows();
-    var rowY = self.y + self.padding;
+    let contentH = self._contentHeight();
+    let maxScroll = self._maxScroll();
+    let needsClip = contentH > 0 && maxScroll > 0;
+    var rowY = self.y + self.padding - self.scrollOffset;
     var index = 0;
+    if (needsClip) {
+      internal.push(out, "clip", self.x, self.y + self.padding, self.w, contentH,
+            0, "", 0);
+    }
     for row in rows {
+      if (rowY + self.rowHeight <= self.y + self.padding ||
+          rowY >= self.y + self.padding + contentH) {
+        rowY = rowY + self.rowHeight;
+        index = index + 1;
+        continue;
+      }
       if (row.kind == "separator") {
         var lineColor = self.separatorColor;
         if (self.disabled) {
@@ -515,6 +586,29 @@ class Menu extends List {
       }
       rowY = rowY + self.rowHeight;
       index = index + 1;
+    }
+    if (needsClip) {
+      internal.push(out, "clipEnd", self.x, self.y + self.padding, self.w,
+            contentH, 0, "", 0);
+    }
+    if (maxScroll > 0 && self.h > self.padding * 2 + 4) {
+      let trackX = self.x + self.w - self.scrollbarWidth;
+      let trackY = self.y + self.padding;
+      var thumbH = int(contentH * contentH /
+            (self._rowCount() * self.rowHeight));
+      if (thumbH < 12) {
+        thumbH = 12;
+      }
+      if (thumbH > contentH) {
+        thumbH = contentH;
+      }
+      let travel = contentH - thumbH;
+      var thumbY = trackY;
+      if (maxScroll > 0 && travel > 0) {
+        thumbY = trackY + int(self.scrollOffset * travel / maxScroll);
+      }
+      internal.push(out, "rect", trackX, thumbY, self.scrollbarWidth, thumbH,
+            self.scrollbarColor, "", 0);
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
@@ -614,6 +708,9 @@ class Menu extends List {
         }
       }
     }
+    if (self.hoverIndex >= 0) {
+      self._ensureVisible(self.hoverIndex);
+    }
     return changed;
   }
 
@@ -637,7 +734,7 @@ class Menu extends List {
     if (self.rowHeight < 1) {
       return -1;
     }
-    let top = self.y + self.padding;
+    let top = self.y + self.padding - self.scrollOffset;
     if (y < top) {
       return -1;
     }
@@ -733,6 +830,7 @@ class Menu extends List {
       return false;
     }
     self.selected = next;
+    self._ensureVisible(next);
     return true;
   }
 
