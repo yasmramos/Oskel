@@ -1314,6 +1314,17 @@ Value VM::runFrames(std::size_t stopDepth) {
         break;
       }
 
+      // The arena scope (PHASE 14.1, the implicit loop mark). The interpreter
+      // reclaims through the cycle collector, so it has no arena: the mark is
+      // `0` and the release is a no-op, exactly as the `arenaMark()`/
+      // `arenaRelease()` builtins answer here.
+      case OpCode::ARENA_MARK:
+        reg(instruction.a) = Value(static_cast<std::int64_t>(0));
+        break;
+
+      case OpCode::ARENA_RELEASE:
+        break;
+
       case OpCode::HALT:
         leaveFrame(Value());
         return Value();

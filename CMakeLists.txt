@@ -2624,6 +2624,33 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
 
+    # The **implicit** arena mark (BACKLOG §6 item 49, the compiler half): a
+    # loop whose iteration provably keeps its allocations to itself is compiled
+    # with the `arenaMark`/`arenaRelease` pair the source never spells out. The
+    # fixture pairs an eligible streaming loop with the shapes that must refuse
+    # the mark -- a string assigned to a variable declared outside the loop, a
+    # `for` step that keeps its value in the loop variable, a `push` -- because
+    # a wrong *acceptance* frees a live string instead of just wasting memory.
+    add_test(NAME oskel.build_binary_arena_loop_scope
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_loop_scope"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_loop_scope.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(UNIX AND NOT APPLE)
+      # The assertion the output cannot make: 200 iterations that each build
+      # ~1.4 MB of text stay under 48 MiB only when the release runs -- without
+      # it the garbage alone is ~81 MB and the allocator reports "out of memory"
+      # (exit 70). The fixture stays under 8 MiB when the mark is emitted.
+      add_test(NAME oskel.build_binary_arena_loop_scope_limit
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_arena_loop_scope_limit"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_loop_scope.oskl"
+          "-DOSKEL_RUN_LIMIT_KB=49152"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.

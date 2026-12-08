@@ -14172,6 +14172,36 @@ void emitArenaMarkBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msg
   epilogue(cg);
 }
 
+// The clamp itself, shared by the `arenaRelease()` builtin and the
+// `ARENA_RELEASE` opcode: `rdi` holds the mark as a plain integer, and the
+// current chunk's base comes from the footer at `[kAotArenaEnd]`. Clobbers r10
+// and r11 only, so a caller that is not the builtin can call it inline.
+void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done) {
+  cg.movReg(R10, Rdi);
+  cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
+  cg.cmpReg(R10, kAotArenaEnd);
+  cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restart);
+  cg.movReg(kAotArenaCursor, R11);
+  cg.bind(done);
+}
+
+// `void oskel_arena_rewind(long mark)`: the `ARENA_RELEASE` opcode. A leaf with
+// no frame and no prologue, so the call the lowering emits at the loop's back
+// edge is one instruction plus the clamp.
+void emitArenaLoopRewind(CodeGen& cg, CodeGen::Label label) {
+  CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  emitArenaRewindBody(cg, restart, done);
+  cg.retInsn();
+}
+
 void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
                              const DataBlob& msgInt) {
   CodeGen::Label badType = cg.newLabel();
@@ -14186,17 +14216,13 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, badType);
-  cg.movFromMem(R10, Rdi, 8);           // the mark
-  cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
-  cg.cmpReg(R10, R11);
-  cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
-  cg.cmpReg(R10, kAotArenaEnd);
-  cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
-  cg.movReg(kAotArenaCursor, R10);
-  cg.jmp(done);
-  cg.bind(restart);
-  cg.movReg(kAotArenaCursor, R11);
-  cg.bind(done);
+  // The shared clamp takes the mark in `rdi`; here it comes out of arg 0's
+  // payload. Reading it into `r10` and leaving `rdi` alone was a real bug: the
+  // clamp then compared the *args pointer* and restarted the chunk from its
+  // base, which is memory-safe and output-identical for a fixture that keeps
+  // nothing across the scope -- and corrupts every caller that does.
+  cg.movFromMem(Rdi, Rdi, 8);
+  emitArenaRewindBody(cg, restart, done);
   cg.xorReg(Rax, Rax);  // nil
   cg.xorReg(Rdx, Rdx);
   epilogue(cg);
@@ -22784,6 +22810,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitArenaMarkBuiltin(cg, handles.arenaMarkBuiltin, msgArenaMarkArgc);
   emitArenaReleaseBuiltin(cg, handles.arenaReleaseBuiltin, msgArenaReleaseArgc,
                           msgArenaReleaseType);
+  // The opcode pair the compiler emits around a loop (PHASE 14.1) shares the
+  // clamp; only the release needs a helper, since the mark is two stores.
+  emitArenaLoopRewind(cg, handles.arenaRewind);
   // `random()`/`seed()` (PHASE 7c.5b.6): the mt19937_64 generator and the two
   // reduction formulas, so a native binary draws the VM's sequence. `stateSlot`
   // is the hidden `$randomState` global's index, resolved by `lower.cpp`.

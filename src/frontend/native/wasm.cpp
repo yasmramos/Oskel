@@ -16416,6 +16416,38 @@ void Lowering::emitInstruction(
       callPair(rt.opIn, instr.b, instr.c);
       storeReg(instr.a);
       break;
+    case OpCode::ARENA_MARK:
+      // PHASE 14.1, the implicit loop mark: the cursor is global 0, so the mark
+      // is its value as an int. The `arenaMark()` builtin is the same two
+      // instructions without the arity check.
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.gget(0);
+      f.i64ExtendI32U();
+      storeReg(instr.a);
+      break;
+    case OpCode::ARENA_RELEASE: {
+      // The clamp `arenaRelease()` performs, without its checks: only the
+      // compiler emits the pair, so the operand is always a mark it took.
+      const std::uint32_t mark = f.addLocal(kI32);
+      f.lget(regPayload.at(static_cast<std::size_t>(instr.a)));
+      f.i32WrapI64();
+      f.lset(mark);
+      f.lget(mark);
+      f.gget(1);
+      f.i32GeU();
+      f.lget(mark);
+      f.gget(0);
+      f.i32LeU();
+      f.i32And();
+      f.if_();
+      f.lget(mark);
+      f.gset(0);
+      f.else_();
+      f.gget(1);
+      f.gset(0);
+      f.end();
+      break;
+    }
     case OpCode::HALT:
       loadReg(0);
       f.ret();

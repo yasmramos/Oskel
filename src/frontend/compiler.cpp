@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "builtin_purity.h"
 
 #include <algorithm>
 #include <memory>
@@ -4900,7 +4901,307 @@ void Compiler::compileIf(const IfStmt& s) {
   }
 }
 
+// ------------------------------------------------------- the implicit arena mark
+//
+// A loop is the shape the arena cannot bound on its own: the frame rewind
+// (`protoReleasesArena`, PHASE 14.1) fires once, when the frame returns, and a
+// streaming loop usually stores into a container declared outside it -- exactly
+// the escape that rule refuses -- so an iteration's temporaries pile up until
+// the function ends. The explicit pair (`arenaMark`/`arenaRelease`, item 49)
+// solves it, but asking the programmer to write it puts a memory detail in the
+// source of every hot loop. This pass adds it: when an iteration provably keeps
+// its allocations to itself, the compiler emits the same pair itself.
+//
+// The rule is a fail-closed whitelist. `arenaStmtIsClean`/`arenaExprIsClean`
+// accept only the node kinds whose evaluation cannot move an arena value out of
+// the iteration -- a call to a builtin that keeps no argument, a closure, a
+// `defer`, a `try` and an `async` form are all refused -- and an assignment is
+// accepted only when its value is provably a scalar (`arenaShapeOf`), because
+// `last = str(x)` would hand out text the release is about to free. A node kind
+// the walk does not list refuses the mark, so a language addition is safe by
+// default instead of silently mis-compiled.
+namespace {
+
+bool isScalarTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "float" || name == "bool" || name == "nil";
+}
+
+// Builtins whose *result* is a scalar whatever the arguments are, so assigning
+// one to a variable declared outside the loop hands nothing into the arena.
+// `str`, `repr`, `chr`, `type` and `input` answer a string and are deliberately
+// absent.
+bool scalarResultBuiltin(const std::string& name) {
+  static const char* const kNames[] = {"len",  "ord",   "int",  "double", "bool", "isError",
+                                       "abs",  "min",   "max",  "floor",  "ceil", "round",
+                                       "sqrt", "clock", "time", "random", "seed", "memSize"};
+  for (const char* candidate : kNames) {
+    if (name == candidate) return true;
+  }
+  return false;
+}
+
+bool isComparisonOrLogical(Tok op) {
+  return op == Tok::EqEq || op == Tok::BangEq || op == Tok::Lt || op == Tok::LtEq ||
+         op == Tok::Gt || op == Tok::GtEq || op == Tok::AmpAmp || op == Tok::PipePipe;
+}
+
+}  // namespace
+
+Compiler::ArenaShape Compiler::arenaShapeOf(const Expr& expr) const {
+  if (const auto* literal = std::get_if<LiteralExpr>(&expr.node)) {
+    return isScalarTypeName(literal->value.typeName()) ? ArenaShape::Scalar : ArenaShape::Arena;
+  }
+  if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
+    LocalVar local;
+    if (resolveLocal(variable->name, local)) {
+      const TypeRef& type = local.type;
+      if (type.isPresent() && !type.isUnion() && isScalarTypeName(type.name)) {
+        return ArenaShape::Scalar;
+      }
+      return ArenaShape::Unknown;
+    }
+    // A top-level `var total = 0` is typed by `declareGlobalType`, so a loop at
+    // the top level reads the same answer a loop in a function gets.
+    TypeRef global;
+    if (lookupGlobalType(variable->name, global) && global.isPresent() && !global.isUnion() &&
+        isScalarTypeName(global.name)) {
+      return ArenaShape::Scalar;
+    }
+    return ArenaShape::Unknown;
+  }
+  if (const auto* unary = std::get_if<UnaryExpr>(&expr.node)) {
+    return arenaShapeOf(*unary->operand) == ArenaShape::Scalar ? ArenaShape::Scalar
+                                                               : ArenaShape::Unknown;
+  }
+  if (const auto* binary = std::get_if<BinaryExpr>(&expr.node)) {
+    // A comparison or a logical operator answers a bool from any two operands.
+    if (isComparisonOrLogical(binary->op)) return ArenaShape::Scalar;
+    // Arithmetic is scalar only when both sides are: `+` on either a string or
+    // an unknown operand builds a string, which lives in the arena.
+    if (arenaShapeOf(*binary->lhs) == ArenaShape::Scalar &&
+        arenaShapeOf(*binary->rhs) == ArenaShape::Scalar) {
+      return ArenaShape::Scalar;
+    }
+    return ArenaShape::Unknown;
+  }
+  if (const auto* ternary = std::get_if<TernaryExpr>(&expr.node)) {
+    // Only the branches' shape matters: the condition is read, never stored.
+    return arenaShapeOf(*ternary->thenExpr) == ArenaShape::Scalar &&
+                   arenaShapeOf(*ternary->elseExpr) == ArenaShape::Scalar
+               ? ArenaShape::Scalar
+               : ArenaShape::Unknown;
+  }
+  if (const auto* assertion = std::get_if<NonNullExpr>(&expr.node)) {
+    return arenaShapeOf(*assertion->operand);
+  }
+  if (const auto* call = std::get_if<CallExpr>(&expr.node)) {
+    if (const auto* callee = std::get_if<VariableExpr>(&call->callee->node)) {
+      LocalVar local;
+      // A local, a global the program declared or a class of the same name is
+      // not the builtin, so its result is not known here.
+      if (!resolveLocal(callee->name, local) && userGlobals_.count(callee->name) == 0 &&
+          scalarResultBuiltin(callee->name)) {
+        return ArenaShape::Scalar;
+      }
+    }
+    return ArenaShape::Unknown;
+  }
+  return ArenaShape::Unknown;
+}
+
+bool Compiler::arenaExprIsClean(const Expr& expr) const {
+  // Anything whose value is not provably a scalar may build a string, an array
+  // or a map, which is what makes the pair worth its two instructions.
+  if (arenaShapeOf(expr) != ArenaShape::Scalar) arenaAllocates_ = true;
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, InterpExpr>) {
+          for (const InterpPart& part : node.parts) {
+            if (part.isText()) continue;
+            if (part.expr() == nullptr || !arenaExprIsClean(*part.expr())) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+          for (const ExprPtr& element : node.elements) {
+            if (element == nullptr || !arenaExprIsClean(*element)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, MapExpr>) {
+          for (const MapEntry& entry : node.entries) {
+            if (entry.keyExpr != nullptr && !arenaExprIsClean(*entry.keyExpr)) return false;
+            if (entry.value == nullptr || !arenaExprIsClean(*entry.value)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+          for (const StructLitEntry& entry : node.entries) {
+            if (entry.value == nullptr || !arenaExprIsClean(*entry.value)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+          return node.operand != nullptr && arenaExprIsClean(*node.operand);
+        } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+          return node.lhs != nullptr && node.rhs != nullptr && arenaExprIsClean(*node.lhs) &&
+                 arenaExprIsClean(*node.rhs);
+        } else if constexpr (std::is_same_v<T, AssignExpr>) {
+          // Only a plain variable may be assigned, and only a scalar. A write
+          // into a container is refused whatever the value is: the container's
+          // *storage* lives in the arena, so `out[len(out)] = 0` on an array
+          // declared outside the loop can reallocate the element block above the
+          // mark while `out` still points at it -- the release then frees the
+          // array the next turn writes through. The key has the same problem
+          // (`m["k${i}"] = v` stores the built key), and a field write is a
+          // container write too. Both were real mis-compiles before this rule.
+          if (node.target == nullptr || std::get_if<VariableExpr>(&node.target->node) == nullptr) {
+            return false;
+          }
+          if (node.value != nullptr && arenaShapeOf(*node.value) != ArenaShape::Scalar) {
+            return false;
+          }
+          return arenaExprIsClean(*node.target) &&
+                 (node.value == nullptr || arenaExprIsClean(*node.value));
+        } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+          return node.condition != nullptr && node.thenExpr != nullptr &&
+                 node.elseExpr != nullptr && arenaExprIsClean(*node.condition) &&
+                 arenaExprIsClean(*node.thenExpr) && arenaExprIsClean(*node.elseExpr);
+        } else if constexpr (std::is_same_v<T, CallExpr>) {
+          // Only a direct call of a builtin that keeps no argument: a method
+          // (`xs.push(i)`) stores the value, and user code may do anything.
+          const auto* callee = std::get_if<VariableExpr>(&node.callee->node);
+          if (callee == nullptr || !builtinKeepsNoArguments(callee->name)) return false;
+          LocalVar local;
+          if (resolveLocal(callee->name, local) || userGlobals_.count(callee->name) != 0) {
+            return false;
+          }
+          for (const ExprPtr& arg : node.args) {
+            if (arg == nullptr || !arenaExprIsClean(*arg)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, IndexExpr>) {
+          return node.object != nullptr && node.index != nullptr &&
+                 arenaExprIsClean(*node.object) && arenaExprIsClean(*node.index);
+        } else if constexpr (std::is_same_v<T, SliceExpr>) {
+          return node.object != nullptr && arenaExprIsClean(*node.object) &&
+                 (node.start == nullptr || arenaExprIsClean(*node.start)) &&
+                 (node.end == nullptr || arenaExprIsClean(*node.end)) &&
+                 (node.step == nullptr || arenaExprIsClean(*node.step));
+        } else if constexpr (std::is_same_v<T, MemberExpr>) {
+          return node.object != nullptr && arenaExprIsClean(*node.object);
+        } else if constexpr (std::is_same_v<T, NonNullExpr>) {
+          return node.operand != nullptr && arenaExprIsClean(*node.operand);
+        } else if constexpr (std::is_same_v<T, RangeExpr>) {
+          return node.start != nullptr && node.end != nullptr && arenaExprIsClean(*node.start) &&
+                 arenaExprIsClean(*node.end);
+        } else {
+          // `LambdaExpr`, `AwaitExpr`, `SpawnExpr`, `YieldExpr`, `TryExpr`,
+          // `CatchExpr` and anything added later: refuse the mark.
+          return false;
+        }
+      },
+      expr.node);
+}
+
+bool Compiler::arenaStmtIsClean(const Stmt& stmt) const {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ExprStmt>) {
+          return node.expr != nullptr && arenaExprIsClean(*node.expr);
+        } else if constexpr (std::is_same_v<T, LetStmt>) {
+          return node.init == nullptr || arenaExprIsClean(*node.init);
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          for (const StmtPtr& inner : node.stmts) {
+            if (inner == nullptr || !arenaStmtIsClean(*inner)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.thenBranch != nullptr && arenaStmtIsClean(*node.thenBranch) &&
+                 (node.elseBranch == nullptr || arenaStmtIsClean(*node.elseBranch));
+        } else if constexpr (std::is_same_v<T, WhileStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, ForStmt>) {
+          // `init` runs before the mark, so only the condition, the step and the
+          // body are inside the region.
+          return (node.condition == nullptr || arenaExprIsClean(*node.condition)) &&
+                 (node.step == nullptr || arenaExprIsClean(*node.step)) && node.body != nullptr &&
+                 arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, ForInStmt>) {
+          // The iterable is evaluated before the mark; `ITER` gives the body a
+          // value the loop variable is re-declared with each turn, so the body
+          // is the only part that must stay inside.
+          return node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.subject == nullptr || !arenaExprIsClean(*node.subject)) return false;
+          for (const SwitchCase& entry : node.cases) {
+            for (const ExprPtr& value : entry.values) {
+              if (value == nullptr || !arenaExprIsClean(*value)) return false;
+            }
+            if (entry.body != nullptr && !arenaStmtIsClean(*entry.body)) return false;
+          }
+          return node.defaultBody == nullptr || arenaStmtIsClean(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+          // A `return` leaves the region without running the release, so a
+          // returned arena value stays alive with the frame that owns it.
+          return node.value == nullptr || arenaExprIsClean(*node.value);
+        } else if constexpr (std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt>) {
+          return true;
+        } else {
+          // `defer`, a declaration, an import, an `extern` block, and anything
+          // added later: refuse the mark.
+          return false;
+        }
+      },
+      stmt.node);
+}
+
+bool Compiler::arenaLoopIsEligible(const Stmt& body,
+                                   std::initializer_list<const Expr*> inside) const {
+  // An async frame boxes its locals in the arena itself, and the state machine
+  // resumes through those boxes: a release would free the state it is about to
+  // read.
+  if (boxLocals_) return false;
+  arenaAllocates_ = false;
+  for (const Expr* expr : inside) {
+    if (expr != nullptr && !arenaExprIsClean(*expr)) return false;
+  }
+  if (!arenaStmtIsClean(body)) return false;
+  // A loop that provably allocates nothing gains nothing from the pair, and two
+  // instructions per turn in the interpreter's hot path is a worse trade than
+  // the memory they would save: `(acc + i) % 1000` must stay untouched.
+  return arenaAllocates_;
+}
+
+int Compiler::beginArenaScope() {
+  // The mark lives in a frame local of its own: a register would not survive
+  // the body, and a `$`-prefixed name cannot collide with a source identifier
+  // (the lexer has no such token).
+  int slot = declareLocal("$arena" + std::to_string(++arenaScopes_), false);
+  int reg = allocReg();
+  emit(OpCode::ARENA_MARK, reg);
+  emit(OpCode::DECLLOCAL, reg, slot);
+  freeReg();
+  return slot;
+}
+
+void Compiler::endArenaScope(int markSlot) {
+  if (markSlot < 0) return;
+  int reg = allocReg();
+  emit(OpCode::GETLOCAL, reg, markSlot);
+  emit(OpCode::ARENA_RELEASE, reg);
+  freeReg();
+}
+
 void Compiler::compileWhile(const WhileStmt& s) {
+  // The implicit arena mark (see `arenaLoopIsEligible`): the condition runs
+  // inside the region, so it must be as clean as the body.
+  int mark = arenaLoopIsEligible(*s.body, {s.condition.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int condition = compileExpr(*s.condition);
   int exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
@@ -4913,6 +5214,7 @@ void Compiler::compileWhile(const WhileStmt& s) {
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
 
+  endArenaScope(mark);  // the iteration's temporaries, unless a `continue` jumped over it
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
 
@@ -4920,12 +5222,14 @@ void Compiler::compileWhile(const WhileStmt& s) {
   patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, loopStart);  // re-evaluates the condition
+  endArenaScope(mark);  // the final condition's temporaries, and a `break`'s
 }
 
 // `do { body } while (cond);` (PHASE 6.5). The body runs first, so its scope is
 // entered before the condition is compiled. `continue` jumps to the condition
 // test (not the top of the body), and `break` leaves the loop.
 void Compiler::compileDoWhile(const DoWhileStmt& s) {
+  int mark = arenaLoopIsEligible(*s.body, {s.condition.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
 
   // The body is a block whose scope is one deeper than the loop's; a
@@ -4935,6 +5239,9 @@ void Compiler::compileDoWhile(const DoWhileStmt& s) {
   Loop loop = loopScope.finish();
 
   // The condition is tested after every iteration; `continue` re-tests it.
+  // The release sits before that target, so a `continue` skips it -- the
+  // conservative direction.
+  endArenaScope(mark);
   int conditionStart = currentOffset();
   int condition = compileExpr(*s.condition);
   freeReg();
@@ -4944,6 +5251,7 @@ void Compiler::compileDoWhile(const DoWhileStmt& s) {
   int after = currentOffset();
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, conditionStart);
+  endArenaScope(mark);
 }
 
 void Compiler::compileFor(const ForStmt& s) {
@@ -4951,6 +5259,12 @@ void Compiler::compileFor(const ForStmt& s) {
   pushScope();
   if (s.init) compileStmt(*s.init);
 
+  // The mark comes after `init`: `for (var s = ...; ...)` must keep its
+  // initializer across the iterations, and an assignment of an arena value to
+  // that variable is refused by the analysis, so the step cannot hand one in
+  // either.
+  int mark =
+      arenaLoopIsEligible(*s.body, {s.condition.get(), s.step.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int exitJump = -1;
   if (s.condition) {
@@ -4965,8 +5279,10 @@ void Compiler::compileFor(const ForStmt& s) {
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
 
-  // `continue` jumps to the step, not to the condition.
+  // `continue` jumps to the step, not to the condition, so the release is
+  // emitted at the step's own offset: both paths run it.
   int stepStart = currentOffset();
+  endArenaScope(mark);
   if (s.step) {
     compileExpr(*s.step);
     freeReg();
@@ -4979,6 +5295,7 @@ void Compiler::compileFor(const ForStmt& s) {
   if (exitJump >= 0) patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, stepStart);
+  endArenaScope(mark);
 
   popScope();
 }
@@ -4998,6 +5315,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
   // The register is only reserved when the loop has a value variable.
   int value = s.valueVar.empty() ? -1 : allocReg();
 
+  // The iterable and the four loop registers are established before the mark,
+  // so the release can never free them: they are allocated below the region.
+  int mark = arenaLoopIsEligible(*s.body, {}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int iterIndex = emit(OpCode::ITER, item, iterable, cursor);
   // ITER takes four register operands: the item (a), the iterable (b), the
@@ -5045,6 +5365,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
   emitDeferredBlocks(scopes_.size());
   Loop loop = loopScope.finish();
 
+  endArenaScope(mark);
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
 
@@ -5052,6 +5373,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
   patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, loopStart);
+  endArenaScope(mark);
 
   popScope();
   freeReg(nextReg_ - iterable);

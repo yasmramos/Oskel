@@ -471,6 +471,12 @@ struct AotRuntimeHandles {
                                     // AotClosure* self)
   CodeGen::Label arenaReleaseBuiltin;  // AotValue oskel_builtin_arena_release(AotValue* args, long
                                        // argc, AotClosure* self)
+  // `void oskel_arena_rewind(long mark)`: the `ARENA_RELEASE` opcode (PHASE 14.1,
+  // the implicit loop mark). The same clamp the builtin performs, without its
+  // arity/type checks: the compiler emits the pair, so the operand is always a
+  // mark it took. A leaf that clobbers only r10/r11, which is what lets the
+  // lowering call it at the loop's back edge without saving anything.
+  CodeGen::Label arenaRewind;
   // `$wait(fds, timeoutMs)`: the async scheduler's idle wait, answered as a
   // `bool` ("something became ready"). It marshals the array of file handles
   // into a stack buffer and parks in the `entry.wait` handle, so the program's

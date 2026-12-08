@@ -480,47 +480,73 @@ void testIfWithoutElse() {
 void testWhileBackpatch() {
   Bytecode bc = compileSource("while (false) { print(1); }\n");
 
-  // LOADK false, JMP_IF_FALSE, GETGLOBAL "print", LOADK 1, CALL 0, 1, JMP, HALT
-  assert(bc.code.size() == 7);
-  assert(bc.code[0].op == OpCode::LOADK);
-  assert(bc.code[1].op == OpCode::JMP_IF_FALSE);
-  assert(bc.code[1].jump == 6);  // leaves the loop
-  assert(bc.code[2].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[3].op == OpCode::LOADK);
-  assert(bc.code[4].op == OpCode::CALL);
-  assert(bc.code[5].op == OpCode::JMP);
-  assert(bc.code[5].jump == 0);  // goes back to re-evaluate the condition
-  assert(bc.code[6].op == OpCode::HALT);
+  // ARENA_MARK, DECLLOCAL (the mark's slot), LOADK false, JMP_IF_FALSE,
+  // GETGLOBAL "print", LOADK 1, CALL 0, 1, GETLOCAL, ARENA_RELEASE, JMP,
+  // GETLOCAL, ARENA_RELEASE, HALT.
+  //
+  // The pair is the implicit arena scope (PHASE 14.1): the compiler wraps a
+  // loop whose iteration keeps its allocations to itself, and the release runs
+  // at the back edge *and* once after the loop, so a `break` -- or the final
+  // condition's own temporaries -- is handed back too.
+  assert(bc.code.size() == 13);
+  assert(bc.code[0].op == OpCode::ARENA_MARK);
+  assert(bc.code[1].op == OpCode::DECLLOCAL);  // the mark's local
+  assert(bc.code[2].op == OpCode::LOADK);
+  assert(bc.code[3].op == OpCode::JMP_IF_FALSE);
+  assert(bc.code[3].jump == 10);               // leaves the loop
+  assert(bc.code[4].op == OpCode::GETGLOBAL);  // "print"
+  assert(bc.code[5].op == OpCode::LOADK);
+  assert(bc.code[6].op == OpCode::CALL);
+  assert(bc.code[7].op == OpCode::GETLOCAL);  // the mark back
+  assert(bc.code[8].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[9].op == OpCode::JMP);
+  assert(bc.code[9].jump == 2);  // goes back to re-evaluate the condition
+  assert(bc.code[10].op == OpCode::GETLOCAL);
+  assert(bc.code[11].op == OpCode::ARENA_RELEASE);  // a `break`'s and the exit's
+  assert(bc.code[12].op == OpCode::HALT);
+  assert(bc.numLocals == 1);
 }
 
 void testForBackpatch() {
   Bytecode bc = compileSource("for (var i = 0; i < 3; i += 1) { print(i); }\n");
 
-  // LOADK 0, DECLLOCAL, GETLOCAL, LOADK 3, LT, JMP_IF_FALSE,
-  // GETGLOBAL "print", GETLOCAL, CALL 0, 1,
-  // GETLOCAL, LOADK 1, ADD, SETLOCAL, JMP, HALT
-  assert(bc.code.size() == 15);
+  // LOADK 0, DECLLOCAL (i), ARENA_MARK, DECLLOCAL (the mark), GETLOCAL, LOADK 3,
+  // LT, JMP_IF_FALSE, GETGLOBAL "print", GETLOCAL, CALL 0, 1,
+  // GETLOCAL (the mark), ARENA_RELEASE, GETLOCAL, LOADK 1, ADD, SETLOCAL, JMP,
+  // GETLOCAL (the mark), ARENA_RELEASE, HALT
+  assert(bc.code.size() == 21);
   assert(bc.code[1].op == OpCode::DECLLOCAL);
   assert(bc.code[1].a == 0 && bc.code[1].b == 0);
-  assert(bc.code[2].op == OpCode::GETLOCAL);
-  assert(bc.code[4].op == OpCode::LT);
-  assert(bc.code[5].op == OpCode::JMP_IF_FALSE);
-  assert(bc.code[5].jump == 14);  // leaves to HALT
-  assert(bc.code[6].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[7].op == OpCode::GETLOCAL);
-  assert(bc.code[8].op == OpCode::CALL);
+  // The mark opens after the initializer and closes at the step, so a
+  // `continue` -- which jumps to the step -- runs the release too.
+  assert(bc.code[2].op == OpCode::ARENA_MARK);
+  assert(bc.code[3].op == OpCode::DECLLOCAL);
+  assert(bc.code[3].b == 1);  // the mark's own slot, after `i`
+  assert(bc.code[4].op == OpCode::GETLOCAL);
+  assert(bc.code[6].op == OpCode::LT);
+  assert(bc.code[7].op == OpCode::JMP_IF_FALSE);
+  assert(bc.code[7].jump == 18);               // leaves to the exit release
+  assert(bc.code[8].op == OpCode::GETGLOBAL);  // "print"
   assert(bc.code[9].op == OpCode::GETLOCAL);
-  assert(bc.code[12].op == OpCode::SETLOCAL);
-  assert(bc.code[12].b == 0);
-  assert(bc.code[13].op == OpCode::JMP);
-  assert(bc.code[13].jump == 2);  // goes back to the condition
+  assert(bc.code[10].op == OpCode::CALL);
+  assert(bc.code[11].op == OpCode::GETLOCAL);
+  assert(bc.code[12].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[16].op == OpCode::SETLOCAL);
+  assert(bc.code[16].b == 0);
+  assert(bc.code[17].op == OpCode::JMP);
+  assert(bc.code[17].jump == 4);  // goes back to the condition
+  assert(bc.code[19].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[20].op == OpCode::HALT);
 
-  // The `for` initializer is local, not global.
-  assert(bc.numLocals == 1);
+  // The `for` initializer is local, not global; the mark takes a second slot.
+  assert(bc.numLocals == 2);
   assert(bc.numRegisters == 2);
 }
 
 void testBreakAndContinueBackpatch() {
+  // None of these bodies can allocate, so the implicit arena scope (PHASE 14.1)
+  // is not emitted and the shape is the pre-14.1 one: the pair only pays for
+  // itself where there is garbage to hand back.
   Bytecode brk = compileSource("while (true) { break; }\n");
   // LOADK, JMP_IF_FALSE, JMP (break), JMP (back), HALT
   assert(brk.code.size() == 5);
@@ -545,19 +571,31 @@ void testBreakAndContinueBackpatch() {
 void testDoWhileBackpatch() {
   Bytecode bc = compileSource("do { print(1); } while (false);\n");
 
-  // Body first, then the condition: GETGLOBAL "print", LOADK 1, CALL 0, 1,
-  // LOADK false, JMP_IF_TRUE (back to the body), HALT.
-  assert(bc.code.size() == 6);
-  assert(bc.code[0].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[1].op == OpCode::LOADK);
-  assert(bc.code[2].op == OpCode::CALL);
+  // Body first, then the condition: ARENA_MARK, DECLLOCAL, GETGLOBAL "print",
+  // LOADK 1, CALL 0, 1, GETLOCAL, ARENA_RELEASE, LOADK false, JMP_IF_TRUE (back
+  // to the body), GETLOCAL, ARENA_RELEASE, HALT.
+  //
+  // `print(1)` can allocate, so the implicit arena scope (PHASE 14.1) is here.
+  assert(bc.code.size() == 12);
+  assert(bc.code[0].op == OpCode::ARENA_MARK);
+  assert(bc.code[1].op == OpCode::DECLLOCAL);  // the mark's local
+  assert(bc.code[2].op == OpCode::GETGLOBAL);  // "print"
   assert(bc.code[3].op == OpCode::LOADK);
-  assert(bc.code[4].op == OpCode::JMP_IF_TRUE);
-  assert(bc.code[4].jump == 0);  // loops back to the top of the body
-  assert(bc.code[5].op == OpCode::HALT);
-  // The loop is a post-test one: the body's first instruction is at index 0,
-  // so nothing jumps past it before it runs once.
-  assert(bc.code[0].op != OpCode::JMP_IF_FALSE);
+  assert(bc.code[4].op == OpCode::CALL);
+  assert(bc.code[5].op == OpCode::GETLOCAL);
+  assert(bc.code[6].op == OpCode::ARENA_RELEASE);  // the body's, before the test
+  assert(bc.code[7].op == OpCode::LOADK);
+  assert(bc.code[8].op == OpCode::JMP_IF_TRUE);
+  assert(bc.code[8].jump == 2);  // loops back to the top of the body
+  assert(bc.code[9].op == OpCode::GETLOCAL);
+  assert(bc.code[10].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[11].op == OpCode::HALT);
+  // The loop is a post-test one: nothing jumps past the body before it runs
+  // once, and the body really is the first thing after the mark.
+  for (const Instruction& ins : bc.code) assert(ins.op != OpCode::JMP_IF_FALSE);
+
+  // `continue` and `break` with an empty body allocate nothing, so neither
+  // carries the pair and both keep the pre-14.1 shape.
 
   // `continue` jumps to the condition, not to the top of the body.
   Bytecode cont = compileSource("do { continue; } while (false);\n");
