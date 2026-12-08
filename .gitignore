@@ -68,3 +68,7 @@ build-dev/
 .vcpkg/
 .vcpkg-cache/
 __pycache__/
+
+# Screenshot tooling (venv, stubs) and UI dependency builds
+.tools/
+build-ui/

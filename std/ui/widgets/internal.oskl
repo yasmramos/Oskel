@@ -77,6 +77,15 @@ fn contains(node: any, x: int, y: int): bool {
 }
 
 fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void {
+  pushRound(out, kind, x, y, w, h, color, content, size, 0);
+}
+
+// A command whose rectangle has rounded corners of `radius` pixels. A radius
+// of zero is the plain rectangle `push` emits, so a backend that ignores the
+// field still draws the same shape. A renderer clamps the radius to half the
+// shorter side.
+fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
+              color: int, content: string, size: int, radius: int): void {
   out[len(out)] = {
     kind: kind,
     x: x,
@@ -86,6 +95,7 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
     color: color,
     text: content,
     size: size,
+    radius: radius,
   };
 }
 
@@ -110,6 +120,50 @@ fn visibleChild(node: any): any {
     return nil;
   }
   return node.child;
+}
+
+// Visits every widget in paint order, including the window's menu bar and
+// overlay and every submenu a menu owns, open or not. `applyTheme` is the
+// reason it exists: a theme must reach the popups a menu creates at run time.
+fn walk(node: any, visit: function): void {
+  if (node == nil) {
+    return;
+  }
+  visit(node);
+  let kind = type(node);
+  if (kind == "Window") {
+    if (node.menuBar != nil) {
+      walk(node.menuBar, visit);
+    }
+    walk(node.child, visit);
+    if (node.overlay != nil) {
+      walk(node.overlay, visit);
+    }
+    return;
+  }
+  if (kind == "Menu") {
+    for key in node.submenus {
+      walk(node.submenus[key], visit);
+    }
+    return;
+  }
+  if (kind == "MenuBar") {
+    for menu in node.menus {
+      walk(menu, visit);
+    }
+    return;
+  }
+  if (isSingleChild(kind)) {
+    // `visibleChild` hides a collapsed Expander's content from layout, but a
+    // theme must reach it before the user expands the section.
+    walk(node.child, visit);
+    return;
+  }
+  if (isColumnLike(kind)) {
+    for child in node.children {
+      walk(child, visit);
+    }
+  }
 }
 
 // Interactive widgets in tree order. Focus traversal is deliberately a free

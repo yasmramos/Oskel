@@ -85,6 +85,7 @@ import std.ui.widgets.Stepper as StepperClass;
 import std.ui.widgets.Alert as AlertClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
+import std.ui.theme as themeModule;
 
 let Component = ComponentClass;
 let Window = WindowClass;
@@ -128,6 +129,9 @@ let GridLayout = layoutModule.GridLayout;
 let StackLayout = layoutModule.StackLayout;
 let CenterLayout = layoutModule.CenterLayout;
 let SplitLayout = layoutModule.SplitLayout;
+let Theme = themeModule.Theme;
+let lightTheme = themeModule.light;
+let darkTheme = themeModule.dark;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
@@ -152,6 +156,515 @@ fn imageRect(x: int, y: int, w: int, h: int,
   let fittedHeight = int(float(naturalHeight) * scale + 0.5);
   return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
           fittedWidth, fittedHeight];
+}
+
+// Copies a theme's palette and radii onto a widget tree. A field is replaced
+// only while it still holds the widget's built-in default, so a value set with
+// `withColor` or `withStyle` is kept; call it after building the tree and
+// before the first `layout`. The walk reaches the window's menu bar and
+// overlay and every submenu a `Menu` owns.
+fn applyTheme(root: any, theme: any): void {
+  internal.walk(root, (node: any) => _applyThemeNode(node, theme));
+}
+
+fn _themeRadius(node: any, radius: int): void {
+  if (node.radius == 0) {
+    node.radius = radius;
+  }
+}
+
+fn _themeAlert(node: any, t: any): void {
+  let background = node.background;
+  if (background != 0xFFEFF6FF && background != 0xFFECFDF5 &&
+      background != 0xFFFFFBEB && background != 0xFFFEF2F2) {
+    return;
+  }
+  if (node.kind == "success") {
+    node.background = t.successSoft;
+    node.borderColor = t.success;
+    node.accentColor = t.success;
+    node.hoverColor = t.surface;
+    node.pressedColor = t.border;
+  } else if (node.kind == "warning") {
+    node.background = t.warningSoft;
+    node.borderColor = t.warning;
+    node.accentColor = t.warning;
+    node.hoverColor = t.surface;
+    node.pressedColor = t.border;
+  } else if (node.kind == "error") {
+    node.background = t.dangerSoft;
+    node.borderColor = t.danger;
+    node.accentColor = t.danger;
+    node.hoverColor = t.surface;
+    node.pressedColor = t.border;
+  } else {
+    node.background = t.accentSoft;
+    node.borderColor = t.accent;
+    node.accentColor = t.accent;
+    node.hoverColor = t.surface;
+    node.pressedColor = t.border;
+  }
+  node.color = t.text;
+  node.closeColor = t.text;
+  _themeRadius(node, t.radiusMedium);
+}
+
+fn _themeList(node: any, t: any): void {
+  if (node.background == 0xFFFFFFFF) {
+    node.background = t.surface;
+  }
+  if (node.hoverBackground == 0xFFF3F4F6) {
+    node.hoverBackground = t.background;
+  }
+  if (node.selectedBackground == 0xFFDBEAFE) {
+    node.selectedBackground = t.accentSoft;
+  }
+  if (node.color == 0xFF111827) {
+    node.color = t.text;
+  }
+  if (node.selectedColor == 0xFF1D4ED8) {
+    node.selectedColor = t.accent;
+  }
+  if (node.disabledBackground == 0xFFF9FAFB) {
+    node.disabledBackground = t.surfaceAlt;
+  }
+  if (node.disabledColor == 0xFF9CA3AF) {
+    node.disabledColor = t.disabledText;
+  }
+  if (node.focusColor == 0xFF111827) {
+    node.focusColor = t.accent;
+  }
+  _themeRadius(node, t.radiusSmall);
+}
+
+fn _applyThemeNode(node: any, t: any): void {
+  let kind = type(node);
+  if (kind == "Window") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+  } else if (kind == "Text") {
+    if (node.color == 0xFF000000) {
+      node.color = t.text;
+    }
+  } else if (kind == "Button") {
+    if (node.background == 0xFF2563EB) {
+      node.background = t.accent;
+    }
+    if (node.hoverBackground == 0xFF1D4ED8) {
+      node.hoverBackground = t.accentHover;
+    }
+    if (node.pressedBackground == 0xFF1E40AF) {
+      node.pressedBackground = t.accentPressed;
+    }
+    if (node.color == 0xFFFFFFFF) {
+      node.color = t.onAccent;
+    }
+    if (node.disabledBackground == 0xFFE5E7EB) {
+      node.disabledBackground = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusMedium);
+  } else if (kind == "Checkbox") {
+    if (node.background == 0xFFE5E7EB) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.hoverBackground == 0xFFD1D5DB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.pressedBackground == 0xFF9CA3AF) {
+      node.pressedBackground = t.muted;
+    }
+    if (node.checkedColor == 0xFF2563EB) {
+      node.checkedColor = t.accent;
+    }
+    if (node.color == 0xFF000000) {
+      node.color = t.text;
+    }
+    if (node.markColor == 0xFFFFFFFF) {
+      node.markColor = t.onAccent;
+    }
+    if (node.disabledBackground == 0xFFE5E7EB) {
+      node.disabledBackground = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Badge") {
+    if (node.background == 0xFFE5E7EB) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    _themeRadius(node, t.radiusPill);
+  } else if (kind == "Chip") {
+    if (node.background == 0xFFF3F4F6) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.selectedBackground == 0xFFDBEAFE) {
+      node.selectedBackground = t.accentSoft;
+    }
+    if (node.hoverBackground == 0xFFE5E7EB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.pressedBackground == 0xFFBFDBFE) {
+      node.pressedBackground = t.accentSoft;
+    }
+    if (node.color == 0xFF374151) {
+      node.color = t.text;
+    }
+    if (node.selectedColor == 0xFF1D4ED8) {
+      node.selectedColor = t.accent;
+    }
+    if (node.disabledBackground == 0xFFF9FAFB) {
+      node.disabledBackground = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusPill);
+  } else if (kind == "Divider") {
+    if (node.color == 0xFFE5E7EB) {
+      node.color = t.border;
+    }
+  } else if (kind == "ProgressBar") {
+    if (node.track == 0xFFE5E7EB) {
+      node.track = t.surfaceAlt;
+    }
+    if (node.fill == 0xFF2563EB) {
+      node.fill = t.accent;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "TextField" || kind == "Input") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.focusBackground == 0xFFF9FAFB) {
+      node.focusBackground = t.surfaceAlt;
+    }
+    if (node.hoverBackground == 0xFFF3F4F6) {
+      node.hoverBackground = t.background;
+    }
+    if (node.pressedBackground == 0xFFE5E7EB) {
+      node.pressedBackground = t.border;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.placeholderColor == 0xFF9CA3AF) {
+      node.placeholderColor = t.muted;
+    }
+    if (node.disabledBackground == 0xFFF9FAFB) {
+      node.disabledBackground = t.surfaceAlt;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.selectionColor == 0xFFDBEAFE) {
+      node.selectionColor = t.accentSoft;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Alert") {
+    _themeAlert(node, t);
+  } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+             kind == "Menu") {
+    _themeList(node, t);
+    if (kind == "Table") {
+      if (node.headerBackground == 0xFFE5E7EB) {
+        node.headerBackground = t.surfaceAlt;
+      }
+      if (node.headerColor == 0xFF374151) {
+        node.headerColor = t.text;
+      }
+    }
+    if (kind == "Menu" && node.separatorColor == 0xFFE5E7EB) {
+      node.separatorColor = t.border;
+    }
+  } else if (kind == "MenuBar") {
+    if (node.background == 0xFFF3F4F6) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.activeBackground == 0xFFDBEAFE) {
+      node.activeBackground = t.accentSoft;
+    }
+    if (node.hoverBackground == 0xFFE5E7EB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.activeColor == 0xFF1D4ED8) {
+      node.activeColor = t.accent;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+  } else if (kind == "Breadcrumb") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.hoverBackground == 0xFFF3F4F6) {
+      node.hoverBackground = t.background;
+    }
+    if (node.selectedBackground == 0xFFDBEAFE) {
+      node.selectedBackground = t.accentSoft;
+    }
+    if (node.color == 0xFF6B7280) {
+      node.color = t.muted;
+    }
+    if (node.selectedColor == 0xFF1D4ED8) {
+      node.selectedColor = t.accent;
+    }
+    if (node.separatorColor == 0xFF9CA3AF) {
+      node.separatorColor = t.muted;
+    }
+    if (node.disabledBackground == 0xFFF9FAFB) {
+      node.disabledBackground = t.surfaceAlt;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Pagination") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.activeBackground == 0xFF2563EB) {
+      node.activeBackground = t.accent;
+    }
+    if (node.hoverBackground == 0xFFE5E7EB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.pressedBackground == 0xFFDBEAFE) {
+      node.pressedBackground = t.accentSoft;
+    }
+    if (node.color == 0xFF374151) {
+      node.color = t.text;
+    }
+    if (node.activeColor == 0xFFFFFFFF) {
+      node.activeColor = t.onAccent;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Stepper") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.buttonBackground == 0xFFF3F4F6) {
+      node.buttonBackground = t.surfaceAlt;
+    }
+    if (node.hoverBackground == 0xFFE5E7EB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.pressedBackground == 0xFFDBEAFE) {
+      node.pressedBackground = t.accentSoft;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Tabs") {
+    if (node.background == 0xFFF3F4F6) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.activeBackground == 0xFFFFFFFF) {
+      node.activeBackground = t.surface;
+    }
+    if (node.hoverBackground == 0xFFE5E7EB) {
+      node.hoverBackground = t.border;
+    }
+    if (node.color == 0xFF6B7280) {
+      node.color = t.muted;
+    }
+    if (node.activeColor == 0xFF111827) {
+      node.activeColor = t.text;
+    }
+    if (node.underlineColor == 0xFF2563EB) {
+      node.underlineColor = t.accent;
+    }
+    if (node.disabledBackground == 0xFFF3F4F6) {
+      node.disabledBackground = t.surfaceAlt;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Expander") {
+    if (node.background == 0xFFF9FAFB) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.hoverBackground == 0xFFF3F4F6) {
+      node.hoverBackground = t.background;
+    }
+    if (node.pressedBackground == 0xFFE5E7EB) {
+      node.pressedBackground = t.border;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.markerColor == 0xFF6B7280) {
+      node.markerColor = t.muted;
+    }
+    if (node.disabledBackground == 0xFFF3F4F6) {
+      node.disabledBackground = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Radio") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.borderColor == 0xFF9CA3AF) {
+      node.borderColor = t.muted;
+    }
+    if (node.selectedColor == 0xFF2563EB) {
+      node.selectedColor = t.accent;
+    }
+    if (node.color == 0xFF000000) {
+      node.color = t.text;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    if (node.radius == 0) {
+      node.radius = int(node.box / 2);
+    }
+  } else if (kind == "Switch") {
+    if (node.trackColor == 0xFFD1D5DB) {
+      node.trackColor = t.border;
+    }
+    if (node.onColor == 0xFF2563EB) {
+      node.onColor = t.accent;
+    }
+    if (node.thumbColor == 0xFFFFFFFF) {
+      node.thumbColor = t.surface;
+    }
+    if (node.color == 0xFF000000) {
+      node.color = t.text;
+    }
+    if (node.disabledTrack == 0xFFE5E7EB) {
+      node.disabledTrack = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+  } else if (kind == "Slider") {
+    if (node.trackColor == 0xFFE5E7EB) {
+      node.trackColor = t.border;
+    }
+    if (node.fillColor == 0xFF2563EB) {
+      node.fillColor = t.accent;
+    }
+    if (node.thumbColor == 0xFFFFFFFF) {
+      node.thumbColor = t.surface;
+    }
+    if (node.thumbHoverColor == 0xFFF3F4F6) {
+      node.thumbHoverColor = t.background;
+    }
+    if (node.thumbPressedColor == 0xFFD1D5DB) {
+      node.thumbPressedColor = t.border;
+    }
+    if (node.disabledBackground == 0xFFE5E7EB) {
+      node.disabledBackground = t.disabledBackground;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    if (node.tickColor == 0xFF111827) {
+      node.tickColor = t.muted;
+    }
+  } else if (kind == "Rating") {
+    if (node.emptyColor == 0xFFD1D5DB) {
+      node.emptyColor = t.border;
+    }
+    if (node.disabledColor == 0xFFE5E7EB) {
+      node.disabledColor = t.disabledBackground;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+  } else if (kind == "Scroll") {
+    if (node.barColor == 0xFFE5E7EB) {
+      node.barColor = t.border;
+    }
+    if (node.thumbColor == 0xFF9CA3AF) {
+      node.thumbColor = t.muted;
+    }
+    if (node.thumbHoverColor == 0xFF6B7280) {
+      node.thumbHoverColor = t.text;
+    }
+    if (node.thumbPressedColor == 0xFF4B5563) {
+      node.thumbPressedColor = t.text;
+    }
+  } else if (kind == "Card") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
+    if (node.titleBackground == 0xFFFFFFFF) {
+      node.titleBackground = t.surface;
+    }
+    if (node.titleColor == 0xFF111827) {
+      node.titleColor = t.text;
+    }
+    _themeRadius(node, t.radiusLarge);
+  } else if (kind == "FormField") {
+    if (len(node.children) > 0 && node.children[0].color == 0xFF374151) {
+      node.children[0].color = t.muted;
+    }
+  }
 }
 
 // Measures and places the tree with the default fixed advance.
@@ -216,7 +729,8 @@ fn damage(previous: any, current: array, width: int, height: int): array {
     } else if (before.kind != after.kind || before.x != after.x ||
                before.y != after.y || before.w != after.w ||
                before.h != after.h || before.color != after.color ||
-               before.text != after.text || before.size != after.size) {
+               before.text != after.text || before.size != after.size ||
+               before.radius != after.radius) {
       changed = true;
     }
     if (!changed) {

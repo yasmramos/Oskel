@@ -20,6 +20,7 @@
 //   LD_PRELOAD=bindings/skia/build/libskia_shim.so \
 //     oskel examples/ui/todo.oskl 2
 
+import std.json as json;
 import std.ui as ui;
 import std.ui.layout as layout;
 import std.ui.window as ui_window;
@@ -27,11 +28,11 @@ import std.ui.window as ui_window;
 const WIDTH = 480;
 const HEIGHT = 480;
 
-const BACKGROUND = 0xFFF3F4F6;
-const SURFACE = 0xFFFFFFFF;
-const INK = 0xFF0F172A;
-const MUTED = 0xFF64748B;
-const ACCENT = 0xFF2563EB;
+// The palette comes from the theme module, so the example and the widgets
+// agree on the accent, the surfaces and the ink. The dark header keeps its own
+// colours: a theme is a set of defaults, not a straitjacket.
+let theme = ui.lightTheme();
+
 const HEADER_BG = 0xFF0F172A;
 const HEADER_TEXT = 0xFFF8FAFC;
 const HEADER_MUTED = 0xFF94A3B8;
@@ -46,17 +47,19 @@ var tasks = [
 // handed, so the tree is rebuilt by replacing `tasksColumn.children` instead
 // of replacing the root.
 var tasksColumn = ui.Column(0, []);
-var statusText = ui.Text("", 12).withColor(MUTED);
-var summaryBadge = ui.Badge("").withStyle(0xFF1E293B, 0xFFE2E8F0);
+var statusText = ui.Text("", 12).withColor(theme.muted);
+var summaryBadge = ui.Badge("").withStyle(0xFF1E293B, 0xFFE2E8F0).withRadius(999);
 var draftInput = ui.TextField("", "Add a task and press Enter", (value: string) => nil)
   .withSubmit(() => addDraft());
 draftInput.size = 14;
 draftInput.padding = 12;
-_ = draftInput.withStyle(SURFACE, SURFACE, INK, 0xFF94A3B8);
+_ = draftInput.withStyle(theme.surface, theme.surface, theme.text, theme.muted);
+draftInput.withRadius(8);
 
 fn ghostButton(label: string, action: function): any {
   let button = ui.Button(label, action)
-    .withStates(0x00000000, 0xFFE2E8F0, 0xFFCBD5E1, 0xFF475569);
+    .withStates(0x00000000, 0xFFE2E8F0, 0xFFCBD5E1, 0xFF475569)
+    .withRadius(8);
   button.size = 12;
   return button;
 }
@@ -116,25 +119,27 @@ fn taskRow(task: any, index: int): any {
   check.size = 15;
   check.box = 18;
   check.gap = 10;
-  check.color = task.done ? 0xFF94A3B8 : INK;
-  check.checkedColor = ACCENT;
+  check.color = task.done ? theme.muted : theme.text;
+  check.checkedColor = theme.accent;
+  check.withRadius(4);
 
   let remove = ui.Button("×", () => removeTask(index))
-    .withStates(0x00000000, 0xFFFEE2E2, 0xFFFECACA, 0xFFB91C1C);
+    .withStates(0x00000000, 0xFFFEE2E2, 0xFFFECACA, 0xFFB91C1C)
+    .withRadius(8);
   remove.size = 18;
 
-  return ui.Panel(SURFACE, 14,
+  return ui.Panel(theme.surface, 14,
     ui.FlexLayout(layout.Direction.ROW, [check.withFlex(1, 1, -1), remove])
-      .withGap(10).withAlign(layout.Align.CENTER));
+      .withGap(10).withAlign(layout.Align.CENTER)).withRadius(12);
 }
 
 fn refresh(): void {
   let rows = [];
   if (len(tasks) == 0) {
-    rows.push(ui.Panel(SURFACE, 24, ui.Column(4, [
-      ui.Text("All clear.", 16).withColor(INK),
-      ui.Text("Add a task below to get started.", 13).withColor(MUTED),
-    ])));
+    rows.push(ui.Panel(theme.surface, 24, ui.Column(4, [
+      ui.Text("All clear.", 16).withColor(theme.text),
+      ui.Text("Add a task below to get started.", 13).withColor(theme.muted),
+    ])).withRadius(12));
   } else {
     for i in 0..len(tasks) {
       rows.push(taskRow(tasks[i], i));
@@ -175,7 +180,8 @@ fn firstButton(node: any): any {
   return nil;
 }
 
-let inputShell = ui.Panel(0xFFE2E8F0, 1, draftInput).withFlex(1, 1, -1);
+let inputShell = ui.Panel(theme.border, 1, draftInput)
+  .withFlex(1, 1, -1).withRadius(9);
 
 let header = ui.Panel(HEADER_BG, 22,
   ui.FlexLayout(layout.Direction.ROW, [
@@ -185,12 +191,12 @@ let header = ui.Panel(HEADER_BG, 22,
         .withColor(HEADER_MUTED),
     ]).withFlex(1, 1, -1),
     summaryBadge,
-  ]).withGap(16).withAlign(layout.Align.CENTER));
+  ]).withGap(16).withAlign(layout.Align.CENTER)).withRadius(18);
 
-let body = ui.Panel(BACKGROUND, 20,
+let body = ui.Panel(theme.background, 20,
   ui.Column(14, [
     ui.FlexLayout(layout.Direction.ROW, [
-      ui.Text("Today", 18).withColor(INK),
+      ui.Text("Today", 18).withColor(theme.text),
       ui.Spacer(0).withFlex(1, 1, 0),
       statusText,
       ghostButton("Clear done", () => clearDone()),
@@ -198,30 +204,43 @@ let body = ui.Panel(BACKGROUND, 20,
     ]).withGap(8).withAlign(layout.Align.CENTER),
     ui.Card("Tasks", tasksColumn)
       .withPadding(0)
-      .withStyle(SURFACE, 0xFFE2E8F0, INK, 0xFFF8FAFC),
+      .withStyle(theme.surface, theme.border, theme.text, theme.surfaceAlt)
+      .withRadius(14),
     ui.FlexLayout(layout.Direction.ROW, [
       inputShell,
-      ui.Button("Add", () => addDraft()).withStyle(ACCENT, 0xFFFFFFFF),
+      ui.Button("Add", () => addDraft())
+        .withStyle(theme.accent, theme.onAccent).withRadius(8),
     ]).withGap(8).withAlign(layout.Align.STRETCH),
   ])).withFlex(1, 1, -1);
 
 let root = ui.Window("Oskel Todo", WIDTH, HEIGHT,
   ui.FlexLayout(layout.Direction.COLUMN, [header, body]).withGap(0));
-root.background = BACKGROUND;
+root.background = theme.background;
 refresh();
 
 let argv = args();
-var maxFrames = 0;
-if (len(argv) > 0) {
-  maxFrames = int(argv[0]);
+if (len(argv) > 0 && argv[0] == "--dump") {
+  // `tools/capture_ui_screenshots.py` renders this display list without SDL3.
   ui.layout(root, WIDTH, HEIGHT);
-  let target = firstButton(root);
-  if (target != nil) {
-    _ = ui_window.click(root, target.x + target.w / 2,
-                        target.y + target.h / 2);
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  var maxFrames = 0;
+  if (len(argv) > 0) {
+    maxFrames = int(argv[0]);
+    ui.layout(root, WIDTH, HEIGHT);
+    let target = firstButton(root);
+    if (target != nil) {
+      _ = ui_window.click(root, target.x + target.w / 2,
+                          target.y + target.h / 2);
+    }
+    print("headless: ${pendingCount()} of ${len(tasks)} tasks pending");
   }
-  print("headless: ${pendingCount()} of ${len(tasks)} tasks pending");
-}
 
-let presented = ui_window.run("Oskel Todo", root, WIDTH, HEIGHT, maxFrames);
-print("todo: presented ${presented} frame(s)");
+  let presented = ui_window.run("Oskel Todo", root, WIDTH, HEIGHT, maxFrames);
+  print("todo: presented ${presented} frame(s)");
+}

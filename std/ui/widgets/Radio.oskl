@@ -46,14 +46,17 @@ class Radio extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let top = self.y + int((self.h - self.box) / 2);
     let border = self.disabled ? self.disabledColor : self.borderColor;
-    internal.push(out, "rect", self.x, top, self.box, self.box, border, "", 0);
-    internal.push(out, "rect", self.x + 2, top + 2, self.box - 4, self.box - 4,
-          self.background, "", 0);
+    internal.pushRound(out, "rect", self.x, top, self.box, self.box, border, "", 0,
+          self.radius);
+    let innerRadius = self.radius > 2 ? self.radius - 2 : 0;
+    internal.pushRound(out, "rect", self.x + 2, top + 2, self.box - 4, self.box - 4,
+          self.background, "", 0, innerRadius);
     if (self.selected) {
       let inset = int(self.box / 4);
-      internal.push(out, "rect", self.x + inset, top + inset,
+      internal.pushRound(out, "rect", self.x + inset, top + inset,
             self.box - inset * 2, self.box - inset * 2,
-            self.disabled ? self.disabledColor : self.selectedColor, "", 0);
+            self.disabled ? self.disabledColor : self.selectedColor, "", 0,
+            self.box);
     }
     internal.push(out, "text", self.x + self.box + self.gap,
           self.y + int((self.h + self.size) / 2),

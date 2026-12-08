@@ -75,7 +75,8 @@ pressedImage.close();
 assert(ui.pointerUp(control, 8, 8));
 skia_ui.render(ui.commands(control), controlCanvas);
 let checkedImage = controlSurface.makeImageSnapshot();
-assertEq(skia.imagePixel(checkedImage, 8, 8), 0xFF2563EB);
+// The check mark paints over the centre, so sample a corner of the fill.
+assertEq(skia.imagePixel(checkedImage, 3, 3), 0xFF2563EB);
 checkedImage.close();
 controlCanvas.close();
 controlSurface.close();
@@ -94,7 +95,7 @@ let dirtyFirst = ui.commands(dirtyRoot);
 skia_ui.renderDamage(dirtyFirst, dirtyCanvas,
                      ui.damage(nil, dirtyFirst, 120, 40));
 let dirtyImage = dirtySurface.makeImageSnapshot();
-assertEq(skia.imagePixel(dirtyImage, 8, 8), 0xFF2563EB);
+assertEq(skia.imagePixel(dirtyImage, 3, 3), 0xFF2563EB);
 assertEq(skia.imagePixel(dirtyImage, 8, 24), 0xFFE5E7EB);
 dirtyImage.close();
 
@@ -105,7 +106,7 @@ assertEq(len(dirtyRegion), 4);
 assert(dirtyRegion[1] >= 15);
 skia_ui.renderDamage(dirtyAfter, dirtyCanvas, dirtyRegion);
 let repaintedImage = dirtySurface.makeImageSnapshot();
-assertEq(skia.imagePixel(repaintedImage, 8, 8), 0xFF2563EB);
+assertEq(skia.imagePixel(repaintedImage, 3, 3), 0xFF2563EB);
 assertEq(skia.imagePixel(repaintedImage, 8, 24), 0xFFD1D5DB);
 repaintedImage.close();
 dirtyCanvas.close();

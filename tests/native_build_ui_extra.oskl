@@ -244,4 +244,24 @@ ui.layout(wrappedRoot, 220, 160);
 assert(len(wrapped.lines) > 1);
 assert(wrapped.h > wrapped.padding * 2 + wrapped.lineHeight);
 
+// Theme and rounded corners --------------------------------------------------
+
+let themeDark = ui.darkTheme();
+let themeText = ui.Text("Dark", 14);
+let themeButton = ui.Button("Go", () => nil).withRadius(6);
+let themeRoot = ui.Window("Theme", 160, 80,
+  ui.Column(8, [themeText, themeButton]));
+ui.applyTheme(themeRoot, themeDark);
+ui.layout(themeRoot, 160, 80);
+assertEq(themeText.color, 0xFFF8FAFC);
+assertEq(themeRoot.background, 0xFF111827);
+assertEq(themeButton.radius, 6);
+var themeRounded = false;
+for cmd in ui.commands(themeRoot) {
+  if (cmd.kind == "rect" && cmd.radius == 6) {
+    themeRounded = true;
+  }
+}
+assert(themeRounded);
+
 print("ui extra ok");

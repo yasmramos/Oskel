@@ -172,7 +172,8 @@ class Pagination extends Component implements contracts.Interactive {
       } else if (i == self.hoverIndex) {
         fill = self.hoverBackground;
       }
-      internal.push(out, "rect", cursor, self.y, width, self.h, fill, "", 0);
+      internal.pushRound(out, "rect", cursor, self.y, width, self.h, fill, "", 0,
+            self.radius);
       var textColor = active ? self.activeColor : self.color;
       if (self.disabled || unavailable) {
         textColor = self.disabledColor;

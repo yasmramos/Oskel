@@ -146,9 +146,14 @@ The flagship desktop demo: `std.ui` builds the widget tree and
 `std.ui.window` runs the event loop. Each row is a checkbox plus a compact
 remove button; the input adds a task and Return submits it, and the summary row
 clears the finished or all tasks. The tree is rebuilt in place, so the window
-reflects every click.
+reflects every click. Its palette comes from `std.ui.theme` and the rows,
+cards, buttons and input carry rounded corners.
 
 ![Oskel Todo](ui/screenshots/todo.png)
+
+Regenerate the screenshots with `python3 tools/capture_ui_screenshots.py`
+(the default display-list renderer needs only `skia-python`; add
+`--renderer native` to capture the real window).
 
 ```sh
 # after `python3 tools/prepare_ui_deps.py` and a CMake build
@@ -170,10 +175,13 @@ OSKEL_UI_LIBDIR=build-cmake/ui ./build-cmake/oskel build examples/ui/todo.oskl -
 ./oskel-todo
 ```
 
-### `ui/window.oskl` — the minimal window
+### `ui/window.oskl` — the themed window
 
-A counter with one button, the smallest complete `std.ui` + `std.ui.window`
-program. Start here when reading the widget API.
+A small complete `std.ui` + `std.ui.window` program built from design tokens:
+a title, a button row, a checkbox and a card of rounded controls. The "Dark
+theme" button rebuilds the content with the other palette, which is the
+shortest demonstration of `ui.applyTheme` and `withRadius`. Start here when
+reading the widget API.
 
 ### `sdl/window.oskl` — raw SDL3
 
