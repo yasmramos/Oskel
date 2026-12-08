@@ -187,6 +187,16 @@ void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label mono
 // a new region and repoints both registers at it. The exhausted chunk is
 // abandoned -- a bump allocator has no free -- so a program's peak footprint is
 // the sum of its chunks, but no fixed region caps how much it can allocate.
+//
+// The footer every chunk carries at `[kAotArenaEnd]`: its own base address and
+// its mapped length. The base is the only way to recover the chunk from the end
+// register, and a frame that hands the arena back (PHASE 14.1) needs it: its
+// mark may lie in a chunk the frame grew out of, and rewinding the cursor there
+// would pair it with a foreign end. The length is what lets `oskel_arena_grow`
+// double the next chunk, so a frame that outgrows one chunk converges on a
+// chunk large enough for its whole workload instead of mapping one per call.
+// The footer sits at `[kAotArenaEnd]`, above the last byte the allocator can
+// return, so it is never overwritten.
 constexpr X64Reg kAotArenaCursor = X64Reg::R13;
 constexpr X64Reg kAotArenaEnd = X64Reg::R14;
 
@@ -209,6 +219,12 @@ constexpr X64Reg kAotGlobalBase = X64Reg::R15;
 constexpr std::int64_t kAotArenaSize = 1 << 20;       // 1 MiB
 constexpr std::int64_t kAotArenaChunkSize = 1 << 20;  // 1 MiB
 constexpr std::int64_t kAotArenaFirstOffset = 16;
+// The base and length footer every chunk carries at `[kAotArenaEnd]`.
+constexpr std::int64_t kAotArenaFooterSize = 16;
+// What a chunk reserves past the requested size: the first-allocation offset,
+// the footer and alignment slack, so a request of exactly `size` always fits
+// between the cursor's start and the footer.
+constexpr std::int64_t kAotArenaReserve = kAotArenaFirstOffset + kAotArenaFooterSize + 16;
 
 // Where the line reader behind `input()` takes its bytes. A hosted image and a
 // freestanding Linux image read file descriptor 0; a freestanding Windows image

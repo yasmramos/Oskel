@@ -2553,6 +2553,32 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_scope.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # PHASE 14.1, the growth half: a frame that outgrows its chunk keeps the
+    # chunk it grew into and restarts it from its base, so a handler that builds
+    # a large temporary costs one chunk instead of one per call. The mark is
+    # tested against the current chunk's `[base, end)` and never against another
+    # chunk's base: `mmap` hands out addresses downward, so a plain ordering
+    # check rewound into the old chunk and mapped a fresh one on every call.
+    # `OSKEL_RUN_LIMIT_KB` is the assertion the output cannot make -- 120 calls
+    # that each build ~1.4 MB of text stay under 48 MiB only if the chunk is
+    # reused, and a regression reports "out of memory" (exit 70) instead of
+    # growing until the runner swaps.
+    add_test(NAME oskel.build_binary_arena_reuse
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_reuse"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_reuse.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(UNIX AND NOT APPLE)
+      add_test(NAME oskel.build_binary_arena_reuse_limit
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_arena_reuse_limit"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_reuse.oskl"
+          "-DOSKEL_RUN_LIMIT_KB=49152"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
     # The collection access rules settled in BACKLOG §13 items 4-6: a missing
     # map key reads as `nil` (indexing and member alike), `has` says false,
     # writing adds the key, and an out-of-range *array* index still raises.

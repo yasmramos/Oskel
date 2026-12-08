@@ -1,0 +1,55 @@
+// PHASE 14.1: a rewinding frame that outgrows its arena chunk keeps the chunk
+// it grew into and restarts it from its base on the next call, so a handler that
+// builds a large temporary costs one chunk instead of one chunk per call. The
+// VM is the reference for every checksum here; the memory half is pinned by
+// `tests/build_binary.cmake`'s `OSKEL_RUN_LIMIT_KB`, which runs the image under
+// an address-space ceiling the old per-call growth could not stay under.
+
+// ~1.4 MB of text per call: the builder's blocks plus the result exceed the
+// 1 MiB initial chunk by a wide margin, so the frame grows on its first call.
+fn render(xs: array): int {
+  var s = str(xs);
+  return len(s);
+}
+
+// A nested rewinding frame: the inner call grows, the outer one keeps the chunk
+// its callee grew into and must still answer correctly.
+fn outer(xs: array): int {
+  return render(xs) + render(xs);
+}
+
+// Returns the string, so the tag check must skip the rewind entirely: the value
+// the caller receives lives in the arena.
+fn keep(xs: array): string {
+  return str(xs);
+}
+
+fn main(): void {
+  var xs = [];
+  var i = 0;
+  while (i < 60000) {
+    xs.push(i);
+    i += 1;
+  }
+
+  var total = 0;
+  var j = 0;
+  while (j < 100) {
+    total = total + render(xs);
+    j += 1;
+  }
+  print(total);
+
+  var nested = 0;
+  var k = 0;
+  while (k < 20) {
+    nested = nested + outer(xs);
+    k += 1;
+  }
+  print(nested);
+
+  var kept = keep(xs);
+  print(len(kept));
+  print(kept[0:11]);
+}
+main();
