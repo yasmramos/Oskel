@@ -1,0 +1,274 @@
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for command in commands {
+    if (command.kind == "text" && command.text == text) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+fn findColor(commands: array, color: int): any {
+  for command in commands {
+    if (command.kind == "rect" && command.color == color) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+var selectCalls: int = 0;
+var selectValue: int = -1;
+
+fn onSelect(index: int): void {
+  selectCalls = selectCalls + 1;
+  selectValue = index;
+}
+
+fn testSelect(): void {
+  let select = ui.Select(["One", "Two", "Three"], 0, onSelect);
+  let root = ui.Window("Select", 260, 260, ui.Column(8, [select]));
+  ui.layout(root, 260, 260);
+  assertEq(select.label(), "One");
+  let collapsedHeight = select.h;
+  _ = ui.focusNext(root);
+  assert(select.focus);
+  assertEq(ui.activateFocused(root), true);
+  assert(select.expanded);
+  ui.layout(root, 260, 260);
+  assert(select.h > collapsedHeight);
+  assertEq(ui.adjustFocused(root, 1), true);
+  assertEq(select.hoverIndex, 0);
+  let optionY = select.y + select.headerHeight() + select.gap + select.rowHeight + 5;
+  assertEq(ui.click(root, select.x + 10, optionY), true);
+  assertEq(select.selected, 1);
+  assertEq(selectValue, 1);
+  assertEq(selectCalls, 1);
+  assert(!select.expanded);
+  ui.layout(root, 260, 260);
+  assertEq(ui.click(root, select.x + 5, select.y + 5), true);
+  assert(select.expanded);
+  ui.layout(root, 260, 260);
+  let thirdY = select.y + select.headerHeight() + select.gap + select.rowHeight * 2 + 5;
+  assertEq(ui.click(root, select.x + 10, thirdY), true);
+  assertEq(select.selected, 2);
+  assertEq(selectCalls, 2);
+  assertEq(ui.adjustFocused(root, -1), true);
+  assertEq(select.selected, 1);
+  assertEq(selectCalls, 3);
+  _ = select.withDisabled(true);
+  ui.layout(root, 260, 260);
+  assertEq(ui.click(root, select.x + 5, select.y + 5), false);
+  _ = ui.focusNext(root);
+  assert(!select.focus);
+}
+
+var tabCalls: int = 0;
+var tabValue: int = -1;
+
+fn onTab(index: int): void {
+  tabCalls = tabCalls + 1;
+  tabValue = index;
+}
+
+fn testTabView(): void {
+  let view = ui.TabView(["Alpha", "Beta"],
+                        [ui.Text("first body", 14), ui.Text("second body", 14)],
+                        0, onTab);
+  let root = ui.Window("Tabs", 300, 220, ui.Column(8, [view]));
+  ui.layout(root, 300, 220);
+  assertEq(view.selected, 0);
+  assert(findText(ui.commands(view), "first body") != nil);
+  assert(findText(ui.commands(view), "second body") == nil);
+  let tabs = view.tabs;
+  let secondX = tabs.x + tabs.widths[0] + tabs.gap + 5;
+  assertEq(ui.click(root, secondX, tabs.y + 5), true);
+  assertEq(view.selected, 1);
+  assertEq(tabValue, 1);
+  assertEq(tabCalls, 1);
+  ui.layout(root, 300, 220);
+  assert(findText(ui.commands(view), "second body") != nil);
+  assert(findText(ui.commands(view), "first body") == nil);
+  _ = ui.focusNext(root);
+  assert(tabs.focus);
+  assertEq(ui.adjustFocused(root, -1), true);
+  assertEq(view.selected, 0);
+  assertEq(tabCalls, 2);
+  ui.layout(root, 300, 220);
+  assert(findText(ui.commands(view), "first body") != nil);
+}
+
+fn testSpinner(): void {
+  let spinner = ui.Spinner().withSize(24).withStyle(0xFF2563EB, 0xFFE5E7EB);
+  let root = ui.Window("Spinner", 100, 100, ui.Column(8, [spinner]));
+  ui.layout(root, 100, 100);
+  assertEq(spinner.size, 24);
+  assertEq(spinner.h, 24);
+  var commands = ui.commands(spinner);
+  assertEq(len(commands), 3);
+  assertEq(commands[0].color, 0xFF2563EB);
+  assertEq(commands[1].color, 0xFFE5E7EB);
+  assertEq(ui.tickAnimations(root), true);
+  assertEq(spinner.frame, 1);
+  commands = ui.commands(spinner);
+  assertEq(commands[0].color, 0xFFE5E7EB);
+  assertEq(commands[1].color, 0xFF2563EB);
+  _ = spinner.withFrame(2);
+  commands = ui.commands(spinner);
+  assertEq(commands[2].color, 0xFF2563EB);
+  assertEq(spinner.hitTest(spinner.x + 2, spinner.y + 2), nil);
+}
+
+var modalClosed: int = 0;
+var backgroundClicks: int = 0;
+
+fn onModalClose(): void {
+  modalClosed = modalClosed + 1;
+}
+
+fn onBackground(): void {
+  backgroundClicks = backgroundClicks + 1;
+}
+
+fn testModal(): void {
+  let background = ui.Button("Background", onBackground);
+  let ok = ui.Button("OK", onModalClose);
+  let modal = ui.Modal("Confirm", ui.Column(8, [ui.Text("Body", 14), ok]),
+                       240, 160, onModalClose);
+  let root = ui.Window("Modal", 400, 300, ui.Column(8, [background]));
+  _ = root.withOverlay(modal, 0, 0);
+  ui.layout(root, 400, 300);
+  assert(modal.visible);
+  assertEq(modal.w, 400);
+  assertEq(modal.h, 300);
+  assertEq(modal.cardW, 240);
+  assertEq(modal.cardH, 160);
+  assert(findText(ui.commands(modal), "Confirm") != nil);
+  assert(findText(ui.commands(modal), "Body") != nil);
+  assert(findColor(ui.commands(modal), modal.scrimColor) != nil);
+  _ = ui.focusNext(root);
+  assert(ok.focus);
+  assert(!background.focus);
+  let closeX = modal.cardX + modal.cardW - modal.padding - modal.closeSize + 5;
+  let closeY = modal.cardY + (modal.titleHeight - modal.closeSize) / 2 + 5;
+  assertEq(ui.click(root, closeX, closeY), true);
+  assertEq(modalClosed, 1);
+  assertEq(backgroundClicks, 0);
+  assert(!modal.visible);
+  ui.layout(root, 400, 300);
+  _ = ui.focusNext(root);
+  assert(background.focus);
+  _ = modal.show();
+  ui.layout(root, 400, 300);
+  assertEq(ui.dismissPopups(root), true);
+  assertEq(modalClosed, 2);
+  assert(!modal.visible);
+  _ = modal.show();
+  ui.layout(root, 400, 300);
+  assertEq(ui.click(root, 5, 5), true);
+  assertEq(modalClosed, 3);
+  assert(!modal.visible);
+  _ = modal.withDismissible(false).show();
+  ui.layout(root, 400, 300);
+  assertEq(ui.click(root, 5, 5), false);
+  assert(modal.visible);
+  assertEq(ui.dismissPopups(root), true);
+  assert(modal.visible);
+  assertEq(ui.click(root, closeX, closeY), true);
+  assertEq(modalClosed, 4);
+  let passive = ui.Modal("Info", ui.Text("No close", 14), 200, 100, nil);
+  let passiveRoot = ui.Window("Passive", 300, 200,
+                              ui.Column(8, [ui.Text("Page", 14)]));
+  _ = passiveRoot.withOverlay(passive, 0, 0);
+  ui.layout(passiveRoot, 300, 200);
+  assertEq(ui.click(passiveRoot, 5, 5), false);
+  assert(passive.visible);
+  assertEq(ui.click(passiveRoot, passive.cardX + 10, passive.cardY + 10), false);
+  assertEq(ui.dismissPopups(passiveRoot), true);
+  assert(passive.visible);
+}
+
+fn testModalStack(): void {
+  let background = ui.Button("Background", onBackground);
+  let ok = ui.Button("OK", onModalClose);
+  let modal = ui.Modal("Composed", ui.Column(8, [ui.Text("Body", 14), ok]),
+                       240, 160, onModalClose);
+  let root = ui.Window("Composed", 400, 300, ui.Column(8, [background]));
+  _ = root.withOverlay(ui.Overlay([modal]), 0, 0);
+  ui.layout(root, 400, 300);
+  assertEq(modal.w, 400);
+  assertEq(modal.cardW, 240);
+  _ = ui.focusNext(root);
+  assert(ok.focus);
+  assert(!background.focus);
+  assertEq(ui.click(root, 5, 5), true);
+  assert(!modal.visible);
+  assertEq(modalClosed, 5);
+}
+
+var toastClosed: int = 0;
+
+fn onToastClose(): void {
+  toastClosed = toastClosed + 1;
+}
+
+fn testToast(): void {
+  let toast = ui.Toast("Saved", "success", onToastClose);
+  let root = ui.Window("Toast", 300, 200, ui.Column(8, [ui.Text("Page", 14)]));
+  _ = root.withOverlay(toast, 20, 20);
+  ui.layout(root, 300, 200);
+  assert(toast.visible);
+  assert(findText(ui.commands(toast), "Saved") != nil);
+  let closeX = toast.x + toast.w - toast.padding - toast.closeSize + 3;
+  let closeY = toast.y + toast.padding + 3;
+  assertEq(ui.click(root, closeX, closeY), true);
+  assertEq(toastClosed, 1);
+  assert(!toast.visible);
+  ui.layout(root, 300, 200);
+  assertEq(len(ui.commands(toast)), 0);
+  _ = toast.show("Again");
+  ui.layout(root, 300, 200);
+  assert(findText(ui.commands(toast), "Again") != nil);
+  _ = toast.hide();
+  ui.layout(root, 300, 200);
+  assert(!toast.visible);
+  assertEq(ui.click(root, 20, 20), false);
+}
+
+fn testTooltip(): void {
+  let tooltip = ui.Tooltip("Helpful hint");
+  let root = ui.Window("Tooltip", 300, 200, ui.Column(8, [ui.Text("Page", 14)]));
+  _ = root.withOverlay(tooltip, 30, 30);
+  ui.layout(root, 300, 200);
+  assert(!tooltip.visible);
+  assertEq(len(ui.commands(tooltip)), 0);
+  _ = tooltip.show();
+  ui.layout(root, 300, 200);
+  assert(findText(ui.commands(tooltip), "Helpful hint") != nil);
+  assertEq(ui.click(root, tooltip.x + 5, tooltip.y + 5), false);
+  _ = tooltip.hide();
+  ui.layout(root, 300, 200);
+  assertEq(len(ui.commands(tooltip)), 0);
+}
+
+testSelect();
+testTabView();
+testSpinner();
+testModal();
+testModalStack();
+testToast();
+testTooltip();
+print("ui application ok");

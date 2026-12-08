@@ -1,0 +1,76 @@
+// `std.ui.widgets.Spinner` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A compact indeterminate loading indicator: three dots with the active dot
+// advancing on every `tick()`. It is display-only and never takes focus. The
+// window loop calls `ui.tickAnimations(root)` so a spinner animates without
+// user input; a headless test can call `tick()` directly.
+class Spinner extends Component {
+  size: int = 24;
+  gap: int = 4;
+  frame: int = 0;
+  color: int = 0xFF2563EB;
+  trackColor: int = 0xFFE5E7EB;
+
+  fn init() {}
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 24;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withStyle(color: int, trackColor: int) {
+    self.color = color;
+    self.trackColor = trackColor;
+    return self;
+  }
+
+  fn withFrame(frame: int) {
+    self.frame = frame;
+    return self;
+  }
+
+  fn tick(): bool {
+    self.frame = self.frame + 1;
+    return true;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.size, self.size];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    var dot = (self.size - self.gap * 2) / 3;
+    if (dot < 1) {
+      dot = 1;
+    }
+    var active = self.frame % 3;
+    if (active < 0) {
+      active = active + 3;
+    }
+    let top = self.y + (self.size - dot) / 2;
+    var i = 0;
+    while (i < 3) {
+      let x = self.x + i * (dot + self.gap);
+      internal.push(out, "rect", x, top, dot, dot,
+            i == active ? self.color : self.trackColor, "", 0);
+      i = i + 1;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

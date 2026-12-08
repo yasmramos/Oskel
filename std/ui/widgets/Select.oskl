@@ -1,0 +1,311 @@
+// `std.ui.widgets.Select` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A compact single-choice selector. The header shows the selected option and
+// a click, Space or Return opens the option list in place; a click on an
+// option selects it and closes the list. Left/Right (or Up/Down) move the
+// selection while collapsed; while expanded they move the highlighted option.
+// `onChange(index)` runs only when the selected option changes.
+class Select extends Component implements contracts.Interactive {
+  options: array;
+  selected: int;
+  onChange: function;
+  expanded: bool = false;
+  size: int = 14;
+  paddingX: int = 12;
+  paddingY: int = 8;
+  rowHeight: int = 30;
+  gap: int = 0;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFD1D5DB;
+  hoverBackground: int = 0xFFF3F4F6;
+  activeBackground: int = 0xFFEFF6FF;
+  color: int = 0xFF111827;
+  activeColor: int = 0xFF1D4ED8;
+  arrowColor: int = 0xFF6B7280;
+  disabledBackground: int = 0xFFF3F4F6;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+  widths: array = [];
+
+  fn init(options: array, selected: int, onChange: function) {
+    self.options = options;
+    self.selected = selected;
+    self.onChange = onChange;
+    self._clamp();
+  }
+
+  fn _clamp() {
+    if (len(self.options) == 0) {
+      self.selected = -1;
+      return;
+    }
+    if (self.selected < 0) {
+      self.selected = 0;
+    }
+    if (self.selected >= len(self.options)) {
+      self.selected = len(self.options) - 1;
+    }
+  }
+
+  fn label(): string {
+    if (self.selected < 0 || self.selected >= len(self.options)) {
+      return "";
+    }
+    return self.options[self.selected];
+  }
+
+  fn withOptions(options: array) {
+    self.options = options;
+    self._clamp();
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, hoverBackground: int,
+               activeBackground: int, color: int, activeColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.hoverBackground = hoverBackground;
+    self.activeBackground = activeBackground;
+    self.color = color;
+    self.activeColor = activeColor;
+    return self;
+  }
+
+  fn withSize(paddingX: int, paddingY: int, size: int, rowHeight: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    self.size = size > 0 ? size : 14;
+    self.rowHeight = rowHeight > 0 ? rowHeight : 30;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    self.expanded = false;
+    self.hoverIndex = -1;
+    self.pressedIndex = -1;
+    return self;
+  }
+
+  fn headerHeight(): int {
+    return int(float(self.size) * 1.4) + self.paddingY * 2;
+  }
+
+  fn _measureOptions(measure: function): array {
+    let widths = [];
+    var i = 0;
+    while (i < len(self.options)) {
+      widths[len(widths)] = measure(self.options[i], self.size);
+      i = i + 1;
+    }
+    self.widths = widths;
+    return widths;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let widths = self._measureOptions(measure);
+    var width = measure(self.label(), self.size) + self.paddingX * 2 + 20;
+    var i = 0;
+    while (i < len(widths)) {
+      let optionWidth = widths[i] + self.paddingX * 2 + 20;
+      if (optionWidth > width) {
+        width = optionWidth;
+      }
+      i = i + 1;
+    }
+    var height = self.headerHeight();
+    if (self.expanded) {
+      height = height + len(self.options) * self.rowHeight + self.gap;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self._measureOptions(measure);
+    return self;
+  }
+
+  // -1 is the header; 0..n-1 is an option row.
+  fn _rowAt(y: int): int {
+    if (y < self.y || y >= self.y + self.h) {
+      return -2;
+    }
+    if (y < self.y + self.headerHeight()) {
+      return -1;
+    }
+    let row = (y - self.y - self.headerHeight() - self.gap) / self.rowHeight;
+    if (row < 0 || row >= len(self.options)) {
+      return -2;
+    }
+    return row;
+  }
+
+  fn _optionY(index: int): int {
+    return self.y + self.headerHeight() + self.gap + index * self.rowHeight;
+  }
+
+  fn collect(out: array) {
+    let headerH = self.headerHeight();
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed && self.pressedIndex == -1) {
+      fill = self.activeBackground;
+    } else if (self.hover && self.hoverIndex == -1) {
+      fill = self.hoverBackground;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, headerH, fill, "", 0);
+    internal.push(out, "rect", self.x, self.y, self.w, 1, self.borderColor, "", 0);
+    internal.push(out, "rect", self.x, self.y + headerH - 1, self.w, 1,
+          self.borderColor, "", 0);
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    internal.push(out, "text", self.x + self.paddingX,
+          self.y + int((headerH + self.size) / 2),
+          self.w - self.paddingX * 2 - 20, self.size, textColor, self.label(),
+          self.size);
+    internal.push(out, "text", self.x + self.w - self.paddingX - 8,
+          self.y + int((headerH + self.size) / 2), 8, self.size,
+          self.disabled ? self.disabledColor : self.arrowColor,
+          self.expanded ? "^" : "v", self.size);
+    if (self.expanded) {
+      internal.push(out, "rect", self.x, self.y + headerH, self.w, 1,
+            self.borderColor, "", 0);
+      var i = 0;
+      while (i < len(self.options)) {
+        let rowY = self._optionY(i);
+        var rowFill = self.background;
+        if (i == self.selected) {
+          rowFill = self.activeBackground;
+        } else if (i == self.hoverIndex) {
+          rowFill = self.hoverBackground;
+        }
+        internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+              rowFill, "", 0);
+        let rowColor = i == self.selected ? self.activeColor : self.color;
+        internal.push(out, "text", self.x + self.paddingX,
+              rowY + int((self.rowHeight + self.size) / 2),
+              self.w - self.paddingX * 2, self.size,
+              self.disabled ? self.disabledColor : rowColor,
+              self.options[i], self.size);
+        i = i + 1;
+      }
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, headerH,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -2 : self._rowAt(y);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = (self.disabled || !self.contains(x, y)) ? -2 : self._rowAt(y);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled) {
+      return false;
+    }
+    if (index == -2) {
+      return false;
+    }
+    if (index == -1) {
+      self.expanded = !self.expanded;
+      return true;
+    }
+    if (index >= len(self.options)) {
+      return false;
+    }
+    self.expanded = false;
+    if (index == self.selected) {
+      return true;
+    }
+    return self.select(index);
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || index < 0 || index >= len(self.options)) {
+      return false;
+    }
+    if (index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    if (self.onChange != nil) {
+      self.onChange(index);
+    }
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0 || len(self.options) == 0) {
+      return false;
+    }
+    if (self.expanded) {
+      var next = self.hoverIndex;
+      if (next < 0) {
+        next = 0;
+      } else {
+        next = next + delta;
+      }
+      if (next < 0) {
+        next = 0;
+      }
+      if (next >= len(self.options)) {
+        next = len(self.options) - 1;
+      }
+      if (next == self.hoverIndex) {
+        return false;
+      }
+      self.hoverIndex = next;
+      return true;
+    }
+    var next = self.selected + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= len(self.options)) {
+      next = len(self.options) - 1;
+    }
+    return self.select(next);
+  }
+
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.options) - 1);
+  }
+}

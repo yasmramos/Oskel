@@ -184,6 +184,7 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   var frames = 0;
   var wasComposing = false;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
+    _ = ui.tickAnimations(root);
     while (sdl.SDL_PollEvent(event)) {
       let kind = sdl.eventType(event);
       if (kind == sdl.SDL_EVENT_QUIT) {
