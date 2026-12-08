@@ -1,0 +1,310 @@
+// std.sql: the portable SQL text layer -- tokens, statement splitting,
+// quoting, placeholders and named-parameter binding.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` on
+// every AOT target and on WebAssembly (see `tests/native_build_sql.oskl`).
+
+import std.sql;
+import std.sql.*;
+import std.sql as s;
+import { quoteIdent, splitStatements } from std.sql;
+
+// --- tokens -----------------------------------------------------------------
+
+assertEq(tokenize(""), []);
+assertEq(tokenize("   \n\t "), []);
+
+let words = tokenize("select id, name from people");
+assertEq(len(words), 6);
+assertEq(words[0].kind, "word");
+assertEq(words[0].text, "select");
+assertEq(words[0].value, "select");
+assertEq(words[0].start, 0);
+assertEq(words[0].end, 6);
+assertEq(words[0].line, 1);
+assertEq(words[0].column, 1);
+assertEq(words[1].text, "id");
+assertEq(words[2].kind, "punctuation");
+assertEq(words[2].text, ",");
+assertEq(words[5].text, "people");
+
+// Positions count code points and a newline resets the column.
+let lines = tokenize("a\n  b");
+assertEq(lines[0].line, 1);
+assertEq(lines[0].column, 1);
+assertEq(lines[1].line, 2);
+assertEq(lines[1].column, 3);
+assertEq(lines[1].start, 4);
+assertEq(lines[1].end, 5);
+
+// A string doubles its quote; the value is decoded and the text is not.
+let literal = tokenize("'it''s'")[0];
+assertEq(literal.kind, "string");
+assertEq(literal.text, "'it''s'");
+assertEq(literal.value, "it's");
+
+// The three quoted-identifier forms.
+let quoted = tokenize("\"a\"\"b\"")[0];
+assertEq(quoted.kind, "identifier");
+assertEq(quoted.text, "\"a\"\"b\"");
+assertEq(quoted.value, "a\"b");
+assertEq(tokenize("`a``b`")[0].value, "a`b");
+assertEq(tokenize("[a b]")[0].value, "a b");
+
+// Numbers: decimal, fraction, exponent and hexadecimal.
+let numbers = tokenize("1 1.5 .5 1. 1e3 1.5e-2 0x1F");
+assertEq(len(numbers), 7);
+assertEq(numbers[0].kind, "number");
+assertEq(numbers[0].text, "1");
+assertEq(numbers[1].text, "1.5");
+assertEq(numbers[2].text, ".5");
+assertEq(numbers[3].text, "1.");
+assertEq(numbers[4].text, "1e3");
+assertEq(numbers[5].text, "1.5e-2");
+assertEq(numbers[6].text, "0x1F");
+
+// The five parameter forms; the value drops the sigil.
+let parameters = tokenize("? ?12 :name @x $y");
+assertEq(len(parameters), 5);
+assertEq(parameters[0].kind, "parameter");
+assertEq(parameters[0].text, "?");
+assertEq(parameters[0].value, "");
+assertEq(parameters[1].text, "?12");
+assertEq(parameters[1].value, "12");
+assertEq(parameters[2].text, ":name");
+assertEq(parameters[2].value, "name");
+assertEq(parameters[3].text, "@x");
+assertEq(parameters[3].value, "x");
+assertEq(parameters[4].text, "$y");
+assertEq(parameters[4].value, "y");
+
+// Operators are greedy: `->>` is one token, not `->` and `>`.
+let arrows = tokenize("a->>b->c||d");
+assertEq(len(arrows), 7);
+assertEq(arrows[1].text, "->>");
+assertEq(arrows[1].kind, "operator");
+assertEq(arrows[3].text, "->");
+assertEq(arrows[5].text, "||");
+assertEq(tokenize("1<>2")[1].text, "<>");
+assertEq(tokenize("1!=2")[1].text, "!=");
+assertEq(tokenize("1<=2")[1].text, "<=");
+assertEq(tokenize("1>=2")[1].text, ">=");
+assertEq(tokenize("1==2")[1].text, "==");
+assertEq(tokenize("1<<2")[1].text, "<<");
+assertEq(tokenize("1>>2")[1].text, ">>");
+
+// A dot is punctuation, so `schema.table` is three tokens.
+let dotted = tokenize("main.people");
+assertEq(len(dotted), 3);
+assertEq(dotted[1].kind, "punctuation");
+assertEq(dotted[1].text, ".");
+
+// Comments are tokens: `splitStatements` keeps them and `bindNamed` ignores
+// their content.
+let commented = tokenize("-- hi\nselect /* x */ 1");
+assertEq(len(commented), 4);
+assertEq(commented[0].kind, "comment");
+assertEq(commented[0].text, "-- hi");
+assertEq(commented[1].kind, "word");
+assertEq(commented[1].line, 2);
+assertEq(commented[2].kind, "comment");
+assertEq(commented[2].text, "/* x */");
+assertEq(commented[3].kind, "number");
+
+// A non-ASCII code point is an identifier character.
+let unicode = tokenize("café");
+assertEq(len(unicode), 1);
+assertEq(unicode[0].text, "café");
+
+// A form feed is whitespace, as it is in SQLite.
+assertEq(len(tokenize("a\x0Cb")), 2);
+
+// --- tokenizer errors -------------------------------------------------------
+
+assertEq(tryTokenize("'oops").error, "std.sql: 1:1: unterminated string literal");
+assertEq(tryTokenize("\"oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("`oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("[oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("select 1 /* x").error, "std.sql: 1:10: unterminated block comment");
+assertEq(tryTokenize("select \\").error, "std.sql: 1:8: unexpected '\\'");
+assertEq(tryTokenize("select\0x").error,
+  "std.sql: 1:7: the SQL text contains a NUL byte");
+assertEq(tryTokenize(":").error, "std.sql: 1:2: expected a parameter name after ':'");
+assertEq(tryTokenize("@").error, "std.sql: 1:2: expected a parameter name after '@'");
+assertEq(tryTokenize("$").error, "std.sql: 1:2: expected a parameter name after '$'");
+assertEq(tryTokenize("0x").error, "std.sql: 1:3: malformed hexadecimal literal");
+assertEq(tryTokenize("1e").error, "std.sql: 1:3: malformed number");
+assertEq(tryTokenize("1e+").error, "std.sql: 1:4: malformed number");
+
+let raisedTokenize = pcall(() => tokenize("'oops"));
+assertEq(str(raisedTokenize.error), "std.sql: 1:1: unterminated string literal");
+
+// --- validity ---------------------------------------------------------------
+
+assertEq(isValid("select 1"), true);
+assertEq(isValid("select ?1"), true);
+assertEq(isValid("select :name"), true);
+assertEq(isValid("select ?0"), false);
+assertEq(isValid("'oops"), false);
+assertEq(tryTokenize("select 1").ok, true);
+assertEq(tryTokenize("select 1").value[0].text, "select");
+assertEq(tryTokenize("'oops").ok, false);
+assertEq(tryTokenize("'oops").value, nil);
+
+// --- statement splitting ----------------------------------------------------
+
+assertEq(splitStatements(""), []);
+assertEq(splitStatements("  ; ; "), []);
+assertEq(splitStatements("select 1"), ["select 1"]);
+assertEq(splitStatements("select 1;"), ["select 1"]);
+assertEq(splitStatements("select 1; select 2;"), ["select 1", "select 2"]);
+assertEq(splitStatements("select 1;;select 2"), ["select 1", "select 2"]);
+
+// A semicolon inside a literal, a quoted identifier or a comment does not split.
+assertEq(splitStatements("select ';'; select 2"), ["select ';'", "select 2"]);
+assertEq(splitStatements("select \";\"; select 2"), ["select \";\"", "select 2"]);
+assertEq(splitStatements("-- a; b\nselect 1"), ["-- a; b\nselect 1"]);
+assertEq(splitStatements("select 1 -- ;\n;"), ["select 1 -- ;"]);
+assertEq(splitStatements("/* a; b */ select 1;"), ["/* a; b */ select 1"]);
+assertEq(splitStatements("/* only */"), []);
+assertEq(splitStatements("select 1;\n\n-- trailing"), ["select 1"]);
+
+// A malformed script is reported, not split at a guess.
+let badSplit = pcall(() => splitStatements("select 'oops"));
+assertEq(str(badSplit.error), "std.sql: 1:8: unterminated string literal");
+let nulSplit = pcall(() => splitStatements("select 1\0"));
+assertEq(str(nulSplit.error), "std.sql: 1:9: the SQL text contains a NUL byte");
+
+// --- quoting ----------------------------------------------------------------
+
+assertEq(quoteIdent("people"), "\"people\"");
+assertEq(quoteIdent("a\"b"), "\"a\"\"b\"");
+assertEq(quoteIdent("a.b"), "\"a.b\"");
+assertEq(quoteQualified(["main", "people"]), "\"main\".\"people\"");
+assertEq(quoteQualified(["a.b"]), "\"a.b\"");
+assertEq(quoteLiteral("it's"), "'it''s'");
+assertEq(quoteLiteral(""), "''");
+assertEq(quoteLiteral("a\nb"), "'a\nb'");
+
+assertEq(quoteValue(nil), "NULL");
+assertEq(quoteValue(true), "1");
+assertEq(quoteValue(false), "0");
+assertEq(quoteValue(42), "42");
+assertEq(quoteValue(-7), "-7");
+assertEq(quoteValue(1.5), "1.5");
+assertEq(quoteValue(1.0), "1.0");
+assertEq(quoteValue(float(1.0)), "1.0");
+assertEq(quoteValue("it's"), "'it''s'");
+assertEq(quoteValue([0, 15, 255]), "X'000fff'");
+assertEq(quoteValue([]), "X''");
+
+let emptyIdent = pcall(() => quoteIdent(""));
+assertEq(str(emptyIdent.error), "std.sql.quoteIdent: the identifier is empty");
+let nulIdent = pcall(() => quoteIdent("a\0b"));
+assertEq(str(nulIdent.error), "std.sql.quoteIdent: the text contains a NUL byte");
+let nulLiteral = pcall(() => quoteLiteral("a\0b"));
+assertEq(str(nulLiteral.error), "std.sql.quoteLiteral: the text contains a NUL byte");
+let noParts = pcall(() => quoteQualified([]));
+assertEq(str(noParts.error), "std.sql.quoteQualified: needs at least one identifier");
+let badValue = pcall(() => quoteValue({a: 1}));
+assertEq(str(badValue.error), "std.sql.quoteValue: cannot quote a value of type 'map'");
+let badBytes = pcall(() => quoteValue([0, 256]));
+assertEq(str(badBytes.error),
+  "std.sql.quoteValue: a BLOB literal needs an array of bytes (0..255)");
+let infinite = pcall(() => quoteValue(bitsDouble(9218868437227405312)));
+assertEq(str(infinite.error),
+  "std.sql.quoteValue: a non-finite number has no SQL literal");
+let notANumber = pcall(() => quoteValue(bitsDouble(9221120237041090560)));
+assertEq(str(notANumber.error),
+  "std.sql.quoteValue: a non-finite number has no SQL literal");
+
+// --- placeholders -----------------------------------------------------------
+
+assertEq(placeholder(1), "?1");
+assertEq(placeholder(12), "?12");
+assertEq(placeholders(0), "");
+assertEq(placeholders(1), "?1");
+assertEq(placeholders(3), "?1, ?2, ?3");
+let zeroIndex = pcall(() => placeholder(0));
+assertEq(str(zeroIndex.error), "std.sql.placeholder: the index must be at least 1");
+let negativeCount = pcall(() => placeholders(-1));
+assertEq(str(negativeCount.error), "std.sql.placeholders: the count must not be negative");
+
+assertEq(parameterCount("select 1"), 0);
+assertEq(parameterCount("select ?"), 1);
+assertEq(parameterCount("select ?1, ?2"), 2);
+assertEq(parameterCount("select ?5"), 5);
+assertEq(parameterCount("select ?5, ?1"), 5);
+assertEq(parameterCount("select ?5, ?"), 6);
+assertEq(parameterCount("select :a, :a"), 1);
+assertEq(parameterCount("select :a, @a"), 2);
+assertEq(parameterCount("select $a, :a"), 2);
+assertEq(parameterCount("select '?', \":a\", :b -- :c"), 1);
+let badNumber = pcall(() => parameterCount("select ?0"));
+assertEq(str(badNumber.error),
+  "std.sql: parameter '?0' must be between ?1 and ?250000");
+let bigNumber = pcall(() => parameterCount("select ?250001"));
+assertEq(str(bigNumber.error),
+  "std.sql: parameter '?250001' must be between ?1 and ?250000");
+
+// --- named parameters -------------------------------------------------------
+
+let bound = bindNamed("select id, name from people where id = :id and age > :age",
+  {":id": 7, ":age": 18});
+assertEq(bound.sql, "select id, name from people where id = ?1 and age > ?2");
+assertEq(bound.params, [7, 18]);
+
+// A repeated name shares its slot.
+let repeated = bindNamed("select :a, :a", {":a": 1});
+assertEq(repeated.sql, "select ?1, ?1");
+assertEq(repeated.params, [1]);
+
+// The sigil is part of the name, exactly as in SQLite.
+let distinct = bindNamed("select :a, @a, $a", {":a": 1, "@a": 2, "$a": 3});
+assertEq(distinct.sql, "select ?1, ?2, ?3");
+assertEq(distinct.params, [1, 2, 3]);
+
+// An explicit ?N is bound by its own text, and the gaps are real slots.
+let explicit = bindNamed("select ?5, ?1",
+  {"?5": 50, "?1": 10, "?2": nil, "?3": nil, "?4": nil});
+assertEq(explicit.sql, "select ?5, ?1");
+assertEq(explicit.params, [10, nil, nil, nil, 50]);
+
+// A placeholder inside a literal, an identifier or a comment is text.
+let literals = bindNamed("select '?', \":a\", :a -- :a", {":a": 1});
+assertEq(literals.sql, "select '?', \":a\", ?1 -- :a");
+assertEq(literals.params, [1]);
+
+// Extra keys are allowed; a map may serve more than one statement.
+let extra = bindNamed("select :a", {":a": 1, "unused": 2});
+assertEq(extra.sql, "select ?1");
+assertEq(extra.params, [1]);
+
+let missing = pcall(() => bindNamed("select :a", {}));
+assertEq(str(missing.error), "std.sql.bindNamed: no value for parameter ':a'");
+let anonymous = pcall(() => bindNamed("select ?", {}));
+assertEq(str(anonymous.error),
+  "std.sql.bindNamed: anonymous parameter '?' at 1:8 needs positional binding");
+let gap = pcall(() => bindNamed("select ?5, ?1", {"?5": 5, "?1": 1}));
+assertEq(str(gap.error), "std.sql.bindNamed: no value for parameter '?2'");
+let malformed = pcall(() => bindNamed("select 'oops", {}));
+assertEq(str(malformed.error), "std.sql: 1:8: unterminated string literal");
+
+let tryMissing = tryBindNamed("select :a", {});
+assertEq(tryMissing.ok, false);
+assertEq(tryMissing.value, nil);
+assertEq(tryMissing.error, "std.sql.bindNamed: no value for parameter ':a'");
+let tryOk = tryBindNamed("select :a", {":a": 1});
+assertEq(tryOk.ok, true);
+assertEq(tryOk.value.sql, "select ?1");
+assertEq(tryOk.value.params, [1]);
+
+// --- the alias and the qualified form ---------------------------------------
+
+assertEq(s.quoteIdent("x"), "\"x\"");
+assertEq(std.sql.quoteLiteral("x"), "'x'");
+assertEq(quoteIdent("x"), "\"x\"");
+assertEq(splitStatements("select 1;")[0], "select 1");
+
+print("std.sql ok");

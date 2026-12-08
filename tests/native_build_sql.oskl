@@ -1,0 +1,73 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.sql` on a compiled target.
+//
+// The module is pure Oskel over the portable primitive surface, so the native
+// binary and the WebAssembly module must agree with the development VM byte
+// for byte. Every line is deterministic and prints a value; the harness
+// compares stdout.
+
+import std.sql;
+import std.sql.*;
+import std.sql as s;
+
+// --- tokens -----------------------------------------------------------------
+
+print("tokens =", len(tokenize("select id, name from people")));
+let positions = tokenize("a\n  b");
+print("positions =", positions[0].line, positions[0].column, positions[1].line,
+  positions[1].column, positions[1].start, positions[1].end);
+print("operator =", tokenize("1 + x, 'y'")[1].kind);
+print("string =", repr(tokenize("'it''s'")[0].value));
+print("ident =", repr(tokenize("\"a\"\"b\"")[0].value));
+print("backtick =", repr(tokenize("`a``b`")[0].value));
+print("bracket =", repr(tokenize("[a b]")[0].value));
+print("number =", tokenize("1 1.5 .5 1. 1e3 1.5e-2 0x1F")[3].text);
+print("parameter =", tokenize("? ?12 :name @x $y")[2].text);
+print("arrows =", tokenize("a->>b->c")[1].text, tokenize("a->>b->c")[3].text);
+print("comment =", repr(tokenize("-- hi\nselect /* x */ 1")[0].text));
+print("unicode =", tokenize("café")[0].text);
+
+print("tryBad =", tryTokenize("'oops").ok, tryTokenize("'oops").error);
+print("valid =", isValid("select ?1"), isValid("select ?0"));
+
+// --- statements -------------------------------------------------------------
+
+print("split =", splitStatements("select ';'; select 2; -- tail"));
+print("splitEmpty =", splitStatements("/* only */"));
+print("splitComment =", splitStatements("-- a; b\nselect 1"));
+
+// --- quoting ----------------------------------------------------------------
+
+print("ident =", quoteIdent("a\"b"));
+print("qualified =", quoteQualified(["main", "people"]));
+print("literal =", quoteLiteral("it's"));
+print("values =", quoteValue(nil), quoteValue(true), quoteValue(42),
+  quoteValue(1.0), quoteValue(1.5));
+print("blob =", quoteValue([0, 15, 255]));
+
+// --- placeholders and binding -----------------------------------------------
+
+print("placeholders =", placeholders(3));
+print("count =", parameterCount("select ?5, ?"));
+
+let q = bindNamed("select * from t where a = :a and b = :b", {":a": 1, ":b": "x"});
+print("bind =", q.sql, q.params);
+let repeated = bindNamed("select :a, :a", {":a": 7});
+print("repeat =", repeated.sql, repeated.params);
+let distinct = bindNamed("select :a, @a", {":a": 1, "@a": 2});
+print("distinct =", distinct.sql, distinct.params);
+let literal = bindNamed("select '?', :a -- :a", {":a": 9});
+print("literalParam =", literal.sql, literal.params);
+let gap = bindNamed("select ?5, ?1", {"?5": 50, "?1": 10, "?2": 2, "?3": 3, "?4": 4});
+print("gap =", gap.sql, gap.params);
+
+let missing = tryBindNamed("select :a", {});
+print("missing =", missing.ok, missing.error);
+let anonymous = tryBindNamed("select ?", {});
+print("anonymous =", anonymous.ok, anonymous.error);
+let bad = tryBindNamed("select 'oops", {});
+print("bad =", bad.ok, bad.error);
+
+// --- the alias and the qualified form ---------------------------------------
+
+print("alias =", s.quoteIdent("x"), std.sql.quoteLiteral("x"));
