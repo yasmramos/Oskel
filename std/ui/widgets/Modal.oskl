@@ -161,10 +161,12 @@ class Modal extends Component implements contracts.Interactive {
     }
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
           self.scrimColor, "", 0);
-    internal.push(out, "rect", self.cardX, self.cardY, self.cardW, self.cardH,
-          self.borderColor, "", 0);
-    internal.push(out, "rect", self.cardX + 1, self.cardY + 1,
-          self.cardW - 2, self.cardH - 2, self.background, "", 0);
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    internal.pushRound(out, "rect", self.cardX, self.cardY, self.cardW,
+          self.cardH, self.borderColor, "", 0, self.radius);
+    internal.pushRound(out, "rect", self.cardX + 1, self.cardY + 1,
+          self.cardW - 2, self.cardH - 2, self.background, "", 0,
+          innerRadius);
     let baseline = self.cardY + int((self.titleHeight + 16) / 2);
     internal.push(out, "text", self.cardX + self.padding, baseline,
           self.cardW - self.padding * 2 - self.closeSize - 8, 16,

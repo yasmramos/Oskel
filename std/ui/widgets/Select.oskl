@@ -360,10 +360,19 @@ class Select extends Component implements contracts.Interactive {
     } else if (self.hover && self.hoverIndex == -1) {
       fill = self.hoverBackground;
     }
-    internal.push(out, "rect", self.x, self.y, self.w, headerH, fill, "", 0);
-    internal.push(out, "rect", self.x, self.y, self.w, 1, self.borderColor, "", 0);
-    internal.push(out, "rect", self.x, self.y + headerH - 1, self.w, 1,
-          self.borderColor, "", 0);
+    if (!self.expanded && self.radius > 0) {
+      let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+      internal.pushRound(out, "rect", self.x, self.y, self.w, headerH,
+            self.borderColor, "", 0, self.radius);
+      internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+            headerH - 2, fill, "", 0, innerRadius);
+    } else {
+      internal.push(out, "rect", self.x, self.y, self.w, headerH, fill, "", 0);
+      internal.push(out, "rect", self.x, self.y, self.w, 1, self.borderColor,
+            "", 0);
+      internal.push(out, "rect", self.x, self.y + headerH - 1, self.w, 1,
+            self.borderColor, "", 0);
+    }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.push(out, "text", self.x + self.paddingX,
           self.y + int((headerH + self.size) / 2),

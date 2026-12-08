@@ -105,10 +105,11 @@ class Tooltip extends Component {
     if (!self.visible) {
       return;
     }
-    internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.borderColor, "", 0);
-    internal.push(out, "rect", self.x + 1, self.y + 1, self.w - 2,
-          self.h - 2, self.background, "", 0);
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.borderColor, "", 0, self.radius);
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+          self.h - 2, self.background, "", 0, innerRadius);
     internal.push(out, "text", self.x + self.paddingX,
           self.y + self.paddingY + self.size,
           self.w - self.paddingX * 2, self.size, self.color, self.message,

@@ -121,7 +121,11 @@ the first `layout`.
 The radii are part of the theme: `radiusSmall` for inputs and checkboxes,
 `radiusMedium` for buttons and alerts, `radiusLarge` for cards, and
 `radiusPill` for badges and chips (the renderer clamps it to half the shorter
-side, so the shape is a capsule). A widget can also opt in on its own with
+side, so the shape is a capsule). The application widgets follow the same pass:
+`Select`, `Modal`, `Toast`, `Tooltip`, `Spinner` and the `TabView` header and
+body pick up the palette; the modal card, tooltip, spinner dots and a collapsed
+select use the radius scale; and the Table/TreeView edit and drop states and
+the Menu scrollbar follow the accent and muted tokens. A widget can also opt in on its own with
 `withRadius(px)`; the value is in pixels and zero keeps the square rectangle.
 The display list carries the radius on every command, so a renderer that does
 not know the field still draws the same rectangle.

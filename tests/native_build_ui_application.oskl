@@ -435,6 +435,91 @@ fn testTooltip(): void {
   assertEq(len(ui.commands(tooltip)), 0);
 }
 
+fn testApplicationTheme(): void {
+  let dark = ui.darkTheme();
+  let select = ui.Select(["One", "Two"], 0, onSelect);
+  let spinner = ui.Spinner();
+  let view = ui.TabView(["Alpha"], [ui.Text("themed body", 14)], 0, onTab);
+  let modal = ui.Modal("Themed", ui.Text("modal body", 14), 200, 120, nil);
+  let toast = ui.Toast("Saved", "success", nil);
+  let tooltip = ui.Tooltip("Hint");
+  let root = ui.Window("Theme", 400, 300,
+                       ui.Column(8, [select, spinner, view]));
+  _ = root.withOverlay(ui.Overlay([modal, toast, tooltip]), 0, 0);
+  ui.applyTheme(root, dark);
+  assertEq(select.background, dark.surface);
+  assertEq(select.borderColor, dark.border);
+  assertEq(select.hoverBackground, dark.background);
+  assertEq(select.activeBackground, dark.accentSoft);
+  assertEq(select.color, dark.text);
+  assertEq(select.activeColor, dark.accent);
+  assertEq(select.arrowColor, dark.muted);
+  assertEq(select.disabledBackground, dark.disabledBackground);
+  assertEq(select.disabledColor, dark.disabledText);
+  assertEq(select.focusColor, dark.accent);
+  assertEq(select.radius, dark.radiusSmall);
+  assertEq(view.tabs.background, dark.surfaceAlt);
+  assertEq(view.tabs.activeBackground, dark.surface);
+  assertEq(spinner.color, dark.accent);
+  assertEq(spinner.trackColor, dark.border);
+  assertEq(spinner.radius, dark.radiusSmall);
+  assertEq(modal.background, dark.surface);
+  assertEq(modal.borderColor, dark.border);
+  assertEq(modal.color, dark.text);
+  assertEq(modal.mutedColor, dark.muted);
+  assertEq(modal.closeHoverColor, dark.text);
+  assertEq(modal.radius, dark.radiusLarge);
+  assertEq(toast.background, dark.successSoft);
+  assertEq(toast.borderColor, dark.success);
+  assertEq(toast.accentColor, dark.success);
+  assertEq(toast.color, dark.text);
+  assertEq(toast.closeColor, dark.text);
+  assertEq(toast.radius, dark.radiusMedium);
+  assertEq(tooltip.background, dark.surfaceAlt);
+  assertEq(tooltip.color, dark.text);
+  assertEq(tooltip.borderColor, dark.border);
+  assertEq(tooltip.radius, dark.radiusSmall);
+  ui.layout(root, 400, 300);
+  let body = findText(ui.commands(view), "themed body");
+  assert(body != nil);
+  assertEq(body.color, dark.text);
+  let header = findColor(ui.commands(select), dark.border);
+  assert(header != nil);
+  assertEq(header.radius, dark.radiusSmall);
+  let card = findColor(ui.commands(modal), dark.border);
+  assert(card != nil);
+  assertEq(card.radius, dark.radiusLarge);
+  let customTip = ui.Tooltip("Custom").withStyle(0xFF010203, 0xFF040506,
+                                                 0xFF070809);
+  ui.applyTheme(customTip, dark);
+  assertEq(customTip.background, 0xFF010203);
+  assertEq(customTip.color, 0xFF040506);
+  assertEq(customTip.borderColor, 0xFF070809);
+  let customSelect = ui.Select(["X"], 0, onSelect).withStyle(
+        0xFF010203, 0xFF040506, 0xFF070809, 0xFF0A0B0C, 0xFF0D0E0F,
+        0xFF101112);
+  ui.applyTheme(customSelect, dark);
+  assertEq(customSelect.background, 0xFF010203);
+  assertEq(customSelect.borderColor, 0xFF040506);
+  assertEq(customSelect.activeBackground, 0xFF0A0B0C);
+  toast.background = 0xFF123456;
+  ui.applyTheme(toast, dark);
+  assertEq(toast.background, 0xFF123456);
+  let table = ui.Table(["Name"], [["One"]]).withResizable(true);
+  ui.applyTheme(table, dark);
+  assertEq(table.resizeColor, dark.muted);
+  assertEq(table.editBackground, dark.accentSoft);
+  assertEq(table.editColor, dark.text);
+  let tree = ui.TreeView([], nil);
+  ui.applyTheme(tree, dark);
+  assertEq(tree.editBackground, dark.accentSoft);
+  assertEq(tree.editColor, dark.text);
+  assertEq(tree.dropBackground, dark.accentSoft);
+  let menu = ui.Menu([], nil);
+  ui.applyTheme(menu, dark);
+  assertEq(menu.scrollbarColor, dark.muted);
+}
+
 testSelect();
 testTabView();
 testSpinner();
@@ -447,4 +532,5 @@ testOverlayArray();
 testOverlayPosition();
 testToast();
 testTooltip();
+testApplicationTheme();
 print("ui application ok");
