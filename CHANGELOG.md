@@ -42,10 +42,13 @@ may change between minor versions.
   circles, so no new shim binding is needed. A checked `Checkbox` now paints a
   `✓` glyph over its filled box (`withMark(glyph, size, color)` overrides it),
   and `examples/ui/window.oskl` switches between the light and dark palettes at
-  run time. `tests/native_build_ui.oskl` and
-  `tests/native_build_ui_widgets.oskl` pin the radius, the theme and the mark on
-  the VM and `oskel build`, and `tests/native_build_ui_extra.oskl` adds the
-  WebAssembly run.
+  run time. The application widgets (`Select`, `Modal`, `Toast`, `Tooltip`,
+  `Spinner`, `TabView`) follow the same pass, and their modal card, tooltip,
+  spinner dots and collapsed select use the radius scale.
+  `tests/native_build_ui.oskl` and `tests/native_build_ui_widgets.oskl` pin the
+  radius, the theme and the mark on the VM and `oskel build`,
+  `tests/native_build_ui_extra.oskl` adds the WebAssembly run, and
+  `tests/native_build_ui_application.oskl` covers the application widgets.
 
 - **UI screenshots are generated, not captured by hand.**
   `tools/capture_ui_screenshots.py` regenerates

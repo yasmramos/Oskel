@@ -250,6 +250,40 @@ fn _themeList(node: any, t: any): void {
   _themeRadius(node, t.radiusSmall);
 }
 
+fn _themeSelect(node: any, t: any): void {
+  if (node.background == 0xFFFFFFFF) {
+    node.background = t.surface;
+  }
+  if (node.borderColor == 0xFFD1D5DB) {
+    node.borderColor = t.border;
+  }
+  if (node.hoverBackground == 0xFFF3F4F6) {
+    node.hoverBackground = t.background;
+  }
+  if (node.activeBackground == 0xFFEFF6FF) {
+    node.activeBackground = t.accentSoft;
+  }
+  if (node.color == 0xFF111827) {
+    node.color = t.text;
+  }
+  if (node.activeColor == 0xFF1D4ED8) {
+    node.activeColor = t.accent;
+  }
+  if (node.arrowColor == 0xFF6B7280) {
+    node.arrowColor = t.muted;
+  }
+  if (node.disabledBackground == 0xFFF3F4F6) {
+    node.disabledBackground = t.disabledBackground;
+  }
+  if (node.disabledColor == 0xFF9CA3AF) {
+    node.disabledColor = t.disabledText;
+  }
+  if (node.focusColor == 0xFF111827) {
+    node.focusColor = t.accent;
+  }
+  _themeRadius(node, t.radiusSmall);
+}
+
 fn _applyThemeNode(node: any, t: any): void {
   let kind = type(node);
   if (kind == "Window") {
@@ -396,8 +430,10 @@ fn _applyThemeNode(node: any, t: any): void {
       node.focusColor = t.accent;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Alert") {
+  } else if (kind == "Alert" || kind == "Toast") {
     _themeAlert(node, t);
+  } else if (kind == "Select") {
+    _themeSelect(node, t);
   } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
              kind == "Menu") {
     _themeList(node, t);
@@ -407,6 +443,9 @@ fn _applyThemeNode(node: any, t: any): void {
       }
       if (node.headerColor == 0xFF374151) {
         node.headerColor = t.text;
+      }
+      if (node.resizeColor == 0xFF9CA3AF) {
+        node.resizeColor = t.muted;
       }
     }
     if (kind == "Menu" && node.separatorColor == 0xFFE5E7EB) {
@@ -673,6 +712,42 @@ fn _applyThemeNode(node: any, t: any): void {
       node.titleColor = t.text;
     }
     _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Modal") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.mutedColor == 0xFF6B7280) {
+      node.mutedColor = t.muted;
+    }
+    if (node.closeHoverColor == 0xFF111827) {
+      node.closeHoverColor = t.text;
+    }
+    _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Spinner") {
+    if (node.color == 0xFF2563EB) {
+      node.color = t.accent;
+    }
+    if (node.trackColor == 0xFFE5E7EB) {
+      node.trackColor = t.border;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Tooltip") {
+    if (node.background == 0xF0111827) {
+      node.background = t.dark ? t.surfaceAlt : t.text;
+    }
+    if (node.color == 0xFFFFFFFF) {
+      node.color = t.dark ? t.text : t.surface;
+    }
+    if (node.borderColor == 0xFF374151) {
+      node.borderColor = t.dark ? t.border : t.text;
+    }
+    _themeRadius(node, t.radiusSmall);
   } else if (kind == "FormField") {
     if (len(node.children) > 0 && node.children[0].color == 0xFF374151) {
       node.children[0].color = t.muted;

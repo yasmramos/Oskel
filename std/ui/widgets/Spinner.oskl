@@ -64,8 +64,8 @@ class Spinner extends Component {
     var i = 0;
     while (i < 3) {
       let x = self.x + i * (dot + self.gap);
-      internal.push(out, "rect", x, top, dot, dot,
-            i == active ? self.color : self.trackColor, "", 0);
+      internal.pushRound(out, "rect", x, top, dot, dot,
+            i == active ? self.color : self.trackColor, "", 0, self.radius);
       i = i + 1;
     }
   }
