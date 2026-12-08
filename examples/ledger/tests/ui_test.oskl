@@ -24,10 +24,12 @@ while (page < 4) {
     if (command.kind == "text" && command.text.contains("balanced")) {
       status = true;
     }
+    assert(command.x + command.w <= ledger.ui.WIDTH);
     assert(command.y + command.h <= ledger.ui.HEIGHT);
   }
   assert(title);
   assert(status);
+  assertEq(root.child.children[0].w, ledger.ui.SIDEBAR);
   page = page + 1;
 }
 
@@ -39,6 +41,7 @@ while (narrowPage < 4) {
   ui.layout(narrow, 480, 640);
   assertEq(narrow.width, 480);
   assertEq(narrow.height, 640);
+  assertEq(narrow.child.children[0].w, ledger.ui.SIDEBAR);
   for command in ui.commands(narrow) {
     assert(command.x + command.w <= 480);
   }
@@ -50,6 +53,7 @@ while (widePage < 4) {
   ui.layout(wide, 1440, 900);
   assertEq(wide.width, 1440);
   assertEq(wide.height, 900);
+  assertEq(wide.child.children[0].w, ledger.ui.SIDEBAR);
   for command in ui.commands(wide) {
     assert(command.x + command.w <= 1440);
     assert(command.y + command.h <= 900);
