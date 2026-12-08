@@ -392,7 +392,9 @@ fn build(book: any, initialPage: int): any {
       _muted("Demo data", 12),
       _muted("January 2026", 12),
     ])),
-  ])).withFlex(0, 1, SIDEBAR);
+  // The navigation rail keeps its width on every page; the content column
+  // absorbs a narrower viewport instead of shrinking the sidebar.
+  ])).withFlex(0, 0, SIDEBAR);
 
   let contentPanel = ui.Panel(CANVAS, 0, _contentScroll)
     .withFlex(1, 1, -1);
