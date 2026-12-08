@@ -1,0 +1,121 @@
+// `std.ui.widgets.Tooltip` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A small floating label. Build it, place it through
+// `Window.withOverlay(tooltip, x, y)` and toggle `show()`/`hide()` from the
+// owner's hover state. `withTimeout(ms)` makes `show()` expire automatically
+// through `ui.tickAnimations(root)`. It never takes focus or pointer events.
+class Tooltip extends Component {
+  message: string;
+  visible: bool = false;
+  timeoutMs: int = 0;
+  shownAt: double = 0.0;
+  size: int = 12;
+  paddingX: int = 8;
+  paddingY: int = 4;
+  background: int = 0xF0111827;
+  color: int = 0xFFFFFFFF;
+  borderColor: int = 0xFF374151;
+
+  fn init(message: string) {
+    self.message = message;
+    self.shownAt = clock();
+  }
+
+  fn withStyle(background: int, color: int, borderColor: int) {
+    self.background = background;
+    self.color = color;
+    self.borderColor = borderColor;
+    return self;
+  }
+
+  fn withSize(size: int, paddingX: int, paddingY: int) {
+    self.size = size > 0 ? size : 12;
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    return self;
+  }
+
+  fn withVisible(visible: bool) {
+    if (visible && !self.visible) {
+      self.shownAt = clock();
+    }
+    self.visible = visible;
+    return self;
+  }
+
+  fn withTimeout(ms: int) {
+    self.timeoutMs = ms > 0 ? ms : 0;
+    if (self.visible) {
+      self.shownAt = clock();
+    }
+    return self;
+  }
+
+  fn show() {
+    self.visible = true;
+    self.shownAt = clock();
+    return self;
+  }
+
+  fn showFor(ms: int) {
+    _ = self.withTimeout(ms);
+    return self.show();
+  }
+
+  fn hide() {
+    self.visible = false;
+    return self;
+  }
+
+  fn tickAt(now: double): bool {
+    if (!self.visible || self.timeoutMs <= 0) {
+      return false;
+    }
+    if (now - self.shownAt >= double(self.timeoutMs) / 1000.0) {
+      self.visible = false;
+      return true;
+    }
+    return false;
+  }
+
+  fn tick(): bool {
+    return self.tickAt(clock());
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.visible) {
+      return [0, 0];
+    }
+    var width = measure(self.message, self.size) + self.paddingX * 2;
+    if (maxWidth > 0 && width > maxWidth) {
+      width = maxWidth;
+    }
+    return [width, int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    if (!self.visible) {
+      return;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, self.h,
+          self.borderColor, "", 0);
+    internal.push(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+          self.h - 2, self.background, "", 0);
+    internal.push(out, "text", self.x + self.paddingX,
+          self.y + self.paddingY + self.size,
+          self.w - self.paddingX * 2, self.size, self.color, self.message,
+          self.size);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

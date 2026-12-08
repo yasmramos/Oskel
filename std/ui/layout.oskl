@@ -802,6 +802,163 @@ class StackLayout extends Layout {
 // A single child centered in the available box. `withAlignment` chooses how
 // each axis distributes the leftover space; `STRETCH` keeps the old fill
 // behaviour on that axis. It is a plain container and takes no focus.
+// A viewport-filling layer container. Every child receives the whole inner
+// box, later children paint on top and hit testing walks in reverse paint
+// order. Use it as a `Window` overlay when several layers (a modal, a toast, a
+// tooltip) must share the one overlay slot; unlike `StackLayout` it fills the
+// viewport instead of shrink-wrapping its children.
+class Overlay extends Layout {
+  positions: array = [];
+
+  fn init(children: array) {
+    super(children);
+    var i = 0;
+    while (i < len(children)) {
+      self.positions[len(self.positions)] = nil;
+      i = i + 1;
+    }
+  }
+
+  // Place a child at a fixed offset inside the overlay instead of filling the
+  // viewport. The offset is relative to the overlay's padding box.
+  fn add(child, x: int, y: int) {
+    self.children[len(self.children)] = child;
+    self.positions[len(self.positions)] = [x, y];
+    return self;
+  }
+
+  fn _position(index: int): any {
+    if (index < len(self.positions)) {
+      return self.positions[index];
+    }
+    return nil;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = maxWidth;
+    if (self.viewW > 0) {
+      width = self.viewW;
+    }
+    var innerW = width - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    var maxH = 0;
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      if (size[1] > maxH) {
+        maxH = size[1];
+      }
+    }
+    var height = self.viewH;
+    if (height <= 0) {
+      height = maxH + self.padding * 2;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    var i = 0;
+    while (i < len(self.children)) {
+      let child = self.children[i];
+      _ = child.withViewport(innerX, innerY, innerW, innerH);
+      let size = child.measure(innerW, measure);
+      let position = self._position(i);
+      if (position == nil) {
+        child.place(innerX, innerY, innerW, innerH, measure);
+      } else {
+        child.place(innerX + position[0], innerY + position[1],
+                    size[0], size[1], measure);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn _childFor(target: any): any {
+    var i = len(self.children) - 1;
+    while (i >= 0) {
+      if (self.children[i].hitTest(target.x, target.y) == target) {
+        return self.children[i];
+      }
+      i = i - 1;
+    }
+    return nil;
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    var i = len(self.children) - 1;
+    while (i >= 0) {
+      let hit = self.children[i].hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      i = i - 1;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setHover(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setPressed(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
 class CenterLayout extends Layout {
   child;
   horizontal: Align = Align.CENTER;

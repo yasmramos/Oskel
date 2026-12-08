@@ -11,6 +11,24 @@ may change between minor versions.
 
 ### Added
 
+- **Application widgets and an overlay container.** `std.ui` gains `Select`,
+  `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
+  `Overlay` container. `Select` expands its option list in place and supports
+  pointer and keyboard selection, an optional multi-select checkbox list and a
+  case-insensitive search filter driven by `ui.insertText`/`ui.backspaceFocused`;
+  `TabView` swaps the body of the active tab; `Spinner` is a three-dot loading
+  indicator advanced by `ui.tickAnimations(root)` from the window loop; `Modal`
+  fills the viewport, centers its card, traps focus and closes from its button,
+  the scrim or Escape; `Toast` and `Tooltip` are overlay primitives with
+  explicit `show`/`hide` and optional `withTimeout`/`showFor` expiry. `Window`
+  keeps one overlay slot, and `withOverlay` accepts an array (or `withOverlays`)
+  to compose several layers into an `Overlay`; `Overlay.add(child, x, y)`
+  positions a layer that should not fill the viewport. The
+  widgets are pure Oskel over the portable surface, so the VM, `oskel build`
+  and WebAssembly agree; `tests/native_build_ui_application.oskl`,
+  `oskel.build_binary_ui_application` and
+  `oskel.build_wasm_ui_application` pin them.
+
 - **Themes, rounded corners and a real check mark.** `std.ui.theme` introduces
   `Theme`, `light()` and `dark()` design tokens (palette, radius, spacing and
   type scales), re-exported as `ui.Theme`, `ui.lightTheme()` and

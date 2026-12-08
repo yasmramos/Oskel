@@ -45,9 +45,9 @@ the layout, display-list, focus and pointer entry points. Each widget is its
 own class module under `std/ui/widgets/`, the two contracts live in
 `std/ui/widgets/contracts.oskl`, and the primitives and tree traversal they
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
-`std/ui/layout.oskl`; `FlexLayout`, `GridLayout` and `StackLayout` are the
-current ones, over a shared `Layout` base. The design tokens live in
-`std/ui/theme.oskl`. `import std.ui as ui;` and
+`std/ui/layout.oskl`; `FlexLayout`, `GridLayout`, `StackLayout`, `Overlay`,
+`CenterLayout` and `SplitLayout` are the current ones, over a shared `Layout`
+base. The design tokens live in `std/ui/theme.oskl`. `import std.ui as ui;` and
 `import std.ui.*;` keep working unchanged.
 
 The base class is a class module too. Extending it needs a direct import,
@@ -200,12 +200,12 @@ a headless test can drive the same state:
 | `pointerCancel(root)` | clear hover and pressed when the pointer leaves the window or focus is lost |
 | `click(root, x, y)` | a complete press and release at one point |
 | `applyTheme(root, theme)` | copy a theme's palette and radii onto the tree, skipping a field that no longer holds its built-in default; see [Theming and rounded corners](#theming-and-rounded-corners) |
-| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper`, `Menu` and `MenuBar` in tree order |
+| `focusNext(root)` / `focusPrevious(root)` | move focus through `Button`, `Checkbox`, `Switch`, `Radio`, `TextField`, `Slider`, `DoubleSlider`, `List`, `TreeView`, `Breadcrumb`, `Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper`, `Select`, `Menu` and `MenuBar` in tree order |
 | `clearFocus(root)` | drop focus from every interactive widget |
 | `activateFocused(root)` | run the focused button or menu action, toggle the focused checkbox, switch, radio or chip, expand the focused expander, or no-op on a text field, slider, pagination, stepper, list, tree, breadcrumb, tabs or rating |
-| `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; every other widget behaves like `activateFocused` |
-| `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange` |
-| `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret |
+| `submitFocused(root)` | run a text field's `onSubmit`; an `Input` without one inserts a newline; on a searchable `Select` it selects the highlighted match; every other widget behaves like `activateFocused` |
+| `insertText(root, text)` | insert `text` at the focused field's caret and call `onChange`; on an expanded searchable `Select` it appends to the filter |
+| `backspaceFocused(root)` / `deleteFocused(root)` | delete before or after the focused field's caret; on a searchable `Select` backspace removes the last filter character |
 | `moveCaretFocused(root, delta)` | move the focused field's caret by `delta` characters |
 | `extendCaretFocused(root, delta)` | extend the focused field's selection by `delta` characters |
 | `selectAllFocused(root)` | select the whole focused field |
@@ -214,11 +214,12 @@ a headless test can drive the same state:
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
-| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating/pagination/stepper selection, to the first or last position |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating/pagination/stepper/select selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/table/tree/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
-| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, change the focused rating, move a `Pagination` by one page or adjust a `Stepper` by one step |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, change the focused rating, move a `Pagination` by one page, adjust a `Stepper` by one step or change a `Select` |
 | `expandFocused(root)` / `collapseFocused(root)` | open or close the focused `Expander`, open or close the selected `TreeView` branch, open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
-| `dismissPopups(root)` | close every open popup submenu in the tree; Escape and a click outside the popup call it |
+| `dismissPopups(root)` | close every open popup submenu, every expanded `Select` and every visible dismissible `Modal` in the tree; Escape and a click outside the popup call it. A visible non-dismissible modal consumes Escape without closing |
+| `tickAnimations(root)` | advance every `Spinner` in the tree by one frame and expire every timed `Toast`/`Tooltip`; the window loop calls it once per frame |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
 | `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
@@ -233,12 +234,13 @@ they are not part of the public API and are not documented for users.
 | --- | --- |
 | `Component()` | base for every widget: frame, `hover`/`pressed`/`focus`/`disabled` state, flex item properties (`withFlex(grow, shrink, basis)`), a corner radius (`withRadius(px)`, 0 by default) and no-op defaults; not drawn on its own |
 | `Component(...).withDisabled(true)` | disables an interactive widget: it is not hit, takes no focus and paints muted colours; `withDisabled(false)` restores it |
-| `Window(title, width, height, child)` | top-level frame and background; `withResponsive()` makes it follow the viewport passed to `layout`/`layoutWith` instead of its constructor size, so a resizable host window reflows; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree |
+| `Window(title, width, height, child)` | top-level frame and background; `withResponsive()` makes it follow the viewport passed to `layout`/`layoutWith` instead of its constructor size, so a resizable host window reflows; `withOverlay(child, x, y)` adds a layer drawn above `child`, hit-tested first and clipped to the window, for popups and menus that must escape the content tree. Pass an array (or use `withOverlays(children, x, y)`) to compose the widgets into one `Overlay`, so a modal, a toast and a tooltip share the slot |
 | `Column(gap, children)` | vertical stack |
 | `Row(gap, children)` | horizontal stack |
 | `FlexLayout(direction, children)` | flex container; `direction` is `layout.Direction.ROW` or `layout.Direction.COLUMN`. `withGap(px)`, `withJustify(justify)`, `withAlign(align)`, `withWrap(bool)`, `withAlignContent(alignContent)` and `withPadding(px)` configure it. Children opt into growing, shrinking and a fixed basis with `withFlex(grow, shrink, basis)`; a negative basis keeps the measured main size. See [FlexLayout](#flexlayout) |
 | `GridLayout(columns, children)` | fixed-column grid; cells share the inner width, each row takes its tallest child, and children wrap left to right and top to bottom. `withColumns(count)`, `withGap(px)` and `withPadding(px)` configure it. See [GridLayout](#gridlayout) |
-| `StackLayout(children)` | overlay container; every child occupies the same box, later children paint on top, and hit testing walks in reverse paint order. `withAlign(align)` chooses `START`, `CENTER`, `END` or `STRETCH` (the default), and `withPadding(px)` insets the box. See [StackLayout](#stacklayout) |
+| `StackLayout(children)` | overlay container; every child occupies the same box, later children paint on top, and hit testing walks in reverse paint order. `withAlign(align)` chooses `START`, `CENTER`, `END` or `STRETCH` (the default), and `withPadding(px)` insets the box. It shrink-wraps its children. See [StackLayout](#stacklayout) |
+| `Overlay(children)` | viewport-filling layer container; every child gets the whole inner box, later children paint on top and hit testing walks in reverse paint order. Use it as the one `Window` overlay when a modal, a toast and a tooltip must share a frame; `add(child, x, y)` places a later child at a fixed offset instead of filling the box, and `withPadding(px)` insets it. Unlike `StackLayout` it fills the viewport |
 | `CenterLayout(child)` | one child centered in the box; `withAlignment(horizontal, vertical)` chooses `START`, `CENTER`, `END` or `STRETCH` per axis, and `withPadding(px)` insets the box. See [CenterLayout](#centerlayout) |
 | `SplitLayout(direction, first, second)` | two panes split by `ratio` percent along `direction` (`ROW` or `COLUMN`); `withRatio(percent)`, `withGap(px)`, `withDivider(bool)`, `withDividerColor(color)` and `withPadding(px)` configure it. See [SplitLayout](#splitlayout) |
 | `Padding(all, child)` | inset one child |
@@ -250,6 +252,12 @@ they are not part of the public API and are not documented for users.
 | `Badge(label)` | small coloured label; `withStyle(background, color)`, `withSize(px)` and `withPadding(x, y)` adjust it. Display-only |
 | `Chip(label, selected, onChange)` | compact toggle label for filters and tags; a click or Space flips `selected` and calls `onChange(selected)`. `withStyle(background, selectedBackground, hoverBackground, color, selectedColor)` and `withSize(paddingX, paddingY, size)` adjust it. Focusable and disabled-aware |
 | `Alert(message, onClose)` | coloured message banner; `withTitle(text)`, `withKind("info"/"success"/"warning"/"error")`, `withStyle(background, borderColor, color, accentColor)` and `withSize(padding, size)` adjust it. When `onClose` is not nil it paints a close button and a click on it runs the callback; otherwise it is display-only |
+| `Select(options, selected, onChange)` | selector; the header opens an in-place option list on a click, Space or Return. A click on an option selects it, closes the list and runs `onChange(index)`; Left/Right (or Up/Down) change the selection while collapsed and the highlight while expanded. `withMultiple(onSelectionChange)` makes it a checkbox list: a row click toggles it and keeps the list open, `selectedItems`/`selectedCount()`/`selectedLabels()`/`isSelected(index)` expose the selection, and `onSelectionChange(indexes)` receives the selected indexes. `withSearchable(true)` adds a filter row; `ui.insertText`/`ui.backspaceFocused` drive it, `search`/`searchBackspace`/`clearSearch` call it directly, and Return selects the highlighted match. `withOptions`, `withStyle`, `withSize` and `withDisabled` adjust it |
+| `TabView(labels, contents, selected, onChange)` | `Tabs` header plus the body of the selected tab; `contents` holds one widget per label, and changing the tab swaps the body and runs `onChange(index)`. `withGap` and `withStyle` adjust it |
+| `Spinner()` | three-dot indeterminate loading indicator; `withSize`, `withGap`, `withStyle`, `withFrame` and `tick()` adjust it. Display-only; `ui.tickAnimations(root)` advances it from the window loop |
+| `Modal(title, child, width, height, onClose)` | full-viewport scrim with a centered card; place it as `Window.withOverlay(modal, 0, 0)`. `withSize`, `withPadding`, `withDismissible`, `withStyle`, `withScrim`, `show`, `hide` and `close` adjust it. While visible, focus traversal is trapped in the modal; the close button, a scrim click when dismissible, and Escape run `onClose` |
+| `Toast(message, kind, onClose)` | notification banner with `Alert` colours and an optional close button; `show(message)`, `showFor(message, ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withKind` and the `Alert` styling methods adjust it. Place it with `Window.withOverlay(toast, x, y)`; `withTimeout` expires it through `ui.tickAnimations(root)` and runs `onClose`, while a zero timeout leaves expiry to the owner |
+| `Tooltip(message)` | floating label primitive; `show`, `showFor(ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withStyle` and `withSize` adjust it. It never takes focus or pointer events. Place it with `Window.withOverlay(tooltip, x, y)` and toggle it from the owner's hover state; a timeout hides it through `ui.tickAnimations(root)` |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
@@ -294,7 +302,7 @@ method table, so the VM and `oskel build` run the same code.
 `withDisabled(true)` is meaningful on the interactive widgets (`Button`,
 `Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Input`, `Slider`,
 `DoubleSlider`, `List`, `Table`, `TreeView`, `Breadcrumb`, `Menu`, `MenuBar`,
-`Tabs`, `Expander`, `Rating`, `Chip`, `Pagination` and `Stepper`). It clears
+`Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper` and `Select`). It clears
 hover, pressed and focus, makes `hitTest` return `nil`, removes the widget from
 focus traversal, and turns every pointer, keyboard, drag and IME handler into a
 no-op. Disabling an `Expander` disables its child too, so the whole section is
@@ -561,6 +569,51 @@ children on the main axis and the larger child on the cross axis; `place`
 resolves the actual panes. A split paints nothing except the optional divider
 and walks like a `Column` for focus, hit testing, pointer state and scrolling.
 
+### Application widgets
+
+The application layer adds a selector, a tab body, a loading indicator and the
+three overlay primitives:
+
+```oskel
+let select = ui.Select(["Draft", "Published"], 0, (index) => print(index))
+  .withSearchable(true);
+let tags = ui.Select(["UI", "Compiler", "Runtime"], 0, nil)
+  .withMultiple((indexes) => print(indexes));
+let tabs = ui.TabView(["Overview", "History"],
+  [ui.Text("Overview body", 14), ui.Text("History body", 14)], 0, (index) => {});
+let loading = ui.Spinner();
+
+let modal = ui.Modal("Delete item?",
+  ui.Row(8, [ui.Button("Cancel", close), ui.Button("Delete", remove)]),
+  320, 180, close);
+let root = ui.Window("Demo", 640, 480, ui.Column(12, [select, tabs, loading]));
+root.withOverlay([modal], 0, 0);
+```
+
+`Modal` fills the overlay viewport and centers its card. While it is visible,
+focus traversal stays inside the modal; a scrim click closes it only when
+`withDismissible(true)` and an `onClose` callback exist, and Escape calls
+`dismissPopups`, which closes it through the same callback. `close()` hides it
+and runs the callback, so a callback may remove the overlay or leave it in place.
+
+`Toast` and `Tooltip` are overlay primitives. Their `show`/`hide` are driven
+by the owner, and `withTimeout(ms)`/`showFor(...)` add an automatic expiry
+measured from the last `show`; `ui.tickAnimations(root)` expires them, and a
+timed `Toast` runs its `onClose`. `Window` has one overlay slot: pass an array
+to `withOverlay`, use `withOverlays`, or compose the layers in
+`ui.Overlay([...])` when a modal, a toast and a tooltip must share a frame;
+`Overlay.add(child, x, y)` positions a layer that should not fill the box.
+`Spinner` is advanced by the same `ui.tickAnimations(root)`, which the window
+loop calls every frame; a headless test calls `tick()` or `tickAnimations()`
+directly.
+
+`Select` expands its option list in place, so it changes the measured height of
+its parent instead of opening a floating panel. `withSearchable(true)` adds a
+filter row: the window loop sends text input and Backspace to the focused
+`Select`, and Return selects the highlighted match. `withMultiple` turns the
+list into checkboxes; row clicks toggle without closing it, and
+`onSelectionChange(indexes)` receives the selected indexes.
+
 ## Display list
 
 `commands(root)` returns an array in paint order:
@@ -639,11 +692,19 @@ build.
   Up/Down preserve the caret's horizontal offset as closely as the target row
   allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
   viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
-- There is no border or animation beyond the window's per-frame redraw.
-  Alignment is available through `StackLayout` (and `FlexLayout`'s
-  cross-axis `Align`); a single child can be aligned by putting it in a
-  one-child `StackLayout`.
-  `Image` loads from a file path, scales into its box and silently draws
+- There is no border or transition animation beyond the window's per-frame
+  redraw; `Spinner` is the animated widget and `Toast`/`Tooltip` have
+  expiration timers. Alignment is available through `CenterLayout`,
+  `StackLayout` and `FlexLayout`'s cross-axis `Align`.
+- `Select` starts single-choice and expands in place. `withMultiple` turns it
+  into a checkbox list, and `withSearchable` adds a case-insensitive substring
+  filter driven by `ui.insertText`/`ui.backspaceFocused`; there is no fuzzy or
+  regular-expression search. `Modal`, `Toast` and `Tooltip` share the one
+  `Window` overlay slot: pass an array to `withOverlay`, use
+  `withOverlays`, or compose them in `Overlay`. A `Toast`/`Tooltip` timeout is
+  measured with `clock()` from the last `show`; without a timeout the owner
+  still calls `show` and `hide`.
+- `Image` loads from a file path, scales into its box and silently draws
   nothing when the renderer cannot decode the file; `withFit("contain")` and
   `withFit("cover")` preserve the source ratio once the renderer knows the
   decoded dimensions. `Scroll` scrolls vertically by default and horizontally
@@ -750,6 +811,7 @@ build.
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

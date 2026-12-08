@@ -1,5 +1,6 @@
 // `std.ui.widgets.Window` is a class module: one file, one public class.
 
+import std.ui.layout as layout;
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
@@ -30,13 +31,24 @@ class Window extends Component {
     return self;
   }
 
-  // A second layer drawn above `child` and hit-tested first, for popups and
-  // menus that must escape the content tree. It is clipped to the window.
+  // A layer drawn above `child` and hit-tested first, for popups and menus
+  // that must escape the content tree. It is clipped to the window. Passing an
+  // array composes the widgets into one `Overlay`, so a modal, a toast and a
+  // tooltip can share the slot.
   fn withOverlay(child, x: int, y: int) {
-    self.overlay = child;
+    if (type(child) == "array") {
+      self.overlay = layout.Overlay(child);
+    } else {
+      self.overlay = child;
+    }
     self.overlayX = x;
     self.overlayY = y;
     return self;
+  }
+
+  // A named form for an array overlay at `(x, y)`.
+  fn withOverlays(children: array, x: int, y: int) {
+    return self.withOverlay(children, x, y);
   }
 
   // A horizontal menu bar. It takes the top `height` pixels of the window and
@@ -69,8 +81,8 @@ class Window extends Component {
     }
     self.child.place(x, childY, self.width, childH, measure);
     if (self.overlay != nil) {
-      let size = self.overlay.measure(self.width, measure);
       _ = self.overlay.withViewport(x, y, self.width, self.height);
+      let size = self.overlay.measure(self.width, measure);
       self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
                          measure);
     }

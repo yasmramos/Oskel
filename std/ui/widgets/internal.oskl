@@ -100,23 +100,29 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 }
 
 // Container kinds that hold an array of children. `RadioGroup` and `FormField`
-// extend `Column`; the layout containers walk the same way.
+// extend `Column`, `TabView` owns a header and a body, and the layout
+// containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
          kind == "FormField" || kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
-         kind == "SplitLayout";
+         kind == "SplitLayout" || kind == "TabView" || kind == "Overlay";
 }
 
-// Container kinds that hold one child. `Card` extends `Panel`; `Expander`
-// hides its child while collapsed, which `visibleChild` answers.
+// Container kinds that hold one child. `Card` extends `Panel`; `Expander` and
+// `Modal` hide their child while collapsed or invisible, which `visibleChild`
+// answers.
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
-         kind == "Card" || kind == "Expander" || kind == "CenterLayout";
+         kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
+         kind == "Modal";
 }
 
 fn visibleChild(node: any): any {
   if (type(node) == "Expander" && !node.expanded) {
+    return nil;
+  }
+  if (type(node) == "Modal" && !node.visible) {
     return nil;
   }
   return node.child;
@@ -166,6 +172,31 @@ fn walk(node: any, visit: function): void {
   }
 }
 
+// The visible `Modal` inside an overlay tree, or nil. An overlay may be the
+// modal itself or a container that composes several layers.
+fn visibleModal(node: any): any {
+  let kind = type(node);
+  if (kind == "Modal") {
+    return node.visible ? node : nil;
+  }
+  if (isSingleChild(kind)) {
+    let child = visibleChild(node);
+    if (child != nil) {
+      return visibleModal(child);
+    }
+    return nil;
+  }
+  if (isColumnLike(kind)) {
+    for child in node.children {
+      let found = visibleModal(child);
+      if (found != nil) {
+        return found;
+      }
+    }
+  }
+  return nil;
+}
+
 // Interactive widgets in tree order. Focus traversal is deliberately a free
 // helper over the class names, so adding a widget does not widen `Widget` with
 // a method every container has to forward.
@@ -201,7 +232,7 @@ fn collectFocusable(node: any, out: array): void {
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
       kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
-      kind == "Stepper") {
+      kind == "Stepper" || kind == "Select") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
@@ -217,11 +248,19 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Window") {
+    if (node.overlay != nil) {
+      let modal = visibleModal(node.overlay);
+      if (modal != nil) {
+        collectFocusable(modal, out);
+        return;
+      }
+    }
     if (node.menuBar != nil) {
       collectFocusable(node.menuBar, out);
     }
     collectFocusable(node.child, out);
-    if (node.overlay != nil) {
+    if (node.overlay != nil &&
+        !(type(node.overlay) == "Modal" && !node.overlay.visible)) {
       collectFocusable(node.overlay, out);
     }
     return;
@@ -280,7 +319,7 @@ fn focusHit(root: any, x: int, y: int): bool {
       kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
       kind != "Expander" && kind != "Rating" && kind != "Chip" &&
-      kind != "Pagination" && kind != "Stepper") {
+      kind != "Pagination" && kind != "Stepper" && kind != "Select") {
     return clearFocus(root);
   }
   let list = [];
@@ -330,12 +369,17 @@ fn scrollHit(node: any, x: int, y: int): any {
     }
     return scrollHit(node.child, x, y);
   }
-  if (kind == "Padding" || kind == "Panel" || kind == "CenterLayout") {
-    return scrollHit(node.child, x, y);
+  if (kind == "Padding" || kind == "Panel" || kind == "CenterLayout" ||
+      kind == "Modal") {
+    let child = visibleChild(node);
+    if (child == nil) {
+      return nil;
+    }
+    return scrollHit(child, x, y);
   }
   if (kind == "Column" || kind == "Row" || kind == "FlexLayout" ||
       kind == "GridLayout" || kind == "StackLayout" ||
-      kind == "SplitLayout") {
+      kind == "SplitLayout" || kind == "TabView" || kind == "Overlay") {
     for child in node.children {
       let hit = scrollHit(child, x, y);
       if (hit != nil) {
@@ -493,6 +537,18 @@ fn focusedNode(root: any): any {
 
 fn dismissPopups(node: any): bool {
   let kind = type(node);
+  if (kind == "Select") {
+    return node.collapse();
+  }
+  if (kind == "Modal") {
+    if (!node.visible) {
+      return false;
+    }
+    if (node.dismissible) {
+      _ = node.close();
+    }
+    return true;
+  }
   if (kind == "Menu") {
     return node.dismissPopups();
   }
