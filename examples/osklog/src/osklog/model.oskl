@@ -1,0 +1,185 @@
+// The value model shared by the reader, the query engine and the renderer.
+//
+// A record is an ordinary Oskel value: a JSON object is a map, a CSV row is a
+// map keyed by the header and a plain-text line is `{line: ...}`. Keeping the
+// record as the language's own value is what lets `--select`, `--where` and
+// `--stats` share one field accessor.
+
+// The scanner import precedes `std.json`: loading a module restores the
+// session namespace, and the later import rebinds the table these functions
+// read.
+import osklog.jsonl.*;
+import std.json;
+
+// Splits `text` into lines, dropping a final empty line and the `\r` of a
+// CRLF pair. An empty document answers `[]`, not `[""]`.
+@MustUse
+fn splitLines(text: string): array {
+  let raw = text.split("\n");
+  let lines = [];
+  for line in raw {
+    var clean = line;
+    if (len(clean) > 0 && clean[len(clean) - 1] == "\r") {
+      clean = clean[0:len(clean) - 1];
+    }
+    lines.push(clean);
+  }
+  if (len(lines) > 0 && lines[len(lines) - 1] == "") {
+    lines.pop();
+  }
+  return lines;
+}
+
+// The first line that is not blank, trimmed. Used by format detection so a
+// leading blank line does not hide a JSON document.
+@MustUse
+fn firstContentLine(lines: array): string {
+  for line in lines {
+    let trimmed = line.trim();
+    if (trimmed != "") {
+      return trimmed;
+    }
+  }
+  return "";
+}
+
+// The second line that is not blank, trimmed. The detector uses it to tell a
+// JSON-lines stream (the second line starts `{` or `[`) from a pretty-printed
+// object (the second line starts a key).
+@MustUse
+fn secondContentLine(lines: array): string {
+  var seen = 0;
+  for line in lines {
+    let trimmed = line.trim();
+    if (trimmed != "") {
+      seen = seen + 1;
+      if (seen == 2) {
+        return trimmed;
+      }
+    }
+  }
+  return "";
+}
+
+// The value at a dotted path (`request.status`), or `nil` when a segment is
+// missing or the value is not a map.
+@MustUse
+fn getField(record: any, path: string): any {
+  if (path == "") {
+    return record;
+  }
+  if (type(record) != "map") {
+    return nil;
+  }
+  let parts = path.split(".");
+  var current = record;
+  for part in parts {
+    if (type(current) != "map") {
+      return nil;
+    }
+    current = current[part];
+  }
+  return current;
+}
+
+// A value as the text a table cell or a comparison uses. A collection keeps
+// its JSON spelling so a nested field is still readable.
+@MustUse
+fn cellText(value: any): string {
+  if (value == nil) {
+    return "";
+  }
+  let kind = type(value);
+  if (kind == "string") {
+    return value;
+  }
+  if (kind == "array" || kind == "map") {
+    return std.json.stringify(value);
+  }
+  return str(value);
+}
+
+// True for the three numeric runtime types.
+@MustUse
+fn isNumber(value: any): bool {
+  let kind = type(value);
+  return kind == "int" || kind == "double" || kind == "float";
+}
+
+// A numeric value, coercing a numeric string. A CSV field is always a string,
+// so `status >= 500` must compare "500" as a number, not as text. Answers
+// `nil` when the value is not numeric.
+@MustUse
+fn asNumber(value: any): any {
+  if (isNumber(value)) {
+    return value;
+  }
+  if (type(value) == "string") {
+    let parsed = std.json.tryParse(value);
+    if (parsed.ok && isNumber(parsed.value)) {
+      return parsed.value;
+    }
+  }
+  return nil;
+}
+
+// Orders two record values. Numbers compare numerically (a numeric string is
+// coerced), everything else compares as its cell text. `nil` sorts first.
+@MustUse
+fn compareValues(left: any, right: any): int {
+  if (left == nil || right == nil) {
+    if (left == nil && right == nil) {
+      return 0;
+    }
+    return left == nil ? -1 : 1;
+  }
+  let leftNumber = asNumber(left);
+  let rightNumber = asNumber(right);
+  if (leftNumber != nil && rightNumber != nil) {
+    let a = double(leftNumber);
+    let b = double(rightNumber);
+    if (a < b) {
+      return -1;
+    }
+    if (a > b) {
+      return 1;
+    }
+    return 0;
+  }
+  let a = cellText(left);
+  let b = cellText(right);
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
+// The value of a field in a row. A JSON-lines row is read by the scanner, so
+// only the requested field is decoded; a parsed row (JSON document, CSV or
+// text) already has a map.
+@MustUse
+fn rowField(row: map, path: string): any {
+  if (row.json == true) {
+    return rawToValue(findFieldRaw(str(row.raw), path));
+  }
+  return getField(row.record, path);
+}
+
+// The columns of a row when no `--select` was given. A JSON-lines row takes
+// the keys of its own object; a parsed row takes the map's keys.
+@MustUse
+fn rowKeys(row: map): array {
+  if (row.json == true) {
+    return topLevelKeys(str(row.raw));
+  }
+  let keys = [];
+  if (type(row.record) == "map") {
+    for key, value in row.record {
+      keys.push(key);
+    }
+  }
+  return keys;
+}

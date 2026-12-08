@@ -1,0 +1,10 @@
+{"time":"2026-12-08T10:00:00Z","level":"info","status":200,"latency_ms":12.5,"method":"GET","path":"/","msg":"ok"}
+{"time":"2026-12-08T10:00:01Z","level":"info","status":200,"latency_ms":8.2,"method":"GET","path":"/health","msg":"ok"}
+{"time":"2026-12-08T10:00:02Z","level":"warn","status":404,"latency_ms":3.1,"method":"GET","path":"/missing","msg":"not found"}
+{"time":"2026-12-08T10:00:03Z","level":"error","status":500,"latency_ms":220.7,"method":"POST","path":"/api/orders","msg":"database timeout"}
+{"time":"2026-12-08T10:00:04Z","level":"info","status":201,"latency_ms":42.0,"method":"POST","path":"/api/orders","msg":"created"}
+{"time":"2026-12-08T10:00:05Z","level":"error","status":503,"latency_ms":980.4,"method":"GET","path":"/api/search","msg":"upstream unavailable"}
+{"time":"2026-12-08T10:00:06Z","level":"info","status":200,"latency_ms":15.9,"method":"GET","path":"/api/orders","msg":"ok"}
+{"time":"2026-12-08T10:00:07Z","level":"debug","status":200,"latency_ms":1.2,"method":"GET","path":"/metrics","msg":"scrape"}
+{"time":"2026-12-08T10:00:08Z","level":"warn","status":429,"latency_ms":5.5,"method":"GET","path":"/api/orders","msg":"rate limited"}
+{"time":"2026-12-08T10:00:09Z","level":"info","status":200,"latency_ms":19.3,"method":"GET","path":"/api/orders","msg":"ok"}

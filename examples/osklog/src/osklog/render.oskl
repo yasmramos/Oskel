@@ -1,0 +1,254 @@
+// The output half: a colored table, JSON lines, CSV and the `--stats` card.
+//
+// Table output is for a human and streams only after the matches are known,
+// because a column width depends on every cell. JSON and CSV stream a row at
+// a time, so `--json | head` and `--csv > report.csv` do not buffer the input.
+
+// The module imports precede the std imports: loading a module restores the
+// session namespace, and a later `std` import rebinds the table these
+// functions read.
+import osklog.jsonl.*;
+import osklog.model.*;
+import osklog.query.*;
+import std.csv;
+import std.json;
+import std.stats;
+import std.sys;
+import std.terminal;
+
+// A number as a short string: integers unchanged, doubles rounded to two
+// decimals so a latency card reads `42.37`, not `42.36842105263158`.
+@MustUse
+fn fmtNumber(value: any): string {
+  if (type(value) == "int") {
+    return str(value);
+  }
+  if (type(value) == "double" || type(value) == "float") {
+    let rounded = round(double(value) * 100.0) / 100.0;
+    return str(rounded);
+  }
+  return cellText(value);
+}
+
+// The quantile of an already sorted, non-empty sample. `std.stats.quantile`
+// sorts its input, and the stats card needs three quantiles from one sort.
+@MustUse
+fn quantileSorted(ordered: array, q: double): double {
+  let n = len(ordered);
+  if (n == 1) {
+    return double(ordered[0]);
+  }
+  let position = q * double(n - 1);
+  let lower = int(floor(position));
+  let upper = lower + 1;
+  if (upper >= n) {
+    return double(ordered[n - 1]);
+  }
+  let fraction = position - double(lower);
+  if (fraction == 0.0) {
+    return double(ordered[lower]);
+  }
+  let lo = double(ordered[lower]);
+  let hi = double(ordered[upper]);
+  return lo + fraction * (hi - lo);
+}
+
+// The ANSI style of one cell, chosen from the column name. An unknown column
+// is left plain; a value the rule does not recognise is left plain too.
+@MustUse
+fn styleCell(column: string, value: any, text: string): string {
+  let name = column.lower();
+  if (name == "status" || name == "status_code" || name == "code" || name == "http_status") {
+    let number = asNumber(value);
+    if (number != nil) {
+      let code = int(number);
+      if (code >= 500) {
+        return std.terminal.style(text, "red", "bold");
+      }
+      if (code >= 400) {
+        return std.terminal.red(text);
+      }
+      if (code >= 300) {
+        return std.terminal.yellow(text);
+      }
+      if (code >= 200) {
+        return std.terminal.green(text);
+      }
+    }
+  }
+  if (name == "level" || name == "severity") {
+    let level = cellText(value).lower();
+    if (level == "error" || level == "fatal" || level == "critical") {
+      return std.terminal.style(text, "red", "bold");
+    }
+    if (level == "warn" || level == "warning") {
+      return std.terminal.yellow(text);
+    }
+    if (level == "info") {
+      return std.terminal.green(text);
+    }
+    if (level == "debug" || level == "trace") {
+      return std.terminal.style(text, "dim");
+    }
+  }
+  return text;
+}
+
+// Prints `rows` as an aligned table. `columns` empty means "the keys of the
+// first record", which is what a JSONL stream with a stable shape wants.
+fn renderTable(rows: array, columns: array, color: bool): void {
+  if (len(rows) == 0) {
+    return;
+  }
+  let cols = columns;
+  if (len(cols) == 0) {
+    for key in rowKeys(rows[0]) {
+      cols.push(key);
+    }
+  }
+  if (len(cols) == 0) {
+    return;
+  }
+  let widths = [];
+  var i = 0;
+  while (i < len(cols)) {
+    widths.push(len(str(cols[i])));
+    i = i + 1;
+  }
+  for row in rows {
+    i = 0;
+    while (i < len(cols)) {
+      let text = cellText(rowField(row, str(cols[i])));
+      if (len(text) > widths[i]) {
+        widths[i] = len(text);
+      }
+      i = i + 1;
+    }
+  }
+  var header = "";
+  i = 0;
+  while (i < len(cols)) {
+    let text = str(cols[i]).padEnd(widths[i]);
+    header = header + (i > 0 ? "  " : "") + (color ? std.terminal.bold(text) : text);
+    i = i + 1;
+  }
+  print(header);
+  var rule = "";
+  i = 0;
+  while (i < len(cols)) {
+    rule = rule + (i > 0 ? "  " : "") + "-".repeat(widths[i]);
+    i = i + 1;
+  }
+  print(color ? std.terminal.style(rule, "dim") : rule);
+  for row in rows {
+    var line = "";
+    i = 0;
+    while (i < len(cols)) {
+      let column = str(cols[i]);
+      let value = rowField(row, column);
+      let padded = cellText(value).padEnd(widths[i]);
+      line = line + (i > 0 ? "  " : "") + (color ? styleCell(column, value, padded) : padded);
+      i = i + 1;
+    }
+    print(line);
+  }
+}
+
+// One JSON line, projected over `columns` when a selection is active. A
+// JSON-lines row copies its raw values, so no value is parsed and re-encoded.
+fn renderJson(row: map, columns: array): void {
+  if (row.json == true) {
+    if (len(columns) == 0) {
+      print(str(row.raw));
+    } else {
+      print(rawProjection(str(row.raw), columns));
+    }
+    return;
+  }
+  if (len(columns) > 0) {
+    print(std.json.stringify(selectRecord(row.record, columns)));
+    return;
+  }
+  print(std.json.stringify(row.record));
+}
+
+// The original text of a row, unchanged.
+fn renderRaw(row: map): void {
+  print(str(row.raw));
+}
+
+// The CSV header. `columns` must not be empty: CSV has no zero-field record.
+fn renderCsvHeader(columns: array): void {
+  print(std.csv.stringify([columns]));
+}
+
+// One CSV row, projected over `columns`.
+fn renderCsvRow(row: map, columns: array): void {
+  let values = [];
+  for column in columns {
+    values.push(cellText(rowField(row, str(column))));
+  }
+  print(std.csv.stringify([values]));
+}
+
+// The `--stats` card. It computes one sort and three quantiles from it, then
+// prints either the table, one JSON object or one CSV row.
+fn renderStats(field: string, values: array, output: string, color: bool): void {
+  if (len(values) == 0) {
+    eprint("osklog: no numeric values for '" + field + "'");
+    std.sys.exit(1);
+  }
+  let ordered = values.sorted();
+  let count = len(values);
+  let mean = std.stats.mean(values);
+  let median = quantileSorted(ordered, 0.5);
+  let deviation = std.stats.stddev(values);
+  let minimum = ordered[0];
+  let maximum = ordered[count - 1];
+  let p95 = quantileSorted(ordered, 0.95);
+  let p99 = quantileSorted(ordered, 0.99);
+  if (output == "json") {
+    let summary = {
+      field: field,
+      count: count,
+      mean: mean,
+      median: median,
+      stddev: deviation,
+      min: minimum,
+      max: maximum,
+      p95: p95,
+      p99: p99,
+    };
+    print(std.json.stringify(summary));
+    return;
+  }
+  if (output == "csv") {
+    let columns = ["field", "count", "mean", "median", "stddev", "min", "max", "p95", "p99"];
+    let row = [
+      field,
+      str(count),
+      fmtNumber(mean),
+      fmtNumber(median),
+      fmtNumber(deviation),
+      fmtNumber(minimum),
+      fmtNumber(maximum),
+      fmtNumber(p95),
+      fmtNumber(p99),
+    ];
+    print(std.csv.stringify([columns, row]));
+    return;
+  }
+  let record = {
+    field: field,
+    count: str(count),
+    mean: fmtNumber(mean),
+    median: fmtNumber(median),
+    stddev: fmtNumber(deviation),
+    min: fmtNumber(minimum),
+    max: fmtNumber(maximum),
+    p95: fmtNumber(p95),
+    p99: fmtNumber(p99),
+  };
+  renderTable([{record: record, raw: "", json: false}],
+    ["field", "count", "mean", "median", "stddev", "min", "max", "p95", "p99"], color);
+}

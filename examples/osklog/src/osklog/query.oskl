@@ -1,0 +1,188 @@
+// The query half: `--where`, `--select` and the regular-expression filter.
+//
+// A `--where` condition is a small map `{field, op, value, raw, regex}`. The
+// syntax is deliberately not a general expression language: `field OP value`
+// covers the log query everyone writes (`status >= 500`, `level = error`,
+// `msg ~ timeout`) and keeps the parser small enough to audit.
+//
+// Parsing returns a result map `{ok, condition, error}` instead of raising,
+// because `catch` recovers error values, not runtime errors, and a typo in a
+// command line must be a clean usage error rather than a stack trace.
+
+// The module import precedes the std imports: loading a module restores the
+// session namespace, and a later `std` import rebinds the table these
+// functions read.
+import osklog.model.*;
+import std.json;
+import std.regex;
+
+// The first occurrence of any candidate, or -1. Candidates are tried in the
+// order given, so a caller lists two-character operators before one-character
+// ones.
+@MustUse
+fn _firstOf(text: string, candidates: array): map {
+  var best = -1;
+  var found = "";
+  for candidate in candidates {
+    let at = text.indexOf(candidate);
+    if (at >= 0 && (best < 0 || at < best)) {
+      best = at;
+      found = candidate;
+    }
+  }
+  return {at: best, text: found};
+}
+
+// Parses one `field OP value` condition. The value is JSON when it can be
+// (`500`, `true`, `null`, `"error"`), otherwise the literal text. A `~`
+// condition compiles its pattern once, here.
+@MustUse
+fn parseWhere(text: string): map {
+  let trimmed = text.trim();
+  if (trimmed == "") {
+    return {ok: false, condition: nil, error: "the condition is empty"};
+  }
+  var match = _firstOf(trimmed, [">=", "<=", "==", "!=", "~="]);
+  if (match.at < 0) {
+    match = _firstOf(trimmed, [">", "<", "=", "~"]);
+  }
+  var op = match.text;
+  var at = match.at;
+  if (op == "") {
+    let containsAt = trimmed.indexOf(" contains ");
+    if (containsAt >= 0) {
+      op = " contains ";
+      at = containsAt;
+    }
+  }
+  if (op == "") {
+    return {
+      ok: false,
+      condition: nil,
+      error: "expected 'field OP value' with OP one of =, ==, !=, >, >=, <, <=, ~, contains",
+    };
+  }
+  let field = trimmed[0:at].trim();
+  if (field == "") {
+    return {ok: false, condition: nil, error: "the field name is empty"};
+  }
+  let valueText = trimmed[at + len(op):len(trimmed)].trim();
+  if (valueText == "") {
+    return {ok: false, condition: nil, error: "the value is empty"};
+  }
+  if (op == "~=") {
+    op = "~";
+  }
+  if (op == " contains ") {
+    op = "contains";
+  }
+  let parsed = std.json.tryParse(valueText);
+  let value = parsed.ok ? parsed.value : valueText;
+  let condition = {field: field, op: op, value: value, raw: valueText, regex: nil};
+  if (op == "~") {
+    let compiled = std.regex.tryCompile(cellText(value));
+    if (!compiled.ok) {
+      return {ok: false, condition: nil, error: "invalid regular expression: " + compiled.error};
+    }
+    condition.regex = compiled.value;
+  }
+  return {ok: true, condition: condition, error: nil};
+}
+
+// Parses every `--where` occurrence, stopping at the first malformed one.
+@MustUse
+fn parseWheres(values: array): map {
+  let conditions = [];
+  for value in values {
+    let parsed = parseWhere(str(value));
+    if (!parsed.ok) {
+      return {ok: false, conditions: conditions, error: parsed.error};
+    }
+    conditions.push(parsed.condition);
+  }
+  return {ok: true, conditions: conditions, error: nil};
+}
+
+// True when `actual` satisfies one condition.
+@MustUse
+fn _matchesValue(actual: any, condition: map): bool {
+  let op = str(condition.op);
+  if (op == "~") {
+    return std.regex.test(condition.regex, cellText(actual));
+  }
+  if (op == "contains") {
+    return cellText(actual).contains(cellText(condition.value));
+  }
+  let comparison = compareValues(actual, condition.value);
+  if (op == "=" || op == "==") {
+    return comparison == 0;
+  }
+  if (op == "!=") {
+    return comparison != 0;
+  }
+  if (op == ">") {
+    return comparison > 0;
+  }
+  if (op == ">=") {
+    return comparison >= 0;
+  }
+  if (op == "<") {
+    return comparison < 0;
+  }
+  if (op == "<=") {
+    return comparison <= 0;
+  }
+  return false;
+}
+
+// True when `record` satisfies one condition.
+@MustUse
+fn matchesWhere(record: any, condition: map): bool {
+  return _matchesValue(getField(record, str(condition.field)), condition);
+}
+
+// True when a raw row satisfies one condition. A JSON-lines row is read by the
+// scanner, so only the condition's field is decoded.
+@MustUse
+fn matchesWhereRow(row: map, condition: map): bool {
+  return _matchesValue(rowField(row, str(condition.field)), condition);
+}
+
+// True when every condition matches a raw row.
+@MustUse
+fn matchesAllRow(row: map, conditions: array): bool {
+  for condition in conditions {
+    if (!matchesWhereRow(row, condition)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Flattens repeated and comma-separated `--select` values into one column
+// list, preserving order and dropping empty entries.
+@MustUse
+fn parseColumns(values: array): array {
+  let columns = [];
+  for value in values {
+    for part in str(value).split(",") {
+      let name = part.trim();
+      if (name != "") {
+        columns.push(name);
+      }
+    }
+  }
+  return columns;
+}
+
+// The projection of `record` over `columns`. A missing field is present with a
+// `nil` value, so JSON output keeps the column instead of dropping it.
+@MustUse
+fn selectRecord(record: any, columns: array): map {
+  let selected = {};
+  for column in columns {
+    let name = str(column);
+    selected[name] = getField(record, name);
+  }
+  return selected;
+}

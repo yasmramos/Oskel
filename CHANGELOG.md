@@ -54,6 +54,18 @@ may change between minor versions.
   `tests/native_build_ui_browser.oskl`, `tests/native_build_wasm_exports.oskl`
   and their CTest entries.
 
+- **`examples/osklog`, a static log/JSON/CSV query CLI.** A complete `oskelp`
+  project that builds to one dependency-free executable: `--regex`, repeatable
+  `--where FIELD OP VALUE` (numeric, text, `contains` and `~` conditions),
+  `--select` with dotted paths, `--stats` (count, mean, median, stddev, min,
+  max, p95, p99) and table/JSON/CSV/raw output. It reads files, directories,
+  globs and standard input, auto-detects JSON lines, JSON documents, CSV and
+  text, and streams a JSON-lines source in 64 KiB chunks. The scanner reads
+  only the queried fields instead of building a map per line, so a large
+  `--count` query stays within the standard library's portable surface. The
+  `oskelp.example_osklog` CTest runs the unit tests, builds the binary and
+  compares the native queries with the VM's.
+
 - **Application widgets and an overlay container.** `std.ui` gains `Select`,
   `TabView`, `Spinner`, `Modal`, `Toast` and `Tooltip`, plus a viewport-filling
   `Overlay` container. `Select` expands its option list in place and supports
