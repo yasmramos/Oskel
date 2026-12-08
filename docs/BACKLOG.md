@@ -26,7 +26,7 @@ a section is a closed item.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 4 | 1 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 3 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 6 | 1 | 4 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 11 | 4 | 9 | 15 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 11 | 4 | 10 | 14 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 3 | 0 | 3 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 4 | 1 | 2 | 3 |
@@ -37,7 +37,7 @@ a section is a closed item.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 1 | 2 | 1 | 2 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 0 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 0 | 11 |
-| | **Total** | **0** | **20** | **62** | **34** | **31** | **85** |
+| | **Total** | **0** | **20** | **62** | **34** | **32** | **84** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1063,18 +1063,20 @@ a section is a closed item.
 
     A native JSON scanner would only move the allocation.
 
-50. **[P2]** `str(array)` is quadratic in the WebAssembly module, in time *and*
-    in memory. `str([0..n])` costs 211 ms at n = 5 000, 927 ms at 10 000,
-    7.7 s at 20 000 and runs out of memory at 40 000, while the VM and the AOT
-    binary render 60 000 elements in milliseconds -- the AOT `join` appends to
-    an `AotStringBuilder` and the module's `join` totals the bytes first, but
-    the `str`/`repr` of an array does not go through either: it concatenates
-    per element, so every partial string is copied again and the arena keeps
-    each one. That is the shape BACKLOG §6 item 36 fixed for `join` ("a new
-    bulk-string path is the same bug waiting to happen"), and it is why the
-    module half of the arena fixture (`native_build_wasm_arena_release.oskl`)
-    uses 2 000 elements instead of 60 000. Fix: render an array once, like
-    `join` does, and keep the fixture sizes in step.
+50. **[P2] [done]** `str(array)` was quadratic in the WebAssembly module, in
+    time *and* in memory: 211 ms at n = 5 000, 927 ms at 10 000, 7.7 s at
+    20 000 and out of memory at 40 000, while the VM and the AOT binary render
+    60 000 elements in milliseconds. The `str`/`repr` of an array or a map
+    concatenated per element, so every partial string was copied again and the
+    arena kept each one.
+
+    Both branches -- and `join`, which had its own copy of the same loop -- now
+    go through one emitter, `Runtime::emitAssembleParts`: the caller renders
+    each part once into a table and the assembler totals the bytes, allocates
+    the result exactly once and copies. 40 000 integers render in 2 ms and the
+    module no longer runs out of memory; `oskel.build_wasm_str_repr_large`
+    pins a large array, a 2 000-field map, the nested shapes, the empty ones
+    and a class instance against the VM.
 
 ---
 

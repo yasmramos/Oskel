@@ -553,7 +553,9 @@ void VM::installExterns(const Bytecode& proto) {
 }
 
 void VM::prepareSharedMethodTables(const Bytecode& proto) {
-  sharedMethodTables_.clear();
+  // A REPL entry can call a class builder compiled in an earlier entry, so an
+  // existing slot must stay valid across `run()` calls: clearing the vector
+  // here made `Point(3, 4)` in a later entry index an empty table.
   // A class whose method name is read as a value keeps the per-instance table,
   // exactly as the AOT backend does: the stored closure is then the value, so
   // two reads answer the same object and a reassignment cannot reach the

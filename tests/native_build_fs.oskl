@@ -77,7 +77,9 @@ fn main(): void {
   print(info.size);
   print(info.isFile);
   print(info.isDir);
-  print(info.modified > 0);
+  // A real Unix timestamp, not the reversed FILETIME words Windows used to
+  // produce (which is far above 2100).
+  print(info.modified > 1700000000 && info.modified < 4102444800);
   print(std.fs.dir.stat("sub").isDir);
   print(std.fs.dir.exists("a.txt"));
   print(std.fs.dir.isDir("sub"));

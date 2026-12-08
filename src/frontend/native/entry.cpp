@@ -1543,10 +1543,12 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 64);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movToMem(X64Reg::R12, 0, X64Reg::Rax);
-    // modified = filetime / 10000000 - epoch delta
-    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 52);
+    // modified = filetime / 10000000 - epoch delta. `ftLastWriteTime` is
+    // low/high at offsets 20/24 from the struct base, so the high word is the
+    // one that moves into the upper 32 bits.
+    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 56);
     code.shlImm8(X64Reg::Rax, 32);
-    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 56);
+    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 52);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movImm(X64Reg::R8, 10000000);
     code.divUnsigned(X64Reg::R8);
@@ -2839,10 +2841,12 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 64);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movToMem(X64Reg::R12, 0, X64Reg::Rax);
-    // modified = filetime / 10000000 - epoch delta
-    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 52);
+    // modified = filetime / 10000000 - epoch delta. `ftLastWriteTime` is
+    // low/high at offsets 20/24 from the struct base, so the high word is the
+    // one that moves into the upper 32 bits.
+    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 56);
     code.shlImm8(X64Reg::Rax, 32);
-    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 56);
+    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 52);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movImm(X64Reg::R8, 10000000);
     code.divUnsigned(X64Reg::R8);

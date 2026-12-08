@@ -31,6 +31,11 @@ file(COPY "${EXAMPLE_DIR}" DESTINATION "${WORK_DIR}"
   PATTERN ".oskel" EXCLUDE)
 set(project "${WORK_DIR}/osklog")
 
+include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
+if(WIN32)
+  oskel_prepare_hosted_cc()
+endif()
+
 set(ENV{OSKEL} "${OSKEL_EXE}")
 set(ENV{OSKELC} "${OSKELC_EXE}")
 unset(ENV{OSKEL_MODULE_ROOT})
@@ -106,7 +111,14 @@ require_success("oskelp test")
 require_contains("oskelp test" "${run_out}" "0 failed")
 
 # --- 2. the native binary builds -------------------------------------------
-run_oskelp(build)
+# `args()` reads the process argument vector. The freestanding Windows image
+# has no command line (PHASE 10.3b), so the CLI needs the hosted link there;
+# Linux keeps the freestanding image and macOS already defaults to hosted.
+set(native_mode_args "")
+if(WIN32)
+  set(native_mode_args --mode hosted)
+endif()
+run_oskelp(build ${native_mode_args})
 require_success("oskelp build")
 require_contains("oskelp build" "${run_out}" "built target/")
 

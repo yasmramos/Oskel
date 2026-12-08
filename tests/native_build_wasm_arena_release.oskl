@@ -4,11 +4,10 @@
 // AOT backend, and every value here has to match the VM, where the pair is a
 // no-op.
 //
-// The sizes are small on purpose: this file is the *module* half of the
-// fixture, and `str(array)` is quadratic in the module today (BACKLOG §6 item
-// 50), so the 60 000-element shape of `native_build_arena_release.oskl` is out
-// of reach there. The shape is the same -- a scope per iteration, a nested
-// scope, a kept non-scalar and the raw pair.
+// The shape is the same as the AOT fixture's -- a scope per iteration, a nested
+// scope, a kept non-scalar and the raw pair -- at the same size, so the render
+// that `mem.scoped` wraps is the linear one on both engines (BACKLOG §6 item
+// 50): a quadratic `str` ran out of memory here at 40 000 elements.
 
 import std.mem;
 
@@ -38,7 +37,7 @@ fn releaseWithString(): any {
 fn main(): void {
   var xs = [];
   var i = 0;
-  while (i < 2000) {
+  while (i < 60000) {
     xs.push(i);
     i += 1;
   }
