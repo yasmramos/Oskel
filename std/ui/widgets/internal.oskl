@@ -483,6 +483,9 @@ fn focusedNode(root: any): any {
 
 fn dismissPopups(node: any): bool {
   let kind = type(node);
+  if (kind == "Select") {
+    return node.collapse();
+  }
   if (kind == "Modal") {
     if (!node.visible) {
       return false;

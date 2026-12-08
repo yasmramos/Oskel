@@ -347,16 +347,25 @@ fn submitFocused(root: any): bool {
   if (internal.isTextInput(node)) {
     return node.submit();
   }
+  if (type(node) == "Select") {
+    return node.submit();
+  }
   return node.activate();
 }
 
 @MustUse
 fn insertText(root: any, text: string): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
+  if (node == nil) {
     return false;
   }
-  return node.insert(text);
+  if (internal.isTextInput(node)) {
+    return node.insert(text);
+  }
+  if (type(node) == "Select" && node.searchable && node.expanded) {
+    return node.search(text);
+  }
+  return false;
 }
 
 // SDL's text-editing event carries the composing string and the range the IME
@@ -401,10 +410,16 @@ fn textInputArea(root: any): array {
 @MustUse
 fn backspaceFocused(root: any): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
+  if (node == nil) {
     return false;
   }
-  return node.backspace();
+  if (internal.isTextInput(node)) {
+    return node.backspace();
+  }
+  if (type(node) == "Select" && node.searchable && node.expanded) {
+    return node.searchBackspace();
+  }
+  return false;
 }
 
 @MustUse
@@ -676,8 +691,9 @@ fn pointerCancel(root: any): bool {
   return hovered || pressed;
 }
 
-// Closes every open popup submenu in the tree; Escape and an outside click use
-// it. Returns whether a popup was open.
+// Closes every open popup submenu, expanded Select and dismissible visible
+// Modal in the tree; Escape and an outside click use it. Returns whether one
+// was open.
 @MustUse
 fn dismissPopups(root: any): bool {
   return internal.dismissPopups(root);
@@ -709,13 +725,14 @@ fn click(root: any, x: int, y: int): bool {
   return pointerUp(root, x, y);
 }
 
-// Advance every animated widget in the tree. The window loop calls this once
-// per frame; a headless test can call it directly. Returns whether anything
-// changed, so a caller may force a repaint.
+// Advance every animated or timed widget in the tree (Spinner, Toast and
+// Tooltip). The window loop calls this once per frame; a headless test can
+// call it directly. Returns whether anything changed, so a caller may force a
+// repaint.
 @MustUse
 fn tickAnimations(node: any): bool {
   let kind = type(node);
-  if (kind == "Spinner") {
+  if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip") {
     return node.tick();
   }
   if (kind == "Window") {
