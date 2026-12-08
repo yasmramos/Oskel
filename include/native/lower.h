@@ -47,6 +47,10 @@
 // instructions knows whether control can enter there some other way.
 std::unordered_set<std::size_t> jumpTargetIndices(const Bytecode& proto);
 
+// Whether `ins` writes register `reg`. Defined with the other shared bytecode
+// analyses in `method_table.cpp`, which `oskel` links without the AOT backend.
+bool writesRegister(const Instruction& ins, int reg);
+
 // Bound-method call fusion (BACKLOG §6 items 35 and 39). A method call compiles
 // to `R[a] = R[b].<const name>` followed by the argument evaluations and
 // `CALL R[a], n`, so the two instructions are *not* adjacent. The result holds

@@ -2,10 +2,12 @@
 //
 // A class is sugar over the map-plus-closures idiom the language already has:
 // the parser rewrites it into an ordinary top-level constructor function that
-// builds the instance as a map, stores every method as a closure capturing
+// builds the instance as a map, attaches a method table whose closures capture
 // `self`, runs `init` and returns the instance. It therefore adds one token
-// (`class`) and no AST node, opcode, compiler or VM change, and the AOT backend
-// runs the desugared program with no backend work (see tests/native_build_classes.oskl).
+// (`class`) and no AST node, opcode or compiler change, and the AOT backend
+// runs the desugared program with no backend work (see
+// tests/native_build_classes.oskl). The table itself is shared by the whole
+// class, not rebuilt per instance (PHASE 6.8, tests/102_shared_method_table.oskl).
 //
 // Instantiating is calling the class name (`Point(3, 4)`); there is no `new`.
 // `self` is explicit inside a method. Inheritance has its own fixtures in

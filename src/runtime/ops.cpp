@@ -384,6 +384,22 @@ void indexSet(Runtime& rt, const Value& object, const Value& index, Value value,
           line, col);
 }
 
+Value bindUserMethod(const Value& body, const Value& receiver) {
+  if (!body.isFunc()) return body;
+  const FuncPtr& function = body.funcPtr();
+  // Only a stored method body is rebound: a closure the program assigned to the
+  // member keeps its own captures. A body that never mentions `self` captures
+  // nothing, so there is no slot to substitute either.
+  if (!function->proto || !function->isMethodBody || function->upvalues.empty()) return body;
+  FuncPtr bound = makeRef<Function>();
+  bound->name = function->name;
+  bound->proto = function->proto;
+  bound->upvalues = function->upvalues;
+  bound->hasSelf = true;
+  bound->selfReceiver = receiver;
+  return Value(std::move(bound));
+}
+
 Value memberGet(Runtime &rt, const Value &object, const std::string &name,
                 int line, int col) {
   if (object.isError()) {
@@ -397,7 +413,7 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
       return *found;
     if (object.map().methods) {
       if (const Value *found = object.map().methods->get(name))
-        return *found;
+        return object.map().methods->sharedMethods ? bindUserMethod(*found, object) : *found;
     }
     if (name == "length")
       return Value(object.map().size());
@@ -429,7 +445,19 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
 void memberSet(Runtime &rt, const Value &object, const std::string &name,
                Value value, int line, int col) {
   if (object.isMap()) {
+    rt.invalidateBoundMethods();
     if (object.map().methods && object.map().methods->has(name)) {
+      if (object.map().methods->sharedMethods) {
+        // The table belongs to the class, not to this instance: a reassigned
+        // method must not reach its siblings, so the instance takes a copy.
+        MapPtr copy = makeRef<Map>();
+        copy->entries = object.map().methods->entries;
+        copy->rebuildIndex();
+        // The copy still holds the class's unbound bodies; only the entry
+        // being written becomes a plain closure.
+        copy->sharedMethods = true;
+        object.map().methods = std::move(copy);
+      }
       object.map().methods->set(name, std::move(value));
       return;
     }

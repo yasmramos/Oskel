@@ -236,6 +236,14 @@ struct ExportedFunction {
 
 struct Bytecode {
   std::string name = "<main>";
+  // The slot of this proto's shared class method table, or -1 (PHASE 6.8).
+  // The VM assigns it when it loads the chunk and caches the builder's result
+  // there, so a class builds its method table once instead of once per
+  // instance. Derived from the proto's own shape and never serialized: a
+  // `.oskc` image is analyzed again when it is loaded, and `mutable` because
+  // the chunk is shared as `const` while the value is a cache of a pure
+  // function of the bytecode.
+  mutable int sharedMethodSlot = -1;
   int numParams = 0;
   // True when the last parameter is variadic (`fn min(a, rest...)`). The frame
   // then accepts `numParams - 1` or more arguments and binds the last slot to
