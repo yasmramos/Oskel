@@ -183,3 +183,55 @@ checkEq(styled.selected, 1);
 checkEq(styled.select(2), false);
 
 print("ui breadcrumb ok");
+
+// A long trail collapses to the root, an ellipsis and the last item. The
+// ellipsis opens a menu with the hidden entries.
+var overflowPicked = -1;
+fn onOverflow(index: int): void {
+  overflowPicked = index;
+}
+let overflow = ui.Breadcrumb(
+  ["Home", "Library", "Data", "Reports", "File"], 0, onOverflow)
+  .withOverflow(3);
+let overflowRoot = ui.Window("Overflow", 400, 300, overflow);
+ui.layout(overflowRoot, 400, 300);
+let overflowCommands = ui.commands(overflow);
+check(findText(overflowCommands, "Home") != nil);
+check(findText(overflowCommands, "...") != nil);
+check(findText(overflowCommands, "File") != nil);
+check(findText(overflowCommands, "Library") == nil);
+check(findText(overflowCommands, "Data") == nil);
+let ellipsis = findText(overflowCommands, "...");
+let ellipsisX = ellipsis.x + int(ellipsis.w / 2);
+checkEq(type(ui.hitTest(overflowRoot, ellipsisX, 15)), "Breadcrumb");
+check(ui.click(overflowRoot, ellipsisX, 15));
+checkEq(overflow.overflowOpen, true);
+ui.layout(overflowRoot, 400, 300);
+let openOverflow = ui.commands(overflow);
+check(findText(openOverflow, "Library") != nil);
+check(findText(openOverflow, "Data") != nil);
+check(findText(openOverflow, "Reports") != nil);
+let dataItem = findText(openOverflow, "Data");
+check(ui.click(overflowRoot, dataItem.x + 2, dataItem.y - 8));
+checkEq(overflow.selected, 2);
+checkEq(overflowPicked, 2);
+checkEq(overflow.overflowOpen, false);
+
+check(ui.click(overflowRoot, ellipsisX, 15));
+checkEq(overflow.overflowOpen, true);
+ui.layout(overflowRoot, 400, 300);
+checkEq(ui.dismissPopups(overflowRoot), true);
+checkEq(overflow.overflowOpen, false);
+checkEq(ui.dismissPopups(overflowRoot), false);
+
+// A collapsed trail still moves with the keyboard and keeps the ellipsis
+// highlighted while the selected item is hidden.
+checkEq(type(ui.focusNext(overflowRoot)), "Breadcrumb");
+checkEq(overflow.selected, 2);
+check(ui.adjustFocused(overflowRoot, 1));
+checkEq(overflow.selected, 3);
+check(findColor(ui.commands(overflow), 0xFFDBEAFE) != nil);
+check(ui.adjustFocused(overflowRoot, 1));
+checkEq(overflow.selected, 4);
+
+print("ui breadcrumb overflow ok");

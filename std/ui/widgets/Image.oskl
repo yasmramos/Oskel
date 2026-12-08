@@ -12,6 +12,9 @@ class Image extends Component {
   width: int;
   height: int;
   fit: string = "fill";
+  placeholder: string = "";
+  placeholderColor: int = 0;
+  placeholderTextColor: int = 0xFF6B7280;
 
   fn init(source: string, width: int, height: int) {
     self.source = source;
@@ -27,6 +30,15 @@ class Image extends Component {
     return self;
   }
 
+  // Draw a background and an optional label under the image, so a file the
+  // renderer cannot decode leaves a visible box instead of nothing.
+  fn withPlaceholder(text: string, background: int, color: int) {
+    self.placeholder = text;
+    self.placeholderColor = background;
+    self.placeholderTextColor = color;
+    return self;
+  }
+
   fn measure(maxWidth: int, measure: function): array {
     return [self.width, self.height];
   }
@@ -37,6 +49,19 @@ class Image extends Component {
   }
 
   fn collect(out: array) {
+    if (self.placeholderColor != 0) {
+      internal.push(out, "rect", self.x, self.y, self.w, self.h,
+            self.placeholderColor, "", 0);
+    }
+    if (self.placeholder != "") {
+      let size = 14;
+      var textX = self.x + int((self.w - len(self.placeholder) * size * 0.6) / 2);
+      if (textX < self.x) {
+        textX = self.x;
+      }
+      internal.push(out, "text", textX, self.y + int((self.h + size) / 2),
+            self.w, size, self.placeholderTextColor, self.placeholder, size);
+    }
     internal.push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
           _imageFitCode(self.fit));
   }

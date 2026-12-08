@@ -939,6 +939,18 @@ fn submitFocused(root: any): bool {
   if (type(node) == "Select") {
     return node.submit();
   }
+  if (type(node) == "Table") {
+    if (node.editing) {
+      return node.submitEdit();
+    }
+    return node.activate();
+  }
+  if (type(node) == "TreeView") {
+    if (node.editing) {
+      return node.submitEdit();
+    }
+    return node.activate();
+  }
   return node.activate();
 }
 
@@ -953,6 +965,12 @@ fn insertText(root: any, text: string): bool {
   }
   if (type(node) == "Select" && node.searchable && node.expanded) {
     return node.search(text);
+  }
+  if (type(node) == "Table") {
+    return node.insertEdit(text);
+  }
+  if (type(node) == "TreeView") {
+    return node.insertEdit(text);
   }
   return false;
 }
@@ -990,7 +1008,13 @@ fn composing(root: any): bool {
 // from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
 fn textInputArea(root: any): array {
   let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
+  if (node == nil) {
+    return [];
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.editArea();
+  }
+  if (!internal.isTextInput(node)) {
     return [];
   }
   return [node.x, node.y, node.w, node.h, node.caretX - node.x];
@@ -1008,13 +1032,25 @@ fn backspaceFocused(root: any): bool {
   if (type(node) == "Select" && node.searchable && node.expanded) {
     return node.searchBackspace();
   }
+  if (type(node) == "Table") {
+    return node.backspaceEdit();
+  }
+  if (type(node) == "TreeView") {
+    return node.backspaceEdit();
+  }
   return false;
 }
 
 @MustUse
 fn deleteFocused(root: any): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.deleteEdit();
+  }
+  if (!internal.isTextInput(node)) {
     return false;
   }
   return node.deleteForward();
@@ -1023,7 +1059,13 @@ fn deleteFocused(root: any): bool {
 @MustUse
 fn moveCaretFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.moveEditCaret(delta);
+  }
+  if (!internal.isTextInput(node)) {
     return false;
   }
   return node.moveCaret(delta);
@@ -1298,6 +1340,12 @@ fn pointerUp(root: any, x: int, y: int): bool {
   var pressed = false;
   if (hit != nil && hit.pressed) {
     pressed = true;
+  }
+  let dropping = hit != nil && type(hit) == "TreeView" && hit.dragging;
+  if (dropping) {
+    let moved = hit.dropDrag();
+    _ = root.clearPressed();
+    return moved;
   }
   _ = root.clearPressed();
   if (!pressed) {
