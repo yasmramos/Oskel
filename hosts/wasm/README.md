@@ -38,8 +38,9 @@ browser main thread, which refuses it, falls back to a clock loop.
   arena. `browser_ui.html` is its demo page; `examples/ui/browser/main.oskl`
   and `examples/ui/browser/gallery.oskl` are the programs it runs. Add
   `&embed=1` to the page URL to hide the header and let the canvas fill the
-  viewport (the screenshot tool uses it). `std.ui.browser` defines the event
-  codes and maps them to the widget calls.
+  viewport (the screenshot tool uses it), and `&fps=30` to animate a spinner
+  or a timed toast. `std.ui.browser` defines the event codes and maps them to
+  the widget calls.
 - `wasi.mjs` is a Node adapter that implements the streams and clocks through
   `wasi_snapshot_preview1` (`fd_write`, `clock_time_get`) and `input` through
   `fd_read`; it lets WASI call `_start`.

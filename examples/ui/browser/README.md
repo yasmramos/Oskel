@@ -28,7 +28,8 @@ Open
 `http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm`
 for the widget showcase, or
 `http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/gallery.wasm`
-for the gallery.
+for the gallery. Append `&fps=30` to animate the spinner; the page is
+on-demand by default because every frame allocates in the module's arena.
 
 The event codes and modifier bits live in `std.ui.browser`; the host maps DOM
 pointer, wheel, keyboard and resize events to them. There is no SDL3 or Skia
