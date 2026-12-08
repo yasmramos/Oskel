@@ -71,6 +71,21 @@ fn _validOutput(name: string): bool {
   return ["table", "json", "csv", "raw"].contains(name);
 }
 
+// One JSON-lines line. A count query keeps only a scalar in `ctx`, so the row
+// map and the scanner's temporaries can be handed back as soon as the line is
+// done; table and stats output keep what they build and cannot use the scope.
+fn handleJsonLine(line: string, config: map, ctx: map, scoped: bool): bool {
+  if (scoped) {
+    let mark = arenaMark();
+    let row = {record: nil, raw: line, json: true};
+    let keep = handleRow(row, config, ctx);
+    arenaRelease(mark);
+    return keep;
+  }
+  let row = {record: nil, raw: line, json: true};
+  return handleRow(row, config, ctx);
+}
+
 // One row through the query. `config` is read-only; `ctx` carries the mutable
 // counters and the collected matches. Returns false once `--limit` is reached,
 // which stops the source loop.
@@ -85,15 +100,15 @@ fn handleRow(row: map, config: map, ctx: map): bool {
     return true;
   }
   ctx.count = int(ctx.count) + 1;
+  if (config.count == true) {
+    return true;
+  }
   let statsField = str(config.statsField);
   if (statsField != "") {
     let value = asNumber(rowField(row, statsField));
     if (value != nil) {
       ctx.values.push(value);
     }
-    return true;
-  }
-  if (config.count == true) {
     return true;
   }
   let output = str(config.output);
@@ -214,6 +229,9 @@ fn main(): void {
     columns: columns,
     header: false,
   };
+  // A count answers a scalar per line, so its per-line allocations can be
+  // released; table rows and stats values are kept and must not be.
+  let scoped = options.count == true;
 
   for source in sources {
     let head = pcall(() => readHead(str(source), 8192));
@@ -228,20 +246,23 @@ fn main(): void {
           if (line == "") {
             continue;
           }
-          let row = {record: nil, raw: line, json: true};
-          if (!handleRow(row, config, ctx)) {
+          if (!handleJsonLine(line, config, ctx, scoped)) {
             break;
           }
         }
       } else {
         let walk = pcall(() => {
-          forEachLine(str(source), (line: string) => {
+          let visit = (line: string) => {
             if (line == "") {
               return true;
             }
-            let row = {record: nil, raw: line, json: true};
-            return handleRow(row, config, ctx);
-          });
+            return handleJsonLine(line, config, ctx, scoped);
+          };
+          if (scoped) {
+            forEachLineScoped(str(source), visit);
+          } else {
+            forEachLine(str(source), visit);
+          }
         });
         if (!walk.ok) {
           eprint("osklog: " + str(source) + ": " + str(walk.error));

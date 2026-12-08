@@ -92,6 +92,7 @@ import std.ui.widgets.Tooltip as TooltipClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
 import std.ui.theme as themeModule;
+import std.ui.animation as animationModule;
 
 let Component = ComponentClass;
 let Window = WindowClass;
@@ -145,6 +146,12 @@ let SplitLayout = layoutModule.SplitLayout;
 let Theme = themeModule.Theme;
 let lightTheme = themeModule.light;
 let darkTheme = themeModule.dark;
+let Tween = animationModule.Tween;
+let Animated = animationModule.Animated;
+let ease = animationModule.ease;
+let lerp = animationModule.lerp;
+let lerpInt = animationModule.lerpInt;
+let clamp01 = animationModule.clamp01;
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
@@ -1393,6 +1400,13 @@ fn tickAnimations(node: any): bool {
   let kind = type(node);
   if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip") {
     return node.tick();
+  }
+  if (kind == "Animated") {
+    var changed = node.tick();
+    if (tickAnimations(node.child)) {
+      changed = true;
+    }
+    return changed;
   }
   if (kind == "Window") {
     var changed = false;

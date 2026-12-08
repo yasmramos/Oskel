@@ -4,6 +4,11 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
+`docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
+item. Item numbers are stable and never reused, so a `§N #M` reference that is
+not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`.
+
 ## Delivery
 
 - **Bring the remote changes before starting any work.** Run
@@ -1930,6 +1935,25 @@ corpus are clean.
   would be unsafe. Worker-created cycles are reclaimed after the last join, and
   `gcCollect`/`gcCollectIfNeeded` return early while a worker is alive. The
   counter lives in `src/core/gc.cpp` so `oskelc` links it without the runtime.
+- The trigger is `gcThresholdFor(live) = clamp(live, kGcMinThreshold,
+  kGcMaxThreshold)` (10 000 .. 1 048 576) in `src/core/gc.h`. Growing with the
+  live set keeps the collector's `O(live)` cost constant per allocation; the
+  **cap** is what bounds peak memory, because an uncapped threshold on a
+  program holding millions of live objects lets millions of garbage ones pile
+  up before the next pass. Above the cap a collection costs more per
+  allocation -- that trade is deliberate, do not drop the cap. It is a pure
+  function so `gc_test` can pin the curve without allocating a million objects;
+  `gc_test` also has a stress-only case (one `gcCollectIfNeeded()` must reclaim
+  a dropped cycle) and the fixture below exercises the concurrent half.
+- `tests/89_std_thread_gc.oskl` is the multi-worker allocation fixture: four
+  workers build and drop a self-referencing array plus a closure over a map 200
+  times each, publish a map per iteration through a `Channel`, and the main
+  thread keeps every message past the joins. It is deterministic (exact
+  checksum and counts) and runs on the VM, under `-DOSKEL_GC_STRESS=ON` and as
+  a hosted image (`oskel.build_hosted_thread_gc`). A fixture like this is the
+  only place the atomic count and the thread-local destruction list run
+  concurrently: `87_std_thread.oskl`/`88_std_thread_sync.oskl` are serial by
+  design.
 - Shared mutable arrays, maps and globals are the programmer's responsibility,
   exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
   runtime guarantees atomic ownership transfer and a safe collector, not

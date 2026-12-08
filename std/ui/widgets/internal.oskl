@@ -115,7 +115,7 @@ fn isColumnLike(kind: string): bool {
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
          kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-         kind == "Modal";
+         kind == "Modal" || kind == "Animated";
 }
 
 fn visibleChild(node: any): any {

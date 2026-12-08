@@ -1,0 +1,17 @@
+// A deterministic walk through `std.ui.animation`.
+//
+// The tween advances from a supplied clock, so this example prints the same
+// values on the VM and in a compiled binary. A UI uses the same tween through
+// `animation.Animated` and `ui.tickAnimations(root)`.
+import std.ui.animation as animation;
+
+let tween = animation.Tween(0.0, 100.0, 1000)
+  .withEasing(animation.Easing.EASE_IN_OUT_CUBIC);
+_ = tween.startAt(0.0);
+
+for step in 0..5 {
+  let ms = step * 250;
+  _ = tween.tickAt(double(ms) / 1000.0);
+  print(str(ms) + " ms: " + str(tween.value()) +
+        " (" + str(int(tween.progress() * 100.0)) + "%)");
+}

@@ -218,6 +218,39 @@ void testReferencesHiddenInNativesAreNeverFreed() {
   assert(gcTrackedCount() == base + 2);
 }
 
+// The trigger policy: the live count, clamped. The cap is what bounds the
+// memory a program can accumulate in unreachable cycles -- without it the
+// threshold grew with the live set, so a program holding ten million objects
+// let ten million garbage ones pile up before the next pass.
+void testThresholdPolicyIsCapped() {
+  assert(gcThresholdFor(0) == kGcMinThreshold);
+  assert(gcThresholdFor(1) == kGcMinThreshold);
+  assert(gcThresholdFor(kGcMinThreshold) == kGcMinThreshold);
+  // Between the bounds it follows the live count, so a collection every
+  // O(live) allocations keeps its cost per allocation constant.
+  assert(gcThresholdFor(500000) == 500000);
+  // Past the cap it stays flat.
+  assert(gcThresholdFor(10 * kGcMaxThreshold) == kGcMaxThreshold);
+  assert(gcThresholdFor(1000 * kGcMaxThreshold) == gcThresholdFor(10 * kGcMaxThreshold));
+}
+
+#ifdef OSKEL_GC_STRESS
+// In stress mode the collector ignores the threshold and runs at every safe
+// point, which is how a missed root shows up in the CI job that builds with
+// `-DOSKEL_GC_STRESS=ON`. One call must therefore be enough to reclaim a
+// cycle: below the threshold the normal build collects nothing here, which is
+// the difference this pins.
+void testStressModeCollectsAtEverySafePoint() {
+  const std::size_t base = settledCount();
+  ArrayPtr array = makeArray();
+  array->items.push_back(Value(array));
+  array = ArrayPtr();  // the cycle is the only reference left
+  assert(gcTrackedCount() == base + 1);
+  gcCollectIfNeeded();
+  assert(gcTrackedCount() == base);
+}
+#endif
+
 #ifndef OSKEL_GC_STRESS
 void testCollectionRunsAutomaticallyAfterEnoughAllocations() {
   const std::size_t base = settledCount();
@@ -312,7 +345,10 @@ int main() {
   testCellStaysAliveThroughAClosure();
   testRecursiveFunctionsSharingACellIsCollected();
   testReferencesHiddenInNativesAreNeverFreed();
-#ifndef OSKEL_GC_STRESS
+  testThresholdPolicyIsCapped();
+#ifdef OSKEL_GC_STRESS
+  testStressModeCollectsAtEverySafePoint();
+#else
   testCollectionRunsAutomaticallyAfterEnoughAllocations();
 #endif
   std::puts("gc tests passed");

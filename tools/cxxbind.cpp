@@ -269,7 +269,7 @@ bool parseReturnTail(const std::string& text, bool allowConst, bool allowCpp,
       *isConst = true;
       continue;
     }
-    ReturnPolicy parsed;
+    ReturnPolicy parsed = ReturnPolicy::Owned;
     bool matched = true;
     if (takeSuffixWord(&tail, "borrow")) {
       parsed = ReturnPolicy::Borrowed;

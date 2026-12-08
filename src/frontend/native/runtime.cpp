@@ -21146,6 +21146,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgCompare = addText("cannot compare");
   DataBlob msgPrint = addText("cannot print this value");
   DataBlob msgOom = addText("out of memory");
+  DataBlob msgUnusedMethod = addText("method is not available in this image");
   DataBlob msgThreadStartArgc = addText("threadStart() expects 2 arguments");
   DataBlob msgThreadStartFunc = addText("threadStart() expects a function");
   DataBlob msgThreadStartArgs = addText("threadStart() expects an argument array");
@@ -21713,6 +21714,36 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   dtoa::DtoaHandles dtoaHandles = dtoa::newDtoaHandles(cg);
   parse_float::ParseFloatHandles parseFloatHandles = parse_float::newParseFloatHandles(cg);
 
+  // A bound method whose name the program never reads keeps its selector slot
+  // but not its body: the dispatch and binder tables point at this one trapping
+  // stub. `usedMethods` is every constant member name the compiler recorded, so
+  // a program that only calls `push` does not carry the other 54 method bodies.
+  CodeGen::Label unusedMethod = cg.newLabel();
+  const auto usedMethod = [&](const char* name) { return extras.usedMethods.count(name) != 0; };
+  const auto usedBuiltin = [&](const char* name) { return extras.usedBuiltins.count(name) != 0; };
+  const auto methodLabel = [&](const char* name, CodeGen::Label real) {
+    return usedMethod(name) ? real : unusedMethod;
+  };
+  const bool hasArrayMethods =
+      usedMethod("push") || usedMethod("pop") || usedMethod("shift") || usedMethod("unshift") ||
+      usedMethod("insert") || usedMethod("removeAt") || usedMethod("contains") ||
+      usedMethod("indexOf") || usedMethod("clear") || usedMethod("slice") || usedMethod("concat") ||
+      usedMethod("reversed") || usedMethod("clone") || usedMethod("map") || usedMethod("filter") ||
+      usedMethod("each") || usedMethod("find") || usedMethod("any") || usedMethod("all") ||
+      usedMethod("reduce") || usedMethod("sum") || usedMethod("join") || usedMethod("sort") ||
+      usedMethod("sorted");
+  const bool hasMapMethods = usedMethod("keys") || usedMethod("values") || usedMethod("entries") ||
+                             usedMethod("has") || usedMethod("get") || usedMethod("set") ||
+                             usedMethod("delete") || usedMethod("merge") || usedMethod("clear") ||
+                             usedMethod("clone");
+  const bool hasStringMethods =
+      usedMethod("upper") || usedMethod("lower") || usedMethod("trim") || usedMethod("trimStart") ||
+      usedMethod("trimEnd") || usedMethod("contains") || usedMethod("startsWith") ||
+      usedMethod("endsWith") || usedMethod("indexOf") || usedMethod("substr") ||
+      usedMethod("reversed") || usedMethod("repeat") || usedMethod("split") ||
+      usedMethod("lines") || usedMethod("chars") || usedMethod("replace") ||
+      usedMethod("replaceFirst") || usedMethod("padStart") || usedMethod("padEnd");
+  const bool hasRangeMethods = usedMethod("toArray") || usedMethod("contains");
   // Collection helpers reference one another and the printers, so the env is
   // built from the handles and the labels above before any of them is emitted.
   CollectionEnv env{};
@@ -21745,7 +21776,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.modifiedConst = cg.newLabel();
   env.isFileConst = cg.newLabel();
   env.isDirConst = cg.newLabel();
-  env.bindArrayMethod = handles.bindArrayMethod;
+  env.bindArrayMethod = hasArrayMethods ? handles.bindArrayMethod : unusedMethod;
   // One display island per bound method, in the same order `member_get`
   // assigns selectors, so `repr(a.push)` reads `"<native fn array.push>"`.
   const auto nameDisplay = [](const char* owner, const char* method) {
@@ -21776,19 +21807,19 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     env.rangeMethodDisplays.push_back(cg.newLabel());
     env.rangeDisplayTexts.emplace_back(nameDisplay("range", method));
   }
-  env.pushMethod = handles.arrayPushMethod;
-  env.popMethod = handles.arrayPopMethod;
-  env.shiftMethod = handles.arrayShiftMethod;
-  env.unshiftMethod = handles.arrayUnshiftMethod;
-  env.insertMethod = handles.arrayInsertMethod;
-  env.removeAtMethod = handles.arrayRemoveAtMethod;
-  env.containsMethod = handles.arrayContainsMethod;
-  env.indexOfMethod = handles.arrayIndexOfMethod;
-  env.clearMethod = handles.arrayClearMethod;
-  env.sliceMethod = handles.arraySliceMethod;
-  env.concatMethod = handles.arrayConcatMethod;
-  env.reversedMethod = handles.arrayReversedMethod;
-  env.cloneMethod = handles.arrayCloneMethod;
+  env.pushMethod = methodLabel("push", handles.arrayPushMethod);
+  env.popMethod = methodLabel("pop", handles.arrayPopMethod);
+  env.shiftMethod = methodLabel("shift", handles.arrayShiftMethod);
+  env.unshiftMethod = methodLabel("unshift", handles.arrayUnshiftMethod);
+  env.insertMethod = methodLabel("insert", handles.arrayInsertMethod);
+  env.removeAtMethod = methodLabel("removeAt", handles.arrayRemoveAtMethod);
+  env.containsMethod = methodLabel("contains", handles.arrayContainsMethod);
+  env.indexOfMethod = methodLabel("indexOf", handles.arrayIndexOfMethod);
+  env.clearMethod = methodLabel("clear", handles.arrayClearMethod);
+  env.sliceMethod = methodLabel("slice", handles.arraySliceMethod);
+  env.concatMethod = methodLabel("concat", handles.arrayConcatMethod);
+  env.reversedMethod = methodLabel("reversed", handles.arrayReversedMethod);
+  env.cloneMethod = methodLabel("clone", handles.arrayCloneMethod);
   env.pushConst = cg.newLabel();
   env.popConst = cg.newLabel();
   env.shiftConst = cg.newLabel();
@@ -21802,17 +21833,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.concatConst = cg.newLabel();
   env.reversedConst = cg.newLabel();
   env.cloneConst = cg.newLabel();
-  env.mapMethod = handles.arrayMapMethod;
-  env.filterMethod = handles.arrayFilterMethod;
-  env.eachMethod = handles.arrayEachMethod;
-  env.findMethod = handles.arrayFindMethod;
-  env.anyMethod = handles.arrayAnyMethod;
-  env.allMethod = handles.arrayAllMethod;
-  env.reduceMethod = handles.arrayReduceMethod;
-  env.sumMethod = handles.arraySumMethod;
-  env.joinMethod = handles.arrayJoinMethod;
-  env.sortMethod = handles.arraySortMethod;
-  env.sortedMethod = handles.arraySortedMethod;
+  env.mapMethod = methodLabel("map", handles.arrayMapMethod);
+  env.filterMethod = methodLabel("filter", handles.arrayFilterMethod);
+  env.eachMethod = methodLabel("each", handles.arrayEachMethod);
+  env.findMethod = methodLabel("find", handles.arrayFindMethod);
+  env.anyMethod = methodLabel("any", handles.arrayAnyMethod);
+  env.allMethod = methodLabel("all", handles.arrayAllMethod);
+  env.reduceMethod = methodLabel("reduce", handles.arrayReduceMethod);
+  env.sumMethod = methodLabel("sum", handles.arraySumMethod);
+  env.joinMethod = methodLabel("join", handles.arrayJoinMethod);
+  env.sortMethod = methodLabel("sort", handles.arraySortMethod);
+  env.sortedMethod = methodLabel("sorted", handles.arraySortedMethod);
   env.concat = handles.concat;
   env.strBuiltin = handles.strBuiltin;
   env.emptyString = cg.newLabel();
@@ -21841,26 +21872,26 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.strByteAt = cg.newLabel();
   env.isSpace = cg.newLabel();
   env.caseMap = cg.newLabel();
-  env.bindStringMethod = handles.bindStringMethod;
-  env.stringUpperMethod = handles.stringUpperMethod;
-  env.stringLowerMethod = handles.stringLowerMethod;
-  env.stringTrimMethod = handles.stringTrimMethod;
-  env.stringTrimStartMethod = handles.stringTrimStartMethod;
-  env.stringTrimEndMethod = handles.stringTrimEndMethod;
-  env.stringContainsMethod = handles.stringContainsMethod;
-  env.stringStartsWithMethod = handles.stringStartsWithMethod;
-  env.stringEndsWithMethod = handles.stringEndsWithMethod;
-  env.stringIndexOfMethod = handles.stringIndexOfMethod;
-  env.stringSubstrMethod = handles.stringSubstrMethod;
-  env.stringReversedMethod = handles.stringReversedMethod;
-  env.stringRepeatMethod = handles.stringRepeatMethod;
-  env.stringSplitMethod = handles.stringSplitMethod;
-  env.stringLinesMethod = handles.stringLinesMethod;
-  env.stringCharsMethod = handles.stringCharsMethod;
-  env.stringReplaceMethod = handles.stringReplaceMethod;
-  env.stringReplaceFirstMethod = handles.stringReplaceFirstMethod;
-  env.stringPadStartMethod = handles.stringPadStartMethod;
-  env.stringPadEndMethod = handles.stringPadEndMethod;
+  env.bindStringMethod = hasStringMethods ? handles.bindStringMethod : unusedMethod;
+  env.stringUpperMethod = methodLabel("upper", handles.stringUpperMethod);
+  env.stringLowerMethod = methodLabel("lower", handles.stringLowerMethod);
+  env.stringTrimMethod = methodLabel("trim", handles.stringTrimMethod);
+  env.stringTrimStartMethod = methodLabel("trimStart", handles.stringTrimStartMethod);
+  env.stringTrimEndMethod = methodLabel("trimEnd", handles.stringTrimEndMethod);
+  env.stringContainsMethod = methodLabel("contains", handles.stringContainsMethod);
+  env.stringStartsWithMethod = methodLabel("startsWith", handles.stringStartsWithMethod);
+  env.stringEndsWithMethod = methodLabel("endsWith", handles.stringEndsWithMethod);
+  env.stringIndexOfMethod = methodLabel("indexOf", handles.stringIndexOfMethod);
+  env.stringSubstrMethod = methodLabel("substr", handles.stringSubstrMethod);
+  env.stringReversedMethod = methodLabel("reversed", handles.stringReversedMethod);
+  env.stringRepeatMethod = methodLabel("repeat", handles.stringRepeatMethod);
+  env.stringSplitMethod = methodLabel("split", handles.stringSplitMethod);
+  env.stringLinesMethod = methodLabel("lines", handles.stringLinesMethod);
+  env.stringCharsMethod = methodLabel("chars", handles.stringCharsMethod);
+  env.stringReplaceMethod = methodLabel("replace", handles.stringReplaceMethod);
+  env.stringReplaceFirstMethod = methodLabel("replaceFirst", handles.stringReplaceFirstMethod);
+  env.stringPadStartMethod = methodLabel("padStart", handles.stringPadStartMethod);
+  env.stringPadEndMethod = methodLabel("padEnd", handles.stringPadEndMethod);
   env.upperTable = handles.upperTable;
   env.lowerTable = handles.lowerTable;
   env.upperCount = static_cast<std::int64_t>(kUnicodeUpperRunCount);
@@ -21925,17 +21956,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgPadEndFillType = &msgPadEndFillType;
   env.msgPadEndEmpty = &msgPadEndEmpty;
   env.msgPadEndTooLarge = &msgPadEndTooLarge;
-  env.bindMapMethod = handles.bindMapMethod;
-  env.mapKeysMethod = handles.mapKeysMethod;
-  env.mapValuesMethod = handles.mapValuesMethod;
-  env.mapEntriesMethod = handles.mapEntriesMethod;
-  env.mapHasMethod = handles.mapHasMethod;
-  env.mapGetMethod = handles.mapGetMethod;
-  env.mapSetMethod = handles.mapSetMethod;
-  env.mapDeleteMethod = handles.mapDeleteMethod;
-  env.mapClearMethod = handles.mapClearMethod;
-  env.mapMergeMethod = handles.mapMergeMethod;
-  env.mapCloneMethod = handles.mapCloneMethod;
+  env.bindMapMethod = hasMapMethods ? handles.bindMapMethod : unusedMethod;
+  env.mapKeysMethod = methodLabel("keys", handles.mapKeysMethod);
+  env.mapValuesMethod = methodLabel("values", handles.mapValuesMethod);
+  env.mapEntriesMethod = methodLabel("entries", handles.mapEntriesMethod);
+  env.mapHasMethod = methodLabel("has", handles.mapHasMethod);
+  env.mapGetMethod = methodLabel("get", handles.mapGetMethod);
+  env.mapSetMethod = methodLabel("set", handles.mapSetMethod);
+  env.mapDeleteMethod = methodLabel("delete", handles.mapDeleteMethod);
+  env.mapClearMethod = methodLabel("clear", handles.mapClearMethod);
+  env.mapMergeMethod = methodLabel("merge", handles.mapMergeMethod);
+  env.mapCloneMethod = methodLabel("clone", handles.mapCloneMethod);
   env.keysConst = cg.newLabel();
   env.valuesConst = cg.newLabel();
   env.entriesConst = cg.newLabel();
@@ -21957,9 +21988,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgDeleteKeyType = &msgMapDeleteKeyType;
   env.msgMergeArgc = &msgMapMergeArgc;
   env.msgMergeType = &msgMapMergeType;
-  env.bindRangeMethod = handles.bindRangeMethod;
-  env.rangeToArrayMethod = handles.rangeToArrayMethod;
-  env.rangeContainsMethod = handles.rangeContainsMethod;
+  env.bindRangeMethod = hasRangeMethods ? handles.bindRangeMethod : unusedMethod;
+  env.rangeToArrayMethod = methodLabel("toArray", handles.rangeToArrayMethod);
+  env.rangeContainsMethod = methodLabel("contains", handles.rangeContainsMethod);
   env.toArrayConst = cg.newLabel();
   env.msgToArrayArgc = &msgToArrayArgc;
   env.msgToArrayTooLarge = &msgToArrayTooLarge;
@@ -22005,142 +22036,280 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.textHexPrefix = &textHexPrefix;
 
   emitFail(cg, fail, failDynamic);
+  // The stub every unused bound-method selector points at. It is unreachable
+  // when `usedMethods` is complete, so a wrong answer here is a compiler bug
+  // rather than a program path.
+  cg.bind(unusedMethod);
+  emitFailCall(cg, fail, msgUnusedMethod);
   emitWriteInt(cg, writeInt, entry.write);
   emitAlloc(cg, handles.alloc, entry.arenaGrow);
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
   emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
-  emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,
-                      {handles.arrayPushMethod, handles.arrayPopMethod,
-                       handles.arrayShiftMethod, handles.arrayUnshiftMethod,
-                       handles.arrayInsertMethod, handles.arrayRemoveAtMethod,
-                       handles.arrayContainsMethod, handles.arrayIndexOfMethod,
-                       handles.arrayClearMethod, handles.arraySliceMethod,
-                       handles.arrayConcatMethod, handles.arrayReversedMethod,
-                       handles.arrayCloneMethod, handles.arrayMapMethod,
-                       handles.arrayFilterMethod, handles.arrayEachMethod,
-                       handles.arrayFindMethod, handles.arrayAnyMethod,
-                       handles.arrayAllMethod, handles.arrayReduceMethod,
-                       handles.arraySumMethod, handles.arrayJoinMethod,
-                       handles.arraySortMethod, handles.arraySortedMethod},
-                      env.arrayMethodDisplays);
-  emitArrayPushMethod(cg, handles.arrayPushMethod, env);
-  emitArrayPopMethod(cg, handles.arrayPopMethod, env, msgPopArgc);
-  emitArrayShiftMethod(cg, handles.arrayShiftMethod, env, msgShiftArgc);
-  emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env, msgUnshiftArgc);
-  emitArrayInsertMethod(cg, handles.arrayInsertMethod, env, msgInsertArgc,
-                        msgInsertIndexType, msgInsertRangePrefix, textLengthClose);
-  emitArrayRemoveAtMethod(cg, handles.arrayRemoveAtMethod, env, msgRemoveAtArgc,
-                          msgRemoveAtIndexType, msgRemoveAtRangePrefix, textLengthClose);
-  emitArrayContainsMethod(cg, handles.arrayContainsMethod, env, msgContainsArgc);
-  emitArrayIndexOfMethod(cg, handles.arrayIndexOfMethod, env, msgIndexOfArgc);
-  emitArrayClearMethod(cg, handles.arrayClearMethod, env, msgClearArgc);
-  emitArraySliceMethod(cg, handles.arraySliceMethod, env, msgArraySliceArgc,
-                       msgArraySliceStart, msgArraySliceEnd);
-  emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
-  emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
-  emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
-  emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
-                          CallbackKind::Map);
-  emitArrayCallbackMethod(cg, handles.arrayFilterMethod, env, msgFilterArgc,
-                          msgFilterNotFunction, CallbackKind::Filter);
-  emitArrayCallbackMethod(cg, handles.arrayEachMethod, env, msgEachArgc, msgEachNotFunction,
-                          CallbackKind::Each);
-  emitArrayCallbackMethod(cg, handles.arrayFindMethod, env, msgFindArgc, msgFindNotFunction,
-                          CallbackKind::Find);
-  emitArrayCallbackMethod(cg, handles.arrayAnyMethod, env, msgAnyArgc, msgAnyNotFunction,
-                          CallbackKind::Any);
-  emitArrayCallbackMethod(cg, handles.arrayAllMethod, env, msgAllArgc, msgAllNotFunction,
-                          CallbackKind::All);
-  emitArrayReduceMethod(cg, handles.arrayReduceMethod, env, msgReduceArgc, msgReduceEmpty,
-                        msgReduceNotFunction);
-  emitArraySumMethod(cg, handles.arraySumMethod, env, msgSumArgc, msgSumType);
-  emitArrayJoinMethod(cg, handles.arrayJoinMethod, env, msgJoinArgc);
-  emitArraySortMethod(cg, handles.arraySortMethod, env, msgSortArgc, msgSortCmp);
-  emitArraySortedMethod(cg, handles.arraySortedMethod, env, msgSortedArgc, msgSortedCmp);
+  if (hasArrayMethods) {
+    emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,
+                        {methodLabel("push", handles.arrayPushMethod),
+                         methodLabel("pop", handles.arrayPopMethod),
+                         methodLabel("shift", handles.arrayShiftMethod),
+                         methodLabel("unshift", handles.arrayUnshiftMethod),
+                         methodLabel("insert", handles.arrayInsertMethod),
+                         methodLabel("removeAt", handles.arrayRemoveAtMethod),
+                         methodLabel("contains", handles.arrayContainsMethod),
+                         methodLabel("indexOf", handles.arrayIndexOfMethod),
+                         methodLabel("clear", handles.arrayClearMethod),
+                         methodLabel("slice", handles.arraySliceMethod),
+                         methodLabel("concat", handles.arrayConcatMethod),
+                         methodLabel("reversed", handles.arrayReversedMethod),
+                         methodLabel("clone", handles.arrayCloneMethod),
+                         methodLabel("map", handles.arrayMapMethod),
+                         methodLabel("filter", handles.arrayFilterMethod),
+                         methodLabel("each", handles.arrayEachMethod),
+                         methodLabel("find", handles.arrayFindMethod),
+                         methodLabel("any", handles.arrayAnyMethod),
+                         methodLabel("all", handles.arrayAllMethod),
+                         methodLabel("reduce", handles.arrayReduceMethod),
+                         methodLabel("sum", handles.arraySumMethod),
+                         methodLabel("join", handles.arrayJoinMethod),
+                         methodLabel("sort", handles.arraySortMethod),
+                         methodLabel("sorted", handles.arraySortedMethod)},
+                        env.arrayMethodDisplays);
+  }
+  if (usedMethod("push")) emitArrayPushMethod(cg, handles.arrayPushMethod, env);
+  if (usedMethod("pop")) emitArrayPopMethod(cg, handles.arrayPopMethod, env, msgPopArgc);
+  if (usedMethod("shift")) emitArrayShiftMethod(cg, handles.arrayShiftMethod, env, msgShiftArgc);
+  if (usedMethod("unshift"))
+    emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env, msgUnshiftArgc);
+  if (usedMethod("insert"))
+    emitArrayInsertMethod(cg, handles.arrayInsertMethod, env, msgInsertArgc, msgInsertIndexType,
+                          msgInsertRangePrefix, textLengthClose);
+  if (usedMethod("removeAt"))
+    emitArrayRemoveAtMethod(cg, handles.arrayRemoveAtMethod, env, msgRemoveAtArgc,
+                            msgRemoveAtIndexType, msgRemoveAtRangePrefix, textLengthClose);
+  if (usedMethod("contains"))
+    emitArrayContainsMethod(cg, handles.arrayContainsMethod, env, msgContainsArgc);
+  if (usedMethod("indexOf"))
+    emitArrayIndexOfMethod(cg, handles.arrayIndexOfMethod, env, msgIndexOfArgc);
+  if (usedMethod("clear")) emitArrayClearMethod(cg, handles.arrayClearMethod, env, msgClearArgc);
+  if (usedMethod("slice"))
+    emitArraySliceMethod(cg, handles.arraySliceMethod, env, msgArraySliceArgc, msgArraySliceStart,
+                         msgArraySliceEnd);
+  if (usedMethod("concat"))
+    emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
+  if (usedMethod("reversed"))
+    emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
+  if (usedMethod("clone")) emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
+  if (usedMethod("map"))
+    emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
+                            CallbackKind::Map);
+  if (usedMethod("filter"))
+    emitArrayCallbackMethod(cg, handles.arrayFilterMethod, env, msgFilterArgc, msgFilterNotFunction,
+                            CallbackKind::Filter);
+  if (usedMethod("each"))
+    emitArrayCallbackMethod(cg, handles.arrayEachMethod, env, msgEachArgc, msgEachNotFunction,
+                            CallbackKind::Each);
+  if (usedMethod("find"))
+    emitArrayCallbackMethod(cg, handles.arrayFindMethod, env, msgFindArgc, msgFindNotFunction,
+                            CallbackKind::Find);
+  if (usedMethod("any"))
+    emitArrayCallbackMethod(cg, handles.arrayAnyMethod, env, msgAnyArgc, msgAnyNotFunction,
+                            CallbackKind::Any);
+  if (usedMethod("all"))
+    emitArrayCallbackMethod(cg, handles.arrayAllMethod, env, msgAllArgc, msgAllNotFunction,
+                            CallbackKind::All);
+  if (usedMethod("reduce"))
+    emitArrayReduceMethod(cg, handles.arrayReduceMethod, env, msgReduceArgc, msgReduceEmpty,
+                          msgReduceNotFunction);
+  if (usedMethod("sum"))
+    emitArraySumMethod(cg, handles.arraySumMethod, env, msgSumArgc, msgSumType);
+  if (usedMethod("join")) emitArrayJoinMethod(cg, handles.arrayJoinMethod, env, msgJoinArgc);
+  if (usedMethod("sort"))
+    emitArraySortMethod(cg, handles.arraySortMethod, env, msgSortArgc, msgSortCmp);
+  if (usedMethod("sorted"))
+    emitArraySortedMethod(cg, handles.arraySortedMethod, env, msgSortedArgc, msgSortedCmp);
   // The bound map methods (PHASE 7c.3g). The binder shares `emitBindArrayMethod`
   // (the mechanism is identical); the ten bodies mirror the hosted `bindMap`.
-  emitBindArrayMethod(cg, handles.bindMapMethod, handles.cellNew, handles.closure,
-                      {handles.mapKeysMethod, handles.mapValuesMethod,
-                       handles.mapEntriesMethod, handles.mapHasMethod,
-                       handles.mapGetMethod, handles.mapSetMethod,
-                       handles.mapDeleteMethod, handles.mapClearMethod,
-                       handles.mapMergeMethod, handles.mapCloneMethod},
-                      env.mapMethodDisplays);
-  emitMapKeysMethod(cg, handles.mapKeysMethod, env, msgMapKeysArgc);
-  emitMapValuesMethod(cg, handles.mapValuesMethod, env, msgMapValuesArgc);
-  emitMapEntriesMethod(cg, handles.mapEntriesMethod, env, msgMapEntriesArgc);
-  emitMapHasMethod(cg, handles.mapHasMethod, env, msgMapHasArgc, msgMapHasKeyType);
-  emitMapGetMethod(cg, handles.mapGetMethod, env, msgMapGetArgc, msgMapGetKeyType);
-  emitMapSetMethod(cg, handles.mapSetMethod, env, msgMapSetArgc, msgMapSetKeyType);
-  emitMapDeleteMethod(cg, handles.mapDeleteMethod, env, msgMapDeleteArgc,
-                      msgMapDeleteKeyType);
-  emitMapClearMethod(cg, handles.mapClearMethod, env, msgClearArgc);
-  emitMapMergeMethod(cg, handles.mapMergeMethod, env, msgMapMergeArgc, msgMapMergeType);
-  emitMapCloneMethod(cg, handles.mapCloneMethod, env, msgCloneArgc);
+  if (hasMapMethods) {
+    emitBindArrayMethod(
+        cg, handles.bindMapMethod, handles.cellNew, handles.closure,
+        {methodLabel("keys", handles.mapKeysMethod), methodLabel("values", handles.mapValuesMethod),
+         methodLabel("entries", handles.mapEntriesMethod), methodLabel("has", handles.mapHasMethod),
+         methodLabel("get", handles.mapGetMethod), methodLabel("set", handles.mapSetMethod),
+         methodLabel("delete", handles.mapDeleteMethod),
+         methodLabel("clear", handles.mapClearMethod), methodLabel("merge", handles.mapMergeMethod),
+         methodLabel("clone", handles.mapCloneMethod)},
+        env.mapMethodDisplays);
+  }
+  if (usedMethod("keys")) emitMapKeysMethod(cg, handles.mapKeysMethod, env, msgMapKeysArgc);
+  if (usedMethod("values")) emitMapValuesMethod(cg, handles.mapValuesMethod, env, msgMapValuesArgc);
+  if (usedMethod("entries"))
+    emitMapEntriesMethod(cg, handles.mapEntriesMethod, env, msgMapEntriesArgc);
+  if (usedMethod("has"))
+    emitMapHasMethod(cg, handles.mapHasMethod, env, msgMapHasArgc, msgMapHasKeyType);
+  if (usedMethod("get"))
+    emitMapGetMethod(cg, handles.mapGetMethod, env, msgMapGetArgc, msgMapGetKeyType);
+  if (usedMethod("set"))
+    emitMapSetMethod(cg, handles.mapSetMethod, env, msgMapSetArgc, msgMapSetKeyType);
+  if (usedMethod("delete"))
+    emitMapDeleteMethod(cg, handles.mapDeleteMethod, env, msgMapDeleteArgc, msgMapDeleteKeyType);
+  if (usedMethod("clear")) emitMapClearMethod(cg, handles.mapClearMethod, env, msgClearArgc);
+  if (usedMethod("merge"))
+    emitMapMergeMethod(cg, handles.mapMergeMethod, env, msgMapMergeArgc, msgMapMergeType);
+  if (usedMethod("clone")) emitMapCloneMethod(cg, handles.mapCloneMethod, env, msgCloneArgc);
   // The bound string methods (PHASE 7c.3i). Same binder as the array methods;
   // the bodies mirror the hosted `bindString`.
-  emitStrFind(cg, env.strFind);
-  emitStrFindFrom(cg, env.strFindFrom);
-  emitStrPrefixEq(cg, env.strPrefixEq);
-  emitStrCpCount(cg, env.strCpCount);
-  emitStrByteAt(cg, env.strByteAt);
-  emitIsSpace(cg, env.isSpace);
-  emitCaseMap(cg, env.caseMap, env.sbAppendByte);
-  emitBindArrayMethod(cg, handles.bindStringMethod, handles.cellNew, handles.closure,
-                      {handles.stringUpperMethod, handles.stringLowerMethod,
-                       handles.stringTrimMethod, handles.stringTrimStartMethod,
-                       handles.stringTrimEndMethod, handles.stringContainsMethod,
-                       handles.stringStartsWithMethod, handles.stringEndsWithMethod,
-                       handles.stringIndexOfMethod, handles.stringSubstrMethod,
-                       handles.stringReversedMethod, handles.stringRepeatMethod,
-                       handles.stringSplitMethod, handles.stringLinesMethod,
-                       handles.stringCharsMethod, handles.stringReplaceMethod,
-                       handles.stringReplaceFirstMethod, handles.stringPadStartMethod,
-                       handles.stringPadEndMethod},
-                      env.stringMethodDisplays);
-  emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);
-  emitStringLowerMethod(cg, handles.stringLowerMethod, env, msgLowerArgc);
-  emitStringTrimMethod(cg, handles.stringTrimMethod, env, msgTrimArgc, true, true);
-  emitStringTrimMethod(cg, handles.stringTrimStartMethod, env, msgTrimStartArgc, true, false);
-  emitStringTrimMethod(cg, handles.stringTrimEndMethod, env, msgTrimEndArgc, false, true);
-  emitStringContainsMethod(cg, handles.stringContainsMethod, env, msgStrContainsArgc,
-                           msgStrContainsType);
-  emitStringStartsWithMethod(cg, handles.stringStartsWithMethod, env, msgStartsWithArgc,
-                             msgStartsWithType);
-  emitStringEndsWithMethod(cg, handles.stringEndsWithMethod, env, msgEndsWithArgc,
-                           msgEndsWithType);
-  emitStringIndexOfMethod(cg, handles.stringIndexOfMethod, env, msgStrIndexOfArgc,
-                          msgStrIndexOfType);
-  emitStringSubstrMethod(cg, handles.stringSubstrMethod, env, msgSubstrArgc,
-                         msgSubstrStartType, msgSubstrLengthType);
-  emitStringReversedMethod(cg, handles.stringReversedMethod, env, msgStrReversedArgc);
-  emitStringRepeatMethod(cg, handles.stringRepeatMethod, env, msgRepeatArgc,
-                         msgRepeatType, msgRepeatNegative, msgRepeatTooLarge);
-  emitStringSplitMethod(cg, handles.stringSplitMethod, env, msgSplitArgc,
-                        msgSplitType);
-  emitStringLinesMethod(cg, handles.stringLinesMethod, env, msgLinesArgc);
-  emitStringCharsMethod(cg, handles.stringCharsMethod, env, msgCharsArgc);
-  emitStringReplaceMethod(cg, handles.stringReplaceMethod, env, msgReplaceArgc,
-                          msgReplaceSearchType, msgReplaceReplType, msgReplaceEmpty,
-                          false);
-  emitStringReplaceFirstMethod(cg, handles.stringReplaceFirstMethod, env,
-                               msgReplaceFirstArgc, msgReplaceFirstSearchType,
-                               msgReplaceFirstReplType, msgReplaceFirstEmpty);
-  emitStringPadMethod(cg, handles.stringPadStartMethod, env, msgPadStartArgc,
-                      msgPadStartWidthType, msgPadStartFillType, msgPadStartEmpty,
-                      msgPadStartTooLarge, true);
-  emitStringPadMethod(cg, handles.stringPadEndMethod, env, msgPadEndArgc,
-                      msgPadEndWidthType, msgPadEndFillType, msgPadEndEmpty,
-                      msgPadEndTooLarge, false);
+  if (hasStringMethods) {
+    emitStrFind(cg, env.strFind);
+    emitStrFindFrom(cg, env.strFindFrom);
+    emitStrPrefixEq(cg, env.strPrefixEq);
+    emitStrCpCount(cg, env.strCpCount);
+    emitStrByteAt(cg, env.strByteAt);
+    emitIsSpace(cg, env.isSpace);
+    emitCaseMap(cg, env.caseMap, env.sbAppendByte);
+  }
+  if (hasStringMethods) {
+    emitBindArrayMethod(cg, handles.bindStringMethod, handles.cellNew, handles.closure,
+                        {methodLabel("upper", handles.stringUpperMethod),
+                         methodLabel("lower", handles.stringLowerMethod),
+                         methodLabel("trim", handles.stringTrimMethod),
+                         methodLabel("trimStart", handles.stringTrimStartMethod),
+                         methodLabel("trimEnd", handles.stringTrimEndMethod),
+                         methodLabel("contains", handles.stringContainsMethod),
+                         methodLabel("startsWith", handles.stringStartsWithMethod),
+                         methodLabel("endsWith", handles.stringEndsWithMethod),
+                         methodLabel("indexOf", handles.stringIndexOfMethod),
+                         methodLabel("substr", handles.stringSubstrMethod),
+                         methodLabel("reversed", handles.stringReversedMethod),
+                         methodLabel("repeat", handles.stringRepeatMethod),
+                         methodLabel("split", handles.stringSplitMethod),
+                         methodLabel("lines", handles.stringLinesMethod),
+                         methodLabel("chars", handles.stringCharsMethod),
+                         methodLabel("replace", handles.stringReplaceMethod),
+                         methodLabel("replaceFirst", handles.stringReplaceFirstMethod),
+                         methodLabel("padStart", handles.stringPadStartMethod),
+                         methodLabel("padEnd", handles.stringPadEndMethod)},
+                        env.stringMethodDisplays);
+  }
+  if (usedMethod("upper")) emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);
+  if (usedMethod("lower")) emitStringLowerMethod(cg, handles.stringLowerMethod, env, msgLowerArgc);
+  if (usedMethod("trim"))
+    emitStringTrimMethod(cg, handles.stringTrimMethod, env, msgTrimArgc, true, true);
+  if (usedMethod("trimStart"))
+    emitStringTrimMethod(cg, handles.stringTrimStartMethod, env, msgTrimStartArgc, true, false);
+  if (usedMethod("trimEnd"))
+    emitStringTrimMethod(cg, handles.stringTrimEndMethod, env, msgTrimEndArgc, false, true);
+  if (usedMethod("contains"))
+    emitStringContainsMethod(cg, handles.stringContainsMethod, env, msgStrContainsArgc,
+                             msgStrContainsType);
+  if (usedMethod("startsWith"))
+    emitStringStartsWithMethod(cg, handles.stringStartsWithMethod, env, msgStartsWithArgc,
+                               msgStartsWithType);
+  if (usedMethod("endsWith"))
+    emitStringEndsWithMethod(cg, handles.stringEndsWithMethod, env, msgEndsWithArgc,
+                             msgEndsWithType);
+  if (usedMethod("indexOf"))
+    emitStringIndexOfMethod(cg, handles.stringIndexOfMethod, env, msgStrIndexOfArgc,
+                            msgStrIndexOfType);
+  if (usedMethod("substr"))
+    emitStringSubstrMethod(cg, handles.stringSubstrMethod, env, msgSubstrArgc, msgSubstrStartType,
+                           msgSubstrLengthType);
+  if (usedMethod("reversed"))
+    emitStringReversedMethod(cg, handles.stringReversedMethod, env, msgStrReversedArgc);
+  if (usedMethod("repeat"))
+    emitStringRepeatMethod(cg, handles.stringRepeatMethod, env, msgRepeatArgc, msgRepeatType,
+                           msgRepeatNegative, msgRepeatTooLarge);
+  if (usedMethod("split"))
+    emitStringSplitMethod(cg, handles.stringSplitMethod, env, msgSplitArgc, msgSplitType);
+  if (usedMethod("lines")) emitStringLinesMethod(cg, handles.stringLinesMethod, env, msgLinesArgc);
+  if (usedMethod("chars")) emitStringCharsMethod(cg, handles.stringCharsMethod, env, msgCharsArgc);
+  if (usedMethod("replace"))
+    emitStringReplaceMethod(cg, handles.stringReplaceMethod, env, msgReplaceArgc,
+                            msgReplaceSearchType, msgReplaceReplType, msgReplaceEmpty, false);
+  if (usedMethod("replaceFirst"))
+    emitStringReplaceFirstMethod(cg, handles.stringReplaceFirstMethod, env, msgReplaceFirstArgc,
+                                 msgReplaceFirstSearchType, msgReplaceFirstReplType,
+                                 msgReplaceFirstEmpty);
+  if (usedMethod("padStart"))
+    emitStringPadMethod(cg, handles.stringPadStartMethod, env, msgPadStartArgc,
+                        msgPadStartWidthType, msgPadStartFillType, msgPadStartEmpty,
+                        msgPadStartTooLarge, true);
+  if (usedMethod("padEnd"))
+    emitStringPadMethod(cg, handles.stringPadEndMethod, env, msgPadEndArgc, msgPadEndWidthType,
+                        msgPadEndFillType, msgPadEndEmpty, msgPadEndTooLarge, false);
   // The bound range methods (PHASE 7c.3l). Same binder as the array and string
   // methods; the bodies mirror the hosted `bindRange`.
-  emitBindArrayMethod(cg, handles.bindRangeMethod, handles.cellNew, handles.closure,
-                      {handles.rangeToArrayMethod, handles.rangeContainsMethod},
-                      env.rangeMethodDisplays);
-  emitRangeToArrayMethod(cg, handles.rangeToArrayMethod, env, msgToArrayArgc,
-                         msgToArrayTooLarge);
-  emitRangeContainsMethod(cg, handles.rangeContainsMethod, env, msgContainsArgc,
-                          msgRangeIntType);
+  if (hasRangeMethods) {
+    emitBindArrayMethod(cg, handles.bindRangeMethod, handles.cellNew, handles.closure,
+                        {methodLabel("toArray", handles.rangeToArrayMethod),
+                         methodLabel("contains", handles.rangeContainsMethod)},
+                        env.rangeMethodDisplays);
+  }
+  if (usedMethod("toArray"))
+    emitRangeToArrayMethod(cg, handles.rangeToArrayMethod, env, msgToArrayArgc, msgToArrayTooLarge);
+  if (usedMethod("contains"))
+    emitRangeContainsMethod(cg, handles.rangeContainsMethod, env, msgContainsArgc, msgRangeIntType);
+  // Every selector keeps a bound label even when its body is gone. The
+  // trampoline is unreachable for a correct `usedMethods`, and keeps a stale
+  // dispatch table from turning into an unbound-label error at finalize.
+  const auto skipMethod = [&](const char* name, CodeGen::Label label) {
+    if (!usedMethod(name)) {
+      cg.bind(label);
+      cg.jmp(unusedMethod);
+    }
+  };
+  skipMethod("push", handles.arrayPushMethod);
+  skipMethod("pop", handles.arrayPopMethod);
+  skipMethod("shift", handles.arrayShiftMethod);
+  skipMethod("unshift", handles.arrayUnshiftMethod);
+  skipMethod("insert", handles.arrayInsertMethod);
+  skipMethod("removeAt", handles.arrayRemoveAtMethod);
+  skipMethod("contains", handles.arrayContainsMethod);
+  skipMethod("indexOf", handles.arrayIndexOfMethod);
+  skipMethod("clear", handles.arrayClearMethod);
+  skipMethod("slice", handles.arraySliceMethod);
+  skipMethod("concat", handles.arrayConcatMethod);
+  skipMethod("reversed", handles.arrayReversedMethod);
+  skipMethod("clone", handles.arrayCloneMethod);
+  skipMethod("map", handles.arrayMapMethod);
+  skipMethod("filter", handles.arrayFilterMethod);
+  skipMethod("each", handles.arrayEachMethod);
+  skipMethod("find", handles.arrayFindMethod);
+  skipMethod("any", handles.arrayAnyMethod);
+  skipMethod("all", handles.arrayAllMethod);
+  skipMethod("reduce", handles.arrayReduceMethod);
+  skipMethod("sum", handles.arraySumMethod);
+  skipMethod("join", handles.arrayJoinMethod);
+  skipMethod("sort", handles.arraySortMethod);
+  skipMethod("sorted", handles.arraySortedMethod);
+  skipMethod("keys", handles.mapKeysMethod);
+  skipMethod("values", handles.mapValuesMethod);
+  skipMethod("entries", handles.mapEntriesMethod);
+  skipMethod("has", handles.mapHasMethod);
+  skipMethod("get", handles.mapGetMethod);
+  skipMethod("set", handles.mapSetMethod);
+  skipMethod("delete", handles.mapDeleteMethod);
+  skipMethod("clear", handles.mapClearMethod);
+  skipMethod("merge", handles.mapMergeMethod);
+  skipMethod("clone", handles.mapCloneMethod);
+  skipMethod("upper", handles.stringUpperMethod);
+  skipMethod("lower", handles.stringLowerMethod);
+  skipMethod("trim", handles.stringTrimMethod);
+  skipMethod("trimStart", handles.stringTrimStartMethod);
+  skipMethod("trimEnd", handles.stringTrimEndMethod);
+  skipMethod("contains", handles.stringContainsMethod);
+  skipMethod("startsWith", handles.stringStartsWithMethod);
+  skipMethod("endsWith", handles.stringEndsWithMethod);
+  skipMethod("indexOf", handles.stringIndexOfMethod);
+  skipMethod("substr", handles.stringSubstrMethod);
+  skipMethod("reversed", handles.stringReversedMethod);
+  skipMethod("repeat", handles.stringRepeatMethod);
+  skipMethod("split", handles.stringSplitMethod);
+  skipMethod("lines", handles.stringLinesMethod);
+  skipMethod("chars", handles.stringCharsMethod);
+  skipMethod("replace", handles.stringReplaceMethod);
+  skipMethod("replaceFirst", handles.stringReplaceFirstMethod);
+  skipMethod("padStart", handles.stringPadStartMethod);
+  skipMethod("padEnd", handles.stringPadEndMethod);
+  skipMethod("toArray", handles.rangeToArrayMethod);
+  skipMethod("contains", handles.rangeContainsMethod);
   emitInitGlobals(cg, handles.initGlobals, handles.alloc, fail, msgOom);
   emitGlobalSet(cg, handles.globalSet);
   emitGlobalGet(cg, handles.globalGet);
@@ -22543,24 +22712,43 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                   msgSqrtNegative);
   // The transcendental builtins (PHASE 7c.5b.4a). The three routines share one
   // set of tables; `mathlib::emitMathLib` emits them plus the wrappers' targets.
-  mathlib::MathHandles math = mathlib::newMathHandles(cg);
-  mathlib::emitMathLib(cg, math);
+  // A program that uses none of them (and no `**`) does not carry the library.
+  const bool usesMath = usedBuiltin("exp") || usedBuiltin("log") || usedBuiltin("pow") ||
+                        usedBuiltin("sin") || usedBuiltin("cos") || usedBuiltin("tan") ||
+                        extras.needsPow;
+  mathlib::MathHandles math{};
+  if (usesMath) {
+    math = mathlib::newMathHandles(cg);
+    mathlib::emitMathLib(cg, math);
+  }
   // `**` shares the embedded `pow` with the `pow` builtin.
-  emitPow(cg, handles.powValues, fail, msgPow, msgAnd, math.pow);
-  emitTranscendentalBuiltin(cg, handles.expBuiltin, fail, math.exp, msgExpType,
-                            msgExpArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.logBuiltin, fail, math.log, msgLogType,
-                            msgLogArgc, true, msgLogNonPositive);
-  emitPowBuiltin(cg, handles.powBuiltin, math.pow, msgPowType, msgPowArgc);
+  if (extras.needsPow) emitPow(cg, handles.powValues, fail, msgPow, msgAnd, math.pow);
+  if (usedBuiltin("exp")) {
+    emitTranscendentalBuiltin(cg, handles.expBuiltin, fail, math.exp, msgExpType, msgExpArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("log")) {
+    emitTranscendentalBuiltin(cg, handles.logBuiltin, fail, math.log, msgLogType, msgLogArgc, true,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("pow")) {
+    emitPowBuiltin(cg, handles.powBuiltin, math.pow, msgPowType, msgPowArgc);
+  }
   // The trigonometric builtins (PHASE 7c.5b.4b). `sin`/`cos`/`tan` share the
   // `__rem_pio2` reduction and the `__sin`/`__cos` kernels; `emitMathLib` already
   // emitted them above.
-  emitTranscendentalBuiltin(cg, handles.sinBuiltin, fail, math.sin, msgSinType,
-                            msgSinArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.cosBuiltin, fail, math.cos, msgCosType,
-                            msgCosArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.tanBuiltin, fail, math.tan, msgTanType,
-                            msgTanArgc, false, msgLogNonPositive);
+  if (usedBuiltin("sin")) {
+    emitTranscendentalBuiltin(cg, handles.sinBuiltin, fail, math.sin, msgSinType, msgSinArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("cos")) {
+    emitTranscendentalBuiltin(cg, handles.cosBuiltin, fail, math.cos, msgCosType, msgCosArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("tan")) {
+    emitTranscendentalBuiltin(cg, handles.tanBuiltin, fail, math.tan, msgTanType, msgTanArgc, false,
+                              msgLogNonPositive);
+  }
   // The remaining public builtins (PHASE 7c.5b.5): `range`, `assertEq` and
   // `exit`. `range` reuses the arena allocator; `assertEq` reuses the shared
   // comparison, the recursive repr and the string builder; `exit` leaves

@@ -142,6 +142,56 @@ fn readSource(source: string): string {
   return std.fs.readText(source);
 }
 
+// The scoped variant of `forEachLine`: it marks the arena before each chunk
+// and releases it after the chunk's lines are consumed, so a counting query
+// does not keep every line string. The incomplete tail is read
+// again by seeking back, which keeps the callback's line intact without a
+// carry string that would escape the release. A callback must not store the
+// line it receives; table output uses `forEachLine`.
+fn forEachLineScoped(source: string, callback: fn(string): bool): void {
+  let path = source == "-" ? "/dev/stdin" : source;
+  let file = File(path, "r");
+  defer {
+    file.close();
+  }
+  var stop = false;
+  while (!stop) {
+    let mark = arenaMark();
+    let chunk = file.read(65536);
+    if (chunk == "") {
+      arenaRelease(mark);
+      break;
+    }
+    let lines = chunk.split("\n");
+    let tail = lines.pop();
+    if (len(lines) == 0) {
+      // A single line longer than the chunk: hand it over as it is rather
+      // than seeking back forever.
+      let ok = callback(tail);
+      arenaRelease(mark);
+      if (!ok) {
+        break;
+      }
+      continue;
+    }
+    for rawLine in lines {
+      var line = rawLine;
+      if (len(line) > 0 && line[len(line) - 1] == "\r") {
+        line = line[0:len(line) - 1];
+      }
+      if (!callback(line)) {
+        stop = true;
+        break;
+      }
+    }
+    let tailLength = len(tail);
+    arenaRelease(mark);
+    if (!stop && tailLength > 0) {
+      file.seek(0 - tailLength, "current");
+    }
+  }
+}
+
 // The input format: `auto`, `json`, `json-doc`, `json-array`, `csv` or `text`.
 // `auto` recognises a JSON document, then JSON lines, then a CSV table with a
 // header, and falls back to plain text.
