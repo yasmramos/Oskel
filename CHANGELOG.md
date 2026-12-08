@@ -943,6 +943,16 @@ may change between minor versions.
   `oskel_has_no_aot_backend` pins the split by symbol and
   `oskel.build_forwards` pins the forwarding.
 
+### Fixed
+
+- **The `.oskc` loader rejected the two arena-scope opcodes at compile time.**
+  `validateInstruction` switches over `OpCode` with no `default`, so a new
+  enumerator that it does not name is a `-Werror=switch` error -- and `main`
+  stopped building on gcc the moment `ARENA_MARK`/`ARENA_RELEASE` landed
+  (PHASE 14.1). Both name one register, which is what the loader now checks;
+  the exhaustive switch is the guard, so an opcode added without a validation
+  rule fails the build rather than reaching the VM unvalidated.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
