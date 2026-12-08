@@ -18,6 +18,7 @@ Examples:
 
     python3 tools/capture_ui_screenshots.py
     python3 tools/capture_ui_screenshots.py --only todo
+    python3 tools/capture_ui_screenshots.py --only gallery
     python3 tools/capture_ui_screenshots.py --renderer native
 
 The script is idempotent: it caches the venv, the stub library, the vcpkg tree
@@ -53,6 +54,8 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/todo.png"),
     ("window", ROOT / "examples/ui/window.oskl", "Oskel UI",
      ROOT / "examples/ui/screenshots/window.png"),
+    ("gallery", ROOT / "examples/ui/gallery.oskl", "Oskel Gallery",
+     ROOT / "examples/ui/screenshots/gallery.png"),
 ]
 
 # The UI modules only import these families. Restricting the stubs to them
