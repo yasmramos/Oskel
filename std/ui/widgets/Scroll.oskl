@@ -392,8 +392,8 @@ class Scroll extends Component {
       } else if (self.hover) {
         fill = self.thumbHoverColor;
       }
-      internal.push(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
-            self._thumbHeight(), fill, "", 0);
+      internal.pushRound(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
+            self._thumbHeight(), fill, "", 0, int(self.barWidth / 2));
     }
     if (self.hasScrollbarX()) {
       internal.push(out, "rect", self._hTrackX(), self._hTrackY(), self._trackWidth(),
@@ -404,8 +404,9 @@ class Scroll extends Component {
       } else if (self.hoverX) {
         fillX = self.thumbHoverColor;
       }
-      internal.push(out, "rect", self._thumbX(), self._hTrackY(), self._thumbWidth(),
-            self.barWidth, fillX, "", 0);
+      internal.pushRound(out, "rect", self._thumbX(), self._hTrackY(),
+            self._thumbWidth(), self.barWidth, fillX, "", 0,
+            int(self.barWidth / 2));
     }
     internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
   }

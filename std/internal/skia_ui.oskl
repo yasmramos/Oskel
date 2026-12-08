@@ -49,12 +49,45 @@ fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: i
   rect.close();
 }
 
+// A rounded rectangle composed from one centre band, two side bands and four
+// corner circles: the Skia shim exposes `drawRect` and `drawCircle`, and this
+// keeps the display list's `radius` field renderable without a new binding.
+// The paint must already have anti-aliasing on; the bands overlap the circles
+// by one pixel so no seam shows at the join.
+fn fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int,
+                 w: int, h: int, radius: int): void {
+  var r = radius;
+  var limit = int(w / 2);
+  if (int(h / 2) < limit) {
+    limit = int(h / 2);
+  }
+  if (r > limit) {
+    r = limit;
+  }
+  if (r <= 0 || w <= 0 || h <= 0) {
+    fillRect(canvas, paint, x, y, w, h);
+    return;
+  }
+  fillRect(canvas, paint, x + r, y, w - r * 2, h);
+  fillRect(canvas, paint, x, y + r, r + 1, h - r * 2);
+  fillRect(canvas, paint, x + w - r - 1, y + r, r + 1, h - r * 2);
+  canvas.drawCircle(float(x + r), float(y + r), float(r), paint);
+  canvas.drawCircle(float(x + w - r), float(y + r), float(r), paint);
+  canvas.drawCircle(float(x + r), float(y + h - r), float(r), paint);
+  canvas.drawCircle(float(x + w - r), float(y + h - r), float(r), paint);
+}
+
 fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
   if (cmd.kind == "rect") {
     let paint = skia.Paint();
-    paint.setAntiAlias(false);
     paint.setColor(cmd.color);
-    fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h);
+    if (cmd.radius > 0) {
+      paint.setAntiAlias(true);
+      fillRoundRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius);
+    } else {
+      paint.setAntiAlias(false);
+      fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h);
+    }
     paint.close();
   } else if (cmd.kind == "focus") {
     let paint = skia.Paint();

@@ -51,7 +51,8 @@ class Button extends Component implements contracts.Interactive {
       fill = self.hoverBackground;
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
     internal.push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
           self.w - 24, self.size, textColor, self.label, self.size);
     if (self.focus && !self.disabled) {

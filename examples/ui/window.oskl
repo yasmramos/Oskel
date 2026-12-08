@@ -1,6 +1,10 @@
 // A public UI window: widgets from `std.ui`, presentation from
 // `std.ui.window`. Neither SDL3 nor Skia is named here.
 //
+// The window is built from a theme, so the same code paints a light or a dark
+// palette and every surface shares one corner radius. The "Dark theme" button
+// rebuilds the content and reapplies the tokens at run time.
+//
 // On the development engine (SDL3 loaded, Skia shim built):
 //
 //   LD_PRELOAD=bindings/skia/build/libskia_shim.so \
@@ -12,23 +16,67 @@
 //     --mode hosted --link-lib SDL3 --link-lib skia_shim -o ui-window
 //   LD_LIBRARY_PATH=bindings/skia/build ./ui-window
 
+import std.json as json;
 import std.ui as ui;
 import std.ui.window as ui_window;
 
-var clicks = 0;
+const WIDTH = 460;
+const HEIGHT = 340;
 
-let root = ui.Window("Oskel UI", 420, 240,
-  ui.Column(12, [
-    ui.Text("Hello from Oskel", 32),
-    ui.Text("Skia inside an SDL3 window", 18).withColor(0xFF444444),
-    ui.Button("Click me", () => {
-      clicks = clicks + 1;
-      print("clicked " + str(clicks));
-    }),
+var clicks = 0;
+var dark = false;
+var theme = ui.lightTheme();
+var root = nil;
+
+fn content(): any {
+  return ui.Column(theme.spacingMedium, [
+    ui.Text("Oskel UI", theme.fontHeading),
+    ui.Text("Skia inside an SDL3 window, on a rounded, themed surface.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(theme.spacingSmall, [
+      ui.Button("Click me", () => {
+        clicks = clicks + 1;
+        print("clicked " + str(clicks));
+      }),
+      ui.Button(dark ? "Light theme" : "Dark theme", () => toggleTheme()),
+    ]),
     ui.Checkbox("Track clicks", false, (checked: bool) => {
       print("tracking " + str(checked));
     }),
-  ]));
+    ui.Card("Theme preview", ui.Column(theme.spacingSmall, [
+      ui.Row(theme.spacingSmall, [
+        ui.Badge("ROUNDED"),
+        ui.Chip("Chip", false, (selected: bool) => nil),
+        ui.Switch("On", true, (checked: bool) => nil),
+      ]),
+      ui.ProgressBar(7, 10),
+    ])).withPadding(theme.spacingMedium),
+  ]);
+}
 
-// maxFrames <= 0 runs until the window closes or Escape is pressed.
-ui_window.run("Oskel UI", root, 420, 240, 0);
+fn toggleTheme(): void {
+  dark = !dark;
+  theme = dark ? ui.darkTheme() : ui.lightTheme();
+  root.background = theme.background;
+  root.child = content();
+  ui.applyTheme(root, theme);
+}
+
+root = ui.Window("Oskel UI", WIDTH, HEIGHT, ui.Padding(24, content()));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  // `tools/capture_ui_screenshots.py` renders this display list without SDL3.
+  ui.layout(root, WIDTH, HEIGHT);
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  // maxFrames <= 0 runs until the window closes or Escape is pressed.
+  ui_window.run("Oskel UI", root, WIDTH, HEIGHT, 0);
+}

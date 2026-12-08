@@ -65,7 +65,8 @@ class Chip extends Component implements contracts.Interactive {
     let textColor = self.disabled
       ? self.disabledColor
       : (self.selected ? self.selectedColor : self.color);
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
     internal.push(out, "text", self.x + self.paddingX,
           self.y + int((self.h + self.size) / 2),
           self.w - self.paddingX * 2, self.size, textColor, self.label,

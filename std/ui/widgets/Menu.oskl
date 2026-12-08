@@ -448,7 +448,8 @@ class Menu extends List {
 
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
+          "", 0, self.radius);
     let rows = self._rows();
     var rowY = self.y + self.padding;
     var index = 0;

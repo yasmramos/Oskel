@@ -164,12 +164,13 @@ class Alert extends Component {
   }
 
   fn collect(out: array) {
-    internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.borderColor, "", 0);
-    internal.push(out, "rect", self.x + 1, self.y + 1, self.w - 2,
-          self.h - 2, self.background, "", 0);
-    internal.push(out, "rect", self.x + 1, self.y + 1, self.accentWidth,
-          self.h - 2, self.accentColor, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.borderColor, "", 0, self.radius);
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+          self.h - 2, self.background, "", 0, innerRadius);
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.accentWidth,
+          self.h - 2, self.accentColor, "", 0, int(self.accentWidth / 2));
     let textX = self.x + self.padding + self._textWidth();
     var baseline = self.y + self.padding + self.size;
     if (self.title != "") {

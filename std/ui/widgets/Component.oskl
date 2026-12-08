@@ -23,6 +23,7 @@ class Component implements contracts.Widget {
   viewY: int = 0;
   viewW: int = 0;
   viewH: int = 0;
+  radius: int = 0;
 
   fn init() {}
 
@@ -54,6 +55,14 @@ class Component implements contracts.Widget {
     self.flexGrow = grow > 0 ? grow : 0;
     self.flexShrink = shrink > 0 ? shrink : 0;
     self.flexBasis = basis;
+    return self;
+  }
+
+  // Rounds the corners of the widget's own surface. The value is in pixels and
+  // a renderer clamps it to half the shorter side; zero keeps the square
+  // rectangle every widget painted before this existed.
+  fn withRadius(radius: int) {
+    self.radius = radius > 0 ? radius : 0;
     return self;
   }
 

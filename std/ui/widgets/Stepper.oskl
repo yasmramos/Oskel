@@ -135,8 +135,8 @@ class Stepper extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let minusDisabled = self.value <= self.min;
     let plusDisabled = self.value >= self.max;
-    internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
     let buttons = [self.x, self.x + self.w - self._buttonW];
     let labels = ["-", "+"];
     var i = 0;
@@ -150,8 +150,8 @@ class Stepper extends Component implements contracts.Interactive {
       } else if (i == self.hoverIndex) {
         fill = self.hoverBackground;
       }
-      internal.push(out, "rect", buttons[i], self.y, self._buttonW, self.h,
-            fill, "", 0);
+      internal.pushRound(out, "rect", buttons[i], self.y, self._buttonW, self.h,
+            fill, "", 0, self.radius);
       var textColor = self.color;
       if (self.disabled || unavailable) {
         textColor = self.disabledColor;

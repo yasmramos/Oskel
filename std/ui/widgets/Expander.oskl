@@ -96,8 +96,8 @@ class Expander extends Component implements contracts.Interactive {
     } else if (self.hover) {
       fill = self.hoverBackground;
     }
-    internal.push(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
-          "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
+          "", 0, self.radius);
     let marker = self.expanded ? "v" : ">";
     let baseline = self.y + int((self.headerHeight + self.size) / 2);
     internal.push(out, "text", self.x + self.padding, baseline, self.size,

@@ -107,28 +107,29 @@ class Slider extends Component implements contracts.Interactive {
     if (self.vertical) {
       let trackX = self.x + int((self.w - self.trackHeight) / 2);
       let trackY = self.y + int(self.thumbSize / 2);
-      internal.push(out, "rect", trackX, trackY, self.trackHeight, length, trackColor,
-            "", 0);
-      internal.push(out, "rect", trackX, trackY + length - filled, self.trackHeight,
-            filled, fillColor, "", 0);
+      internal.pushRound(out, "rect", trackX, trackY, self.trackHeight, length,
+            trackColor, "", 0, int(self.trackHeight / 2));
+      internal.pushRound(out, "rect", trackX, trackY + length - filled,
+            self.trackHeight, filled, fillColor, "", 0, int(self.trackHeight / 2));
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
       let trackY = self.y + int((self.h - self.trackHeight) / 2);
-      internal.push(out, "rect", trackX, trackY, length, self.trackHeight, trackColor,
-            "", 0);
-      internal.push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
-            "", 0);
+      internal.pushRound(out, "rect", trackX, trackY, length, self.trackHeight,
+            trackColor, "", 0, int(self.trackHeight / 2));
+      internal.pushRound(out, "rect", trackX, trackY, filled, self.trackHeight,
+            fillColor, "", 0, int(self.trackHeight / 2));
     }
     self._collectTicks(out, length);
     if (self.vertical) {
-      internal.push(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
+      internal.pushRound(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
             self.y + self.h - self.thumbSize - filled, self.thumbSize,
-            self.thumbSize, thumb, "", 0);
+            self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
-      internal.push(out, "rect", trackX + filled - int(self.thumbSize / 2),
+      internal.pushRound(out, "rect",
+            trackX + filled - int(self.thumbSize / 2),
             self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
-            self.thumbSize, thumb, "", 0);
+            self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",

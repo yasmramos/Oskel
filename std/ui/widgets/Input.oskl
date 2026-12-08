@@ -260,7 +260,8 @@ class Input extends TextField {
     } else if (self.hover) {
       fill = self.hoverBackground;
     }
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
     var innerWidth = self.w - self.padding * 2;
     if (innerWidth < 0) {
       innerWidth = 0;

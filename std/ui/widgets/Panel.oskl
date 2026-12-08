@@ -58,7 +58,8 @@ class Panel extends Component {
   }
 
   fn collect(out: array) {
-    internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
     self.child.collect(out);
   }
 
