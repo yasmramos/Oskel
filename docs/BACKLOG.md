@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
-| 20 | Tooling and project | 0 | 1 | 8 | 2 | 19 | 11 |
-| | **Total** | **0** | **12** | **43** | **28** | **170** | **83** |
+| 20 | Tooling and project | 0 | 0 | 8 | 2 | 19 | 10 |
+| | **Total** | **0** | **11** | **43** | **28** | **170** | **82** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1137,10 +1137,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 20. Tooling and project
-
-2. **[P1]** Widen `OSKEL_WERROR` to MSVC (`/W4`) and AppleClang. The Linux
-   gcc and clang Release jobs and the ASan/UBSan job already build warning-free
-   with it.
 
 8. **[P3]** Add a "hello world with UI" tutorial. The widget layer
    (`std/ui.oskl`) and the public window loop (`std.ui.window`) exist now, so
