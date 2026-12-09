@@ -1859,19 +1859,43 @@ corpus are clean.
   `open`, `openOrNil`, `has`, `symbol`, `symbolOrNil`, `bind`, `bindNamed`,
   `resolve`, and the pointer helpers `isNull`, `address`, `pointer`. The module
   captures the three builtins when it loads (the same namespace rule `std.mem`
-  follows). Increment 1 of BACKLOG §6 item 46 has landed: a **hosted** image
+  follows). Both halves of BACKLOG §6 item 46 have landed: a **hosted** image
   seeds `dlopen`/`dlsym` (`emitDlopenBuiltin`/`emitDlsymBuiltin`, gated by
   `extras.dynamicLoader`, which the lowerer sets only when the program reads one
-  of the two names), so `open`/`symbol`/`has` and the `*OrNil` probes work in
-  `oskel build --mode hosted` on Linux, macOS x86-64 and Windows. `cfn` — and
-  with it `bind`/`bindNamed`/`resolve` — still refuses on every target with a
-  dedicated message, because the call thunk needs the prototype at compile
-  time; a freestanding image and WebAssembly also refuse the loader itself.
-  Never seed a stub for `cfn`: the answer there is an `extern "C"` declaration.
-  `tests/native_build_dyn_ffi_loader.oskl` pins the VM/AOT parity, and the
-  refusals stay in `native_build_dyn_ffi.oskl` (freestanding), `_cfn.oskl`
-  (every target) and `native_build_std_ffi.oskl` (hosted rejects the module's
-  `cfn` capture, freestanding its `dlopen`).
+  of the two names) and `cfn` (`emitCfnBuiltin`, gated by `extras.hasCfn`), so
+  `open`/`symbol`/`has`/`bind`/`bindNamed`/`resolve` work in `oskel build
+  --mode hosted` on Linux, macOS x86-64 and Windows. A freestanding image and
+  WebAssembly still refuse all three with `dynamicFfiRefusal`, because neither
+  has a loader; `tests/native_build_dyn_ffi_loader.oskl` and
+  `tests/native_build_cfn.oskl` and `native_build_std_ffi.oskl` (the module's
+  `resolve`, which passes its prototype to `cfn` as a variable) pin the VM/AOT
+  parity, and the refusals stay in `native_build_dyn_ffi.oskl` and `_cfn.oskl`,
+  both freestanding.
+- `cfn` in a hosted image is a **compile-time** decision with a run-time match.
+  The lowering offers every string constant that `ffi::parseSignature` accepts
+  and `ffi::validateSignature` approves -- not the argument of each `cfn(...)`
+  call site, because which call site passes a text is a run-time decision (a
+  program may keep it in a variable) -- and builds one thunk per distinct
+  prototype through the same `buildThunk` an `extern "C"` declaration uses, with
+  `AotExternThunk::indirect` set. The builtin compares the text against those
+  literals and builds a closure over the matching thunk with the address in its
+  first upvalue cell; the thunk reads the cell and calls. Three traps:
+  (1) the call is `call r11`, never `rax` -- a variadic call keeps its vector
+  count in `al`, so `rax` is reserved at that point, and `r11` is free after the
+  argument staging; (2) `self` (`rdx`) is an argument register, so the thunk
+  saves it at entry in a slot reserved **only** for the indirect shape (the
+  stage base shifts by 16 and `frameBytes` grows by 16), which is what keeps
+  every `extern "C"` thunk's frame byte for byte; (3) the dispatch compares the
+  text inline -- the `strEquals` label is local to the comparison helper, not a
+  handle, so it cannot be reached from another emitter. A prototype computed at
+  run time has no thunk and fails with a dedicated message pointing at
+  `extern "C"`; the null address keeps the engine's `cannot bind 'cfn' at
+  address 0` (the engine interpolates the name argument, the image quotes the
+  default spelling). `hasCfn` is `unassignedRead("cfn")` -- **not** its
+  negation: with the inversion the builtin was seeded but never emitted, and the
+  only symptom was "codegen: finalize with unbound label references" at the end
+  of codegen. `tests/check_builtin_parity.cmake`'s `vm_only` list is now empty,
+  which is the check that no builtin is VM-only.
 - The Windows half of the loader is not the POSIX half with different symbol
   names. `dlopen(nil)` is `GetModuleHandleA(NULL)` there, because
   `LoadLibraryA(NULL)` fails; a module handle exports only its own names, so

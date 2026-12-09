@@ -3327,39 +3327,51 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_loader.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
+    # A freestanding image has no loader, so `cfn` keeps the loader's refusal
+    # there: it is the same missing feature, named by the builtin the program
+    # read.
     add_test(NAME oskel.build_dyn_ffi_cfn_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi_cfn_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_cfn.oskl"
-        "-DEXPECTED_MESSAGE=cfn\\(\\) binds an address to a C prototype"
+        "-DEXPECTED_MESSAGE=cfn\\(\\) needs a host dynamic loader"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    # `cfn` with a literal prototype, in a hosted image: the thunk is built at
+    # compile time and the address only has to be matched to it at run time, so
+    # the calls must answer exactly what the VM answers. The fixture covers two
+    # distinct prototypes (the dispatch table), a reuse of one of them, a
+    # callable stored in an array and a C variadic (the tail walk plus `al`).
+    add_test(NAME oskel.build_hosted_cfn
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_cfn"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cfn.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
     # `std.ffi` is the named layer over those three builtins, so it inherits
     # the same limit: a program that imports it is a development-engine
     # program. The fixture pins the refusal on every target and on WASM, so a
     # user meets the dedicated message instead of the generic "read but never
     # assigned" a typo produces.
-    foreach(std_ffi_mode "" "hosted")
-      set(std_ffi_suffix "")
-      set(std_ffi_args "")
-      set(std_ffi_expected "dlopen\\(\\) needs a host dynamic loader")
-      if(NOT std_ffi_mode STREQUAL "")
-        set(std_ffi_suffix "_${std_ffi_mode}")
-        set(std_ffi_args "-DOSKEL_BUILD_MODE=${std_ffi_mode}")
-        # A hosted image seeds `dlopen`/`dlsym`; the module's `cfn` capture is
-        # what it rejects there.
-        set(std_ffi_expected "cfn\\(\\) binds an address to a C prototype")
-      endif()
-      add_test(NAME "oskel.build_std_ffi${std_ffi_suffix}_error"
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_std_ffi${std_ffi_suffix}_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
-          ${std_ffi_args}
-          "-DEXPECTED_MESSAGE=${std_ffi_expected}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    endforeach()
+    # The module captures all three names, so a freestanding image meets the
+    # loader's refusal first.
+    add_test(NAME oskel.build_std_ffi_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_std_ffi_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+        "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # A hosted image backs all three, so the module's `resolve` (which passes
+    # its prototype to `cfn` as a variable) must answer what the VM answers.
+    add_test(NAME oskel.build_hosted_std_ffi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_std_ffi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     add_test(NAME oskel.build_std_ffi_wasm_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_std_ffi_wasm_error"

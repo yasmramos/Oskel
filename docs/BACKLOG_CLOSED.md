@@ -287,6 +287,45 @@ the ones that only ever had a one-line record.
     because the shape it refused now compiles. A callback in the prefix stays
     refused.
 
+46. **[P1]** The dynamic-FFI builtins are no longer VM-only.
+    `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on Linux, macOS
+    x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin`, seeded by
+    `lower.cpp` under `extras.dynamicLoader`), and `cfn` binds an address to a
+    **literal** prototype there: the lowering collects every string constant
+    that parses as a signature, builds the same marshalling thunk `extern "C"`
+    uses with `AotExternThunk::indirect` set, and the builtin matches the text
+    at run time and hands the address to the closure's first upvalue cell, which
+    the thunk reads back into `r11` and calls. `r11`, never `rax`: a variadic
+    call keeps its vector count in `al`. A prototype computed at run time has no
+    thunk and keeps a dedicated message pointing at `extern "C"`; the null
+    address keeps the engine's `cannot bind` error. Freestanding (Linux,
+    Windows, bare metal) and WebAssembly keep the `dynamicFfiRefusal` message,
+    because neither has a loader. Fixtures: `tests/native_build_dyn_ffi_loader.oskl`
+    and `tests/native_build_cfn.oskl` (VM/AOT parity; two prototypes, a reuse of
+    one, a callable stored in an array and a C variadic),
+    `oskel.build_dyn_ffi_cfn_error` (the freestanding refusal). `std.ffi`
+    inherits the limit by construction, because it captures the three names when
+    it loads (`tests/native_build_std_ffi.oskl`). The original reasoning follows.
+
+    **The dynamic-FFI builtins were VM-only, and
+    that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
+    §20 item 10) ask the host for a loader at run time, and a freestanding image
+    has none — its C symbols are link-time relocations, which is what an
+    `extern "C"` declaration produces. Today the AOT and WebAssembly lowerers
+    reject the three names with a dedicated message (`dynamicFfiRefusal` in
+    `include/native/lower.h`) instead of the generic "global 'X' is read but
+    never assigned" a typo produces, and `tests/check_builtin_parity.cmake`
+    lists them in `vm_only`. `std.ffi` is the named layer over the three and
+    inherits the limit by construction, because it captures them when it loads
+    (`tests/native_build_std_ffi.oskl`).
+
+    A **hosted** image does have a loader, so the limit shrinks in two
+    increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
+    the refusal: neither has a loader to ask.
+
+    Both halves were the AOT backend's work alone: the bytecode, the VM and
+    `std.ffi`'s source did not change.
+
 50. **[P2]** `str(array)` was quadratic in the WebAssembly module, in
     time *and* in memory: 211 ms at n = 5 000, 927 ms at 10 000, 7.7 s at
     20 000 and out of memory at 40 000, while the VM and the AOT binary render
@@ -503,6 +542,8 @@ numbers are stable and never reused.
   `errno()` against the right number; a constant the target does not define
   keeps the Linux value. `tests/native_build_clib.oskl` pins all 50 on the three
   hosted platforms. (closed).
+
+- #46 — The dynamic-FFI builtins are no longer VM-only: a hosted image seeds `dlopen`/`dlsym`, and `cfn` binds an address to a literal prototype through a per-signature thunk, so `std.ffi`'s `bind`/`bindNamed`/`resolve` work; freestanding and WebAssembly keep the loader refusal. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 

@@ -88,12 +88,14 @@ endif()
 # exists in both registries. The list is kept so a future divergence has a
 # documented place instead of a silent gap.
 #
-# The dynamic-FFI builtins are VM-only by design (BACKLOG §6 item 46): they ask
-# the host for a loader at run time, and a native image resolves its C symbols
-# at link time instead. `lower.cpp` and `wasm.cpp` reject the three names by
-# name, so `oskel build` fails with a message pointing at `extern "C"` rather
-# than the generic "read but never assigned".
-set(vm_only cfn)
+# The dynamic-FFI builtins are seeded in the hosted AOT mode (BACKLOG §6 item
+# 46): `dlopen`/`dlsym` reach the host's loader and `cfn` binds an address to a
+# literal prototype, whose thunk the compiler emits. A freestanding image and
+# the WebAssembly backend reject the three names by name, so `oskel build`
+# fails there with a message pointing at `extern "C"` rather than the generic
+# "read but never assigned" -- a per-target gate, not a name the AOT registry
+# lacks.
+set(vm_only)
 set(aot_only "")
 
 set(problems "")
