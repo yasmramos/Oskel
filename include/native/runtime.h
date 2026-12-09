@@ -106,6 +106,18 @@ struct AotRuntimeHandles {
   // appends `, got N` from the actual count, so both engines word the failure
   // identically (PHASE 7c.5b.6).
   CodeGen::Label arityFail;      // void oskel_arity_fail(const char*, long, long)
+  // (line, column) for a return address, when the program was built with the
+  // source-position side table. The sink scans the stack until a return address
+  // falls inside the program code, then linearly scans the table. A program
+  // without the table never references this label.
+  CodeGen::Label sourceLookup;  // (long pc) -> line in rax, column in rdx
+  // (long pc) -> `AotString*` of the function containing it. The table mode
+  // uses it to name the frames a fatal stack scan discovers, without a shadow
+  // call stack written on every function entry.
+  CodeGen::Label traceRangeLookup;
+  // Fills the bounded trace records from the return addresses already on the
+  // machine stack. Runs only on the fatal path.
+  CodeGen::Label traceBuilder;
   // The `print`/`write`/`eprint` builtins, as machine-code functions with the
   // same convention as a bytecode proto (`AotValue entry(AotValue* args, long
   // argc, AotClosure* self)`). The chunk seeds each into its global slot as an
@@ -855,12 +867,33 @@ struct AotRuntimeExtras {
   // or -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  // The optional PC -> (line, column) side table. `sourceTableEncoding` is 5
+  // (delta u16, line u16, column u8), 6 (delta u16, line u16, column u16) or 8
+  // (absolute offset u32, packed line/column u32). The lowering picks the
+  // smallest form the source positions fit. `sourceProgramBytes` bounds the
+  // program code, so a return address in a runtime helper is not mistaken for
+  // one in the chunk.
+  const std::uint8_t* sourceTable = nullptr;
+  std::size_t sourceTableSize = 0;
+  std::size_t sourceTableEntries = 0;
+  int sourceTableEncoding = 5;
+  int sourceStackTopSlot = -1;
+  CodeGen::Label sourceCodeBase;
+  std::size_t sourceProgramBytes = 0;
   // The hidden globals behind the shadow call stack: the live frame count, the
   // ring cursor and the first 32-byte record. All are -1 when no stack trace is
   // emitted.
   int traceTopSlot = -1;
   int traceRingSlot = -1;
   int traceFramesSlot = -1;
+  // The function ranges and their name pool. Each table row is
+  // `{u32 start, u32 end, u32 nameOffset}` relative to the chunk entry; the
+  // pool holds an `AotString` per function. Empty for the inline-store path.
+  const std::uint8_t* traceRanges = nullptr;
+  std::size_t traceRangeSize = 0;
+  std::size_t traceRangeCount = 0;
+  const std::uint8_t* traceNames = nullptr;
+  std::size_t traceNameSize = 0;
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;

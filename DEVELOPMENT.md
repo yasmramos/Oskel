@@ -2312,17 +2312,29 @@ reassignment and a class whose method is read as a value (not shared).
     (`testMemSizeReadsThePlatform`).
   - **7g.2/7g.3** (done) — AOT runtime diagnostics. A generated binary reports
     `oskel: FILE:LINE:COL: <message>`, the VM's `stack trace:` block, and the
-    source snippet with its caret. The position rides in two hidden globals the
-    lowering publishes before each instruction; the chain is a 20-record shadow
-    stack (ten fixed outer frames plus a ring of the innermost ten) that each
-    function pushes and pops, and `pcall` rewinds on capture so abandoned frames
-    do not leak. The snippet embeds the source text once when positions are on,
-    scans it at run time for the failing line, and counts UTF-8 code points for
-    the caret; `oskel build` reads the `.oskl` named by an `.oskc` image so the
-    image build carries the same text. `--no-source-positions` leaves all of it
-    out and keeps the frozen image byte for byte. Covered by
-    `tests/aot_runtime_error.cmake` (position, full trace and full snippet
-    against the VM), `tests/native_build_stack_trace.oskl`,
+    source snippet with its caret. The default carries a PC → line/column side
+    table (deduplicated rows in a read-only blob: 5-byte delta rows normally,
+    6-byte when a column exceeds 255, and 8-byte absolute rows when a PC gap
+    exceeds 65535) instead of storing the position before every instruction.
+    Rows are emitted once per line plus every jump target and every
+    raise-capable instruction, so pure same-line subexpressions do not inflate
+    the table while the VM's exact error column and every call site survive. The fatal path scans the stack for the first return
+    address inside the program and resolves it through the table;
+    `--inline-source-positions` restores the old per-instruction stores.
+    The default trace is reconstructed from the frame chain at fatal time: a
+    function-range/name table maps each return address to its function, and a
+    bounded 20-record buffer is filled with the ten outer frames and a ring of
+    the innermost ten. A normal call therefore writes no trace state, and
+    `pcall` cannot leave an abandoned record behind. The inline path keeps the
+    older shadow stack. The snippet is opt-in with `--source-snippet`: it
+    embeds the source text once, scans it at run time for the failing line and
+    counts UTF-8 code points for the caret; `oskel build` reads the `.oskl`
+    named by an `.oskc` image so the image build carries the same text.
+    `--no-source-positions` leaves all of it out and keeps the frozen image
+    byte for byte. Covered by `tests/aot_runtime_error.cmake` (position, full
+    trace and full snippet against the VM, the default no-snippet report, plus
+    table/inline image parity),
+    `tests/native_build_stack_trace.oskl`,
     `tests/native_build_stack_trace_deep.oskl` and
     `tests/native_build_source_snippet.oskl` (multi-byte caret). Design:
     `docs/aot-diagnostics.md`.

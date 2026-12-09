@@ -26,7 +26,7 @@ set(out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}${exe_suffix}")
 file(REMOVE "${out}")
 
 execute_process(
-  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}"
+  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}" --source-snippet
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
@@ -169,6 +169,95 @@ if(NOT run_snippet STREQUAL vm_snippet)
   message(FATAL_ERROR
     "the generated binary source snippet disagrees with the VM\n"
     "--- vm ---\n${vm_snippet}\n--- binary ---\n${run_snippet}")
+endif()
+
+# The side table is the default; `--inline-source-positions` keeps the older
+# before-each-instruction stores. Both must report the same position, snippet
+# and trace, and they must not emit the same image (a flag that silently did
+# nothing would leave one of the two paths untested).
+set(inline_out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-inline${exe_suffix}")
+file(REMOVE "${inline_out}")
+execute_process(
+  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${inline_out}"
+          --inline-source-positions --source-snippet
+  RESULT_VARIABLE inline_build_exit
+  OUTPUT_VARIABLE inline_build_stdout
+  ERROR_VARIABLE inline_build_stderr
+)
+if(NOT inline_build_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskel build --inline-source-positions exited ${inline_build_exit}\n"
+    "--- stderr ---\n${inline_build_stderr}")
+endif()
+execute_process(
+  COMMAND "${inline_out}"
+  RESULT_VARIABLE inline_exit
+  OUTPUT_VARIABLE inline_stdout
+  ERROR_VARIABLE inline_stderr
+)
+if(NOT inline_exit EQUAL OSKEL_EXPECTED_EXIT)
+  message(FATAL_ERROR
+    "the inline-position binary exited ${inline_exit}, expected ${OSKEL_EXPECTED_EXIT}")
+endif()
+if(NOT inline_stdout STREQUAL run_stdout OR NOT inline_stderr STREQUAL run_stderr)
+  message(FATAL_ERROR
+    "the inline-position binary disagrees with the side-table one\n"
+    "--- table stderr ---\n${run_stderr}\n--- inline stderr ---\n${inline_stderr}")
+endif()
+file(SHA256 "${out}" table_hash)
+file(SHA256 "${inline_out}" inline_hash)
+if(table_hash STREQUAL inline_hash)
+  message(FATAL_ERROR "--inline-source-positions did not change the image")
+endif()
+
+# The default omits the embedded source text: the position and the trace stay
+# exact, but the image does not carry a copy of the failing line. The opt-in
+# `--source-snippet` is what the comparison above used, so this block pins the
+# default independently.
+if(DEFINED OSKEL_CHECK_NO_SNIPPET)
+  set(plain "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-plain${exe_suffix}")
+  file(REMOVE "${plain}")
+  execute_process(
+    COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${plain}"
+    RESULT_VARIABLE plain_build_exit
+    OUTPUT_VARIABLE plain_build_stdout
+    ERROR_VARIABLE plain_build_stderr
+  )
+  if(NOT plain_build_exit EQUAL 0)
+    message(FATAL_ERROR
+      "oskel build (default, no snippet) exited ${plain_build_exit}\n"
+      "--- stderr ---\n${plain_build_stderr}")
+  endif()
+  execute_process(
+    COMMAND "${plain}"
+    RESULT_VARIABLE plain_exit
+    OUTPUT_VARIABLE plain_stdout
+    ERROR_VARIABLE plain_stderr
+  )
+  if(NOT plain_exit EQUAL OSKEL_EXPECTED_EXIT)
+    message(FATAL_ERROR
+      "the no-snippet binary exited ${plain_exit}, expected ${OSKEL_EXPECTED_EXIT}")
+  endif()
+  if(plain_stderr MATCHES "\n[ ]+\\|\n")
+    message(FATAL_ERROR
+      "the default build still embeds a source snippet:\n${plain_stderr}")
+  endif()
+  if(NOT plain_stderr MATCHES "oskel: [^:\n]*:[0-9]+:[0-9]+:")
+    message(FATAL_ERROR
+      "the no-snippet binary lost the source position:\n${plain_stderr}")
+  endif()
+  oskel_trace_block("${plain_stderr}" plain_trace)
+  oskel_trace_block("${run_stderr}" snippet_trace)
+  if(NOT plain_trace STREQUAL snippet_trace)
+    message(FATAL_ERROR
+      "the no-snippet binary changed the stack trace\n"
+      "--- snippet ---\n${snippet_trace}\n--- plain ---\n${plain_trace}")
+  endif()
+  file(SHA256 "${plain}" plain_hash)
+  file(SHA256 "${out}" snippet_hash)
+  if(plain_hash STREQUAL snippet_hash)
+    message(FATAL_ERROR "the default build did not omit the source snippet")
+  endif()
 endif()
 
 # `--no-source-positions` is the escape hatch that reproduces the frozen

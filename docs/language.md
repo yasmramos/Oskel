@@ -5933,6 +5933,9 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
 | `--no-source-positions` | Omits `FILE:LINE` from a runtime error so the binary reproduces the frozen freestanding image byte for byte. |
+| `--source-table` | Keeps the source position through a PC side table (the default). |
+| `--source-snippet` | Embeds the failing source line and caret under the position. The default omits the text to save image bytes. |
+| `--inline-source-positions` | Stores the position before each instruction instead of using the side table (larger image). |
 | `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
 | `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` (repeatable). |
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). Requires `--mode hosted`; not with `--emit-object`. |
@@ -6034,15 +6037,26 @@ oskel build app.oskl -o app                # std.ui: hosted + bundled SDL3/Skia
 oskel build app.oskl --mode hosted --link-lib SDL3 -o app   # custom SDL3
 ```
 
-`--no-source-positions` drops the source position, the snippet and the call
-chain from a runtime error: the binary then reports `oskel: <message>` instead
-of `oskel: FILE:LINE:COL: <message>` followed by the quoted line and the
-`stack trace:`. The position costs hidden global stores per position change,
-the path and source-text bytes, and the shadow-stack records, so this is the
-switch that reproduces the freestanding image byte for byte when the
-freestanding emitter must stay frozen. It is the only reason the image is not
-identical by default: without it, the emitted code carries the position,
-snippet and trace, which is what makes a compiled program debuggable.
+By default the source position comes from a PC → line/column side table, so the
+program's own code has no per-instruction position stores; the fatal path
+resolves the failing return address through the table before printing the
+trace. Rows are delta-encoded (5 bytes normally, 6 for a column above 255, 8
+for a PC gap above 65535) and exist once per line plus every jump target and
+every instruction that can raise, so the table stays small without losing a
+call site or moving the VM's exact error column. The trace itself
+is reconstructed from the frame chain and a function-range table only when the
+error escapes, so a normal call writes no trace record. `--inline-source-
+positions` keeps the older stores and shadow stack instead (larger image);
+`--source-table` remains accepted and names the default.
+
+The default report is `oskel: FILE:LINE:COL: <message>` followed by the
+`stack trace:`; it does not embed the source text. `--source-snippet` adds the
+quoted failing line and its caret. `--no-source-positions` drops the position,
+the trace and the snippet: the binary then reports `oskel: <message>` and emits
+neither the table nor the inline stores, the path/source-text bytes, the
+function ranges or the shadow-stack records. That is the switch that
+reproduces the freestanding image byte for byte when the freestanding emitter
+must stay frozen.
 
 `--link-lib <name>` adds a library to the hosted link as `-l<name>`, which is
 how an `extern "C"` symbol that lives in a third-party library resolves. It is

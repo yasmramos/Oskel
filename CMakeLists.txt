@@ -3605,6 +3605,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.oskl"
         "-DOSKEL_EXPECTED_EXIT=70"
         "-DOSKEL_CHECK_NO_POSITIONS=1"
+        "-DOSKEL_CHECK_NO_SNIPPET=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
+    # A column above 255 forces the side table's 6-byte encoding (delta u16,
+    # line u16, column u16). The report must still name the real column, not
+    # the byte-truncated one a 5-byte row would carry.
+    add_test(NAME oskel.build_runtime_error_wide_column
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_runtime_error_wide_column"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error_wide.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
     # A fatal error inside a function also prints the call chain the VM prints.
