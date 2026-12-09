@@ -167,11 +167,45 @@ stack trace:
 - **The opt-in is unchanged.** `--no-source-positions` embeds no path and no
   text, so the frozen image stays byte for byte what it was.
 
+### 3.3 Increment 5: the PC side table (default)
+
+The hidden-global store before every instruction is gone by default. The
+lowering now records one row per instruction whose position differs from the
+previous row, `{ u32 pcOffset, u16 line, u16 column }` (8 bytes; the offsets are
+relative to the chunk entry and sorted). The table travels in the image as a
+read-only data blob, and `emitFindCurrentPosition` resolves a return address
+through it only on the fatal path.
+
+- **The lookup is a linear scan.** The table is small (tens of thousands of
+  rows, not one per instruction after deduplication) and is read once, when the
+  program is already aborting. A binary search would cost code size for a path
+  nobody measures.
+- **The failing PC is found by scanning the stack, not by walking `rbp`.** The
+  emitted helpers save callee-saved registers *after* `mov rbp, rsp`, so
+  `[rbp]` in those frames is a saved register, not the caller's frame. Walking
+  that chain stopped in a saved value and reported `0:0`. The sink instead
+  reads words upward from `Rsp` and takes the first one inside
+  `[codeBase, codeBase + programBytes)`; that word is the return address of the
+  call that reached the failing helper, exactly the call site the report wants.
+  A hidden stack-top slot written at the root prologue bounds the scan so a
+  shallow stack cannot walk past the used region, and the scan is capped at
+  1024 words.
+- **`--inline-source-positions` keeps the old path.** It restores the
+  before-each-instruction stores for comparison and for a caller that wants the
+  older image shape. `--source-table` remains accepted and is now a no-op; the
+  table is the default. `--no-source-positions` still wins over both and emits
+  neither stores nor table, preserving the frozen image byte for byte.
+- **Measured effect:** `examples/osklog` goes from 1,277,689 to 1,058,329 bytes
+  (-219,360, 17.2%) with the table. A tiny program can be a few bytes larger
+  than the inline form because the table has a fixed header, but the gap turns
+  negative as soon as the program has more than a few dozen positions.
+
 ## 4. Increments
 
-Each increment is independently shippable, keeps the emitted binary of the
-program itself unchanged, and adds its own fixture under `tests/native_build_*`
-so the VM/AOT parity contract covers it.
+Each increment is independently shippable and adds its own fixture under
+`tests/native_build_*` so the VM/AOT parity contract covers it. Increments 1-4
+left the program's own code unchanged; increment 5 removes the per-instruction
+position stores from it and changes the default image by design.
 
 | # | Increment | Ends when |
 |---|-----------|-----------|
@@ -179,6 +213,7 @@ so the VM/AOT parity contract covers it.
 | 2 | Column, from the same mechanism | **shipped**: the same harness now compares `LINE:COL`, and `tests/aot_runtime_error.oskl` pins `8:10` |
 | 3 | Function frame chain: `stack trace:` with `at fn (line:col)` per frame | **shipped**: `tests/native_build_stack_trace.oskl` catches the error once with `pcall` and then raises it, and `tests/native_build_stack_trace_deep.oskl` pins the elided form; `oskel.build_stack_trace` and `oskel.build_stack_trace_deep` compare the whole trace with the VM's |
 | 4 | Snippet (pipe gutter and caret) | **shipped**: `tests/native_build_source_snippet.oskl` puts a multi-byte character before the failing token, and the same harness compares the whole snippet with the VM's |
+| 5 | PC → line/column side table instead of per-instruction stores | **shipped**: the table is the default; `--inline-source-positions` keeps the old path, and `tests/aot_runtime_error.cmake` builds both and compares the whole report, exit code and image hashes |
 
 ## 5. Non-goals
 
@@ -191,7 +226,7 @@ so the VM/AOT parity contract covers it.
   without the sink (`ud2`, a CPU exception, the bare-metal fault handler), the
   report stays what it is today. Only an error that reaches the sink carries a
   position.
-- **Changing the program's own machine code to carry the table.** The table
-  lives beside the code and is addressed through the runtime handles; a
-  program's lowering must stay byte for byte what it is today, exactly like
-  the freestanding contract in AGENTS.md.
+- **Making the table the frozen image.** The table is the default diagnostic
+  image, but `--no-source-positions` still emits none of it; the frozen image
+  contract in AGENTS.md is about that flag, not about the default. The default
+  image is expected to change when diagnostics do.

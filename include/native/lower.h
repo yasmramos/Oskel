@@ -124,6 +124,11 @@ struct LoweredChunk {
 struct DebugSource {
   std::string path;
   std::string text;
+  // Emit a PC -> line/column side table and stop publishing the position before
+  // every instruction. The runtime looks up the failing frame's return address
+  // only when an error escapes, so the generated code carries no position
+  // stores while the report keeps the same `FILE:LINE:COL:`, snippet and trace.
+  bool table = false;
 };
 
 // Lowers `proto` to x86-64 machine code. The lowering assumes the System V

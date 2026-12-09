@@ -106,6 +106,11 @@ struct AotRuntimeHandles {
   // appends `, got N` from the actual count, so both engines word the failure
   // identically (PHASE 7c.5b.6).
   CodeGen::Label arityFail;      // void oskel_arity_fail(const char*, long, long)
+  // (line, column) for a return address, when the program was built with the
+  // source-position side table. The sink scans the stack until a return address
+  // falls inside the program code, then linearly scans the table. A program
+  // without the table never references this label.
+  CodeGen::Label sourceLookup;  // (long pc) -> line in rax, column in rdx
   // The `print`/`write`/`eprint` builtins, as machine-code functions with the
   // same convention as a bytecode proto (`AotValue entry(AotValue* args, long
   // argc, AotClosure* self)`). The chunk seeds each into its global slot as an
@@ -834,6 +839,17 @@ struct AotRuntimeExtras {
   // or -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  // The optional PC -> (line, column) side table. Each entry is two 32-bit
+  // little-endian words: a code offset relative to `sourceCodeBase`, and a
+  // packed `line | (column << 16)`. `sourceProgramBytes` bounds the program
+  // code, so a return address in a runtime helper is not mistaken for one in
+  // the chunk.
+  const std::uint8_t* sourceTable = nullptr;
+  std::size_t sourceTableSize = 0;
+  std::size_t sourceTableEntries = 0;
+  int sourceStackTopSlot = -1;
+  CodeGen::Label sourceCodeBase;
+  std::size_t sourceProgramBytes = 0;
   // The hidden globals behind the shadow call stack: the live frame count, the
   // ring cursor and the first 32-byte record. All are -1 when no stack trace is
   // emitted.

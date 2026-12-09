@@ -171,6 +171,45 @@ if(NOT run_snippet STREQUAL vm_snippet)
     "--- vm ---\n${vm_snippet}\n--- binary ---\n${run_snippet}")
 endif()
 
+# The side table is the default; `--inline-source-positions` keeps the older
+# before-each-instruction stores. Both must report the same position, snippet
+# and trace, and they must not emit the same image (a flag that silently did
+# nothing would leave one of the two paths untested).
+set(inline_out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-inline${exe_suffix}")
+file(REMOVE "${inline_out}")
+execute_process(
+  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${inline_out}"
+          --inline-source-positions
+  RESULT_VARIABLE inline_build_exit
+  OUTPUT_VARIABLE inline_build_stdout
+  ERROR_VARIABLE inline_build_stderr
+)
+if(NOT inline_build_exit EQUAL 0)
+  message(FATAL_ERROR
+    "oskel build --inline-source-positions exited ${inline_build_exit}\n"
+    "--- stderr ---\n${inline_build_stderr}")
+endif()
+execute_process(
+  COMMAND "${inline_out}"
+  RESULT_VARIABLE inline_exit
+  OUTPUT_VARIABLE inline_stdout
+  ERROR_VARIABLE inline_stderr
+)
+if(NOT inline_exit EQUAL OSKEL_EXPECTED_EXIT)
+  message(FATAL_ERROR
+    "the inline-position binary exited ${inline_exit}, expected ${OSKEL_EXPECTED_EXIT}")
+endif()
+if(NOT inline_stdout STREQUAL run_stdout OR NOT inline_stderr STREQUAL run_stderr)
+  message(FATAL_ERROR
+    "the inline-position binary disagrees with the side-table one\n"
+    "--- table stderr ---\n${run_stderr}\n--- inline stderr ---\n${inline_stderr}")
+endif()
+file(SHA256 "${out}" table_hash)
+file(SHA256 "${inline_out}" inline_hash)
+if(table_hash STREQUAL inline_hash)
+  message(FATAL_ERROR "--inline-source-positions did not change the image")
+endif()
+
 # `--no-source-positions` is the escape hatch that reproduces the frozen
 # freestanding image byte for byte (AGENTS.md). It must drop the position from
 # the report *and* change the emitted bytes -- a flag that silently did nothing
