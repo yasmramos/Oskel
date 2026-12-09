@@ -40,7 +40,7 @@ oskelp run -- --help  # the development VM
 ```
 
 `target/osklog` is a self-contained image on Linux: `ldd` reports *not a dynamic
-executable*, and the file is about 1.5 MB. To build it directly, or to
+executable*, and the file is about 0.95 MB. To build it directly, or to
 cross-compile:
 
 ```sh
@@ -150,39 +150,39 @@ same query: count the records whose `status` is at least 500.
 
 | Command | Time |
 | --- | ---: |
-| `osklog --help` | **0.44 ms** |
-| `jq --version` | 1.37 ms |
-| `python3 -c pass` | 12.21 ms |
-| `node -e ''` | 24.31 ms |
+| `osklog --help` | **0.39 ms** |
+| `jq --version` | 1.33 ms |
+| `python3 -c pass` | 11.78 ms |
+| `node -e ''` | 23.87 ms |
 
-### 1 000 records (9.0 ms end to end)
+### 1 000 records (7.8 ms end to end)
 
 | Tool | Time |
 | --- | ---: |
-| `jq ... \| wc -l` | 7.0 ms |
-| **`osklog`** | **9.0 ms** |
-| `python3` script | 23.0 ms |
-| `node` script | 35.3 ms |
+| `jq ... \| wc -l` | 6.25 ms |
+| **`osklog`** | **7.82 ms** |
+| `python3` script | 22.38 ms |
+| `node` script | 34.18 ms |
 
 At this size jq wins: its C parser reads the whole record in one pass, while
-`osklog` pays a per-field scan. `osklog` is still about 2.5x faster than the
-Python script and 3.9x faster than the Node one end to end, because the static
+`osklog` pays a per-field scan. `osklog` is still about 2.9x faster than the
+Python script and 4.4x faster than the Node one end to end, because the static
 image starts in under a millisecond and the interpreters do not.
 
-### 1 000 000 records / 129 MB
+### 1 000 000 records / 134.5 MB
 
 | Tool | Time | Peak RSS |
 | --- | ---: | ---: |
-| `node` script | 0.81 s | 72 MB |
-| `python3` script | 2.40 s | 11 MB |
-| `jq ... \| wc -l` | 2.65 s | 11 MB |
-| **`osklog`** | **8.32 s** | **14 MB** |
+| `node` script | 0.80 s | 72 MB |
+| `python3` script | 2.34 s | 10.6 MB |
+| `jq ... \| wc -l` | 2.88 s | 10.4 MB |
+| **`osklog`** | **7.49 s** | **10.4 MB** |
 
 The throughput result is honest: CPython's `json.loads` and V8's `JSON.parse`
-are C/C++ parsers, and a pure-Oskel scanner is about 3.5x slower than CPython on
+are C/C++ parsers, and a pure-Oskel scanner is about 3.2x slower than CPython on
 a stream this large. The memory result is the one that changed: `--count` takes
 an explicit arena scope around each chunk and each line, so the AOT image holds
-near 14 MB instead of growing with the input. The scope is
+near 10 MB instead of growing with the input. The scope is
 `arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk
 (`forEachLineScoped`); the tail line is read again by seeking back instead of
 escaping the release as a carry string. `std.mem.scoped` is the general
@@ -200,7 +200,7 @@ numeric value, so its array grows with the input. Table output keeps its rows
 for the same reason. An implicit loop mark for a body whose allocations
 provably stay inside it is still tracked in `docs/BACKLOG.md` §6 item 49.
 
-The deployment result is the one that matters for a CLI: a 1.5 MB static file
+The deployment result is the one that matters for a CLI: a 0.95 MB static file
 that starts in under a millisecond, versus a 38 MB Python installation or a
 Node runtime that takes 24 ms to print nothing. Copy `target/osklog` to a
 container and it runs; there is no interpreter, no `node_modules`, no virtual
