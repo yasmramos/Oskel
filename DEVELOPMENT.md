@@ -2312,17 +2312,21 @@ reassignment and a class whose method is read as a value (not shared).
     (`testMemSizeReadsThePlatform`).
   - **7g.2/7g.3** (done) — AOT runtime diagnostics. A generated binary reports
     `oskel: FILE:LINE:COL: <message>`, the VM's `stack trace:` block, and the
-    source snippet with its caret. The position rides in two hidden globals the
-    lowering publishes before each instruction; the chain is a 20-record shadow
-    stack (ten fixed outer frames plus a ring of the innermost ten) that each
-    function pushes and pops, and `pcall` rewinds on capture so abandoned frames
-    do not leak. The snippet embeds the source text once when positions are on,
-    scans it at run time for the failing line, and counts UTF-8 code points for
-    the caret; `oskel build` reads the `.oskl` named by an `.oskc` image so the
-    image build carries the same text. `--no-source-positions` leaves all of it
-    out and keeps the frozen image byte for byte. Covered by
-    `tests/aot_runtime_error.cmake` (position, full trace and full snippet
-    against the VM), `tests/native_build_stack_trace.oskl`,
+    source snippet with its caret. The default carries a PC → line/column side
+    table (8-byte rows, deduplicated, in a read-only blob) instead of storing
+    the position before every instruction, so the fatal path scans the stack
+    for the first return address inside the program and resolves it through the
+    table; `--inline-source-positions` restores the old per-instruction stores.
+    The chain is a 20-record shadow stack (ten fixed outer frames plus a ring of
+    the innermost ten) that each function pushes and pops, and `pcall` rewinds
+    on capture so abandoned frames do not leak. The snippet embeds the source
+    text once when positions are on, scans it at run time for the failing line,
+    and counts UTF-8 code points for the caret; `oskel build` reads the `.oskl`
+    named by an `.oskc` image so the image build carries the same text.
+    `--no-source-positions` leaves all of it out and keeps the frozen image
+    byte for byte. Covered by `tests/aot_runtime_error.cmake` (position, full
+    trace and full snippet against the VM, plus table/inline image parity),
+    `tests/native_build_stack_trace.oskl`,
     `tests/native_build_stack_trace_deep.oskl` and
     `tests/native_build_source_snippet.oskl` (multi-byte caret). Design:
     `docs/aot-diagnostics.md`.

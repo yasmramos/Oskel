@@ -12424,6 +12424,14 @@ struct DebugSink {
   int traceTopSlot = -1;
   int traceRingSlot = -1;
   int traceFramesSlot = -1;
+  // The optional side table. `lookup` is the runtime helper that maps a return
+  // address to (line, column); an invalid label keeps the inline-store path.
+  DataBlob table;
+  std::size_t tableEntries = 0;
+  CodeGen::Label lookup;
+  CodeGen::Label codeBase;
+  std::size_t programBytes = 0;
+  int stackTopSlot = -1;
   DataBlob traceHeader;
   DataBlob traceAt;
   DataBlob traceOpen;
@@ -12431,6 +12439,56 @@ struct DebugSink {
   DataBlob traceMoreOpen;
   DataBlob traceMoreClose;
 };
+
+// `(long line, long column) oskel_source_lookup(long pc)`: maps a return
+// address to the closest table entry at or before it. A return address points
+// just past its `call`, so the lookup subtracts one byte before the search;
+// that is what makes a call site resolve to the call's line rather than to the
+// next statement when the next one is also a jump target. A PC outside the
+// program code or before its first entry answers zero, and the stack scan
+// continues looking for the next program return address.
+void emitSourceLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table, std::size_t count,
+                      CodeGen::Label codeBase, std::size_t programBytes) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label outside = cg.newLabel();
+
+  cg.bind(label);
+  cg.leaRipLabel(R8, codeBase);
+  cg.movReg(R9, Rdi);
+  cg.subReg(R9, R8);
+  cg.movImm(R11, static_cast<std::int64_t>(programBytes));
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Ae, outside);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, outside);
+  cg.subRegImm32(R9, 1);
+  cg.leaRipLabel(R10, table.label);
+  cg.xorReg(Rax, Rax);
+  cg.xorReg(Rdx, Rdx);
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(loop);
+  cg.movImm(R11, static_cast<std::int64_t>(count));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, done);
+  cg.imulImm32(R11, Rcx, 8);
+  cg.addReg(R11, R10);
+  cg.movFromMem32(R8, R11, 0);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::A, done);
+  cg.movFromMem32(Rax, R11, 4);
+  cg.movReg(Rdx, Rax);
+  cg.andImm32(Rax, 0xFFFF);
+  cg.shrImm8(Rdx, 16);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(done);
+  cg.retInsn();
+  cg.bind(outside);
+  cg.xorReg(Rax, Rax);
+  cg.xorReg(Rdx, Rdx);
+  cg.retInsn();
+}
 
 constexpr int kAotTraceOuterFrames = 10;
 constexpr int kAotTraceInnerFrames = 10;
@@ -12470,13 +12528,27 @@ void emitStackTrace(CodeGen& cg, CodeGen::Label write, const DebugSink& debug) {
     cg.leaRipLabel(Rdi, debug.traceOpen.label);
     cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceOpen.text.size()));
     emitWriteToFd(cg, write, 2);
-    cg.movFromMem(Rax, Rbx, 8);
-    emitWriteUnsignedDecimal(cg, write, Rax);
-    cg.leaRipLabel(Rdi, debug.separator.label);
-    cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
-    emitWriteToFd(cg, write, 2);
-    cg.movFromMem(Rax, Rbx, 16);
-    emitWriteUnsignedDecimal(cg, write, Rax);
+    if (debug.lookup.id >= 0) {
+      cg.movFromMem(Rdi, Rbx, 8);
+      cg.callLabel(debug.lookup);
+      cg.subRegImm32(Rsp, 16);
+      cg.movToMem(Rsp, 0, Rdx);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.leaRipLabel(Rdi, debug.separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, Rsp, 0);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.addImm32(Rsp, 16);
+    } else {
+      cg.movFromMem(Rax, Rbx, 8);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.leaRipLabel(Rdi, debug.separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, Rbx, 16);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+    }
     cg.leaRipLabel(Rdi, debug.traceClose.label);
     cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceClose.text.size()));
     emitWriteToFd(cg, write, 2);
@@ -12573,6 +12645,57 @@ void emitStackTrace(CodeGen& cg, CodeGen::Label write, const DebugSink& debug) {
   cg.jmp(done);
   cg.bind(noTrace);
   cg.bind(done);
+}
+
+// Scans the stack until a word maps to a source position and publishes it in
+// the two hidden globals the report already reads. A helper's own frame has no
+// table entry, so the scan continues to the program call site; a prologue
+// sentinel (`line == 0`) does the same. rbx/r12 hold the message across the
+// lookup and are untouched by the leaf helper.
+void emitFindCurrentPosition(CodeGen& cg, const DebugSink& debug) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label found = cg.newLabel();
+  CodeGen::Label missing = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  // The emitted helpers save callee-saved registers after moving rbp, so a
+  // plain frame-pointer walk stops at a saved register instead of a caller.
+  // Scan the stack instead: the first word inside the program code is the
+  // return address of the call that reached the failing helper, which is the
+  // position the report wants. The root stack-top slot bounds the walk.
+  // r13/r14 are the arena cursor/end and must survive a `pcall` that catches
+  // the error, so the scan parks them in its own scratch area.
+  cg.subRegImm32(Rsp, 16);
+  cg.movToMem(Rsp, 0, R13);
+  cg.movToMem(Rsp, 8, R14);
+  cg.leaMem(R14, Rbp, 8);
+  cg.movImm(R13, 1024);
+  cg.bind(loop);
+  if (debug.stackTopSlot >= 0) {
+    cg.movFromMem(R11, kAotGlobalBase, 16LL * debug.stackTopSlot + 8);
+    cg.cmpReg(R14, R11);
+    cg.jcc(Jcc::Ae, missing);
+  }
+  cg.movFromMem(Rdi, R14, 0);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, found);
+  cg.addImm32(R14, 8);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, loop);
+  cg.jmp(missing);
+  cg.bind(found);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.lineSlot + 8, Rax);
+  if (debug.colSlot >= 0) cg.movToMem(kAotGlobalBase, 16LL * debug.colSlot + 8, Rdx);
+  cg.jmp(done);
+  cg.bind(missing);
+  cg.xorReg(Rax, Rax);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.lineSlot + 8, Rax);
+  if (debug.colSlot >= 0) cg.movToMem(kAotGlobalBase, 16LL * debug.colSlot + 8, Rax);
+  cg.bind(done);
+  cg.movFromMem(R13, Rsp, 0);
+  cg.movFromMem(R14, Rsp, 8);
+  cg.addImm32(Rsp, 16);
 }
 
 // Emits the VM's source snippet: a guide line, the failing line, and the
@@ -12799,6 +12922,7 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
     // which moves them to rax itself, so no register has to hold a value across
     // a call (r13 is the arena cursor and must not be reused here).
     cg.subRegImm32(Rsp, 32);
+    if (debug->lookup.id >= 0) emitFindCurrentPosition(cg, *debug);
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->lineSlot + 8);
     emitWriteUnsignedDecimal(cg, write, Rax);
     if (debug->colSlot >= 0) {
@@ -22689,6 +22813,18 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       debugSink.traceClose = addText(")\n");
       debugSink.traceMoreOpen = addText("  ... ");
       debugSink.traceMoreClose = addText(" more ...\n");
+    }
+    if (extras.sourceTable != nullptr && extras.sourceTableSize > 0 &&
+        extras.sourceTableEntries > 0) {
+      debugSink.table = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.sourceTable), extras.sourceTableSize));
+      debugSink.tableEntries = extras.sourceTableEntries;
+      debugSink.stackTopSlot = extras.sourceStackTopSlot;
+      debugSink.lookup = handles.sourceLookup;
+      debugSink.codeBase = extras.sourceCodeBase;
+      debugSink.programBytes = extras.sourceProgramBytes;
+      emitSourceLookup(cg, debugSink.lookup, debugSink.table, debugSink.tableEntries,
+                       debugSink.codeBase, debugSink.programBytes);
     }
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,

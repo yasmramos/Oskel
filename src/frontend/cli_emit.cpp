@@ -501,7 +501,7 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
 int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
                     LinkMode mode, Linker linker, bool emitObject, bool autoHostedForUi,
-                    bool sourcePositions, const HostRequirements& host,
+                    bool sourcePositions, bool sourceTable, const HostRequirements& host,
                     const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
                     const std::vector<std::string>& linkObjects, const std::string& tool,
@@ -580,9 +580,11 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     // readable the position and trace still work and only the snippet is lost.
     std::string sourceText;
     if (sourcePositions && !bytecode.sourcePath.empty()) readSourceFile(origin, sourceText);
-    LoweredChunk chunk = lowerToX64(
-        target, bytecode, CodeGen{}, mode,
-        DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText)}, host.sockets);
+    LoweredChunk chunk =
+        lowerToX64(target, bytecode, CodeGen{}, mode,
+                   DebugSource{sourcePositions ? origin : std::string(), std::move(sourceText),
+                               sourcePositions && sourceTable},
+                   host.sockets);
     if (mode == LinkMode::Hosted) {
       // The hosted image is an object a linker closes against libc (PHASE 7f.4).
       // The object emitter turns the code buffer's external references into
@@ -700,7 +702,7 @@ std::string platformNameForTarget(const Target& target) {
 
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi, bool sourcePositions,
+                bool emitObject, bool autoHostedForUi, bool sourcePositions, bool sourceTable,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
@@ -756,8 +758,9 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   }
 
   return emitNativeImage(bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
-                         sourcePositions, hostRequirements(compiler.loadedModulePaths(), bytecode),
-                         linkLibs, libraryPaths, linkObjects, tool, name);
+                         sourcePositions, sourceTable,
+                         hostRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
+                         libraryPaths, linkObjects, tool, name);
 }
 
 // Reads a `.oskc` image and prepares it for a destination.
@@ -827,14 +830,15 @@ bool loadBytecodeImage(const std::string& path, const ffi::AbiCapabilities& dest
 // malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool sourcePositions, const std::vector<std::string>& linkLibs,
+                            bool sourcePositions, bool sourceTable,
+                            const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects, const std::string& tool) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
   return emitNativeImage(chunk, output, target, mode, linker, emitObject,
-                         /*autoHostedForUi=*/true, sourcePositions,
+                         /*autoHostedForUi=*/true, sourcePositions, sourceTable,
                          HostRequirements::fromBits(needs), linkLibs, libraryPaths, linkObjects,
                          tool, path);
 }
@@ -1013,6 +1017,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   LinkMode buildMode = LinkMode::Freestanding;
   bool buildModeExplicit = false;
   bool buildSourcePositions = true;
+  bool buildSourceTable = true;
   TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
@@ -1058,6 +1063,14 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     }
     if (arg == "--no-source-positions") {
       buildSourcePositions = false;
+      continue;
+    }
+    if (arg == "--source-table") {
+      buildSourceTable = true;
+      continue;
+    }
+    if (arg == "--inline-source-positions") {
+      buildSourceTable = false;
       continue;
     }
     if (arg == "--strict-types") {
@@ -1222,9 +1235,10 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   // exactly as the source would have been lowered. This is the "compile once,
   // use anywhere" path -- the file written on one machine builds on another.
   if (isBytecodeImagePath(buildFile)) {
-    const int code = buildBinaryFromBytecode(
-        buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
-        buildSourcePositions, buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
+    const int code =
+        buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode, buildLinker,
+                                buildEmitObject, buildSourcePositions, buildSourceTable,
+                                buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1240,10 +1254,10 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     return 66;
   }
   buildDeps.push_back(buildFile);
-  const int code =
-      buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
-                  buildEmitObject, !buildModeExplicit, buildSourcePositions, buildLinkLibs,
-                  buildLibraryPaths, buildLinkObjects, tool, buildTypeRule, &buildDeps);
+  const int code = buildBinary(
+      buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
+      buildEmitObject, !buildModeExplicit, buildSourcePositions, buildSourceTable, buildLinkLibs,
+      buildLibraryPaths, buildLinkObjects, tool, buildTypeRule, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }
