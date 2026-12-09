@@ -258,6 +258,16 @@ bool foldBinaryInt(OpCode op, std::int64_t a, std::int64_t b, std::int64_t& out)
         out = a / b;
       }
       return true;
+    case OpCode::MOD:
+      // The interpreter raises on a zero divisor and answers 0 for
+      // `INT64_MIN % -1`; the first cannot be folded, the second must not trap.
+      if (b == 0) return false;
+      if (a == std::numeric_limits<std::int64_t>::min() && b == -1) {
+        out = 0;
+      } else {
+        out = a % b;
+      }
+      return true;
     case OpCode::BAND: out = a & b; return true;
     case OpCode::BOR: out = a | b; return true;
     case OpCode::BXOR: out = a ^ b; return true;
@@ -504,6 +514,7 @@ void instrReads(const Instruction& in, int numRegs, int total, std::vector<int>&
     case OpCode::SUB:
     case OpCode::MUL:
     case OpCode::DIV:
+    case OpCode::MOD:
     case OpCode::BAND:
     case OpCode::BOR:
     case OpCode::BXOR:
@@ -554,6 +565,7 @@ void instrWrites(const Instruction& in, int numRegs, int total, std::vector<int>
     case OpCode::SUB:
     case OpCode::MUL:
     case OpCode::DIV:
+    case OpCode::MOD:
     case OpCode::BAND:
     case OpCode::BOR:
     case OpCode::BXOR:
@@ -659,6 +671,7 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
       case OpCode::SUB:
       case OpCode::MUL:
       case OpCode::DIV:
+      case OpCode::MOD:
       case OpCode::BAND:
       case OpCode::BOR:
       case OpCode::BXOR: {
@@ -1217,7 +1230,8 @@ Analysis analyze(const Bytecode& proto) {
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
-      case OpCode::DIV: {
+      case OpCode::DIV:
+      case OpCode::MOD: {
         const Ty x = reg(in.b), y = reg(in.c);
         if (indexOk(in.a)) {
           if (x == Ty::Undef || y == Ty::Undef)
@@ -1440,6 +1454,7 @@ Analysis analyze(const Bytecode& proto) {
           case OpCode::SUB:
           case OpCode::MUL:
           case OpCode::DIV:
+          case OpCode::MOD:
           case OpCode::BAND:
           case OpCode::BOR:
           case OpCode::BXOR:
@@ -1565,6 +1580,7 @@ Analysis analyze(const Bytecode& proto) {
         case OpCode::SUB:
         case OpCode::MUL:
         case OpCode::DIV:
+        case OpCode::MOD:
         case OpCode::BAND:
         case OpCode::BOR:
         case OpCode::BXOR:
@@ -1645,6 +1661,20 @@ Analysis analyze(const Bytecode& proto) {
         if (result.defConst[static_cast<std::size_t>(i)]) break;
         const Ty resultKind = numericTy(reg(in.b), reg(in.c));
         if (resultKind != Ty::Float && resultKind != Ty::Double) return result;
+        break;
+      }
+      case OpCode::MOD: {
+        // An integer remainder needs a divisor the body can prove: a zero
+        // divisor raises in the interpreter and the body has no error path,
+        // and `INT64_MIN % -1` is the one case `idiv` traps on while the
+        // interpreter answers 0. Everything else is a plain `idiv`.
+        if (!indexOk(in.a) || !intReg(in.b) || !intReg(in.c)) return result;
+        std::int64_t divisor = 0;
+        Ty divisorKind = Ty::Undef;
+        if (!constAt(in.c, divisor, divisorKind) || divisorKind != Ty::Int || divisor == 0 ||
+            divisor == -1) {
+          return result;
+        }
         break;
       }
       case OpCode::BAND:
@@ -1762,6 +1792,7 @@ Analysis analyze(const Bytecode& proto) {
         case OpCode::SUB:
         case OpCode::MUL:
         case OpCode::DIV:
+        case OpCode::MOD:
           noteRead(in.b);
           noteRead(in.c);
           noteWrite(in.a, numericTy(ty(in.b), ty(in.c)));
@@ -2391,12 +2422,54 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
-      case OpCode::DIV: {
+      case OpCode::DIV:
+      case OpCode::MOD: {
         // A definition the propagation pinned to a constant skips its opcode:
         // `2 * 3` is just `6`, and the emitter writes the folded value.
         if (analysis.defConst[static_cast<std::size_t>(i)]) {
           emitConst(in.a, analysis.defKind[static_cast<std::size_t>(i)],
                     analysis.defVal[static_cast<std::size_t>(i)]);
+          break;
+        }
+        if (in.op == OpCode::MOD) {
+          // Verified: both operands are `int` and the divisor is a non-zero
+          // constant other than -1, so neither error path is reachable.
+          std::int64_t divisor = 0;
+          Ty divisorKind = Ty::Undef;
+          // Not inside an `assert`: a release build strips the call with it and
+          // would emit `idiv` by whatever value the variable happened to hold.
+          const bool haveDivisor = constIn(i, in.c, divisor, divisorKind);
+          assert(haveDivisor && divisorKind == Ty::Int &&
+                 "the verifier only lets a constant integer divisor through");
+          if (!haveDivisor) break;
+          const int dr = writeRegOf(i, in.a);
+          int log2Pow2 = 0;
+          if (divisor > 0 && isPow2(divisor, log2Pow2) && log2Pow2 <= 31) {
+            // `x % 2^k` needs no divide: mask the magnitude, then re-apply the
+            // dividend's sign, which is what a truncating remainder means.
+            const X64Reg work = dr >= 0 ? poolReg(dr) : X64Reg::R10;
+            loadScalarAt(i, work, in.b);
+            cg.movReg(X64Reg::R11, work);
+            cg.sarImm8(X64Reg::R11, 63);
+            cg.xorReg(work, X64Reg::R11);
+            cg.subReg(work, X64Reg::R11);
+            cg.andImm32(work, static_cast<std::int32_t>(divisor - 1));
+            cg.xorReg(work, X64Reg::R11);
+            cg.subReg(work, X64Reg::R11);
+            storeScalarAt(i, in.a, Ty::Int, work);
+            break;
+          }
+          // `idiv` divides `rdx:rax`, and the pool may hold a live value in
+          // either, so both are saved around the divide.
+          cg.push(X64Reg::Rax);
+          cg.push(X64Reg::Rdx);
+          loadScalarAt(i, X64Reg::Rax, in.b);
+          cg.movImm(X64Reg::R11, divisor);
+          cg.divReg(X64Reg::R11);
+          cg.movReg(X64Reg::R10, X64Reg::Rdx);
+          cg.pop(X64Reg::Rdx);
+          cg.pop(X64Reg::Rax);
+          storeScalarAt(i, in.a, Ty::Int, X64Reg::R10);
           break;
         }
         const Ty lhsKind = tyOf(in.b);

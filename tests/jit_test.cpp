@@ -168,6 +168,11 @@ static std::string randomExpr(Rng& rng, int depth) {
   // The space keeps a generated `-(-10)` from spelling the `--` token.
   if (choice == 0) return "(- " + randomExpr(rng, depth - 1) + ")";
   if (choice == 1) return "(~" + randomExpr(rng, depth - 1) + ")";
+  if (choice == 2) {
+    // Only a constant divisor is compiled, and never 0 or -1.
+    static const char* divisors[] = {"2", "3", "8", "-3", "7", "-8"};
+    return "(" + randomExpr(rng, depth - 1) + " % " + divisors[rng.below(6)] + ")";
+  }
   static const char* ops[] = {"+", "-", "*", "&", "|", "^"};
   const char* op = ops[rng.below(6)];
   return "(" + randomExpr(rng, depth - 1) + " " + op + " " + randomExpr(rng, depth - 1) + ")";
@@ -382,6 +387,42 @@ int main() {
                {Value(static_cast<int64_t>(900000000000LL)), Value(static_cast<int64_t>(700000000000LL))},
                "large ints add like the VM");
   differential(arith, "negate", {Value(-1)}, "negate(-1) matches the VM");
+
+  // --- Integer remainder -----------------------------------------------------
+  // `MOD` is compiled only with a constant non-zero divisor: a power-of-two
+  // divisor takes the mask path, every other one the `idiv` path, and both must
+  // keep the *truncating* remainder (the dividend's sign), not Python's floored
+  // one. `INT64_MIN` is the value that breaks a naive implementation: `idiv`
+  // traps on `% -1` (refused, see the rejections) and the mask path has to
+  // negate it without overflowing.
+  const char* mods =
+      "fn mod2(n: int): int { return n % 2; }\n"
+      "fn mod8(n: int): int { return n % 8; }\n"
+      "fn mod3(n: int): int { return n % 3; }\n"
+      "fn modNeg(n: int): int { return n % -3; }\n"
+      "fn modOne(n: int): int { return n % 1; }\n"
+      "fn modLoop(n: int): int {\n"
+      "  var acc = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) { if (i % 2 == 0) { acc = acc + i; } i = i + 1; }\n"
+      "  return acc;\n"
+      "}\n";
+  for (const int64_t v : {int64_t{0}, int64_t{1}, int64_t{-1}, int64_t{7}, int64_t{-7},
+                          int64_t{255}, int64_t{-255}}) {
+    const std::string shown = std::to_string(v);
+    for (const char* fn : {"mod2", "mod8", "mod3", "modNeg", "modOne"}) {
+      const std::string what = std::string(fn) + "(" + shown + ") matches the VM";
+      differential(mods, fn, {Value(v)}, what.c_str());
+    }
+  }
+  // The two payload extremes, spelled as source so the literal itself is legal.
+  differentialCall(mods, "mod3", "-9223372036854775807 - 1", {Value(INT64_MIN)},
+                   "INT64_MIN % 3 matches the VM");
+  differentialCall(mods, "mod2", "-9223372036854775807 - 1", {Value(INT64_MIN)},
+                   "INT64_MIN % 2 matches the VM");
+  differentialCall(mods, "mod3", "9223372036854775807", {Value(INT64_MAX)},
+                   "INT64_MAX % 3 matches the VM");
+  differential(mods, "modLoop", {Value(10)}, "a remainder in a loop matches the VM");
 
   // --- Register allocation: pool overflow and mixed scalar kinds -------------
   // `wide` has ten live parameters, more than the physical-register pool, so
@@ -619,6 +660,12 @@ int main() {
   expectRejected("fn fdiv(a: double) { return a / 0.0; }\n", "fdiv",
                  "a zero constant divisor is rejected");
   expectRejected("fn fmod(a: double) { return a % 2.0; }\n", "fmod", "float modulo is rejected");
+  expectRejected("fn mvar(a: int, b: int): int { return a % b; }\n", "mvar",
+                 "a variable modulo divisor is rejected");
+  expectRejected("fn mzero(a: int): int { return a % 0; }\n", "mzero",
+                 "a zero modulo divisor is rejected");
+  expectRejected("fn mneg(a: int): int { return a % -1; }\n", "mneg",
+                 "a -1 modulo divisor is rejected (idiv traps on INT64_MIN)");
   expectRejected("fn callIt(n) { return n; }\nfn g(n) { return callIt(n); }\n", "g",
                  "a proto that CALLs is rejected");
   expectRejected("fn mk(n) { return (x) => x; }\n", "mk",
