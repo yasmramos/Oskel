@@ -1190,4 +1190,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tools/lsp_completion.cpp`. Remaining: cross-file navigation and rename,
     signature help, incremental sync (the server asks for full documents
     today); and workspace configuration for
-    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
+    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`. The first step of moving the server
+    itself to Oskel is the front end C ABI in `docs/tooling-migration.md`
+    (`include/oskel_frontend_c.h` and `liboskel_frontend_c`), with
+    `tools/lsp/spike/check.oskl` as the Phase 0 proof.
