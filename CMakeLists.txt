@@ -597,7 +597,10 @@ if(OSKEL_SKIA_FOUND)
   if(WIN32)
     # The facade initializes COM before it asks DirectWrite for the default
     # typeface; without it the manager is null and `measureText` reads 0.
-    target_link_libraries(skia_shim PRIVATE ole32)
+    # Skia's GDI font manager calls Uniscribe's `ScriptItemize`/`ScriptShape`/
+    # `ScriptFreeCache`, which live in `usp10`; the vcpkg export does not carry
+    # it, so the link fails with LNK2019 on the artifact path alone.
+    target_link_libraries(skia_shim PRIVATE ole32 usp10)
   endif()
   target_include_directories(skia_shim PRIVATE
     "${OSKEL_SKIA_GENERATED_DIR}"
