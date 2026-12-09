@@ -1,6 +1,6 @@
 # Oskel Language Reference
 
-Language version: **0.6.0**
+Language version: **0.7.0**
 
 This guide describes the syntax and semantics of Oskel as implemented by the compiler and the register-based VM included in this repository.
 
