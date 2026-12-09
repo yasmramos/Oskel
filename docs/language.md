@@ -520,14 +520,29 @@ is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
 specializes. Nothing about the program's behaviour changes.
 
 Oskel is migrating to a strongly typed model where `any` is the only dynamic
-type, and the first step is the signature rule: a `fn` or lambda whose parameter
-or return type is not written out is an error, and the message names `any` as
-the escape for a value that must stay dynamic. The rule is on by default.
+type, and the first step is the signature rule: a named `fn` whose parameter or
+return type is not written out is an error, and the message names `any` as the
+escape for a value that must stay dynamic. The rule is on by default. A lambda
+is not covered -- it infers its parameter types (see below).
 
 ```oskel
 fn add(a, b) { return a + b; }            // error: 'a' needs a type
 fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
 fn greet(): void { ... }                 // ok: nothing to return
+```
+
+A **lambda** is not covered by the rule: it infers its parameter types from
+context -- a call argument's callback, or the annotation on the binding it is
+assigned to -- and is dynamic when there is none, so it never needs a type
+annotation. The parameter is then dynamic, because the language tracks no
+collection element type, so the body is checked like an `any` value. An explicit
+parameter is still checked against its type.
+
+```oskel
+xs.filter(n => n % 2 == 0)     // ok: a callback, the parameter is inferred
+let double = n => n * 2        // ok: bound to a variable, so dynamic
+let typed = (n: int) => n * 2  // ok: an explicit parameter is checked
+fn apply(f) { return f(1); }   // error: a named `fn` still needs types
 ```
 
 A file that predates the rule says so once, in its leading comment block:

@@ -44,15 +44,19 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
 
 ### Typed signatures
 
-Unlike Python, Lua or JavaScript, a `fn` or a lambda **must spell out its
-parameter and return types** -- the compiler rejects an unannotated signature
-(strict by default). Write `any` when a value really is dynamic:
+Unlike Python, Lua or JavaScript, a `fn` **must spell out its parameter and
+return types** -- the compiler rejects an unannotated signature (strict by
+default). Write `any` when a value really is dynamic:
 
 ```oskel
 fn greet(name: string): string { return "Hello, ${name}!"; }
-let double = (n: int) => n * 2;
 fn identity(x: any): any { return x; }
+let double = n => n * 2;  // a lambda infers its parameter, so it needs no type
 ```
+
+A lambda is not covered by the rule: it infers its parameter types from context
+(a callback's callee, or the annotation on the binding it is assigned to) and is
+dynamic when there is none.
 
 A file that predates the rule can opt out with a leading `// oskel: loose-types`
 comment, and `--loose-types` does the same for one run; `--strict-types`
@@ -517,7 +521,7 @@ Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2
 42
-oskel> let double = (n: int) => n * 2
+oskel> let double = n => n * 2
 oskel> double(x)
 42
 ```
@@ -596,8 +600,8 @@ for i in 1..=3 {
 // Collections
 let numbers = [1, 2, 3, 4, 5];
 let evenSquares = numbers
-  .filter((n: int) => n % 2 == 0)
-  .map((n: int) => n * n);
+  .filter(n => n % 2 == 0)
+  .map(n => n * n);
 print(evenSquares); // [4, 16]
 
 let person = {name: "Ada", age: 36};

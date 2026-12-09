@@ -2123,11 +2123,11 @@ void testStrictTypesRequiresAnnotations() {
                               "an untyped parameter");
   expectStrictErrorContaining("fn f(a: int) { return a; }",
                               "needs a return type annotation in strict mode", "an untyped return");
-  expectStrictErrorContaining("let f = (x) => x;", "needs a type annotation in strict mode",
-                              "an untyped lambda");
-  expectStrictErrorContaining("fn f(a: int): int { let g = (x) => x; return a; }",
-                              "needs a type annotation in strict mode",
-                              "a lambda nested in a typed function");
+  // A lambda infers its parameter types (a callback's callee, a binding's
+  // annotation) and is dynamic when there is none, so it never needs an
+  // annotation -- strict mode accepts it, unlike a named `fn`.
+  expectCompilesStrict("let f = (x) => x;");
+  expectCompilesStrict("fn f(a: int): int { let g = (x) => x; return a; }");
 
   // `any` is the one spelling that keeps a value dynamic, and a fully written
   // signature compiles -- including the FFI types and a struct by name.
