@@ -2840,6 +2840,30 @@ corpus are clean.
   invoked member, or the only member. A registry requirement that names a
   member is rejected, because the workspace copy is the one the build uses.
 
+## Tooling migration and the front end C ABI
+
+- `include/oskel_frontend_c.h` is ABI version 1 over the C++ front end. It
+  exposes `oskel_frontend_check` and `oskel_frontend_format` as opaque
+  `oskel_frontend_result` handles whose JSON is read with
+  `oskel_frontend_result_json` and released with
+  `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
+  an Oskel `cstring` argument is copied by the FFI thunk, so passing a
+  C-owned pointer back to `free` frees a copy. The handle keeps the allocation
+  identity in C.
+- `liboskel_frontend_c` is a **shared** library linked from the static
+  `oskel_frontend`; it carries the C++ runtime, so a hosted Oskel image can link
+  it with `-L <dir> --link-lib oskel_frontend_c` and stay a plain C-ABI
+  consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
+  the compiler does not carry the ABI unused.
+- `tests/frontend_c_test.cpp` pins the JSON shape and ownership; it runs on
+  every platform. `tests/run_frontend_c_spike.cmake` builds
+  `tools/lsp/spike/check.oskl` and runs it, and is registered only on x86-64
+  because the hosted image is x86-64.
+- The roadmap, the phase boundaries and the non-goals are in
+  `docs/tooling-migration.md`. The rule is one active implementation at a time,
+  parity tests before deleting the C++ side, and **no second parser**: a query
+  the tool needs is added to the ABI, never answered by a second grammar.
+
 ## Commit authorship
 
 The author and the committer of every commit are the repository owner

@@ -129,6 +129,11 @@ file(GLOB_RECURSE OSKEL_FRONTEND_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE OSKEL_RUNTIME_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp")
 
+# The C ABI is a separate library over the front end; it must not land in the
+# compiler's own archive, where every tool would carry it unused.
+list(REMOVE_ITEM OSKEL_FRONTEND_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+
 # The entry points are not part of any library.
 set(OSKEL_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 set(OSKEL_COMPILER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelc.cpp")
@@ -170,6 +175,21 @@ target_compile_definitions(oskel_frontend PRIVATE
 # (PHASE 6.6). Empty on platforms that fold libdl into libc (glibc 2.34+,
 # Windows), so linking it unconditionally is safe and portable.
 target_link_libraries(oskel_frontend PUBLIC ${CMAKE_DL_LIBS})
+# The C ABI library is shared, so the front end it links into must be PIC.
+set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The seam Oskel tooling calls: the front end behind a C ABI (tooling
+# migration, docs/tooling-migration.md). A tool written in Oskel links this
+# library instead of a C++ type, so the compiler can change behind it without a
+# second parser.
+add_library(oskel_frontend_c SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
+target_include_directories(oskel_frontend_c PUBLIC include)
+target_compile_options(oskel_frontend_c PRIVATE ${OSKEL_WARNINGS})
+set_target_properties(oskel_frontend_c PROPERTIES
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+  POSITION_INDEPENDENT_CODE ON)
 
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
 target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
@@ -798,6 +818,23 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(format_test)
+  add_executable(frontend_c_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend_c_test.cpp")
+  target_link_libraries(frontend_c_test PRIVATE oskel_frontend_c)
+  target_compile_options(frontend_c_test PRIVATE ${OSKEL_WARNINGS})
+  add_test(NAME frontend_c_test COMMAND frontend_c_test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+     NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    add_test(NAME oskel.frontend_c_spike
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp/spike/check.oskl"
+        "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+        "-DOSKEL_LIB_NAME=oskel_frontend_c"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_frontend_c_spike.cmake")
+  endif()
   add_executable(lsp_json_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/lsp_json_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_json.cpp")

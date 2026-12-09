@@ -259,6 +259,14 @@ may change between minor versions.
   parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
   `shutdown` and `exit`. See `docs/oskel-lsp.md`.
 
+- **Front end C ABI for Oskel tooling.** `include/oskel_frontend_c.h` exposes
+  `check` and `format` as versioned opaque-handle JSON results, so an Oskel
+  program can use the compiler front end without a C++ type crossing the
+  boundary. `liboskel_frontend_c` links the static front end, and
+  `tools/lsp/spike/check.oskl` proves the hosted path end to end. This is the
+  first step of the tooling migration in `docs/tooling-migration.md`; the
+  compiler, VM and AOT backend stay in C++.
+
 - **`oskel-lsp` hover, definition and rename.** `textDocument/hover` shows the
   signature or type under the cursor, `textDocument/definition` jumps to the
   declaration, and `textDocument/prepareRename`/`rename` renames a function,
