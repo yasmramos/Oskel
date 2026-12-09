@@ -832,10 +832,41 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       as it stands -- and the conservative loop analysis refuses all of it for
       the same reason.
 
-    - **A collector**, for the values a scope cannot bound (a program that
-      genuinely keeps what it builds). Until then a streaming program uses
-      `mem.scoped` where its values do not escape, bounds the input with
-      `--limit`, or runs on the VM.
+    - **A collector (in progress, not landed).** The `wip/arena-collector`
+      branch adds a mark/sweep over the chunk list for the values a scope
+      cannot bound. A block header carries its size and a mark bit; the chunk
+      footer carries the block region's end (`top`, the high-water) and a page
+      table; the roots are the saved registers, the stack down to the frame
+      recorded at init and the global table; the sweep rebuilds a free list per
+      size class plus one list for the large blocks. It is **not correct yet**
+      and stays off `main`, but what it established is worth keeping: every
+      rule below was a crash or a silent mis-compile first.
+      `scan_block` must end a payload at `header + 8 + size` (using
+      `header + size` skipped the last word of every block, which is where an
+      array keeps its `items` and a closure its last cell); the register dump
+      must not pop `rax` after reading it as the answer, or the collector
+      always claims to have freed something and the retry never grows; the
+      worklist must bound-check **before** storing its slot, because storing
+      first writes one word into the saved registers and they come back zero;
+      the retry flag has to be cleared on a free-list hit, or the program
+      collects once and then grows forever (261 MB against the VM's 5 MB); the
+      worklist's `rsp` save must be taken after `r13` holds the state block
+      (taken before, it writes 2 KB above a full chunk's cursor, into that
+      chunk's page table); and a helper that runs after `register_chunk` must
+      **reload the state**, because that call answers with `r10` pointing at
+      the *previous chunk's footer* -- storing `kGcRetried` through it zeroed
+      that chunk's `top`, the bound the mark phase needs to find its live
+      blocks, so every block in it silently became garbage. With those a
+      1M-iteration streaming loop peaks at 5.4 MB where the VM uses 5.4 MB,
+      and the small shapes (strings, maps, closures, arrays of strings, 200k
+      live elements) agree byte for byte.
+      Still open: a handful of 20 000 interpolated parts are freed while the
+      array that holds them is live (three in
+      `tests/native_build_join_large.oskl`'s shape, so the join comes out one
+      to eight bytes short), and `tests/native_build_arena_growth.oskl` dies
+      inside the map's index insert, so the mark phase misses one more edge.
+      Until it lands a streaming program uses `mem.scoped` where its values do
+      not escape, bounds the input with `--limit`, or runs on the VM.
 
       **The collector, first attempt -- not landed.** The design needs no new
       token, AST node, parser rule or opcode: the collection point is the
