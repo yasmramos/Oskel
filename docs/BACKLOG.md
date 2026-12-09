@@ -1002,6 +1002,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       resurrect every free block. With it enabled the full CTest suite is
       1017/1017.
 
+      **One platform gap is open.** The emitted collector crashes on
+      `x86_64-windows-win64`: sixteen AOT fixtures die with an access
+      violation while the VM passes (`build_binary_arena_growth`,
+      `build_binary_46_string_pad` among them). Until that is traced on a
+      Windows host, `lower.cpp` leaves `extras.gcStateSlot` at -1 for that
+      target and `oskel_gc_register_chunk` returns early when the footer's
+      state slot is zero, so the Windows image keeps the plain growing arena:
+      no reclamation, but never a mis-compiled program. Re-enable it only
+      with a fixture that proves the growth path there.
+
     A native JSON scanner would only move the allocation.
 
 ---

@@ -2389,8 +2389,15 @@ void emitGcPrepareChunk(CodeGen& cg, CodeGen::Label label) {
 // preserves the allocator's contract: rax and the r10/r11 scratch pair only.
 void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
   cg.bind(label);
+  CodeGen::Label noState = cg.newLabel();
   cg.push(Rbx);
   cg.push(R12);
+  // A target without the collector leaves the footer's state slot zero, so
+  // there is nothing to link the chunk into (the Windows target until the
+  // emitted collector is verified there).
+  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, noState);
   cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
   cg.movFromMem(Rbx, kAotArenaEnd, kAotArenaFooterLength);
   // The page table and the footer sit above the blocks, so the block region
@@ -2407,10 +2414,10 @@ void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
   cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, R11);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
-  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
   cg.movFromMem(R10, R12, kGcHead);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, R10);
   cg.movToMem(R12, kGcHead, kAotArenaEnd);
+  cg.bind(noState);
   cg.pop(R12);
   cg.pop(Rbx);
   cg.retInsn();
