@@ -612,7 +612,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
     user-written `fn` and lambda that leaves a parameter or return type out, and
-    the error names `any` as the escape. The escape from the rule is a
+    the error names `any` as the escape. A lambda passed directly as a call
+    argument is a callback -- the callee supplies its parameters, so its types
+    are inferred and the annotation may be omitted (`xs.filter(n => ...)`).
+    The escape from the rule is a
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can

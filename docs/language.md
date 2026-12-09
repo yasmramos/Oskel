@@ -530,6 +530,19 @@ fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
 fn greet(): void { ... }                 // ok: nothing to return
 ```
 
+The one exception is a **callback**: a lambda passed directly as an argument of a
+call (`xs.filter(n => n % 2 == 0)`) takes its parameter types from the callee, so
+writing them out is redundant and they may be omitted. The parameter is then
+dynamic -- the language tracks no collection element type, so the body is
+checked like an `any` value. A lambda bound to a variable, returned, or written
+anywhere that is not a call argument is not a callback and keeps the rule:
+
+```oskel
+xs.filter(n => n % 2 == 0)    // ok: callback, the parameter is inferred
+let double = n => n * 2       // error: no callee supplies `n`
+fn apply(f) { return f(1); }  // error: a named `fn` still needs types
+```
+
 A file that predates the rule says so once, in its leading comment block:
 
 ```oskel
