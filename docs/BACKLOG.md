@@ -880,13 +880,28 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       first, because writing it through a null block is what crashed those
       images. With that group `native_build_arena_growth`,
       `native_build_join_large` and `freestanding_test` pass again.
-      Still open: `tests/native_build_arena_release.oskl` frees a live block in
-      some runs and dies in a map's grow path in others, and the outcome flips
-      between two runs of the same image -- the signature of a stale pointer
-      compared against an address the loader picked fresh -- and the image of
-      `tests/64_std_fs.oskl` segfaults where the VM passes, which is the same
-      shape over the directory builtins. A 20 000-part interpolation inside
-      `mem.scoped` also still loses bytes.
+      The third round found the cause of the nondeterminism, and it was one
+      store: a rewind whose mark lives in a chunk the program outgrew
+      *restarts* the current chunk, and it restarted it at the chunk's base
+      instead of at `base + kAotArenaFirstOffset`. The first block then landed
+      in the 16 reserved bytes, the block walks -- which start at `base + 16` --
+      began in the middle of a payload and read a word as a size, and whether
+      that garbage happened to look like a block decided whether the run
+      crashed, which is why the same image passed and failed in turn. With the
+      restart skipping the reserved bytes `native_build_arena_release` and
+      `_limit` are green and stable over repeated runs. The walks are bounded
+      as well: a header that claims a size below 8 or an end past the chunk's
+      high-water now ends that chunk's walk instead of running the map, the
+      clear and the sweep out of the segment -- a broken chain above a rewind
+      leaks, it never frees.
+      Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
+      passes, and it does so only with the collector enabled (with the state
+      slot forced off the image prints `std.fs ok`). The fixture bisects to
+      `testCopyFile`, but its body copied out of the fixture runs clean, so the
+      trigger is layout-dependent: it needs the whole program's allocation
+      pattern, which is the shape a large free list plus a first fit is worth
+      testing against. A 20 000-part interpolation inside `mem.scoped` also
+      still loses bytes.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
