@@ -2546,7 +2546,20 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.push(R13);
   cg.push(R14);
   cg.push(R15);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  // Windows commits a thread's stack page by page behind a guard page: one
+  // 512 KiB `sub rsp` jumps over the guard and the first write below it faults.
+  // Probe a page at a time, the way `_chkstk` does. The loop is bounded by the
+  // address it targets, not by the frame pointer, so it cannot run away.
+  {
+    CodeGen::Label probe = cg.newLabel();
+    cg.movReg(R11, Rsp);
+    cg.subRegImm32(R11, static_cast<std::int32_t>(kGcMarkStackBytes));
+    cg.bind(probe);
+    cg.subRegImm32(Rsp, 4096);
+    cg.movImmToMem(Rsp, 0, 0);
+    cg.cmpReg(Rsp, R11);
+    cg.jcc(Jcc::Ne, probe);
+  }
   cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
   // Raise the high-water -- never lower it -- while the cursor is still in its
   // own register: the collector reuses r13 for the state block just below, so
@@ -15671,7 +15684,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
-  cg.cmpReg(R10, kAotArenaEnd);
+  // The block region ends where the page table starts, not at the chunk's end:
+  // clamping to `End` let a mark (or a `freeTop`) land inside the footer, and
+  // the next allocation then wrote over the collector's own page map.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
   // A block the collector freed sits on a list, and the bump cursor must never
   // walk over one: the two would hand out the same bytes twice. `freeTop` is
@@ -15692,8 +15709,9 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
-  cg.cmpReg(R10, kAotArenaEnd);
-  cg.jcc(Jcc::Ae, restartBase);  // past the chunk: junk, not a free block
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, restartBase);  // past the block region: junk, not a free block
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restartBase);
