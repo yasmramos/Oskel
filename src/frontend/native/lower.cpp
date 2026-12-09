@@ -343,6 +343,13 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.jcc(Jcc::B, grew);
     cg.cmpReg(X64Reg::R13, kAotArenaEnd);
     cg.jcc(Jcc::Ae, grew);
+    // The collector puts the blocks it freed on its free lists, and they all
+    // sit below this high-water: rewinding past it would hand the bump path
+    // the same bytes, leaving a list pointing into a live string.
+    cg.movFromMem(X64Reg::R11, kAotArenaEnd, kAotArenaFooterFreeTop);
+    cg.cmpReg(X64Reg::R13, X64Reg::R11);
+    cg.jcc(Jcc::Ae, keep);
+    cg.movReg(X64Reg::R13, X64Reg::R11);
     cg.jmp(keep);
     cg.bind(grew);
     cg.movReg(X64Reg::R13, X64Reg::R10);

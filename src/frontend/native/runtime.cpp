@@ -2319,11 +2319,19 @@ constexpr std::int64_t kGcFreed = 56;       // blocks the current sweep freed
 constexpr std::int64_t kGcHeads = 64;       // free-list heads, one per size class
 constexpr std::int64_t kGcMaxSmall = 2048;
 constexpr std::int64_t kGcHeadCount = kGcMaxSmall / 8;
-constexpr std::int64_t kGcStateSize = kGcHeads + kGcHeadCount * 8;
-constexpr std::int64_t kGcMarkStackBytes = 1 << 16;
-// The fourteen registers the collector dumps as roots, below its own frame
-// pointer: the whole file except rsp and rbp, which are stack addresses.
-constexpr std::int64_t kGcDumpBytes = 14 * 8;
+constexpr std::int64_t kGcOverflowRsp = kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
+constexpr std::int64_t kGcStateSize = kGcOverflowRsp + 8;
+// The worklist holds one slot per *live* block, so a program with a big live
+// set needs room for it: 64 K slots. A set larger than this skips the
+// collection (the arena grows instead of reclaiming), which is conservative
+// but never wrong.
+constexpr std::int64_t kGcMarkStackBytes = 1 << 19;
+// The thirteen registers the collector dumps as roots, below its own frame
+// pointer: the whole file except rsp and rbp (stack addresses) and rax (the
+// allocator's scratch, and the register the collector answers in). It must
+// match the pushes in the prologue: one word short and the scan starts past a
+// saved register, one word long and it starts inside the next frame.
+constexpr std::int64_t kGcDumpBytes = 13 * 8;
 
 // `void oskel_gc_prepare_chunk(void)`: finish the footer of the chunk whose
 // address is in r14 -- its block bound, the page-table address, the high-water
@@ -2487,11 +2495,12 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.bind(label);
   cg.push(Rbp);
   cg.movReg(Rbp, Rsp);
-  // Every general register is a potential root: the emitted helpers keep live
-  // pointers in the caller-saved ones across an allocation (`oskel_concat`
-  // reads its second operand out of rsi after `oskel_alloc` returns), so the
-  // dump has to cover the whole file, not just the callee-saved half.
-  cg.push(Rax);
+  // Every general register is a potential root except rax: the emitted helpers
+  // keep live pointers in the caller-saved ones across an allocation
+  // (`oskel_concat` reads its second operand out of rsi after `oskel_alloc`
+  // returns), but the allocator's own contract is that it clobbers rax, so no
+  // caller holds anything live there. Leaving it out also keeps it free to
+  // carry the collector's answer back.
   cg.push(Rbx);
   cg.push(Rcx);
   cg.push(Rdx);
@@ -2507,7 +2516,15 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.push(R15);
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
   cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
+  // Publish the high-water while the cursor is still in its own register: the
+  // collector reuses r13 for the state block just below, so the value has to
+  // be read here and not through a stack slot a prologue change moves.
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   cg.movFromMem(R13, R15, 16LL * gcStateSlot + 8);
+  // Only now is r13 the state block: the worklist overflow restores rsp from
+  // this slot instead of unwinding the calls it made, so it must be recorded
+  // here and not while r13 still held the arena cursor.
+  cg.movToMem(R13, kGcOverflowRsp, Rsp);
   // A collection while a worker runs would see only this thread's stack, and a
   // worker allocates from its own chunk: the VM's cycle collector is quiescent
   // for the same reason.
@@ -2519,12 +2536,9 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.jcc(Jcc::Ne, done);
   cg.movImmToMem(R13, kGcCollecting, 1);
   cg.movImmToMem(R13, kGcFreed, 0);
-  // A rewind moves the cursor below blocks it already handed out, so the
-  // chunk's high-water is the cursor, not a cursor that never went back. The
-  // cursor register itself holds the state block by now; the value saved at
-  // entry is the one to publish.
-  cg.movFromMem(R10, Rbp, -24);
-  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, R10);
+  // The high-water was published at entry, before r13 was reused for the
+  // state block: a rewind moves the cursor below blocks it already handed out,
+  // so the high-water is the cursor, not a cursor that never went back.
 
   // 1. Page tables, so a pointer resolves to its block with a short walk.
   cg.movFromMem(R12, R13, kGcHead);
@@ -2723,12 +2737,16 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.pop(Rdx);
   cg.pop(Rcx);
   cg.pop(Rbx);
-  cg.pop(Rax);
   cg.movReg(Rsp, Rbp);
   cg.pop(Rbp);
   cg.retInsn();
 
   cg.bind(overflow);
+  // mark_word was reached with a call, and scan_block may be below it, so the
+  // way out is the rsp saved at entry: returning normally would leave the
+  // return addresses on the stack and every register finishing would pop
+  // would be shifted by one.
+  cg.movFromMem(Rsp, R13, kGcOverflowRsp);
   cg.movImmToMem(R13, kGcCollecting, 0);
   cg.jmp(done);
 
@@ -2792,12 +2810,15 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.jcc(Jcc::Ne, mwDone);  // already marked
   cg.orImm32(Rcx, 1);
   cg.movToMem(Rax, 0, Rcx);
-  cg.movToMem(Rbx, 0, Rax);
-  cg.addImm32(Rbx, 8);
+  // Check the room before the store: writing first and then testing runs one
+  // slot into the saved register block, which is how r14/r15 came back zero.
+  cg.leaMem(R10, Rbx, 8);
   cg.movReg(Rcx, Rsp);
   cg.addImm32(Rcx, static_cast<std::int32_t>(kGcMarkStackBytes));
-  cg.cmpReg(Rbx, Rcx);
+  cg.cmpReg(R10, Rcx);
   cg.jcc(Jcc::Ae, overflow);
+  cg.movToMem(Rbx, 0, Rax);
+  cg.movReg(Rbx, R10);
   cg.jmp(mwDone);
   cg.bind(mwNext);
   cg.movFromMem(R11, R11, kAotArenaFooterPrev);
@@ -2811,6 +2832,7 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movReg(R12, Rdi);
   cg.movFromMem(R14, Rdi, 0);
   cg.andImm32(R14, -8);
+  cg.addImm32(R14, 8);  // the header sits before the payload the size counts
   cg.addReg(R14, Rdi);
   cg.bind(sbLoop);
   cg.cmpReg(R12, R14);
@@ -2877,6 +2899,11 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.jcc(Jcc::Eq, bump);
   cg.movFromMem(R10, Rax, 0);  // the next free block
   cg.movToMem(R11, 0, R10);
+  // The retry that followed a collection has been served, so the next
+  // exhausted chunk collects again: leaving the flag set turned the collector
+  // off for the rest of the run.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterState);
+  cg.movImmToMem(R11, kGcRetried, 0);
   cg.retInsn();
 
   // A block above the largest class is a first fit; splitting would move the
@@ -2910,6 +2937,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.bind(largeHead);
   cg.movToMem(R10, kGcLarge, R9);
   cg.bind(largeTake);
+  cg.movImmToMem(R10, kGcRetried, 0);
   cg.movReg(Rax, R11);
   cg.pop(R9);
   cg.pop(R8);
@@ -3005,6 +3033,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.movFromMem(R10, R10, kAotArenaFooterState);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
   cg.callLabel(registerLabel);
+  cg.movImmToMem(R10, kGcRetried, 0);
   cg.addImm32(Rsp, 8);
   cg.pop(R10);  // the saved end: the new chunk owns the registers now
   cg.pop(R10);  // the saved cursor
