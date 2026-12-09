@@ -3201,7 +3201,12 @@ rejections. See `docs/language.md` §4.7.1.
   the runtime value stays a closure or a plain map, so no opcode and no AOT
   specialization is involved. `tests/92_generics.oskl` pins the VM/AOT parity.
 - **Cosmopolitan (APE)** for CLI multi-platform (optional).
-- **Dynamic FFI** (`dlopen`, `dlsym`, runtime stubs with the project's own JIT).
+- **Dynamic FFI** (`dlopen`, `dlsym`, `cfn`): landed in a hosted image on
+  Linux, macOS x86-64 and Windows. `cfn` binds an address to a literal
+  prototype through the same marshalling thunk an `extern "C"` declaration
+  uses, with the address in the closure's first upvalue; a prototype computed
+  at run time points at `extern "C"`, and freestanding/WASM keep the loader
+  refusal.
 - **Hot reload** (1.1+).
 - **Extended stdlib**: networking (DNS and TLS).
 - **Package manager** (`oskelp`, the Cargo-style project layer): the MVP landed
@@ -3237,13 +3242,13 @@ Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the p
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
 Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
-Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); the one shape left out, a struct in a variadic's fixed prefix, is rejected by name on both engines and pinned by `tests/errors/variadic_struct_prefix.oskl`, BACKLOG §6 item 45)
+Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
-Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d first slice done (`-r`, ad-hoc signature and ARM64 pending))
+Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 remaining))
 Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
-Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 remains optional)
+Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
-Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend and linter landed; Cosmopolitan, network registry and embedded VM pending
+Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend, linter and dynamic FFI (`dlopen`/`dlsym`/`cfn`) landed; Cosmopolitan, network registry and embedded VM pending
 
 2.0: ⬜ future (static with `@Dynamic`)
 

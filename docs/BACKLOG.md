@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 5 | 1 | 41 | 14 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 5 | 1 | 43 | 13 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 8 | 2 | 19 | 10 |
-| | **Total** | **0** | **11** | **43** | **28** | **170** | **82** |
+| | **Total** | **0** | **10** | **43** | **28** | **172** | **81** |
 
 <!-- backlog-dashboard:end -->
 
@@ -626,46 +626,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     keeps its current unchecked behaviour or gains a checked downcast at the
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
-
-46. **[P1] [done]** The dynamic-FFI builtins are no longer VM-only.
-    `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on Linux, macOS
-    x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin`, seeded by
-    `lower.cpp` under `extras.dynamicLoader`), and `cfn` binds an address to a
-    **literal** prototype there: the lowering collects every string constant
-    that parses as a signature, builds the same marshalling thunk `extern "C"`
-    uses with `AotExternThunk::indirect` set, and the builtin matches the text
-    at run time and hands the address to the closure's first upvalue cell, which
-    the thunk reads back into `r11` and calls. `r11`, never `rax`: a variadic
-    call keeps its vector count in `al`. A prototype computed at run time has no
-    thunk and keeps a dedicated message pointing at `extern "C"`; the null
-    address keeps the engine's `cannot bind` error. Freestanding (Linux,
-    Windows, bare metal) and WebAssembly keep the `dynamicFfiRefusal` message,
-    because neither has a loader. Fixtures: `tests/native_build_dyn_ffi_loader.oskl`
-    and `tests/native_build_cfn.oskl` (VM/AOT parity; two prototypes, a reuse of
-    one, a callable stored in an array and a C variadic),
-    `oskel.build_dyn_ffi_cfn_error` (the freestanding refusal). `std.ffi`
-    inherits the limit by construction, because it captures the three names when
-    it loads (`tests/native_build_std_ffi.oskl`). The original reasoning
-    follows.
-
-    **The dynamic-FFI builtins were VM-only, and
-    that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
-    §20 item 10) ask the host for a loader at run time, and a freestanding image
-    has none — its C symbols are link-time relocations, which is what an
-    `extern "C"` declaration produces. Today the AOT and WebAssembly lowerers
-    reject the three names with a dedicated message (`dynamicFfiRefusal` in
-    `include/native/lower.h`) instead of the generic "global 'X' is read but
-    never assigned" a typo produces, and `tests/check_builtin_parity.cmake`
-    lists them in `vm_only`. `std.ffi` is the named layer over the three and
-    inherits the limit by construction, because it captures them when it loads
-    (`tests/native_build_std_ffi.oskl`).
-
-    A **hosted** image does have a loader, so the limit shrinks in two
-    increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
-    the refusal: neither has a loader to ask.
-
-    Both halves were the AOT backend's work alone: the bytecode, the VM and
-    `std.ffi`'s source did not change.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line, GPR plus scalar SSE double: `mov`
