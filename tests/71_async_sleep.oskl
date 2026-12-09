@@ -40,8 +40,13 @@ async fn main(): void {
   assertEq(log.contains("second"), true);
 
   // A spawned sleep is a task like any other: it runs while the caller sleeps.
+  // `sleep(1)` suspends on an idle host, but a 1 ms deadline can already have
+  // passed when the task first checks it on a loaded runner, and then the task
+  // never yields. Drain explicitly before asserting so the check does not
+  // depend on the timer having suspended.
   spawn napper("spawned", 0);
   await sleep(1);
+  yield();
   assertEq(log.length, 4);
   assertEq(log.contains("spawned"), true);
 
