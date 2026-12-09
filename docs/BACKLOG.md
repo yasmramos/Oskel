@@ -832,10 +832,80 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       as it stands -- and the conservative loop analysis refuses all of it for
       the same reason.
 
-    - **A collector**, for the values a scope cannot bound (a program that
-      genuinely keeps what it builds). Until then a streaming program uses
-      `mem.scoped` where its values do not escape, bounds the input with
-      `--limit`, or runs on the VM.
+    - **A collector (in progress, not landed).** The `wip/arena-collector`
+      branch adds a mark/sweep over the chunk list for the values a scope
+      cannot bound. A block header carries its size and a mark bit; the chunk
+      footer carries the block region's end (`top`, the high-water) and a page
+      table; the roots are the saved registers, the stack down to the frame
+      recorded at init and the global table; the sweep rebuilds a free list per
+      size class plus one list for the large blocks. It is **not correct yet**
+      and stays off `main`, but what it established is worth keeping: every
+      rule below was a crash or a silent mis-compile first.
+      `scan_block` must end a payload at `header + 8 + size` (using
+      `header + size` skipped the last word of every block, which is where an
+      array keeps its `items` and a closure its last cell); the register dump
+      must not pop `rax` after reading it as the answer, or the collector
+      always claims to have freed something and the retry never grows; the
+      worklist must bound-check **before** storing its slot, because storing
+      first writes one word into the saved registers and they come back zero;
+      the retry flag has to be cleared on a free-list hit, or the program
+      collects once and then grows forever (261 MB against the VM's 5 MB); the
+      worklist's `rsp` save must be taken after `r13` holds the state block
+      (taken before, it writes 2 KB above a full chunk's cursor, into that
+      chunk's page table); and a helper that runs after `register_chunk` must
+      **reload the state**, because that call answers with `r10` pointing at
+      the *previous chunk's footer* -- storing `kGcRetried` through it zeroed
+      that chunk's `top`, the bound the mark phase needs to find its live
+      blocks, so every block in it silently became garbage. With those a
+      1M-iteration streaming loop peaks at 5.4 MB where the VM uses 5.4 MB,
+      and the small shapes (strings, maps, closures, arrays of strings, 200k
+      live elements) agree byte for byte.
+      A second round found four more, and they are design constraints rather
+      than slips. The page table maps **every page a block spans**, not only
+      the page it starts in, so a pointer into the middle of a megabyte block
+      resolves without a backward search and a page above the high-water keeps
+      the zero that says "nothing here". The high-water is only ever **raised**,
+      never lowered, because a block handed back out of a free list lives above
+      a cursor that a rewind moved down: publishing `top = cursor` at
+      collection entry made the mark blind to exactly those blocks. A
+      high-water outside `base + length - footer` is replaced by that ceiling,
+      so a wrong value can only widen the walk (leak a block) and never free a
+      live one. And the *restart* path of a rewind -- a mark from a chunk the
+      program outgrew -- takes the same `freeTop` clamp as the ordinary path,
+      or the bump cursor walks over the blocks the collector freed and hands
+      the same bytes out twice. An image with no collector state slot (the
+      hand-built ones in `freestanding_test`) degrades to growth:
+      `emitAotRuntime` binds `gcInit`/`gcRegisterChunk` as a bare `ret` and
+      `gcCollect` as `return 0`, and the retry-flag stores test the state word
+      first, because writing it through a null block is what crashed those
+      images. With that group `native_build_arena_growth`,
+      `native_build_join_large` and `freestanding_test` pass again.
+      The third round found the cause of the nondeterminism, and it was one
+      store: a rewind whose mark lives in a chunk the program outgrew
+      *restarts* the current chunk, and it restarted it at the chunk's base
+      instead of at `base + kAotArenaFirstOffset`. The first block then landed
+      in the 16 reserved bytes, the block walks -- which start at `base + 16` --
+      began in the middle of a payload and read a word as a size, and whether
+      that garbage happened to look like a block decided whether the run
+      crashed, which is why the same image passed and failed in turn. With the
+      restart skipping the reserved bytes `native_build_arena_release` and
+      `_limit` are green and stable over repeated runs. The walks are bounded
+      as well: a header that claims a size below 8 or an end past the chunk's
+      high-water now ends that chunk's walk instead of running the map, the
+      clear and the sweep out of the segment -- a broken chain above a rewind
+      leaks, it never frees.
+      Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
+      passes, and it does so only with the collector enabled (with the state
+      slot forced off the image prints `std.fs ok`). The fixture bisects to
+      `testCopyFile`, and it is the **large block** path: drop the
+      `"0123456789abcdef".repeat(5000)` part -- an 80 KB string, so a block
+      above `kGcMaxSmall` -- and the whole fixture prints `std.fs ok`. Its body
+      copied out of the fixture runs clean, so the trigger needs the fixture's
+      own allocation pattern on top: the large free list and its first fit are
+      the first place to look. A 20 000-part interpolation inside `mem.scoped` also
+      still loses bytes.
+      Until it lands a streaming program uses `mem.scoped` where its values do
+      not escape, bounds the input with `--limit`, or runs on the VM.
 
       **The collector, first attempt -- not landed.** The design needs no new
       token, AST node, parser rule or opcode: the collection point is the
@@ -875,14 +945,37 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       scanned"; and a retried request that still does not fit maps a chunk
       instead of collecting again.
 
-      It holds the peak footprint flat and passes strings, maps, closures,
-      nested calls and a loop that streams garbage, but it is **not correct
-      yet**: the items block of an array and the cell of a captured local are
-      freed while live. Instrumented runs showed the array block *is* marked,
-      pushed and scanned, and that `mark_word` finds a containing block for
-      every in-range word, so the remaining suspect is the sweep's walk reading
-      a header differently from the mark phase, or a block the frame rewind
-      hands back below the free-list high-water. The work is preserved on the
+      Six more rules came out of the first working version, and each one was a
+      crash or a silent mis-compile first. `scan_block` ended a payload at
+      `header + size` instead of `header + 8 + size`, so the last word of every
+      block was never scanned -- which is exactly where an array keeps `items`
+      and a closure its final captured cell, so arrays lost their contents and
+      closures their capture while maps (which keep their block at `+16`)
+      worked. The register dump restored `rax` after using it for the answer,
+      so every collection claimed to have freed something. `mark_word` stored
+      the worklist slot **before** testing that the slot existed, running one
+      word into the saved registers (they came back zero). The retry flag was
+      never cleared on a successful retry, so a program collected once and then
+      grew the arena forever: 261 MB where the VM stays at 5 MB. The save of
+      `rsp` for the worklist overflow's way out was written while `r13` still
+      held the arena cursor rather than the state block, corrupting two
+      kilobytes above the cursor -- the page table and footer of a full chunk.
+      And the frame rewind had to be clamped against the free-list high-water,
+      because a rewind below it lets the bump path hand the same bytes out
+      twice.
+
+      With those in place the common cases are right: strings, maps, closures,
+      arrays of strings, 200 000 live elements, and a million-iteration
+      streaming loop that allocates ~260 bytes per turn and keeps nothing
+      peaks at **5.4 MB against the VM's 5.6 MB** (it was 261 MB before, and
+      432 MB for the variant that returns a string per line, where the frame
+      rewind cannot help). The collector still frees live data in the growth
+      path: `tests/native_build_arena_growth.oskl` reads a `nil` out of an
+      array of 200 000 ints whose items block is a multi-megabyte block with a
+      chunk of its own, and the `arena_release`/`arena_loop_scope`/`join_large`
+      fixtures fail with it. The next step is the sweep's walk over a chunk
+      whose block region was reused after a rewind: that is where a block that
+      is still reachable ends up on a free list. The work is preserved on the
       local branch `wip/arena-collector`; resume from there rather than from
       the description.
 
