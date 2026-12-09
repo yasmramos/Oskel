@@ -24,6 +24,14 @@ may change between minor versions.
 
 ### Performance
 
+- **The JIT compiles an integer `%`.** A function whose only obstacle was a
+  remainder stayed interpreted, so `i % 2` in a loop paid the interpreter for
+  every iteration. `MOD` now lowers to a mask when the divisor is a power of
+  two and to `idiv` otherwise. The divisor has to be a known constant: a zero
+  divisor raises in the interpreter and `INT64_MIN % -1` traps in `idiv` where
+  the interpreter answers 0, so both keep the proto on the interpreter. A
+  20 000 000-iteration loop over `i % 2`: 3.16 s -> 21 ms.
+
 - **A native call no longer builds a vector.** Every `CALL` to a builtin
   allocated a fresh `std::vector<Value>` for its arguments; the VM now keeps one
   vector per native call depth and refills it, so a builtin in a loop allocates

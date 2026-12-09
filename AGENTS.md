@@ -1188,6 +1188,19 @@ corpus are clean.
   not in CI: it needs `cc`, `node`, `lua` and `luajit`, and a timing test on a
   shared runner is a flaky test, so it is a developer tool run after a change
   to allocation, the call path, method dispatch or the arena.
+- The JIT is a set of parallel opcode tables, not one switch: `analyze`'s
+  transfer function, the verifier, the constant propagation (its reads and its
+  transfer), the `defConst` purity list, `instrReads`/`instrWrites`, the
+  liveness pass behind `regResident` and the emitter each name the arithmetic
+  opcodes by hand. Teaching the JIT an opcode means adding it to **all** of
+  them; a missing one fails no build, because `instrWrites` and the liveness
+  pass fall through to `default:` -- the allocator then believes the
+  destination still holds its old register and the body computes with the stale
+  value (`i % 8` summed `i`). And a helper whose result the emitter needs must
+  be called *outside* an `assert`: the build is Release, so `NDEBUG` strips the
+  call with the assert, `constIn` never ran, and the emitted `idiv` divided by
+  the variable's zero initialiser (SIGFPE). `jit_test` is what catches both,
+  because its fixtures run the same source on the VM and compare.
 - **The VM's output is the reference.** The runner refuses to time an
   implementation whose output differs, so a divergence between engines fails
   the cell (`fail`) instead of becoming a number. A new benchmark therefore
