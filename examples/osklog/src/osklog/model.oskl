@@ -208,6 +208,17 @@ fn rowField(row: map, path: string): any {
   return getField(row.record, path);
 }
 
+// The same lookup with the quoted spelling of a simple field already built by
+// the condition parser, so the hot loop does not concatenate a key per line.
+@MustUse
+fn rowFieldQuoted(row: map, path: string, quoted: string): any {
+  if (row.json == true && path.indexOf(".") < 0) {
+    let text = str(row.raw);
+    return rawToValue(topLevelRawQuoted(text, quoted, text.byteLength));
+  }
+  return rowField(row, path);
+}
+
 // The columns of a row when no `--select` was given. A JSON-lines row takes
 // the keys of its own object; a parsed row takes the map's keys.
 @MustUse

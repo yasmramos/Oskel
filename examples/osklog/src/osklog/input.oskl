@@ -142,6 +142,42 @@ fn readSource(source: string): string {
   return std.fs.readText(source);
 }
 
+// Walks the complete lines of an ASCII chunk by newline byte offsets. The
+// callback receives a byte slice of the chunk. Returns the byte count of the
+// incomplete tail to seek back, or -1 when the callback asked to stop.
+@MustUse
+fn _walkAsciiLines(chunk: string, callback: fn(string): bool): int {
+  let end = chunk.byteLength;
+  var at = 0;
+  var tailStart = 0;
+  var sawNewline = false;
+  while (at < end) {
+    let nl = chunk.byteIndexOf(10, at);
+    if (nl < 0) {
+      break;
+    }
+    sawNewline = true;
+    var line = chunk.byteSlice(at, nl);
+    if (nl > at && chunk.byteAt(nl - 1) == 13) {
+      line = chunk.byteSlice(at, nl - 1);
+    }
+    if (!callback(line)) {
+      return -1;
+    }
+    at = nl + 1;
+    tailStart = at;
+  }
+  if (!sawNewline) {
+    // The chunk has no newline at all: hand it over as a line rather than
+    // seeking back forever, matching the split-based path.
+    if (!callback(chunk.byteSlice(0, end))) {
+      return -1;
+    }
+    return 0;
+  }
+  return end - tailStart;
+}
+
 // The scoped variant of `forEachLine`: it marks the arena before each chunk
 // and releases it after the chunk's lines are consumed, so a counting query
 // does not keep every line string. The incomplete tail is read
@@ -162,29 +198,38 @@ fn forEachLineScoped(source: string, callback: fn(string): bool): void {
       arenaRelease(mark);
       break;
     }
-    let lines = chunk.split("\n");
-    let tail = lines.pop();
-    if (len(lines) == 0) {
-      // A single line longer than the chunk: hand it over as it is rather
-      // than seeking back forever.
-      let ok = callback(tail);
-      arenaRelease(mark);
-      if (!ok) {
-        break;
-      }
-      continue;
-    }
-    for rawLine in lines {
-      var line = rawLine;
-      if (len(line) > 0 && line[len(line) - 1] == "\r") {
-        line = line[0:len(line) - 1];
-      }
-      if (!callback(line)) {
+    var tailLength = -1;
+    if (chunk.byteLength == len(chunk)) {
+      tailLength = _walkAsciiLines(chunk, callback);
+      if (tailLength < 0) {
         stop = true;
-        break;
+        tailLength = 0;
       }
+    } else {
+      // A non-ASCII chunk needs code-point indices for the slices. This is the
+      // general path; the byte walker above handles the common ASCII stream.
+      let lines = chunk.split("\n");
+      let tail = lines.pop();
+      if (len(lines) == 0) {
+        let ok = callback(tail);
+        arenaRelease(mark);
+        if (!ok) {
+          break;
+        }
+        continue;
+      }
+      for rawLine in lines {
+        var line = rawLine;
+        if (len(line) > 0 && line[len(line) - 1] == "\r") {
+          line = line[0:len(line) - 1];
+        }
+        if (!callback(line)) {
+          stop = true;
+          break;
+        }
+      }
+      tailLength = len(tail);
     }
-    let tailLength = len(tail);
     arenaRelease(mark);
     if (!stop && tailLength > 0) {
       file.seek(0 - tailLength, "current");

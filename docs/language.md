@@ -3150,6 +3150,8 @@ assertEq(s[::-1], "olleh");
 | `padStart(width, fill?)` | Pads on the left up to `width`. |
 | `padEnd(width, fill?)` | Pads on the right up to `width`. |
 | `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
+| `byteIndexOf(byte, start?)` | Byte offset of the first occurrence of a byte (`0..255`) at or after `start`, or `-1`. |
+| `byteSlice(start, end)` | A new string from the **byte** range `[start, end)`, clamped to the string. |
 
 Details:
 
@@ -3170,9 +3172,18 @@ Details:
   non-ASCII text: `"é".length` is `1` and `"é".byteLength` is `2`.
 - `byteAt` reads one physical UTF-8 byte by offset. A negative or
   past-the-end offset is a runtime error; a continuation byte is returned as
-  its numeric value (`"é".byteAt(1)` is `0xA9`). These two members are the
-  O(1) surface for byte-oriented parsers; `s[index]` and `s.substr` count code
-  points and allocate a string.
+  its numeric value (`"é".byteAt(1)` is `0xA9`). These members are the
+  byte-oriented parser surface: `s[index]` and `s.substr` count code points,
+  and a slice by code-point index scans the string from its start.
+- `byteIndexOf` searches a physical byte, so it never decodes UTF-8. A
+  negative `start` counts as `0`; a `start` past the end answers `-1`. The
+  native AOT backend searches 16 bytes at a time.
+- `byteSlice` takes physical byte offsets and clamps both ends, like
+  `s[start:end]` clamps code-point indices. It copies the range, so the result
+  survives the release of the source; `byteSlice(i, i)` is `""`. A parser that
+  walks a large buffer in a loop should use `byteIndexOf` plus `byteSlice`
+  instead of `indexOf` plus `s[a:b]`, which would scan the buffer from the
+  start for every slice.
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
@@ -3181,6 +3192,8 @@ assertEq("abc".substr(1, 2), "bc");
 assertEq("5".padStart(3, "0"), "005");
 assertEq("aé".byteLength, 3);
 assertEq("aé".byteAt(0), 97);
+assertEq("aé".byteIndexOf(10), 3);
+assertEq("aé".byteSlice(0, 1), "a");
 ```
 
 ---

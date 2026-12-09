@@ -777,14 +777,51 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
     return true;
   }
   if (name == "byteAt") {
-    out = makeNative("string.byteAt", [text](Runtime& in, Args args) -> Value {
+    // A byte read runs once per character of a line, so capture the receiver
+    // handle rather than copying its text into every bound closure.
+    out = makeNative("string.byteAt", [receiver](Runtime& in, Args args) -> Value {
       need(in, "byteAt", args, 1);
       int64_t index = wantInt(in, "byteAt", args[0], "index");
+      const std::string& text = receiver->value;
       if (index < 0 || static_cast<size_t>(index) >= text.size()) {
         in.fail("byteAt() index out of range");
       }
       return Value(
           static_cast<int64_t>(static_cast<unsigned char>(text[static_cast<size_t>(index)])));
+    });
+    return true;
+  }
+  if (name == "byteIndexOf") {
+    out = makeNative("string.byteIndexOf", [receiver](Runtime& in, Args args) -> Value {
+      needBetween(in, "byteIndexOf", args, 1, 2);
+      int64_t byte = wantInt(in, "byteIndexOf", args[0], "byte");
+      if (byte < 0 || byte > 255) {
+        in.fail("byteIndexOf() byte must be in 0..255");
+      }
+      int64_t start = 0;
+      if (args.size() == 2) start = wantInt(in, "byteIndexOf", args[1], "start");
+      if (start < 0) start = 0;
+      const std::string& text = receiver->value;
+      if (static_cast<size_t>(start) >= text.size()) return Value(static_cast<int64_t>(-1));
+      size_t found = text.find(static_cast<char>(byte), static_cast<size_t>(start));
+      if (found == std::string::npos) return Value(static_cast<int64_t>(-1));
+      return Value(static_cast<int64_t>(found));
+    });
+    return true;
+  }
+  if (name == "byteSlice") {
+    out = makeNative("string.byteSlice", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "byteSlice", args, 2);
+      int64_t start = wantInt(in, "byteSlice", args[0], "start");
+      int64_t end = wantInt(in, "byteSlice", args[1], "end");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (start < 0) start = 0;
+      if (end < 0) end = 0;
+      if (start > len) start = len;
+      if (end > len) end = len;
+      if (end < start) end = start;
+      return Value(text.substr(static_cast<size_t>(start), static_cast<size_t>(end - start)));
     });
     return true;
   }

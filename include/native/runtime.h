@@ -372,6 +372,8 @@ struct AotRuntimeHandles {
   CodeGen::Label stringPadStartMethod; // AotValue oskel_builtin_string_pad_start(...)
   CodeGen::Label stringPadEndMethod;   // AotValue oskel_builtin_string_pad_end(...)
   CodeGen::Label stringByteAtMethod;   // AotValue oskel_builtin_string_byte_at(...)
+  CodeGen::Label stringByteIndexOfMethod;  // AotValue oskel_builtin_string_byte_index_of(...)
+  CodeGen::Label stringByteSliceMethod;    // AotValue oskel_builtin_string_byte_slice(...)
   // Bound range methods (PHASE 7c.3l). `r.toArray()` and `r.contains(x)` are the
   // two members the hosted `bindRange` exposes beyond `.length`. `bindRangeMethod`
   // builds the closure from the receiver (rdi:rsi) and a selector (rdx), the

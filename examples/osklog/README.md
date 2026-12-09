@@ -135,7 +135,9 @@ value, `std.csv` for CSV, `std.stats` for mean/stddev, `std.glob` and
 for the colors and `std.sys` for the exit code.
 
 A JSON-lines stream is the common case and the one that is optimized: the
-scanner jumps to the requested key with `indexOf`, validates the match and
+chunk walker finds each newline with `byteIndexOf` and cuts the line with
+`byteSlice`, so splitting a chunk never scans it from the start again. The
+scanner then jumps to the requested key with `indexOf`, validates the match and
 scans the value by **byte offset** with `byteAt`/`byteLength`, so a position in
 the line never allocates a one-character string. It then parses an integer or a
 double with a builtin conversion. A whole-object map is built
@@ -157,19 +159,20 @@ same query: count the records whose `status` is at least 500.
 | `python3 -c pass` | 11.78 ms |
 | `node -e ''` | 23.87 ms |
 
-### 1 000 records (7.8 ms end to end)
+### 1 000 records (4.4 ms end to end)
 
 | Tool | Time |
 | --- | ---: |
+| **`osklog`** | **4.4 ms** |
 | `jq ... \| wc -l` | 6.25 ms |
-| **`osklog`** | **7.82 ms** |
 | `python3` script | 22.38 ms |
 | `node` script | 34.18 ms |
 
-At this size jq wins: its C parser reads the whole record in one pass, while
-`osklog` pays a per-field scan. `osklog` is still about 2.9x faster than the
-Python script and 4.4x faster than the Node one end to end, because the static
-image starts in under a millisecond and the interpreters do not.
+At this size the fixed cost dominates. The vectorized field search put
+`osklog` ahead of jq, which reads the whole record in one C parser pass;
+`osklog` is about 5.1x faster than the Python script and 7.8x faster than the
+Node one end to end, because the static image starts in under a millisecond and
+the interpreters do not.
 
 ### 1 000 000 records / 134.5 MB
 
@@ -178,14 +181,14 @@ image starts in under a millisecond and the interpreters do not.
 | `node` script | 0.80 s | 72 MB |
 | `python3` script | 2.34 s | 10.6 MB |
 | `jq ... \| wc -l` | 2.88 s | 10.4 MB |
-| **`osklog`** | **3.92 s** | **10.4 MB** |
+| **`osklog`** | **2.43 s** | **10.4 MB** |
 
 The scanner walks UTF-8 bytes with `byteLength`/`byteAt` instead of allocating a
-one-character string for every position, which is what took this row from
-7.49 s to 3.92 s. The throughput result is still honest: CPython's `json.loads`
-and V8's `JSON.parse` are C/C++ parsers, and a pure-Oskel scanner remains about
-1.7x slower than CPython on a stream this large; jq is now 1.4x faster than
-`osklog` instead of 2.6x faster. The memory result is the one that changed: `--count` takes
+one-character string for every position, and the native backend now finds a
+newline or a key with a 16-byte SIMD search instead of a scalar loop. Those
+changes took this row from 7.49 s to 2.43 s: `osklog` is within 4% of CPython's
+`json.loads` on this stream and about 1.2x faster than jq. The memory result is
+the one that changed: `--count` takes
 an explicit arena scope around each chunk and each line, so the AOT image holds
 near 10 MB instead of growing with the input. The scope is
 `arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk
