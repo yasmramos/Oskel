@@ -860,11 +860,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       1M-iteration streaming loop peaks at 5.4 MB where the VM uses 5.4 MB,
       and the small shapes (strings, maps, closures, arrays of strings, 200k
       live elements) agree byte for byte.
-      Still open: a handful of 20 000 interpolated parts are freed while the
-      array that holds them is live (three in
-      `tests/native_build_join_large.oskl`'s shape, so the join comes out one
-      to eight bytes short), and `tests/native_build_arena_growth.oskl` dies
-      inside the map's index insert, so the mark phase misses one more edge.
+      A second round found four more, and they are design constraints rather
+      than slips. The page table maps **every page a block spans**, not only
+      the page it starts in, so a pointer into the middle of a megabyte block
+      resolves without a backward search and a page above the high-water keeps
+      the zero that says "nothing here". The high-water is only ever **raised**,
+      never lowered, because a block handed back out of a free list lives above
+      a cursor that a rewind moved down: publishing `top = cursor` at
+      collection entry made the mark blind to exactly those blocks. A
+      high-water outside `base + length - footer` is replaced by that ceiling,
+      so a wrong value can only widen the walk (leak a block) and never free a
+      live one. And the *restart* path of a rewind -- a mark from a chunk the
+      program outgrew -- takes the same `freeTop` clamp as the ordinary path,
+      or the bump cursor walks over the blocks the collector freed and hands
+      the same bytes out twice. An image with no collector state slot (the
+      hand-built ones in `freestanding_test`) degrades to growth:
+      `emitAotRuntime` binds `gcInit`/`gcRegisterChunk` as a bare `ret` and
+      `gcCollect` as `return 0`, and the retry-flag stores test the state word
+      first, because writing it through a null block is what crashed those
+      images. With that group `native_build_arena_growth`,
+      `native_build_join_large` and `freestanding_test` pass again.
+      Still open: `tests/native_build_arena_release.oskl` frees a live block in
+      some runs and dies in a map's grow path in others, and the outcome flips
+      between two runs of the same image -- the signature of a stale pointer
+      compared against an address the loader picked fresh. A 20 000-part
+      interpolation inside `mem.scoped` also still loses bytes.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
