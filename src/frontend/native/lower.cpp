@@ -5191,11 +5191,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.traceFramesSlot = traceFramesSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
-  // The collector's emitted code is not verified on Win64 yet: sixteen AOT
-  // fixtures crash there with an access violation while the VM passes, so the
-  // Windows target keeps the plain growing arena and the image it had before
-  // the collector existed (BACKLOG §6 item 49).
-  extras.gcStateSlot = target.os == Os::Windows ? -1 : gcStateSlot;
+  extras.gcStateSlot = gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
   for (const Bytecode* p : protos) {
     if (reachable.count(p) == 0) continue;
