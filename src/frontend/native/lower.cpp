@@ -369,6 +369,15 @@ struct SourcePositionEntry {
   std::uint16_t col = 0;
 };
 
+// One lowered function's range and name, for the table-mode stack trace. The
+// trace builder walks the frame chain at fatal time, so the normal path no
+// longer pushes a shadow record per call.
+struct TraceRange {
+  std::size_t start = 0;
+  std::size_t end = 0;
+  std::string name;
+};
+
 struct SourcePositionTable {
   std::vector<SourcePositionEntry> entries;
   std::size_t base = 0;
@@ -438,10 +447,50 @@ struct SourcePositionTable {
 // the tracking entirely and leaves the image byte-for-byte what it was before
 // this existed. With `table` the same change is recorded as a PC range and no
 // store is emitted; the runtime resolves it only when an error escapes.
+// An opcode whose execution can raise a runtime error. The table keeps a row at
+// these positions even when the line repeats: the column the VM reports for
+// `print(first)` is the identifier's, not the statement's, so dropping every
+// same-line row would move the caret. Data movement and control flow cannot
+// fail and stay deduplicated.
+bool opCanRaise(OpCode op) {
+  switch (op) {
+    case OpCode::LOADK:
+    case OpCode::MOVE:
+    case OpCode::JMP:
+    case OpCode::JMP_IF_FALSE:
+    case OpCode::JMP_IF_TRUE:
+    case OpCode::DECLLOCAL:
+    case OpCode::SETLOCAL:
+    case OpCode::GETLOCAL:
+    case OpCode::CLOSURE:
+    case OpCode::GETUPVAL:
+    case OpCode::SETUPVAL:
+    case OpCode::NEWTABLE:
+    case OpCode::RETURN:
+    case OpCode::ARENA_MARK:
+    case OpCode::ARENA_RELEASE:
+    case OpCode::HALT:
+      return false;
+    default:
+      return true;
+  }
+}
+
 void emitSourcePosition(CodeGen& cg, int lineSlot, int colSlot, int line, int col, int& lastLine,
                         int& lastCol, bool force, SourcePositionTable* table) {
   if (lineSlot < 0 || line <= 0) return;
-  if (!force && line == lastLine && col == lastCol) return;
+  if (table != nullptr) {
+    // The side table needs one row per line plus a jump target and every
+    // position whose instruction can raise. Pure subexpressions on the same
+    // line would only repeat that line and inflate the table.
+    if (!force && line == lastLine) {
+      lastLine = line;
+      lastCol = col;
+      return;
+    }
+  } else if (!force && line == lastLine && col == lastCol) {
+    return;
+  }
   lastLine = line;
   lastCol = col;
   if (table != nullptr) {
@@ -1786,6 +1835,9 @@ constexpr std::int64_t kTraceFrameBytes = 32;
 
 void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
   if (frame.traceTopSlot < 0 || frame.traceRingSlot < 0 || frame.traceFramesSlot < 0) return;
+  // The table mode reconstructs the trace from the machine stack at fatal
+  // time, so a normal call writes no trace record.
+  if (frame.sourceTable != nullptr) return;
   CodeGen::Label ring = cg.newLabel();
   CodeGen::Label haveIndex = cg.newLabel();
   CodeGen::Label cursorStored = cg.newLabel();
@@ -3046,7 +3098,9 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
   // (`if` inside a loop is enough to reach this). Publishing unconditionally
   // there costs one store per loop header and per merge point.
   emitSourcePosition(cg, frame.sourceLineSlot, frame.sourceColSlot, instr.line, instr.col,
-                     lastPublishedLine, lastPublishedCol, isJumpTarget, frame.sourceTable);
+                     lastPublishedLine, lastPublishedCol,
+                     isJumpTarget || (frame.sourceTable != nullptr && opCanRaise(instr.op)),
+                     frame.sourceTable);
   switch (instr.op) {
     case OpCode::LOADK: {
       const Value& value = proto.constants.at(static_cast<std::size_t>(instr.b));
@@ -3462,7 +3516,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       }
       if (frame.hasSelf) {
         emitFunctionEpilogue(cg, frame.arenaMark, frame.fileRegisters, frame.fileLocals,
-                             frame.savesLoopRegs, frame.traceTopSlot);
+                             frame.savesLoopRegs,
+                             frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
       } else {
         emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
       }
@@ -4508,6 +4563,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   const std::uint64_t chunkOffset = cg.offset();
   const bool useSourceTable = !debug.path.empty() && debug.table;
   SourcePositionTable sourceTable;
+  std::vector<TraceRange> traceRanges;
   sourceTable.base = static_cast<std::size_t>(chunkOffset);
 
   // The root chunk: build the register file, map the arena and the global
@@ -4812,7 +4868,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, 16LL * sharedCacheSlot + 8);
       cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Map));
       emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs,
-                           frame.traceTopSlot);
+                           frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
       cg.bind(build);
     }
 
@@ -4897,7 +4953,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
     cg.movImm(X64Reg::Rdx, 0);
     emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs,
-                         frame.traceTopSlot);
+                         frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
     unwind.push_back(
         {fnStart,
          cg.code().size(),
@@ -4907,6 +4963,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
          false,
          {},
          {}});
+    if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
   }
 
   // `main`: run the chunk and return 0, so the process exit code is a clean
@@ -5036,6 +5093,31 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
+  std::vector<std::uint8_t> traceRangeBytes;
+  std::vector<std::uint8_t> traceNameBytes;
+  if (useSourceTable) {
+    for (const TraceRange& range : traceRanges) {
+      while (traceNameBytes.size() % alignof(std::uint64_t) != 0) traceNameBytes.push_back(0);
+      const std::uint32_t start = static_cast<std::uint32_t>(range.start - chunkOffset);
+      const std::uint32_t end = static_cast<std::uint32_t>(range.end - chunkOffset);
+      const std::uint32_t nameOffset = static_cast<std::uint32_t>(traceNameBytes.size());
+      for (std::uint32_t word : {start, end, nameOffset}) {
+        for (int i = 0; i < 4; ++i) {
+          traceRangeBytes.push_back(static_cast<std::uint8_t>((word >> (8 * i)) & 0xFF));
+        }
+      }
+      const std::uint64_t length = range.name.size();
+      for (int i = 0; i < 8; ++i) {
+        traceNameBytes.push_back(static_cast<std::uint8_t>((length >> (8 * i)) & 0xFF));
+      }
+      traceNameBytes.insert(traceNameBytes.end(), range.name.begin(), range.name.end());
+    }
+    extras.traceRanges = traceRangeBytes.empty() ? nullptr : traceRangeBytes.data();
+    extras.traceRangeSize = traceRangeBytes.size();
+    extras.traceRangeCount = traceRanges.size();
+    extras.traceNames = traceNameBytes.empty() ? nullptr : traceNameBytes.data();
+    extras.traceNameSize = traceNameBytes.size();
+  }
   std::vector<std::uint8_t> sourceTableBytes;
   if (useSourceTable) {
     sourceTableBytes = sourceTable.bytes();
@@ -5074,12 +5156,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   }
   // `traceNameOf` is an unordered map, so walk `protos` for a deterministic
   // constant order (a map walk would make two identical builds differ).
-  for (const Bytecode* child : protos) {
-    if (child == &proto) continue;
-    const auto it = traceNameOf.find(child);
-    if (it == traceNameOf.end()) continue;
-    StringConstant name{it->second, child->name};
-    stringConstants.push_back(std::move(name));
+  if (!useSourceTable) {
+    for (const Bytecode* child : protos) {
+      if (child == &proto) continue;
+      const auto it = traceNameOf.find(child);
+      if (it == traceNameOf.end()) continue;
+      StringConstant name{it->second, child->name};
+      stringConstants.push_back(std::move(name));
+    }
   }
   emitStringConstants(cg, stringConstants);
 

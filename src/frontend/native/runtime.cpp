@@ -12439,6 +12439,14 @@ struct DebugSink {
   DataBlob traceClose;
   DataBlob traceMoreOpen;
   DataBlob traceMoreClose;
+  // The table mode replaces the shadow trace with a stack scan: the ranges
+  // name the function owning each return address, and `traceBuilder` fills the
+  // bounded records only when the error escapes.
+  DataBlob traceRanges;
+  std::size_t traceRangeCount = 0;
+  DataBlob traceNames;
+  CodeGen::Label traceRangeLookup;
+  CodeGen::Label traceBuilder;
 };
 
 // `(long line, long column) oskel_source_lookup(long pc)`: maps a return
@@ -12508,9 +12516,189 @@ void emitSourceLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table, 
   cg.retInsn();
 }
 
+// `AotString* oskel_trace_range(long pc)`: maps a return address to the name of
+// the function containing it. The ranges are `{u32 start, u32 end, u32 name}`
+// relative to the chunk entry; the name points into a pool of `AotString`
+// records. A PC outside the program, or outside every range, answers null.
+void emitFunctionRangeLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table,
+                             std::size_t count, CodeGen::Label codeBase, std::size_t programBytes,
+                             const DataBlob& names) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label next = cg.newLabel();
+  CodeGen::Label found = cg.newLabel();
+  CodeGen::Label missing = cg.newLabel();
+
+  cg.bind(label);
+  cg.leaRipLabel(R8, codeBase);
+  cg.movReg(R9, Rdi);
+  cg.subReg(R9, R8);
+  cg.movImm(R11, static_cast<std::int64_t>(programBytes));
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Ae, missing);
+  cg.leaRipLabel(R10, table.label);
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(loop);
+  cg.movImm(R11, static_cast<std::int64_t>(count));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, missing);
+  cg.imulImm32(R11, Rcx, 12);
+  cg.addReg(R11, R10);
+  cg.movFromMem32(Rdx, R11, 0);
+  cg.cmpReg(R9, Rdx);
+  cg.jcc(Jcc::B, next);
+  cg.movFromMem32(Rax, R11, 4);
+  cg.cmpReg(R9, Rax);
+  cg.jcc(Jcc::B, found);
+  cg.bind(next);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(found);
+  cg.movFromMem32(Rdx, R11, 8);
+  cg.leaRipLabel(Rax, names.label);
+  cg.addReg(Rax, Rdx);
+  cg.retInsn();
+  cg.bind(missing);
+  cg.xorReg(Rax, Rax);
+  cg.retInsn();
+}
+
 constexpr int kAotTraceOuterFrames = 10;
 constexpr int kAotTraceInnerFrames = 10;
 constexpr int kAotTraceFrameCount = kAotTraceOuterFrames + kAotTraceInnerFrames;
+
+// Fills the bounded trace records from the return addresses already on the
+// machine stack. It runs only after a fatal error has escaped, so the normal
+// path writes no trace state. The first ten records are the outermost frames;
+// the following ten are a ring holding the innermost ten, exactly the shape
+// `emitStackTrace` prints. The name and the call-site PC come from the
+// function-range table and the source table respectively.
+void emitBuildTrace(CodeGen& cg, const DebugSink& debug) {
+  cg.bind(debug.traceBuilder);
+  CodeGen::Label countLoop = cg.newLabel();
+  CodeGen::Label countNext = cg.newLabel();
+  CodeGen::Label countDone = cg.newLabel();
+  CodeGen::Label fillLoop = cg.newLabel();
+  CodeGen::Label fillNext = cg.newLabel();
+  CodeGen::Label setPrevious = cg.newLabel();
+  CodeGen::Label small = cg.newLabel();
+  CodeGen::Label inner = cg.newLabel();
+  CodeGen::Label outer = cg.newLabel();
+  CodeGen::Label store = cg.newLabel();
+  CodeGen::Label fillDone = cg.newLabel();
+
+  cg.subRegImm32(Rsp, 32);
+  cg.movToMem(Rsp, 0, Rbx);
+  cg.movToMem(Rsp, 8, R12);
+  cg.movToMem(Rsp, 16, R13);
+  cg.movToMem(Rsp, 24, R14);
+
+  // First pass: count the program return addresses on the frame chain. A
+  // frame's `[rbp+8]` is the return address into its caller; the caller of the
+  // innermost program frame is the failing helper, so the chain starts at the
+  // sink's own rbp and skips the helper frames whose PC is outside the chunk.
+  cg.movReg(R14, Rbp);
+  cg.movImm(R13, 1024);
+  cg.xorReg(Rbx, Rbx);
+  cg.bind(countLoop);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, countDone);
+  cg.movFromMem(R12, R14, 8);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, countNext);
+  cg.addImm32(Rbx, 1);
+  cg.bind(countNext);
+  cg.movFromMem(R14, R14, 0);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, countLoop);
+  cg.bind(countDone);
+
+  // The last program return address belongs to the root frame, which the VM
+  // does not name, so the record count is one less than the PC count.
+  cg.testReg(Rbx);
+  cg.jcc(Jcc::Eq, fillDone);
+  cg.subRegImm32(Rbx, 1);
+
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceTopSlot, static_cast<std::int64_t>(AotTag::Int));
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, 0);
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot,
+                 static_cast<std::int64_t>(AotTag::Int));
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, 0);
+
+  // Second pass: each record names the function of the previous return address
+  // and points at the current one (the call site in the caller). Filling from
+  // the innermost frame outward and targeting the reversed slot reproduces the
+  // shadow stack's outer-first fixed records and innermost ring.
+  cg.movReg(R14, Rbp);
+  cg.movImm(R13, 1024);
+  cg.bind(fillLoop);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, fillDone);
+  cg.movFromMem(R12, R14, 8);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, fillNext);
+  cg.movFromMem(Rdi, kAotGlobalBase, 16LL * debug.traceRingSlot + 8);
+  cg.testReg(Rdi);
+  cg.jcc(Jcc::Eq, setPrevious);
+  cg.callLabel(debug.traceRangeLookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, setPrevious);
+  cg.movReg(R11, Rax);
+  cg.movFromMem(R8, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.subRegImm32(R8, 1);  // record index: the previous PC's position
+  cg.cmpImm32(Rbx, kAotTraceFrameCount);
+  cg.jcc(Jcc::B, small);
+  cg.cmpImm32(R8, kAotTraceOuterFrames);
+  cg.jcc(Jcc::B, inner);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, kAotTraceInnerFrames);
+  cg.cmpReg(R8, R10);
+  cg.jcc(Jcc::Ae, outer);
+  cg.jmp(setPrevious);
+  cg.bind(small);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, 1);
+  cg.subReg(R10, R8);
+  cg.jmp(store);
+  cg.bind(inner);
+  cg.movImm(R10, kAotTraceFrameCount - 1);
+  cg.subReg(R10, R8);
+  cg.jmp(store);
+  cg.bind(outer);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, 1);
+  cg.subReg(R10, R8);
+  cg.bind(store);
+  cg.imulImm32(R10, R10, static_cast<std::int32_t>(32));
+  cg.addImm32(R10, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(R10, kAotGlobalBase);
+  cg.movToMem(R10, 0, R11);
+  cg.movToMem(R10, 8, R12);
+  cg.movImmToMem(R10, 16, 0);
+  cg.bind(setPrevious);
+  cg.movFromMem(R8, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.addImm32(R8, 1);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, R8);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, R12);
+  cg.bind(fillNext);
+  cg.movFromMem(R14, R14, 0);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, fillLoop);
+  cg.bind(fillDone);
+  // The ring cursor is zero because the innermost group was stored backwards
+  // into slots 19..10; the print loop starts at 9 and walks down.
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, Rbx);
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, 0);
+  cg.movFromMem(Rbx, Rsp, 0);
+  cg.movFromMem(R12, Rsp, 8);
+  cg.movFromMem(R13, Rsp, 16);
+  cg.movFromMem(R14, Rsp, 24);
+  cg.addImm32(Rsp, 32);
+  cg.retInsn();
+}
 
 // Emits the `stack trace:` block for a fatal error. Each record is 32 bytes:
 // an `AotString*` name, the call-site line and the call-site column. Records
@@ -12969,6 +13157,7 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   if (debug != nullptr && !debug->source.text.empty()) {
     emitSourceSnippet(cg, write, *debug, newline);
   }
+  if (debug != nullptr && debug->traceBuilder.id >= 0) cg.callLabel(debug->traceBuilder);
   if (debug != nullptr && debug->traceTopSlot >= 0) emitStackTrace(cg, write, *debug);
   cg.movImm(Rdi, kRuntimeErrorExit);
   cg.callLabel(exit);
@@ -22824,6 +23013,16 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     debugSink.traceTopSlot = extras.traceTopSlot;
     debugSink.traceRingSlot = extras.traceRingSlot;
     debugSink.traceFramesSlot = extras.traceFramesSlot;
+    if (extras.traceRanges != nullptr && extras.traceRangeSize > 0 && extras.traceRangeCount > 0 &&
+        extras.traceNames != nullptr && extras.traceNameSize > 0) {
+      debugSink.traceRanges = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.traceRanges), extras.traceRangeSize));
+      debugSink.traceRangeCount = extras.traceRangeCount;
+      debugSink.traceNames = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.traceNames), extras.traceNameSize));
+      debugSink.traceRangeLookup = handles.traceRangeLookup;
+      debugSink.traceBuilder = handles.traceBuilder;
+    }
     if (extras.traceTopSlot >= 0) {
       debugSink.traceHeader = addText("stack trace:\n");
       debugSink.traceAt = addText("  at ");
@@ -22844,6 +23043,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       debugSink.programBytes = extras.sourceProgramBytes;
       emitSourceLookup(cg, debugSink.lookup, debugSink.table, debugSink.tableEntries,
                        debugSink.tableEncoding, debugSink.codeBase, debugSink.programBytes);
+    }
+    if (debugSink.traceRangeLookup.id >= 0 && !debugSink.traceRanges.text.empty()) {
+      emitFunctionRangeLookup(cg, debugSink.traceRangeLookup, debugSink.traceRanges,
+                              debugSink.traceRangeCount, debugSink.codeBase, debugSink.programBytes,
+                              debugSink.traceNames);
+      if (debugSink.lookup.id >= 0) emitBuildTrace(cg, debugSink);
     }
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,

@@ -124,8 +124,8 @@ int linkHostedObject(const std::string& objectPath, const std::string& output,
 // read, so the caller can write the list `--deps-file` asks for.
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi, bool sourcePositions,
-                const std::vector<std::string>& linkLibs,
+                bool emitObject, bool autoHostedForUi, bool sourcePositions, bool sourceTable,
+                bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
                 TypeRule typeRule, std::vector<std::string>* deps = nullptr);
@@ -137,11 +137,11 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
 // mis-compiled binary. Returns 0 on success, 65 for a lowering error, 66 for an
 // unreadable or malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
-                            const Target& target, LinkMode mode, Linker linker,
-                            bool emitObject, const std::vector<std::string>& linkLibs,
+                            const Target& target, LinkMode mode, Linker linker, bool emitObject,
+                            bool sourcePositions, bool sourceTable, bool sourceSnippet,
+                            const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
-                            const std::vector<std::string>& linkObjects,
-                            const std::string& tool);
+                            const std::vector<std::string>& linkObjects, const std::string& tool);
 
 // Reads a `.oskc` image, checks its FFI capabilities against `destination` and
 // rebuilds the chunk. `needs` receives the requirement bitset the header

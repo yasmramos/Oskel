@@ -111,6 +111,13 @@ struct AotRuntimeHandles {
   // falls inside the program code, then linearly scans the table. A program
   // without the table never references this label.
   CodeGen::Label sourceLookup;  // (long pc) -> line in rax, column in rdx
+  // (long pc) -> `AotString*` of the function containing it. The table mode
+  // uses it to name the frames a fatal stack scan discovers, without a shadow
+  // call stack written on every function entry.
+  CodeGen::Label traceRangeLookup;
+  // Fills the bounded trace records from the return addresses already on the
+  // machine stack. Runs only on the fatal path.
+  CodeGen::Label traceBuilder;
   // The `print`/`write`/`eprint` builtins, as machine-code functions with the
   // same convention as a bytecode proto (`AotValue entry(AotValue* args, long
   // argc, AotClosure* self)`). The chunk seeds each into its global slot as an
@@ -864,6 +871,14 @@ struct AotRuntimeExtras {
   int traceTopSlot = -1;
   int traceRingSlot = -1;
   int traceFramesSlot = -1;
+  // The function ranges and their name pool. Each table row is
+  // `{u32 start, u32 end, u32 nameOffset}` relative to the chunk entry; the
+  // pool holds an `AotString` per function. Empty for the inline-store path.
+  const std::uint8_t* traceRanges = nullptr;
+  std::size_t traceRangeSize = 0;
+  std::size_t traceRangeCount = 0;
+  const std::uint8_t* traceNames = nullptr;
+  std::size_t traceNameSize = 0;
   // Emit the hosted OS-thread runtime (PHASE 15.2a). Only a program that reads
   // one of the thread builtins sets it, so an unrelated image keeps its bytes.
   bool threads = false;
