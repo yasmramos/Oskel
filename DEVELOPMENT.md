@@ -2313,10 +2313,12 @@ reassignment and a class whose method is read as a value (not shared).
   - **7g.2/7g.3** (done) — AOT runtime diagnostics. A generated binary reports
     `oskel: FILE:LINE:COL: <message>`, the VM's `stack trace:` block, and the
     source snippet with its caret. The default carries a PC → line/column side
-    table (8-byte rows, deduplicated, in a read-only blob) instead of storing
-    the position before every instruction, so the fatal path scans the stack
-    for the first return address inside the program and resolves it through the
-    table; `--inline-source-positions` restores the old per-instruction stores.
+    table (deduplicated rows in a read-only blob: 5-byte delta rows normally,
+    6-byte when a column exceeds 255, and 8-byte absolute rows when a PC gap
+    exceeds 65535) instead of storing the position before every instruction, so
+    the fatal path scans the stack for the first return address inside the
+    program and resolves it through the table; `--inline-source-positions`
+    restores the old per-instruction stores.
     The chain is a 20-record shadow stack (ten fixed outer frames plus a ring of
     the innermost ten) that each function pushes and pops, and `pcall` rewinds
     on capture so abandoned frames do not leak. The snippet embeds the source

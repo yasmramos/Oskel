@@ -12428,6 +12428,7 @@ struct DebugSink {
   // address to (line, column); an invalid label keeps the inline-store path.
   DataBlob table;
   std::size_t tableEntries = 0;
+  int tableEncoding = 5;
   CodeGen::Label lookup;
   CodeGen::Label codeBase;
   std::size_t programBytes = 0;
@@ -12448,7 +12449,7 @@ struct DebugSink {
 // program code or before its first entry answers zero, and the stack scan
 // continues looking for the next program return address.
 void emitSourceLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table, std::size_t count,
-                      CodeGen::Label codeBase, std::size_t programBytes) {
+                      int encoding, CodeGen::Label codeBase, std::size_t programBytes) {
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label outside = cg.newLabel();
@@ -12467,19 +12468,36 @@ void emitSourceLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table, 
   cg.xorReg(Rax, Rax);
   cg.xorReg(Rdx, Rdx);
   cg.xorReg(Rcx, Rcx);
+  if (encoding != 8) cg.xorReg(R8, R8);
   cg.bind(loop);
   cg.movImm(R11, static_cast<std::int64_t>(count));
   cg.cmpReg(Rcx, R11);
   cg.jcc(Jcc::Ae, done);
-  cg.imulImm32(R11, Rcx, 8);
-  cg.addReg(R11, R10);
-  cg.movFromMem32(R8, R11, 0);
-  cg.cmpReg(R8, R9);
-  cg.jcc(Jcc::A, done);
-  cg.movFromMem32(Rax, R11, 4);
-  cg.movReg(Rdx, Rax);
-  cg.andImm32(Rax, 0xFFFF);
-  cg.shrImm8(Rdx, 16);
+  if (encoding == 5 || encoding == 6) {
+    cg.imulImm32(R11, Rcx, encoding);
+    cg.addReg(R11, R10);
+    cg.xorReg(Rdi, Rdi);
+    cg.movFromMemSized(Rdi, R11, 0, OperandSize::Word);
+    cg.addReg(R8, Rdi);
+    cg.cmpReg(R8, R9);
+    cg.jcc(Jcc::A, done);
+    cg.movFromMemSized(Rax, R11, 2, OperandSize::Word);
+    if (encoding == 5) {
+      cg.movzxFromMem(Rdx, R11, 4);
+    } else {
+      cg.movFromMemSized(Rdx, R11, 4, OperandSize::Word);
+    }
+  } else {
+    cg.imulImm32(R11, Rcx, 8);
+    cg.addReg(R11, R10);
+    cg.movFromMem32(R8, R11, 0);
+    cg.cmpReg(R8, R9);
+    cg.jcc(Jcc::A, done);
+    cg.movFromMem32(Rax, R11, 4);
+    cg.movReg(Rdx, Rax);
+    cg.andImm32(Rax, 0xFFFF);
+    cg.shrImm8(Rdx, 16);
+  }
   cg.addImm32(Rcx, 1);
   cg.jmp(loop);
   cg.bind(done);
@@ -22819,12 +22837,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       debugSink.table = addBytes(
           std::string(reinterpret_cast<const char*>(extras.sourceTable), extras.sourceTableSize));
       debugSink.tableEntries = extras.sourceTableEntries;
+      debugSink.tableEncoding = extras.sourceTableEncoding;
       debugSink.stackTopSlot = extras.sourceStackTopSlot;
       debugSink.lookup = handles.sourceLookup;
       debugSink.codeBase = extras.sourceCodeBase;
       debugSink.programBytes = extras.sourceProgramBytes;
       emitSourceLookup(cg, debugSink.lookup, debugSink.table, debugSink.tableEntries,
-                       debugSink.codeBase, debugSink.programBytes);
+                       debugSink.tableEncoding, debugSink.codeBase, debugSink.programBytes);
     }
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
