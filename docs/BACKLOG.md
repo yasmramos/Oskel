@@ -965,15 +965,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       resurrect every free block. With it enabled the full CTest suite is
       1017/1017.
 
-      **One platform gap is open.** The emitted collector crashes on
-      `x86_64-windows-win64`: sixteen AOT fixtures die with an access
-      violation while the VM passes (`build_binary_arena_growth`,
-      `build_binary_46_string_pad` among them). Until that is traced on a
-      Windows host, `lower.cpp` leaves `extras.gcStateSlot` at -1 for that
-      target and `oskel_gc_register_chunk` returns early when the footer's
-      state slot is zero, so the Windows image keeps the plain growing arena:
-      no reclamation, but never a mis-compiled program. Re-enable it only
-      with a fixture that proves the growth path there.
+      **The Win64 gap is closed.** The emitted collector used to crash on
+      `x86_64-windows-win64`: sixteen AOT fixtures died with an access
+      violation while the VM passed. The cause was in `oskel_alloc`'s bump
+      path, not in the collector: it wrote the block header *before* checking
+      that the block fits, so a request that did not fit left a phantom header
+      at the old cursor. The collector walks an abandoned chunk up to its
+      high-water, read that size, and scanned a block that ran off the end of
+      the chunk. The Linux `mmap` slack hid the overrun; the Windows
+      `VirtualAlloc` prelude maps exactly the requested size, so the read
+      faulted. The allocator now computes the block's end and refuses it
+      before writing the header, and `lower.cpp` enables `extras.gcStateSlot`
+      on every target. `build_binary_arena_release`, `_reuse`, `_scope` and
+      `_loop_scope` prove the growth and rewind paths on Windows now.
 
     A native JSON scanner would only move the allocation.
 

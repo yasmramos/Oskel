@@ -2991,6 +2991,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label gcStateAbsent = cg.newLabel();
   CodeGen::Label gcStateAbsentHit = cg.newLabel();
   CodeGen::Label sizeOk = cg.newLabel();
+  CodeGen::Label sizeOk2 = cg.newLabel();
   CodeGen::Label sizeNonZero = cg.newLabel();
   CodeGen::Label bump = cg.newLabel();
   CodeGen::Label large = cg.newLabel();
@@ -3108,14 +3109,31 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.jcc(Jcc::Ae, sizeOk);
   cg.movImm(R11, 8);
   cg.bind(sizeOk);
-  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
-  cg.addReg(R11, Rax);
-  cg.addImm32(R11, 8);       // r11 = the cursor after this block
+  // Compute the block's end and refuse it *before* writing the header. A block
+  // that does not fit is retried in a grown chunk, and a header left at the old
+  // cursor would survive as a phantom block: the collector walks the abandoned
+  // chunk up to its high-water, reads that size, and scans a block that runs off
+  // the end of the chunk. On a target that maps exactly the requested size (the
+  // Windows `VirtualAlloc` prelude) that read faults; the `mmap` slack on Linux
+  // hid it.
+  cg.movReg(R10, Rax);
+  cg.addReg(R10, R11);
+  cg.addImm32(R10, 8);       // r10 = the cursor after this block
   cg.jcc(Jcc::B, overflow);  // wrapped: size was absurd
-  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLimit);
-  cg.cmpReg(R11, R10);
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::A, exhausted);  // past the end of this chunk
-  cg.movReg(kAotArenaCursor, R11);
+  // The block fits: r11 held the limit, so recompute the payload size and write
+  // the header now.
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.andImm32(R11, -8);
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::Ae, sizeOk2);
+  cg.movImm(R11, 8);
+  cg.bind(sizeOk2);
+  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
+  cg.movReg(kAotArenaCursor, R10);
   cg.addImm32(Rax, 8);
   cg.retInsn();
 
