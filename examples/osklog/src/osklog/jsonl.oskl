@@ -165,11 +165,11 @@ fn _decodeKey(raw: string): string {
 // The `indexOf` fast path for an ASCII line. `indexOf` is a byte search in
 // the runtime, and on ASCII its answer is also the byte offset, so it skips
 // the fields before the requested key without walking them one byte at a
-// time. A candidate that is not followed by a top-level `:` falls back to the
-// structural walk.
+// time. `quoted` is the key with its two quotes, precomputed by the condition
+// parser. A candidate that is not followed by a top-level `:` falls back to
+// the structural walk.
 @MustUse
-fn _topLevelRawFast(text: string, key: string, n: int): any {
-  let quoted = "\"" + key + "\"";
+fn topLevelRawQuoted(text: string, quoted: string, n: int): any {
   let at = text.indexOf(quoted);
   if (at < 0 || (at > 0 && text.byteAt(at - 1) == 92)) {
     return nil;
@@ -198,7 +198,11 @@ fn _topLevelRawFast(text: string, key: string, n: int): any {
   if (end <= start) {
     return nil;
   }
-  return text[start:end];
+  return text.byteSlice(start, end);
+}
+
+fn _topLevelRawFast(text: string, key: string, n: int): any {
+  return topLevelRawQuoted(text, "\"" + key + "\"", n);
 }
 
 // The raw value of the first top-level `key` in the object `text`, or `nil`.

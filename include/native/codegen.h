@@ -279,6 +279,9 @@ class CodeGen {
   // generator uses it to measure the mantissa's bit length for the decimal
   // exponent estimate.
   void bsrReg(X64Reg dst, X64Reg src);
+  // `bsf dst, src`: index of the least significant set bit of `src`.
+  // Undefined for src == 0, so the caller tests first.
+  void bsfReg(X64Reg dst, X64Reg src);
   // `rep movsb`: copy rcx bytes from [rsi] to [rdi], advancing both. Assumes
   // DF=0 (the ABI guarantees it). The string concatenation uses it to join two
   // byte ranges without a per-byte loop.
@@ -296,6 +299,13 @@ class CodeGen {
   // IEEE-754 bit pattern, and `movq` moves it verbatim.
   void movqToXmm(int xmm, X64Reg src);    // movq xmm, r64
   void movqFromXmm(X64Reg dst, int xmm);  // movq r64, xmm
+  // The 128-bit byte-search primitives: load 16 unaligned bytes, compare them
+  // against a broadcast byte, and turn the per-byte mask into a GPR bit mask.
+  void movdquToXmm(int xmm, X64Reg base, std::int64_t disp);  // movdqu xmm, [base+disp]
+  void movdToXmm(int xmm, X64Reg src);                        // movd xmm, r32
+  void pshufd(int dstXmm, int srcXmm, std::uint8_t imm);      // pshufd xmm, xmm, imm8
+  void pcmpeqb(int dstXmm, int srcXmm);                       // pcmpeqb xmm, xmm
+  void pmovmskb(X64Reg dst, int xmm);                         // pmovmskb r32, xmm
   void addsd(int dstXmm, int srcXmm);
   void subsd(int dstXmm, int srcXmm);
   void mulsd(int dstXmm, int srcXmm);

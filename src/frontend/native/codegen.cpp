@@ -1060,6 +1060,16 @@ void CodeGen::bsrReg(X64Reg dst, X64Reg src) {
   emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
 }
 
+// bsf r64, r/m64: 0F BC /r with REX.W.
+void CodeGen::bsfReg(X64Reg dst, X64Reg src) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  rex(true, d, false, 0, s);
+  emitByte(0x0F);
+  emitByte(0xBC);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
+}
+
 void CodeGen::repMovsb() {
   emitByte(0xF3);  // REP prefix
   emitByte(0xA4);  // MOVSB
@@ -1258,6 +1268,46 @@ void CodeGen::movqFromXmm(X64Reg dst, int xmm) {
   emitByte(0x0F);
   emitByte(0x7E);
   emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
+}
+
+void CodeGen::movdquToXmm(int xmm, X64Reg base, std::int64_t disp) {
+  sseMemOp(0xF3, 0x6F, xmm, base, disp);
+}
+
+void CodeGen::movdToXmm(int xmm, X64Reg src) {
+  // 66 0F 6E /r: reg field = xmm (REX.R), rm field = GPR (REX.B). No REX.W:
+  // the low 32 bits of the GPR are the source.
+  std::uint8_t d = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t s = enc(src);
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (s >= 8) byte |= 0x01;
+  emitByte(0x66);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(0x6E);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
+}
+
+void CodeGen::pshufd(int dstXmm, int srcXmm, std::uint8_t imm) {
+  sseRegOp(0x66, 0x70, dstXmm, srcXmm);
+  emitByte(imm);
+}
+
+void CodeGen::pcmpeqb(int dstXmm, int srcXmm) { sseRegOp(0x66, 0x74, dstXmm, srcXmm); }
+
+void CodeGen::pmovmskb(X64Reg dst, int xmm) {
+  // 66 0F D7 /r: reg field = GPR destination (REX.R), rm field = xmm (REX.B).
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (s >= 8) byte |= 0x01;
+  emitByte(0x66);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(0xD7);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
 }
 
 void CodeGen::sseMemOp(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base,
