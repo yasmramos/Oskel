@@ -3033,6 +3033,11 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.movFromMem(R10, R10, kAotArenaFooterState);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
   cg.callLabel(registerLabel);
+  // register_chunk answers with r10 pointing at the previous chunk's footer, so
+  // the state has to be read again: the retry flag lives in the state block, and
+  // writing it through a stale r10 zeroed the previous chunk's `top`, which is
+  // the high-water the mark phase needs to find that chunk's live blocks.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
   cg.movImmToMem(R10, kGcRetried, 0);
   cg.addImm32(Rsp, 8);
   cg.pop(R10);  // the saved end: the new chunk owns the registers now
