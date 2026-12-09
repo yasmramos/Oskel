@@ -789,7 +789,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     allocates and drops. `protoReleasesArena` rewinds only a frame whose
     allocations cannot escape, so a streaming program that calls a function per
     line keeps every per-line string and map: `examples/osklog` over 1M JSON
-    lines (129 MB) peaked at about 1.08 GB under `oskel build`, while the VM
+    lines (134.5 MB) peaked at about 1.08 GB under `oskel build`, while the VM
     stayed near 11 MB. The measurement is in `examples/osklog/README.md`.
 
     **The explicit half landed**: `arenaMark()`/`arenaRelease(mark)` and
@@ -827,7 +827,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       identical.
       `examples/osklog` shows both halves: its `--count` path takes the
       explicit scope in `handleJsonLine` plus `forEachLineScoped` (1M records
-      now peak near 14 MB), while its table path keeps rows and its `--stats`
+      now peak near 10 MB), while its table path keeps rows and its `--stats`
       path keeps every value for the median and p95, so neither can be scoped
       as it stands -- and the conservative loop analysis refuses all of it for
       the same reason.
