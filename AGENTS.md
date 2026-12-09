@@ -26,6 +26,14 @@ not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`.
   of any kind (see Commit authorship below): no `Generated with ...`, no
   `Co-Authored-By:` bot trailers.
 - One logical change per commit.
+- **A defect you find is yours to fix.** When a run, a review or a failing job
+  turns up a bug outside the task you were given -- a red test on another
+  platform, a fixture that only passes on a fresh tree, a doc that drifted --
+  fix it in the same session, with its own commit (and its own PR when it is
+  unrelated), instead of reporting it as a caveat and moving on. A BACKLOG
+  entry is the last resort, not the first: it is for work that genuinely
+  cannot be done yet (a platform nobody can test, a design decision that is
+  not yours to take), and it has to name what unblocks it.
 - Before opening the PR: build clean and the full CTest suite green
   (`ctest` in the build directory).
 

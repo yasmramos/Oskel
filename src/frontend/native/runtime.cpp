@@ -21317,8 +21317,10 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   // A worker's chunk joins the collector's list: a value the worker returns
   // stays live in it after the worker is gone, and the sweep has to see it.
   cg.callLabel(prepareChunk);
-  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  }
   cg.callLabel(registerChunk);
 
   cg.movFromMem(R8, Rbx, kThreadArgsBlockOffset);
@@ -21357,10 +21359,12 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   // The collector stays quiescent while any worker is alive (see
   // `oskel_gc_collect`), so the count has to come back down before this one
   // stops touching the runtime.
-  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-  cg.movFromMem(R11, R10, kGcThreads);
-  cg.subRegImm32(R11, 1);
-  cg.movToMem(R10, kGcThreads, R11);
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movFromMem(R11, R10, kGcThreads);
+    cg.subRegImm32(R11, 1);
+    cg.movToMem(R10, kGcThreads, R11);
+  }
 
   cg.leaMem(Rsp, Rbp, -40);
   cg.pop(R15);
@@ -21487,10 +21491,12 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
 
     // A worker is visible to the collector from the moment it can allocate, so
     // the count goes up before the thread exists, not inside it.
-    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-    cg.movFromMem(R11, R10, kGcThreads);
-    cg.addImm32(R11, 1);
-    cg.movToMem(R10, kGcThreads, R11);
+    if (gcStateSlot >= 0) {
+      cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+      cg.movFromMem(R11, R10, kGcThreads);
+      cg.addImm32(R11, 1);
+      cg.movToMem(R10, kGcThreads, R11);
+    }
     cg.leaRipLabel(Rdi, threadEntry);
     cg.movReg(Rsi, R12);
     cg.callLabel(entry.threadCreate);
