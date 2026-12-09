@@ -2460,8 +2460,12 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label finish = cg.newLabel();
   CodeGen::Label mapLoop = cg.newLabel();
+  CodeGen::Label topKept = cg.newLabel();
   CodeGen::Label mapBlock = cg.newLabel();
-  CodeGen::Label mapAdvance = cg.newLabel();
+  CodeGen::Label mapPage = cg.newLabel();
+  CodeGen::Label mapPageNext = cg.newLabel();
+  CodeGen::Label mapTopUnder = cg.newLabel();
+  CodeGen::Label mapTopSet = cg.newLabel();
   CodeGen::Label mapNext = cg.newLabel();
   CodeGen::Label clearMarks = cg.newLabel();
   CodeGen::Label clearMarksBlock = cg.newLabel();
@@ -2516,10 +2520,17 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.push(R15);
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
   cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
-  // Publish the high-water while the cursor is still in its own register: the
-  // collector reuses r13 for the state block just below, so the value has to
-  // be read here and not through a stack slot a prologue change moves.
+  // Raise the high-water -- never lower it -- while the cursor is still in its
+  // own register: the collector reuses r13 for the state block just below, so
+  // the value has to be read here and not through a stack slot a prologue
+  // change moves. Lowering it would hide every block above a rewind, and a
+  // block handed back out of a free list lives up there: the mark phase would
+  // stop seeing it and the sweep would free it under the program.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterTop);
+  cg.cmpReg(kAotArenaCursor, R10);
+  cg.jcc(Jcc::Be, topKept);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.bind(topKept);
   cg.movFromMem(R13, R15, 16LL * gcStateSlot + 8);
   // Only now is r13 the state block: the worklist overflow restores rsp from
   // this slot instead of unwinding the calls it made, so it must be recorded
@@ -2548,6 +2559,33 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movFromMem(R8, R12, kAotArenaFooterBase);
   cg.movFromMem(R9, R12, kAotArenaFooterPageMap);
   cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
+  cg.movFromMem(R10, R12, kAotArenaFooterLength);
+  cg.addReg(R10, R8);
+  cg.subRegImm32(R10, static_cast<std::int32_t>(kAotArenaFooterSize));  // the region's end
+  // A high-water outside the region is a bug somewhere else, and the mark
+  // phase must not inherit it: widening the walk to the whole region can only
+  // leak a block, never free a live one. The bound is `base + length - footer`,
+  // not the footer's `limit`, because a chunk whose table was never computed
+  // still has a length.
+  cg.cmpReg(Rcx, R10);
+  cg.jcc(Jcc::B, mapTopUnder);
+  cg.movReg(Rcx, R10);
+  cg.jmp(mapTopSet);
+  cg.bind(mapTopUnder);
+  cg.leaMem(R11, R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, mapTopSet);
+  cg.movReg(Rcx, R10);
+  cg.bind(mapTopSet);
+  cg.movToMem(R12, kAotArenaFooterTop, Rcx);
+  // `rdi` holds `&map[the region's last page]`: a stale header can claim any
+  // size, and the fill must never run past the table.
+  cg.movReg(Rdi, R10);
+  cg.subRegImm32(Rdi, 1);
+  cg.subReg(Rdi, R8);
+  cg.shrImm8(Rdi, 12);
+  cg.shlImm8(Rdi, 3);
+  cg.addReg(Rdi, R9);
   // An entry left by an earlier collection can name a block a rewind has since
   // overwritten, so the table is rebuilt, never reused.
   cg.movFromMem(R10, R12, kAotArenaFooterLength);
@@ -2562,23 +2600,42 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movReg(Rsi, R8);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kAotArenaFirstOffset));
   cg.bind(mapBlock);
+  cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
   cg.cmpReg(Rsi, Rcx);
   cg.jcc(Jcc::Ae, mapNext);
+  // Every page the block *spans* names the block, not only the page it starts
+  // in: a pointer into the middle of a megabyte block then resolves with no
+  // backward search, and a page above the high-water keeps its zero, which is
+  // what tells `mark_word` there is nothing there.
   cg.movReg(Rax, Rsi);
   cg.subReg(Rax, R8);  // the block's offset from the chunk's base
   cg.movReg(Rdx, Rax);
   cg.shrImm8(Rdx, 12);
   cg.shlImm8(Rdx, 3);
-  cg.addReg(Rdx, R9);
-  cg.movFromMem(R10, Rdx, 0);
-  cg.testReg(R10);
-  cg.jcc(Jcc::Ne, mapAdvance);
+  cg.addReg(Rdx, R9);  // &map[the block's first page]
+  cg.movFromMem(R11, Rsi, 0);
+  cg.andImm32(R11, -8);
+  cg.addImm32(R11, 8);  // the block's bytes
+  cg.movReg(R10, Rsi);
+  cg.addReg(R10, R11);
+  cg.subRegImm32(R10, 1);  // the block's last byte
+  cg.subReg(R10, R8);
+  cg.shrImm8(R10, 12);
+  cg.shlImm8(R10, 3);
+  cg.addReg(R10, R9);  // &map[the block's last page]
+  cg.cmpReg(R10, Rdi);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.movReg(R10, Rdi);  // a bogus size stops at the table's end
+  cg.bind(mapPage);
+  cg.movFromMem(Rcx, Rdx, 0);
+  cg.testReg(Rcx);
+  cg.jcc(Jcc::Ne, mapPageNext);
   cg.movToMem(Rdx, 0, Rax);
-  cg.bind(mapAdvance);
-  cg.movFromMem(R10, Rsi, 0);
-  cg.andImm32(R10, -8);
-  cg.addImm32(R10, 8);
-  cg.addReg(Rsi, R10);
+  cg.bind(mapPageNext);
+  cg.addImm32(Rdx, 8);
+  cg.cmpReg(Rdx, R10);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.addReg(Rsi, R11);
   cg.jmp(mapBlock);
   cg.bind(mapNext);
   cg.movFromMem(R12, R12, kAotArenaFooterPrev);
@@ -2762,6 +2819,9 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movFromMem(R8, R11, kAotArenaFooterBase);
   cg.cmpReg(Rdi, R8);
   cg.jcc(Jcc::B, mwNext);
+  // The bound is the high-water the map build sanitised: outside the block
+  // region it becomes the region's end, so a wrong value can only widen the
+  // scan. Widening it is what kept a zeroed `top` from hiding live blocks.
   cg.movFromMem(R9, R11, kAotArenaFooterTop);
   cg.cmpReg(Rdi, R9);
   cg.jcc(Jcc::Ae, mwNext);
@@ -2866,6 +2926,8 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label retry = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
   CodeGen::Label exhausted = cg.newLabel();
+  CodeGen::Label gcStateAbsent = cg.newLabel();
+  CodeGen::Label gcStateAbsentHit = cg.newLabel();
   CodeGen::Label sizeOk = cg.newLabel();
   CodeGen::Label bump = cg.newLabel();
   CodeGen::Label large = cg.newLabel();
@@ -2903,7 +2965,10 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   // exhausted chunk collects again: leaving the flag set turned the collector
   // off for the rest of the run.
   cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, gcStateAbsentHit);
   cg.movImmToMem(R11, kGcRetried, 0);
+  cg.bind(gcStateAbsentHit);
   cg.retInsn();
 
   // A block above the largest class is a first fit; splitting would move the
@@ -3038,7 +3103,12 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   // writing it through a stale r10 zeroed the previous chunk's `top`, which is
   // the high-water the mark phase needs to find that chunk's live blocks.
   cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  // A chunk without a state has no collector (`freestanding_test` builds those
+  // images by hand), and the flag would be written through a null block.
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, gcStateAbsent);
   cg.movImmToMem(R10, kGcRetried, 0);
+  cg.bind(gcStateAbsent);
   cg.addImm32(Rsp, 8);
   cg.pop(R10);  // the saved end: the new chunk owns the registers now
   cg.pop(R10);  // the saved cursor
@@ -14925,7 +14995,8 @@ void emitArenaMarkBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msg
 // `ARENA_RELEASE` opcode: `rdi` holds the mark as a plain integer, and the
 // current chunk's base comes from the footer at `[kAotArenaEnd]`. Clobbers r10
 // and r11 only, so a caller that is not the builtin can call it inline.
-void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done) {
+void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done,
+                         CodeGen::Label restartBase) {
   cg.movReg(R10, Rdi);
   cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
   cg.cmpReg(R10, R11);
@@ -14943,6 +15014,19 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restart);
+  // The restart takes the same clamp: rewinding to the chunk's base would put
+  // the bump cursor under every block the collector freed, and the two would
+  // hand out the same bytes twice. The fixture's first `render` outgrows its
+  // chunk, so every scope after it restarts -- and corrupted the live 60 000
+  // element array until this compared against `freeTop` too.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
+  cg.cmpReg(R10, kAotArenaEnd);
+  cg.jcc(Jcc::Ae, restartBase);  // past the chunk: junk, not a free block
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restartBase);
   cg.movReg(kAotArenaCursor, R11);
   cg.bind(done);
 }
@@ -14952,10 +15036,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
 // edge is one instruction plus the clamp.
 void emitArenaLoopRewind(CodeGen& cg, CodeGen::Label label) {
   CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
-  emitArenaRewindBody(cg, restart, done);
+  emitArenaRewindBody(cg, restart, done, restartBase);
   cg.retInsn();
 }
 
@@ -14964,6 +15049,7 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   CodeGen::Label badType = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
@@ -14979,7 +15065,7 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   // base, which is memory-safe and output-identical for a fixture that keeps
   // nothing across the scope -- and corrupts every caller that does.
   cg.movFromMem(Rdi, Rdi, 8);
-  emitArenaRewindBody(cg, restart, done);
+  emitArenaRewindBody(cg, restart, done, restartBase);
   cg.xorReg(Rax, Rax);  // nil
   cg.xorReg(Rdx, Rdx);
   epilogue(cg);
@@ -22831,10 +22917,24 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitAlloc(cg, handles.alloc, entry.arenaGrow, handles.gcCollect, handles.gcPrepare,
             handles.gcRegisterChunk);
   emitGcPrepareChunk(cg, handles.gcPrepare);
-  emitGcRegisterChunk(cg, handles.gcRegisterChunk);
-  emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
-             extras.gcStateSlot);
-  emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, fail, msgOom);
+  if (extras.gcStateSlot >= 0) {
+    emitGcRegisterChunk(cg, handles.gcRegisterChunk);
+    emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
+               extras.gcStateSlot);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, fail, msgOom);
+  } else {
+    // An image built without a state slot (the hand-built images in
+    // `freestanding_test`) has no collector: `oskel_alloc` already takes the
+    // grow-only path when the chunk's state word is zero, so these three
+    // entries only have to exist and be harmless.
+    cg.bind(handles.gcInit);
+    cg.retInsn();
+    cg.bind(handles.gcRegisterChunk);
+    cg.retInsn();
+    cg.bind(handles.gcCollect);
+    cg.xorReg(Rax, Rax);
+    cg.retInsn();
+  }
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
   emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
   if (hasArrayMethods) {
