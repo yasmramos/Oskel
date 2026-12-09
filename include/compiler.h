@@ -392,6 +392,9 @@ class Compiler {
   int nextReg_ = 0;  // next free temporary register
   int maxReg_ = 0;   // maximum number of registers in use at once
   int nextLocal_ = 0;
+  // Counter for the hidden `$arena<N>` mark locals, so two loops in one frame
+  // never share a slot name.
+  int arenaScopes_ = 0;
   int maxLocal_ = 0;
 
   std::vector<Scope> scopes_;
@@ -974,6 +977,36 @@ class Compiler {
   void compileFor(const ForStmt& stmt);
   void compileForIn(const ForInStmt& stmt);
   void compileSwitch(const SwitchStmt& stmt);
+
+  // The **implicit arena mark** (BACKLOG §6 item 49). A loop whose every
+  // iteration keeps its allocations to itself rewinds the arena at the end of
+  // each turn with no `mem.scoped` in the source: the compiler emits the
+  // `arenaMark()`/`arenaRelease(mark)` pair the programmer would have written,
+  // so the VM, the AOT binary and the module behave identically by
+  // construction (the VM answers 0 and treats the release as a no-op).
+  //
+  // The analysis is a fail-closed whitelist over the parts of the loop that run
+  // inside the region. It refuses a `defer`, a `try`/`catch`, a closure, an
+  // `async` form, a call that is not a builtin which keeps no argument
+  // (`include/builtin_purity.h`), and an assignment whose value may be an arena
+  // value -- that last one is the escape: `last = str(x)` inside the loop would
+  // hand out text the release is about to free. A node kind the walk does not
+  // know refuses the mark, so a language addition defaults to "no mark".
+  enum class ArenaShape { Scalar, Arena, Unknown };
+  ArenaShape arenaShapeOf(const Expr& expr) const;
+  bool arenaExprIsClean(const Expr& expr) const;
+  // Set while the loop analysis walks an expression that may allocate; the
+  // mark is only worth emitting when it is (see `arenaLoopIsEligible`).
+  mutable bool arenaAllocates_ = false;
+
+  bool arenaStmtIsClean(const Stmt& stmt) const;
+  // The loop's own condition/step run inside the region too; `init` and a
+  // `for-in` iterable are evaluated before it, so they are not passed here.
+  bool arenaLoopIsEligible(const Stmt& body, std::initializer_list<const Expr*> inside) const;
+  // Declares the hidden mark local in the current scope and emits `arenaMark()`
+  // into it; answers the slot, or -1 when the loop is not eligible.
+  int beginArenaScope();
+  void endArenaScope(int markSlot);
   void compileBreak(const Stmt& stmt);
   void compileContinue(const Stmt& stmt);
   void compileDefer(const DeferStmt& stmt);

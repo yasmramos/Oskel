@@ -1,5 +1,6 @@
 #include "native/lower.h"
 
+#include "builtin_purity.h"
 #include "native/asm.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
@@ -36,10 +37,9 @@
 // temporaries (a request handler, a formatter that returns a code) therefore
 // keeps its arena flat without a static type.
 static bool protoReleasesArena(const Bytecode& fn) {
-  static const std::unordered_set<std::string> kPureBuiltins = {
-      "print",  "len",  "type",    "str",    "repr", "ord",   "chr",   "int",
-      "double", "bool", "isError", "abs",    "min",  "max",   "floor", "ceil",
-      "round",  "sqrt", "seed",    "random", "exit", "error", "assert"};
+  // One list, shared with the compiler's implicit loop mark: both ask whether a
+  // call can keep a pointer into the arena (`include/builtin_purity.h`).
+  const auto isPureBuiltin = [](const std::string& name) { return builtinKeepsNoArguments(name); };
   for (std::size_t i = 0; i < fn.code.size(); ++i) {
     const Instruction& ins = fn.code[i];
     if (ins.op == OpCode::SETGLOBAL || ins.op == OpCode::SETUPVAL || ins.op == OpCode::CLOSURE ||
@@ -55,7 +55,7 @@ static bool protoReleasesArena(const Bytecode& fn) {
       if (writer.op == OpCode::GETGLOBAL && writer.b >= 0 &&
           static_cast<std::size_t>(writer.b) < fn.constants.size()) {
         const Value& name = fn.constants[static_cast<std::size_t>(writer.b)];
-        pure = name.isStr() && kPureBuiltins.count(name.asStr()) != 0;
+        pure = name.isStr() && isPureBuiltin(name.asStr());
       }
       break;
     }
@@ -1959,6 +1959,7 @@ bool instrWritesReg(const Instruction& in, int reg) {
     case OpCode::NEQ:
     case OpCode::GETLOCAL:
     case OpCode::CALL:
+    case OpCode::ARENA_MARK:
       return in.a == reg;
     case OpCode::JMP:
     case OpCode::JMP_IF_FALSE:
@@ -3043,6 +3044,20 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     case OpCode::MOVE:
       loadValue(cg, instr.b, kTmpTag, kTmpPayload);
       storeValue(cg, instr.a, kTmpTag, kTmpPayload);
+      break;
+
+    case OpCode::ARENA_MARK:
+      // The mark is the bump allocator's cursor, so it is two stores: the int
+      // tag and r13. Only the release needs a helper (the clamp is longer than
+      // the inline tier allows).
+      cg.movImmToMem(kFileBase, slotOffset(instr.a), static_cast<std::int64_t>(AotTag::Int));
+      cg.movToMem(kFileBase, slotOffset(instr.a) + 8, kAotArenaCursor);
+      break;
+
+    case OpCode::ARENA_RELEASE:
+      // `oskel_arena_rewind(mark)`, one call, exactly as the tier rule asks.
+      cg.movFromMem(X64Reg::Rdi, kFileBase, slotOffset(instr.a) + 8);
+      cg.callLabel(rt.arenaRewind);
       break;
 
     case OpCode::ADD:

@@ -27,7 +27,7 @@
 
 static int g_failures = 0;
 
-static void check(bool condition, const std::string& what) {
+[[maybe_unused]] static void check(bool condition, const std::string& what) {
   if (!condition) {
     std::printf("FAIL: %s\n", what.c_str());
     ++g_failures;

@@ -32,34 +32,34 @@
 // for a new opcode is in DEVELOPMENT.md §3.3.
 
 enum class OpCode : std::uint8_t {
-  LOADK,   // R[a] = constants[b]  (nil, bool, int, float or string)
-  MOVE,    // R[a] = R[b]
+  LOADK,  // R[a] = constants[b]  (nil, bool, int, float or string)
+  MOVE,   // R[a] = R[b]
 
-  ADD,     // R[a] = R[b] + R[c]
-  SUB,     // R[a] = R[b] - R[c]
-  MUL,     // R[a] = R[b] * R[c]
-  DIV,     // R[a] = R[b] / R[c]
-  MOD,     // R[a] = R[b] % R[c]
-  POW,     // R[a] = R[b] ** R[c]
-  UNOP,    // R[a] = unary(UnaryOp(c), R[b])
+  ADD,   // R[a] = R[b] + R[c]
+  SUB,   // R[a] = R[b] - R[c]
+  MUL,   // R[a] = R[b] * R[c]
+  DIV,   // R[a] = R[b] / R[c]
+  MOD,   // R[a] = R[b] % R[c]
+  POW,   // R[a] = R[b] ** R[c]
+  UNOP,  // R[a] = unary(UnaryOp(c), R[b])
 
-  BAND,    // R[a] = R[b] & R[c]
-  BOR,     // R[a] = R[b] | R[c]
-  BXOR,    // R[a] = R[b] ^ R[c]
-  SHL,     // R[a] = R[b] << R[c]
-  SHR,     // R[a] = R[b] >> R[c]
+  BAND,  // R[a] = R[b] & R[c]
+  BOR,   // R[a] = R[b] | R[c]
+  BXOR,  // R[a] = R[b] ^ R[c]
+  SHL,   // R[a] = R[b] << R[c]
+  SHR,   // R[a] = R[b] >> R[c]
 
-  EQ,      // R[a] = R[b] == R[c]
-  NEQ,     // R[a] = R[b] != R[c]
-  LT,      // R[a] = R[b] <  R[c]
-  LTE,     // R[a] = R[b] <= R[c]
-  GT,      // R[a] = R[b] >  R[c]
-  GTE,     // R[a] = R[b] >= R[c]
+  EQ,   // R[a] = R[b] == R[c]
+  NEQ,  // R[a] = R[b] != R[c]
+  LT,   // R[a] = R[b] <  R[c]
+  LTE,  // R[a] = R[b] <= R[c]
+  GT,   // R[a] = R[b] >  R[c]
+  GTE,  // R[a] = R[b] >= R[c]
 
   // Control flow. `jump` is an absolute index into `code`.
-  JMP,          // pc = jump
-  JMP_IF_FALSE, // if !R[a] then pc = jump
-  JMP_IF_TRUE,  // if R[a] then pc = jump
+  JMP,           // pc = jump
+  JMP_IF_FALSE,  // if !R[a] then pc = jump
+  JMP_IF_TRUE,   // if R[a] then pc = jump
 
   // Variables. Globals are resolved by name (a string constant in the pool);
   // locals by cell index in the current frame. `SETGLOBAL` stores the write
@@ -74,11 +74,11 @@ enum class OpCode : std::uint8_t {
 
   // Functions (PHASE 6). `CALL` uses a contiguous argument window starting at
   // `b + 1`, so a call needs no separate argument-array allocation.
-  CALL,       // R[a] = call(R[a], R[a+1 .. a+b]); `b` is the argument count
-  RETURN,     // return R[a] from the current frame
-  CLOSURE,    // R[a] = closure of child proto `b` (captures in proto->upvalues)
-  GETUPVAL,   // R[a] = upvalues[b]->value
-  SETUPVAL,   // upvalues[b]->value = R[a]
+  CALL,      // R[a] = call(R[a], R[a+1 .. a+b]); `b` is the argument count
+  RETURN,    // return R[a] from the current frame
+  CLOSURE,   // R[a] = closure of child proto `b` (captures in proto->upvalues)
+  GETUPVAL,  // R[a] = upvalues[b]->value
+  SETUPVAL,  // upvalues[b]->value = R[a]
 
   // Collections and iteration (PHASE 6).
   //
@@ -100,20 +100,38 @@ enum class OpCode : std::uint8_t {
   // loop has no value variable (every other iterable ignores it). Yielding the
   // value here keeps `for k, v in map` to one instruction per turn instead of a
   // per-iteration `$mapValue` call.
-  NEWTABLE,   // R[a] = new table (array if c == 0, map if c == 1)
-  GETTABLE,   // R[a] = R[b][R[c]] or R[b].<constants[-c-1]>
-  SETTABLE,   // R[b][R[c]] = R[a] or R[b].<constants[-c-1]> = R[a]
-  ITER,       // R[a] = next item of R[b]; R[d] = paired value (map, or -1); R[e] = done flag
-  IN,         // R[a] = R[b] in R[c]
+  NEWTABLE,  // R[a] = new table (array if c == 0, map if c == 1)
+  GETTABLE,  // R[a] = R[b][R[c]] or R[b].<constants[-c-1]>
+  SETTABLE,  // R[b][R[c]] = R[a] or R[b].<constants[-c-1]> = R[a]
+  ITER,      // R[a] = next item of R[b]; R[d] = paired value (map, or -1); R[e] = done flag
+  IN,        // R[a] = R[b] in R[c]
 
-  HALT,       // stop execution
+  // The arena scope (PHASE 14.1, the implicit loop mark). The compiler wraps a
+  // loop whose iteration provably keeps its allocations to itself in this pair,
+  // so the iteration's temporaries are handed back at the end of every turn
+  // instead of waiting for the frame or a collection (BACKLOG §6 item 49).
+  //
+  // `ARENA_MARK` publishes the bump allocator's cursor as an int; where there is
+  // no arena -- the interpreter, which reclaims through the cycle collector --
+  // the value is `0`. `ARENA_RELEASE` rewinds to a mark it published, and does
+  // nothing otherwise. The pair is a *memory hint*, never an observable value:
+  // a program can neither compute with a mark nor observe a release, which is
+  // what keeps the three engines byte-for-byte comparable. It is an opcode and
+  // not a call to `arenaMark()`/`arenaRelease()` for two reasons: the
+  // interpreter pays one instruction instead of two global lookups and two
+  // calls per iteration, and the JIT keeps compiling the loop (it refuses a
+  // proto that calls anything).
+  ARENA_MARK,     // R[a] = the arena cursor (0 where there is no arena)
+  ARENA_RELEASE,  // rewind the arena to R[a]; a no-op without an arena
+
+  HALT,  // stop execution
 };
 
 // Hard budget gate (DEVELOPMENT.md §3.3). HALT must stay the last enumerator: adding
 // an opcode without first executing a retirement rung trips this assertion at
 // compile time, so the ceiling cannot drift silently.
 inline constexpr int kOpcodeCount = static_cast<int>(OpCode::HALT) + 1;
-static_assert(kOpcodeCount <= 40,
+static_assert(kOpcodeCount <= 50,
               "opcode budget exceeded: execute a retirement rung first (DEVELOPMENT.md §3.3)");
 
 // Selector stored in `Instruction::c` for `UNOP`. Keeping the operator in the

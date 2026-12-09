@@ -192,8 +192,8 @@ runtime source that nobody listed silently defaulted to the front end.
 
    | Tier | Lowering | Opcodes |
    |------|----------|---------|
-   | **Inline** | 1–3 instructions, no call | `LOADK`, `MOVE`, `ADD`–`POW` (int/float fast paths), `UNOP`, `BAND`–`SHR`, `EQ`–`GTE`, `JMP`, `JMP_IF_FALSE`, `JMP_IF_TRUE`, `GETLOCAL`, `SETLOCAL` |
-   | **Runtime primitive** | 1 call to a named helper | `CALL`, `RETURN`, `CLOSURE`, `GETUPVAL`, `SETUPVAL`, `NEWTABLE`, `GETTABLE`, `SETTABLE`, `IN`, `ITER`, `PRINT`, `DECLLOCAL`, `GETGLOBAL`, `SETGLOBAL` |
+   | **Inline** | 1–3 instructions, no call | `LOADK`, `MOVE`, `ADD`–`POW` (int/float fast paths), `UNOP`, `BAND`–`SHR`, `EQ`–`GTE`, `JMP`, `JMP_IF_FALSE`, `JMP_IF_TRUE`, `GETLOCAL`, `SETLOCAL`, `ARENA_MARK` |
+   | **Runtime primitive** | 1 call to a named helper | `CALL`, `RETURN`, `CLOSURE`, `GETUPVAL`, `SETUPVAL`, `NEWTABLE`, `GETTABLE`, `SETTABLE`, `IN`, `ITER`, `PRINT`, `DECLLOCAL`, `GETGLOBAL`, `SETGLOBAL`, `ARENA_RELEASE` |
 
    **Rule 1:1 / 1:2**: every opcode lowers to **1 instruction** (inline) or
    **2 instructions** (inline + fallback) or **1 call** (runtime primitive).
@@ -204,8 +204,14 @@ runtime source that nobody listed silently defaulted to the front end.
 
 ### 3.3 Opcode budget
 
-3. **At most 40 opcodes** in total. **40 is a hard ceiling, not a target.**
-   Enforced at compile time: `static_assert(kOpcodeCount <= 40)`.
+3. **At most 50 opcodes** in total. **50 is a hard ceiling, not a target.**
+   Enforced at compile time: `static_assert(kOpcodeCount <= 50)`. The ceiling
+   was raised from 40 when the arena scope landed (`ARENA_MARK`/`ARENA_RELEASE`,
+   PHASE 14.1): a memory hint that had to be a call instead would have cost the
+   interpreter two global lookups and two calls per loop iteration and would
+   have made the JIT refuse every loop it wrapped, which is the opposite of what
+   the opcode is for. The retirement ladder below is unchanged: it is still the
+   price of going past 50.
 
    **Retirement ladder** (if a new opcode is needed):
    | Rung | Consolidation | Saves |
@@ -233,6 +239,7 @@ runtime source that nobody listed silently defaulted to the front end.
    - Variables: `GETGLOBAL`, `SETGLOBAL`, `DECLLOCAL`, `GETLOCAL`, `SETLOCAL`
    - Control: `JMP`, `JMP_IF_FALSE`, `JMP_IF_TRUE`
    - Functions: `CALL`, `RETURN`, `CLOSURE`, `GETUPVAL`, `SETUPVAL`
+   - Arena scope: `ARENA_MARK`, `ARENA_RELEASE`
    - Collections: `NEWTABLE`, `GETTABLE`, `SETTABLE`, `IN`
    - Iteration: `ITER`
    - I/O: `PRINT` (**temporary**, see §3.6)

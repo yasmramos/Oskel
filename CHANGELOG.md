@@ -22,6 +22,16 @@ may change between minor versions.
   method twice from one instance still answers the same value, and a method
   that never mentions `self` keeps the old per-instance representation.
 
+### Performance
+
+- **A native call no longer builds a vector.** Every `CALL` to a builtin
+  allocated a fresh `std::vector<Value>` for its arguments; the VM now keeps one
+  vector per native call depth and refills it, so a builtin in a loop allocates
+  nothing. A builtin that re-enters the VM (`map`, `filter`, a comparator) runs
+  one depth deeper and takes the next vector, which is what keeps the arguments
+  its caller is still reading intact. `len()` 5M times: 1.29 s -> 1.22 s
+  (82 -> 67 ns per call), a mixed loop of 4M builtin calls 0.71 s -> 0.66 s.
+
 ### Added
 
 - **SQL text (`std.sql`).** A portable module for the text half of SQL:
@@ -932,6 +942,16 @@ may change between minor versions.
   with exit 69 instead of silently building in-process.
   `oskel_has_no_aot_backend` pins the split by symbol and
   `oskel.build_forwards` pins the forwarding.
+
+### Fixed
+
+- **The `.oskc` loader rejected the two arena-scope opcodes at compile time.**
+  `validateInstruction` switches over `OpCode` with no `default`, so a new
+  enumerator that it does not name is a `-Werror=switch` error -- and `main`
+  stopped building on gcc the moment `ARENA_MARK`/`ARENA_RELEASE` landed
+  (PHASE 14.1). Both name one register, which is what the loader now checks;
+  the exhaustive switch is the guard, so an opcode added without a validation
+  rule fails the build rather than reaching the VM unvalidated.
 
 ## [0.6.0] - 2026-12-03
 

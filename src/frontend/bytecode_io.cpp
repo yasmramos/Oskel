@@ -554,6 +554,13 @@ void validateInstruction(const Instruction& instruction, const Bytecode& chunk) 
       requireRegister(instruction.e, chunk, "register");
       if (instruction.d != -1) requireRegister(instruction.d, chunk, "register");
       break;
+    case OpCode::ARENA_MARK:
+    case OpCode::ARENA_RELEASE:
+      // The mark travels in a register: `ARENA_MARK` writes the cursor there and
+      // `ARENA_RELEASE` reads it back, so both name one register and nothing
+      // else (PHASE 14.1).
+      requireRegister(instruction.a, chunk, "register");
+      break;
     case OpCode::HALT:
       break;
   }

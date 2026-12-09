@@ -21,7 +21,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 3 | 2 | 9 | 5 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 2 | 2 | 10 | 4 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 1 | 8 | 2 | 19 | 11 |
-| | **Total** | **0** | **12** | **44** | **28** | **169** | **84** |
+| | **Total** | **0** | **12** | **43** | **28** | **170** | **83** |
 
 <!-- backlog-dashboard:end -->
 
@@ -50,10 +50,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 3. **[P2]** `namespaceHint` walks every global on each failed `GETGLOBAL`;
    a repeated typo in a large REPL is slow. Index the global names.
-
-4. **[P2]** `callNative` always copies the arguments for reentrancy safety,
-   even when the native never reenters. Let a native declare whether it can
-   reenter.
 
 6. **[P2]** `scratchCells_` grows without bound across nested calls and is
    never reclaimed until the next `run()`.
@@ -804,17 +800,38 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `oskel.build_binary_arena_release_limit` pins under a 48 MiB ceiling.
     What remains, in order:
 
-    - **The implicit loop mark.** A `for`/`while` body whose allocations
-      provably stay inside it should rewind at the end of each iteration with
-      no source change. The rule has to be conservative in the same way the
-      frame rewind is: no `SETGLOBAL`/`SETUPVAL`/`SETTABLE` that stores an
-      arena value into a slot declared outside the loop, and no call to user
-      code. `examples/osklog` shows both halves: its `--count` path takes the
+    - **The implicit loop mark (landed).** A `for`/`while`/`do`/`for-in` body
+      whose allocations provably stay inside it now rewinds at the end of every
+      iteration with no source change. The analysis is
+      `Compiler::arenaLoopIsEligible`, and it is fail-closed the way the frame
+      rewind is: no `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, no `defer`,
+      no `try`, no async body, no closure, and every `CALL` must target a
+      builtin from the shared list in `include/builtin_purity.h`. Three rules
+      were learned the hard way, each a real mis-compile first:
+      **only a plain variable may be assigned, and only a scalar** (a write
+      into an array or a map can reallocate the container's *storage* above the
+      mark while the container still points at it, and an interpolated key is
+      stored in the map, so `m["k${i}"] = v` escaped too); **a loop that cannot
+      allocate gets no pair** (the interpreter must not pay two instructions per
+      turn for nothing, which keeps `arith` untouched); and **the release is
+      emitted after the `continue` target** (so a `continue` skips it, which
+      leaves garbage instead of a dangling value).
+      The pair is two opcodes (`ARENA_MARK`/`ARENA_RELEASE`) rather than a call
+      to the builtins: a `CALL` makes the JIT refuse the whole proto, which
+      would have cost every arithmetic loop its compilation.
+      `tests/native_build_arena_loop_scope.oskl` pairs an eligible streaming
+      loop (200 iterations x ~1.4 MB, under a 48 MiB ceiling and 8 MiB in
+      practice) with the refused shapes -- a string into an outer variable, a
+      `for` step that keeps its value in the loop variable, an interpolated map
+      key, a `defer`, a `push` -- and asserts the VM/AOT/WASM output is
+      identical.
+      `examples/osklog` shows both halves: its `--count` path takes the
       explicit scope in `handleJsonLine` plus `forEachLineScoped` (1M records
       now peak near 14 MB), while its table path keeps rows and its `--stats`
       path keeps every value for the median and p95, so neither can be scoped
-      as it stands. A conservative analysis refuses all of it for the same
-      reason.
+      as it stands -- and the conservative loop analysis refuses all of it for
+      the same reason.
+
     - **A collector**, for the values a scope cannot bound (a program that
       genuinely keeps what it builds). Until then a streaming program uses
       `mem.scoped` where its values do not escape, bounds the input with
