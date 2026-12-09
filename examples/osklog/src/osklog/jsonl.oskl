@@ -12,103 +12,105 @@
 
 import std.json;
 
-// The index after whitespace at `i`.
-@MustUse
-fn _skipSpace(text: string, i: int): int {
-  var at = i;
-  while (at < len(text)) {
-    let c = text[at];
-    if (c != " " && c != "\t" && c != "\n" && c != "\r") {
-      break;
-    }
-    at = at + 1;
-  }
-  return at;
+// The scanner works on UTF-8 **byte** offsets. A log line is mostly ASCII, and
+// even a non-ASCII value is only re-indexed once when its text is copied out.
+// `s[i]` counts code points and allocates the character, so a per-character
+// walk over a 134 MB stream spent its time in the allocator; `byteAt` is O(1)
+// and allocates nothing.
+
+fn _isSpaceByte(b: int): bool {
+  return b == 32 || b == 9 || b == 10 || b == 13;
 }
 
-// The index after the string that opens at `i`, or -1. Escaped characters are
-// skipped as a pair, which is enough to find the closing quote.
+// The byte offset after whitespace at `at`.
 @MustUse
-fn _scanString(text: string, i: int): int {
-  var at = i + 1;
-  while (at < len(text)) {
-    let c = text[at];
-    if (c == "\\") {
-      at = at + 2;
+fn _skipSpaceBytes(text: string, at: int, n: int): int {
+  var i = at;
+  while (i < n && _isSpaceByte(text.byteAt(i))) {
+    i = i + 1;
+  }
+  return i;
+}
+
+// The byte offset after the string that opens at `at`, or -1.
+@MustUse
+fn _scanStringBytes(text: string, at: int, n: int): int {
+  var i = at + 1;
+  while (i < n) {
+    let b = text.byteAt(i);
+    if (b == 92) {
+      i = i + 2;
       continue;
     }
-    if (c == "\"") {
-      return at + 1;
+    if (b == 34) {
+      return i + 1;
     }
-    at = at + 1;
+    i = i + 1;
   }
   return -1;
 }
 
-// The index after the value that opens at `i`, or -1. A string is scanned as a
-// string; an object or array is scanned to its matching close; a number,
-// `true`, `false` or `null` ends at a delimiter or whitespace.
+// The byte offset after the value that opens at `at`, or -1.
 @MustUse
-fn _scanValue(text: string, i: int): int {
-  if (i >= len(text)) {
+fn _scanValueBytes(text: string, at: int, n: int): int {
+  if (at >= n) {
     return -1;
   }
-  let first = text[i];
-  if (first == "\"") {
-    return _scanString(text, i);
+  let first = text.byteAt(at);
+  if (first == 34) {
+    return _scanStringBytes(text, at, n);
   }
-  if (first == "{" || first == "[") {
+  if (first == 123 || first == 91) {
     let open = first;
-    let close = first == "{" ? "}" : "]";
+    let close = first == 123 ? 125 : 93;
     var depth = 0;
-    var at = i;
-    while (at < len(text)) {
-      let c = text[at];
-      if (c == "\"") {
-        at = _scanString(text, at);
-        if (at < 0) {
+    var i = at;
+    while (i < n) {
+      let b = text.byteAt(i);
+      if (b == 34) {
+        i = _scanStringBytes(text, i, n);
+        if (i < 0) {
           return -1;
         }
         continue;
       }
-      if (c == open) {
+      if (b == open) {
         depth = depth + 1;
-      } else if (c == close) {
+      } else if (b == close) {
         depth = depth - 1;
         if (depth == 0) {
-          return at + 1;
+          return i + 1;
         }
       }
-      at = at + 1;
+      i = i + 1;
     }
     return -1;
   }
-  var at = i;
-  while (at < len(text)) {
-    let c = text[at];
-    if (c == "," || c == "}" || c == "]" || c == " " || c == "\t"
-        || c == "\n" || c == "\r") {
+  var i = at;
+  while (i < n) {
+    let b = text.byteAt(i);
+    if (b == 44 || b == 125 || b == 93 || _isSpaceByte(b)) {
       break;
     }
-    at = at + 1;
+    i = i + 1;
   }
-  return at;
+  return i;
 }
 
-// True when `text[start:end]` is exactly `"key"` with no escapes. Comparing
-// characters avoids allocating a key string for every field of every line.
+// True when `text[start:end]` is exactly `"key"` with no escapes.
 @MustUse
-fn _keyMatches(text: string, start: int, end: int, key: string): bool {
-  if (end - start != len(key) + 2) {
+fn _keyMatchesBytes(text: string, start: int, end: int, key: string): bool {
+  let keyLength = key.byteLength;
+  if (end - start != keyLength + 2) {
     return false;
   }
-  if (text[start] != "\"" || text[end - 1] != "\"") {
+  if (text.byteAt(start) != 34 || text.byteAt(end - 1) != 34) {
     return false;
   }
   var i = start + 1;
   var k = 0;
   while (i < end - 1) {
-    if (text[i] != key[k]) {
+    if (text.byteAt(i) != key.byteAt(k)) {
       return false;
     }
     i = i + 1;
@@ -117,13 +119,40 @@ fn _keyMatches(text: string, start: int, end: int, key: string): bool {
   return true;
 }
 
+// A code-point index for a byte offset. Only non-continuation bytes count.
+@MustUse
+fn _codePointAt(text: string, byteOffset: int): int {
+  var i = 0;
+  var cp = 0;
+  while (i < byteOffset) {
+    let b = text.byteAt(i);
+    if ((b & 0xC0) != 0x80) {
+      cp = cp + 1;
+    }
+    i = i + 1;
+  }
+  return cp;
+}
+
+// The text between two byte offsets. An ASCII line slices by the same offsets;
+// a multibyte one converts the two boundaries to code-point indices first.
+@MustUse
+fn _rawText(text: string, start: int, end: int, n: int, ascii: bool): string {
+  if (ascii) {
+    return text[start:end];
+  }
+  return text[_codePointAt(text, start):_codePointAt(text, end)];
+}
+
 // A key without its quotes. A key with an escape is decoded by `std.json`, so
 // an unusual name still matches.
 @MustUse
 fn _decodeKey(raw: string): string {
-  if (len(raw) >= 2 && raw[0] == "\"" && raw[len(raw) - 1] == "\"") {
+  let n = raw.byteLength;
+  if (n >= 2 && raw.byteAt(0) == 34 && raw.byteAt(n - 1) == 34) {
     if (raw.indexOf("\\") < 0) {
-      return raw[1:len(raw) - 1];
+      let ascii = n == len(raw);
+      return _rawText(raw, 1, n - 1, n, ascii);
     }
     let parsed = std.json.tryParse(raw);
     if (parsed.ok && type(parsed.value) == "string") {
@@ -133,81 +162,94 @@ fn _decodeKey(raw: string): string {
   return raw;
 }
 
-// The raw value of the first top-level `key` in the object `text`, or `nil`.
-// The common case is a key near the front with no nested object before it, so
-// `indexOf` jumps to it and the value is scanned from there. A key inside a
-// string, a nested object or an array before the key falls back to the field
-// walk, which is correct at any depth.
+// The `indexOf` fast path for an ASCII line. `indexOf` is a byte search in
+// the runtime, and on ASCII its answer is also the byte offset, so it skips
+// the fields before the requested key without walking them one byte at a
+// time. A candidate that is not followed by a top-level `:` falls back to the
+// structural walk.
 @MustUse
-fn _topLevelRaw(text: string, key: string): any {
+fn _topLevelRawFast(text: string, key: string, n: int): any {
   let quoted = "\"" + key + "\"";
   let at = text.indexOf(quoted);
-  if (at >= 0 && (at == 0 || text[at - 1] != "\\")) {
-    var before = at - 1;
-    while (before >= 0 && (text[before] == " " || text[before] == "\t" || text[before] == "\n" || text[before] == "\r")) {
-      before = before - 1;
-    }
-    if (before >= 0 && (text[before] == "{" || text[before] == ",")) {
-      let close = text.indexOf("}");
-      var last = len(text) - 1;
-      while (last >= 0 && (text[last] == " " || text[last] == "\t" || text[last] == "\r")) {
-        last = last - 1;
-      }
-      if (close >= 0 && close == last) {
-        let colon = _skipSpace(text, at + len(quoted));
-        if (colon < len(text) && text[colon] == ":") {
-          let start = _skipSpace(text, colon + 1);
-          let end = _scanValue(text, start);
-          if (end > start) {
-            return text[start:end];
-          }
-        }
-      }
-    }
+  if (at < 0 || (at > 0 && text.byteAt(at - 1) == 92)) {
+    return nil;
   }
-  return _topLevelRawSlow(text, key);
+  var before = at - 1;
+  while (before >= 0 && _isSpaceByte(text.byteAt(before))) {
+    before = before - 1;
+  }
+  if (before < 0 || (text.byteAt(before) != 123 && text.byteAt(before) != 44)) {
+    return nil;
+  }
+  let close = text.indexOf("}");
+  var last = n - 1;
+  while (last >= 0 && _isSpaceByte(text.byteAt(last))) {
+    last = last - 1;
+  }
+  if (close < 0 || close != last) {
+    return nil;
+  }
+  let colon = _skipSpaceBytes(text, at + quoted.byteLength, n);
+  if (colon >= n || text.byteAt(colon) != 58) {
+    return nil;
+  }
+  let start = _skipSpaceBytes(text, colon + 1, n);
+  let end = _scanValueBytes(text, start, n);
+  if (end <= start) {
+    return nil;
+  }
+  return text[start:end];
 }
 
-// The field walk: the raw value of `key` at the top level of the object
-// `text`, or `nil`. Used when the fast path cannot prove the match is a key.
+// The raw value of the first top-level `key` in the object `text`, or `nil`.
+// One byte walk finds the key and its value; a key inside a string, a nested
+// object or an array is skipped rather than matched.
 @MustUse
-fn _topLevelRawSlow(text: string, key: string): any {
-  var at = _skipSpace(text, 0);
-  if (at >= len(text) || text[at] != "{") {
+fn _topLevelRaw(text: string, key: string): any {
+  let n = text.byteLength;
+  let ascii = n == len(text);
+  if (ascii) {
+    let fast = _topLevelRawFast(text, key, n);
+    if (fast != nil) {
+      return fast;
+    }
+  }
+  var at = _skipSpaceBytes(text, 0, n);
+  if (at >= n || text.byteAt(at) != 123) {
     return nil;
   }
   at = at + 1;
-  while (at < len(text)) {
-    at = _skipSpace(text, at);
-    if (at >= len(text) || text[at] == "}") {
+  while (at < n) {
+    at = _skipSpaceBytes(text, at, n);
+    if (at >= n || text.byteAt(at) == 125) {
       return nil;
     }
-    if (text[at] != "\"") {
+    if (text.byteAt(at) != 34) {
       return nil;
     }
-    let keyEnd = _scanString(text, at);
+    let keyEnd = _scanStringBytes(text, at, n);
     if (keyEnd < 0) {
       return nil;
     }
-    let matched = _keyMatches(text, at, keyEnd, key);
-    at = _skipSpace(text, keyEnd);
-    if (at >= len(text) || text[at] != ":") {
+    let matched = _keyMatchesBytes(text, at, keyEnd, key);
+    at = _skipSpaceBytes(text, keyEnd, n);
+    if (at >= n || text.byteAt(at) != 58) {
       return nil;
     }
-    at = _skipSpace(text, at + 1);
-    let valueEnd = _scanValue(text, at);
+    at = _skipSpaceBytes(text, at + 1, n);
+    let valueEnd = _scanValueBytes(text, at, n);
     if (valueEnd < 0) {
       return nil;
     }
     if (matched) {
-      return text[at:valueEnd];
+      return _rawText(text, at, valueEnd, n, ascii);
     }
-    at = _skipSpace(text, valueEnd);
-    if (at < len(text) && text[at] == ",") {
+    at = _skipSpaceBytes(text, valueEnd, n);
+    if (at < n && text.byteAt(at) == 44) {
       at = at + 1;
       continue;
     }
-    if (at < len(text) && text[at] == "}") {
+    if (at < n && text.byteAt(at) == 125) {
       return nil;
     }
     return nil;
@@ -240,35 +282,37 @@ fn findFieldRaw(text: string, path: string): any {
 @MustUse
 fn topLevelKeys(text: string): array {
   let keys = [];
-  var at = _skipSpace(text, 0);
-  if (at >= len(text) || text[at] != "{") {
+  let n = text.byteLength;
+  let ascii = n == len(text);
+  var at = _skipSpaceBytes(text, 0, n);
+  if (at >= n || text.byteAt(at) != 123) {
     return keys;
   }
   at = at + 1;
-  while (at < len(text)) {
-    at = _skipSpace(text, at);
-    if (at >= len(text) || text[at] == "}") {
+  while (at < n) {
+    at = _skipSpaceBytes(text, at, n);
+    if (at >= n || text.byteAt(at) == 125) {
       break;
     }
-    if (text[at] != "\"") {
+    if (text.byteAt(at) != 34) {
       break;
     }
-    let keyEnd = _scanString(text, at);
+    let keyEnd = _scanStringBytes(text, at, n);
     if (keyEnd < 0) {
       break;
     }
-    keys.push(_decodeKey(text[at:keyEnd]));
-    at = _skipSpace(text, keyEnd);
-    if (at >= len(text) || text[at] != ":") {
+    keys.push(_decodeKey(_rawText(text, at, keyEnd, n, ascii)));
+    at = _skipSpaceBytes(text, keyEnd, n);
+    if (at >= n || text.byteAt(at) != 58) {
       break;
     }
-    at = _skipSpace(text, at + 1);
-    let valueEnd = _scanValue(text, at);
+    at = _skipSpaceBytes(text, at + 1, n);
+    let valueEnd = _scanValueBytes(text, at, n);
     if (valueEnd < 0) {
       break;
     }
-    at = _skipSpace(text, valueEnd);
-    if (at < len(text) && text[at] == ",") {
+    at = _skipSpaceBytes(text, valueEnd, n);
+    if (at < n && text.byteAt(at) == 44) {
       at = at + 1;
       continue;
     }
@@ -282,25 +326,26 @@ fn topLevelKeys(text: string): array {
 // converted again.
 @MustUse
 fn _parseInteger(text: string): any {
-  if (len(text) == 0) {
+  let n = text.byteLength;
+  if (n == 0) {
     return nil;
   }
   var i = 0;
   var negative = false;
-  if (text[0] == "-") {
+  if (text.byteAt(0) == 45) {
     negative = true;
     i = 1;
   }
-  if (i >= len(text)) {
+  if (i >= n) {
     return nil;
   }
   var value = 0;
-  while (i < len(text)) {
-    let c = text[i];
-    if (c < "0" || c > "9") {
+  while (i < n) {
+    let b = text.byteAt(i);
+    if (b < 48 || b > 57) {
       return nil;
     }
-    value = value * 10 + (ord(c) - 48);
+    value = value * 10 + (b - 48);
     i = i + 1;
   }
   return negative ? -value : value;
@@ -309,22 +354,23 @@ fn _parseInteger(text: string): any {
 // True when `text` is a JSON number with a fraction or an exponent.
 @MustUse
 fn _isDoubleText(text: string): bool {
-  if (len(text) == 0) {
+  let n = text.byteLength;
+  if (n == 0) {
     return false;
   }
   var i = 0;
-  if (text[i] == "-") {
+  if (text.byteAt(0) == 45) {
     i = i + 1;
   }
   var digits = 0;
-  while (i < len(text)) {
-    let c = text[i];
-    if (c >= "0" && c <= "9") {
+  while (i < n) {
+    let b = text.byteAt(i);
+    if (b >= 48 && b <= 57) {
       digits = digits + 1;
       i = i + 1;
       continue;
     }
-    if (c == "." || c == "e" || c == "E" || c == "+" || c == "-") {
+    if (b == 46 || b == 101 || b == 69 || b == 43 || b == 45) {
       i = i + 1;
       continue;
     }
@@ -351,15 +397,16 @@ fn rawToValue(raw: any): any {
   if (text == "false") {
     return false;
   }
-  if (len(text) == 0) {
+  let n = text.byteLength;
+  if (n == 0) {
     return raw;
   }
-  let first = text[0];
-  if (first == "\"") {
-    if (len(text) >= 2 && text.indexOf("\\") < 0) {
-      return text[1:len(text) - 1];
+  let first = text.byteAt(0);
+  if (first == 34) {
+    if (n >= 2 && text.indexOf("\\") < 0) {
+      return _rawText(text, 1, n - 1, n, n == len(text));
     }
-  } else if (first != "{" && first != "[") {
+  } else if (first != 123 && first != 91) {
     let integer = _parseInteger(text);
     if (integer != nil) {
       return integer;
