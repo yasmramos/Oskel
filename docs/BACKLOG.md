@@ -883,8 +883,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       Still open: `tests/native_build_arena_release.oskl` frees a live block in
       some runs and dies in a map's grow path in others, and the outcome flips
       between two runs of the same image -- the signature of a stale pointer
-      compared against an address the loader picked fresh. A 20 000-part
-      interpolation inside `mem.scoped` also still loses bytes.
+      compared against an address the loader picked fresh -- and the image of
+      `tests/64_std_fs.oskl` segfaults where the VM passes, which is the same
+      shape over the directory builtins. A 20 000-part interpolation inside
+      `mem.scoped` also still loses bytes.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
