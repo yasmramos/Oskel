@@ -875,14 +875,37 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       scanned"; and a retried request that still does not fit maps a chunk
       instead of collecting again.
 
-      It holds the peak footprint flat and passes strings, maps, closures,
-      nested calls and a loop that streams garbage, but it is **not correct
-      yet**: the items block of an array and the cell of a captured local are
-      freed while live. Instrumented runs showed the array block *is* marked,
-      pushed and scanned, and that `mark_word` finds a containing block for
-      every in-range word, so the remaining suspect is the sweep's walk reading
-      a header differently from the mark phase, or a block the frame rewind
-      hands back below the free-list high-water. The work is preserved on the
+      Six more rules came out of the first working version, and each one was a
+      crash or a silent mis-compile first. `scan_block` ended a payload at
+      `header + size` instead of `header + 8 + size`, so the last word of every
+      block was never scanned -- which is exactly where an array keeps `items`
+      and a closure its final captured cell, so arrays lost their contents and
+      closures their capture while maps (which keep their block at `+16`)
+      worked. The register dump restored `rax` after using it for the answer,
+      so every collection claimed to have freed something. `mark_word` stored
+      the worklist slot **before** testing that the slot existed, running one
+      word into the saved registers (they came back zero). The retry flag was
+      never cleared on a successful retry, so a program collected once and then
+      grew the arena forever: 261 MB where the VM stays at 5 MB. The save of
+      `rsp` for the worklist overflow's way out was written while `r13` still
+      held the arena cursor rather than the state block, corrupting two
+      kilobytes above the cursor -- the page table and footer of a full chunk.
+      And the frame rewind had to be clamped against the free-list high-water,
+      because a rewind below it lets the bump path hand the same bytes out
+      twice.
+
+      With those in place the common cases are right: strings, maps, closures,
+      arrays of strings, 200 000 live elements, and a million-iteration
+      streaming loop that allocates ~260 bytes per turn and keeps nothing
+      peaks at **5.4 MB against the VM's 5.6 MB** (it was 261 MB before, and
+      432 MB for the variant that returns a string per line, where the frame
+      rewind cannot help). The collector still frees live data in the growth
+      path: `tests/native_build_arena_growth.oskl` reads a `nil` out of an
+      array of 200 000 ints whose items block is a multi-megabyte block with a
+      chunk of its own, and the `arena_release`/`arena_loop_scope`/`join_large`
+      fixtures fail with it. The next step is the sweep's walk over a chunk
+      whose block region was reused after a rewind: that is where a block that
+      is still reachable ends up on a free list. The work is preserved on the
       local branch `wip/arena-collector`; resume from there rather than from
       the description.
 
