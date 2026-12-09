@@ -33,7 +33,12 @@ for the widget showcase, or
 for the gallery. Append `&fps=30` to animate the spinner; the page is
 on-demand by default because every frame allocates in the module's arena.
 
-The event codes and modifier bits live in `std.ui.browser`; the host maps DOM
-pointer, wheel, keyboard and resize events to them. There is no SDL3 or Skia
-dependency in this path, and `std.ui.window` remains the native presentation
-layer.
+The event codes and modifier bits live in `std.ui.browser`; `browser.frame`
+publishes the display list and the focused field's caret area, and the host maps
+DOM pointer, wheel, keyboard, composition and resize events to them. Text
+arrives as code points, so an IME preview and a multi-code-point paste both
+work; the candidate window follows the caret. Ctrl+C/Ctrl+X/Ctrl+V use
+`navigator.clipboard`. The host repaints only the `ui.damage` rectangle and
+leaves an unchanged frame untouched. There is no
+SDL3 or Skia dependency in this path, and `std.ui.window` remains the native
+presentation layer.

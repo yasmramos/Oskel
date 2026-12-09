@@ -13,6 +13,7 @@ import { instantiateOskel, ExitSignal } from './oskel_host.mjs';
 
 const decoder = new TextDecoder();
 const FRAME_PREFIX = '@@frame ';
+const IME_PREFIX = '@@ime ';
 
 export const EVENT = Object.freeze({
   POINTER_MOVE: 1,
@@ -24,6 +25,12 @@ export const EVENT = Object.freeze({
   TEXT: 7,
   RESIZE: 8,
   CLOSE: 9,
+  TEXT_BEGIN: 10,
+  TEXT_CHAR: 11,
+  TEXT_END: 12,
+  COMPOSE_BEGIN: 13,
+  COMPOSE_CHAR: 14,
+  COMPOSE_END: 15,
 });
 
 export const MOD = Object.freeze({
@@ -112,6 +119,13 @@ export class OskelUiHost {
     this.listeners = [];
     this.onFrame = options.onFrame;
     this.observe = options.observe ?? true;
+    this.previous = null;
+    this.lastDamage = null;
+    this.composing = false;
+    this.imeArea = null;
+    this.ime = options.imeElement ?? null;
+    this.clipboard = options.clipboard ??
+      (typeof navigator !== 'undefined' ? navigator.clipboard : undefined);
 
     if (typeof this.instance.exports.oskelFrame !== 'function' ||
         typeof this.instance.exports.oskelEvent !== 'function') {
@@ -135,27 +149,82 @@ export class OskelUiHost {
       const y = Math.round((event.clientY - rect.top) * (this.frameHeight / rect.height));
       return [x, y];
     };
-    const send = (kind, a = 0, b = 0, c = 0) => {
-      try {
-        this.instance.exports.oskelEvent(kind, a, b, c);
-      } catch (error) {
-        this.onError(error && error.stack ? error.stack : String(error));
+    const keydown = (event) => {
+      if (event.isComposing || this.composing) return;
+      const primary = event.ctrlKey || event.metaKey;
+      if (primary && event.key.toLowerCase() === 'v') {
+        event.preventDefault();
+        this.paste();
+        return;
       }
-      this.scheduleRender();
+      const mods = (primary ? MOD.CTRL : 0) |
+                   (event.shiftKey ? MOD.SHIFT : 0) |
+                   (event.altKey ? MOD.ALT : 0) |
+                   (event.metaKey ? MOD.META : 0);
+      const points = Array.from(event.key);
+      if (points.length === 1 && event.key !== ' ' &&
+          !primary && !event.altKey) {
+        event.preventDefault();
+        this.sendEvent(EVENT.TEXT, points[0].codePointAt(0), mods);
+        return;
+      }
+      const code = KEY_CODES[event.key] ??
+        (points.length === 1 ? points[0].toUpperCase().codePointAt(0) : 0);
+      if (!code) return;
+      if (code === 9 || code === 32 || code === 8 || code === 13 ||
+          code === 27 || (code >= 33 && code <= 40) || code === 46) {
+        event.preventDefault();
+      }
+      this.sendEvent(EVENT.KEY_DOWN, code, mods);
+    };
+    const compositionStart = () => {
+      this.composing = true;
+      this.sendComposition('');
+    };
+    const compositionUpdate = (event) => {
+      this.composing = true;
+      this.sendComposition(event.data ?? '');
+    };
+    const compositionEnd = (event) => {
+      this.composing = false;
+      const text = event.data ?? '';
+      if (text !== '') {
+        this.sendText(text);
+      } else {
+        this.sendEvent(EVENT.COMPOSE_END);
+      }
+    };
+    const focus = () => this.canvas.classList.add('focused');
+    const blur = (event) => {
+      if (this.ime && event.relatedTarget === this.ime) return;
+      this.canvas.classList.remove('focused');
+      if (this.composing) {
+        this.composing = false;
+        this.sendEvent(EVENT.COMPOSE_END);
+      }
+      this.sendEvent(EVENT.POINTER_LEAVE);
     };
 
     listen(this.canvas, 'pointerdown', (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      this.canvas.focus();
+      if (this.composing) {
+        this.composing = false;
+        this.sendEvent(EVENT.COMPOSE_END);
+      }
+      if (this.ime) {
+        this.ime.focus({ preventScroll: true });
+      } else {
+        this.canvas.focus();
+      }
       this.canvas.setPointerCapture?.(event.pointerId);
       this.pointerDown = true;
       const [x, y] = point(event);
-      send(EVENT.POINTER_DOWN, x, y);
+      this.sendEvent(EVENT.POINTER_DOWN, x, y);
     });
     listen(this.canvas, 'pointermove', (event) => {
       const [x, y] = point(event);
-      send(EVENT.POINTER_MOVE, x, y);
+      this.sendEvent(EVENT.POINTER_MOVE, x, y);
     });
     listen(this.canvas, 'pointerup', (event) => {
       if (event.button !== 0) return;
@@ -163,51 +232,95 @@ export class OskelUiHost {
       this.pointerDown = false;
       this.canvas.releasePointerCapture?.(event.pointerId);
       const [x, y] = point(event);
-      send(EVENT.POINTER_UP, x, y);
+      this.sendEvent(EVENT.POINTER_UP, x, y);
     });
     listen(this.canvas, 'pointercancel', () => {
       this.pointerDown = false;
-      send(EVENT.POINTER_LEAVE);
+      this.sendEvent(EVENT.POINTER_LEAVE);
     });
     listen(this.canvas, 'pointerleave', () => {
-      if (!this.pointerDown) send(EVENT.POINTER_LEAVE);
+      if (!this.pointerDown) this.sendEvent(EVENT.POINTER_LEAVE);
     });
     listen(this.canvas, 'wheel', (event) => {
       event.preventDefault();
       const [x, y] = point(event);
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.frameHeight : 1;
-      send(EVENT.WHEEL, x, y, Math.round(-event.deltaY * scale));
+      this.sendEvent(EVENT.WHEEL, x, y, Math.round(-event.deltaY * scale));
     }, { passive: false });
-    listen(this.canvas, 'keydown', (event) => {
-      const mods = (event.ctrlKey ? MOD.CTRL : 0) |
-                   (event.shiftKey ? MOD.SHIFT : 0) |
-                   (event.altKey ? MOD.ALT : 0) |
-                   (event.metaKey ? MOD.META : 0);
-      if (event.key.length === 1 && event.key !== ' ' &&
-          !event.ctrlKey && !event.metaKey && !event.altKey) {
-        event.preventDefault();
-        send(EVENT.TEXT, event.key.codePointAt(0), mods);
-        return;
-      }
-      const code = KEY_CODES[event.key] ??
-        (event.key.length === 1 ? event.key.toUpperCase().codePointAt(0) : 0);
-      if (!code) return;
-      if (code === 9 || code === 32 || code === 8 || code === 13 ||
-          code === 27 || (code >= 33 && code <= 40) || code === 46) {
-        event.preventDefault();
-      }
-      send(EVENT.KEY_DOWN, code, mods);
-    });
-    listen(this.canvas, 'focus', () => this.canvas.classList.add('focused'));
-    listen(this.canvas, 'blur', () => {
-      this.canvas.classList.remove('focused');
-      send(EVENT.POINTER_LEAVE);
-    });
+    listen(this.canvas, 'keydown', keydown);
+    listen(this.canvas, 'focus', focus);
+    listen(this.canvas, 'blur', blur);
+    listen(this.canvas, 'compositionstart', compositionStart);
+    listen(this.canvas, 'compositionupdate', compositionUpdate);
+    listen(this.canvas, 'compositionend', compositionEnd);
+    if (this.ime) {
+      listen(this.ime, 'keydown', keydown);
+      listen(this.ime, 'focus', focus);
+      listen(this.ime, 'blur', blur);
+      listen(this.ime, 'compositionstart', compositionStart);
+      listen(this.ime, 'compositionupdate', compositionUpdate);
+      listen(this.ime, 'compositionend', compositionEnd);
+    }
     if (this.observe && typeof ResizeObserver === 'function') {
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.canvas);
     }
     this.canvas.tabIndex = this.canvas.tabIndex >= 0 ? this.canvas.tabIndex : 0;
+  }
+
+  sendEvent(kind, a = 0, b = 0, c = 0) {
+    this.capture.text = '';
+    try {
+      this.instance.exports.oskelEvent(kind, a, b, c);
+    } catch (error) {
+      this.onError(error && error.stack ? error.stack : String(error));
+    }
+    this.drainClipboard();
+    this.scheduleRender();
+  }
+
+  sendText(text) {
+    if (!text) return;
+    this.sendEvent(EVENT.TEXT_BEGIN);
+    for (const ch of text) this.sendEvent(EVENT.TEXT_CHAR, ch.codePointAt(0));
+    this.sendEvent(EVENT.TEXT_END);
+  }
+
+  sendComposition(text) {
+    const points = Array.from(text);
+    this.sendEvent(EVENT.COMPOSE_BEGIN);
+    for (const ch of points) {
+      this.sendEvent(EVENT.COMPOSE_CHAR, ch.codePointAt(0), 0, points.length);
+    }
+  }
+
+  async paste() {
+    if (!this.clipboard || typeof this.clipboard.readText !== 'function') return;
+    try {
+      const text = await this.clipboard.readText();
+      if (text) this.sendText(text);
+    } catch (error) {
+      if (this.onClipboardError) this.onClipboardError(error);
+    }
+  }
+
+  writeClipboard(text) {
+    if (!this.clipboard || typeof this.clipboard.writeText !== 'function') return;
+    Promise.resolve(this.clipboard.writeText(text)).catch((error) => {
+      if (this.onClipboardError) this.onClipboardError(error);
+    });
+  }
+
+  drainClipboard() {
+    const prefix = '@@clipboard ';
+    for (const line of this.capture.text.split('\n')) {
+      if (!line.startsWith(prefix)) continue;
+      try {
+        this.writeClipboard(JSON.parse(line.slice(prefix.length)));
+      } catch (error) {
+        if (this.onClipboardError) this.onClipboardError(error);
+      }
+    }
   }
 
   resize() {
@@ -216,6 +329,7 @@ export class OskelUiHost {
     if (width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
+    this.previous = null;
     try {
       this.instance.exports.oskelEvent(EVENT.RESIZE, width, height, 0);
     } catch (error) {
@@ -244,37 +358,134 @@ export class OskelUiHost {
     }
   }
 
+  commandBounds(cmd) {
+    if (cmd.kind === 'text') {
+      return [cmd.x, cmd.y - (cmd.size || 0), cmd.w || 0, cmd.h || 0];
+    }
+    return [cmd.x || 0, cmd.y || 0, cmd.w || 0, cmd.h || 0];
+  }
+
+  damage(previous, current, width, height) {
+    if (!previous) return [0, 0, width, height];
+    let minX = width;
+    let minY = height;
+    let maxX = 0;
+    let maxY = 0;
+    let changed = false;
+    const count = Math.max(previous.length, current.length);
+    for (let i = 0; i < count; i += 1) {
+      const before = previous[i];
+      const after = current[i];
+      const different = !before || !after ||
+        before.kind !== after.kind || before.x !== after.x ||
+        before.y !== after.y || before.w !== after.w ||
+        before.h !== after.h || before.color !== after.color ||
+        before.text !== after.text || before.size !== after.size ||
+        before.radius !== after.radius;
+      if (!different) continue;
+      if ((before && (before.kind === 'clip' || before.kind === 'clipEnd')) ||
+          (after && (after.kind === 'clip' || after.kind === 'clipEnd'))) {
+        return [0, 0, width, height];
+      }
+      for (const cmd of [before, after]) {
+        if (!cmd) continue;
+        const bounds = this.commandBounds(cmd);
+        if (bounds[0] < minX) minX = bounds[0];
+        if (bounds[1] < minY) minY = bounds[1];
+        if (bounds[0] + bounds[2] > maxX) maxX = bounds[0] + bounds[2];
+        if (bounds[1] + bounds[3] > maxY) maxY = bounds[1] + bounds[3];
+      }
+      changed = true;
+    }
+    if (!changed) return [];
+    const x = Math.max(0, minX - 1);
+    const y = Math.max(0, minY - 1);
+    const right = Math.min(width, maxX + 1);
+    const bottom = Math.min(height, maxY + 1);
+    if (right <= x || bottom <= y) return [];
+    return [x, y, right - x, bottom - y];
+  }
+
+  positionIme(commands) {
+    if (!this.ime || !this.ime.style) return;
+    const rect = this.canvas.getBoundingClientRect();
+    let x = 0;
+    let y = 0;
+    if (this.imeArea) {
+      const [areaX, areaY, , areaH, caret] = this.imeArea;
+      x = areaX + caret;
+      y = areaY + areaH;
+    } else {
+      const focus = commands.find((cmd) => cmd.kind === 'focus');
+      if (focus) {
+        x = focus.x;
+        y = focus.y + focus.h;
+      }
+    }
+    this.ime.style.left = `${rect.left + x}px`;
+    this.ime.style.top = `${rect.top + y}px`;
+  }
+
   frame() {
     this.capture.text = '';
     this.instance.exports.oskelFrame(this.width, this.height);
     const lines = this.capture.text.split('\n');
     let line = '';
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      if (lines[i].startsWith(FRAME_PREFIX)) {
-        line = lines[i].slice(FRAME_PREFIX.length);
-        break;
+    this.imeArea = null;
+    for (const candidate of lines) {
+      if (candidate.startsWith(IME_PREFIX)) {
+        try {
+          const area = JSON.parse(candidate.slice(IME_PREFIX.length));
+          if (Array.isArray(area) && area.length === 5) this.imeArea = area;
+        } catch {
+          // A malformed hint only loses the caret placement, never the frame.
+        }
+      }
+      if (candidate.startsWith(FRAME_PREFIX)) {
+        line = candidate.slice(FRAME_PREFIX.length);
       }
     }
     if (!line) {
       throw new Error('oskelFrame did not print an @@frame line');
     }
     const commands = JSON.parse(line);
+    let damage = this.damage(this.previous, commands, this.width, this.height);
+    const dpr = window.devicePixelRatio || 1;
+    if (this.canvas.width !== Math.max(1, Math.round(this.width * dpr)) ||
+        this.canvas.height !== Math.max(1, Math.round(this.height * dpr))) {
+      damage = [0, 0, this.width, this.height];
+    }
+    this.lastDamage = damage;
     this.frameWidth = this.width;
     this.frameHeight = this.height;
-    this.draw(commands, this.width, this.height);
+    this.positionIme(commands);
+    if (damage.length > 0) {
+      this.draw(commands, this.width, this.height, damage);
+    }
+    this.previous = commands;
     if (this.onFrame) this.onFrame(commands);
     return commands;
   }
 
-  draw(commands, width, height) {
+  draw(commands, width, height, damage) {
     const dpr = window.devicePixelRatio || 1;
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
-    if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
-    if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
+    if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) {
+      this.canvas.width = pixelWidth;
+      this.canvas.height = pixelHeight;
+      this.previous = null;
+      damage = [0, 0, width, height];
+      this.lastDamage = damage;
+    }
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    const [dx, dy, dw, dh] = damage;
+    ctx.clearRect(dx, dy, dw, dh);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dx, dy, dw, dh);
+    ctx.clip();
     ctx.textBaseline = 'alphabetic';
     this.clipDepth = 0;
     for (const cmd of commands) {
@@ -324,6 +535,7 @@ export class OskelUiHost {
       ctx.restore();
       this.clipDepth -= 1;
     }
+    ctx.restore();
   }
 
   drawImage(cmd) {
@@ -333,7 +545,10 @@ export class OskelUiHost {
     if (!image) {
       image = new Image();
       image.decoding = 'async';
-      image.onload = () => this.scheduleRender();
+      image.onload = () => {
+        this.previous = null;
+        this.scheduleRender();
+      };
       image.onerror = () => {};
       image.src = source;
       this.images.set(source, image);

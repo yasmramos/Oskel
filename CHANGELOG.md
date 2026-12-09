@@ -58,11 +58,18 @@ may change between minor versions.
   as `f64`, `void` as no result), `std.ui.browser` maps stable integer event
   codes to the same pointer, wheel, focus, text-editing and keyboard calls the
   native window loop uses, and `hosts/wasm/oskel_ui.mjs` draws the
-  `ui.commands` display list and forwards DOM events. `browser_ui.html` and
+  `ui.commands` display list and forwards DOM events. Multi-code-point text
+  uses a buffered `EVENT_TEXT_BEGIN`/`EVENT_TEXT_CHAR`/`EVENT_TEXT_END`
+  protocol, IME composition has a preview (`EVENT_COMPOSE_*`) and commits
+  through the text path, and Ctrl+C/Ctrl+X/Ctrl+V use the clipboard through a
+  `@@clipboard` line and the text protocol. `browser.frame` publishes the
+  focused field's `@@ime` caret area, the host moves a hidden input there for
+  the IME candidate window, and it repaints only the `ui.damage` rectangle; an
+  unchanged frame paints nothing. `browser_ui.html` and
   `examples/ui/browser/main.oskl` are the runnable demo. The browser bridge and
   the export wrappers are pinned on the VM, `oskel build` and WebAssembly by
-  `tests/native_build_ui_browser.oskl`, `tests/native_build_wasm_exports.oskl`
-  and their CTest entries.
+  `tests/native_build_ui_browser.oskl`, `tests/native_build_ui_clipboard.oskl`,
+  `tests/native_build_wasm_exports.oskl` and their CTest entries.
 
 - **`examples/osklog`, a static log/JSON/CSV query CLI.** A complete `oskelp`
   project that builds to one dependency-free executable: `--regex`, repeatable
