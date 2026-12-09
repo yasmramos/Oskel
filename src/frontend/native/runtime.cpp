@@ -348,6 +348,9 @@ struct CollectionEnv {
   CodeGen::Label stringByteAtMethod;
   CodeGen::Label stringByteIndexOfMethod;
   CodeGen::Label stringByteSliceMethod;
+  CodeGen::Label stringParseIntAtMethod;
+  CodeGen::Label stringParseDoubleAtMethod;
+  CodeGen::Label intTextParser;  // long oskel_parse_int_text(char* data, long length)
   // Helpers the string bodies share: `strNew` builds an `AotString` from
   // bytes and `sbNew`/`sbAppend`/`sbAppendByte` drive a growable builder.
   CodeGen::Label strNew;
@@ -394,6 +397,8 @@ struct CollectionEnv {
   CodeGen::Label byteAtConst;      // data: the string "byteAt"
   CodeGen::Label byteIndexOfConst;  // data: the string "byteIndexOf"
   CodeGen::Label byteSliceConst;    // data: the string "byteSlice"
+  CodeGen::Label parseIntAtConst;   // data: the string "parseIntAt"
+  CodeGen::Label parseDoubleAtConst; // data: the string "parseDoubleAt"
   CodeGen::Label byteLengthConst;   // data: the string "byteLength"
   CodeGen::Label spaceConst;       // data: the string " " (the default pad fill)
   const DataBlob* msgUpperArgc;
@@ -436,6 +441,16 @@ struct CollectionEnv {
   const DataBlob* msgByteSliceArgc;
   const DataBlob* msgByteSliceStartType;
   const DataBlob* msgByteSliceEndType;
+  const DataBlob* msgParseIntAtArgc;
+  const DataBlob* msgParseIntAtType;
+  const DataBlob* msgParseIntAtRange;
+  const DataBlob* msgParseIntAtNoDigits;
+  const DataBlob* msgParseIntAtOverflow;
+  const DataBlob* msgParseDoubleAtArgc;
+  const DataBlob* msgParseDoubleAtType;
+  const DataBlob* msgParseDoubleAtRange;
+  const DataBlob* msgParseDoubleAtNoNumber;
+  const DataBlob* msgParseDoubleAtOutOfRange;
   const DataBlob* msgPadStartArgc;
   const DataBlob* msgPadStartWidthType;
   const DataBlob* msgPadStartFillType;
@@ -2912,6 +2927,13 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.movReg(Rax, Rdx);
   cg.jmp(mwBlocks);
   cg.bind(mwFound);
+  // A free block's first word is a free-list link, not a size; a pointer into
+  // one must not put an unbounded scan on the worklist.
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, mwDone);
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::A, mwDone);
   cg.movFromMem(Rcx, Rax, 0);
   cg.movReg(Rdx, Rcx);
   cg.andImm32(Rdx, 1);
@@ -6565,6 +6587,319 @@ void emitStringByteSliceMethod(CodeGen& cg, CodeGen::Label label, const Collecti
   emitTypeTailFail(cg, msgEndType, Rax, Rdx);
 }
 
+// `AotValue oskel_builtin_string_parse_int_at(...)`: the bound
+// `s.parseIntAt(offset)`. The offset is a physical UTF-8 byte; the scan accepts
+// an optional sign and decimal digits and stops at the first other byte. The
+// prefix goes through the same integer parser `int(string)` uses, so the range
+// and overflow behaviour match the hosted engine.
+void emitStringParseIntAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                                const DataBlob& msgArgc, const DataBlob& msgType,
+                                const DataBlob& msgRange, const DataBlob& msgNoDigits,
+                                const DataBlob& msgOverflow) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+  CodeGen::Label badNoDigits = cg.newLabel();
+  CodeGen::Label badOverflow = cg.newLabel();
+  CodeGen::Label signAdvance = cg.newLabel();
+  CodeGen::Label digits = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // offset
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movFromMem(R9, R12, 0);  // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(R10, R12);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R8);  // first byte
+  cg.movReg(R11, R12);
+  cg.addImm32(R11, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R11, R9);  // one past the last byte
+  cg.movReg(Rcx, R10);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digits);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, signAdvance);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, digits);
+  cg.bind(signAdvance);
+  cg.addImm32(Rcx, 1);
+  cg.bind(digits);
+  cg.movReg(Rdx, Rcx);  // first digit
+  CodeGen::Label loop = cg.newLabel();
+  cg.bind(loop);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digitsDone);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, digitsDone);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(digitsDone);
+  cg.cmpReg(Rcx, Rdx);
+  cg.jcc(Jcc::Eq, badNoDigits);
+  // The common path accumulates the digits directly; `intTextParser` handles
+  // only a magnitude that would overflow a signed 64-bit register (INT64_MIN
+  // included), so the rare path keeps the shared converter's exact wording.
+  CodeGen::Label parseLoop = cg.newLabel();
+  CodeGen::Label parsed = cg.newLabel();
+  CodeGen::Label positive = cg.newLabel();
+  CodeGen::Label accumulate = cg.newLabel();
+  CodeGen::Label fallback = cg.newLabel();
+  cg.movImm(R8, 922337203685477580LL);  // INT64_MAX / 10
+  cg.xorReg(R9, R9);
+  cg.bind(parseLoop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::Ae, parsed);
+  cg.movzxFromMem(Rax, Rdx, 0);
+  cg.subRegImm32(Rax, '0');
+  cg.cmpReg(R9, R8);
+  cg.jcc(Jcc::Gt, fallback);
+  cg.jcc(Jcc::Lt, accumulate);
+  cg.cmpImm32(Rax, 7);
+  cg.jcc(Jcc::Gt, fallback);
+  cg.bind(accumulate);
+  cg.imulImm32(R9, R9, 10);
+  cg.addReg(R9, Rax);
+  cg.addImm32(Rdx, 1);
+  cg.jmp(parseLoop);
+  cg.bind(parsed);
+  cg.movzxFromMem(Rax, R10, 0);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, positive);
+  cg.negReg(R9);
+  cg.bind(positive);
+  cg.movReg(Rdx, R9);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(done);
+  cg.bind(fallback);
+  cg.movReg(Rdi, R10);
+  cg.movReg(Rsi, Rcx);
+  cg.subReg(Rsi, R10);
+  cg.callLabel(env.intTextParser);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, badOverflow);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(done);
+
+  cg.bind(done);
+  cg.movImm(Rax, kTagInt);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+  cg.bind(badNoDigits);
+  emitFailCall(cg, env.fail, msgNoDigits);
+  cg.bind(badOverflow);
+  emitFailCall(cg, env.fail, msgOverflow);
+}
+
+// `AotValue oskel_builtin_string_parse_double_at(...)`: the bound
+// `s.parseDoubleAt(offset)`. The scan follows the JSON number grammar (sign,
+// digits, optional fraction and exponent) and the prefix is parsed by the
+// correctly rounded `oskel_parse_double`, so the value matches the hosted
+// `strtod` exactly.
+void emitStringParseDoubleAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                                   CodeGen::Label parseDouble, const DataBlob& msgArgc,
+                                   const DataBlob& msgType, const DataBlob& msgRange,
+                                   const DataBlob& msgNoNumber, const DataBlob& msgOutOfRange) {
+  constexpr std::int64_t kScratchBytes = static_cast<std::int64_t>(parse_float::kParseScratchBytes);
+  constexpr std::int64_t kFrame = (kScratchBytes + 8 + 15) & ~static_cast<std::int64_t>(15);
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+  CodeGen::Label badNoNumber = cg.newLabel();
+  CodeGen::Label badOutOfRange = cg.newLabel();
+  CodeGen::Label digits = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label fraction = cg.newLabel();
+  CodeGen::Label fractionDigits = cg.newLabel();
+  CodeGen::Label exponent = cg.newLabel();
+  CodeGen::Label exponentSign = cg.newLabel();
+  CodeGen::Label exponentDigits = cg.newLabel();
+  CodeGen::Label exponentSign2 = cg.newLabel();
+  CodeGen::Label exponentDigitsLoop = cg.newLabel();
+  CodeGen::Label exponentDone = cg.newLabel();
+  CodeGen::Label doneScan = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kFrame));
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // offset
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movFromMem(R9, R12, 0);  // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(R10, R12);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R8);  // first byte
+  cg.movReg(R11, R12);
+  cg.addImm32(R11, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R11, R9);  // one past the last byte
+  cg.movReg(Rcx, R10);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digits);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, exponentSign);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, digits);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(digits);
+
+  cg.bind(exponentSign);
+  cg.addImm32(Rcx, 1);
+  cg.bind(digits);
+  cg.movReg(Rdx, Rcx);
+  CodeGen::Label digitLoop = cg.newLabel();
+  cg.bind(digitLoop);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digitsDone);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, digitsDone);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(digitLoop);
+  cg.bind(digitsDone);
+  cg.cmpReg(Rcx, Rdx);
+  cg.jcc(Jcc::Eq, badNoNumber);
+  cg.movReg(Rbx, Rcx);  // end of the integer part
+
+  cg.bind(fraction);
+  cg.movReg(Rdx, Rcx);
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, exponent);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '.');
+  cg.jcc(Jcc::Ne, exponent);
+  cg.movzxFromMem(Rax, Rdx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponent);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponent);
+  cg.addImm32(Rcx, 2);
+  cg.bind(fractionDigits);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, exponent);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponent);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponent);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(fractionDigits);
+
+  cg.bind(exponent);
+  cg.movReg(Rdx, Rcx);
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, doneScan);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, 'e');
+  cg.jcc(Jcc::Eq, exponentDigits);
+  cg.cmpImm32(Rax, 'E');
+  cg.jcc(Jcc::Ne, doneScan);
+  cg.bind(exponentDigits);
+  cg.movReg(R8, Rdx);  // exponent digit start
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, exponentDone);
+  cg.movzxFromMem(Rax, R8, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, exponentSign2);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, exponentDigitsLoop);
+  cg.bind(exponentSign2);
+  cg.addImm32(R8, 1);
+  cg.bind(exponentDigitsLoop);
+  cg.movReg(Rdx, R8);
+  CodeGen::Label expLoop = cg.newLabel();
+  cg.bind(expLoop);
+  cg.cmpReg(R8, R11);
+  cg.jcc(Jcc::Ae, exponentDone);
+  cg.movzxFromMem(Rax, R8, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponentDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponentDone);
+  cg.addImm32(R8, 1);
+  cg.jmp(expLoop);
+  cg.bind(exponentDone);
+  cg.cmpReg(R8, Rdx);
+  cg.jcc(Jcc::Eq, doneScan);
+  cg.movReg(Rcx, R8);
+
+  cg.bind(doneScan);
+  cg.movReg(Rdi, R10);
+  cg.movReg(Rsi, Rcx);
+  cg.subReg(Rsi, R10);
+  cg.movReg(Rcx, Rsp);
+  cg.movReg(Rdx, Rsp);
+  cg.addImm32(Rdx, static_cast<std::int32_t>(kScratchBytes));
+  cg.callLabel(parseDouble);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, done);
+  cg.jmp(badOutOfRange);
+
+  cg.bind(done);
+  cg.movFromMem(Rdx, Rsp, static_cast<std::int32_t>(kScratchBytes));
+  cg.movImm(Rax, kTagDouble);
+  cg.addImm32(Rsp, static_cast<std::int32_t>(kFrame));
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+  cg.bind(badNoNumber);
+  emitFailCall(cg, env.fail, msgNoNumber);
+  cg.bind(badOutOfRange);
+  emitFailCall(cg, env.fail, msgOutOfRange);
+}
+
 // `AotValue oskel_builtin_string_substr(...)`: the bound `s.substr(start?,
 // length?)`, the hosted body. `start` counts code points, a negative start
 // counts from the end, both ends clamp to the code-point length, a negative
@@ -8878,14 +9213,14 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   // compares against and the labels are where each match binds its closure.
   // The order is the order `bindStringMethod`'s method table uses, so the
   // selector and the name list cannot drift apart.
-  const std::array<CodeGen::Label, 22> kStringMethodConsts = {
+  const std::array<CodeGen::Label, 24> kStringMethodConsts = {
       env.upperConst,        env.lowerConst,       env.trimConst,        env.trimStartConst,
       env.trimEndConst,      env.containsStrConst, env.startsWithConst,  env.endsWithConst,
       env.indexOfStrConst,   env.substrConst,      env.reversedStrConst, env.repeatConst,
       env.splitConst,        env.linesConst,       env.charsConst,       env.replaceConst,
       env.replaceFirstConst, env.padStartConst,    env.padEndConst,      env.byteAtConst,
-      env.byteIndexOfConst,  env.byteSliceConst};
-  std::array<CodeGen::Label, 22> strBind;
+      env.byteIndexOfConst,  env.byteSliceConst,   env.parseIntAtConst,  env.parseDoubleAtConst};
+  std::array<CodeGen::Label, 24> strBind;
   for (auto& l : strBind) l = cg.newLabel();
   CodeGen::Label strMethods = cg.newLabel();
   CodeGen::Label strNotByteLength = cg.newLabel();
@@ -9168,7 +9503,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
     cg.jcc(Jcc::Ne, strBind[i]);
   }
   cg.jmp(failMember);
-  const std::array<CodeGen::Label, 22> kStringMethodBodies = {
+  const std::array<CodeGen::Label, 24> kStringMethodBodies = {
       env.stringUpperMethod,      env.stringLowerMethod,        env.stringTrimMethod,
       env.stringTrimStartMethod,  env.stringTrimEndMethod,      env.stringContainsMethod,
       env.stringStartsWithMethod, env.stringEndsWithMethod,     env.stringIndexOfMethod,
@@ -9176,7 +9511,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
       env.stringSplitMethod,      env.stringLinesMethod,        env.stringCharsMethod,
       env.stringReplaceMethod,    env.stringReplaceFirstMethod, env.stringPadStartMethod,
       env.stringPadEndMethod,     env.stringByteAtMethod,       env.stringByteIndexOfMethod,
-      env.stringByteSliceMethod};
+      env.stringByteSliceMethod,  env.stringParseIntAtMethod,   env.stringParseDoubleAtMethod};
   for (std::size_t i = 0; i < strBind.size(); ++i) {
     cg.bind(strBind[i]);
     methodTail(kStringMethodBodies[i], env.bindStringMethod, static_cast<std::int64_t>(i), kTagStr);
@@ -22842,6 +23177,16 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgByteSliceArgc = addText("byteSlice() expects 2 arguments");
   DataBlob msgByteSliceStartType = addText("byteSlice() expects an integer start");
   DataBlob msgByteSliceEndType = addText("byteSlice() expects an integer end");
+  DataBlob msgParseIntAtArgc = addText("parseIntAt() expects 1 argument");
+  DataBlob msgParseIntAtType = addText("parseIntAt() expects an integer offset");
+  DataBlob msgParseIntAtRange = addText("parseIntAt() offset out of range");
+  DataBlob msgParseIntAtNoDigits = addText("parseIntAt() no digits at offset");
+  DataBlob msgParseIntAtOverflow = addText("cannot convert this string to int");
+  DataBlob msgParseDoubleAtArgc = addText("parseDoubleAt() expects 1 argument");
+  DataBlob msgParseDoubleAtType = addText("parseDoubleAt() expects an integer offset");
+  DataBlob msgParseDoubleAtRange = addText("parseDoubleAt() offset out of range");
+  DataBlob msgParseDoubleAtNoNumber = addText("parseDoubleAt() no number at offset");
+  DataBlob msgParseDoubleAtOutOfRange = addText("cannot convert this string to double");
   // The bound map methods (PHASE 7c.3g). `clear`/`clone` reuse the array
   // messages above, their text being identical.
   DataBlob msgMapKeysArgc = addText("keys() expects 0 arguments");
@@ -23364,7 +23709,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
        {"upper",      "lower",    "trim",        "trimStart", "trimEnd",      "contains",
         "startsWith", "endsWith", "indexOf",     "substr",    "reversed",     "repeat",
         "split",      "lines",    "chars",       "replace",   "replaceFirst", "padStart",
-        "padEnd",     "byteAt",   "byteIndexOf", "byteSlice"}) {
+        "padEnd",     "byteAt",   "byteIndexOf", "byteSlice",   "parseIntAt",
+        "parseDoubleAt"}) {
     env.stringMethodDisplays.push_back(cg.newLabel());
     env.stringDisplayTexts.emplace_back(nameDisplay("string", method));
   }
@@ -23462,6 +23808,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.stringByteAtMethod = methodLabel("byteAt", handles.stringByteAtMethod);
   env.stringByteIndexOfMethod = methodLabel("byteIndexOf", handles.stringByteIndexOfMethod);
   env.stringByteSliceMethod = methodLabel("byteSlice", handles.stringByteSliceMethod);
+  env.stringParseIntAtMethod = methodLabel("parseIntAt", handles.stringParseIntAtMethod);
+  env.stringParseDoubleAtMethod = methodLabel("parseDoubleAt", handles.stringParseDoubleAtMethod);
   env.upperTable = handles.upperTable;
   env.lowerTable = handles.lowerTable;
   env.upperCount = static_cast<std::int64_t>(kUnicodeUpperRunCount);
@@ -23488,6 +23836,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.byteAtConst = cg.newLabel();
   env.byteIndexOfConst = cg.newLabel();
   env.byteSliceConst = cg.newLabel();
+  env.parseIntAtConst = cg.newLabel();
+  env.parseDoubleAtConst = cg.newLabel();
   env.byteLengthConst = cg.newLabel();
   env.spaceConst = cg.newLabel();
   env.msgUpperArgc = &msgUpperArgc;
@@ -23540,6 +23890,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgByteSliceArgc = &msgByteSliceArgc;
   env.msgByteSliceStartType = &msgByteSliceStartType;
   env.msgByteSliceEndType = &msgByteSliceEndType;
+  env.msgParseIntAtArgc = &msgParseIntAtArgc;
+  env.msgParseIntAtType = &msgParseIntAtType;
+  env.msgParseIntAtRange = &msgParseIntAtRange;
+  env.msgParseIntAtNoDigits = &msgParseIntAtNoDigits;
+  env.msgParseIntAtOverflow = &msgParseIntAtOverflow;
+  env.msgParseDoubleAtArgc = &msgParseDoubleAtArgc;
+  env.msgParseDoubleAtType = &msgParseDoubleAtType;
+  env.msgParseDoubleAtRange = &msgParseDoubleAtRange;
+  env.msgParseDoubleAtNoNumber = &msgParseDoubleAtNoNumber;
+  env.msgParseDoubleAtOutOfRange = &msgParseDoubleAtOutOfRange;
+  env.intTextParser = handles.intTextParser;
   env.bindMapMethod = hasMapMethods ? handles.bindMapMethod : unusedMethod;
   env.mapKeysMethod = methodLabel("keys", handles.mapKeysMethod);
   env.mapValuesMethod = methodLabel("values", handles.mapValuesMethod);
@@ -23855,6 +24216,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitStringByteSliceMethod(cg, handles.stringByteSliceMethod, env, msgByteSliceArgc,
                               msgByteSliceStartType, msgByteSliceEndType);
   }
+  if (usedMethod("parseIntAt")) {
+    emitStringParseIntAtMethod(cg, handles.stringParseIntAtMethod, env, msgParseIntAtArgc,
+                               msgParseIntAtType, msgParseIntAtRange, msgParseIntAtNoDigits,
+                               msgParseIntAtOverflow);
+  }
+  if (usedMethod("parseDoubleAt")) {
+    emitStringParseDoubleAtMethod(cg, handles.stringParseDoubleAtMethod, env,
+                                  parseFloatHandles.parseDouble, msgParseDoubleAtArgc,
+                                  msgParseDoubleAtType, msgParseDoubleAtRange,
+                                  msgParseDoubleAtNoNumber, msgParseDoubleAtOutOfRange);
+  }
   // The bound range methods (PHASE 7c.3l). Same binder as the array and string
   // methods; the bodies mirror the hosted `bindRange`.
   if (hasRangeMethods) {
@@ -23932,6 +24304,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   skipMethod("byteAt", handles.stringByteAtMethod);
   skipMethod("byteIndexOf", handles.stringByteIndexOfMethod);
   skipMethod("byteSlice", handles.stringByteSliceMethod);
+  skipMethod("parseIntAt", handles.stringParseIntAtMethod);
+  skipMethod("parseDoubleAt", handles.stringParseDoubleAtMethod);
   skipMethod("toArray", handles.rangeToArrayMethod);
   skipMethod("contains", handles.rangeContainsMethod);
   emitInitGlobals(cg, handles.initGlobals, handles.alloc, fail, msgOom);
@@ -24600,6 +24974,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitNameConst(env.byteAtConst, "byteAt");
   emitNameConst(env.byteIndexOfConst, "byteIndexOf");
   emitNameConst(env.byteSliceConst, "byteSlice");
+  emitNameConst(env.parseIntAtConst, "parseIntAt");
+  emitNameConst(env.parseDoubleAtConst, "parseDoubleAt");
   emitNameConst(env.byteLengthConst, "byteLength");
   emitNameConst(env.toArrayConst, "toArray");
   emitNameConst(env.spaceConst, " ");

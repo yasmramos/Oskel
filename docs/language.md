@@ -3152,6 +3152,8 @@ assertEq(s[::-1], "olleh");
 | `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
 | `byteIndexOf(byte, start?)` | Byte offset of the first occurrence of a byte (`0..255`) at or after `start`, or `-1`. |
 | `byteSlice(start, end)` | A new string from the **byte** range `[start, end)`, clamped to the string. |
+| `parseIntAt(offset)` | Parses a decimal integer at a **byte** offset without a substring; stops at the first non-digit. |
+| `parseDoubleAt(offset)` | Parses a JSON-style number at a **byte** offset without a substring. |
 
 Details:
 
@@ -3184,6 +3186,15 @@ Details:
   walks a large buffer in a loop should use `byteIndexOf` plus `byteSlice`
   instead of `indexOf` plus `s[a:b]`, which would scan the buffer from the
   start for every slice.
+- `parseIntAt` accepts an optional `+`/`-` and decimal digits and stops at the
+  first other byte: `"v=-12x".parseIntAt(2)` is `-12` and `"7.9".parseIntAt(0)`
+  is `7`. `parseDoubleAt` follows the JSON number grammar (sign, digits,
+  optional fraction and exponent), so it stops before a trailing dot or an
+  incomplete exponent (`"1e".parseDoubleAt(0)` is `1.0`). Both require an
+  in-range byte offset, reject text with no digits/number at that offset and
+  answer `int` and `double` respectively. The AOT and WebAssembly backends scan
+  the source in place, so a numeric field costs no `byteSlice` allocation; the
+  double path uses the same correctly rounded parser as `double(string)`.
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
@@ -3194,6 +3205,8 @@ assertEq("aé".byteLength, 3);
 assertEq("aé".byteAt(0), 97);
 assertEq("aé".byteIndexOf(10), 3);
 assertEq("aé".byteSlice(0, 1), "a");
+assertEq("v=-12x".parseIntAt(2), -12);
+assertEq("v=12.5x".parseDoubleAt(2), 12.5);
 ```
 
 ---
