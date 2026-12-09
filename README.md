@@ -54,6 +54,9 @@ let double = (n: int) => n * 2;
 fn identity(x: any): any { return x; }
 ```
 
+A lambda passed directly as a call argument (`xs.filter(n => n % 2 == 0)`) is a
+callback: its parameter types come from the callee, so they may be omitted.
+
 A file that predates the rule can opt out with a leading `// oskel: loose-types`
 comment, and `--loose-types` does the same for one run; `--strict-types`
 ignores the marker so CI measures the migration. Local variables are still
@@ -596,8 +599,8 @@ for i in 1..=3 {
 // Collections
 let numbers = [1, 2, 3, 4, 5];
 let evenSquares = numbers
-  .filter((n: int) => n % 2 == 0)
-  .map((n: int) => n * n);
+  .filter(n => n % 2 == 0)
+  .map(n => n * n);
 print(evenSquares); // [4, 16]
 
 let person = {name: "Ada", age: 36};

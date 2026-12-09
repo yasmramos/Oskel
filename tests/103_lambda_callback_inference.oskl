@@ -1,0 +1,32 @@
+// Untyped callback lambdas. A lambda passed directly as a call argument may
+// omit its parameter types: the callee supplies the values, so the annotation
+// is redundant. Strict mode still requires one on a named `fn`, on a lambda
+// bound to a variable, and on a lambda that is not a call argument.
+
+let nums = [1, 2, 3, 4, 5];
+
+assertEq(nums.filter(n => n % 2 == 0), [2, 4]);
+assertEq(nums.map(n => n * n), [1, 4, 9, 16, 25]);
+assertEq(nums.find(n => n > 3), 4);
+assertEq(nums.any(n => n > 4), true);
+assertEq(nums.all(n => n > 0), true);
+assertEq(nums.reduce((a, b) => a + b, 0), 15);
+
+var seen = [];
+nums.each(n => seen.push(n * 10));
+assertEq(seen, [10, 20, 30, 40, 50]);
+
+let words = ["ccc", "a", "bb"];
+assertEq(words.sorted((a, b) => len(a) < len(b)), ["a", "bb", "ccc"]);
+
+// Chained calls: every lambda is its own call argument.
+assertEq(nums.filter(n => n > 2).map(n => n * 2), [6, 8, 10]);
+
+// A lambda passed to a user function is the same case.
+fn applyTwice(f: any, v: any): any { return f(f(v)); }
+assertEq(applyTwice(x => x + 3, 1), 7);
+
+// A typed callback still compiles, and its body is checked against the type.
+assertEq(nums.map((n: int) => n + 1), [2, 3, 4, 5, 6]);
+
+print("ok");
