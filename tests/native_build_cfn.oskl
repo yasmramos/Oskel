@@ -38,10 +38,12 @@ print(fns[1]("16.25"));
 // is exported by the UCRT on Windows, where `snprintf` is an inline alias.
 extern "C" {
   fn malloc(size: int): ptr;
+  fn free(p: ptr): void;
 }
 if (arch() == "x86_64") {
   let buf = malloc(64);
   let sprintfFn = cfn(dlsym(lib, "sprintf"), "int(ptr, cstring, ...)");
   print(sprintfFn(buf, "%d-%s", 7, "x"));
   print(type(sprintfFn));
+  free(buf);
 }
