@@ -242,7 +242,8 @@ if(DEFINED OSKEL_CHECK_NO_SNIPPET)
     message(FATAL_ERROR
       "the default build still embeds a source snippet:\n${plain_stderr}")
   endif()
-  if(NOT plain_stderr MATCHES "oskel: [^:\n]*:[0-9]+:[0-9]+:")
+  # The path may carry a drive letter (`D:/a/...`), so a colon cannot end it.
+  if(NOT plain_stderr MATCHES "oskel: .*:[0-9]+:[0-9]+:")
     message(FATAL_ERROR
       "the no-snippet binary lost the source position:\n${plain_stderr}")
   endif()
