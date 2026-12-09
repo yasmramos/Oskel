@@ -897,10 +897,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
       passes, and it does so only with the collector enabled (with the state
       slot forced off the image prints `std.fs ok`). The fixture bisects to
-      `testCopyFile`, but its body copied out of the fixture runs clean, so the
-      trigger is layout-dependent: it needs the whole program's allocation
-      pattern, which is the shape a large free list plus a first fit is worth
-      testing against. A 20 000-part interpolation inside `mem.scoped` also
+      `testCopyFile`, and it is the **large block** path: drop the
+      `"0123456789abcdef".repeat(5000)` part -- an 80 KB string, so a block
+      above `kGcMaxSmall` -- and the whole fixture prints `std.fs ok`. Its body
+      copied out of the fixture runs clean, so the trigger needs the fixture's
+      own allocation pattern on top: the large free list and its first fit are
+      the first place to look. A 20 000-part interpolation inside `mem.scoped` also
       still loses bytes.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
