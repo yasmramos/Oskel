@@ -837,6 +837,55 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       `mem.scoped` where its values do not escape, bounds the input with
       `--limit`, or runs on the VM.
 
+      **The collector, first attempt -- not landed.** The design needs no new
+      token, AST node, parser rule or opcode: the collection point is the
+      existing `oskel_alloc` failure path, so the JIT still compiles every
+      proto. A block carries an 8-byte header (`size | mark`); the chunk footer
+      grew from 16 to 64 bytes to hold the base, the mapped length, the
+      previous chunk, the high-water, the free-list high-water, the page table
+      and the state block; and each chunk carries a page table (8 bytes per
+      4 KiB page) mapping a page to the first block that starts in it, so
+      `mark_word` resolves an interior pointer without walking from the chunk
+      base. The state block holds the chunk list, the mark-stack top, the
+      reentrancy guard, the retry flag, 256 size-class heads (8-byte steps plus
+      a large list) and the freed count. The collector is mark-and-sweep over
+      every chunk: dump the whole register file, scan the stack up to the root
+      frame's high-water, scan the globals table, mark the state block through
+      its own header and never scan it (its free lists are metadata), then
+      drain a worklist that scans each block's words conservatively. `alloc`
+      retries once after a collection that freed something and maps a chunk
+      otherwise, so a request larger than every freed block cannot sweep
+      forever.
+
+      Nine rules came out of it, each a real crash first: the high-water must
+      be published from the **saved** cursor, because the cursor register holds
+      the state block by then; the page table is **rebuilt** per collection,
+      because an entry left by an earlier one names a block a rewind has since
+      overwritten; a walk that would wrap or leave the chunk stops instead of
+      dereferencing; the walk is bounded by the high-water, not by the chunk's
+      block limit, because a rejected allocation leaves its header at the
+      cursor; a zero-byte request still needs an 8-byte block, since the size
+      class is `size / 8 - 1` and would index one head before the table; the
+      free lists store **payload** addresses, so the allocator must not add 8;
+      **every** general register is a root, because the emitted helpers keep
+      live pointers in the caller-saved ones across an allocation
+      (`oskel_concat` reads its second operand out of rsi after `alloc`
+      returns); a clear-marks pass runs before marking, because a block the
+      previous sweep skipped keeps its bit and "already marked" means "already
+      scanned"; and a retried request that still does not fit maps a chunk
+      instead of collecting again.
+
+      It holds the peak footprint flat and passes strings, maps, closures,
+      nested calls and a loop that streams garbage, but it is **not correct
+      yet**: the items block of an array and the cell of a captured local are
+      freed while live. Instrumented runs showed the array block *is* marked,
+      pushed and scanned, and that `mark_word` finds a containing block for
+      every in-range word, so the remaining suspect is the sweep's walk reading
+      a header differently from the mark phase, or a block the frame rewind
+      hands back below the free-list high-water. The work is preserved on the
+      local branch `wip/arena-collector`; resume from there rather than from
+      the description.
+
     A native JSON scanner would only move the allocation.
 
 ---
