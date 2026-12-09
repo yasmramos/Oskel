@@ -31,16 +31,17 @@ print(fns[0](-5));
 print(fns[1]("16.25"));
 
 // A C variadic travels through the same thunk shape, so the tail walk and the
-// `al` vector count must survive the indirect call: `snprintf` returns the
+// `al` vector count must survive the indirect call: `sprintf` returns the
 // length it wrote, which a mis-marshalled tail changes or crashes on. The VM
 // only marshals a variadic C call on x86-64, so the arm64 development host
-// skips this part; a hosted image is x86-64, where it always runs.
+// skips this part; a hosted image is x86-64, where it always runs. `sprintf`
+// is exported by the UCRT on Windows, where `snprintf` is an inline alias.
 extern "C" {
   fn malloc(size: int): ptr;
 }
 if (arch() == "x86_64") {
   let buf = malloc(64);
-  let snprintfFn = cfn(dlsym(lib, "snprintf"), "int(ptr, int, cstring, ...)");
-  print(snprintfFn(buf, 64, "%d-%s", 7, "x"));
-  print(type(snprintfFn));
+  let sprintfFn = cfn(dlsym(lib, "sprintf"), "int(ptr, cstring, ...)");
+  print(sprintfFn(buf, "%d-%s", 7, "x"));
+  print(type(sprintfFn));
 }
