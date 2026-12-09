@@ -171,10 +171,22 @@ stack trace:
 
 The hidden-global store before every instruction is gone by default. The
 lowering now records one row per instruction whose position differs from the
-previous row, `{ u32 pcOffset, u16 line, u16 column }` (8 bytes; the offsets are
-relative to the chunk entry and sorted). The table travels in the image as a
-read-only data blob, and `emitFindCurrentPosition` resolves a return address
-through it only on the fatal path.
+previous row, as a delta-encoded entry relative to the chunk entry. The table
+travels in the image as a read-only data blob, and `emitFindCurrentPosition`
+resolves a return address through it only on the fatal path.
+
+The encoding is the smallest the positions fit:
+
+| Encoding | Row | Condition |
+| --- | --- | --- |
+| 5 bytes | `u16 pcDelta, u16 line, u8 column` | the normal case |
+| 6 bytes | `u16 pcDelta, u16 line, u16 column` | a column above 255 |
+| 8 bytes | `u32 pcOffset, u32 packedLineColumn` | a PC gap above 65535 |
+
+The offsets are relative to the chunk entry and sorted; `pcDelta` is the
+difference from the previous row. A value that does not fit never wraps: the
+whole table falls back to the next encoding, so a report cannot point at a
+truncated position.
 
 - **The lookup is a linear scan.** The table is small (tens of thousands of
   rows, not one per instruction after deduplication) and is read once, when the
@@ -195,10 +207,12 @@ through it only on the fatal path.
   older image shape. `--source-table` remains accepted and is now a no-op; the
   table is the default. `--no-source-positions` still wins over both and emits
   neither stores nor table, preserving the frozen image byte for byte.
-- **Measured effect:** `examples/osklog` goes from 1,277,689 to 1,058,329 bytes
-  (-219,360, 17.2%) with the table. A tiny program can be a few bytes larger
-  than the inline form because the table has a fixed header, but the gap turns
-  negative as soon as the program has more than a few dozen positions.
+- **Measured effect:** `examples/osklog` goes from 1,277,689 to 1,027,121 bytes
+  (-250,568, 19.6%) with the table. The 5-byte delta form alone saves 31,264
+  bytes over the first 8-byte table (1,058,385 bytes). A tiny program can be a
+  few bytes larger than the inline form because the table has a fixed header,
+  but the gap turns negative as soon as the program has more than a few dozen
+  positions.
 
 ## 4. Increments
 

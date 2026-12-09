@@ -845,14 +845,16 @@ struct AotRuntimeExtras {
   // or -1 when no position tracking is emitted.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
-  // The optional PC -> (line, column) side table. Each entry is two 32-bit
-  // little-endian words: a code offset relative to `sourceCodeBase`, and a
-  // packed `line | (column << 16)`. `sourceProgramBytes` bounds the program
-  // code, so a return address in a runtime helper is not mistaken for one in
-  // the chunk.
+  // The optional PC -> (line, column) side table. `sourceTableEncoding` is 5
+  // (delta u16, line u16, column u8), 6 (delta u16, line u16, column u16) or 8
+  // (absolute offset u32, packed line/column u32). The lowering picks the
+  // smallest form the source positions fit. `sourceProgramBytes` bounds the
+  // program code, so a return address in a runtime helper is not mistaken for
+  // one in the chunk.
   const std::uint8_t* sourceTable = nullptr;
   std::size_t sourceTableSize = 0;
   std::size_t sourceTableEntries = 0;
+  int sourceTableEncoding = 5;
   int sourceStackTopSlot = -1;
   CodeGen::Label sourceCodeBase;
   std::size_t sourceProgramBytes = 0;

@@ -372,6 +372,14 @@ struct SourcePositionEntry {
 struct SourcePositionTable {
   std::vector<SourcePositionEntry> entries;
   std::size_t base = 0;
+  // A 16-bit delta is enough for every instruction gap in practice, and a
+  // column fits in one byte for every source line that is not minified. The
+  // table picks the smallest encoding it can represent and falls back instead
+  // of wrapping a value that would point a report at the wrong position.
+  // 5: delta u16, line u16, column u8.
+  // 6: delta u16, line u16, column u16.
+  // 8: absolute offset u32, packed line/column u32.
+  std::uint8_t encoding = 5;
 
   void record(std::size_t offset, int line, int col) {
     if (offset < base) return;
@@ -379,7 +387,14 @@ struct SourcePositionTable {
     if (!entries.empty() && entries.back().offset == relative) {
       entries.back().line = static_cast<std::uint16_t>(line);
       entries.back().col = static_cast<std::uint16_t>(col);
+      if (col > 0xFF && encoding < 6) encoding = 6;
       return;
+    }
+    const std::uint32_t previous = entries.empty() ? 0 : entries.back().offset;
+    if (relative - previous > 0xFFFF) {
+      encoding = 8;
+    } else if (col > 0xFF && encoding < 6) {
+      encoding = 6;
     }
     entries.push_back(
         {relative, static_cast<std::uint16_t>(line), static_cast<std::uint16_t>(col)});
@@ -387,15 +402,29 @@ struct SourcePositionTable {
 
   std::vector<std::uint8_t> bytes() const {
     std::vector<std::uint8_t> out;
-    out.reserve(entries.size() * 8);
-    for (const SourcePositionEntry& entry : entries) {
-      const std::uint32_t packed =
-          static_cast<std::uint32_t>(entry.line) | (static_cast<std::uint32_t>(entry.col) << 16);
-      for (std::uint32_t word : {entry.offset, packed}) {
-        for (int i = 0; i < 4; ++i) {
-          out.push_back(static_cast<std::uint8_t>((word >> (8 * i)) & 0xFF));
+    out.reserve(entries.size() * encoding);
+    if (encoding == 8) {
+      for (const SourcePositionEntry& entry : entries) {
+        const std::uint32_t packed =
+            static_cast<std::uint32_t>(entry.line) | (static_cast<std::uint32_t>(entry.col) << 16);
+        for (std::uint32_t word : {entry.offset, packed}) {
+          for (int i = 0; i < 4; ++i) {
+            out.push_back(static_cast<std::uint8_t>((word >> (8 * i)) & 0xFF));
+          }
         }
       }
+      return out;
+    }
+    std::uint32_t previous = 0;
+    for (const SourcePositionEntry& entry : entries) {
+      const std::uint16_t delta = static_cast<std::uint16_t>(entry.offset - previous);
+      previous = entry.offset;
+      for (std::uint16_t word : {delta, entry.line}) {
+        out.push_back(static_cast<std::uint8_t>(word & 0xFF));
+        out.push_back(static_cast<std::uint8_t>((word >> 8) & 0xFF));
+      }
+      out.push_back(static_cast<std::uint8_t>(entry.col & 0xFF));
+      if (encoding == 6) out.push_back(static_cast<std::uint8_t>((entry.col >> 8) & 0xFF));
     }
     return out;
   }
@@ -5013,6 +5042,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     extras.sourceTable = sourceTableBytes.data();
     extras.sourceTableSize = sourceTableBytes.size();
     extras.sourceTableEntries = sourceTable.entries.size();
+    extras.sourceTableEncoding = sourceTable.encoding;
     extras.sourceStackTopSlot = sourceStackTopSlot;
     extras.sourceCodeBase = chunkEntry;
     extras.sourceProgramBytes = cg.offset() - static_cast<std::size_t>(chunkOffset);

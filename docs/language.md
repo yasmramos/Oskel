@@ -6039,7 +6039,9 @@ oskel build app.oskl --mode hosted --link-lib SDL3 -o app   # custom SDL3
 By default the source position comes from a PC → line/column side table, so the
 program's own code has no per-instruction position stores; the fatal path
 resolves the failing return address through the table before printing the
-snippet and the trace. `--inline-source-positions` keeps the older stores
+snippet and the trace. Rows are delta-encoded (5 bytes normally, 6 for a column
+above 255, 8 for a PC gap above 65535), so the table stays small without
+truncating a position. `--inline-source-positions` keeps the older stores
 instead (larger image); `--source-table` remains accepted and names the
 default.
 

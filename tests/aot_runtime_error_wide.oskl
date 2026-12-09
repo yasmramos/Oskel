@@ -1,0 +1,2 @@
+// expect-exit: 70
+print(                                                                                                                                                                                                                                                                                                            chr(0xD800));
