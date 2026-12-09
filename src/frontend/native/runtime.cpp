@@ -345,6 +345,7 @@ struct CollectionEnv {
   CodeGen::Label stringReplaceFirstMethod;
   CodeGen::Label stringPadStartMethod;
   CodeGen::Label stringPadEndMethod;
+  CodeGen::Label stringByteAtMethod;
   // Helpers the string bodies share: `strNew` builds an `AotString` from
   // bytes and `sbNew`/`sbAppend`/`sbAppendByte` drive a growable builder.
   CodeGen::Label strNew;
@@ -384,6 +385,8 @@ struct CollectionEnv {
   CodeGen::Label replaceFirstConst; // data: the string "replaceFirst"
   CodeGen::Label padStartConst;    // data: the string "padStart"
   CodeGen::Label padEndConst;      // data: the string "padEnd"
+  CodeGen::Label byteAtConst;      // data: the string "byteAt"
+  CodeGen::Label byteLengthConst;  // data: the string "byteLength"
   CodeGen::Label spaceConst;       // data: the string " " (the default pad fill)
   const DataBlob* msgUpperArgc;
   const DataBlob* msgLowerArgc;
@@ -415,6 +418,9 @@ struct CollectionEnv {
   const DataBlob* msgReplaceFirstSearchType;
   const DataBlob* msgReplaceFirstReplType;
   const DataBlob* msgReplaceFirstEmpty;
+  const DataBlob* msgByteAtArgc;
+  const DataBlob* msgByteAtType;
+  const DataBlob* msgByteAtRange;
   const DataBlob* msgPadStartArgc;
   const DataBlob* msgPadStartWidthType;
   const DataBlob* msgPadStartFillType;
@@ -5379,6 +5385,53 @@ void emitStringRepeatMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
+// `AotValue oskel_builtin_string_byte_at(...)`: the bound `s.byteAt(index)`.
+// Byte offsets are physical UTF-8 bytes, so no code-point walk or string
+// allocation happens here; a negative or past-the-end offset is the hosted
+// `byteAt() index out of range` error.
+void emitStringByteAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                            const DataBlob& msgArgc, const DataBlob& msgType,
+                            const DataBlob& msgRange) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // index
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);  // text
+  cg.movFromMem(R9, R12, 0);            // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(Rdi, R12);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(Rdi, R8);
+  cg.movzxFromMem(Rdx, Rdi, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);  // index payload, for the quoted type
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+}
+
 // `long oskel_str_byte_at(AotString* text, long index)`: the byte offset of the
 // `index`-th code point in `text`, or the byte length when `index` is at or past
 // the end. The receiver is read only.
@@ -7731,16 +7784,16 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   // compares against and the labels are where each match binds its closure.
   // The order is the order `bindStringMethod`'s method table uses, so the
   // selector and the name list cannot drift apart.
-  const std::array<CodeGen::Label, 19> kStringMethodConsts = {
-      env.upperConst, env.lowerConst, env.trimConst, env.trimStartConst,
-      env.trimEndConst, env.containsStrConst, env.startsWithConst,
-      env.endsWithConst, env.indexOfStrConst, env.substrConst,
-      env.reversedStrConst, env.repeatConst, env.splitConst, env.linesConst,
-      env.charsConst, env.replaceConst, env.replaceFirstConst,
-      env.padStartConst, env.padEndConst};
-  std::array<CodeGen::Label, 19> strBind;
+  const std::array<CodeGen::Label, 20> kStringMethodConsts = {
+      env.upperConst,        env.lowerConst,       env.trimConst,        env.trimStartConst,
+      env.trimEndConst,      env.containsStrConst, env.startsWithConst,  env.endsWithConst,
+      env.indexOfStrConst,   env.substrConst,      env.reversedStrConst, env.repeatConst,
+      env.splitConst,        env.linesConst,       env.charsConst,       env.replaceConst,
+      env.replaceFirstConst, env.padStartConst,    env.padEndConst,      env.byteAtConst};
+  std::array<CodeGen::Label, 20> strBind;
   for (auto& l : strBind) l = cg.newLabel();
   CodeGen::Label strMethods = cg.newLabel();
+  CodeGen::Label strNotByteLength = cg.newLabel();
 
   // A bound method: bind it, or call the body it selects.
   auto methodTail = [&](CodeGen::Label body, CodeGen::Label binder, std::int64_t which,
@@ -7989,6 +8042,15 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.bind(str);
   cg.movFromMem(Rdi, Rbp, -24);
+  cg.leaRipLabel(Rsi, env.byteLengthConst);
+  cg.callLabel(env.strEq);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, strNotByteLength);
+  cg.movFromMem(Rdx, R12, 0);  // byte length, O(1)
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(valueDone);
+  cg.bind(strNotByteLength);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.leaRipLabel(Rsi, env.lengthConst);
   cg.callLabel(env.strEq);
   cg.testReg(Rax);
@@ -7999,7 +8061,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.movImm(Rax, kTagInt);
   cg.jmp(valueDone);
 
-  // A string method: the twelve bound names, tried in selector order. Each
+  // A string method: the twenty bound names, tried in selector order. Each
   // comparison goes through `strEq`; a match binds the closure and the call
   // site invokes it. An unknown name still reports "type has no member".
   cg.bind(strMethods);
@@ -8011,14 +8073,14 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
     cg.jcc(Jcc::Ne, strBind[i]);
   }
   cg.jmp(failMember);
-  const std::array<CodeGen::Label, 19> kStringMethodBodies = {
+  const std::array<CodeGen::Label, 20> kStringMethodBodies = {
       env.stringUpperMethod,      env.stringLowerMethod,        env.stringTrimMethod,
       env.stringTrimStartMethod,  env.stringTrimEndMethod,      env.stringContainsMethod,
       env.stringStartsWithMethod, env.stringEndsWithMethod,     env.stringIndexOfMethod,
       env.stringSubstrMethod,     env.stringReversedMethod,     env.stringRepeatMethod,
       env.stringSplitMethod,      env.stringLinesMethod,        env.stringCharsMethod,
       env.stringReplaceMethod,    env.stringReplaceFirstMethod, env.stringPadStartMethod,
-      env.stringPadEndMethod};
+      env.stringPadEndMethod,     env.stringByteAtMethod};
   for (std::size_t i = 0; i < strBind.size(); ++i) {
     cg.bind(strBind[i]);
     methodTail(kStringMethodBodies[i], env.bindStringMethod, static_cast<std::int64_t>(i), kTagStr);
@@ -21615,6 +21677,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgPadEndFillType = addText("padEnd() expects a string fill");
   DataBlob msgPadEndEmpty = addText("padEnd() fill cannot be empty");
   DataBlob msgPadEndTooLarge = addText("padEnd() result is too large");
+  DataBlob msgByteAtArgc = addText("byteAt() expects 1 argument");
+  DataBlob msgByteAtType = addText("byteAt() expects an integer index");
+  DataBlob msgByteAtRange = addText("byteAt() index out of range");
   // The bound map methods (PHASE 7c.3g). `clear`/`clone` reuse the array
   // messages above, their text being identical.
   DataBlob msgMapKeysArgc = addText("keys() expects 0 arguments");
@@ -22079,7 +22144,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       usedMethod("endsWith") || usedMethod("indexOf") || usedMethod("substr") ||
       usedMethod("reversed") || usedMethod("repeat") || usedMethod("split") ||
       usedMethod("lines") || usedMethod("chars") || usedMethod("replace") ||
-      usedMethod("replaceFirst") || usedMethod("padStart") || usedMethod("padEnd");
+      usedMethod("replaceFirst") || usedMethod("padStart") || usedMethod("padEnd") ||
+      usedMethod("byteAt");
   const bool hasRangeMethods = usedMethod("toArray") || usedMethod("contains");
   // Collection helpers reference one another and the printers, so the env is
   // built from the handles and the labels above before any of them is emitted.
@@ -22132,11 +22198,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     env.mapMethodDisplays.push_back(cg.newLabel());
     env.mapDisplayTexts.emplace_back(nameDisplay("map", method));
   }
-  for (const char* method : {"upper", "lower", "trim", "trimStart", "trimEnd",
-                             "contains", "startsWith", "endsWith", "indexOf",
-                             "substr", "reversed", "repeat", "split", "lines",
-                             "chars", "replace", "replaceFirst", "padStart",
-                             "padEnd"}) {
+  for (const char* method :
+       {"upper",    "lower",   "trim",         "trimStart", "trimEnd", "contains", "startsWith",
+        "endsWith", "indexOf", "substr",       "reversed",  "repeat",  "split",    "lines",
+        "chars",    "replace", "replaceFirst", "padStart",  "padEnd",  "byteAt"}) {
     env.stringMethodDisplays.push_back(cg.newLabel());
     env.stringDisplayTexts.emplace_back(nameDisplay("string", method));
   }
@@ -22229,6 +22294,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.stringReplaceFirstMethod = methodLabel("replaceFirst", handles.stringReplaceFirstMethod);
   env.stringPadStartMethod = methodLabel("padStart", handles.stringPadStartMethod);
   env.stringPadEndMethod = methodLabel("padEnd", handles.stringPadEndMethod);
+  env.stringByteAtMethod = methodLabel("byteAt", handles.stringByteAtMethod);
   env.upperTable = handles.upperTable;
   env.lowerTable = handles.lowerTable;
   env.upperCount = static_cast<std::int64_t>(kUnicodeUpperRunCount);
@@ -22252,6 +22318,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.replaceFirstConst = cg.newLabel();
   env.padStartConst = cg.newLabel();
   env.padEndConst = cg.newLabel();
+  env.byteAtConst = cg.newLabel();
+  env.byteLengthConst = cg.newLabel();
   env.spaceConst = cg.newLabel();
   env.msgUpperArgc = &msgUpperArgc;
   env.msgLowerArgc = &msgLowerArgc;
@@ -22293,6 +22361,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgPadEndFillType = &msgPadEndFillType;
   env.msgPadEndEmpty = &msgPadEndEmpty;
   env.msgPadEndTooLarge = &msgPadEndTooLarge;
+  env.msgByteAtArgc = &msgByteAtArgc;
+  env.msgByteAtType = &msgByteAtType;
+  env.msgByteAtRange = &msgByteAtRange;
   env.bindMapMethod = hasMapMethods ? handles.bindMapMethod : unusedMethod;
   env.mapKeysMethod = methodLabel("keys", handles.mapKeysMethod);
   env.mapValuesMethod = methodLabel("values", handles.mapValuesMethod);
@@ -22522,7 +22593,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                          methodLabel("replace", handles.stringReplaceMethod),
                          methodLabel("replaceFirst", handles.stringReplaceFirstMethod),
                          methodLabel("padStart", handles.stringPadStartMethod),
-                         methodLabel("padEnd", handles.stringPadEndMethod)},
+                         methodLabel("padEnd", handles.stringPadEndMethod),
+                         methodLabel("byteAt", handles.stringByteAtMethod)},
                         env.stringMethodDisplays);
   }
   if (usedMethod("upper")) emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);
@@ -22571,6 +22643,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (usedMethod("padEnd"))
     emitStringPadMethod(cg, handles.stringPadEndMethod, env, msgPadEndArgc, msgPadEndWidthType,
                         msgPadEndFillType, msgPadEndEmpty, msgPadEndTooLarge, false);
+  if (usedMethod("byteAt"))
+    emitStringByteAtMethod(cg, handles.stringByteAtMethod, env, msgByteAtArgc, msgByteAtType,
+                           msgByteAtRange);
   // The bound range methods (PHASE 7c.3l). Same binder as the array and string
   // methods; the bodies mirror the hosted `bindRange`.
   if (hasRangeMethods) {
@@ -22645,6 +22720,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   skipMethod("replaceFirst", handles.stringReplaceFirstMethod);
   skipMethod("padStart", handles.stringPadStartMethod);
   skipMethod("padEnd", handles.stringPadEndMethod);
+  skipMethod("byteAt", handles.stringByteAtMethod);
   skipMethod("toArray", handles.rangeToArrayMethod);
   skipMethod("contains", handles.rangeContainsMethod);
   emitInitGlobals(cg, handles.initGlobals, handles.alloc, fail, msgOom);
@@ -23310,6 +23386,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitNameConst(env.replaceFirstConst, "replaceFirst");
   emitNameConst(env.padStartConst, "padStart");
   emitNameConst(env.padEndConst, "padEnd");
+  emitNameConst(env.byteAtConst, "byteAt");
+  emitNameConst(env.byteLengthConst, "byteLength");
   emitNameConst(env.toArrayConst, "toArray");
   emitNameConst(env.spaceConst, " ");
   // The `repr`/`str` text of each bound method value, the same raw `AotString`

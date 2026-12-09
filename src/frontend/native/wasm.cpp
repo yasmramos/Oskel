@@ -165,8 +165,9 @@ constexpr std::uint64_t kMethodStrPadStart = 51;
 constexpr std::uint64_t kMethodStrPadEnd = 52;
 constexpr std::uint64_t kMethodRangeToArray = 53;
 constexpr std::uint64_t kMethodRangeContains = 54;
-constexpr std::size_t kMethodCount = 55;
-static_assert(kMethodRangeContains + 1 == kMethodCount,
+constexpr std::uint64_t kMethodStrByteAt = 55;
+constexpr std::size_t kMethodCount = 56;
+static_assert(kMethodStrByteAt + 1 == kMethodCount,
               "the last method selector must match the helper count");
 
 // The method names a static member read can reach. The same name may belong to
@@ -234,6 +235,7 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"padEnd", kMethodStrPadEnd},
     {"toArray", kMethodRangeToArray},
     {"contains", kMethodRangeContains},
+    {"byteAt", kMethodStrByteAt},
 };
 static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
 
@@ -925,6 +927,7 @@ struct Runtime {
                 sRepeatLarge = 0, sReplaceEmpty = 0, sReplaceFirstEmpty = 0,
                 sPadStartFill = 0, sPadEndFill = 0, sPadStartLarge = 0,
                 sPadEndLarge = 0;
+  std::uint32_t sByteAt = 0, sByteLength = 0, sByteAtIndex = 0, sByteAtRange = 0;
   std::uint32_t upperTable = 0, lowerTable = 0;
   std::uint32_t upperCount = 0, lowerCount = 0;
   // PHASE 9.4: only the bound methods the program can reach keep a body, and
@@ -1269,6 +1272,10 @@ struct Runtime {
     sRepeat = pool.addString("repeat");
     sPadStart = pool.addString("padStart");
     sPadEnd = pool.addString("padEnd");
+    sByteAt = pool.addString("byteAt");
+    sByteLength = pool.addString("byteLength");
+    sByteAtIndex = pool.addString("byteAt() expects an integer index");
+    sByteAtRange = pool.addString("byteAt() index out of range");
     sStrArg = pool.addString("expects a string argument");
     sIntArg = pool.addString("expects an integer argument");
     sRepeatNegative = pool.addString("repeat() count cannot be negative");
@@ -5954,6 +5961,18 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Eq();
   f.if_();
   f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteLength));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  f.i64c(static_cast<std::int64_t>(kInt));
+  f.lget(1);
+  f.i32WrapI64();
+  f.i32Load(0);
+  f.i64ExtendI32U();
+  valueTail();
+  f.end();
+  f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sLength));
   f.call(strCmp);
   f.i32Eqz();
@@ -6096,6 +6115,13 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i32Eqz();
   f.if_();
   methodTail("string", "padEnd", kMethodStrPadEnd);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "byteAt", kMethodStrByteAt);
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -6517,6 +6543,7 @@ void Runtime::reserveArrayMethods() {
   methodHelpers.push_back(m.reserveFunction(tMethod));  // string.padEnd
   methodHelpers.push_back(m.reserveFunction(tMethod));  // range.toArray
   methodHelpers.push_back(m.reserveFunction(tMethod));  // range.contains
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteAt
 }
 
 void Runtime::emitArrayMethods() {
@@ -9488,6 +9515,44 @@ void Runtime::emitStringMethods() {
     f.call(strReverse);
     f.lset(result);
     retStr(f, result);
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrByteAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), index = f.addLocal(kI32), len = f.addLocal(kI32);
+    arity1(f, kMethodStrByteAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteAtIndex, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(index);
+    f.lget(index);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(index);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sByteAtRange);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(header);
+    f.lget(index);
+    f.i32Add();
+    f.i32Load8u(8);
+    f.i64ExtendI32U();
+    f.ret();
   }
   {
     Func f(m, methodHelpers[kMethodStrRepeat], {kI32, kI32, kI64, kI64});

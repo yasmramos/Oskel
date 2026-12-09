@@ -428,6 +428,7 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
   } else if (object.isStr()) {
     if (name == "length")
       return Value(utf8Length(object.asStr()));
+    if (name == "byteLength") return Value(static_cast<int64_t>(object.asStr().size()));
   } else if (object.isRange()) {
     if (name == "length")
       return Value(object.range().length());

@@ -184,3 +184,12 @@ print("lines uni nl  =", "α\nβ".lines());
 print("split uni chr =", "αβγ".split(""));
 print("padStart uni  =", "αβγ".padStart(5, "·"));
 print("padEnd uni    =", "αβ".padEnd(4, "·"));
+
+print("--- byte access ---");
+print("byteLength as=", "hello".byteLength);
+print("byteLength uni=", "héllo".byteLength);
+print("length uni   =", "héllo".length);
+print("byteAt ascii =", "abc".byteAt(1));
+print("byteAt lead  =", "é".byteAt(0));
+print("byteAt cont  =", "é".byteAt(1));
+print("byteAt empty len=", "".byteLength);
