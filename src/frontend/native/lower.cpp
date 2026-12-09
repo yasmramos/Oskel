@@ -344,6 +344,13 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.jcc(Jcc::B, grew);
     cg.cmpReg(X64Reg::R13, kAotArenaEnd);
     cg.jcc(Jcc::Ae, grew);
+    // The collector puts the blocks it freed on its free lists, and they all
+    // sit below this high-water: rewinding past it would hand the bump path
+    // the same bytes, leaving a list pointing into a live string.
+    cg.movFromMem(X64Reg::R11, kAotArenaEnd, kAotArenaFooterFreeTop);
+    cg.cmpReg(X64Reg::R13, X64Reg::R11);
+    cg.jcc(Jcc::Ae, keep);
+    cg.movReg(X64Reg::R13, X64Reg::R11);
     cg.jmp(keep);
     cg.bind(grew);
     cg.movReg(X64Reg::R13, X64Reg::R10);
@@ -749,6 +756,10 @@ constexpr const char* kAotCallbackStateGlobal = "$callbackState";
 // only when the program calls `pcall`, so a program that does not keeps its
 // image byte for byte.
 constexpr const char* kAotPcallHandlerGlobal = "$pcallHandler";
+// The arena collector's state block (PHASE 14.2): the free lists, the chunk
+// list and the counters every allocation consults. Reserved unconditionally --
+// unlike the tables above, there is no program shape that skips the allocator.
+constexpr const char* kAotGcStateGlobal = "$gcState";
 constexpr const char* kAotPcallKeyGlobal = "$pcallKey";
 
 // The names of the two hidden globals the `clock()` and `args()` builtins read
@@ -4483,6 +4494,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
+  const int gcStateSlot = globals.count++;
+  globals.slotOfName[kAotGcStateGlobal] = gcStateSlot;
+
   // `clock()` subtracts the origin captured at entry (BACKLOG §6 item 25), so
   // the value is elapsed time. The slot exists only when the program reads
   // `clock`, so a program that does not keeps its image byte for byte.
@@ -4587,8 +4601,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.movToMem(kFileBase, localSlotOffset(rootRegisters, rootLocals + 1), X64Reg::Rsi);
   }
   cg.callLabel(entry.initArena);
+  // The footer's block bound and page table have to exist before the first
+  // allocation, and the global table is built *by* allocations.
+  cg.callLabel(rt.gcPrepare);
   cg.movImm(X64Reg::Rdi, globals.count);
   cg.callLabel(rt.initGlobals);
+  // The collector's state block is the first thing allocated after the global
+  // table, so every mark a loop or a frame takes is above it and a rewind can
+  // never hand its bytes back. The bound handed in is the address just above
+  // this frame (six saved registers and the return address), which is where the
+  // stack scan stops: everything the program can hold lives below it.
+  cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, 48);
+  cg.callLabel(rt.gcInit);
   if (sourceStackTopSlot >= 0) {
     cg.movToMem(kAotGlobalBase, 16LL * sourceStackTopSlot + 8, X64Reg::Rsp);
   }
@@ -5076,6 +5100,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.traceFramesSlot = traceFramesSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
+  extras.gcStateSlot = gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
   for (const Bytecode* p : protos) {
     if (reachable.count(p) == 0) continue;

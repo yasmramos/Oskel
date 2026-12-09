@@ -2297,24 +2297,809 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
 // Growth is invisible to the caller: the exhausted chunk is abandoned, the
 // cursor/end pair is repointed at a fresh region and the request is retried
 // from its base.
-void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel) {
+// ---------------------------------------------------------------------------
+// The arena collector (PHASE 14.2)
+// ---------------------------------------------------------------------------
+// The arena is a bump allocator: `oskel_alloc` hands out the next 8-byte run
+// and never reclaims. A frame rewind (PHASE 14.1) and a loop mark hand back
+// what a frame or a turn provably keeps to itself, but a program that builds a
+// long-lived structure while it streams garbage -- `osklog --stats` keeping a
+// table of unique values -- holds everything it ever made.
+//
+// This is a conservative, non-moving mark-sweep over the arena. Conservative
+// because the arena hands out *interior* pointers (`bufferPtrAt`, a `cstring`
+// inside a buffer) and the emitted helpers keep live pointers in machine
+// registers across an allocation (`oskel_concat` reads `rsi` after
+// `oskel_alloc`, by contract); a precise root set would need an audit of every
+// allocation site, and a moving collector would invalidate the interior
+// pointers. Non-moving means a block's address never changes, so a pointer the
+// program holds stays valid while the block is reachable.
+//
+// Every block carries an 8-byte header that `oskel_alloc` writes and the
+// program never sees: its payload size (a multiple of 8) with bit 0 as the mark
+// bit. The pointer the allocator returns is `header + 8`, so no layout changed
+// and the allocation sites are untouched.
+//
+// A conservative mark has to answer "which block contains this word?", so the
+// collector builds a page table per chunk before marking: `pageMap[page]` is
+// the offset of a block that starts at or before that page, or 0 when the page
+// has none and the lookup walks back to the previous non-zero entry. Building
+// it in the collector keeps the allocator's hot path free of it.
+constexpr std::int64_t kGcHead = 0;         // the newest chunk's footer
+constexpr std::int64_t kGcStackTop = 8;     // the stack bound recorded at init
+constexpr std::int64_t kGcLive = 16;        // live bytes after the last sweep
+constexpr std::int64_t kGcThreads = 24;     // live worker threads
+constexpr std::int64_t kGcCollecting = 32;  // reentrancy guard
+// Set after a collection that freed something: the request that triggered it is
+// retried, and if it still does not fit the caller maps a chunk instead of
+// collecting again. Without it a request larger than every freed block would
+// sweep the whole heap forever, because each sweep frees the garbage again.
+constexpr std::int64_t kGcRetried = 40;
+constexpr std::int64_t kGcLarge = 48;  // free list for blocks above 2048
+constexpr std::int64_t kGcFreed = 56;  // blocks the current sweep freed
+constexpr std::int64_t kGcHeads = 64;  // free-list heads, one per size class
+constexpr std::int64_t kGcMaxSmall = 2048;
+constexpr std::int64_t kGcHeadCount = kGcMaxSmall / 8;
+constexpr std::int64_t kGcOverflowRsp =
+    kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
+constexpr std::int64_t kGcStateSize = kGcOverflowRsp + 8;
+// The worklist holds one slot per *live* block, so a program with a big live
+// set needs room for it: 64 K slots. A set larger than this skips the
+// collection (the arena grows instead of reclaiming), which is conservative
+// but never wrong.
+constexpr std::int64_t kGcMarkStackBytes = 1 << 19;
+// The thirteen registers the collector dumps as roots, below its own frame
+// pointer: the whole file except rsp and rbp (stack addresses) and rax (the
+// allocator's scratch, and the register the collector answers in). It must
+// match the pushes in the prologue: one word short and the scan starts past a
+// saved register, one word long and it starts inside the next frame.
+constexpr std::int64_t kGcDumpBytes = 13 * 8;
+
+// `void oskel_gc_prepare_chunk(void)`: finish the footer of the chunk whose
+// address is in r14 -- its block bound, the page-table address, the high-water
+// and a zeroed state pointer -- so `oskel_alloc` can hand out blocks before the
+// collector exists. The prelude writes only the base and the length, and the
+// first allocations build the global table the state block is published in, so
+// this has to run between mapping a chunk and allocating from it. Clobbers rax
+// and the r10/r11 scratch pair, like the allocator itself.
+void emitGcPrepareChunk(CodeGen& cg, CodeGen::Label label) {
+  cg.bind(label);
+  cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLength);
+  cg.movReg(R11, R10);
+  cg.shrImm8(R11, 12);
+  cg.addImm32(R11, 1);
+  cg.shlImm8(R11, 3);  // the page table's bytes
+  cg.addReg(Rax, R10);
+  cg.subRegImm32(Rax, static_cast<std::int32_t>(kAotArenaFooterSize));
+  cg.subReg(Rax, R11);  // pageMap == the block region's end
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPageMap, Rax);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, Rax);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterPrev, 0);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterState, 0);
+  cg.retInsn();
+}
+
+// `void oskel_gc_register_chunk(void)`: link the chunk whose footer is in r14
+// into the collector's global list and compute its page-table bounds. Called
+// once per chunk -- by `oskel_gc_init` for the first one, by `oskel_alloc` after
+// a successful grow, and by a worker's entry after its own `arenaGrow`. It
+// preserves the allocator's contract: rax and the r10/r11 scratch pair only.
+void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
+  cg.bind(label);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
+  cg.movFromMem(Rbx, kAotArenaEnd, kAotArenaFooterLength);
+  // The page table and the footer sit above the blocks, so the block region
+  // ends where the table starts.
+  cg.movReg(R10, Rbx);
+  cg.shrImm8(R10, 12);
+  cg.addImm32(R10, 1);
+  cg.shlImm8(R10, 3);
+  cg.movReg(R11, Rax);
+  cg.addReg(R11, Rbx);
+  cg.subRegImm32(R11, static_cast<std::int32_t>(kAotArenaFooterSize));
+  cg.subReg(R11, R10);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPageMap, R11);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, R11);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
+  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
+  cg.movFromMem(R10, R12, kGcHead);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, R10);
+  cg.movToMem(R12, kGcHead, kAotArenaEnd);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  cg.retInsn();
+}
+
+// `void oskel_gc_init(void)`: allocate and zero the collector's state block,
+// record the stack bound and publish the block in the hidden `$gcState` slot.
+// The block is the first thing the program allocates after the global table, so
+// it sits below every mark a loop or a frame can take.
+void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
+                CodeGen::Label alloc, CodeGen::Label fail, const DataBlob& msgOom,
+                int gcStateSlot) {
+  CodeGen::Label zero = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbx);
+  cg.push(Rdi);            // the stack bound, handed in by the root chunk
+  cg.subRegImm32(Rsp, 8);  // two pushes leave rsp at 8 mod 16
+  cg.movImm(Rdi, kGcStateSize);
+  cg.callLabel(alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rbx, Rax);
+  cg.movReg(R10, Rax);
+  cg.movImm(R11, kGcStateSize / 8);
+  cg.bind(zero);
+  cg.movImmToMem(R10, 0, 0);
+  cg.addImm32(R10, 8);
+  cg.subRegImm32(R11, 1);
+  cg.jcc(Jcc::Ne, zero);
+  // The root chunk hands in the address just above its own frame: everything
+  // the program later pushes lives below it, so a scan from the collector's rsp
+  // up to it covers every frame, every local and every spilled register.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movToMem(Rbx, kGcStackTop, R10);
+  cg.movImmToMem(R15, 16LL * gcStateSlot, static_cast<std::int64_t>(AotTag::Int));
+  cg.movToMem(R15, 16LL * gcStateSlot + 8, Rbx);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, Rbx);
+  cg.callLabel(registerLabel);
+  cg.addImm32(Rsp, 8);
+  cg.pop(Rdi);
+  cg.pop(Rbx);
+  cg.retInsn();
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// `long oskel_gc_collect(void)`: mark from the roots and sweep. Answers 1 when
+// it freed at least one block, 0 when the caller must map another chunk.
+//
+// Roots: the machine stack from the collector's own register dump up to the
+// bound recorded at init (the register file, the locals and every argument
+// window are `AotValue`s there), the global table, and the state block itself
+// -- marked but never scanned, because its free lists are metadata and scanning
+// them would resurrect every free block. The hosted `pcall` handler needs no
+// root of its own: the closure the program passed is still in its caller's
+// frame, and TLS only holds a second reference to it.
+//
+// A mark-stack overflow abandons the collection rather than growing it: an
+// incomplete mark must never reach the sweep, so the answer is 0 and the caller
+// maps a chunk instead.
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label fail,
+                   const DataBlob& msgOom) {
+  CodeGen::Label markWord = cg.newLabel();
+  CodeGen::Label scanBlock = cg.newLabel();
+  CodeGen::Label overflow = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label finish = cg.newLabel();
+  CodeGen::Label mapLoop = cg.newLabel();
+  CodeGen::Label topKept = cg.newLabel();
+  CodeGen::Label mapBlock = cg.newLabel();
+  CodeGen::Label mapPage = cg.newLabel();
+  CodeGen::Label mapPageNext = cg.newLabel();
+  CodeGen::Label mapTopUnder = cg.newLabel();
+  CodeGen::Label mapTopSet = cg.newLabel();
+  CodeGen::Label mapNext = cg.newLabel();
+  CodeGen::Label clearMarks = cg.newLabel();
+  CodeGen::Label clearMarksBlock = cg.newLabel();
+  CodeGen::Label clearMarksNext = cg.newLabel();
+  CodeGen::Label clearMarksDone = cg.newLabel();
+  CodeGen::Label mapClear = cg.newLabel();
+  CodeGen::Label mapDone = cg.newLabel();
+  CodeGen::Label stackLoop = cg.newLabel();
+  CodeGen::Label drainLoop = cg.newLabel();
+  CodeGen::Label drainDone = cg.newLabel();
+  CodeGen::Label clearLoop = cg.newLabel();
+  CodeGen::Label sweepChunk = cg.newLabel();
+  CodeGen::Label sweepBlock = cg.newLabel();
+  CodeGen::Label sweepFree = cg.newLabel();
+  CodeGen::Label sweepLarge = cg.newLabel();
+  CodeGen::Label sweepFreeTop = cg.newLabel();
+  CodeGen::Label sweepAdvance = cg.newLabel();
+  CodeGen::Label sweepNext = cg.newLabel();
+  CodeGen::Label sweepDone = cg.newLabel();
+  CodeGen::Label mwChunk = cg.newLabel();
+  CodeGen::Label mwNext = cg.newLabel();
+  CodeGen::Label mwBack = cg.newLabel();
+  CodeGen::Label mwFirst = cg.newLabel();
+  CodeGen::Label mwHave = cg.newLabel();
+  CodeGen::Label mwBlocks = cg.newLabel();
+  CodeGen::Label mwFound = cg.newLabel();
+  CodeGen::Label mwDone = cg.newLabel();
+  CodeGen::Label sbLoop = cg.newLabel();
+  CodeGen::Label sbDone = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbp);
+  cg.movReg(Rbp, Rsp);
+  // Every general register is a potential root except rax: the emitted helpers
+  // keep live pointers in the caller-saved ones across an allocation
+  // (`oskel_concat` reads its second operand out of rsi after `oskel_alloc`
+  // returns), but the allocator's own contract is that it clobbers rax, so no
+  // caller holds anything live there. Leaving it out also keeps it free to
+  // carry the collector's answer back.
+  cg.push(Rbx);
+  cg.push(Rcx);
+  cg.push(Rdx);
+  cg.push(Rsi);
+  cg.push(Rdi);
+  cg.push(R8);
+  cg.push(R9);
+  cg.push(R10);
+  cg.push(R11);
+  cg.push(R12);
+  cg.push(R13);
+  cg.push(R14);
+  cg.push(R15);
+  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
+  // Raise the high-water -- never lower it -- while the cursor is still in its
+  // own register: the collector reuses r13 for the state block just below, so
+  // the value has to be read here and not through a stack slot a prologue
+  // change moves. Lowering it would hide every block above a rewind, and a
+  // block handed back out of a free list lives up there: the mark phase would
+  // stop seeing it and the sweep would free it under the program.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterTop);
+  cg.cmpReg(kAotArenaCursor, R10);
+  cg.jcc(Jcc::Be, topKept);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.bind(topKept);
+  cg.movFromMem(R13, R15, 16LL * gcStateSlot + 8);
+  // Only now is r13 the state block: the worklist overflow restores rsp from
+  // this slot instead of unwinding the calls it made, so it must be recorded
+  // here and not while r13 still held the arena cursor.
+  cg.movToMem(R13, kGcOverflowRsp, Rsp);
+  // A collection while a worker runs would see only this thread's stack, and a
+  // worker allocates from its own chunk: the VM's cycle collector is quiescent
+  // for the same reason.
+  cg.movFromMem(Rax, R13, kGcThreads);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, done);
+  cg.movFromMem(Rax, R13, kGcCollecting);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, done);
+  cg.movImmToMem(R13, kGcCollecting, 1);
+  cg.movImmToMem(R13, kGcFreed, 0);
+  // The high-water was published at entry, before r13 was reused for the
+  // state block: a rewind moves the cursor below blocks it already handed out,
+  // so the high-water is the cursor, not a cursor that never went back.
+
+  // 1. Page tables, so a pointer resolves to its block with a short walk.
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(mapLoop);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, mapDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.movFromMem(R9, R12, kAotArenaFooterPageMap);
+  cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
+  cg.movFromMem(R10, R12, kAotArenaFooterLength);
+  cg.addReg(R10, R8);
+  cg.subRegImm32(R10, static_cast<std::int32_t>(kAotArenaFooterSize));  // the region's end
+  // A high-water outside the region is a bug somewhere else, and the mark
+  // phase must not inherit it: widening the walk to the whole region can only
+  // leak a block, never free a live one. The bound is `base + length - footer`,
+  // not the footer's `limit`, because a chunk whose table was never computed
+  // still has a length.
+  cg.cmpReg(Rcx, R10);
+  cg.jcc(Jcc::B, mapTopUnder);
+  cg.movReg(Rcx, R10);
+  cg.jmp(mapTopSet);
+  cg.bind(mapTopUnder);
+  cg.leaMem(R11, R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, mapTopSet);
+  cg.movReg(Rcx, R10);
+  cg.bind(mapTopSet);
+  cg.movToMem(R12, kAotArenaFooterTop, Rcx);
+  // `rdi` holds `&map[the region's last page]`: a stale header can claim any
+  // size, and the fill must never run past the table.
+  cg.movReg(Rdi, R10);
+  cg.subRegImm32(Rdi, 1);
+  cg.subReg(Rdi, R8);
+  cg.shrImm8(Rdi, 12);
+  cg.shlImm8(Rdi, 3);
+  cg.addReg(Rdi, R9);
+  // An entry left by an earlier collection can name a block a rewind has since
+  // overwritten, so the table is rebuilt, never reused.
+  cg.movFromMem(R10, R12, kAotArenaFooterLength);
+  cg.shrImm8(R10, 12);
+  cg.addImm32(R10, 1);
+  cg.movReg(Rax, R9);
+  cg.bind(mapClear);
+  cg.movImmToMem(Rax, 0, 0);
+  cg.addImm32(Rax, 8);
+  cg.subRegImm32(R10, 1);
+  cg.jcc(Jcc::Ne, mapClear);
+  cg.movReg(Rsi, R8);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.bind(mapBlock);
+  cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
+  cg.cmpReg(Rsi, Rcx);
+  cg.jcc(Jcc::Ae, mapNext);
+  // Every page the block *spans* names the block, not only the page it starts
+  // in: a pointer into the middle of a megabyte block then resolves with no
+  // backward search, and a page above the high-water keeps its zero, which is
+  // what tells `mark_word` there is nothing there.
+  cg.movReg(Rax, Rsi);
+  cg.subReg(Rax, R8);  // the block's offset from the chunk's base
+  cg.movReg(Rdx, Rax);
+  cg.shrImm8(Rdx, 12);
+  cg.shlImm8(Rdx, 3);
+  cg.addReg(Rdx, R9);  // &map[the block's first page]
+  cg.movFromMem(R11, Rsi, 0);
+  cg.andImm32(R11, -8);
+  cg.addImm32(R11, 8);  // the block's bytes
+  // A rewind rewinds the cursor but leaves the headers above it in place, and
+  // the next allocations overwrite the *middle* of an old block: from there on
+  // the chain is garbage, and a bogus size would walk the map, the clear and
+  // the sweep out of the chunk. The walk stops at the first header that does
+  // not fit, and everything above it is left alone -- leaked, never freed.
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::B, mapNext);
+  cg.movReg(R10, Rsi);  // r10 is free here; rax already holds the block offset
+  cg.addReg(R10, R11);
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::A, mapNext);
+  cg.movReg(R10, Rsi);
+  cg.addReg(R10, R11);
+  cg.subRegImm32(R10, 1);  // the block's last byte
+  cg.subReg(R10, R8);
+  cg.shrImm8(R10, 12);
+  cg.shlImm8(R10, 3);
+  cg.addReg(R10, R9);  // &map[the block's last page]
+  cg.cmpReg(R10, Rdi);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.movReg(R10, Rdi);  // a bogus size stops at the table's end
+  cg.bind(mapPage);
+  cg.movFromMem(Rcx, Rdx, 0);
+  cg.testReg(Rcx);
+  cg.jcc(Jcc::Ne, mapPageNext);
+  cg.movToMem(Rdx, 0, Rax);
+  cg.bind(mapPageNext);
+  cg.addImm32(Rdx, 8);
+  cg.cmpReg(Rdx, R10);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.addReg(Rsi, R11);
+  cg.jmp(mapBlock);
+  cg.bind(mapNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(mapLoop);
+  cg.bind(mapDone);
+
+  // 2. Clear every mark. The sweep clears the marks it walks, but a block the
+  // previous sweep skipped -- because the chunk's high-water moved, or because
+  // that walk disagreed about where a block started -- would keep its bit, and
+  // "already marked" means "already scanned": its children would never be
+  // marked and the sweep would free them. Clearing first makes the mark phase
+  // independent of whatever the previous sweep did.
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(clearMarks);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, clearMarksDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  cg.bind(clearMarksBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, clearMarksNext);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, clearMarksNext);  // a broken header ends the chunk's walk
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, clearMarksNext);  // past the high-water: not a block
+  cg.movToMem(R8, 0, Rcx);
+  cg.addImm32(Rcx, 8);
+  cg.addReg(R8, Rcx);
+  cg.jmp(clearMarksBlock);
+  cg.bind(clearMarksNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(clearMarks);
+  cg.bind(clearMarksDone);
+
+  // 3. Roots. The state block is marked through its own header and never
+  // pushed: its free lists are metadata, and scanning them would resurrect
+  // every free block.
+  cg.leaMem(Rax, R13, -8);
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.orImm32(Rcx, 1);
+  cg.movToMem(Rax, 0, Rcx);
+  cg.movReg(Rdi, R15);
+  cg.callLabel(markWord);
+  cg.leaMem(R14, Rbp, -kGcDumpBytes);  // the register dump, lowest first
+  cg.bind(stackLoop);
+  cg.movFromMem(Rdi, R14, 0);
+  cg.callLabel(markWord);
+  cg.addImm32(R14, 8);
+  cg.movFromMem(Rax, R13, kGcStackTop);
+  cg.cmpReg(R14, Rax);
+  cg.jcc(Jcc::B, stackLoop);
+
+  // 3. Drain the worklist.
+  cg.bind(drainLoop);
+  cg.cmpReg(Rbx, Rsp);
+  cg.jcc(Jcc::Eq, drainDone);
+  cg.subRegImm32(Rbx, 8);
+  cg.movFromMem(Rdi, Rbx, 0);
+  cg.callLabel(scanBlock);
+  cg.jmp(drainLoop);
+  cg.bind(drainDone);
+
+  // 4. Sweep. The free lists are rebuilt from scratch: every unmarked block is
+  // garbage, including the ones a previous collection had already freed.
+  cg.movReg(Rax, R13);
+  cg.addImm32(Rax, static_cast<std::int32_t>(kGcHeads));
+  cg.movImm(Rcx, kGcHeadCount);
+  cg.bind(clearLoop);
+  cg.movImmToMem(Rax, 0, 0);
+  cg.addImm32(Rax, 8);
+  cg.subRegImm32(Rcx, 1);
+  cg.jcc(Jcc::Ne, clearLoop);
+  cg.movImmToMem(R13, kGcLarge, 0);
+  cg.movImmToMem(R13, kGcLive, 0);
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(sweepChunk);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, sweepDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  cg.bind(sweepBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, sweepNext);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);  // the payload size
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, sweepNext);  // a broken header ends the chunk's walk
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, sweepNext);  // past the high-water: not a block
+  cg.movReg(Rsi, Rax);
+  cg.andImm32(Rsi, 1);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, sweepFree);
+  cg.movToMem(R8, 0, Rcx);  // clear the mark
+  cg.movFromMem(Rsi, R13, kGcLive);
+  cg.addReg(Rsi, Rcx);
+  cg.movToMem(R13, kGcLive, Rsi);
+  cg.jmp(sweepAdvance);
+  cg.bind(sweepFree);
+  cg.movFromMem(Rsi, R13, kGcFreed);
+  cg.addImm32(Rsi, 1);
+  cg.movToMem(R13, kGcFreed, Rsi);
+  cg.cmpImm32(Rcx, static_cast<std::int32_t>(kGcMaxSmall));
+  cg.jcc(Jcc::A, sweepLarge);
+  cg.movReg(Rsi, Rcx);
+  cg.shrImm8(Rsi, 3);
+  cg.subRegImm32(Rsi, 1);
+  cg.shlImm8(Rsi, 3);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kGcHeads));
+  cg.addReg(Rsi, R13);  // &heads[class]
+  cg.movFromMem(Rax, Rsi, 0);
+  cg.leaMem(R10, R8, 8);  // the payload carries the link
+  cg.movToMem(R10, 0, Rax);
+  cg.movToMem(Rsi, 0, R10);
+  cg.jmp(sweepFreeTop);
+  cg.bind(sweepLarge);
+  cg.movFromMem(Rax, R13, kGcLarge);
+  cg.leaMem(R10, R8, 8);
+  cg.movToMem(R10, 0, Rax);
+  cg.movToMem(R13, kGcLarge, R10);
+  cg.bind(sweepFreeTop);
+  // A rewind clamps its mark up to this, so the bump cursor can never walk over
+  // a block the collector linked.
+  cg.movFromMem(Rax, R12, kAotArenaFooterFreeTop);
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, sweepAdvance);
+  cg.movToMem(R12, kAotArenaFooterFreeTop, Rdx);
+  cg.bind(sweepAdvance);
+  cg.movReg(R8, Rdx);
+  cg.jmp(sweepBlock);
+  cg.bind(sweepNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(sweepChunk);
+  cg.bind(sweepDone);
+  cg.movImmToMem(R13, kGcCollecting, 0);
+  cg.movFromMem(Rax, R13, kGcFreed);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, done);
+  cg.movImm(Rax, 1);
+  cg.jmp(finish);
+  cg.bind(done);
+  cg.xorReg(Rax, Rax);
+  cg.bind(finish);
+  cg.addImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  cg.pop(R15);
+  cg.pop(R14);
+  cg.pop(R13);
+  cg.pop(R12);
+  cg.pop(R11);
+  cg.pop(R10);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rdi);
+  cg.pop(Rsi);
+  cg.pop(Rdx);
+  cg.pop(Rcx);
+  cg.pop(Rbx);
+  cg.movReg(Rsp, Rbp);
+  cg.pop(Rbp);
+  cg.retInsn();
+
+  cg.bind(overflow);
+  // mark_word was reached with a call, and scan_block may be below it, so the
+  // way out is the rsp saved at entry: returning normally would leave the
+  // return addresses on the stack and every register finishing would pop
+  // would be shifted by one.
+  cg.movFromMem(Rsp, R13, kGcOverflowRsp);
+  cg.movImmToMem(R13, kGcCollecting, 0);
+  cg.jmp(done);
+
+  // `void mark_word(long w)`: mark the block containing `w`, if any, and push
+  // it on the worklist. Clobbers every scratch register but rbx (the worklist)
+  // and r12/r14 (the scanner's cursor and end).
+  cg.bind(markWord);
+  cg.movFromMem(R11, R13, kGcHead);
+  cg.bind(mwChunk);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, mwDone);
+  cg.movFromMem(R8, R11, kAotArenaFooterBase);
+  cg.cmpReg(Rdi, R8);
+  cg.jcc(Jcc::B, mwNext);
+  // The bound is the high-water the map build sanitised: outside the block
+  // region it becomes the region's end, so a wrong value can only widen the
+  // scan. Widening it is what kept a zeroed `top` from hiding live blocks.
+  cg.movFromMem(R9, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdi, R9);
+  cg.jcc(Jcc::Ae, mwNext);
+  cg.movReg(R10, Rdi);
+  cg.subReg(R10, R8);
+  cg.shrImm8(R10, 12);  // the page
+  cg.movFromMem(R9, R11, kAotArenaFooterPageMap);
+  cg.bind(mwBack);
+  cg.movReg(Rax, R10);
+  cg.shlImm8(Rax, 3);
+  cg.addReg(Rax, R9);
+  cg.movFromMem(Rax, Rax, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, mwHave);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, mwFirst);
+  cg.subRegImm32(R10, 1);
+  cg.jmp(mwBack);
+  cg.bind(mwFirst);
+  cg.movImm(Rax, kAotArenaFirstOffset);
+  cg.bind(mwHave);
+  cg.addReg(Rax, R8);  // h
+  cg.bind(mwBlocks);
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rax, Rcx);
+  cg.jcc(Jcc::Ae, mwDone);  // past the last block: not a pointer at all
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.andImm32(Rcx, -8);
+  cg.movReg(Rdx, Rax);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdi, Rdx);
+  cg.jcc(Jcc::B, mwFound);
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, mwDone);  // no progress, or the size wrapped
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::A, mwDone);  // the block claims to run past the high-water
+  cg.movReg(Rax, Rdx);
+  cg.jmp(mwBlocks);
+  cg.bind(mwFound);
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.movReg(Rdx, Rcx);
+  cg.andImm32(Rdx, 1);
+  cg.testReg(Rdx);
+  cg.jcc(Jcc::Ne, mwDone);  // already marked
+  cg.orImm32(Rcx, 1);
+  cg.movToMem(Rax, 0, Rcx);
+  // Check the room before the store: writing first and then testing runs one
+  // slot into the saved register block, which is how r14/r15 came back zero.
+  cg.leaMem(R10, Rbx, 8);
+  cg.movReg(Rcx, Rsp);
+  cg.addImm32(Rcx, static_cast<std::int32_t>(kGcMarkStackBytes));
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::Ae, overflow);
+  cg.movToMem(Rbx, 0, Rax);
+  cg.movReg(Rbx, R10);
+  cg.jmp(mwDone);
+  cg.bind(mwNext);
+  cg.movFromMem(R11, R11, kAotArenaFooterPrev);
+  cg.jmp(mwChunk);
+  cg.bind(mwDone);
+  cg.retInsn();
+
+  // `void scan_block(long h)`: hand every word of the block to `mark_word`.
+  // The cursor and the end live in r12/r14, which `mark_word` preserves.
+  cg.bind(scanBlock);
+  cg.movReg(R12, Rdi);
+  cg.movFromMem(R14, Rdi, 0);
+  cg.andImm32(R14, -8);
+  cg.addImm32(R14, 8);  // the header sits before the payload the size counts
+  cg.addReg(R14, Rdi);
+  cg.bind(sbLoop);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Ae, sbDone);
+  cg.movFromMem(Rdi, R12, 0);
+  cg.callLabel(markWord);
+  cg.addImm32(R12, 8);
+  cg.jmp(sbLoop);
+  cg.bind(sbDone);
+  cg.retInsn();
+}
+
+// `void* oskel_alloc(long size)`: allocate from the arena. The cursor and end
+// live in r13/r14 (see `native/entry.h`); this helper reads and advances the
+// cursor only. Returns an 8-byte-aligned pointer, or null when the current chunk
+// is exhausted and no new one can be mapped (mirroring `Arena::allocate`).
+//
+// Contract: it clobbers only rax (the result) and the r10/r11 scratch pair;
+// every other register survives. That is *not* System V, but the whole emitted
+// runtime is written against it -- `oskel_concat` reads the second operand out
+// of rsi after the allocation, for one -- so the slow paths save rdi, rsi, rdx,
+// rcx, r8 and r9 themselves.
+//
+// The block it hands out carries an 8-byte header with the payload size and the
+// mark bit (PHASE 14.2); the caller sees the payload, `header + 8`. A request a
+// free list can satisfy is served from it before the bump, so a program that
+// has run a collection reuses what it freed.
+void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
+               CodeGen::Label collectLabel, CodeGen::Label prepareLabel,
+               CodeGen::Label registerLabel) {
   CodeGen::Label retry = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
   CodeGen::Label exhausted = cg.newLabel();
+  CodeGen::Label gcStateAbsent = cg.newLabel();
+  CodeGen::Label gcStateAbsentHit = cg.newLabel();
+  CodeGen::Label sizeOk = cg.newLabel();
+  CodeGen::Label sizeNonZero = cg.newLabel();
+  CodeGen::Label bump = cg.newLabel();
+  CodeGen::Label large = cg.newLabel();
+  CodeGen::Label largeLoop = cg.newLabel();
+  CodeGen::Label largeFound = cg.newLabel();
+  CodeGen::Label largeHead = cg.newLabel();
+  CodeGen::Label largeTake = cg.newLabel();
+  CodeGen::Label largeNone = cg.newLabel();
+  CodeGen::Label tryCollect = cg.newLabel();
+  CodeGen::Label grow = cg.newLabel();
+  CodeGen::Label growFailed = cg.newLabel();
 
   cg.bind(label);
+  // The free-list class is `size / 8 - 1`, so a zero-byte request would index
+  // one head *before* the table and take whatever sits there as a pointer. The
+  // bump path clamps the size; the lookup has to clamp it first, because it
+  // runs before the bump. An empty string or an empty file is exactly such a
+  // request, and it only faults once a collection has populated the state.
+  cg.cmpImm32(Rdi, 8);
+  cg.jcc(Jcc::Ae, sizeNonZero);
+  cg.movImm(Rdi, 8);
+  cg.bind(sizeNonZero);
   cg.bind(retry);
+  // Every size is a multiple of 8, so a free block's class *is* its size and a
+  // list is a plain stack.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, bump);  // no collector yet: the very first allocations
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kGcMaxSmall));
+  cg.jcc(Jcc::A, large);
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.shrImm8(R11, 3);
+  cg.subRegImm32(R11, 1);
+  cg.shlImm8(R11, 3);
+  cg.addImm32(R11, static_cast<std::int32_t>(kGcHeads));
+  cg.addReg(R11, R10);  // &heads[class]
+  cg.movFromMem(Rax, R11, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, bump);
+  cg.movFromMem(R10, Rax, 0);  // the next free block
+  cg.movToMem(R11, 0, R10);
+  // The retry that followed a collection has been served, so the next
+  // exhausted chunk collects again: leaving the flag set turned the collector
+  // off for the rest of the run.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, gcStateAbsentHit);
+  cg.movImmToMem(R11, kGcRetried, 0);
+  cg.bind(gcStateAbsentHit);
+  cg.retInsn();
+
+  // A block above the largest class is a first fit; splitting would move the
+  // page table's idea of where blocks start, and walking a short list is
+  // cheaper than that.
+  cg.bind(large);
+  cg.push(Rsi);
+  cg.push(Rdx);
+  cg.push(Rcx);
+  cg.push(R8);
+  cg.push(R9);
+  cg.movFromMem(R11, R10, kGcLarge);
+  cg.xorReg(R8, R8);  // the previous node
+  cg.bind(largeLoop);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, largeNone);
+  cg.leaMem(R9, R11, -8);
+  cg.movFromMem(R9, R9, 0);
+  cg.andImm32(R9, -8);
+  cg.cmpReg(R9, Rdi);
+  cg.jcc(Jcc::Ae, largeFound);
+  cg.movReg(R8, R11);
+  cg.movFromMem(R11, R11, 0);
+  cg.jmp(largeLoop);
+  cg.bind(largeFound);
+  cg.movFromMem(R9, R11, 0);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, largeHead);
+  cg.movToMem(R8, 0, R9);
+  cg.jmp(largeTake);
+  cg.bind(largeHead);
+  cg.movToMem(R10, kGcLarge, R9);
+  cg.bind(largeTake);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.movReg(Rax, R11);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.retInsn();
+  cg.bind(largeNone);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.jmp(bump);
+
+  cg.bind(bump);
+  cg.movImm(R10, -8);
   cg.movReg(Rax, kAotArenaCursor);
   cg.addImm32(Rax, 7);
-  cg.movImm(R10, -8);
-  cg.andReg(Rax, R10);      // rax = cursor aligned up to 8
-  cg.movReg(R11, Rax);
-  cg.addReg(R11, Rdi);      // r11 = new cursor
+  cg.andReg(Rax, R10);  // rax = the block header, aligned
+  // The header holds the payload size rounded up to 8: the sweep steps from one
+  // header to the next by it, and a request of 9 bytes would otherwise leave
+  // the next block off the 8-byte grid.
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.andReg(R11, R10);  // r11 = the payload size, rounded up
+  // A zero-byte request still needs a block, and the free-list class below is
+  // `size / 8 - 1`: a size of 0 would index one head *before* the table and
+  // hand out whatever sits there as a pointer.
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::Ae, sizeOk);
+  cg.movImm(R11, 8);
+  cg.bind(sizeOk);
+  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
+  cg.addReg(R11, Rax);
+  cg.addImm32(R11, 8);       // r11 = the cursor after this block
   cg.jcc(Jcc::B, overflow);  // wrapped: size was absurd
-  cg.cmpReg(R11, kAotArenaEnd);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R11, R10);
   cg.jcc(Jcc::A, exhausted);  // past the end of this chunk
   cg.movReg(kAotArenaCursor, R11);
+  cg.addImm32(Rax, 8);
   cg.retInsn();
+
   cg.bind(exhausted);
   cg.push(Rdi);
   cg.push(Rsi);
@@ -2322,17 +3107,82 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel) {
   cg.push(Rcx);
   cg.push(R8);
   cg.push(R9);
-  cg.subRegImm32(Rsp, 8);   // six pushes leave rsp at 8 mod 16; this lands it on 0
-  cg.callLabel(growLabel);  // rax = 1 when a new chunk is in place
+  cg.push(kAotArenaCursor);
+  cg.push(kAotArenaEnd);
+  cg.subRegImm32(Rsp, 8);  // eight pushes leave rsp at 8 mod 16
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, grow);
+  cg.movFromMem(R11, R10, kGcRetried);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, tryCollect);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.jmp(grow);
+  cg.bind(tryCollect);
+  cg.callLabel(collectLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, grow);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.movImmToMem(R10, kGcRetried, 1);
   cg.addImm32(Rsp, 8);
+  cg.pop(R10);  // the saved end: the collector restores it
+  cg.pop(R10);  // the saved cursor
   cg.pop(R9);
   cg.pop(R8);
   cg.pop(Rcx);
   cg.pop(Rdx);
   cg.pop(Rsi);
   cg.pop(Rdi);
+  cg.jmp(retry);
+
+  cg.bind(grow);
+  // The chunk being abandoned keeps its high-water: the sweep of that chunk
+  // later has to know where its blocks end.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movFromMem(R11, Rsp, 16);
+  cg.movToMem(R10, kAotArenaFooterTop, R11);
+  cg.movFromMem(Rdi, Rsp, 64);
+  cg.callLabel(growLabel);
   cg.testReg(Rax);
-  cg.jcc(Jcc::Ne, retry);
+  cg.jcc(Jcc::Eq, growFailed);
+  cg.callLabel(prepareLabel);
+  // The new chunk joins the same collector: carry the state pointer over.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movFromMem(R10, R10, kAotArenaFooterState);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  cg.callLabel(registerLabel);
+  // register_chunk answers with r10 pointing at the previous chunk's footer, so
+  // the state has to be read again: the retry flag lives in the state block, and
+  // writing it through a stale r10 zeroed the previous chunk's `top`, which is
+  // the high-water the mark phase needs to find that chunk's live blocks.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  // A chunk without a state has no collector (`freestanding_test` builds those
+  // images by hand), and the flag would be written through a null block.
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, gcStateAbsent);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.bind(gcStateAbsent);
+  cg.addImm32(Rsp, 8);
+  cg.pop(R10);  // the saved end: the new chunk owns the registers now
+  cg.pop(R10);  // the saved cursor
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.pop(Rdi);
+  cg.jmp(retry);
+
+  cg.bind(growFailed);
+  cg.addImm32(Rsp, 8);
+  cg.pop(kAotArenaEnd);  // a failed grow left them untouched
+  cg.pop(kAotArenaCursor);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.pop(Rdi);
   cg.bind(overflow);
   cg.xorReg(Rax, Rax);
   cg.retInsn();
@@ -14809,16 +15659,43 @@ void emitArenaMarkBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msg
 // `ARENA_RELEASE` opcode: `rdi` holds the mark as a plain integer, and the
 // current chunk's base comes from the footer at `[kAotArenaEnd]`. Clobbers r10
 // and r11 only, so a caller that is not the builtin can call it inline.
-void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done) {
+void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done,
+                         CodeGen::Label restartBase) {
   cg.movReg(R10, Rdi);
   cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
   cg.cmpReg(R10, kAotArenaEnd);
   cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
+  // A block the collector freed sits on a list, and the bump cursor must never
+  // walk over one: the two would hand out the same bytes twice. `freeTop` is
+  // the highest end of any free block in this chunk, so clamping the mark up to
+  // it keeps the two disciplines disjoint.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterFreeTop);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, done);
+  cg.movReg(R10, R11);
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restart);
+  // The restart takes the same clamp: rewinding to the chunk's base would put
+  // the bump cursor under every block the collector freed, and the two would
+  // hand out the same bytes twice. The fixture's first `render` outgrows its
+  // chunk, so every scope after it restarts -- and corrupted the live 60 000
+  // element array until this compared against `freeTop` too.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
+  cg.cmpReg(R10, kAotArenaEnd);
+  cg.jcc(Jcc::Ae, restartBase);  // past the chunk: junk, not a free block
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restartBase);
+  // The first block of a chunk starts *after* the 16 reserved bytes, so the
+  // restart has to skip them too: landing the cursor on the chunk's base put a
+  // block's header where the walks expect the reserved area, and every walk
+  // then read a payload word as a size.
+  cg.addImm32(R11, static_cast<std::int32_t>(kAotArenaFirstOffset));
   cg.movReg(kAotArenaCursor, R11);
   cg.bind(done);
 }
@@ -14828,10 +15705,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
 // edge is one instruction plus the clamp.
 void emitArenaLoopRewind(CodeGen& cg, CodeGen::Label label) {
   CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
-  emitArenaRewindBody(cg, restart, done);
+  emitArenaRewindBody(cg, restart, done, restartBase);
   cg.retInsn();
 }
 
@@ -14840,6 +15718,7 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   CodeGen::Label badType = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
@@ -14855,7 +15734,7 @@ void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& 
   // base, which is memory-safe and output-identical for a fixture that keeps
   // nothing across the scope -- and corrupts every caller that does.
   cg.movFromMem(Rdi, Rdi, 8);
-  emitArenaRewindBody(cg, restart, done);
+  emitArenaRewindBody(cg, restart, done, restartBase);
   cg.xorReg(Rax, Rax);  // nil
   cg.xorReg(Rdx, Rdx);
   epilogue(cg);
@@ -20402,7 +21281,8 @@ constexpr std::int64_t kThreadJoinedOffset = 88;
 // at the program's table, copies the argument array into the lowering's
 // downward-growing window, and calls the closure through `oskel_call`.
 void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& entry,
-                     CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom) {
+                     CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom,
+                     CodeGen::Label prepareChunk, CodeGen::Label registerChunk, int gcStateSlot) {
   CodeGen::Label copy = cg.newLabel();
   CodeGen::Label copyDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -20428,6 +21308,12 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.callLabel(entry.arenaGrow);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
+  // A worker's chunk joins the collector's list: a value the worker returns
+  // stays live in it after the worker is gone, and the sweep has to see it.
+  cg.callLabel(prepareChunk);
+  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  cg.callLabel(registerChunk);
 
   cg.movFromMem(R8, Rbx, kThreadArgsBlockOffset);
   cg.movFromMem(R9, Rbx, kThreadArgsCountOffset);
@@ -20462,6 +21348,13 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.movToMem(Rbx, kThreadResultTagOffset, Rax);
   cg.movToMem(Rbx, kThreadResultPayloadOffset, Rdx);
   cg.movImmToMem(Rbx, kThreadDoneOffset, 1);
+  // The collector stays quiescent while any worker is alive (see
+  // `oskel_gc_collect`), so the count has to come back down before this one
+  // stops touching the runtime.
+  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+  cg.movFromMem(R11, R10, kGcThreads);
+  cg.subRegImm32(R11, 1);
+  cg.movToMem(R10, kGcThreads, R11);
 
   cg.leaMem(Rsp, Rbp, -40);
   cg.pop(R15);
@@ -20495,7 +21388,7 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
                         const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
                         const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
                         const DataBlob& msgMutexTableFull, int mutexTableSlot,
-                        const DataBlob& msgUnsupported) {
+                        const DataBlob& msgUnsupported, int gcStateSlot) {
   // threadStart(fn, args)
   {
     CodeGen::Label arityOk = cg.newLabel();
@@ -20586,6 +21479,12 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     cg.movImmToMem(R12, kThreadDoneOffset, 0);
     cg.movImmToMem(R12, kThreadJoinedOffset, 0);
 
+    // A worker is visible to the collector from the moment it can allocate, so
+    // the count goes up before the thread exists, not inside it.
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movFromMem(R11, R10, kGcThreads);
+    cg.addImm32(R11, 1);
+    cg.movToMem(R10, kGcThreads, R11);
     cg.leaRipLabel(Rdi, threadEntry);
     cg.movReg(Rsi, R12);
     cg.callLabel(entry.threadCreate);
@@ -21374,31 +22273,35 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   }
 }
 
-void emitThreadRuntime(
-    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry, CodeGen::Label fail,
-    const DataBlob& msgOom, const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
-    const DataBlob& msgStartArgs, const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
-    const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
-    const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
-    const DataBlob& msgSleepArgc, const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
-    const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
-    const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
-    const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
-    const DataBlob& msgMutexTableFull, int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
-    const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
-    const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
-    const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
-    const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
-    const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
-    const DataBlob& msgChannelIsClosed, int channelTableSlot, const DataBlob& msgUnsupported) {
+void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
+                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
+                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
+                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
+                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
+                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
+                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
+                       int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
+                       const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
+                       const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
+                       const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
+                       const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
+                       const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
+                       const DataBlob& msgChannelIsClosed, int channelTableSlot,
+                       const DataBlob& msgUnsupported, int gcStateSlot) {
   CodeGen::Label threadEntry = cg.newLabel();
-  emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
+  emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom, handles.gcPrepare,
+                  handles.gcRegisterChunk, gcStateSlot);
   emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
                      msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
                      msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
                      msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                     msgMutexTableFull, mutexTableSlot, msgUnsupported);
+                     msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot);
   emitChannelBuiltins(cg, handles, entry, fail, msgOom, msgChannelCreateArgc,
                       msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
                       msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
@@ -22711,7 +23614,27 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   cg.bind(unusedMethod);
   emitFailCall(cg, fail, msgUnusedMethod);
   emitWriteInt(cg, writeInt, entry.write);
-  emitAlloc(cg, handles.alloc, entry.arenaGrow);
+  emitAlloc(cg, handles.alloc, entry.arenaGrow, handles.gcCollect, handles.gcPrepare,
+            handles.gcRegisterChunk);
+  emitGcPrepareChunk(cg, handles.gcPrepare);
+  if (extras.gcStateSlot >= 0) {
+    emitGcRegisterChunk(cg, handles.gcRegisterChunk);
+    emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
+               extras.gcStateSlot);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, fail, msgOom);
+  } else {
+    // An image built without a state slot (the hand-built images in
+    // `freestanding_test`) has no collector: `oskel_alloc` already takes the
+    // grow-only path when the chunk's state word is zero, so these three
+    // entries only have to exist and be harmless.
+    cg.bind(handles.gcInit);
+    cg.retInsn();
+    cg.bind(handles.gcRegisterChunk);
+    cg.retInsn();
+    cg.bind(handles.gcCollect);
+    cg.xorReg(Rax, Rax);
+    cg.retInsn();
+  }
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
   emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
   if (hasArrayMethods) {
@@ -23009,17 +23932,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitCellNew(cg, handles.cellNew, handles.alloc, fail, msgOom);
   emitCall(cg, handles.call, msgCallNonFunc);
   if (extras.threads) {
-    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
-                      msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
-                      msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
-                      msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
-                      msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
-                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                      msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
-                      msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
-                      msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
-                      msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
-                      msgChannelIsClosed, extras.channelTableSlot, msgThreadUnsupported);
+    emitThreadRuntime(
+        cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
+        msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
+        msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail, msgThreadIsAliveArgc,
+        msgThreadYieldArgc, msgThreadSleepArgc, msgThreadSleepId, msgThreadCurrentArgc,
+        msgMutexCreateArgc, msgMutexLockArgc, msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId,
+        msgMutexInvalid, msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
+        msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId, msgChannelReceiveArgc,
+        msgChannelReceiveId, msgChannelCloseArgc, msgChannelCloseId, msgChannelTableFull,
+        msgChannelPrefix, msgChannelNotExist, msgChannelIsClosed, extras.channelTableSlot,
+        msgThreadUnsupported, extras.gcStateSlot);
   }
   // A program can have both an `extern "C"` binding and `dlopen`/`dlsym`, and
   // both need the same `void*` box: binding its label twice is a codegen error,

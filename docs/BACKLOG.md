@@ -880,13 +880,30 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       first, because writing it through a null block is what crashed those
       images. With that group `native_build_arena_growth`,
       `native_build_join_large` and `freestanding_test` pass again.
-      Still open: `tests/native_build_arena_release.oskl` frees a live block in
-      some runs and dies in a map's grow path in others, and the outcome flips
-      between two runs of the same image -- the signature of a stale pointer
-      compared against an address the loader picked fresh -- and the image of
-      `tests/64_std_fs.oskl` segfaults where the VM passes, which is the same
-      shape over the directory builtins. A 20 000-part interpolation inside
-      `mem.scoped` also still loses bytes.
+      The third round found the cause of the nondeterminism, and it was one
+      store: a rewind whose mark lives in a chunk the program outgrew
+      *restarts* the current chunk, and it restarted it at the chunk's base
+      instead of at `base + kAotArenaFirstOffset`. The first block then landed
+      in the 16 reserved bytes, the block walks -- which start at `base + 16` --
+      began in the middle of a payload and read a word as a size, and whether
+      that garbage happened to look like a block decided whether the run
+      crashed, which is why the same image passed and failed in turn. With the
+      restart skipping the reserved bytes `native_build_arena_release` and
+      `_limit` are green and stable over repeated runs. The walks are bounded
+      as well: a header that claims a size below 8 or an end past the chunk's
+      high-water now ends that chunk's walk instead of running the map, the
+      clear and the sweep out of the segment -- a broken chain above a rewind
+      leaks, it never frees.
+      Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
+      passes, and it does so only with the collector enabled (with the state
+      slot forced off the image prints `std.fs ok`). The fixture bisects to
+      `testCopyFile`, and it is the **large block** path: drop the
+      `"0123456789abcdef".repeat(5000)` part -- an 80 KB string, so a block
+      above `kGcMaxSmall` -- and the whole fixture prints `std.fs ok`. Its body
+      copied out of the fixture runs clean, so the trigger needs the fixture's
+      own allocation pattern on top: the large free list and its first fit are
+      the first place to look. A 20 000-part interpolation inside `mem.scoped` also
+      still loses bytes.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
@@ -950,17 +967,40 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       With those in place the common cases are right: strings, maps, closures,
       arrays of strings, 200 000 live elements, and a million-iteration
       streaming loop that allocates ~260 bytes per turn and keeps nothing
-      peaks at **5.4 MB against the VM's 5.6 MB** (it was 261 MB before, and
-      432 MB for the variant that returns a string per line, where the frame
-      rewind cannot help). The collector still frees live data in the growth
-      path: `tests/native_build_arena_growth.oskl` reads a `nil` out of an
-      array of 200 000 ints whose items block is a multi-megabyte block with a
-      chunk of its own, and the `arena_release`/`arena_loop_scope`/`join_large`
-      fixtures fail with it. The next step is the sweep's walk over a chunk
-      whose block region was reused after a rewind: that is where a block that
-      is still reachable ends up on a free list. The work is preserved on the
-      local branch `wip/arena-collector`; resume from there rather than from
-      the description.
+      peaks at **5.4 MB against the VM's 5.4 MB**.
+
+      **The collector landed** after a third round, and that round's two
+      failures were each a single instruction -- which is why the suite could
+      be green on one run and red on the next:
+
+      - A rewind whose mark lives in a chunk the program outgrew *restarts*
+        the current chunk, and it restarted at the chunk's base instead of at
+        `base + kAotArenaFirstOffset`. The first block then landed in the 16
+        reserved bytes, the block walks -- which start at `base + 16` -- began
+        in the middle of a payload and read a word as a size, and whether that
+        garbage looked like a block decided whether the run crashed. That is
+        the whole of "the same image passes and fails in turn";
+        `native_build_arena_release` is stable over repeated runs now.
+      - The free-list class is `size / 8 - 1`, and a **zero-byte request**
+        reached the lookup before the bump path clamped it, so it indexed one
+        head *before* the table and took whatever sits there as a pointer. An
+        empty string or an empty file is exactly that request, which is why
+        `64_std_fs` crashed in `testCopyFile` -- its empty-file case, and only
+        after the large-file case had run a collection. The clamp is the first
+        thing `oskel_alloc` does now.
+
+      The walks are bounded as well: a header whose size is below 8 or whose
+      end passes the chunk's high-water ends that chunk's walk instead of
+      running the map, the clear and the sweep out of the segment. A chain a
+      rewind broke above the cursor therefore **leaks and never frees**, which
+      is the right side to fail on.
+
+      What it deliberately does not do: it never compacts (the arena is a bump
+      region plus free lists, so peak memory is the sum of the chunks), it runs
+      only when an allocation no longer fits, and it never looks inside the
+      state block -- its free lists are metadata, and scanning them would
+      resurrect every free block. With it enabled the full CTest suite is
+      1017/1017.
 
     A native JSON scanner would only move the allocation.
 

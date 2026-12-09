@@ -219,8 +219,38 @@ constexpr X64Reg kAotGlobalBase = X64Reg::R15;
 constexpr std::int64_t kAotArenaSize = 1 << 20;       // 1 MiB
 constexpr std::int64_t kAotArenaChunkSize = 1 << 20;  // 1 MiB
 constexpr std::int64_t kAotArenaFirstOffset = 16;
-// The base and length footer every chunk carries at `[kAotArenaEnd]`.
-constexpr std::int64_t kAotArenaFooterSize = 16;
+// The footer every chunk carries at `[kAotArenaEnd]`. The base and the length
+// are written by the prelude when the chunk is mapped; the rest is filled in by
+// `oskel_gc_register_chunk` (PHASE 14.2) once, and by the collector:
+//
+//   +0   base        the chunk's first byte
+//   +8   length      the mapped length
+//   +16  prev        the previous chunk's footer, or 0 for the first
+//   +24  limit       the last address a block may reach (the page map and the
+//                    footer sit above it)
+//   +32  freeTop     the highest end of any block on a free list. A rewind
+//                    clamps its mark up to it: below that address the bump
+//                    cursor would walk over blocks the collector already
+//                    linked, so the two disciplines would hand out the same
+//                    bytes twice
+//   +40  top         the high-water cursor. A chunk's used region is
+//                    `[base + kAotArenaFirstOffset, top)`, which is what the
+//                    sweep walks: after a rewind the cursor is lower than the
+//                    blocks that were already handed out
+//   +48  pageMap     the page table the collector builds before marking
+//   +56  state       the collector's state block, or 0 before `oskel_gc_init`
+//                    has run. The allocator reads it from here rather than from
+//                    the global table, because the first allocations build that
+//                    table.
+constexpr std::int64_t kAotArenaFooterBase = 0;
+constexpr std::int64_t kAotArenaFooterLength = 8;
+constexpr std::int64_t kAotArenaFooterPrev = 16;
+constexpr std::int64_t kAotArenaFooterLimit = 24;
+constexpr std::int64_t kAotArenaFooterFreeTop = 32;
+constexpr std::int64_t kAotArenaFooterTop = 40;
+constexpr std::int64_t kAotArenaFooterPageMap = 48;
+constexpr std::int64_t kAotArenaFooterState = 56;
+constexpr std::int64_t kAotArenaFooterSize = 64;
 // What a chunk reserves past the requested size: the first-allocation offset,
 // the footer and alignment slack, so a request of exactly `size` always fits
 // between the cursor's start and the footer.
