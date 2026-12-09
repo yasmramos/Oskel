@@ -5628,9 +5628,11 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `select(options)` | `SELECT` from `{table, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
+| `select(options)` | `SELECT` from `{table, alias, join, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
+| `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`. |
+| `minify(text)` / `format(text)` | One line with comments dropped; a layout pass that keeps the tokens and the comments. |
 
 ```oskl
 import std.sql;
@@ -5668,12 +5670,16 @@ let q = select({table: "people", columns: ["id", "name"],
 
 `select` takes `table`, `columns`, `where`, `groupBy`, `having`, `orderBy`,
 `limit`, `offset` and `distinct`; `insert({table, row})`,
-`insertMany({table, columns, rows})`, `update({table, set, where})` and
-`deleteFrom({table, where})` cover the other statements. A condition is a map
-with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `notIn`, `between`,
-`like`, `notLike`, `isNull`, `isNotNull`, `and`, `or`, `not`, `column` or
-`raw` -- and its values become `?N` parameters. `splitQualified`/`quoteName`
-quote a dotted name part by part.
+`insertMany({table, columns, rows})`, `upsert({table, row, conflict, update})`,
+`update({table, set, where})` and `deleteFrom({table, where})` cover the other
+statements. A condition is a map with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`,
+`ge`, `in`, `notIn`, `between`, `like`, `notLike`, `isNull`, `isNotNull`, `and`,
+`or`, `not`, `column` or `raw` -- and its values become `?N` parameters.
+`alias` names the main table, `join` takes `{table, kind, alias, on}` entries
+(`inner`, `left`, `right`, `full` or `cross`), and `splitQualified`/`quoteName`
+quote a dotted name part by part. `minify` drops the comments and puts the
+statement on one line; `format` lays it out one clause per line, keeps the
+comments and leaves the keyword case alone.
 
 An embedded NUL is rejected by the tokenizer and by every quoting function,
 because the driver receives the text as a NUL-terminated C string. A

@@ -2,10 +2,10 @@
 
 `std.sql` is the *text* half of SQL: it lexes a statement, splits a script into
 statements, quotes identifiers and literals, numbers placeholders, turns named
-parameters into positional ones, and builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
-statements from an options map. It opens no database and imports no driver, so
-it is part of the portable surface and runs on the VM, in a native image and on
-WebAssembly.
+parameters into positional ones, builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
+statements from an options map, and normalises the whitespace of a statement.
+It opens no database and imports no driver, so it is part of the portable
+surface and runs on the VM, in a native image and on WebAssembly.
 
 The driver is a separate module. `std.sqlite` opens the connection, prepares the
 statements and binds the values; `std.sql` builds the text and the parameter
@@ -204,6 +204,7 @@ q.params  // [true, 18]
 | `select(options)` | `SELECT ... FROM ...` with the clauses below. |
 | `insert({table, row})` | One row; the map's insertion order is the column order. |
 | `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
+| `upsert({table, row, conflict?, update?})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where?})` | `UPDATE ... SET ...`; no `where` updates every row. |
 | `deleteFrom({table, where?})` | `DELETE FROM ...`; no `where` deletes every row. |
 
@@ -212,6 +213,8 @@ q.params  // [true, 18]
 | Key | Value |
 | --- | --- |
 | `table` | A name, possibly qualified (`main.people`). Required. |
+| `alias` | An alias for `table`. |
+| `join` | Array of `{table, kind?, alias?, on?}`. |
 | `columns` | Names, `"*"` or `{sql, as}`. Default `["*"]`. |
 | `distinct` | A boolean. |
 | `where` | A condition. |
@@ -220,6 +223,34 @@ q.params  // [true, 18]
 | `orderBy` | Names or `{column|sql, desc}`. |
 | `limit` | A non-negative integer. |
 | `offset` | A non-negative integer; needs `limit`. |
+
+A `join` entry's `kind` is `inner` (the default), `left`, `right`, `full` or
+`cross`, case-insensitive; `alias` names the joined table and `on` is a
+condition. A `cross` join takes no `on`, and every other kind requires one. The
+`on` conditions are rendered in order, so their parameters come before the
+`where` ones:
+
+```oskl
+let q = select({table: "people", alias: "p", columns: ["p.id", "o.total"],
+  join: [{table: "orders", kind: "left", alias: "o",
+    on: {op: "column", left: "o.person_id", operator: "=", right: "p.id"}}],
+  where: {op: "gt", column: "o.total", value: 100}});
+q.sql     // SELECT "p"."id", "o"."total" FROM "people" AS "p"
+          //   LEFT JOIN "orders" AS "o" ON "o"."person_id" = "p"."id"
+          //   WHERE "o"."total" > ?1
+q.params  // [100]
+```
+
+`upsert` writes SQLite's form. `conflict` names the conflict target and must be
+a column of `row`; `update` defaults to every row column except the target. The
+assignments read `excluded."column"`, so the parameters are only the inserted
+values:
+
+```oskl
+let q = upsert({table: "people", row: {id: 1, name: "Ada"}, conflict: ["id"]});
+q.sql  // INSERT INTO "people" ("id", "name") VALUES (?1, ?2)
+       //   ON CONFLICT ("id") DO UPDATE SET "name" = excluded."name"
+```
 
 A column, group or order entry that is a map carries raw SQL
 (`{sql: "count(*)", as: "n"}`). An expression is copied verbatim, so it must
@@ -253,6 +284,35 @@ q.params  // ["Ada", 1]
 let d = deleteFrom({table: "people", where: {op: "in", column: "id", values: [1, 2]}});
 d.sql     // DELETE FROM "people" WHERE "id" IN (?1, ?2)
 ```
+
+## Minify and format
+
+| Function | Result |
+| --- | --- |
+| `minify(text)` | The statement on one line, comments removed, with the smallest whitespace that keeps the tokens apart. |
+| `format(text)` | A layout pass: one line per major clause, nested clauses indented by their parenthesis depth, `ON` under its join. |
+
+Both work on the token stream: every token keeps its spelling, so a string, an
+identifier and a number are copied verbatim and a keyword's case is left alone.
+`format` keeps comments and always ends a `--` comment's line; `minify` drops
+comments, including a hint, because a comment is not part of the statement.
+`format(format(x))` and `minify(minify(x))` are idempotent.
+
+```oskl
+format("select a,b from t left join u on u.id=t.id where x=1");
+// select a, b
+// from t
+// left join u
+//   on u.id = t.id
+// where x = 1
+
+minify("SELECT  a , b\nFROM t -- hi\nWHERE x = 'a  b';");
+// SELECT a, b FROM t WHERE x = 'a  b';
+```
+
+Neither function parses the statement: a word that happens to be a clause
+keyword starts a line even when it is an unquoted identifier, so quote a column
+named `order` or `from` as `"order"` or `"from"`.
 
 ## Errors
 

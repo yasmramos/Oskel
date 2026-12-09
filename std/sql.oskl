@@ -19,6 +19,12 @@
 //     db.exec(statement);
 //   }
 //
+// The query builder goes one step further and writes the statement from an
+// options map: `select`, `insert`, `insertMany`, `upsert`, `update` and
+// `deleteFrom` return `{sql, params}`, with every value bound as `?N` and
+// every name quoted. `minify` and `format` normalise the whitespace of a
+// statement that is already written.
+//
 // The dialect is SQLite's, because that is the driver in this tree: `'...'`
 // strings double a quote (`''`), `"..."` identifiers double a quote (`""`),
 // the MySQL backtick and SQL Server bracket identifier forms are accepted,
@@ -1174,6 +1180,58 @@ fn _renderGroupBy(entries: array, who: string): string {
   return out.join(", ");
 }
 
+@MustUse
+fn _aliasField(entry: map, key: string, who: string): string {
+  let alias = entry[key];
+  if (type(alias) != "string") {
+    panic(who + ": '" + key + "' must be a string");
+  }
+  if (len(alias) == 0) {
+    panic(who + ": '" + key + "' is empty");
+  }
+  return alias;
+}
+
+@MustUse
+fn _renderJoin(spec: any, st: map, who: string): string {
+  if (type(spec) != "map") {
+    panic(who + ": a join must be a map");
+  }
+  let table = _textField(spec, "table", who);
+  var kind = "inner";
+  if ("kind" in spec && spec["kind"] != nil) {
+    kind = _textField(spec, "kind", who).lower();
+  }
+  if (!(kind == "inner" || kind == "left" || kind == "right" ||
+        kind == "full" || kind == "cross")) {
+    panic(who + ": '" + kind + "' is not a join kind");
+  }
+  var text = " INNER JOIN ";
+  if (kind == "left") {
+    text = " LEFT JOIN ";
+  } else if (kind == "right") {
+    text = " RIGHT JOIN ";
+  } else if (kind == "full") {
+    text = " FULL JOIN ";
+  } else if (kind == "cross") {
+    text = " CROSS JOIN ";
+  }
+  text = text + quoteName(table);
+  if ("alias" in spec && spec["alias"] != nil) {
+    text = text + " AS " + quoteIdent(_aliasField(spec, "alias", who));
+  }
+  if (kind == "cross") {
+    if ("on" in spec && spec["on"] != nil) {
+      panic(who + ": a cross join cannot have an 'on' condition");
+    }
+    return text;
+  }
+  if (!("on" in spec) || spec["on"] == nil) {
+    panic(who + ": a '" + kind + "' join needs an 'on' condition");
+  }
+  return text + " ON " + _renderCondition(spec["on"], st);
+}
+
 fn _insertRows(table: string, columns: array, rows: array, who: string): map {
   let names = [];
   var i = 0;
@@ -1204,6 +1262,8 @@ fn _insertRows(table: string, columns: array, rows: array, who: string): map {
 //
 //   columns   array of names, `"*"` or `{sql, as}` (default `["*"]`)
 //   table     the table or view name (required, may be qualified)
+//   alias     an alias for `table`
+//   join      array of `{table, kind?, alias?, on?}`, rendered before `where`
 //   where     a condition (see below)
 //   groupBy   array of names or `{sql}`
 //   having    a condition
@@ -1233,7 +1293,21 @@ fn select(options: map): map {
     }
   }
   sql = sql + _renderColumns(columns, who) + " FROM " + quoteName(table);
+  if ("alias" in options && options["alias"] != nil) {
+    sql = sql + " AS " + quoteIdent(_aliasField(options, "alias", who));
+  }
   let st = _newState();
+  if ("join" in options && options["join"] != nil) {
+    let joins = _optionArray(options, "join", who);
+    if (len(joins) == 0) {
+      panic(who + ": 'join' needs at least one entry");
+    }
+    var j = 0;
+    while (j < len(joins)) {
+      sql = sql + _renderJoin(joins[j], st, who);
+      j = j + 1;
+    }
+  }
   if ("where" in options && options["where"] != nil) {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
@@ -1328,6 +1402,124 @@ fn insertMany(options: map): map {
   return _insertRows(table, columns, rows, who);
 }
 
+// Builds an `INSERT ... ON CONFLICT ... DO UPDATE` from `{table, row,
+// conflict?, update?}`. `conflict` names the conflict target (absent for a
+// catch-all clause) and must be a column of `row`; `update` defaults to every
+// row column except the conflict target, and each assignment reads
+// `excluded."column"`, so the parameters are only the inserted values.
+@MustUse
+fn upsert(options: map): map {
+  let who = "std.sql.upsert";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  if (!("row" in options) || options["row"] == nil) {
+    panic(who + ": 'row' is required");
+  }
+  let row = options["row"];
+  if (type(row) != "map") {
+    panic(who + ": 'row' must be a map of column to value");
+  }
+  let columns = [];
+  let values = [];
+  for column, value in row {
+    columns[len(columns)] = column;
+    values[len(values)] = value;
+  }
+  if (len(columns) == 0) {
+    panic(who + ": the row is empty");
+  }
+  var conflict = [];
+  if ("conflict" in options && options["conflict"] != nil) {
+    conflict = _optionArray(options, "conflict", who);
+    _checkNames(conflict, columns, who, "conflict");
+  }
+  var update = [];
+  if ("update" in options && options["update"] != nil) {
+    update = _optionArray(options, "update", who);
+    if (len(update) == 0) {
+      panic(who + ": 'update' needs at least one column");
+    }
+    _checkNames(update, columns, who, "update");
+  } else {
+    var i = 0;
+    while (i < len(columns)) {
+      if (!_contains(conflict, columns[i])) {
+        update[len(update)] = columns[i];
+      }
+      i = i + 1;
+    }
+    if (len(update) == 0) {
+      panic(who + ": there is no column to update; name one in 'update'");
+    }
+  }
+  let st = _newState();
+  let marks = [];
+  var i = 0;
+  while (i < len(values)) {
+    marks[len(marks)] = _param(st, values[i]);
+    i = i + 1;
+  }
+  var sql = "INSERT INTO " + quoteName(table) + " (" +
+    _quoteIdentList(columns) + ") VALUES (" + marks.join(", ") + ")";
+  sql = sql + " ON CONFLICT";
+  if (len(conflict) > 0) {
+    sql = sql + " (" + _quoteIdentList(conflict) + ")";
+  }
+  let assignments = [];
+  i = 0;
+  while (i < len(update)) {
+    assignments[len(assignments)] = quoteIdent(update[i]) + " = excluded." +
+      quoteIdent(update[i]);
+    i = i + 1;
+  }
+  sql = sql + " DO UPDATE SET " + assignments.join(", ");
+  return {sql: sql, params: st.params};
+}
+
+@MustUse
+fn _quoteIdentList(names: array): string {
+  let out = [];
+  var i = 0;
+  while (i < len(names)) {
+    out[len(out)] = quoteIdent(names[i]);
+    i = i + 1;
+  }
+  return out.join(", ");
+}
+
+@MustUse
+fn _contains(names: array, name: string): bool {
+  var i = 0;
+  while (i < len(names)) {
+    if (names[i] == name) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn _checkNames(names: array, columns: array, who: string, key: string): void {
+  let seen = [];
+  var i = 0;
+  while (i < len(names)) {
+    if (type(names[i]) != "string") {
+      panic(who + ": '" + key + "' must hold names");
+    }
+    if (_contains(seen, names[i])) {
+      panic(who + ": '" + key + "' names '" + names[i] + "' twice");
+    }
+    if (!_contains(columns, names[i])) {
+      panic(who + ": '" + key + "' names '" + names[i] +
+        "', which 'row' does not set");
+    }
+    seen[len(seen)] = names[i];
+    i = i + 1;
+  }
+}
+
 // Builds an `UPDATE` from `{table, set, where}`; `set` maps a column name to
 // its new value. A missing `where` updates every row.
 @MustUse
@@ -1373,4 +1565,223 @@ fn deleteFrom(options: map): map {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
   return {sql: sql, params: st.params};
+}
+
+// --- normalisation ----------------------------------------------------------
+
+@MustUse
+fn _spaceBeforeParen(previous: string): bool {
+  if (len(previous) == 0) {
+    return false;
+  }
+  let first = previous[0];
+  if (first == "\"" || first == "`" || first == "[") {
+    return true;
+  }
+  let word = previous.upper();
+  if (word == "IN" || word == "VALUES" || word == "FROM" ||
+      word == "WHERE" || word == "ON" || word == "INTO" ||
+      word == "CONFLICT" || word == "USING" || word == "EXISTS" ||
+      word == "AS" || word == "BY" || word == "SET" ||
+      word == "SELECT" || word == "AND" || word == "OR" ||
+      word == "NOT" || word == "BETWEEN" || word == "CASE" ||
+      word == "WHEN" || word == "THEN" || word == "ELSE" ||
+      word == "HAVING" || word == "LIMIT" || word == "OFFSET" ||
+      word == "RETURNING" || word == "UNION" || word == "EXCEPT" ||
+      word == "INTERSECT" || word == "WINDOW" || word == "WITH" ||
+      word == "GROUP" || word == "ORDER" || word == "JOIN" ||
+      word == "DO" || word == "UPDATE" || word == "DELETE" ||
+      word == "INSERT" || word == "CREATE" || word == "TABLE" ||
+      word == "INDEX" || word == "TRIGGER" || word == "VIEW" ||
+      word == "DISTINCT" || word == "ALL" || word == "OVER" ||
+      word == "PARTITION" || word == "FILTER") {
+    return true;
+  }
+  // A plain word before `(` is a function name (`count(*)`); anything else (a
+  // number, a string, `)`, a parameter) takes a space.
+  var i = 0;
+  while (i < len(previous)) {
+    let code = ord(previous[i]);
+    if (!((code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+          (code >= 48 && code <= 57) || code == 95 || code == 36)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+@MustUse
+fn _spaceBetween(previous: string, current: string): bool {
+  if (previous == "(" || previous == ".") {
+    return false;
+  }
+  if (current == "(") {
+    return _spaceBeforeParen(previous);
+  }
+  if (current == ")" || current == "," || current == ";" || current == ".") {
+    return false;
+  }
+  return true;
+}
+
+@MustUse
+fn _indent(depth: int): string {
+  return "  ".repeat(depth);
+}
+
+// The tokens of `text` with the comments removed, joined with the smallest
+// whitespace that keeps them apart. Every token is copied verbatim, so a
+// string, an identifier and a number keep their spelling. A hint comment is a
+// comment, so it is dropped too.
+@MustUse
+fn minify(text: string): string {
+  if (type(text) != "string") {
+    panic("std.sql.minify: expected a string");
+  }
+  let tokens = tokenize(text);
+  let out = [];
+  var previous = "";
+  var hasPrevious = false;
+  var i = 0;
+  while (i < len(tokens)) {
+    let token = tokens[i];
+    if (token.kind != "comment") {
+      if (hasPrevious && _spaceBetween(previous, token.text)) {
+        out[len(out)] = " ";
+      }
+      out[len(out)] = token.text;
+      previous = token.text;
+      hasPrevious = true;
+    }
+    i = i + 1;
+  }
+  return out.join("");
+}
+
+// The indent level a word starts a new line at, or -1 to keep it inline.
+// `GROUP`/`ORDER` keep their `BY` on the same line because `BY` is not a
+// starter, and `LEFT JOIN` keeps the `JOIN` because a join prefix is followed
+// by one.
+@MustUse
+fn _breakBefore(word: string, previous: string, previousPrevious: string,
+                 next: string, depth: int, lineStart: bool): int {
+  if (lineStart) {
+    return -1;
+  }
+  if (word == "FROM" && previous == "DELETE") {
+    return -1;
+  }
+  if (word == "JOIN" && (previous == "LEFT" || previous == "RIGHT" ||
+      previous == "FULL" || previous == "INNER" || previous == "CROSS" ||
+      previous == "OUTER" || previous == "NATURAL")) {
+    return -1;
+  }
+  if (word == "SET" && previous == "UPDATE" && previousPrevious == "DO") {
+    return -1;
+  }
+  if (word == "ON") {
+    if (next == "CONFLICT") {
+      return depth;
+    }
+    return depth + 1;
+  }
+  if (word == "LEFT" || word == "RIGHT" || word == "FULL" ||
+      word == "INNER" || word == "CROSS" || word == "NATURAL") {
+    if (next == "JOIN" || next == "OUTER") {
+      return depth;
+    }
+    return -1;
+  }
+  if (word == "SELECT" || word == "FROM" || word == "WHERE" ||
+      word == "GROUP" || word == "HAVING" || word == "ORDER" ||
+      word == "LIMIT" || word == "OFFSET" || word == "VALUES" ||
+      word == "SET" || word == "RETURNING" || word == "UNION" ||
+      word == "EXCEPT" || word == "INTERSECT" || word == "WINDOW" ||
+      word == "WITH") {
+    return depth;
+  }
+  return -1;
+}
+
+// A layout pass, not a parser: every token keeps its spelling and only the
+// whitespace changes. A major clause starts a new line, a nested clause is
+// indented by its parenthesis depth, and `ON` sits under its join. Comments are
+// kept, and a `--` comment always ends its line because it would otherwise
+// swallow the rest of the statement.
+@MustUse
+fn format(text: string): string {
+  if (type(text) != "string") {
+    panic("std.sql.format: expected a string");
+  }
+  let tokens = tokenize(text);
+  let out = [];
+  var previous = "";
+  var previousPrevious = "";
+  var hasPrevious = false;
+  var depth = 0;
+  var lineStart = true;
+  var i = 0;
+  while (i < len(tokens)) {
+    let token = tokens[i];
+    if (token.kind == "comment") {
+      if (!lineStart) {
+        out[len(out)] = " ";
+      }
+      out[len(out)] = token.text;
+      if (token.text.startsWith("--")) {
+        out[len(out)] = "\n" + _indent(depth);
+        lineStart = true;
+        hasPrevious = false;
+      } else {
+        lineStart = false;
+        previousPrevious = previous;
+        previous = token.text;
+        hasPrevious = true;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (token.text == ")") {
+      if (depth > 0) {
+        depth = depth - 1;
+      }
+    }
+    var brk = -1;
+    if (token.kind == "word") {
+      var nextWord = "";
+      if (i + 1 < len(tokens) && tokens[i + 1].kind == "word") {
+        nextWord = tokens[i + 1].text.upper();
+      }
+      var previousWord = "";
+      if (hasPrevious) {
+        previousWord = previous.upper();
+      }
+      brk = _breakBefore(token.text.upper(), previousWord,
+        previousPrevious.upper(), nextWord, depth, lineStart);
+    }
+    if (brk >= 0) {
+      out[len(out)] = "\n" + _indent(brk);
+      lineStart = true;
+      hasPrevious = false;
+    }
+    if (!lineStart && hasPrevious && _spaceBetween(previous, token.text)) {
+      out[len(out)] = " ";
+    }
+    out[len(out)] = token.text;
+    lineStart = false;
+    previousPrevious = previous;
+    previous = token.text;
+    hasPrevious = true;
+    if (token.text == "(") {
+      depth = depth + 1;
+    }
+    if (token.text == ";") {
+      out[len(out)] = "\n" + _indent(depth);
+      lineStart = true;
+      hasPrevious = false;
+    }
+    i = i + 1;
+  }
+  return out.join("");
 }

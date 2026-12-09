@@ -109,3 +109,25 @@ print("update =", updated.sql, updated.params);
 print("delete =", deleteFrom({table: "people",
   where: {op: "eq", column: "id", value: 1}}).sql);
 print("names =", splitQualified("main.people"), quoteName("main.people"));
+
+// --- joins, upsert, minify and format ---------------------------------------
+
+let joined = select({table: "people", alias: "p", columns: ["p.id", "o.total"],
+  join: [{table: "orders", kind: "left", alias: "o",
+    on: {op: "column", left: "o.person_id", operator: "=", right: "p.id"}}],
+  where: {op: "gt", column: "o.total", value: 100}});
+print("join =", joined.sql, joined.params);
+let two = select({table: "a", join: [
+  {table: "b", on: {op: "eq", column: "b.x", value: 1}},
+  {table: "c", kind: "cross"}]});
+print("two =", two.sql, two.params);
+let up = upsert({table: "people", row: {id: 1, name: "Ada"},
+  conflict: ["id"], update: ["name"]});
+print("upsert =", up.sql, up.params);
+print("upsertAll =", upsert({table: "people",
+  row: {id: 1, name: "Ada", age: 36}, conflict: ["id"]}).sql);
+print("minify =", minify("SELECT  a , b\nFROM t -- hi\nWHERE x = 'a  b';"));
+print("format:");
+print(format("select a,b from t left join u on u.id=t.id where x=1"));
+print("formatUpsert:");
+print(format("insert into t (a,b) values (1,2) on conflict (a) do update set b=excluded.b;"));
