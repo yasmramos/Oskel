@@ -2314,12 +2314,13 @@ constexpr std::int64_t kGcCollecting = 32;  // reentrancy guard
 // collecting again. Without it a request larger than every freed block would
 // sweep the whole heap forever, because each sweep frees the garbage again.
 constexpr std::int64_t kGcRetried = 40;
-constexpr std::int64_t kGcLarge = 48;       // free list for blocks above 2048
-constexpr std::int64_t kGcFreed = 56;       // blocks the current sweep freed
-constexpr std::int64_t kGcHeads = 64;       // free-list heads, one per size class
+constexpr std::int64_t kGcLarge = 48;  // free list for blocks above 2048
+constexpr std::int64_t kGcFreed = 56;  // blocks the current sweep freed
+constexpr std::int64_t kGcHeads = 64;  // free-list heads, one per size class
 constexpr std::int64_t kGcMaxSmall = 2048;
 constexpr std::int64_t kGcHeadCount = kGcMaxSmall / 8;
-constexpr std::int64_t kGcOverflowRsp = kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
+constexpr std::int64_t kGcOverflowRsp =
+    kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
 constexpr std::int64_t kGcStateSize = kGcOverflowRsp + 8;
 // The worklist holds one slot per *live* block, so a program with a big live
 // set needs room for it: 64 K slots. A set larger than this skips the
@@ -2406,7 +2407,7 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 
   cg.bind(label);
   cg.push(Rbx);
-  cg.push(Rdi);  // the stack bound, handed in by the root chunk
+  cg.push(Rdi);            // the stack bound, handed in by the root chunk
   cg.subRegImm32(Rsp, 8);  // two pushes leave rsp at 8 mod 16
   cg.movImm(Rdi, kGcStateSize);
   cg.callLabel(alloc);
@@ -2452,8 +2453,8 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 // A mark-stack overflow abandons the collection rather than growing it: an
 // incomplete mark must never reach the sweep, so the answer is 0 and the caller
 // maps a chunk instead.
-void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
-                   CodeGen::Label fail, const DataBlob& msgOom) {
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label fail,
+                   const DataBlob& msgOom) {
   CodeGen::Label markWord = cg.newLabel();
   CodeGen::Label scanBlock = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
@@ -2829,7 +2830,6 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movImmToMem(R13, kGcCollecting, 0);
   cg.jmp(done);
 
-
   // `void mark_word(long w)`: mark the block containing `w`, if any, and push
   // it on the worklist. Clobbers every scratch register but rbx (the worklist)
   // and r12/r14 (the scanner's cursor and end).
@@ -3070,7 +3070,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.bind(sizeOk);
   cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
   cg.addReg(R11, Rax);
-  cg.addImm32(R11, 8);  // r11 = the cursor after this block
+  cg.addImm32(R11, 8);       // r11 = the cursor after this block
   cg.jcc(Jcc::B, overflow);  // wrapped: size was absurd
   cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLimit);
   cg.cmpReg(R11, R10);
@@ -3166,7 +3166,6 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.xorReg(Rax, Rax);
   cg.retInsn();
 }
-
 
 // `AotValue oskel_concat(AotValue a, AotValue b)`: allocate lenA+lenB+8 bytes,
 // write the combined length and the two byte runs, and return a Str value
@@ -20981,8 +20980,7 @@ constexpr std::int64_t kThreadJoinedOffset = 88;
 // downward-growing window, and calls the closure through `oskel_call`.
 void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& entry,
                      CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom,
-                     CodeGen::Label prepareChunk, CodeGen::Label registerChunk,
-                     int gcStateSlot) {
+                     CodeGen::Label prepareChunk, CodeGen::Label registerChunk, int gcStateSlot) {
   CodeGen::Label copy = cg.newLabel();
   CodeGen::Label copyDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -21973,24 +21971,26 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   }
 }
 
-void emitThreadRuntime(
-    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry, CodeGen::Label fail,
-    const DataBlob& msgOom, const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
-    const DataBlob& msgStartArgs, const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
-    const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
-    const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
-    const DataBlob& msgSleepArgc, const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
-    const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
-    const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
-    const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
-    const DataBlob& msgMutexTableFull, int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
-    const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
-    const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
-    const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
-    const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
-    const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
-    const DataBlob& msgChannelIsClosed, int channelTableSlot, const DataBlob& msgUnsupported,
-    int gcStateSlot) {
+void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
+                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
+                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
+                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
+                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
+                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
+                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
+                       int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
+                       const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
+                       const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
+                       const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
+                       const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
+                       const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
+                       const DataBlob& msgChannelIsClosed, int channelTableSlot,
+                       const DataBlob& msgUnsupported, int gcStateSlot) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom, handles.gcPrepare,
                   handles.gcRegisterChunk, gcStateSlot);
@@ -23580,18 +23580,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitCellNew(cg, handles.cellNew, handles.alloc, fail, msgOom);
   emitCall(cg, handles.call, msgCallNonFunc);
   if (extras.threads) {
-    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
-                      msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
-                      msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
-                      msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
-                      msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
-                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                      msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
-                      msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
-                      msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
-                      msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
-                      msgChannelIsClosed, extras.channelTableSlot, msgThreadUnsupported,
-                      extras.gcStateSlot);
+    emitThreadRuntime(
+        cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
+        msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
+        msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail, msgThreadIsAliveArgc,
+        msgThreadYieldArgc, msgThreadSleepArgc, msgThreadSleepId, msgThreadCurrentArgc,
+        msgMutexCreateArgc, msgMutexLockArgc, msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId,
+        msgMutexInvalid, msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
+        msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId, msgChannelReceiveArgc,
+        msgChannelReceiveId, msgChannelCloseArgc, msgChannelCloseId, msgChannelTableFull,
+        msgChannelPrefix, msgChannelNotExist, msgChannelIsClosed, extras.channelTableSlot,
+        msgThreadUnsupported, extras.gcStateSlot);
   }
   // A program can have both an `extern "C"` binding and `dlopen`/`dlsym`, and
   // both need the same `void*` box: binding its label twice is a codegen error,
