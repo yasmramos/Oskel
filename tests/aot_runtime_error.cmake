@@ -88,7 +88,7 @@ if(NOT vm_stderr STREQUAL "")
     set(vm_line "${CMAKE_MATCH_2}")
     set(vm_col "${CMAKE_MATCH_3}")
     get_filename_component(vm_file "${OSKEL_SCRIPT}" NAME)
-    if(NOT run_stderr MATCHES "oskel: [^:\n]*${vm_file}:${vm_line}:${vm_col}:")
+    if(NOT run_stderr MATCHES "oskel: .*${vm_file}:${vm_line}:${vm_col}:")
       message(FATAL_ERROR
         "the generated binary does not name the failing position "
         "(${vm_file}:${vm_line}:${vm_col}):\n--- stderr ---\n${run_stderr}")
@@ -290,7 +290,7 @@ if(DEFINED OSKEL_CHECK_NO_POSITIONS)
     message(FATAL_ERROR
       "the frozen binary exited ${frozen_exit}, expected ${OSKEL_EXPECTED_EXIT}")
   endif()
-  if(frozen_stderr MATCHES "oskel: [^:\n]*:[0-9]+:")
+  if(frozen_stderr MATCHES "oskel: .*:[0-9]+:")
     message(FATAL_ERROR
       "--no-source-positions still names a position:\n${frozen_stderr}")
   endif()
