@@ -46,9 +46,14 @@ may change between minor versions.
   `insert`, `insertMany`, `upsert` (`ON CONFLICT ... DO UPDATE` reading
   `excluded."column"`), `update` and `deleteFrom`, over a condition tree
   (`eq`/`ne`/`lt`/`le`/`gt`/`ge`, `in`/`notIn`, `between`, `like`/`notLike`,
-  `isNull`/`isNotNull`, `and`/`or`/`not`, `column`, `raw`), with every value
-  bound as `?N` and every name quoted; `splitQualified`/`quoteName` handle
-  dotted names. `minify` puts a statement on one line without comments and
+  `isNull`/`isNotNull`, `exists`/`notExists`, `and`/`or`/`not`, `column`,
+  `raw`), with every value bound as `?N` and every name quoted;
+  `splitQualified`/`quoteName` handle dotted names. `with` prefixes any
+  statement with `{name, query, columns}` CTE entries (a query's parameters are
+  renumbered to follow the earlier ones, `recursive: true` writes
+  `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write;
+  `in`/`notIn` and `exists`/`notExists` take a `query` instead of values.
+  `minify` puts a statement on one line without comments and
   `format` lays it out one clause per line, both on the token stream. It opens
   no database and imports no driver, so it runs on the VM, under `oskel build`
   and on WebAssembly; `std.sqlite` remains the driver.

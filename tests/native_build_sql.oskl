@@ -131,3 +131,25 @@ print("format:");
 print(format("select a,b from t left join u on u.id=t.id where x=1"));
 print("formatUpsert:");
 print(format("insert into t (a,b) values (1,2) on conflict (a) do update set b=excluded.b;"));
+
+// --- subqueries, CTEs and RETURNING -----------------------------------------
+
+let inner = select({table: "orders", columns: ["person_id"],
+  where: {op: "gt", column: "total", value: 100}});
+print("inSub =", select({table: "people", columns: ["id"],
+  where: {op: "in", column: "id", query: inner}}).sql);
+print("exists =", select({table: "people", where: {op: "notExists",
+  query: inner}}).sql);
+print("cte =", select({with: [{name: "active", query:
+    select({table: "people", columns: ["id"],
+      where: {op: "eq", column: "active", value: true}})}],
+  table: "active", columns: ["id"]}).sql);
+print("cteTwo =", select({with: [
+    {name: "a", query: select({table: "t", where: {op: "eq", column: "x", value: 1}})},
+    {name: "b", columns: ["id"], query: select({table: "u",
+      where: {op: "eq", column: "y", value: 2}})}],
+  table: "a", where: {op: "eq", column: "z", value: 3}}).sql);
+print("returning =", upsert({table: "people", row: {id: 1, name: "Ada"},
+  conflict: ["id"], returning: ["id"]}).sql);
+print("returningMany =", insertMany({table: "t", columns: ["a"], rows: [[1], [2]],
+  returning: [{sql: "count(*)"}]}).sql);

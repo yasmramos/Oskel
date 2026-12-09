@@ -208,6 +208,9 @@ q.params  // [true, 18]
 | `update({table, set, where?})` | `UPDATE ... SET ...`; no `where` updates every row. |
 | `deleteFrom({table, where?})` | `DELETE FROM ...`; no `where` deletes every row. |
 
+Every builder accepts `with` (a common table expression list), and every builder
+except `select` accepts `returning`; both are described below.
+
 `select` options:
 
 | Key | Value |
@@ -215,6 +218,7 @@ q.params  // [true, 18]
 | `table` | A name, possibly qualified (`main.people`). Required. |
 | `alias` | An alias for `table`. |
 | `join` | Array of `{table, kind?, alias?, on?}`. |
+| `with` | Array of `{name, query, columns?}` CTE entries. |
 | `columns` | Names, `"*"` or `{sql, as}`. Default `["*"]`. |
 | `distinct` | A boolean. |
 | `where` | A condition. |
@@ -252,6 +256,37 @@ q.sql  // INSERT INTO "people" ("id", "name") VALUES (?1, ?2)
        //   ON CONFLICT ("id") DO UPDATE SET "name" = excluded."name"
 ```
 
+`with` prefixes any statement with a CTE list. Each entry is
+`{name, query, columns?}`, where `query` is a `{sql, params}` map (the result of
+another builder or `bindNamed`) and `columns` renames its result columns. The
+parameters of the entries come first, in order, and each query's `?N` is
+renumbered to follow them, so the array always matches the SQL:
+
+```oskl
+let active = select({table: "people", columns: ["id"],
+  where: {op: "eq", column: "active", value: true}});
+let q = select({with: [{name: "active", query: active}],
+  table: "active", columns: ["id"], where: {op: "gt", column: "id", value: 10}});
+q.sql     // WITH "active" AS (SELECT "id" FROM "people" WHERE "active" = ?1)
+          //   SELECT "id" FROM "active" WHERE "id" > ?2
+q.params  // [true, 10]
+```
+
+`recursive: true` writes `WITH RECURSIVE`. A CTE query must number its
+parameters (`?1`, `?2`, ...), which every builder and `bindNamed` already does;
+an anonymous `?` or a `:name` form is rejected rather than mis-numbered, and a
+query whose `?N` slots and `params` array disagree is an error, because SQLite
+would silently bind the missing slot as NULL.
+
+`returning` appends `RETURNING` to `insert`, `insertMany`, `upsert`, `update`
+and `deleteFrom`. An entry is a name, `"*"` or `{sql}`; SQLite's `RETURNING`
+takes no alias, so an `as` is rejected:
+
+```oskl
+insert({table: "people", row: {name: "Ada"}, returning: ["id"]});
+// INSERT INTO "people" ("name") VALUES (?1) RETURNING "id"
+```
+
 A column, group or order entry that is a map carries raw SQL
 (`{sql: "count(*)", as: "n"}`). An expression is copied verbatim, so it must
 not contain a placeholder of its own: the builder numbers the parameters it
@@ -262,7 +297,8 @@ A condition is a map with an `op`:
 | `op` | Fields | Renders |
 | --- | --- | --- |
 | `eq` `ne` `lt` `le` `gt` `ge` | `column`, `value` | `"c" = ?N` (and `<>`, `<`, `<=`, `>`, `>=`). |
-| `in` `notIn` | `column`, `values` | `"c" IN (?1, ?2)`; the list cannot be empty or hold `nil`. |
+| `in` `notIn` | `column`, `values` or `query` | `"c" IN (?1, ?2)` or `"c" IN (SELECT ...)`; the list cannot be empty or hold `nil`. |
+| `exists` `notExists` | `query` | `EXISTS (SELECT ...)`. |
 | `between` | `column`, `low`, `high` | `"c" BETWEEN ?1 AND ?2`. |
 | `like` `notLike` | `column`, `value` | `"c" LIKE ?N`. |
 | `isNull` `isNotNull` | `column` | `"c" IS NULL` / `"c" IS NOT NULL`. |
@@ -274,6 +310,22 @@ A condition is a map with an `op`:
 A condition value may not be `nil`: `= NULL` never matches, so the builder
 rejects it and points at `{op: "isNull"}`. `nil` is still a valid value in
 `insert` and `update`, where it becomes a bound NULL.
+
+A `query` field is a `{sql, params}` map; its parameters are renumbered to
+follow the ones already rendered, so a subquery after a bound value continues
+the numbering:
+
+```oskl
+let ids = select({table: "orders", columns: ["person_id"],
+  where: {op: "gt", column: "total", value: 100}});
+let q = select({table: "people", columns: ["id"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "in", column: "id", query: ids}]}});
+q.sql     // SELECT "id" FROM "people" WHERE ("active" = ?1
+          //   AND "id" IN (SELECT "person_id" FROM "orders" WHERE "total" > ?2))
+q.params  // [true, 100]
+```
 
 ```oskl
 let q = update({table: "people", set: {name: "Ada"},

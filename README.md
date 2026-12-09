@@ -98,8 +98,11 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
   `{sql, params}`: `select` with `alias`/`join`/`columns`/`where`/`groupBy`/
   `having`/`orderBy`/`limit`/`offset`/`distinct`, `insert`/`insertMany`,
   `upsert` (`ON CONFLICT ... DO UPDATE`), `update` and `deleteFrom`, over a
-  condition tree (`eq`, `in`, `between`, `like`, `isNull`, `and`, `or`, `not`,
-  `column`, `raw`, ...), with every value bound and every name quoted.
+  condition tree (`eq`, `in`, `between`, `like`, `isNull`, `exists`, `and`,
+  `or`, `not`, `column`, `raw`, ...), with every value bound and every name
+  quoted. `with` prefixes a statement with CTE entries and `returning` appends
+  a `RETURNING` clause to a write; a subquery condition takes another
+  builder's `{sql, params}` and its parameters are renumbered to follow.
   `minify` collapses a statement to one line without comments and `format`
   lays it out clause per line, both on the token stream. It opens no database
   and imports no driver; `std.sqlite` remains the driver, and the two compose.

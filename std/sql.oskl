@@ -22,7 +22,9 @@
 // The query builder goes one step further and writes the statement from an
 // options map: `select`, `insert`, `insertMany`, `upsert`, `update` and
 // `deleteFrom` return `{sql, params}`, with every value bound as `?N` and
-// every name quoted. `minify` and `format` normalise the whitespace of a
+// every name quoted. A builder takes `with` (a `{name, query, columns}` CTE
+// list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, and a
+// write takes `returning`. `minify` and `format` normalise the whitespace of a
 // statement that is already written.
 //
 // The dialect is SQLite's, because that is the driver in this tree: `'...'`
@@ -989,6 +991,18 @@ fn _renderCondition(cond: any, st: map): string {
   }
   if (op == "in" || op == "notIn") {
     let column = _textField(cond, "column", who);
+    var keyword = " IN (";
+    if (op == "notIn") {
+      keyword = " NOT IN (";
+    }
+    let hasQuery = "query" in cond && cond["query"] != nil;
+    let hasValues = "values" in cond && cond["values"] != nil;
+    if (hasQuery && hasValues) {
+      panic(who + ": '" + op + "' takes 'values' or 'query', not both");
+    }
+    if (hasQuery) {
+      return quoteName(column) + keyword + _subquery(cond, "query", st, who) + ")";
+    }
     let values = _arrayField(cond, "values", who);
     if (len(values) == 0) {
       panic(who + ": '" + op + "' needs at least one value");
@@ -1002,11 +1016,14 @@ fn _renderCondition(cond: any, st: map): string {
       marks[len(marks)] = _param(st, values[i]);
       i = i + 1;
     }
-    var keyword = " IN (";
-    if (op == "notIn") {
-      keyword = " NOT IN (";
-    }
     return quoteName(column) + keyword + marks.join(", ") + ")";
+  }
+  if (op == "exists" || op == "notExists") {
+    var keyword = "EXISTS (";
+    if (op == "notExists") {
+      keyword = "NOT EXISTS (";
+    }
+    return keyword + _subquery(cond, "query", st, who) + ")";
   }
   if (op == "between") {
     let column = _textField(cond, "column", who);
@@ -1043,6 +1060,111 @@ fn _renderCondition(cond: any, st: map): string {
   }
   panic(who + ": unknown operator '" + op + "'");
   return "";
+}
+
+// Renders a subquery condition field and appends its parameters to `st`, with
+// its `?N` renumbered to follow the ones already collected.
+@MustUse
+fn _subquery(cond: map, key: string, st: map, who: string): string {
+  let query = cond[key];
+  if (type(query) != "map") {
+    panic(who + ": '" + key + "' must be a {sql, params} map");
+  }
+  let sql = _textField(query, "sql", who);
+  var values = [];
+  if ("params" in query && query["params"] != nil) {
+    let params = query["params"];
+    if (type(params) != "array") {
+      panic(who + ": '" + key + "'.params must be an array");
+    }
+    values = params;
+  }
+  _checkParamCount(sql, values, who);
+  let shifted = _shiftParams(sql, len(st.params), who);
+  _appendParams(st, values);
+  return shifted;
+}
+
+// The highest explicit `?N` in `sql`, rejecting a form that cannot be
+// renumbered. Comparing it with the parameter array catches a query whose
+// text and values disagree, which SQLite would silently bind as NULL.
+@MustUse
+fn _maxParam(sql: string, who: string): int {
+  let tokens = tokenize(sql);
+  var highest = 0;
+  var i = 0;
+  while (i < len(tokens)) {
+    let token = tokens[i];
+    if (token.kind == "parameter") {
+      if (len(token.text) == 0 || token.text[0] != "?" ||
+          !_allDigits(token.value)) {
+        panic(who + ": a subquery must use positional parameters (?1, ?2, ...)");
+      }
+      let index = int(token.value);
+      if (index > highest) {
+        highest = index;
+      }
+    }
+    i = i + 1;
+  }
+  return highest;
+}
+
+fn _checkParamCount(sql: string, values: array, who: string): void {
+  let count = _maxParam(sql, who);
+  if (count != len(values)) {
+    panic(who + ": the query has " + str(count) + " parameter(s) but " +
+      "'params' holds " + str(len(values)));
+  }
+}
+
+fn _appendParams(st: map, values: array): void {
+  var i = 0;
+  while (i < len(values)) {
+    st.params[len(st.params)] = values[i];
+    st.next = st.next + 1;
+    i = i + 1;
+  }
+}
+
+@MustUse
+fn _allDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var i = 0;
+  while (i < len(text)) {
+    let code = ord(text[i]);
+    if (code < 48 || code > 57) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Rewrites every explicit `?N` in `sql` to `?N + offset`. A builder numbers
+// its parameters from one, so embedding its text after `offset` earlier ones
+// means shifting each index. An anonymous `?` or a named form cannot be
+// shifted, so it is rejected instead of being mis-numbered.
+@MustUse
+fn _shiftParams(sql: string, offset: int, who: string): string {
+  let tokens = tokenize(sql);
+  var out = sql;
+  var i = len(tokens) - 1;
+  while (i >= 0) {
+    let token = tokens[i];
+    if (token.kind == "parameter") {
+      if (len(token.text) == 0 || token.text[0] != "?" ||
+          !_allDigits(token.value)) {
+        panic(who + ": a subquery must use positional parameters (?1, ?2, ...)");
+      }
+      out = out[0:token.start] + "?" + str(int(token.value) + offset) +
+        out[token.end:len(out)];
+    }
+    i = i - 1;
+  }
+  return out;
 }
 
 @MustUse
@@ -1232,6 +1354,125 @@ fn _renderJoin(spec: any, st: map, who: string): string {
   return text + " ON " + _renderCondition(spec["on"], st);
 }
 
+// Wraps a built statement in a `WITH` clause. Each entry is `{name, query,
+// columns?}`, where a query is a `{sql, params}` map whose parameters are
+// renumbered to follow the earlier entries, so the array keeps the SQL order.
+@MustUse
+fn _withStatement(options: map, sql: string, params: array, who: string): map {
+  if (!("with" in options) || options["with"] == nil) {
+    return {sql: sql, params: params};
+  }
+  let specs = _optionArray(options, "with", who);
+  if (len(specs) == 0) {
+    panic(who + ": 'with' needs at least one entry");
+  }
+  let cteParams = [];
+  let parts = [];
+  let seen = [];
+  var i = 0;
+  while (i < len(specs)) {
+    let spec = specs[i];
+    if (type(spec) != "map") {
+      panic(who + ": a 'with' entry must be a map");
+    }
+    let name = _textField(spec, "name", who);
+    if (_contains(seen, name)) {
+      panic(who + ": 'with' names '" + name + "' twice");
+    }
+    seen[len(seen)] = name;
+    if (!("query" in spec) || spec["query"] == nil) {
+      panic(who + ": a 'with' entry needs a 'query'");
+    }
+    let query = spec["query"];
+    if (type(query) != "map") {
+      panic(who + ": a 'with' query must be a {sql, params} map");
+    }
+    let qsql = _textField(query, "sql", who);
+    var values = [];
+    if ("params" in query && query["params"] != nil) {
+      let qparams = query["params"];
+      if (type(qparams) != "array") {
+        panic(who + ": a 'with' query's 'params' must be an array");
+      }
+      values = qparams;
+    }
+    _checkParamCount(qsql, values, who);
+    let shifted = _shiftParams(qsql, len(cteParams), who);
+    var k = 0;
+    while (k < len(values)) {
+      cteParams[len(cteParams)] = values[k];
+      k = k + 1;
+    }
+    var part = quoteIdent(name);
+    if ("columns" in spec && spec["columns"] != nil) {
+      let columns = _optionArray(spec, "columns", who);
+      if (len(columns) == 0) {
+        panic(who + ": 'columns' needs at least one name");
+      }
+      part = part + " (" + _quoteIdentList(columns) + ")";
+    }
+    parts[len(parts)] = part + " AS (" + shifted + ")";
+    i = i + 1;
+  }
+  var head = "WITH ";
+  if ("recursive" in options && options["recursive"] != nil) {
+    let recursive = options["recursive"];
+    if (type(recursive) != "bool") {
+      panic(who + ": 'recursive' must be a boolean");
+    }
+    if (recursive) {
+      head = "WITH RECURSIVE ";
+    }
+  }
+  let merged = [];
+  i = 0;
+  while (i < len(cteParams)) {
+    merged[len(merged)] = cteParams[i];
+    i = i + 1;
+  }
+  i = 0;
+  while (i < len(params)) {
+    merged[len(merged)] = params[i];
+    i = i + 1;
+  }
+  return {sql: head + parts.join(", ") + " " +
+    _shiftParams(sql, len(cteParams), who), params: merged};
+}
+
+// A `RETURNING` clause over names, `"*"` or `{sql}` entries. SQLite's
+// `RETURNING` takes no alias, so an `as` is rejected rather than emitted.
+@MustUse
+fn _returningClause(options: map, who: string): string {
+  if (!("returning" in options) || options["returning"] == nil) {
+    return "";
+  }
+  let names = _optionArray(options, "returning", who);
+  if (len(names) == 0) {
+    panic(who + ": 'returning' needs at least one column");
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(names)) {
+    let entry = names[i];
+    if (type(entry) == "string") {
+      if (entry == "*") {
+        out[len(out)] = "*";
+      } else {
+        out[len(out)] = quoteName(entry);
+      }
+    } else if (type(entry) == "map") {
+      if ("as" in entry && entry["as"] != nil) {
+        panic(who + ": a 'returning' entry cannot have an 'as' alias");
+      }
+      out[len(out)] = _sqlField(entry, who);
+    } else {
+      panic(who + ": a 'returning' entry must be a name, '*' or {sql}");
+    }
+    i = i + 1;
+  }
+  return " RETURNING " + out.join(", ");
+}
+
 fn _insertRows(table: string, columns: array, rows: array, who: string): map {
   let names = [];
   var i = 0;
@@ -1333,7 +1574,7 @@ fn select(options: map): map {
   if (hasOffset) {
     sql = sql + " OFFSET " + str(_optionInt(options, "offset", who));
   }
-  return {sql: sql, params: st.params};
+  return _withStatement(options, sql, st.params, who);
 }
 
 // Builds an `INSERT` for one row from `{table, row}`; `row` maps a column name
@@ -1361,7 +1602,9 @@ fn insert(options: map): map {
   if (len(columns) == 0) {
     panic(who + ": the row is empty");
   }
-  return _insertRows(table, columns, [values], who);
+  let res = _insertRows(table, columns, [values], who);
+  return _withStatement(options, res.sql + _returningClause(options, who),
+    res.params, who);
 }
 
 // Builds an `INSERT` for many rows from `{table, columns, rows}`, where every
@@ -1399,7 +1642,9 @@ fn insertMany(options: map): map {
     }
     i = i + 1;
   }
-  return _insertRows(table, columns, rows, who);
+  let res = _insertRows(table, columns, rows, who);
+  return _withStatement(options, res.sql + _returningClause(options, who),
+    res.params, who);
 }
 
 // Builds an `INSERT ... ON CONFLICT ... DO UPDATE` from `{table, row,
@@ -1475,7 +1720,8 @@ fn upsert(options: map): map {
     i = i + 1;
   }
   sql = sql + " DO UPDATE SET " + assignments.join(", ");
-  return {sql: sql, params: st.params};
+  sql = sql + _returningClause(options, who);
+  return _withStatement(options, sql, st.params, who);
 }
 
 @MustUse
@@ -1548,7 +1794,8 @@ fn update(options: map): map {
   if ("where" in options && options["where"] != nil) {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
-  return {sql: sql, params: st.params};
+  sql = sql + _returningClause(options, who);
+  return _withStatement(options, sql, st.params, who);
 }
 
 // Builds a `DELETE` from `{table, where}`. A missing `where` deletes every row.
@@ -1564,7 +1811,8 @@ fn deleteFrom(options: map): map {
   if ("where" in options && options["where"] != nil) {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
-  return {sql: sql, params: st.params};
+  sql = sql + _returningClause(options, who);
+  return _withStatement(options, sql, st.params, who);
 }
 
 // --- normalisation ----------------------------------------------------------
