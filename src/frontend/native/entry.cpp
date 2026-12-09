@@ -1183,8 +1183,12 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.jcc(Jcc::Be, noPrevious);
     code.movReg(X64Reg::Rdx, X64Reg::R10);
     code.bind(noPrevious);
-    // The length must survive the call, and rdx is caller-saved.
-    code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rdx);
+    // The length must survive the call, and rdx is caller-saved. Keep it in
+    // the frame's own spare bytes ([rbp-8]), above the 32-byte shadow space the
+    // callee owns: a slot inside that space (the old `-(kWinShadowSpace + 8)`,
+    // i.e. [rbp-40]) is the callee's to reuse as scratch, and a clobbered length
+    // sizes the new chunk wrong.
+    code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdx);
     code.xorReg(X64Reg::Rcx, X64Reg::Rcx);          // lpAddress = NULL
     code.movImm(X64Reg::R8, kWinMemCommitReserve);  // flAllocationType
     code.movImm(X64Reg::R9, kWinPageReadWrite);     // flProtect
@@ -1194,7 +1198,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(kAotArenaCursor, X64Reg::Rax);
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
-    code.movFromMem(X64Reg::Rdx, X64Reg::Rbp, -(kWinShadowSpace + 8));
+    code.movFromMem(X64Reg::Rdx, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rdx);
     code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
     code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
@@ -2560,14 +2564,15 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.jcc(Jcc::Be, noPrevious);
     code.movReg(X64Reg::Rcx, X64Reg::R10);
     code.bind(noPrevious);
-    code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rcx);
+    // [rbp-8], not the shadow space: see the freestanding grow above.
+    code.movToMem(X64Reg::Rbp, -8, X64Reg::Rcx);
     code.callExternal("malloc");
     code.testReg(X64Reg::Rax);
     code.jcc(Jcc::Eq, failed);
     code.movReg(kAotArenaCursor, X64Reg::Rax);
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
-    code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -(kWinShadowSpace + 8));
+    code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rcx);
     code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
     code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
