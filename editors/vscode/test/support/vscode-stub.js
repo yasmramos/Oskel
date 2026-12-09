@@ -24,6 +24,9 @@ function makeVscode() {
     config: {},
     completionProviders: [],
     formattingProviders: [],
+    hoverProviders: [],
+    definitionProviders: [],
+    renameProviders: [],
   };
 
   class Position {
@@ -62,11 +65,38 @@ function makeVscode() {
     }
   }
 
+  class Hover {
+    constructor(contents, range) {
+      this.contents = contents;
+      this.range = range;
+    }
+  }
+
+  class Location {
+    constructor(uri, range) {
+      this.uri = uri;
+      this.range = range;
+    }
+  }
+
+  class WorkspaceEdit {
+    constructor() {
+      this.edits = [];
+    }
+
+    replace(uri, range, newText) {
+      this.edits.push({ uri, range, newText });
+    }
+  }
+
   const vscode = {
     Range,
     Diagnostic,
     TextEdit,
     CompletionItem,
+    Hover,
+    Location,
+    WorkspaceEdit,
     Uri: {
       parse(value) {
         return { toString: () => value, fsPath: value };
@@ -135,6 +165,18 @@ function makeVscode() {
       },
       registerCompletionItemProvider(selector, provider, ...triggers) {
         state.completionProviders.push({ selector, provider, triggers });
+        return { dispose() {} };
+      },
+      registerHoverProvider(selector, provider) {
+        state.hoverProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerDefinitionProvider(selector, provider) {
+        state.definitionProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerRenameProvider(selector, provider) {
+        state.renameProviders.push({ selector, provider });
         return { dispose() {} };
       },
     },
