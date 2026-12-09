@@ -15684,7 +15684,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
-  cg.cmpReg(R10, kAotArenaEnd);
+  // The block region ends where the page table starts, not at the chunk's end:
+  // clamping to `End` let a mark (or a `freeTop`) land inside the footer, and
+  // the next allocation then wrote over the collector's own page map.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
   // A block the collector freed sits on a list, and the bump cursor must never
   // walk over one: the two would hand out the same bytes twice. `freeTop` is
@@ -15705,8 +15709,9 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
-  cg.cmpReg(R10, kAotArenaEnd);
-  cg.jcc(Jcc::Ae, restartBase);  // past the chunk: junk, not a free block
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, restartBase);  // past the block region: junk, not a free block
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restartBase);
